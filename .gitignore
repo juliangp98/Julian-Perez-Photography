@@ -47,3 +47,7 @@ next-env.d.ts
 
 # Sentry Config File
 .env.sentry-build-plugin
+
+# Cloudflare Wrangler (workers/mail-filing): build output and local secrets
+.wrangler/
+.dev.vars

@@ -31,6 +31,7 @@ const KIND: Record<MessageKind, string> = {
   portal: "Portal",
   imported: "Filed from Gmail",
   inquiry: "Inquiry form",
+  direct: "Email to julian@",
 };
 
 const TONE = {

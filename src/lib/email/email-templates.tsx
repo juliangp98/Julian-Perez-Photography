@@ -292,8 +292,8 @@ export function InquiryEmailTemplate({
       ) : null}
 
       <Text style={{ fontSize: "12px", color: MUTED, margin: "16px 0 0 0" }}>
-        Replying here goes from your Gmail and isn&rsquo;t on the project&rsquo;s thread. Draft a reply keeps it
-        there.
+        A reply from Gmail isn&rsquo;t on the project&rsquo;s thread, though the client&rsquo;s answer to julian@ is.
+        Draft a reply keeps both there.
       </Text>
     </>
   );

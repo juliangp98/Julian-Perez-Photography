@@ -47,6 +47,13 @@ test("a reply time is promised in one place, as REPLY_WITHIN", () => {
   expect(offenders(/only be used once/i)).toEqual([]);
 });
 
+test("a secret is compared in one place, and Authentication-Results is read in one", () => {
+  // Constant-time, after hashing both to one length (secret-match.ts).
+  expect(offenders(/timingSafeEqual/, ["src/lib/secret-match.ts"])).toEqual([]);
+  // Who to trust in a received email's results (inbound.ts).
+  expect(offenders(/authentication-results/i, ["src/lib/email/inbound.ts", "src/app/api/email/direct/route.ts"])).toEqual([]);
+});
+
 test("one dropdown: <select> only inside ui/fields/Select", () => {
   expect(offenders(/<select\b/, ["src/components/ui/fields/Select.tsx"])).toEqual([]);
 });

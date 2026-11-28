@@ -14,11 +14,11 @@ Shared logic lives in `src/lib`, shared UI in `src/components/ui`. Before writin
 - Form controls: the `fields/` components; every dropdown is `Select` or `SelectField`.
 - Colors come from the theme tokens (`text-muted`, `border-border`, `text-accent`, `text-danger`, ...), never hex values or `[var(--...)]` classes.
 
-`tests/e2e/style-system.spec.ts` fails on a raw `<select>`, hard-coded colors, `[var(--...)]` color classes, retired pieces, the site's address written outside `site-settings-data.ts` and the upload allowlist, an em dash in what the AI is told (`src/lib/ai/` and the routes under `src/app/api/admin/`, `assist/` and `concierge/`), and any route `loading.tsx` (on this Next version a loading boundary makes `router.refresh()` drop updates after an action).
+`tests/e2e/style-system.spec.ts` fails on a raw `<select>`, hard-coded colors, `[var(--...)]` color classes, retired pieces, the site's address written outside `site-settings-data.ts` and the upload allowlist, an em dash in what the AI is told (`src/lib/ai/` and the routes under `src/app/api/admin/`, `assist/` and `concierge/`), a constant-time compare outside `src/lib/secret-match.ts`, Authentication-Results read outside `src/lib/email/inbound.ts`, and any route `loading.tsx` (on this Next version a loading boundary makes `router.refresh()` drop updates after an action).
 
 ## One feature, one job
 
-Each feature does one thing, and nothing else does that thing. Client email is drafted only by the compose panel's "Draft with AI" (`/api/admin/draft-email`), from a template or, with none, as a reply in the conversation; the assessment and the project's next step hand off to it rather than writing their own. Website copy (a journal post, or a service or portfolio page's copy) is drafted only on the Content page's Website copy tab (`/api/admin/draft-copy`). Every email goes through `sendEmail()` in `src/lib/email/send.ts`. JSON API routes are declared with `defineRoute()` in `src/lib/api-route.ts`.
+Each feature does one thing, and nothing else does that thing. Client email is drafted only by the compose panel's "Draft with AI" (`/api/admin/draft-email`), from a template or, with none, as a reply in the conversation; the assessment and the project's next step hand off to it rather than writing their own. Website copy (a journal post, or a service or portfolio page's copy) is drafted only on the Content page's Website copy tab (`/api/admin/draft-copy`). Every email goes through `sendEmail()` in `src/lib/email/send.ts`. JSON API routes are declared with `defineRoute()` in `src/lib/api-route.ts`; the two routes that take a raw body (`/api/email/webhook` and `/api/email/direct`) are plain handlers that check their own signature or secret.
 
 ## Writing
 
@@ -30,7 +30,7 @@ Every setting the code reads is listed in `src/lib/config.ts` with what goes wit
 
 ## Email on the domain
 
-Addresses on the site's domains are Cloudflare Email Routing rules forwarding to the owner's inbox, not paid mailboxes. Client mail comes from julian@ and the site's alerts from noreply@, both through Resend, which sends from its own subdomain records and receives client replies on the `in.` subdomain, so the root MX stays with Email Routing. Web records stay DNS only (grey cloud) when the site is on Vercel.
+Addresses on the site's domains are Cloudflare Email Routing rules forwarding to the owner's inbox, not paid mailboxes; julian@'s rule runs the Email Worker in `workers/mail-filing/`, which forwards first and then files the email on the site. Client mail comes from julian@ and the site's alerts from noreply@, both through Resend, which sends from its own subdomain records and receives client replies on the `in.` subdomain, so the root MX stays with Email Routing. Web records stay DNS only (grey cloud) when the site is on Vercel.
 
 ## Tests and errors
 

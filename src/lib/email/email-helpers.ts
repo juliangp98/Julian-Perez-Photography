@@ -25,7 +25,8 @@ export function formatSubjectDate(value: unknown): string {
 // The sender of mail to clients: Julian, at the studio address, so a client
 // can simply reply. A reply on a project's thread goes to its reply address
 // (the Reply-To sendEmail sets) and lands on the thread; any other reply
-// reaches julian@, which Cloudflare forwards to his inbox. Overridable with
+// reaches julian@, whose Cloudflare Email Worker forwards it to his inbox and
+// files it on the sender's thread (src/lib/email/direct.ts). Overridable with
 // RESEND_FROM, an address on the domain verified in Resend.
 export function resendFrom(): string {
   const from = process.env.RESEND_FROM || "Julian Perez <julian@julianperezphotography.com>";

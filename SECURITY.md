@@ -2,7 +2,8 @@
 
 The Next.js app enforces its own protections: security headers, a
 Content-Security-Policy in report-only mode, origin checks, a per-instance
-rate limit, and signed webhooks. The regular test and review cycle covers
+rate limit, signed webhooks, and a shared secret on the endpoint the julian@
+Email Worker files mail through. The regular test and review cycle covers
 them. This document lists what the code can't do on its own: credentials,
 dashboard settings, and DNS. Julian owns these. It also states what the
 code does and doesn't promise, so each item can be checked against it.
@@ -38,6 +39,12 @@ suspected of being exposed, and as part of a quarterly audit.
       `/api/email/webhook`. Without it the route refuses every event. Rotate
       it in the Resend webhook settings and the Vercel env var together; a
       mismatch drops delivery status and client replies until both match.
+- [ ] `MAIL_FILING_SECRET` (in Vercel) and the Email Worker's `FILING_SECRET`
+      (in Cloudflare) hold the same value, at least 32 characters
+      (`openssl rand -hex 32`, generated in your own terminal). Without it,
+      `/api/email/direct` refuses everything: mail to julian@ still reaches
+      Gmail but isn't filed. Rotate both together; a mismatch only stops
+      filing.
 - [ ] `RESEND_INBOUND_DOMAIN` names the receiving subdomain for project
       addresses (`reply+<token>@` and `log+<token>@`). Its MX record must
       point at Resend and nowhere else. `npm run email:check` reports it.
@@ -49,7 +56,7 @@ suspected of being exposed, and as part of a quarterly audit.
       is re-checked on every token verify, so removing an address revokes access
       even on an unexpired session.
 - [ ] 2FA enabled on every account: Vercel, Sanity, Resend, Twilio, Google
-      Cloud, GitHub, Supabase, Sentry, Groq, domain registrar.
+      Cloud, GitHub, Supabase, Sentry, Groq, Cloudflare, domain registrar.
 - [ ] Passwords stored in a password manager (1Password, Bitwarden, Apple
       Keychain). No reused passwords across vendors.
 
@@ -62,8 +69,8 @@ suspected of being exposed, and as part of a quarterly audit.
       `SANITY_WEBHOOK_SECRET`, `BLOB_READ_WRITE_TOKEN`, `SUPABASE_URL`,
       `SUPABASE_SERVICE_ROLE_KEY`, and `AUTH_SECRET` are all present in
       production (server scope; the latter three carry no `NEXT_PUBLIC_` prefix).
-      Also confirm `ADMIN_EMAIL`, `CRON_SECRET`, `RESEND_WEBHOOK_SECRET` and
-      `RESEND_INBOUND_DOMAIN`. `src/lib/config.ts` lists every setting; the
+      Also confirm `ADMIN_EMAIL`, `CRON_SECRET`, `RESEND_WEBHOOK_SECRET`,
+      `RESEND_INBOUND_DOMAIN` and `MAIL_FILING_SECRET`. `src/lib/config.ts` lists every setting; the
       admin Links page lists any that are missing under Site services.
 - [ ] Settings → **Deployment Protection** — enable Vercel Authentication
       on Preview deployments so preview URLs aren't publicly crawlable.
@@ -82,7 +89,9 @@ suspected of being exposed, and as part of a quarterly audit.
       across all of them. Address autocomplete is left out on purpose: it
       fires on every keystroke.
 - [ ] Settings → **Firewall** → keep **Attack Challenge Mode** ready to turn
-      on when traffic looks hostile.
+      on when traffic looks hostile. It also challenges the julian@ Email
+      Worker: mail arriving while it's on reaches Gmail but isn't filed, so
+      forward anything important to its project's filing address.
 - [ ] Settings → **Logs** — confirm Log Retention meets your needs (1 day
       on the free tier, longer on paid). Consider a Log Drain to Axiom or
       Datadog if persistent debugging history becomes valuable.
@@ -178,6 +187,16 @@ suspected of being exposed, and as part of a quarterly audit.
       filed as unverified and never sent. Mail carrying the site's own marker
       header (`X-JPP-Sent-By`) is filed and never sent on, so a loop through a
       forwarding rule stops there. Review held messages on the thread.
+- [ ] Mail to julian@ handed over by the Email Worker (`/api/email/direct`)
+      is trusted only as far as Cloudflare's own sender check goes: the
+      Worker passes the Authentication-Results value Cloudflare's receiving
+      server (`mx.cloudflare.net`) wrote, and the site never reads one from
+      the message, where the sender writes. Only a verified email from the
+      client's own address reaches their portal and counts as them writing;
+      anything else is filed for the owner alone. A stranger's email starts a
+      new inquiry only from a verified sender, through strict filters, at
+      most five a day. The endpoint needs the shared secret, sends nothing in
+      answer, and logs no address, subject or body.
 - [ ] Portal reads/writes always resolve the record id from the verified
       session cookie, never from a URL or request body (no IDOR). Confirm any
       new portal route follows this.
@@ -250,6 +269,20 @@ suspected of being exposed, and as part of a quarterly audit.
       `https://julianperezphotography.com/*`, `http://localhost:3000/*`.
 - [ ] **Billing → daily quota cap** — Places is paid per request. 1000/day
       is ample for this site and forms a hard ceiling if the key ever leaks.
+
+## Cloudflare
+
+- [ ] Email Routing → Routing rules: the julian@ rule's action is "Send to a
+      Worker", `mail-filing`. One rule for julian@, never a second (the first
+      match wins). Its Gmail destination stays verified.
+- [ ] Workers → `mail-filing`: `workers.dev` and preview URLs are off
+      (`workers_dev = false`), so it runs only for email. Its secrets are
+      `FILING_SECRET` and `FORWARD_TO`; `npx wrangler@4 secret list --config workers/mail-filing/wrangler.toml` shows
+      their names, never their values. Run `npx wrangler@4 logout` after a
+      deploy so no Cloudflare token stays on the machine.
+- [ ] Rolling back: set the julian@ rule's action back to "Send to an email"
+      with the Gmail address, then unset `MAIL_FILING_SECRET` in Vercel and
+      redeploy. Attack Challenge Mode on Vercel pauses filing (see Vercel).
 
 ## Domain / DNS
 

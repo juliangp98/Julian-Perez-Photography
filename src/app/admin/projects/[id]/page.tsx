@@ -259,7 +259,8 @@ export default async function AdminProjectDetailPage({
                 <h2 className="font-serif text-2xl">Messages</h2>
                 <p className="mt-2 mb-4 text-sm text-muted">
                   Every email to and from this client, with delivery status.
-                  Replies land here and in your inbox.
+                  Replies, and this client&rsquo;s mail to julian@, land here
+                  and in your inbox.
                 </p>
                 <MessageThread
                   messages={messages}
@@ -270,7 +271,7 @@ export default async function AdminProjectDetailPage({
                 {filingAddress && (
                   <div className="mt-4">
                     <CopyField
-                      label="To file an older email here, forward it from Gmail to"
+                      label="To file an email from Gmail here, forward it or CC it to"
                       value={filingAddress}
                       what="filing address"
                     />

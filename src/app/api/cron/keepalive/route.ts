@@ -12,6 +12,7 @@ import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { pingClientsStore, isClientsStoreConfigured } from "@/lib/clients";
 import { reconcileUnsettledSends } from "@/lib/email/relay";
+import { bearerMatches } from "@/lib/secret-match";
 import { sendMorningEmail } from "@/lib/morning-email";
 import { aiEnabled, refreshAiModels } from "@/lib/ai/ai";
 
@@ -23,7 +24,7 @@ export async function GET(req: Request) {
   if (!secret && process.env.NODE_ENV === "production") {
     return NextResponse.json({ ok: false, error: "CRON_SECRET is not set." }, { status: 503 });
   }
-  if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (secret && !bearerMatches(req, secret)) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
 

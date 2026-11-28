@@ -7,9 +7,10 @@
 // empty but still attaches to the project by its id. Server-only.
 
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
 import { getClientFull, isRecordId } from "@/lib/clients";
+import { secretMatches } from "@/lib/secret-match";
 
 export function formKey(projectId: string): string | undefined {
   const secret = process.env.AUTH_SECRET?.trim();
@@ -19,10 +20,9 @@ export function formKey(projectId: string): string | undefined {
 
 export function formKeyMatches(projectId: string, key: string | undefined): boolean {
   const expected = formKey(projectId);
-  // Anything but 16 hex characters is no key (and never reaches the compare,
-  // which needs equal byte lengths).
+  // Anything but 16 hex characters is no key.
   if (!expected || !key || !/^[0-9a-f]{16}$/.test(key)) return false;
-  return timingSafeEqual(Buffer.from(expected), Buffer.from(key));
+  return secretMatches(key, expected);
 }
 
 // What a form opens with for this project: the client's name, email, phone,

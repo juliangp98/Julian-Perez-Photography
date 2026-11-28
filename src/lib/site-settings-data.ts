@@ -10,8 +10,8 @@
 
 import type { SiteSettings } from "./types";
 
-// The studio's public address (Cloudflare Email Routing forwards it to the
-// owner's inbox). Used where Sanity's site settings aren't available: the
+// The studio's public address (Cloudflare Email Routing's Worker forwards it to
+// the owner's inbox and files it on the sender's project thread). Used where Sanity's site settings aren't available: the
 // email footer, the global error page, and this fallback.
 export const CONTACT_EMAIL = "julian@julianperezphotography.com";
 

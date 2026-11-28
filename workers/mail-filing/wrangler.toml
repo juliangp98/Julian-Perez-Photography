@@ -1,0 +1,19 @@
+# The Email Worker on julian@'s Email Routing rule (worker.mjs). Deployed with
+# `npx wrangler@4 deploy --config workers/mail-filing/wrangler.toml`; its two
+# secrets are set with `npx wrangler@4 secret put <NAME> --config ...`:
+#   FORWARD_TO     the Gmail address julian@ forwards to (already a verified
+#                  Email Routing destination)
+#   FILING_SECRET  the same value as the site's MAIL_FILING_SECRET
+# The routing rule itself is pointed at this Worker by hand in the dashboard.
+name = "mail-filing"
+main = "worker.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+SITE_URL = "https://julianperezphotography.com"
+SENTRY_DSN = "https://f2af901b1c20bb748d4c8b37f7d938d6@o4511373294764032.ingest.us.sentry.io/4511373373341696"
+
+[observability]
+enabled = true

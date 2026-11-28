@@ -5,12 +5,14 @@
 // site); the owner's reply is relayed to the client once Resend's own check
 // (its DKIM or DMARC result, not the message's headers) shows it really came
 // from the owner's domain; anything else is held for review and never reaches
-// the client.
+// the client. Mail to julian@ itself is filed by the Email Worker's path
+// (src/lib/email/direct.ts); a log+ copy of the same email is left to it.
 
 import { Resend, type WebhookEventPayload } from "resend";
 import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
 import { getSiteSettings } from "@/lib/content";
+import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import { isAdminEmail } from "@/lib/auth";
 import { TransientError, withRetry } from "@/lib/retry";
 import {
@@ -40,6 +42,7 @@ import {
   isSiteMail,
   parseForwarded,
   replyAddress,
+  mailFilingEnabled,
   oneAddress,
   ownerVerified,
   type ReceivedAuthentication,
@@ -183,7 +186,17 @@ async function handleReceived(data: ReceivedData, origin: string) {
   // here could differ from the one Resend checked, so it's held for him.
   const verified = isOwner && oneAddress(data.from) && ownerMailVerified(full);
 
-  if (address.mode === "log") return fileFromGmail(project, data, text, verified);
+  if (address.mode === "log") {
+    // A client's reply-all to Julian's Gmail answer reaches julian@ too, and
+    // the Email Worker files that copy as theirs (src/lib/email/direct.ts),
+    // so this one isn't filed again. Without the Worker set up, it's filed
+    // here as before.
+    const toStudio = [...data.to, ...(data.cc ?? [])].some(
+      (r) => addressOf(r) === addressOf(settings.contactEmail) || addressOf(r) === addressOf(CONTACT_EMAIL),
+    );
+    if (!isOwner && toStudio && mailFilingEnabled()) return;
+    return fileFromGmail(project, data, text, verified);
+  }
 
   if (isOwner) {
     const body = stripQuoted(text);

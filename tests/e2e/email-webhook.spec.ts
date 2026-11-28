@@ -337,6 +337,24 @@ test.describe("the thread against the test store", () => {
     await expect(whole).toContainText("Forwarded message");
   });
 
+  test("a client's reply-all to julian@ and the filing address is left to the julian@ copy", async ({
+    adminRequest,
+    adminPage,
+    fakes,
+  }) => {
+    // The Email Worker files the julian@ copy as theirs (email-direct.spec.ts),
+    // so the log+ copy isn't filed a second time.
+    const p = await startThread(adminRequest, fakes);
+    await receive(adminRequest, fakes, p, {
+      from: p.email,
+      to: ["Julian Perez <julian@julianperezphotography.com>", p.replyAddress.replace("reply+", "log+")],
+      text: "Reply-all from the client.",
+    });
+    await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+    await expect(adminPage.getByRole("list", { name: "Messages" })).toBeVisible();
+    await expect(adminPage.getByText("Reply-all from the client.")).toHaveCount(0);
+  });
+
   test("a second photographer's reply is the owner's alone, named by its sender", async ({
     adminRequest,
     adminPage,

@@ -167,6 +167,12 @@ export const SITE_SERVICES: { title: string; links: ServiceLink[] }[] = [
         settings: ["RESEND_API_KEY", "RESEND_INBOUND_DOMAIN", "RESEND_WEBHOOK_SECRET"],
       },
       {
+        label: "Cloudflare dashboard",
+        href: "https://dash.cloudflare.com",
+        desc: "DNS, and Email Routing for the studio addresses: julian@ runs the mail-filing Worker, which forwards to your Gmail and files each email on its project's thread.",
+        settings: ["MAIL_FILING_SECRET"],
+      },
+      {
         label: "Twilio console",
         href: "https://console.twilio.com",
         desc: "Text confirmations: phone numbers, usage and the auth token.",

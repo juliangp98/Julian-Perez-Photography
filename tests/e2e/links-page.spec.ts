@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore, productionBuild } from "./support/fixtures";
 import { AUTH_SECRET } from "./support/auth-secret";
 import { WEBHOOK_SECRET } from "./support/webhook-sign";
+import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 import { SETTINGS } from "../../src/lib/config";
 import { PAYMENT_METHODS, paymentMethodLabel } from "../../src/lib/labels";
 import { services } from "../../src/lib/services-data";
@@ -113,6 +114,11 @@ test("each site service reads as set up from its settings, by name only", () => 
     "RESEND_WEBHOOK_SECRET",
   ]);
   expect(resend({ RESEND_API_KEY: "a", RESEND_INBOUND_DOMAIN: "in.x.com", RESEND_WEBHOOK_SECRET: "w" })).toEqual([]);
+  // Cloudflare's card names the mail-filing Worker's secret.
+  const cloudflare = (env: Record<string, string>) =>
+    siteServices(env).flatMap((g) => g.links).find((l) => l.label === "Cloudflare dashboard")!.missing;
+  expect(cloudflare({})).toEqual(["MAIL_FILING_SECRET"]);
+  expect(cloudflare({ MAIL_FILING_SECRET: "s" })).toEqual([]);
   // A service with no setting to check reads as nothing missing (no badge).
   expect(siteServices({}).flatMap((g) => g.links).find((l) => l.label === "Sentry")!.missing).toEqual([]);
 });
@@ -198,6 +204,7 @@ test("links to share copy in one click, and each site service shows whether it's
   await expect(card("Groq console")).toContainText("Configured");
   await expect(card("Twilio console")).toContainText("Configured");
   await expect(card("Resend")).toContainText("Configured");
+  await expect(card("Cloudflare dashboard")).toContainText("Configured");
   await expect(card("Google Cloud Console")).toContainText("Not set");
   await expect(card("Supabase dashboard")).toContainText(hasTestStore ? "Configured" : "Not set");
   for (const label of ["Sentry", "GitHub repository", "HSTS Preload"]) {
@@ -214,6 +221,7 @@ test("links to share copy in one click, and each site service shows whether it's
     "e2e-cron-secret",
     AUTH_SECRET,
     WEBHOOK_SECRET,
+    MAIL_FILING_SECRET,
     "+15555550100",
     process.env.TEST_SUPABASE_SERVICE_ROLE_KEY,
   ].filter((v): v is string => !!v);

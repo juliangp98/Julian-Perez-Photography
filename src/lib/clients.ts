@@ -32,6 +32,7 @@ import {
   type StageProject,
 } from "@/lib/client-status";
 import { documentType } from "@/lib/labels";
+import { missingColumn } from "@/lib/missing-column";
 import { shootAnswers } from "@/lib/questionnaire-digest";
 import type { AiResults, SavedAiKind, SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
@@ -540,22 +541,27 @@ export async function listStageFacts(
 // fill blank fields + bump the timestamp (never clobber a curated field or an
 // advanced status). New projects start at `new-inquiry`. Says which project,
 // and whether it now holds this message.
-// The project a form from this email belongs to, for this service (or with
-// none): one still open, the newest first, a lost lead's after any other (the
-// check-in worked). Archived, declined and completed projects are left out, so
-// a client coming back starts a new one rather than writing over the last.
-// `select` must name the status.
-async function openProjectFor<T extends { status?: string }>(
+// The project mail or a form from this email belongs to: one still open, the
+// newest first, a lost lead's after any other (the check-in worked).
+// Archived, declined and completed projects are left out, so a client coming
+// back starts a new one rather than writing over the last. `service` narrows
+// it to that service, `null` to projects with none, and undefined leaves the
+// service open; `source` narrows it to projects started that way. `select`
+// must name the status.
+export async function openProjectFor<T extends { status?: string }>(
   select: string,
   email: string,
-  service?: string,
+  service: string | null | undefined,
+  { source }: { source?: string } = {},
 ): Promise<T | undefined> {
   let match = db()
     .from(TABLE)
     .select(select)
-    .eq("email", email)
+    .eq("email", normalizeEmail(email))
     .or("status.is.null,status.not.in.(archived,declined,complete)");
-  match = service ? match.eq("service_type", service) : match.is("service_type", null);
+  if (service) match = match.eq("service_type", service);
+  else if (service === null) match = match.is("service_type", null);
+  if (source) match = match.eq("source", source);
   const { data, error } = await match.order("updated_at", { ascending: false }).limit(10);
   if (error) throw error;
   const rows = (data ?? []) as unknown as T[];
@@ -608,8 +614,13 @@ export async function upsertClientFromInquiry(input: {
     if (row && (!row.email || normalizeEmail(row.email) === email)) existing = row;
   }
 
-  // Otherwise dedup by email + service, on a project still open.
-  if (!existing) existing = await openProjectFor<FillRow>(FILL, email, input.service);
+  // Otherwise dedup by email + service, on a project still open; else a
+  // project this address started by email, with no service yet, takes the
+  // form's (their first word was to julian@).
+  if (!existing) existing = await openProjectFor<FillRow>(FILL, email, input.service ?? null);
+  if (!existing && input.service) {
+    existing = await openProjectFor<FillRow>(FILL, email, null, { source: "email" });
+  }
 
   if (existing?.id) {
     const patch: Record<string, unknown> = { updated_at: ts };
@@ -636,13 +647,11 @@ export async function upsertClientFromInquiry(input: {
   const locations = input.location
     ? [{ label: "Venue / location", address: input.location }]
     : [];
-  const { data, error } = await db()
-    .from(TABLE)
-    .insert({
+  const id = await insertInquiry(
+    {
       client_name: input.name,
       email,
       phone: input.phone || null,
-      status: "new-inquiry",
       service_type: input.service || null,
       source: "inquiry-form",
       event_date: input.eventDate || null,
@@ -650,16 +659,76 @@ export async function upsertClientFromInquiry(input: {
       budget: input.budget || null,
       inquiry_message: input.message || null,
       referral: input.referral || null,
-      status_history: [
-        { status: "new-inquiry", changedAt: ts, note: "Inquiry received" },
-      ],
+    },
+    "Inquiry received",
+  );
+  return { id, messageStored: !!input.message, existed: false };
+}
+
+// A new inquiry's row: at new-inquiry, with its first history entry.
+async function insertInquiry(columns: Record<string, unknown>, note: string): Promise<string> {
+  const ts = nowIso();
+  const { data, error } = await db()
+    .from(TABLE)
+    .insert({
+      status: "new-inquiry",
+      status_history: [{ status: "new-inquiry", changedAt: ts, note }],
       created_at: ts,
       updated_at: ts,
+      ...columns,
     })
     .select("id")
     .single();
   if (error) throw error;
-  return { id: data.id as string, messageStored: !!input.message, existed: false };
+  return data.id as string;
+}
+
+// ── Inquiries by email to julian@ (src/lib/email/direct.ts) ──
+
+// The project started from this email (the hash of its Message-ID, else of
+// the message), if one was. A store without the column yet has none.
+export async function projectMadeFromMail(hash: string): Promise<string | undefined> {
+  if (!isClientsStoreConfigured()) return undefined;
+  const { data, error } = await db().from(TABLE).select("id").eq("source_mail_id", hash).maybeSingle();
+  if (missingColumn(error, /\bsource_mail_id\b/)) return undefined;
+  if (error) throw error;
+  return (data?.id as string | undefined) ?? undefined;
+}
+
+// How many projects mail to julian@ started since `iso`.
+export async function emailInquiriesSince(iso: string): Promise<number> {
+  if (!isClientsStoreConfigured()) return 0;
+  const { count, error } = await db()
+    .from(TABLE)
+    .select("id", { count: "exact", head: true })
+    .eq("source", "email")
+    .gte("created_at", iso);
+  if (error) throw error;
+  return count ?? 0;
+}
+
+// A new inquiry from an email to julian@: no service yet, the message on the
+// record (as the form's is), and the email it came from, so the same email
+// handed over twice starts one project. The day's cap is checked and the row
+// inserted in one locked step (create_email_inquiry in supabase/schema.sql),
+// so emails arriving together can't all pass it.
+export async function createEmailInquiry(input: {
+  email: string;
+  name: string | null;
+  message: string;
+  sourceMailId: string;
+  cap: number;
+}): Promise<{ id: string } | "duplicate" | "inquiry-cap"> {
+  const { data, error } = await db().rpc("create_email_inquiry", {
+    p_email: normalizeEmail(input.email),
+    p_name: input.name,
+    p_message: input.message,
+    p_source_mail_id: input.sourceMailId,
+    p_cap: input.cap,
+  });
+  if (error) throw error;
+  if (data === "duplicate" || data === "inquiry-cap") return data;
+  return { id: data as string };
 }
 
 // Manually create a project stub (admin or client portal). No dedup here — the
@@ -763,8 +832,12 @@ export async function attachQuestionnaire(input: {
   }
 
   // Otherwise match the open project for this service (so an engagement
-  // questionnaire attaches to the engagement project, not a wedding one).
-  if (!existing) existing = await openProjectFor<QRow>(SEL, email, input.service);
+  // questionnaire attaches to the engagement project, not a wedding one),
+  // else a project this address started by email with no service yet.
+  if (!existing) existing = await openProjectFor<QRow>(SEL, email, input.service ?? null);
+  if (!existing && input.service) {
+    existing = await openProjectFor<QRow>(SEL, email, null, { source: "email" });
+  }
 
   // Sync the structured answers the client gave back onto the record so the
   // portal + admin reflect them without re-entry — one canonical value per
