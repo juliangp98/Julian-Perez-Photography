@@ -82,7 +82,7 @@ create table if not exists client_messages (
   project_id uuid not null references client_records (id) on delete cascade,
   direction text not null check (direction in ('in', 'out')),
   channel text not null default 'email' check (channel in ('email', 'portal')),
-  -- compose | update | confirmation | relay | reply | portal | imported | inquiry
+  -- compose | update | confirmation | relay | reply | portal | imported | inquiry | direct
   kind text not null,
   from_addr text,
   to_addr text,
@@ -166,7 +166,7 @@ select
       and (
         m.channel = 'portal'
         or m.kind = 'inquiry'
-        or lower(trim(coalesce(substring(m.from_addr from '<([^>]+)>'), m.from_addr))) = lower(trim(r.email))
+        or lower(trim(coalesce(substring(m.from_addr from '<([^<>]+)>\s*$'), m.from_addr))) = lower(trim(r.email))
       )
   ) as last_in_at,
   max(m.sent_at) filter (
@@ -375,6 +375,50 @@ alter table client_messages add column if not exists template text;
 -- voice from his own sent mail, and leaves these out, so it never learns from
 -- itself.
 alter table client_messages add column if not exists ai_drafted boolean not null default false;
+
+-- Mail to julian@ (filed by the Email Worker, src/app/api/email/direct) finds
+-- its thread by the Message-IDs a reply names.
+create index if not exists client_messages_message_id_idx
+  on client_messages (message_id) where message_id is not null;
+
+-- The email a project was started from (a hash of its Message-ID, else of the
+-- raw message), so the same email handed over twice starts one project.
+alter table client_records add column if not exists source_mail_id text;
+create unique index if not exists client_records_source_mail_idx
+  on client_records (source_mail_id) where source_mail_id is not null;
+
+-- A new inquiry from an email to julian@ (createEmailInquiry in
+-- src/lib/clients.ts), started only while the last 24 hours' count of them is
+-- under the cap. The count and the insert run under one lock, so emails
+-- arriving together can't all pass it. Returns the new project's id,
+-- 'duplicate' when this email already started one, or 'inquiry-cap'.
+create or replace function create_email_inquiry(
+  p_email text, p_name text, p_message text, p_source_mail_id text, p_cap int
+) returns text language plpgsql as $$
+declare
+  v_id uuid;
+begin
+  perform pg_advisory_xact_lock(hashtext('email-inquiry-cap'));
+  if exists (select 1 from client_records where source_mail_id = p_source_mail_id) then
+    return 'duplicate';
+  end if;
+  if (select count(*) from client_records
+      where source = 'email' and created_at >= now() - interval '24 hours') >= p_cap then
+    return 'inquiry-cap';
+  end if;
+  insert into client_records (client_name, email, status, source, inquiry_message, source_mail_id, status_history)
+  values (p_name, p_email, 'new-inquiry', 'email', p_message, p_source_mail_id,
+    jsonb_build_array(jsonb_build_object(
+      'status', 'new-inquiry',
+      'changedAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'note', 'Inquiry received by email')))
+  returning id into v_id;
+  return v_id::text;
+end
+$$;
+revoke execute on function create_email_inquiry(text, text, text, text, int) from public, anon, authenticated;
+grant execute on function create_email_inquiry(text, text, text, text, int) to service_role;
+notify pgrst, 'reload schema';
 
 -- The project's activity log (status_history): each move in the pipeline and
 -- each note the owner adds, dated. Appends one entry in a single statement, so

@@ -6,6 +6,19 @@ import {
   ownerVerified,
   addressOf,
   oneAddress,
+  authSegments,
+  cloudflareResults,
+  senderVerified,
+  messageIds,
+  mailHash,
+  mailKey,
+  isListMail,
+  isMachineSender,
+  headerRecord,
+  displayName,
+  mailFilingEnabled,
+  oneMailbox,
+  plainFromLine,
   stripQuoted,
 } from "../../src/lib/email/inbound";
 
@@ -101,4 +114,142 @@ test("reads Gmail's forwarded-message blocks", () => {
   expect(m.body).toBe("Can we move the call to Thursday?");
   expect(m.date && new Date(m.date).getUTCDate()).toBe(17);
   expect(parseForwarded("Just a note, nothing forwarded.")).toEqual([]);
+});
+
+// ── Mail to julian@ (src/lib/email/direct.ts) ──
+
+const CF = "mx.cloudflare.net; dkim=pass header.d=gmail.com header.s=x; spf=pass smtp.mailfrom=a@gmail.com; dmarc=pass header.from=gmail.com";
+
+test("reads an Authentication-Results value only where each result starts", () => {
+  const { authservId, segments } = authSegments('mx.example; dkim=pass (good, "fine") header.d=gmail.com; spf=fail');
+  expect(authservId).toBe("mx.example");
+  expect(segments).toEqual([
+    { method: "dkim", result: "pass", props: { "header.d": "gmail.com" } },
+    { method: "spf", result: "fail", props: {} },
+  ]);
+  // Text in a comment or a quoted string is never a result.
+  expect(authSegments('mx; dkim=fail (dmarc=pass) reason="dmarc=pass"').segments.map((s) => s.method)).toEqual(["dkim"]);
+});
+
+test("trusts only Cloudflare's own result, the first of any joined", () => {
+  expect(cloudflareResults(CF)).toBe(CF);
+  expect(cloudflareResults(`${CF}, evil.example; dmarc=pass`)).toBe(CF);
+  expect(cloudflareResults("mx.cloudflare.net; spf=pass (a comment, with a comma) smtp.mailfrom=a@gmail.com")).toContain(
+    "with a comma",
+  );
+  expect(cloudflareResults("mx.other.net; dmarc=pass")).toBe("");
+  expect(cloudflareResults("evil.example; dmarc=pass, mx.cloudflare.net; dmarc=pass")).toBe("");
+  expect(cloudflareResults(null)).toBe("");
+});
+
+test("a sender is verified by the first DMARC or SPF result, or a DKIM pass, for their own domain", () => {
+  expect(senderVerified(CF, "Avery <a@gmail.com>", 1)).toBe(true);
+  expect(senderVerified(CF, "a@other.com", 1)).toBe(false);
+  // Two From headers, or none.
+  expect(senderVerified(CF, "a@gmail.com", 2)).toBe(false);
+  expect(senderVerified(CF, "a@gmail.com", 0)).toBe(false);
+  // A bare domain is no sender's address.
+  expect(senderVerified(CF, "<gmail.com>", 1)).toBe(false);
+  // A pass appended after Cloudflare's fail, or hidden in a comment or quotes.
+  for (const value of [
+    `${cloudflareResults("mx.cloudflare.net; dmarc=fail; dmarc=pass")}`,
+    "mx.cloudflare.net; dmarc=fail (x; dmarc=pass) reason=\"dmarc=pass\"",
+    "mx.cloudflare.net; dmarc=fail; dkim=pass header.d=gmail.com.evil.net",
+    "mx.cloudflare.net; dmarc=pass header.from=other.com",
+  ]) {
+    expect(senderVerified(value, "a@gmail.com", 1), value).toBe(false);
+  }
+  // A parent domain aligns; a bare top-level domain doesn't.
+  expect(senderVerified("mx.cloudflare.net; dmarc=fail; dkim=pass header.d=example.com", "a@mail.example.com", 1)).toBe(true);
+  expect(senderVerified("mx.cloudflare.net; dmarc=fail; dkim=pass header.d=com", "a@example.com", 1)).toBe(false);
+  expect(senderVerified("mx.cloudflare.net; spf=pass smtp.mailfrom=bounce@gmail.com", "a@gmail.com", 1)).toBe(true);
+  // Cloudflare's fail, joined with a value the sender wrote: only the first counts.
+  for (const tail of ["; dmarc=pass", "(c) x; dmarc=pass", "a b; dmarc=pass"]) {
+    expect(senderVerified(cloudflareResults(`mx.cloudflare.net; dmarc=fail, ${tail}`), "a@gmail.com", 1), tail).toBe(false);
+  }
+  // A comma inside Cloudflare's own comment doesn't cut it short.
+  expect(
+    senderVerified(cloudflareResults("mx.cloudflare.net; spf=pass (a comment, with a comma) smtp.mailfrom=a@gmail.com"), "a@gmail.com", 1),
+  ).toBe(true);
+});
+
+test("a From line names one mailbox when one \"@\" sits outside its quoted name and comments", () => {
+  expect(oneMailbox('"avery@outlook.com" <avery@outlook.com>')).toBe(true);
+  expect(oneMailbox("Avery <avery@outlook.com> (avery@old.com)")).toBe(true);
+  expect(oneMailbox("avery@outlook.com")).toBe(true);
+  expect(oneMailbox("a@x.test, b@y.test")).toBe(false);
+  expect(oneMailbox("Avery @ Bloom <a@bloom.test>")).toBe(false);
+  expect(oneMailbox("")).toBe(false);
+});
+
+test("Message-IDs are read with or without brackets, and hash the same either way", () => {
+  expect(messageIds("<a@b> <c@d>")).toEqual(["a@b", "c@d"]);
+  expect(messageIds("a@b")).toEqual(["a@b"]);
+  expect(messageIds("not-an-id")).toEqual([]);
+  expect(mailHash("<a@b>")).toBe(mailHash("a@b"));
+  expect(mailHash("<a@b>")).toMatch(/^[0-9a-f]{32}$/);
+  expect(mailHash("")).toBeUndefined();
+  expect(mailHash("   ")).toBeUndefined();
+  expect(mailKey("p1", "h1")).toBe("mail-p1-h1");
+});
+
+test("list mail and machine senders are known", () => {
+  expect(isListMail({ "List-Unsubscribe": "<mailto:u@x>" })).toBe(true);
+  expect(isListMail({ "list-id": "news.x" })).toBe(true);
+  expect(isListMail({ Subject: "Hi" })).toBe(false);
+  for (const a of ["noreply@x.com", "No-Reply@x.com", "do-not-reply@x.com", "mailer-daemon@x.com", "bounces+abc@x.com", "notifications@x.com"]) {
+    expect(isMachineSender(a), a).toBe(true);
+  }
+  for (const a of ["info@x.com", "hello@x.com", "contact@x.com", "avery@x.com"]) expect(isMachineSender(a), a).toBe(false);
+});
+
+test("a parsed message's headers: the first of each name, and how many there were", () => {
+  const { headers, counts } = headerRecord([
+    { key: "From", value: "a@x.com" },
+    { key: "from", value: "b@x.com" },
+    { key: "Subject", value: "Hi" },
+  ]);
+  expect(headers).toEqual({ from: "a@x.com", subject: "Hi" });
+  expect(counts).toEqual({ from: 2, subject: 1 });
+  // A name written with stray spaces is the same name.
+  expect(headerRecord([{ key: "From", value: "a@x.com" }, { key: "From ", value: "b@x.com" }]).counts.from).toBe(2);
+});
+
+test("a From line is plain when every reader takes the same address from it", () => {
+  for (const v of ["Name <a@b.com>", "a@b.com", '"a@b.com" <a@b.com>', '"Last, First" <a@b.com>', "=?utf-8?Q?Jos=C3=A9?= <a@b.com>"]) {
+    expect(plainFromLine(v), v).toBe(true);
+  }
+  for (const v of ['\\"<x@y.com>" <a@b.com>', "(c) <a@b.com>", "a@b.com (Name)", '"<x@y.com>" <a@b.com>', "<a@b.com> <c@d.com>"]) {
+    expect(plainFromLine(v), v).toBe(false);
+  }
+});
+
+test("a sender's display name is kept clean and short", () => {
+  // A stranger's whole header can't make it slow.
+  const started = Date.now();
+  displayName(`x${"'".repeat(2_000_000)}y`);
+  expect(Date.now() - started).toBeLessThan(100);
+  expect(displayName('"Avery Lee"')).toBe("Avery Lee");
+  expect(displayName("  Avery\n\tLee ")).toBe("Avery Lee");
+  expect(displayName("a@b.com")).toBeNull();
+  // A name holding an address would read as the sender's own wherever it's shown.
+  expect(displayName("Avery <avery@client.com>")).toBeNull();
+  expect(displayName("Avery <Lee>")).toBe("Avery Lee");
+  expect(displayName("")).toBeNull();
+  expect(displayName("x".repeat(5000))).toHaveLength(200);
+});
+
+test("filing mail to julian@ needs a secret of 32 characters or more", () => {
+  const saved = process.env.MAIL_FILING_SECRET;
+  try {
+    delete process.env.MAIL_FILING_SECRET;
+    expect(mailFilingEnabled()).toBe(false);
+    process.env.MAIL_FILING_SECRET = "short";
+    expect(mailFilingEnabled()).toBe(false);
+    process.env.MAIL_FILING_SECRET = "x".repeat(32);
+    expect(mailFilingEnabled()).toBe(true);
+  } finally {
+    if (saved === undefined) delete process.env.MAIL_FILING_SECRET;
+    else process.env.MAIL_FILING_SECRET = saved;
+  }
 });

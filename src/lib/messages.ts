@@ -1,10 +1,11 @@
 // The per-project message thread (client_messages): every email the site sends
 // a client, its delivery status, replies that come back through the project's
-// reply address, and messages posted in the portal. Server-only, service-role.
+// reply address, mail to julian@ filed by the Email Worker, and messages
+// posted in the portal. Server-only, service-role.
 
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { db, isClientsStoreConfigured, isRecordId } from "@/lib/clients";
+import { db, isClientsStoreConfigured, isRecordId, normalizeEmail, openProjectFor } from "@/lib/clients";
 import type { SentEmail } from "@/lib/next-step";
 import { CLIENT_VISIBLE, fromClient, visibleToClient } from "@/lib/message-visibility";
 import { missingColumn } from "@/lib/missing-column";
@@ -21,7 +22,9 @@ export type MessageKind =
   | "portal"
   | "imported"
   // A repeat inquiry from the site's form, on a project that already existed.
-  | "inquiry";
+  | "inquiry"
+  // Mail to julian@, filed by the Email Worker (src/lib/email/direct.ts).
+  | "direct";
 export type MessageStatus =
   | "sent"
   | "delivered"
@@ -345,19 +348,63 @@ export type ThreadProject = {
   collaboratorEmails: string[];
 };
 
+// What a thread's handling reads of its project.
+const THREAD_SELECT =
+  "id, email, status, clientName:client_name, projectName:project_name, serviceType:service_type, eventDate:event_date, collaboratorEmails:collaborator_emails";
+const threadProject = (data: unknown): ThreadProject | null => {
+  if (!data) return null;
+  const row = data as ThreadProject;
+  return { ...row, collaboratorEmails: row.collaboratorEmails ?? [] };
+};
+
 export async function findProjectByReplyToken(token: string): Promise<ThreadProject | null> {
   if (!isClientsStoreConfigured() || !token) return null;
+  const { data, error } = await db().from("client_records").select(THREAD_SELECT).eq("reply_token", token).maybeSingle();
+  if (error) throw error;
+  return threadProject(data);
+}
+
+export async function getThreadProject(id: string): Promise<ThreadProject | null> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
+  const { data, error } = await db().from("client_records").select(THREAD_SELECT).eq("id", id).maybeSingle();
+  if (error) throw error;
+  return threadProject(data);
+}
+
+// ── Mail to julian@ ──
+
+// The project whose thread holds a message with one of these Message-IDs (the
+// ones a reply names in In-Reply-To and References), the newest first. Ids
+// are kept as each provider gave them, with or without angle brackets.
+export async function findProjectByMessageIds(ids: string[]): Promise<ThreadProject | null> {
+  if (!isClientsStoreConfigured() || !ids.length) return null;
+  const variants = [...new Set(ids.flatMap((id) => [id, `<${id}>`]))];
+  const { data, error } = await db()
+    .from(TABLE)
+    .select("projectId:project_id")
+    .in("message_id", variants)
+    .order("sent_at", { ascending: false })
+    .limit(1);
+  if (error) throw error;
+  const projectId = (data?.[0] as { projectId?: string } | undefined)?.projectId;
+  return projectId ? getThreadProject(projectId) : null;
+}
+
+// The project mail from this address belongs to: their open one (any
+// service, a lost lead's after the rest), else their newest of any status, so
+// a past client's note still lands on their own thread.
+export async function threadProjectForSender(email: string): Promise<ThreadProject | null> {
+  if (!isClientsStoreConfigured() || !email) return null;
+  const open = await openProjectFor<ThreadProject & { status?: string }>(THREAD_SELECT, email, undefined);
+  if (open) return threadProject(open);
   const { data, error } = await db()
     .from("client_records")
-    .select(
-      "id, email, clientName:client_name, projectName:project_name, serviceType:service_type, eventDate:event_date, collaboratorEmails:collaborator_emails",
-    )
-    .eq("reply_token", token)
-    .maybeSingle();
+    .select(THREAD_SELECT)
+    .eq("email", normalizeEmail(email))
+    .order("updated_at", { ascending: false })
+    .limit(1);
   if (error) throw error;
-  if (!data) return null;
-  const row = data as unknown as ThreadProject;
-  return { ...row, collaboratorEmails: row.collaboratorEmails ?? [] };
+  return threadProject(data?.[0]);
 }
 
 // The owner's own recent writing to clients (composed here, answered from

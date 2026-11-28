@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 import { WEBHOOK_SECRET } from "./tests/e2e/support/webhook-sign";
 import { AUTH_SECRET } from "./tests/e2e/support/auth-secret";
+import { MAIL_FILING_SECRET } from "./tests/e2e/support/mail-filing-secret";
 
 // The suite only ever talks to stand-ins. Provider calls (Resend, the AI
 // provider, Twilio) go to tests/e2e/support/fake-providers.mjs, and the client
@@ -59,6 +60,7 @@ export default defineConfig({
         RESEND_BASE_URL: FAKE_URL,
         RESEND_WEBHOOK_SECRET: WEBHOOK_SECRET,
         RESEND_INBOUND_DOMAIN: "in.example.test",
+        MAIL_FILING_SECRET,
         GROQ_API_KEY: "gsk_fake_e2e",
         AI_BASE_URL: FAKE_URL,
         AI_MODEL: "",

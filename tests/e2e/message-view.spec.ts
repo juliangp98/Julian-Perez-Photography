@@ -58,6 +58,10 @@ test("the client sees their own writing and what Julian sent them, and nothing f
   expect(out({ kind: "imported" })).toBe(false);
 
   expect(fromClient({ direction: "in", channel: "email", kind: "reply", fromAddr: "avery@example.com" }, undefined)).toBe(false);
+  // Mail to julian@ filed by the Email Worker follows the same address rule.
+  expect(msg({ kind: "direct", fromAddr: "Avery <avery@example.com>" })).toBe(true);
+  expect(msg({ kind: "direct", fromAddr: "Planner <planner@events.test>" })).toBe(false);
+  expect(msg({ kind: "direct", fromAddr: "avery@example.com", status: "unverified" })).toBe(false);
   expect(addressesIn('"Smith, Avery" <A@x.com>; b@y.com')).toEqual(["a@x.com", "b@y.com"]);
 });
 

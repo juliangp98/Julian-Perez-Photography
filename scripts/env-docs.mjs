@@ -51,6 +51,19 @@ function renderConfigDoc(settings = SETTINGS) {
     "5. Client mail comes from `Julian Perez <julian@julianperezphotography.com>` and the site's alerts to you from noreply@ on the same domain. If `RESEND_FROM` is set in Vercel to another address, change it or delete it so this default applies.",
     "",
     "Until step 3, sends are still recorded on each thread, and replies reach julian@ (your inbox) rather than the thread.",
+    "",
+    "## Mail to julian@",
+    "",
+    "An Email Worker on julian@'s Email Routing rule (`workers/mail-filing`) forwards every message to your Gmail as before, then hands it to the site, which files it on the sender's project thread, or starts a new inquiry when a stranger's email reads like one.",
+    "",
+    "1. Generate a secret in your own terminal: `openssl rand -hex 32`.",
+    "2. Set it as `MAIL_FILING_SECRET` in Vercel (Production) and redeploy. The Links page's Cloudflare card reads Configured.",
+    "3. Deploy the Worker: `npx wrangler@4 login`, then `npx wrangler@4 deploy --config workers/mail-filing/wrangler.toml`.",
+    "4. Set its secrets, each with `--config workers/mail-filing/wrangler.toml`: `npx wrangler@4 secret put FILING_SECRET` (the same value) and `npx wrangler@4 secret put FORWARD_TO` (the Gmail address julian@ forwards to now).",
+    "5. In Cloudflare, Email Routing, Routing rules: edit the existing julian@ rule's action to \"Send to a Worker\" and choose `mail-filing`. Edit it; don't add a second rule.",
+    "6. Test from an address of your own that isn't your Gmail, isn't an admin address and isn't on any project.",
+    "",
+    "To roll back, set the rule back to \"Send to an email\" with your Gmail, then unset `MAIL_FILING_SECRET` and redeploy.",
   );
   return out.join("\n") + "\n";
 }
