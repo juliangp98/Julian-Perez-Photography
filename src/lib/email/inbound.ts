@@ -239,9 +239,11 @@ export function cloudflareResults(value: string | null | undefined): string {
 }
 
 // Whether Cloudflare's result says the mail really came from its From
-// domain: the first DMARC result passed (for that domain, when it names one),
-// or the first SPF result or any DKIM result passed for that domain or a
-// parent of it. A message with more than one From header is never verified.
+// domain: the first DMARC result passed and names that domain (Cloudflare's
+// always does, as header.from); or the first SPF result for the envelope
+// sender (smtp.mailfrom; Cloudflare checks the server's name first, as
+// smtp.helo) or any DKIM result passed for that domain or a parent of it. A
+// message with more than one From header is never verified.
 export function senderVerified(results: string, from: string, fromHeaderCount: number): boolean {
   const address = addressOf(from);
   const domain = domainPart(address);
@@ -249,10 +251,8 @@ export function senderVerified(results: string, from: string, fromHeaderCount: n
   const { segments } = authSegments(results);
   const aligned = (d: string) => d.includes(".") && (d === domain || domain.endsWith(`.${d}`));
   const dmarc = segments.find((s) => s.method === "dmarc");
-  if (dmarc?.result === "pass" && (!dmarc.props["header.from"] || dmarc.props["header.from"] === domain)) {
-    return true;
-  }
-  const spf = segments.find((s) => s.method === "spf");
+  if (dmarc?.result === "pass" && dmarc.props["header.from"] === domain) return true;
+  const spf = segments.find((s) => s.method === "spf" && "smtp.mailfrom" in s.props);
   if (spf?.result === "pass" && aligned(domainPart(spf.props["smtp.mailfrom"]))) return true;
   return segments.some(
     (s) => s.method === "dkim" && s.result === "pass" && aligned(domainPart(s.props["header.d"] ?? s.props["header.i"])),

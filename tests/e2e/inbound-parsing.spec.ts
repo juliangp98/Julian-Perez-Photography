@@ -144,6 +144,40 @@ test("trusts only Cloudflare's own result, the first of any joined", () => {
 
 test("a sender is verified by the first DMARC or SPF result, or a DKIM pass, for their own domain", () => {
   expect(senderVerified(CF, "Avery <a@gmail.com>", 1)).toBe(true);
+  // Cloudflare's own header as it arrives: the server name's SPF result first,
+  // the sender's second, and DMARC naming the sender's domain.
+  const live =
+    "mx.cloudflare.net; dkim=pass header.d=gmail.com header.s=s1 header.b=abc123; dmarc=pass header.from=gmail.com policy.dmarc=none; spf=none (mx.cloudflare.net: no SPF records found for postmaster@mail.example) smtp.helo=mail.example; spf=pass (mx.cloudflare.net: domain of a@gmail.com designates 2607:f8b0::1 as permitted sender) smtp.mailfrom=a@gmail.com; arc=pass smtp.remote-ip=\"2607:f8b0::1\"";
+  expect(cloudflareResults(live)).toBe(live);
+  expect(senderVerified(cloudflareResults(live), "a@gmail.com", 1)).toBe(true);
+  // DMARC alone: no DKIM, and the first SPF result is the server name's.
+  expect(
+    senderVerified(
+      "mx.cloudflare.net; dkim=none; dmarc=pass header.from=gmail.com policy.dmarc=none; spf=none (x) smtp.helo=mail.example; spf=fail smtp.mailfrom=a@gmail.com",
+      "a@gmail.com",
+      1,
+    ),
+  ).toBe(true);
+  // A sending service signing for a child domain passes only through DMARC.
+  expect(
+    senderVerified(
+      "mx.cloudflare.net; dkim=pass header.d=em.example.com; spf=pass smtp.mailfrom=b@em.example.com; dmarc=pass header.from=example.com",
+      "a@example.com",
+      1,
+    ),
+  ).toBe(true);
+  // DMARC's header.from is the From domain exactly, in any case.
+  expect(senderVerified("mx.cloudflare.net; dmarc=pass header.from=mail.example.com", "a@mail.example.com", 1)).toBe(true);
+  expect(senderVerified("mx.cloudflare.net; dmarc=pass header.from=example.com", "a@mail.example.com", 1)).toBe(false);
+  expect(senderVerified("mx.cloudflare.net; dmarc=pass header.from=Gmail.com", "a@gmail.com", 1)).toBe(true);
+  // SPF alone, as Cloudflare writes it: the server name's result first, then the sender's.
+  const spfOnly = (mailfrom: string) =>
+    `mx.cloudflare.net; dkim=none; dmarc=none header.from=venue.example policy.dmarc=none; spf=none (x) smtp.helo=mail.venue.example; ${mailfrom}`;
+  expect(senderVerified(spfOnly("spf=pass (x) smtp.mailfrom=a@venue.example"), "a@venue.example", 1)).toBe(true);
+  // The first result for the sender counts; a later pass doesn't.
+  expect(
+    senderVerified(spfOnly("spf=fail smtp.mailfrom=a@venue.example; spf=pass smtp.mailfrom=a@venue.example"), "a@venue.example", 1),
+  ).toBe(false);
   expect(senderVerified(CF, "a@other.com", 1)).toBe(false);
   // Two From headers, or none.
   expect(senderVerified(CF, "a@gmail.com", 2)).toBe(false);
@@ -156,6 +190,8 @@ test("a sender is verified by the first DMARC or SPF result, or a DKIM pass, for
     "mx.cloudflare.net; dmarc=fail (x; dmarc=pass) reason=\"dmarc=pass\"",
     "mx.cloudflare.net; dmarc=fail; dkim=pass header.d=gmail.com.evil.net",
     "mx.cloudflare.net; dmarc=pass header.from=other.com",
+    // A DMARC pass must name the sender's domain, as Cloudflare's does.
+    "mx.cloudflare.net; dmarc=pass",
   ]) {
     expect(senderVerified(value, "a@gmail.com", 1), value).toBe(false);
   }
