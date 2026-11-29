@@ -1,6 +1,7 @@
 -- The whole client store, idempotent: run it in the Supabase SQL editor on a
 -- new project or an existing one (production and the separate test project
--- alike). Every statement is safe to re-run.
+-- alike). Every statement is safe to re-run, except the column drops near the
+-- end; see their note.
 --
 -- Access is service-role only: RLS is on and no policies exist, so nothing but
 -- the server's SUPABASE_SERVICE_ROLE_KEY can read or write these tables.
@@ -19,7 +20,6 @@ create table if not exists client_records (
   package text,
   bundle_id uuid,
   bundle_label text,
-  gallery_url text,
   project_name text,
   source text default 'manual',
   event_date text,
@@ -28,15 +28,11 @@ create table if not exists client_records (
   guest_count integer,
   budget text,
   plan_summary text,
-  client_notes text,
-  client_notes_reply text,
   questionnaire_snapshot text,
   documents jsonb not null default '[]'::jsonb,
   inquiry_message text,
   referral text,
   status_history jsonb not null default '[]'::jsonb,
-  last_client_update timestamptz,
-  internal_notes text,
   collaborators jsonb not null default '[]'::jsonb,
   collaborator_emails text[] not null default '{}',
   created_at timestamptz not null default now(),
@@ -47,10 +43,7 @@ create table if not exists client_records (
 -- skips an existing table, so these bring an older one up to date.
 alter table client_records add column if not exists bundle_id uuid;
 alter table client_records add column if not exists bundle_label text;
-alter table client_records add column if not exists gallery_url text;
 alter table client_records add column if not exists project_name text;
-alter table client_records add column if not exists client_notes text;
-alter table client_records add column if not exists client_notes_reply text;
 alter table client_records add column if not exists collaborators jsonb not null default '[]'::jsonb;
 alter table client_records add column if not exists collaborator_emails text[] not null default '{}';
 
@@ -119,25 +112,6 @@ create table if not exists app_settings (
 );
 alter table app_settings enable row level security;
 
--- Portal notes and the owner's reply to them used to live on the record. They
--- now belong to the thread; this copies any existing ones over once.
-insert into client_messages (project_id, direction, channel, kind, body_text, status, sent_at)
-select r.id, 'in', 'portal', 'portal', r.client_notes, 'received', coalesce(r.last_client_update, r.updated_at)
-from client_records r
-where coalesce(trim(r.client_notes), '') <> ''
-  and not exists (
-    select 1 from client_messages m
-    where m.project_id = r.id and m.kind = 'portal' and m.body_text = r.client_notes
-  );
-insert into client_messages (project_id, direction, channel, kind, body_text, status, sent_at)
-select r.id, 'out', 'portal', 'portal', r.client_notes_reply, 'sent', r.updated_at
-from client_records r
-where coalesce(trim(r.client_notes_reply), '') <> ''
-  and not exists (
-    select 1 from client_messages m
-    where m.project_id = r.id and m.kind = 'portal' and m.body_text = r.client_notes_reply
-  );
-
 -- Follow-ups, the date hold and how the client will pay. One next follow-up
 -- per project; the hold is the day a held date opens again.
 alter table client_records add column if not exists follow_up_at date;
@@ -189,22 +163,25 @@ returns void language sql as $$
   where id = p_id
 $$;
 
--- Removing a gallery entry also clears the retired gallery_url column, so the
--- copy further down can't bring the link back on a later run of this file.
-create or replace function remove_document(p_id uuid, p_doc_id text)
-returns void language sql as $$
-  update client_records
-  set documents = coalesce(
-        (select jsonb_agg(d order by ord)
-         from jsonb_array_elements(documents) with ordinality as t(d, ord)
-         where d->>'id' is distinct from p_doc_id),
-        '[]'::jsonb),
-      gallery_url = case when exists (
-          select 1 from jsonb_array_elements(documents) d
-          where d->>'id' = p_doc_id and d->>'type' = 'gallery')
-        then null else gallery_url end,
-      updated_at = now()
-  where id = p_id
+-- Removing an entry answers with the entry it removed, read by the same
+-- statement that removes it, or null when the project doesn't list it, so of
+-- two removals of one entry at once only one gets it back. Dropped first: an
+-- earlier version returned nothing, and a function's return type can't be
+-- changed in place.
+drop function if exists remove_document(uuid, text);
+create function remove_document(p_id uuid, p_doc_id text) returns jsonb language sql as $$
+  with target as (
+    select (select d from jsonb_array_elements(r.documents) d where d->>'id' = p_doc_id limit 1) as entry
+    from client_records r where r.id = p_id),
+  changed as (
+    update client_records
+    set documents = coalesce((select jsonb_agg(d order by ord)
+                              from jsonb_array_elements(documents) with ordinality as t(d, ord)
+                              where d->>'id' is distinct from p_doc_id), '[]'::jsonb),
+        updated_at = now()
+    where id = p_id and documents @> jsonb_build_array(jsonb_build_object('id', p_doc_id))
+    returning id)
+  select target.entry from target, changed
 $$;
 
 -- Merges p_patch into one entry; a null in the patch clears that key.
@@ -241,21 +218,6 @@ set documents = (
 where jsonb_typeof(r.documents) = 'array'
   and exists (
     select 1 from jsonb_array_elements(r.documents) d where not (d ? 'id'));
-
--- The gallery link used to be its own column. It is now a 'gallery' entry in
--- the documents array; this copies an existing one over. A project qualifies
--- again only while the column still holds a link that was never removed.
-update client_records r
-set documents = r.documents || jsonb_build_array(jsonb_build_object(
-  'id', gen_random_uuid()::text,
-  'type', 'gallery',
-  'label', 'Gallery',
-  'url', trim(r.gallery_url),
-  'uploadedBy', 'julian',
-  'uploadedAt', to_char(r.updated_at at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))
-where coalesce(trim(r.gallery_url), '') <> ''
-  and not exists (
-    select 1 from jsonb_array_elements(r.documents) d where d->>'type' = 'gallery');
 
 -- Tell the API layer about the new columns and functions straight away.
 notify pgrst, 'reload schema';
@@ -461,22 +423,16 @@ $$;
 revoke execute on function set_status(uuid, text, text, jsonb, boolean) from public, anon, authenticated;
 grant execute on function set_status(uuid, text, text, jsonb, boolean) to service_role;
 
--- The private notes box is now the activity log. Notes kept in the box become
--- the log's first entry, marked as such and undated. A project qualifies again
--- only if its box holds text the log doesn't have yet; a run after the deploy
--- then replaces the earlier copy with the box's last edit, so nothing shows
--- twice.
-update client_records
-set status_history = jsonb_build_array(
-      jsonb_build_object('kind', 'note', 'from', 'internal-notes', 'status', status, 'note', internal_notes)
-    ) || coalesce(
-      (select jsonb_agg(e order by i)
-       from jsonb_array_elements(coalesce(status_history, '[]'::jsonb)) with ordinality as t(e, i)
-       where e->>'from' is distinct from 'internal-notes'),
-      '[]'::jsonb
-    )
-where coalesce(btrim(internal_notes), '') <> ''
-  and not coalesce(status_history, '[]'::jsonb)
-    @> jsonb_build_array(jsonb_build_object('from', 'internal-notes', 'note', internal_notes));
+-- Retired columns: the gallery link (now a 'gallery' entry in the documents
+-- array), the portal notes and the owner's reply (now on the thread), the
+-- private notes box (now the activity log's first entry) and the client's last
+-- edit time. The code stops reading a column first, and only then is it
+-- dropped. Production runs these only as phase 2, after the deploy is live and
+-- checked. Never run the whole file while a deploy that reads them is live.
+alter table client_records drop column if exists gallery_url;
+alter table client_records drop column if exists client_notes;
+alter table client_records drop column if exists client_notes_reply;
+alter table client_records drop column if exists internal_notes;
+alter table client_records drop column if exists last_client_update;
 
 notify pgrst, 'reload schema';

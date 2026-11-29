@@ -11,10 +11,10 @@
 // isn't wired up, so capture + the portal degrade gracefully without env.
 //
 // Privacy boundary: the safe projection (`safeSelect()`) is what the portal
-// lists — it omits `internal_notes`, `budget`, `status_history`, inquiry
-// context, and meta timestamps, so those never reach a client. The statuses
-// in the log (no notes or timestamps) reach portal pages only through
-// listStageFacts, with the other stage facts it lists. The
+// lists — it omits `budget`, `status_history` (the activity log, with the
+// owner's notes), inquiry context, and meta timestamps, so those never reach a
+// client. The statuses in the log (no notes or timestamps) reach portal pages
+// only through listStageFacts, with the other stage facts it lists. The
 // questionnaire snapshot is held out of the list and layered onto the
 // single-project reads: the client's own answers in full, and for a second
 // photographer only the answers about the shoot. Portal reads are additionally
@@ -38,6 +38,7 @@ import type { AiResults, SavedAiKind, SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
 import { studioToday } from "@/lib/field-format";
 import { sentTemplates, shootPassed, stillReserving, type SentEmail } from "@/lib/next-step";
+import { canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
 const TABLE = "client_records";
 
@@ -122,7 +123,6 @@ export type ClientRecordSafe = {
   guestCount?: number;
   planSummary?: string;
   documents?: ClientDocumentEntry[];
-  lastClientUpdate?: string;
   bundleId?: string;
   bundleLabel?: string;
   projectName?: string;
@@ -143,14 +143,15 @@ export type ClientRecordSafe = {
 // Column projections. Columns are aliased snake_case → camelCase.
 //
 // What any portal viewer may read: the client, or a second photographer with
-// read access. internal_notes / budget / status_history / inquiry_message /
-// referral / source / created_at / updated_at are deliberately NOT selected —
-// this is the privacy boundary, enforced at the query.
+// read access. budget / status_history (the activity log, with the owner's
+// notes) / inquiry_message / referral / source / created_at / updated_at are
+// deliberately NOT selected — this is the privacy boundary, enforced at the
+// query.
 const VIEWER_SELECT_BASE =
   "id, clientName:client_name, email, phone, partnerName:partner_name, status, serviceType:service_type, eventDate:event_date, secondaryDates:secondary_dates, locations, guestCount:guest_count, planSummary:plan_summary, documents";
 // What the client also reads about their own booking. A second photographer
 // gets none of it.
-const CLIENT_SELECT_EXTRA = ", package, lastClientUpdate:last_client_update";
+const CLIENT_SELECT_EXTRA = ", package";
 // Admin-only columns, layered onto the safe projection for the full read.
 const FULL_SELECT_EXTRA =
   ", budget, source, questionnaireSnapshot:questionnaire_snapshot, inquiryMessage:inquiry_message, referral, statusHistory:status_history, createdAt:created_at, updatedAt:updated_at";
@@ -1025,13 +1026,22 @@ export async function setHold(id: string, until: string | null): Promise<void> {
 // Add a link or file to a project. The entry gets its id and timestamp here. A
 // kind that marks a milestone (highlights, the gallery) also moves the project
 // forward to that stage; nothing is sent to the client.
+//
+// `storeHost` is the site's own Blob store (blobStoreHost in src/lib/blob.ts,
+// passed in because that module reads this one). A project file in it is kept
+// by its canonical address in one spelling (normalFileUrl), so a pasted
+// `?download=1` or `#...` form, or another percent-encoding of the same path,
+// is stored the same way; any other link is stored as given.
 export async function addDocument(
   id: string,
   doc: Omit<ClientDocumentEntry, "id" | "uploadedAt">,
+  storeHost: string | null = null,
 ): Promise<void> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return;
+  const canonical = canonicalFileUrl(doc.url);
   const entry: ClientDocumentEntry = {
     ...doc,
+    url: isProjectFile(canonical, storeHost) ? normalFileUrl(canonical) : doc.url,
     id: randomUUID(),
     uploadedAt: nowIso(),
   };
@@ -1043,14 +1053,52 @@ export async function addDocument(
   }
 }
 
-// Take one entry off the project. An uploaded file itself stays in storage.
-export async function removeDocument(id: string, docId: string): Promise<void> {
-  if (!isClientsStoreConfigured() || !isRecordId(id)) return;
-  const { error } = await db().rpc("remove_document", {
+// Take one entry off the project, answering the entry removed: null when the
+// project doesn't list it (a stale id, or a removal at the same moment got
+// there first). The read and the removal are one statement (remove_document in
+// supabase/schema.sql); a store still on the version that answered nothing
+// reads as null. The file behind the entry stays in storage unless the caller
+// discards it (discardStoredFile in src/lib/blob.ts).
+export async function removeDocument(
+  id: string,
+  docId: string,
+): Promise<ClientDocumentEntry | null> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
+  const { data, error } = await db().rpc("remove_document", {
     p_id: id,
     p_doc_id: docId,
   });
   if (error) throw error;
+  const removed = data as Partial<ClientDocumentEntry> | null;
+  return removed && typeof removed === "object" && typeof removed.url === "string"
+    ? (removed as ClientDocumentEntry)
+    : null;
+}
+
+// Whether any project's links and files list exactly this address, leaving out
+// `exceptProjectId` (a project about to go). Throws when the store can't be
+// asked, so a failed check is never read as "not listed".
+export async function fileListed(url: string, exceptProjectId?: string): Promise<boolean> {
+  if (!isClientsStoreConfigured()) throw new Error("The client store isn't configured.");
+  // A JSON string: an array value would be sent as a Postgres array literal.
+  let query = db()
+    .from(TABLE)
+    .select("id")
+    .contains("documents", JSON.stringify([{ url }]))
+    .limit(1);
+  if (exceptProjectId && isRecordId(exceptProjectId)) query = query.neq("id", exceptProjectId);
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+// One project's links and files, and nothing else from the row. Empty for an
+// id that can't be a project, or no such project.
+export async function documentsOf(id: string): Promise<ClientDocumentEntry[]> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return [];
+  const { data, error } = await db().from(TABLE).select("documents").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return Array.isArray(data?.documents) ? (data.documents as ClientDocumentEntry[]) : [];
 }
 
 // Change one entry: its label, or an invoice's due and paid dates. A null
@@ -1171,9 +1219,7 @@ export async function updateClientFields(
     const v = fields[k];
     if (v !== undefined) patch[EDITABLE_COLUMN[k]] = v;
   }
-  const ts = nowIso();
-  patch.updated_at = ts;
-  patch.last_client_update = ts;
+  patch.updated_at = nowIso();
   const { error } = await db().from(TABLE).update(patch).eq("id", id);
   if (error) throw error;
 }
@@ -1438,7 +1484,9 @@ export async function clearBundleAdmin(projectId: string): Promise<void> {
 }
 
 // Permanently delete one project row (admin-only). No-ops cleanly when the
-// store isn't configured. Bundle siblings are unaffected — only this row goes.
+// store isn't configured. Bundle siblings are unaffected — only this row goes,
+// and the stored files its entries point to are the caller's to deal with
+// first (documentsOf lists them).
 export async function deleteClient(id: string): Promise<void> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return;
   const { error } = await db().from(TABLE).delete().eq("id", id);

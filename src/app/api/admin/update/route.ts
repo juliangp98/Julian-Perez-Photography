@@ -10,15 +10,20 @@
 // refused (409) when another copy saved the notes since. It also takes a
 // follow-up set, moved or cleared (from the project page or the Today list),
 // a Today row marked handled or snoozed, a dated note for the activity log,
-// and a pipeline email noted as sent another way. Removing an entry takes it off the project; an uploaded file itself
-// stays in storage. Nothing here emails the client; telling them is a Compose
-// email.
+// and a pipeline email noted as sent another way. Removing an entry takes it
+// off the project. With `deleteFile`, which the Links tab sends once its
+// prompt has said so, a file the site stored for the project
+// (src/lib/uploads.ts) is deleted from storage too, unless another project
+// still lists it; the answer's `file` says what happened to it, and the
+// removal stands either way. Nothing here emails the client; telling them is a
+// Compose email.
 
 export const runtime = "nodejs";
 
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute } from "@/lib/api-route";
+import { blobStoreHost, discardStoredFile } from "@/lib/blob";
 import {
   addDocument,
   addNote,
@@ -30,6 +35,7 @@ import {
   saveCall,
   setFollowUp,
   updateClientAdmin,
+  type ClientDocumentEntry,
 } from "@/lib/clients";
 import { CALL_ANSWER_MAX, CALL_NOTES_MAX, SUMMARY_PART_MAX } from "@/lib/calls";
 import {
@@ -106,6 +112,10 @@ const schema = z.object({
     })
     .optional(),
   removeDocumentId: documentId.optional(),
+  // With a removal: delete the entry's file from storage as well, when it's
+  // one the site stored for the project. A tab whose prompt didn't say so
+  // leaves it out, and the removal only unlinks.
+  deleteFile: z.literal(true).optional(),
   // The discovery call's notes as typed: only the answers that changed, the
   // question each was typed under, the save they were typed against, and the
   // open copy of the Call tab they came from with its count of saves.
@@ -173,6 +183,7 @@ export const POST = defineRoute({
     fields,
     addDocument: add,
     removeDocumentId,
+    deleteFile,
     patchDocument: patch,
     call,
     callSummary,
@@ -243,16 +254,21 @@ export const POST = defineRoute({
       }
     }
 
+    let removed: ClientDocumentEntry | null = null;
     try {
       if (add) {
         const { dueAt, ...entry } = add;
-        await addDocument(id, {
-          ...entry,
-          ...(add.type === "invoice" && dueAt ? { dueAt } : {}),
-          uploadedBy: "julian",
-        });
+        await addDocument(
+          id,
+          {
+            ...entry,
+            ...(add.type === "invoice" && dueAt ? { dueAt } : {}),
+            uploadedBy: "julian",
+          },
+          blobStoreHost(),
+        );
       }
-      if (removeDocumentId) await removeDocument(id, removeDocumentId);
+      if (removeDocumentId) removed = await removeDocument(id, removeDocumentId);
       if (patch) {
         const { id: docId, ...changes } = patch;
         await patchDocument(id, docId, changes);
@@ -264,6 +280,12 @@ export const POST = defineRoute({
       return apiError(500, "Couldn't save that link. Try again.");
     }
 
-    return { ok: true };
+    // The removed entry's file, after the entry is gone: a Blob failure is
+    // reported (at warning) and answered as `file`, never as a failed removal.
+    const file =
+      removed && deleteFile
+        ? await discardStoredFile(removed.url, { route: "admin/update", level: "warning" })
+        : null;
+    return { ok: true, ...(file ? { file } : {}) };
   },
 });

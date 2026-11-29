@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { patchProject, readProject } from "./support/test-store";
+import { newProject as createProject, patchProject, readProject, type NewProjectOptions } from "./support/test-store";
 import { services } from "../../src/lib/services-data";
 import {
   SERVICE_FAMILY,
@@ -92,15 +92,8 @@ test("call notes: an answer must be under a guide's key", async ({ adminRequest:
   expect(res.status()).toBe(400);
 });
 
-async function newProject(request: APIRequestContext, tag: string, serviceType = "weddings") {
-  const email = `e2e-call-${tag}-${Date.now()}@example.com`;
-  const res = await request.post("/api/admin/create-project", {
-    data: { email, clientName: "E2E Call", serviceType, eventDate: "2027-09-18", force: true },
-  });
-  const { id } = await res.json();
-  expect(id, "the project was created").toBeTruthy();
-  return { id: id as string, email };
-}
+const newProject = (request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) =>
+  createProject(request, `Call ${tag}`, { eventDate: "2027-09-18", ...opts });
 
 const callTab = (page: Page, id: string) => page.goto(`/admin/projects/${id}?tab=call`);
 
@@ -115,7 +108,7 @@ test("the Call tab shows the guide for each kind of shoot, without the AI", asyn
     ["newborn", "Get to know the family"],
     ["corporate-headshots", "Get to know the business"],
   ] as const) {
-    const p = await newProject(adminRequest, service, service);
+    const p = await newProject(adminRequest, service, { serviceType: service });
     await callTab(page, p.id);
     await expect(page.getByRole("link", { name: "Call", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByText(heading, { exact: true })).toBeVisible();
@@ -591,10 +584,7 @@ test("the date check names a project already booked on the date", async ({
   await expect(page.getByText(/This date: Booked: E2E Booked Wedding/)).toBeVisible();
 
   // The same client's own project on that date isn't a clash.
-  const film = await adminRequest.post("/api/admin/create-project", {
-    data: { email: lead.email, clientName: "E2E Call", serviceType: "wedding-films", force: true },
-  });
-  const { id: filmId } = await film.json();
+  const { id: filmId } = await createProject(adminRequest, "Call film", { serviceType: "wedding-films", email: lead.email });
   await patchProject(filmId, { status: "contract-signed", event_date: day, project_name: "E2E Their Film" });
   await callTab(page, lead.id);
   await expect(page.getByText(/Also theirs on this date: E2E Their Film/)).toBeVisible();

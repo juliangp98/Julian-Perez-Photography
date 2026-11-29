@@ -33,7 +33,8 @@ src/
 │   │   ├── admin/ + portal/   # Session-gated CRM/portal endpoints (magic links, updates, AI tools)
 │   │   ├── email/             # Resend's webhook, and mail to julian@ from the Email Worker
 │   │   ├── sanity-webhook/    # HMAC-verified revalidation endpoint
-│   │   └── wedding-plan/      # PDF preview of the wedding questionnaire
+│   │   ├── plan-pdf/          # A wedding or wedding films questionnaire's answers as its plan PDF
+│   │   └── upload/            # Upload tokens for Vercel Blob (project files and questionnaire files)
 │   ├── book/                  # Square Appointments embed
 │   ├── client/                # Pic-Time gallery embed
 │   ├── inquire/               # Inquiry form page
@@ -309,7 +310,7 @@ CI=1 npm run test:e2e                         # the same against a production bu
 npx playwright test tests/e2e/a11y.spec.ts    # a single spec file
 ```
 
-The suite never reaches a real provider. `playwright.config.ts` starts `tests/e2e/support/fake-providers.mjs` (stand-ins for Resend, the AI provider and Twilio) and points the app at it, so sends, drafts and sign-in emails run their real code paths; specs read what was "sent" through the `fakes` fixture in `tests/e2e/support/fixtures.ts`, which also provides signed-in `adminRequest` / `adminPage` / `portalRequest` and a per-test client IP. The client store is a separate test Supabase project: put its keys in `.env.test` as `TEST_SUPABASE_URL` and `TEST_SUPABASE_SERVICE_ROLE_KEY` (run `supabase/schema.sql` on it once). Each run starts by clearing test records over an hour old from that project (projects on `example.com` and `.test` addresses, which every spec uses; `tests/e2e/support/reset-test-store.ts`), so the store doesn't grow without bound; specs create the records they assert on and don't need it empty. Runs share the store's AI model choice, so run one suite at a time against it. Without the keys the store stays blank and store-backed specs skip. CI (`.github/workflows/ci.yml`) runs lint, typecheck and the suite against a production build on every push and PR (locally, prefer `CI=1` for the whole suite: the dev server compiles each route on first use and can stall on a long run); the same two keys go in the repository's Actions secrets. New code paths ship with a spec alongside them (see `AGENTS.md`).
+The suite never reaches a real provider. `playwright.config.ts` starts `tests/e2e/support/fake-providers.mjs` (stand-ins for Resend, the AI provider, Twilio and Vercel Blob) and points the app at it, so sends, drafts, sign-in emails and stored files run their real code paths, and the suite's own Blob token means no real store is reached; specs read what was "sent" through the `fakes` fixture in `tests/e2e/support/fixtures.ts`, which also provides signed-in `adminRequest` / `adminPage` / `portalRequest` and a per-test client IP. The client store is a separate test Supabase project: put its keys in `.env.test` as `TEST_SUPABASE_URL` and `TEST_SUPABASE_SERVICE_ROLE_KEY` (run `supabase/schema.sql` on it once). Each run starts by clearing test records over an hour old from that project (projects on `example.com` and `.test` addresses, which every spec uses; `tests/e2e/support/reset-test-store.ts`), so the store doesn't grow without bound; specs create the records they assert on and don't need it empty. Runs share the store's AI model choice, so run one suite at a time against it. Without the keys the store stays blank and store-backed specs skip. CI (`.github/workflows/ci.yml`) runs lint, typecheck and the suite against a production build on every push and PR (locally, prefer `CI=1` for the whole suite: the dev server compiles each route on first use and can stall on a long run); the same two keys go in the repository's Actions secrets. New code paths ship with a spec alongside them (see `AGENTS.md`).
 
 ### Dependency & integration maintenance
 
@@ -425,8 +426,8 @@ place). Both are fire-and-forget and
 **no-op when the store isn't configured**, so the email flow is never affected.
 - **Privacy boundary:** the app reaches the table only through
 `src/lib/clients.ts` (server-only, service-role key). The portal reads via
-the client projection — `internal_notes`, the budget, status history, and
-inquiry context are never selected, so they can't reach a client. The stage
+the client projection — the budget, the status history (which holds the
+owner's notes), and inquiry context are never selected, so they can't reach a client. The stage
 tracker's facts come from `listStageFacts`, which reads the status history,
 the event date and the calls on the server, with the emails sent that
 `portalStageFacts` reads and passes in, and returns only the statuses, the

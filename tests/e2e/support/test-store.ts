@@ -29,19 +29,36 @@ export async function readProject(id: string, columns: string): Promise<Record<s
   return data as unknown as Record<string, unknown>;
 }
 
+export type NewProjectOptions = {
+  // A service slug; null leaves the service unset. Weddings by default.
+  serviceType?: string | null;
+  eventDate?: string;
+  // The client's address; a unique example.com one by default.
+  email?: string;
+};
+
 // Create a project through the site's own route, as the owner (`request` is
-// the signed-in adminRequest): a new inquiry from "E2E <tag>" with a unique
-// example.com address.
-export async function newProject(request: APIRequestContext, tag: string, serviceType = "weddings") {
+// the signed-in adminRequest): a new inquiry from "E2E <tag>". A spec's own
+// wrapper may set its defaults or add to the result, but never makes a create
+// call of its own.
+export async function newProject(request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) {
   const slug = tag.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  const email = `e2e-${slug}-${Date.now()}@example.com`;
+  const email = opts.email ?? `e2e-${slug}-${Date.now()}@example.com`;
   const name = `E2E ${tag}`;
+  const serviceType = opts.serviceType === undefined ? "weddings" : opts.serviceType;
+  const { eventDate } = opts;
   const res = await request.post("/api/admin/create-project", {
-    data: { email, clientName: name, serviceType, force: true },
+    data: {
+      email,
+      clientName: name,
+      ...(serviceType ? { serviceType } : {}),
+      ...(eventDate ? { eventDate } : {}),
+      force: true,
+    },
   });
   const { id } = (await res.json()) as { id?: string };
   if (!id) throw new Error(`Creating the test project failed (${res.status()}).`);
-  return { id, email, name };
+  return { id, email, name, eventDate };
 }
 
 // Read, write and clear one of the site's own app_settings values directly.

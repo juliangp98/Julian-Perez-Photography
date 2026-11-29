@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { patchProject, readProject } from "./support/test-store";
+import { newProject as createProject, patchProject, readProject } from "./support/test-store";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 
 // Owner-composed pipeline emails (/api/admin/send-email). The owner picks a
@@ -36,15 +36,8 @@ test("send-email: rejects a template it doesn't know", async ({ adminRequest: re
 });
 
 // A fresh wedding project for one test.
-async function newProject(request: APIRequestContext, tag: string) {
-  const email = `e2e-send-${tag}-${Date.now()}@example.com`;
-  const res = await request.post("/api/admin/create-project", {
-    data: { email, clientName: "E2E Send", serviceType: "weddings", eventDate: "2027-06-12", force: true },
-  });
-  const { id } = await res.json();
-  expect(id, "the project was created").toBeTruthy();
-  return { id: id as string, email };
-}
+const newProject = (request: APIRequestContext, tag: string) =>
+  createProject(request, `Send ${tag}`, { eventDate: "2027-06-12" });
 
 const send = (request: APIRequestContext, projectId: string, templateId: string) =>
   request.post("/api/admin/send-email", {

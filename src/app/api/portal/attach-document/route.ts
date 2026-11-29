@@ -1,14 +1,18 @@
 // POST /api/portal/attach-document: links a just-uploaded Blob file to one of
-// the signed-in client's own projects. Only Vercel Blob URLs are accepted, so a
-// client can only attach a real upload, and only to a project they own. Julian
-// is emailed about the file (fire-and-forget).
+// the signed-in client's own projects. Only a project upload's address in the
+// site's own Blob store (portal/, src/lib/uploads.ts) is accepted, so a client
+// can only attach a real upload, and only to a project they own; it's stored
+// by its canonical address, the one Blob knows the file by. Julian is emailed
+// about the file (fire-and-forget).
 
 export const runtime = "nodejs";
 
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
+import { blobStoreHost } from "@/lib/blob";
 import { addDocument, getProjectForEmail } from "@/lib/clients";
+import { PROJECT_UPLOAD_PREFIX, isProjectFile, normalFileUrl } from "@/lib/uploads";
 import { CLIENT_DOCUMENT_TYPES, documentTypeLabel } from "@/lib/labels";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
 import { projectDisplayName } from "@/lib/project-name";
@@ -32,15 +36,11 @@ export const POST = defineRoute({
   invalid: "Invalid document.",
   failure: { status: 500, error: "Couldn't save the document." },
   run: async ({ projectId, url, label, type }, { req, session }) => {
-    // Only the file the client just uploaded through the token endpoint;
-    // blocks arbitrary external links being injected as documents.
-    let host: string;
-    try {
-      host = new URL(url).hostname;
-    } catch {
-      return apiError(400, "Invalid URL.");
-    }
-    if (!host.endsWith(".blob.vercel-storage.com")) {
+    // Only a file a client could just have uploaded: a portal/ address in the
+    // site's own store, with no query or fragment. That keeps out other links,
+    // other stores and the site's plan PDFs, and with no store there were no
+    // uploads. No Blob call, so a slow Blob can't fail a finished upload.
+    if (!isProjectFile(url, blobStoreHost(), [PROJECT_UPLOAD_PREFIX])) {
       return apiError(400, "Unsupported file URL.");
     }
 
@@ -50,7 +50,7 @@ export const POST = defineRoute({
     await addDocument(projectId, {
       label,
       type: type ?? "other",
-      url,
+      url: normalFileUrl(url),
       uploadedBy: "client",
     });
     try {

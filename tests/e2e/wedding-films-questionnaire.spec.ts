@@ -7,9 +7,9 @@ import { test, expect } from "@playwright/test";
 //
 // First-section happy path is the assertion target. Walking the full
 // 16-section flow would couple this spec tightly to the schema and
-// would slow the run to a crawl; the API-level coverage in
-// `wedding-films-pdf.spec.ts` plus the existing `/api/questionnaire`
-// resilience tests handle the request-side surface.
+// would slow the run to a crawl; `plan-pdf.spec.ts` walks the whole form once
+// for its plan PDF, and the `/api/questionnaire` resilience tests handle the
+// request-side surface.
 
 test("wedding-films questionnaire: first section renders + advances", async ({
   page,

@@ -1,7 +1,8 @@
 import type { APIRequestContext } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore, magicLinkFor, type FakeCall } from "./support/fixtures";
-import { patchProject } from "./support/test-store";
+import { newProject as createProject, patchProject } from "./support/test-store";
+import { uniqueFile } from "./support/blob";
 import {
   clientNextStep,
   shootPassed,
@@ -438,16 +439,8 @@ test("sign-in returns only to the projects list or a project page", () => {
 // A fresh wedding project for one test, with the address its client signs in
 // with. The wedding is months out, so its steps read as before the shoot
 // whenever the suite runs.
-async function newProject(adminRequest: APIRequestContext, tag: string) {
-  const email = `e2e-path-${tag}-${Date.now()}@example.com`;
-  const eventDate = shiftDay(studioToday(), { months: 7 });
-  const res = await adminRequest.post("/api/admin/create-project", {
-    data: { email, clientName: "E2E Path", serviceType: "weddings", eventDate, force: true },
-  });
-  const { id } = await res.json();
-  expect(id, "the project was created").toBeTruthy();
-  return { id: id as string, email, eventDate };
-}
+const newProject = (adminRequest: APIRequestContext, tag: string) =>
+  createProject(adminRequest, `Path ${tag}`, { eventDate: shiftDay(studioToday(), { months: 7 }) });
 const sentTo = (calls: FakeCall[], to: string) =>
   calls.filter((c) => c.path === "/emails" && [c.body?.to].flat().includes(to));
 
@@ -540,10 +533,7 @@ test("prompts to prepare stop once the shoot is past", async ({ adminRequest, po
   await expect(questionnaire).toHaveCount(0);
 
   // A project with no service is asked to set one up, until it's delivered.
-  const bare = await adminRequest.post("/api/admin/create-project", {
-    data: { email: p.email, clientName: "E2E Path", force: true },
-  });
-  const { id } = await bare.json();
+  const { id } = await createProject(adminRequest, "Path bare", { email: p.email, serviceType: null });
   await page.goto(`/portal/projects/${id}`);
   const setUp = page.getByRole("heading", { name: "Set up your service" });
   await expect(setUp).toBeVisible();
@@ -561,10 +551,7 @@ test("sign-in returns to the page the client was sent from, and one project open
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   // Two projects, so a sign-in that lost the page would land on their list.
   const p = await newProject(adminRequest, "return");
-  const other = await adminRequest.post("/api/admin/create-project", {
-    data: { email: p.email, clientName: "E2E Path", serviceType: "engagements-couples", force: true },
-  });
-  expect(other.status()).toBe(200);
+  await createProject(adminRequest, "Path other", { email: p.email, serviceType: "engagements-couples" });
 
   // Sent to sign in from the project page; the link brings them back to it.
   await page.goto(`/portal/projects/${p.id}`);
@@ -675,7 +662,7 @@ test("a second photographer's invite opens the project, with a call sheet, not t
   await expect(page).toHaveURL(new RegExp(`/portal/projects/${p.id}$`));
   const sheet = page.getByRole("region", { name: "Call sheet" });
   await expect(sheet).toContainText(formatHumanDate(p.eventDate));
-  await expect(sheet).toContainText("E2E Path and Sam, 1 guest");
+  await expect(sheet).toContainText(`${p.name} and Sam, 1 guest`);
   await expect(sheet).toContainText("Stone Barn");
   await expect(sheet).toContainText("Day-of contact");
   await expect(sheet.getByRole("link", { name: "Day-of timeline" })).toHaveAttribute("href", "https://links.example.com/timeline");
@@ -817,7 +804,7 @@ test("the owner is emailed when a client starts a project or uploads a file", as
   const attached = await client.post("/api/portal/attach-document", {
     data: {
       projectId: p.id,
-      url: "https://store.public.blob.vercel-storage.com/portal/floor-plan.pdf",
+      url: uniqueFile("portal/", "floor-plan.pdf"),
       label: "Floor plan.pdf",
       type: "other",
     },
@@ -830,7 +817,7 @@ test("the owner is emailed when a client starts a project or uploads a file", as
   const edited = await client.post("/api/portal/update", { data: { projectId: p.id, phone: "(703) 555-0100" } });
   expect(edited.status()).toBe(200);
   const editAlert = sentTo(await fakes.calls("resend"), OWNER).at(-1);
-  expect(editAlert?.body?.subject).toBe("Client updated their details: E2E Path");
+  expect(editAlert?.body?.subject).toBe(`Client updated their details: ${p.name}`);
   expect(String(editAlert?.body?.text)).toContain(`/admin/projects/${p.id}?tab=details`);
   // It says what changed, field by field.
   expect(String(editAlert?.body?.text)).toContain("Phone: none → (703) 555-0100");

@@ -1,4 +1,5 @@
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
+import { newProject } from "./support/test-store";
 
 // Every email the site sends goes through sendEmail(); these follow real sends
 // into the fake Resend and check what actually left: recipients, reply-to, a
@@ -129,23 +130,11 @@ test("send-email: an unknown project is a 404, not a silent success", async ({
 test.describe("send-email against the test store", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
-  async function createProject(
-    request: import("@playwright/test").APIRequestContext,
-    email: string,
-  ) {
-    const res = await request.post("/api/admin/create-project", {
-      data: { email, clientName: "E2E Client", serviceType: "weddings", force: true },
-    });
-    expect(res.status()).toBe(200);
-    return (await res.json()).id as string;
-  }
-
   test("sends to the record's email and returns Resend's id", async ({
     adminRequest,
     fakes,
   }) => {
-    const email = `e2e-send-${Date.now()}@example.com`;
-    const projectId = await createProject(adminRequest, email);
+    const { id: projectId, email } = await newProject(adminRequest, "Send record");
     const res = await adminRequest.post("/api/admin/send-email", {
       data: { projectId, subject: "Line one\r\nBcc: someone@evil.test", body: "Hello." },
     });
@@ -160,7 +149,7 @@ test.describe("send-email against the test store", () => {
   });
 
   test("the same idempotency key sends once", async ({ adminRequest }) => {
-    const projectId = await createProject(adminRequest, `e2e-idem-${Date.now()}@example.com`);
+    const { id: projectId } = await newProject(adminRequest, "Send idempotent");
     const data = {
       projectId,
       subject: "Once",
@@ -173,7 +162,7 @@ test.describe("send-email against the test store", () => {
   });
 
   test("a refused send is reported with Resend's reason", async ({ adminRequest }) => {
-    const projectId = await createProject(adminRequest, `e2e-${Date.now()}@fail.test`);
+    const { id: projectId } = await newProject(adminRequest, "Send refused", { email: `e2e-${Date.now()}@fail.test` });
     const res = await adminRequest.post("/api/admin/send-email", {
       data: { projectId, subject: "Hi", body: "Hello." },
     });

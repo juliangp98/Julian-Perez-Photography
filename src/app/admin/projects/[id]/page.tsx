@@ -14,6 +14,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getAdminSession } from "@/lib/auth-cookies";
 import { getClientFull, listClientProjectsByEmailFull } from "@/lib/clients";
+import { blobStoreHost } from "@/lib/blob";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import AdminProjectEditForm from "@/components/admin/AdminProjectEditForm";
 import PortalBundles from "@/components/portal/PortalBundles";
@@ -333,6 +334,7 @@ export default async function AdminProjectDetailPage({
                   projectId={record.id}
                   documents={record.documents ?? []}
                   announceIds={announceIds}
+                  storeHost={blobStoreHost()}
                 />
               </div>
               {completionUrl && (
@@ -439,8 +441,8 @@ export default async function AdminProjectDetailPage({
 
                 <RailCard title="Danger zone" tone="danger">
                   <p className="mb-4 text-sm text-muted">
-                    Permanently remove this project and its record. This can&rsquo;t
-                    be undone.
+                    Permanently remove this project, its record and the files
+                    stored with it. This can&rsquo;t be undone.
                   </p>
                   <DeleteProjectButton
                     projectId={record.id}

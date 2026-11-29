@@ -1,14 +1,18 @@
 "use client";
 
-// Permanently delete a project from the admin detail page. Two-step with a
-// type-to-confirm gate so it can't fire by accident; on success it returns to
-// the projects list.
+// Permanently delete a project, and the files stored with it, from the admin
+// detail page. Two-step with a type-to-confirm gate so it can't fire by
+// accident. On success it returns to the projects list; on a failure it stays
+// on the project and shows the route's message (a file that couldn't be
+// deleted keeps the project, so deleting again retries).
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import Panel from "@/components/ui/Panel";
 import FormStatus from "@/components/ui/FormStatus";
+
+const FAILED = "Couldn't delete. Try again.";
 
 export default function DeleteProjectButton({
   projectId,
@@ -21,24 +25,28 @@ export default function DeleteProjectButton({
   const [confirming, setConfirming] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
 
   async function remove() {
     setBusy(true);
-    setError(false);
+    setError("");
     try {
       const res = await fetch("/api/admin/delete-project", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ projectId }),
       });
-      if (!res.ok) throw new Error();
-      router.push("/admin/projects");
-      router.refresh();
+      if (res.ok) {
+        router.push("/admin/projects");
+        router.refresh();
+        return;
+      }
+      const answer = (await res.json().catch(() => ({}))) as { error?: string };
+      setError(answer.error || FAILED);
     } catch {
-      setError(true);
-      setBusy(false);
+      setError(FAILED);
     }
+    setBusy(false);
   }
 
   if (!confirming) {
@@ -53,7 +61,7 @@ export default function DeleteProjectButton({
     <Panel tone="danger">
       <p className="text-sm">
         This permanently deletes <strong>{projectName}</strong>
-        {" and can’t be undone. Type "}
+        {" and the files stored with it. It can’t be undone. Type "}
         <code className="font-mono">DELETE</code>
         {" to confirm."}
       </p>
@@ -88,9 +96,7 @@ export default function DeleteProjectButton({
           Cancel
         </Button>
       </div>
-      {error && (
-        <FormStatus state="error" error="Couldn't delete. Try again." className="mt-3 block" />
-      )}
+      {error && <FormStatus state="error" error={error} className="mt-3 block" />}
     </Panel>
   );
 }

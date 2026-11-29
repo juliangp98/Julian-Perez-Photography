@@ -2,7 +2,8 @@ import { test, expect } from "./support/fixtures";
 
 // Admin project deletion (/api/admin/delete-project). Owner-gated and
 // rate-limited. The well-formed delete names an id no project has, so it
-// answers `ok: true` without removing anything, with or without a store.
+// answers `ok: true` without removing anything, with or without a store. A
+// project's stored files going with it is checked in project-files.spec.ts.
 
 test("delete-project: rejects an unauthenticated request", async ({ request }) => {
   const res = await request.post("/api/admin/delete-project", {

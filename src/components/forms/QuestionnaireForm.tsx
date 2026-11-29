@@ -6,12 +6,18 @@ import ReferralField from "@/components/forms/questionnaire/ReferralField";
 import FieldRenderer from "@/components/forms/questionnaire/FieldRenderer";
 import type { Value } from "@/components/forms/questionnaire/types";
 import type { Questionnaire } from "@/lib/questionnaires";
-import { evaluateShowIf, visibleSectionsFor } from "@/lib/questionnaires";
+import {
+  evaluateShowIf,
+  isAnswerEmpty,
+  missingRequired,
+  visibleSectionsFor,
+} from "@/lib/questionnaires";
 import {
   bundleSiblings,
   prefillableFieldIds,
 } from "@/lib/questionnaire-bundles";
 import { serviceNoun } from "@/lib/project-name";
+import { PLAN_PDF_ROUTE, planPdfFor } from "@/lib/plan-pdfs";
 import { thankYouCalls } from "@/lib/project-links";
 import { referralDetailPrompt } from "@/lib/referral";
 import type { SiteSettings } from "@/lib/types";
@@ -30,20 +36,11 @@ type QuestionnaireCalls = Pick<
 type Status = "idle" | "submitting" | "success" | "error";
 type FormState = Record<string, Value>;
 
-// Shared emptiness check — file fields store a JSON array as a string, so a
-// raw empty-string check isn't enough and `"[]"` also counts as empty.
-function isFieldEmpty(type: string, v: Value | undefined): boolean {
-  if (v === undefined || v === "") return true;
-  if (Array.isArray(v) && v.length === 0) return true;
-  if (type === "file" && typeof v === "string") {
-    try {
-      const parsed = JSON.parse(v);
-      return !Array.isArray(parsed) || parsed.length === 0;
-    } catch {
-      return true;
-    }
+// A preview the plan PDF route refused, with its reason when it gave one.
+class PreviewProblem extends Error {
+  constructor(readonly reason: string | null) {
+    super(reason ?? "PDF preview failed");
   }
-  return false;
 }
 
 export default function QuestionnaireForm({
@@ -71,6 +68,8 @@ export default function QuestionnaireForm({
   const [status, setStatus] = useState<Status>("idle");
   // Whether the answers went to the project the link named.
   const [attached, setAttached] = useState(false);
+  // Whether the confirmation email went out with the plan PDF attached.
+  const [planEmailed, setPlanEmailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const [pdfDownloading, setPdfDownloading] = useState(false);
@@ -95,7 +94,7 @@ export default function QuestionnaireForm({
       for (const f of section.fields) {
         if (f.id === excludeId || f.type === "file") continue;
         const v = state[f.id];
-        if (isFieldEmpty(f.type, v)) continue;
+        if (isAnswerEmpty(f.type, v)) continue;
         details.push({
           label: f.label,
           value: Array.isArray(v) ? v.join(", ") : String(v),
@@ -234,7 +233,7 @@ export default function QuestionnaireForm({
     for (const f of visibleFields) {
       if (!f.required) continue;
       const v = state[f.id];
-      if (isFieldEmpty(f.type, v)) {
+      if (isAnswerEmpty(f.type, v)) {
         return `Please answer: ${f.label}`;
       }
     }
@@ -277,7 +276,7 @@ export default function QuestionnaireForm({
       for (const f of sec.fields) {
         if (!evaluateShowIf(f.showIf, state)) continue;
         const v = state[f.id];
-        if (isFieldEmpty(f.type, v)) continue;
+        if (isAnswerEmpty(f.type, v)) continue;
         payload[f.id] = v as Value;
       }
     }
@@ -312,8 +311,12 @@ export default function QuestionnaireForm({
         const data = await res.json().catch(() => ({}));
         throw new Error(data.error || "Something went wrong. Please try again.");
       }
-      const data = (await res.json().catch(() => ({}))) as { attachedToProject?: boolean };
+      const data = (await res.json().catch(() => ({}))) as {
+        attachedToProject?: boolean;
+        planEmailed?: boolean;
+      };
       setAttached(!!data.attachedToProject);
+      setPlanEmailed(data.planEmailed === true);
       setSubmittedAnswers(payload);
       setStatus("success");
       try {
@@ -327,65 +330,47 @@ export default function QuestionnaireForm({
     }
   }
 
-  // PDF generation is supported for the slugs that have a paired
-  // /api/<slug>-plan route + a React-PDF document component. Each entry
-  // maps a questionnaire slug to its route, output filename, and
-  // user-facing plan label. Adding a third PDF (e.g. cultural-milestones
-  // someday) is a one-line append plus a new route + component pair.
-  const PDF_PLANS: Record<
-    string,
-    { route: string; filename: string; label: string }
-  > = {
-    weddings: {
-      route: "/api/wedding-plan",
-      filename: "Wedding-Day-Plan.pdf",
-      label: "Wedding Day Plan",
-    },
-    "wedding-films": {
-      route: "/api/wedding-films-plan",
-      filename: "Wedding-Films-Plan.pdf",
-      label: "Wedding Films Plan",
-    },
-  };
-  const pdfPlan = PDF_PLANS[questionnaire.slug];
+  // The questionnaire's plan PDF (its label and filename), when it has one.
+  // The plan table in src/lib/plan-pdfs.ts lists them; PLAN_PDF_ROUTE renders
+  // one for Preview and Download.
+  const pdfPlan = planPdfFor(questionnaire.slug);
 
   // Cross-prefill into bundle siblings is computed in the success block below
   // (see `src/lib/questionnaire-bundles.ts`).
 
   // Mid-form PDF preview. Validates required fields across every visible
   // section (not just the current one, so clients don't get a half-empty
-  // plan), then opens the rendered PDF in a new tab. Pure read-side —
-  // no state mutation, no submission side-effects, and the PDF route
-  // never sends email.
+  // plan), then opens the rendered PDF in a new tab. Read-only: no state
+  // change, no submission, and the plan PDF route stores nothing and sends
+  // no email.
   const previewPdf = useCallback(async () => {
     if (!pdfPlan) return;
+    const missing = missingRequired(questionnaire, state);
+    if (missing) {
+      // Jump to the offending section and surface the message.
+      const targetIdx = visibleSections.indexOf(missing.section);
+      if (targetIdx !== -1) setSectionIndex(targetIdx);
+      setErrorMsg(`Please answer: ${missing.field.label}`);
+      setStatus("error");
+      if (typeof window !== "undefined") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+      return;
+    }
     // Build the same payload submit() would, but without side effects.
     const payload: Record<string, Value> = {};
     for (const sec of visibleSections) {
       for (const f of sec.fields) {
         if (!evaluateShowIf(f.showIf, state)) continue;
         const v = state[f.id];
-        if (isFieldEmpty(f.type, v)) {
-          if (f.required) {
-            // Jump to the offending section and surface the message.
-            const targetIdx = visibleSections.findIndex((s) => s === sec);
-            if (targetIdx !== -1) setSectionIndex(targetIdx);
-            setErrorMsg(`Please answer: ${f.label}`);
-            setStatus("error");
-            if (typeof window !== "undefined") {
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }
-            return;
-          }
-          continue;
-        }
+        if (isAnswerEmpty(f.type, v)) continue;
         payload[f.id] = v as Value;
       }
     }
 
     setPreviewLoading(true);
     try {
-      const res = await fetch(pdfPlan.route, {
+      const res = await fetch(PLAN_PDF_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -393,7 +378,12 @@ export default function QuestionnaireForm({
           answers: payload,
         }),
       });
-      if (!res.ok) throw new Error("PDF preview failed");
+      if (!res.ok) {
+        // The route's own reason (an answer that's too long, say), when it
+        // gives one; otherwise the general message below.
+        const problem = (await res.json().catch(() => null)) as { error?: unknown } | null;
+        throw new PreviewProblem(typeof problem?.error === "string" ? problem.error : null);
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       window.open(url, "_blank", "noopener,noreferrer");
@@ -401,12 +391,14 @@ export default function QuestionnaireForm({
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (err) {
       console.error("PDF preview error:", err);
-      setErrorMsg("Couldn't generate the preview. Try again.");
+      setErrorMsg(
+        err instanceof PreviewProblem && err.reason ? err.reason : "Couldn't generate the preview. Try again.",
+      );
       setStatus("error");
     } finally {
       setPreviewLoading(false);
     }
-  }, [visibleSections, state, pdfPlan, questionnaire.slug]);
+  }, [visibleSections, state, pdfPlan, questionnaire]);
 
   const downloadPdf = useCallback(async () => {
     if (!submittedAnswers || !pdfPlan) return;
@@ -415,7 +407,7 @@ export default function QuestionnaireForm({
     // clean slate. The surfaced error below replaces whatever was there.
     setPdfErrorMsg(null);
     try {
-      const res = await fetch(pdfPlan.route, {
+      const res = await fetch(PLAN_PDF_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -492,9 +484,11 @@ export default function QuestionnaireForm({
         {pdfPlan && submittedAnswers && (
           <Panel className="mt-6">
             <p className="text-sm font-medium">Your {pdfPlan.label}</p>
-            <p className="mt-1 text-xs text-muted">
-              A PDF copy was also sent to your email.
-            </p>
+            {planEmailed && (
+              <p className="mt-1 text-xs text-muted">
+                A PDF copy was also sent to your email.
+              </p>
+            )}
             <Button
               onClick={downloadPdf}
               loading={pdfDownloading}
