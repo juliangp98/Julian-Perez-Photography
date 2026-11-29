@@ -322,7 +322,7 @@ export function QuestionnaireEmailTemplate({
   serviceTitle,
   submittedAt,
   sections,
-  hasPdf,
+  planLabel,
   projectUrl,
   otherProject,
 }: {
@@ -330,7 +330,8 @@ export function QuestionnaireEmailTemplate({
   serviceTitle: string;
   submittedAt: string;
   sections: SectionBlock[];
-  hasPdf?: boolean;
+  // The plan whose PDF is attached ("Wedding Day Plan"), when one is.
+  planLabel?: string;
   // The project the answers were saved on, when they were.
   projectUrl?: string;
   // The link named another project, but the answers were saved on this one.
@@ -358,7 +359,7 @@ export function QuestionnaireEmailTemplate({
       ) : null}
       {projectUrl ? <PillButton href={projectUrl} label="Open the project" /> : null}
 
-      {hasPdf && (
+      {planLabel && (
         <Section
           style={{
             backgroundColor: "#ffffff",
@@ -375,7 +376,7 @@ export function QuestionnaireEmailTemplate({
               margin: "0",
             }}
           >
-            Wedding Day Plan PDF is attached to this email.
+            {`${planLabel} PDF is attached to this email.`}
           </Text>
         </Section>
       )}
@@ -459,13 +460,12 @@ export function QuestionnaireEmailTemplate({
 export function ClientConfirmationTemplate({
   clientName,
   questionnaireTitle,
-  isWedding,
-  hasPdf,
+  planLabel,
 }: {
   clientName: string;
   questionnaireTitle?: string;
-  isWedding?: boolean;
-  hasPdf?: boolean;
+  // The plan whose PDF is attached ("Wedding Day Plan"), when one is.
+  planLabel?: string;
 }) {
   const isQuestionnaire = !!questionnaireTitle;
 
@@ -495,7 +495,7 @@ export function ClientConfirmationTemplate({
           : `Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.`}
       </Text>
 
-      {isWedding && hasPdf && (
+      {planLabel && (
         <Section
           style={{
             backgroundColor: "#ffffff",
@@ -513,7 +513,7 @@ export function ClientConfirmationTemplate({
               margin: "0 0 12px 0",
             }}
           >
-            Your Wedding Day Plan
+            {`Your ${planLabel}`}
           </Text>
           <Text
             style={{
@@ -523,8 +523,7 @@ export function ClientConfirmationTemplate({
               lineHeight: "20px",
             }}
           >
-            A PDF copy of your Wedding Day Plan is attached to this email.
-            Save or print it if you like.
+            {`A PDF copy of your ${planLabel} is attached to this email. Save or print it if you like.`}
           </Text>
         </Section>
       )}

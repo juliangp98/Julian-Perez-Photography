@@ -3,20 +3,22 @@
 // The owner's list of a project's links and files: the proposal, contract,
 // invoice, highlights and gallery links Julian adds, plus anything the client
 // uploaded. Adds a link or uploads a file (the shared UploadButton), removes
-// one, and marks an invoice paid. Every change posts to /api/admin/update and
-// refreshes the page; nothing here emails the client.
+// one (deleting a file the site stored for the project along with it), and
+// marks an invoice paid. Every change posts to /api/admin/update and refreshes
+// the page; nothing here emails the client.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import type { StoredFileOutcome } from "@/lib/blob";
 import type { ClientDocumentEntry } from "@/lib/clients";
 import {
   OWNER_DOCUMENT_TYPES,
   documentType,
   documentTypeLabel,
   invoiceState,
-  isUploadedFile,
   uploaderLabel,
 } from "@/lib/labels";
+import { isProjectFile } from "@/lib/uploads";
 import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import ComposeLink from "@/components/admin/ComposeLink";
 import SelectField from "@/components/ui/fields/SelectField";
@@ -26,16 +28,41 @@ import Button, { buttonClass } from "@/components/ui/Button";
 import UploadButton from "@/components/ui/UploadButton";
 import FormStatus from "@/components/ui/FormStatus";
 
+// The line after a removal that asked for the entry's file to go too, by what
+// happened to the file. A failed delete keeps "Removed." here, and a second
+// line says what's left to do.
+const REMOVED_LINE: Record<StoredFileOutcome, string> = {
+  deleted: "Removed, and the file deleted.",
+  gone: "Removed. The file was already gone from storage.",
+  shared: "Removed. The file stays, since another project lists it.",
+  kept: "Removed. The file wasn't deleted, since storage knows it by another address.",
+  failed: "Removed.",
+};
+
+// A stored file's path, as Vercel Blob's dashboard lists it.
+function storedPath(url: string): string {
+  const path = new URL(url).pathname.slice(1);
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 export default function AdminProjectLinks({
   projectId,
   documents,
   announceIds,
+  storeHost,
 }: {
   projectId: string;
   documents: ClientDocumentEntry[];
   // The entries a Compose template would carry: the current link of each kind
   // that has one. Only those offer "Tell the client".
   announceIds: string[];
+  // The site's own Blob store (blobStoreHost in src/lib/blob.ts), so the
+  // remove prompt knows a stored file the way the route does.
+  storeHost: string | null;
 }) {
   const router = useRouter();
   const [type, setType] = useState(OWNER_DOCUMENT_TYPES[0].value);
@@ -45,11 +72,26 @@ export default function AdminProjectLinks({
   const [busy, setBusy] = useState<string | null>(null); // "add" | "upload" | an entry id
   const [error, setError] = useState("");
   const [done, setDone] = useState("");
+  // After a removal whose file couldn't be deleted: where to delete it by hand.
+  const [fileError, setFileError] = useState("");
 
-  async function post(body: Record<string, unknown>, busyKey: string, doneText: string) {
-    setBusy(busyKey);
+  function clearLines() {
     setError("");
     setDone("");
+    setFileError("");
+  }
+
+  // Posts one change. A removal that asked for its file to go too answers
+  // `file`, which picks the line; `fileUrl` is that entry's address, for the
+  // line naming the file when it couldn't be deleted.
+  async function post(
+    body: Record<string, unknown>,
+    busyKey: string,
+    doneText: string,
+    fileUrl?: string,
+  ) {
+    setBusy(busyKey);
+    clearLines();
     try {
       const res = await fetch("/api/admin/update", {
         method: "POST",
@@ -57,7 +99,13 @@ export default function AdminProjectLinks({
         body: JSON.stringify({ id: projectId, ...body }),
       });
       if (!res.ok) throw new Error("request failed");
-      setDone(doneText);
+      const { file } = (await res.json().catch(() => ({}))) as { file?: StoredFileOutcome };
+      setDone((file && REMOVED_LINE[file]) || doneText);
+      if (file === "failed" && fileUrl) {
+        setFileError(
+          `The file couldn't be deleted, so its address still opens it. Delete ${storedPath(fileUrl)} in Vercel Blob.`,
+        );
+      }
       router.refresh();
       return true;
     } catch {
@@ -89,22 +137,26 @@ export default function AdminProjectLinks({
   async function addLink() {
     const href = url.trim();
     if (!/^https?:\/\/\S+$/i.test(href)) {
-      setDone("");
+      clearLines();
       setError("Enter the full link, starting with https://");
       return;
     }
     if (await post(entry(href, documentTypeLabel(type)), "add", "Added.")) reset();
   }
 
-  // Removing an entry takes it off the project. An uploaded file itself stays
-  // in storage, so the question says so.
+  // Removing an entry takes it off the project. A file the site stored for
+  // the project is deleted with it, by the same test the route uses, so the
+  // question says so and the removal asks for it; any other link only goes
+  // from the list.
   function remove(d: ClientDocumentEntry) {
     if (!d.id) return;
-    const question = isUploadedFile(d.url)
-      ? `Remove "${d.label}" from this project? The file stays in storage, so anyone who has its address can still open it.`
+    const storedFile = isProjectFile(d.url, storeHost);
+    const question = storedFile
+      ? `Remove "${d.label}" and delete the file? Its address stops working. This can't be undone.`
       : `Remove "${d.label}" from this project?`;
     if (!window.confirm(question)) return;
-    void post({ removeDocumentId: d.id }, d.id, "Removed.");
+    if (storedFile) void post({ removeDocumentId: d.id, deleteFile: true }, d.id, "Removed.", d.url);
+    else void post({ removeDocumentId: d.id }, d.id, "Removed.");
   }
 
   function togglePaid(d: ClientDocumentEntry) {
@@ -243,8 +295,7 @@ export default function AdminProjectLinks({
             disabled={busy !== null}
             onStart={() => {
               setBusy("upload");
-              setError("");
-              setDone("");
+              clearLines();
             }}
             onUploaded={async (file) => {
               if (await post(entry(file.url, file.name), "upload", "Uploaded.")) reset();
@@ -263,6 +314,7 @@ export default function AdminProjectLinks({
           error={error}
           className="block"
         />
+        {done && fileError && <FormStatus state="error" error={fileError} className="block" />}
         <p className="text-xs text-muted">
           Adding highlights moves the project to Editing, and the gallery to
           Delivered. Nothing is emailed: use Compose to tell the client.

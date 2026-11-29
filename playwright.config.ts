@@ -3,13 +3,17 @@ import { defineConfig, devices } from "@playwright/test";
 import { WEBHOOK_SECRET } from "./tests/e2e/support/webhook-sign";
 import { AUTH_SECRET } from "./tests/e2e/support/auth-secret";
 import { MAIL_FILING_SECRET } from "./tests/e2e/support/mail-filing-secret";
+import { BLOB_TOKEN } from "./tests/e2e/support/blob";
 
 // The suite only ever talks to stand-ins. Provider calls (Resend, the AI
-// provider, Twilio) go to tests/e2e/support/fake-providers.mjs, and the client
-// store is a separate test Supabase project whose keys live in .env.test as
-// TEST_SUPABASE_URL / TEST_SUPABASE_SERVICE_ROLE_KEY. Shell values for the real
-// keys are overridden below, and the app runs on its own port so an ordinary
-// `npm run dev` on :3000 (with real keys) is never reused by mistake.
+// provider, Twilio, the Vercel Blob API) go to tests/e2e/support/
+// fake-providers.mjs, and the client store is a separate test Supabase project
+// whose keys live in .env.test as TEST_SUPABASE_URL /
+// TEST_SUPABASE_SERVICE_ROLE_KEY. Shell values for the real keys are overridden
+// below, so a Blob token in .env.local can't reach the real store, and the app
+// runs on its own port so an ordinary `npm run dev` on :3000 (with real keys) is
+// never reused by mistake. The browser's own uploads go to Vercel's address,
+// which a spec answers with page.route.
 if (existsSync(".env.test")) process.loadEnvFile(".env.test");
 
 const APP_PORT = 3100;
@@ -71,6 +75,12 @@ export default defineConfig({
         TWILIO_PHONE_FROM: "+15555550100",
         TWILIO_BASE_URL: FAKE_URL,
         INQUIRY_SMS_TO: "+15555550199",
+        // The store id "store" pins the site's Blob host to
+        // store.public.blob.vercel-storage.com; no retries, so a refused call
+        // answers at once.
+        BLOB_READ_WRITE_TOKEN: BLOB_TOKEN,
+        VERCEL_BLOB_API_URL: `${FAKE_URL}/blob`,
+        VERCEL_BLOB_RETRIES: "0",
         SUPABASE_URL: process.env.TEST_SUPABASE_URL ?? "",
         SUPABASE_SERVICE_ROLE_KEY: process.env.TEST_SUPABASE_SERVICE_ROLE_KEY ?? "",
         // Empty so the autocomplete route returns its deterministic empty list.

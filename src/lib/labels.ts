@@ -94,33 +94,6 @@ export function invoiceState(doc: { dueAt?: string; paidAt?: string }): string {
   return due ? `Due ${due}` : "Not paid yet";
 }
 
-// Files uploaded to a project (by a client from the portal or by Julian from
-// the admin) go to Blob storage under this path, and may be these kinds.
-export const UPLOAD_PATH = "portal/";
-export const UPLOAD_CONTENT_TYPES = [
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/heic",
-  "image/heif",
-  "application/pdf",
-];
-
-// Whether an entry's address is such an uploaded file rather than a link to
-// somewhere else. Taking the entry off a project leaves the file in storage,
-// which the remove prompt says.
-export function isUploadedFile(url: string): boolean {
-  try {
-    const { hostname, pathname } = new URL(url);
-    return (
-      hostname.endsWith(".public.blob.vercel-storage.com") &&
-      pathname.startsWith(`/${UPLOAD_PATH}`)
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function uploaderLabel(uploadedBy?: string): string {
   if (uploadedBy === "julian") return "Julian";
   if (uploadedBy === "client") return "Client";

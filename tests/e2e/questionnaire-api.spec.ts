@@ -1,5 +1,5 @@
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { patchProject, readProject } from "./support/test-store";
+import { newProject, patchProject, readProject } from "./support/test-store";
 
 // Coverage for /api/questionnaire. The honeypot, a missing or unknown service,
 // and missing required fields all return before the route captures a client
@@ -42,11 +42,17 @@ test("questionnaire: missing service → 400", async ({ request }) => {
 });
 
 test("questionnaire: unknown service slug → 400", async ({ request }) => {
-  const res = await request.post("/api/questionnaire", {
-    headers: { "x-forwarded-for": "10.99.7.3" },
-    data: { service: "not-a-real-service", answers: {} },
-  });
-  expect(res.status()).toBe(400);
+  // Inherited names too: they are no service, not a crash.
+  // One request per address, so a rerun on a server still up stays under the
+  // submission limit.
+  for (const [i, service] of ["not-a-real-service", "constructor", "__proto__"].entries()) {
+    const res = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": `10.99.7.${30 + i}` },
+      data: { service, answers: {} },
+    });
+    expect(res.status(), service).toBe(400);
+    expect((await res.json()).error, service).toBe("Unknown questionnaire");
+  }
 });
 
 test("questionnaire: missing required fields → 400 (not a 500)", async ({
@@ -87,13 +93,7 @@ test("questionnaire: a prospect keeps their status; a booked project moves on to
   adminPage,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
-  const make = async (tag: string) => {
-    const email = `e2e-q-${tag}-${Date.now()}@example.com`;
-    const res = await adminRequest.post("/api/admin/create-project", {
-      data: { email, clientName: "E2E Questionnaire", serviceType: "portraiture", force: true },
-    });
-    return { email, id: (await res.json()).id as string };
-  };
+  const make = (tag: string) => newProject(adminRequest, `Questionnaire ${tag}`, { serviceType: "portraiture" });
   const prospect = await make("prospect");
   await patchProject(prospect.id, { status: "proposal-sent" });
   const booked = await make("booked");
@@ -102,8 +102,11 @@ test("questionnaire: a prospect keeps their status; a booked project moves on to
   for (const p of [prospect, booked]) {
     const res = await request.post("/api/questionnaire", { data: portraiture(p.email, p.id) });
     expect(res.status()).toBe(200);
+    const json = await res.json();
     // The answers went to the project the link named.
-    expect((await res.json()).attachedToProject).toBe(true);
+    expect(json.attachedToProject).toBe(true);
+    // Portraiture has no plan PDF, so the thank-you claims no emailed copy.
+    expect(json.planEmailed).toBeUndefined();
   }
   // Another email lands them elsewhere, and the reply says only that.
   // From its own address, so a rerun on a server still up stays under the

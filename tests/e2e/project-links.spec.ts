@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { patchProject } from "./support/test-store";
+import { newProject as createProject, patchProject } from "./support/test-store";
+import { uniqueFile } from "./support/blob";
 
 // Links and files on a project: the proposal, contract, invoice, highlights and
 // gallery links Julian adds from the admin, and the files a client uploads. The
@@ -60,19 +61,15 @@ test("admin update: accepts an add, a change and a removal when authenticated", 
   expect(unknown.status()).toBe(400);
 });
 
-// A fresh wedding project for one test, with the address its client signs in with.
+// A fresh wedding project for one test, with the address its client signs in
+// with and the owner's changes to it.
 async function newProject(adminRequest: APIRequestContext, tag: string) {
-  const email = `e2e-links-${tag}-${Date.now()}@example.com`;
-  const res = await adminRequest.post("/api/admin/create-project", {
-    data: { email, clientName: "E2E Links", serviceType: "weddings", force: true },
-  });
-  const { id } = await res.json();
-  expect(id, "the project was created").toBeTruthy();
+  const p = await createProject(adminRequest, `Links ${tag}`);
   const update = async (data: Record<string, unknown>) => {
-    const r = await adminRequest.post("/api/admin/update", { data: { id, ...data } });
+    const r = await adminRequest.post("/api/admin/update", { data: { id: p.id, ...data } });
     expect(r.status(), JSON.stringify(data)).toBe(200);
   };
-  return { id: id as string, email, update };
+  return { ...p, update };
 }
 
 test("links: highlights move the project to Editing and the gallery to Delivered, with no email", async ({
@@ -220,7 +217,8 @@ test("portal: a client can upload a timeline, never a contract", async ({
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "upload");
   const portal = await portalRequest(p.email);
-  const file = "https://store.public.blob.vercel-storage.com/portal/day-of.pdf";
+  // An upload of its own in the site's store: entries are shared across the test store.
+  const file = uniqueFile("portal/", "day-of.pdf");
   const attach = (type: string) =>
     portal.post("/api/portal/attach-document", {
       data: { projectId: p.id, url: file, label: "Day-of timeline.pdf", type },

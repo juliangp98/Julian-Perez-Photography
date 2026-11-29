@@ -82,7 +82,7 @@ test.describe("form links against the test store", () => {
     await expect(body).not.toHaveValue(/\n\n\n/);
 
     // A service with no questionnaire never asks.
-    const pet = await newProject(adminRequest, `Pet ${Date.now()}`, "pet");
+    const pet = await newProject(adminRequest, `Pet ${Date.now()}`, { serviceType: "pet" });
     await page.goto(`/admin/projects/${pet.id}?compose=inquiry-reply#compose`);
     await expect(body).not.toHaveValue(/planning questionnaire/);
   });
@@ -106,7 +106,7 @@ test.describe("form links against the test store", () => {
     // The timeline call for a wedding, the planning call for a newborn session.
     await page.goto(`/admin/projects/${p.id}?compose=planning-kickoff#compose`);
     await expect(body).toHaveValue(new RegExp(siteSettingsFallback.calls.weddingTimelineCall.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-    const newborn = await newProject(adminRequest, `Newborn ${Date.now()}`, "newborn");
+    const newborn = await newProject(adminRequest, `Newborn ${Date.now()}`, { serviceType: "newborn" });
     await page.goto(`/admin/projects/${newborn.id}?compose=planning-kickoff#compose`);
     await expect(body).toHaveValue(new RegExp(siteSettingsFallback.calls.planningCall.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   });

@@ -3782,6 +3782,8 @@ function buildBundleInterestSection(slug: string): Section | null {
 }
 
 export function getQuestionnaire(slug: string): Questionnaire | undefined {
+  // Own keys only, so "constructor" or "__proto__" is an unknown service.
+  if (!Object.hasOwn(QUESTIONNAIRES, slug)) return undefined;
   const base = QUESTIONNAIRES[slug as ServiceSlug];
   if (!base) return undefined;
   const bundleSection = buildBundleInterestSection(slug);
@@ -3842,4 +3844,54 @@ export function visibleSectionsFor(
   state: Record<string, string | string[] | undefined>,
 ): Section[] {
   return q.sections.filter((s) => evaluateShowIf(s.showIf, state));
+}
+
+// ----------------------------------------------------------------------------
+// Answers
+// ----------------------------------------------------------------------------
+
+// One uploaded file in a file field's answer. The field's value is these as a
+// JSON-encoded string, so it fits the string | string[] answer type.
+export type UploadedFile = { url: string; name: string; size?: number };
+
+// The files in a file field's value: [] for anything that isn't a JSON array,
+// and entries without a string url and name are dropped.
+export function parseFiles(v: unknown): UploadedFile[] {
+  if (typeof v !== "string" || !v) return [];
+  try {
+    const parsed: unknown = JSON.parse(v);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (f): f is UploadedFile =>
+        !!f && typeof f.url === "string" && typeof f.name === "string",
+    );
+  } catch {
+    return [];
+  }
+}
+
+// Whether an answer counts as unanswered: missing, "", an empty multi-select,
+// or a file field with no files (its value can be the string "[]").
+export function isAnswerEmpty(type: FieldType, v: unknown): boolean {
+  if (v === undefined || v === "") return true;
+  if (Array.isArray(v) && v.length === 0) return true;
+  if (type === "file") return parseFiles(v).length === 0;
+  return false;
+}
+
+// The first required question left unanswered, in the order the form shows
+// them, among the sections and fields visible for these answers; null when
+// every one has an answer. The form's checks, the submit route and the plan
+// PDF route all ask this.
+export function missingRequired(
+  q: Questionnaire,
+  answers: Record<string, string | string[] | undefined>,
+): { section: Section; field: Field } | null {
+  for (const section of visibleSectionsFor(q, answers)) {
+    for (const field of section.fields) {
+      if (!field.required || !evaluateShowIf(field.showIf, answers)) continue;
+      if (isAnswerEmpty(field.type, answers[field.id])) return { section, field };
+    }
+  }
+  return null;
 }

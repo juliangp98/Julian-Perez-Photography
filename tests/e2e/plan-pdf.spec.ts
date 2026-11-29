@@ -1,0 +1,333 @@
+import type { Page } from "@playwright/test";
+import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
+import { newProject, readProject } from "./support/test-store";
+import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
+import { BLOB_STORE_HOST } from "./support/blob";
+import { PLAN_PDFS, PLAN_PDF_PREFIX, PLAN_PDF_ROUTE, planPdfFor, planPdfKey } from "../../src/lib/plan-pdfs";
+import {
+  getQuestionnaire,
+  isAnswerEmpty,
+  missingRequired,
+  parseFiles,
+  type Field,
+  type Questionnaire,
+} from "../../src/lib/questionnaires";
+
+// The plan PDFs: which questionnaires have one and where it's stored
+// (src/lib/plan-pdfs.ts), and the answer rules every route and the form share
+// (src/lib/questionnaires.ts), checked without a server. Then /api/plan-pdf's
+// refusals, and a weddings and a films questionnaire walked to the end in the
+// browser: the plan is rendered, attached to both emails, stored, linked on the
+// project and downloaded, and the answers the form sent are posted back to
+// /api/plan-pdf. The redirects from the old plan routes are checked in
+// uploads.spec.ts.
+
+test.describe("the plan table", () => {
+  test("weddings and films have a plan; nothing else does", () => {
+    expect(planPdfFor("weddings")).toEqual({ slug: "weddings", label: "Wedding Day Plan", filename: "Wedding-Day-Plan.pdf" });
+    expect(planPdfFor("wedding-films")).toEqual({
+      slug: "wedding-films",
+      label: "Wedding Films Plan",
+      filename: "Wedding-Films-Plan.pdf",
+    });
+    for (const slug of ["portraiture", "unknown", "", "__proto__", "constructor", "toString", "hasOwnProperty"]) {
+      expect(planPdfFor(slug), slug).toBeNull();
+    }
+  });
+
+  test("a plan is stored under client-plans/ by its filename, lower-cased", () => {
+    expect(PLAN_PDF_PREFIX).toBe("client-plans/");
+    expect(planPdfKey("weddings")).toBe("client-plans/wedding-day-plan.pdf");
+    expect(planPdfKey("wedding-films")).toBe("client-plans/wedding-films-plan.pdf");
+    expect(Object.keys(PLAN_PDFS).sort()).toEqual(["wedding-films", "weddings"]);
+  });
+});
+
+test.describe("the answer rules", () => {
+  const file = JSON.stringify([{ url: "https://store.public.blob.vercel-storage.com/x.pdf", name: "x.pdf", size: 1 }]);
+
+  // An answer of the right shape for a field, to fill a form with.
+  const answerFor = (f: Field): string | string[] => {
+    if (f.type === "checkbox") return [f.options?.[0] ?? "E2E"];
+    if (f.type === "file") return file;
+    if (f.type === "package") return "Still deciding";
+    return f.options?.[0] ?? "E2E";
+  };
+
+  // Answers every required question the way the form would, one at a time, so a
+  // question revealed by an earlier answer is answered too.
+  function complete(q: Questionnaire): Record<string, string | string[]> {
+    const answers: Record<string, string | string[]> = {};
+    for (let i = 0; i < 500; i++) {
+      const missing = missingRequired(q, answers);
+      if (!missing) return answers;
+      answers[missing.field.id] = answerFor(missing.field);
+    }
+    throw new Error(`${q.slug} never completes`);
+  }
+
+  test("a file field's value is parsed into its files", () => {
+    expect(parseFiles(file)).toEqual([{ url: "https://store.public.blob.vercel-storage.com/x.pdf", name: "x.pdf", size: 1 }]);
+    expect(parseFiles(JSON.stringify([{ url: "u", name: "n" }, { url: 1, name: "n" }, null, "x"]))).toEqual([
+      { url: "u", name: "n" },
+    ]);
+    for (const v of ["", "[]", "not json", '{"url":"u","name":"n"}', ["[]"], undefined, null, 3]) {
+      expect(parseFiles(v), JSON.stringify(v)).toEqual([]);
+    }
+  });
+
+  test("an answer is empty when missing, blank, an empty list, or a file field with no files", () => {
+    for (const v of [undefined, "", []]) expect(isAnswerEmpty("text", v), JSON.stringify(v)).toBe(true);
+    expect(isAnswerEmpty("checkbox", [])).toBe(true);
+    expect(isAnswerEmpty("file", "[]")).toBe(true);
+    expect(isAnswerEmpty("file", "not json")).toBe(true);
+    expect(isAnswerEmpty("file", file)).toBe(false);
+    expect(isAnswerEmpty("text", "[]")).toBe(false);
+    expect(isAnswerEmpty("checkbox", ["Yes"])).toBe(false);
+    expect(isAnswerEmpty("text", " ")).toBe(false);
+  });
+
+  test("the first required question left unanswered is named, in the form's order", () => {
+    const q = getQuestionnaire("weddings");
+    expect(q).toBeTruthy();
+    const answers = complete(q!);
+    expect(missingRequired(q!, answers)).toBeNull();
+
+    // A required checkbox group with no box ticked.
+    const unticked = missingRequired(q!, { ...answers, firstLook: [] });
+    expect(unticked?.field.id).toBe("firstLook");
+    expect(unticked?.section.fields).toContain(unticked?.field);
+
+    const withoutFirstLook = { ...answers };
+    delete withoutFirstLook.firstLook;
+    expect(missingRequired(q!, withoutFirstLook)?.field.id).toBe("firstLook");
+
+    // Nothing answered names the first required question of the first section.
+    const first = missingRequired(q!, {});
+    expect(first?.section).toBe(q!.sections[0]);
+    expect(first?.field).toBe(q!.sections[0].fields.find((f) => f.required));
+  });
+
+  test("a required file field holding \"[]\" is unanswered; hidden questions aren't required", () => {
+    const q: Questionnaire = {
+      slug: "portraiture",
+      title: "E2E",
+      intro: "",
+      audience: "",
+      estimatedMinutes: 1,
+      sections: [
+        {
+          title: "Files",
+          fields: [
+            { id: "files", label: "Your files", type: "file", required: true },
+            { id: "why", label: "Why", type: "text", required: true, showIf: { id: "files", equals: "never" } },
+          ],
+        },
+        { title: "Hidden", showIf: { id: "files", equals: "never" }, fields: [{ id: "x", label: "X", type: "text", required: true }] },
+      ],
+    };
+    expect(missingRequired(q, { files: "[]" })?.field.id).toBe("files");
+    expect(missingRequired(q, {})?.field.id).toBe("files");
+    expect(missingRequired(q, { files: file })).toBeNull();
+  });
+});
+
+test.describe("POST /api/plan-pdf", () => {
+  test("a service with no plan is refused", async ({ request }) => {
+    for (const service of ["portraiture", "not-a-real-service", "__proto__", "constructor"]) {
+      const res = await request.post(PLAN_PDF_ROUTE, { data: { service, answers: {} } });
+      expect(res.status(), service).toBe(400);
+      expect((await res.json()).error, service).toBe("There's no plan PDF for that service.");
+    }
+  });
+
+  test("empty answers are refused, naming the first required question", async ({ request }) => {
+    for (const service of Object.keys(PLAN_PDFS)) {
+      const res = await request.post(PLAN_PDF_ROUTE, { data: { service, answers: {} } });
+      expect(res.status(), service).toBe(400);
+      const first = missingRequired(getQuestionnaire(service)!, {})!.field.label;
+      expect((await res.json()).error, service).toBe(`Missing required field: ${first}`);
+    }
+  });
+
+  test("a filled honeypot gets a silent success, not a PDF", async ({ request }) => {
+    const res = await request.post(PLAN_PDF_ROUTE, {
+      data: { service: "weddings", hp_company: "bot-filled", answers: {} },
+    });
+    expect(res.status()).toBe(200);
+    const body = await res.body();
+    expect(body.subarray(0, 4).toString()).not.toBe("%PDF");
+    expect(JSON.parse(body.toString())).toEqual({ ok: true });
+  });
+});
+
+type Answers = Record<string, string | string[]>;
+type Attachment = { filename?: string; content?: unknown };
+
+const OWNER = "owner@example.com";
+const fieldLabel = (slug: string, id: string) =>
+  getQuestionnaire(slug)!.sections.flatMap((s) => s.fields).find((f) => f.id === id)!.label;
+
+// An emailed attachment's bytes: the email library sends a Buffer as
+// { type: "Buffer", data: [...] }, and base64 text as is.
+function bytesOf(content: unknown): Buffer {
+  if (typeof content === "string") return Buffer.from(content, "base64");
+  return Buffer.from((content as { data?: number[] } | null)?.data ?? []);
+}
+
+function attachmentsOf(call: FakeCall | undefined): Attachment[] {
+  return (call?.body?.attachments ?? []) as Attachment[];
+}
+
+// Every email the fake Resend was asked to send to `address`, refused or not.
+async function emailsTo(fakes: { calls(p: "resend"): Promise<FakeCall[]> }, address: string) {
+  return (await fakes.calls("resend")).filter(
+    (c) => c.path === "/emails" && [c.body?.to].flat().includes(address),
+  );
+}
+
+// The owner's alert for the questionnaire just sent.
+async function ownerAlert(fakes: { calls(p: "resend"): Promise<FakeCall[]> }) {
+  return (await emailsTo(fakes, OWNER))
+    .filter((c) => String(c.body?.subject).startsWith("New questionnaire:"))
+    .at(-1);
+}
+
+// Walks the questionnaire to its last section and submits it. Answers the
+// route's reply and the answers the form sent.
+async function submitQuestionnaire(page: Page, slug: string, params: Record<string, string>) {
+  await page.goto(`/questionnaire/${slug}?${new URLSearchParams(params).toString()}`);
+  await advanceToLastSection(page);
+  await satisfyVisible(page);
+  const submitted = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/api/questionnaire" && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Submit questionnaire" }).click();
+  const res = await submitted;
+  expect(res.status(), await res.text()).toBe(200);
+  const answers = (res.request().postDataJSON() as { answers: Answers }).answers;
+  await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+  return { reply: (await res.json()) as Record<string, unknown>, answers };
+}
+
+// A page response or an API response holding the plan's PDF.
+type PdfResponse = { status(): number; headers(): Record<string, string>; body(): Promise<Buffer> };
+
+async function expectPdf(res: PdfResponse, filename: string) {
+  expect(res.status()).toBe(200);
+  expect(res.headers()["content-type"]).toBe("application/pdf");
+  expect(res.headers()["content-disposition"]).toBe(`attachment; filename="${filename}"`);
+  expect((await res.body()).subarray(0, 4).toString()).toBe("%PDF");
+}
+
+test("weddings: the plan is emailed to both, stored, linked on the project, and downloads", async ({
+  page,
+  adminRequest,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.slow();
+  const p = await newProject(adminRequest, "Plan PDF");
+  const { reply, answers } = await submitQuestionnaire(page, "weddings", {
+    project: p.id,
+    fullName: p.name,
+    email: p.email,
+    phone: "(703) 555-0177",
+    partnerFullName: "E2E Partner",
+    bookingStatus: "I'm already booked, let's plan",
+    package: "Still deciding",
+  });
+  expect(reply).toEqual({ ok: true, attachedToProject: true, planEmailed: true });
+  // The required checkbox group was answered by ticking one box.
+  expect(answers.firstLook).toHaveLength(1);
+
+  // Both emails carry the PDF under the plan's filename, and say so.
+  const owner = await ownerAlert(fakes);
+  const confirmation = (await emailsTo(fakes, p.email)).at(-1);
+  for (const sent of [owner, confirmation]) {
+    const attached = attachmentsOf(sent);
+    expect(attached.map((a) => a.filename)).toEqual(["Wedding-Day-Plan.pdf"]);
+    expect(bytesOf(attached[0].content).subarray(0, 4).toString()).toBe("%PDF");
+  }
+  for (const part of [owner?.body?.html, owner?.body?.text]) {
+    expect(String(part)).toContain("Wedding Day Plan PDF is attached to this email.");
+  }
+  expect(String(confirmation?.body?.html)).toContain("Your Wedding Day Plan");
+  for (const part of [confirmation?.body?.html, confirmation?.body?.text]) {
+    expect(String(part)).toContain(
+      "A PDF copy of your Wedding Day Plan is attached to this email. Save or print it if you like.",
+    );
+  }
+
+  // Stored once under the plan's key, and linked on the project.
+  const puts = (await fakes.calls("blob")).filter((c) => c.method === "PUT");
+  expect(puts.map((c) => c.query.pathname)).toEqual([planPdfKey("weddings")]);
+  expect(puts[0].headers["x-content-type"]).toBe("application/pdf");
+  const stored = (await fakes.blobs()).find((b) => b.pathname.startsWith("client-plans/wedding-day-plan-"));
+  expect(stored?.url).toMatch(
+    new RegExp(`^https://${BLOB_STORE_HOST.replaceAll(".", "\\.")}/client-plans/wedding-day-plan-[^/]+\\.pdf$`),
+  );
+  const { documents } = await readProject(p.id, "documents");
+  const plans = (documents as { label: string; type: string; url: string }[]).filter(
+    (d) => d.type === "questionnaire-pdf",
+  );
+  expect(plans).toEqual([expect.objectContaining({ label: "Wedding Day Plan", url: stored!.url })]);
+
+  // The thank-you says a copy was emailed, and the plan downloads.
+  await expect(page.getByText("Your Wedding Day Plan", { exact: true })).toBeVisible();
+  await expect(page.getByText("A PDF copy was also sent to your email.", { exact: true })).toBeVisible();
+  const rendered = page.waitForResponse((r) => new URL(r.url()).pathname === PLAN_PDF_ROUTE);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Wedding Day Plan (PDF)" }).click();
+  await expectPdf(await rendered, "Wedding-Day-Plan.pdf");
+  expect((await download).suggestedFilename()).toBe("Wedding-Day-Plan.pdf");
+
+  // The answers the form sent render the plan, and the route checks them the
+  // way the submit route does: required questions first, then the length cap.
+  const post = (a: Answers) => page.request.post(PLAN_PDF_ROUTE, { data: { service: "weddings", answers: a } });
+  await expectPdf(await post(answers), "Wedding-Day-Plan.pdf");
+  const unticked = await post({ ...answers, firstLook: [] });
+  expect(unticked.status()).toBe(400);
+  expect((await unticked.json()).error).toBe(`Missing required field: ${fieldLabel("weddings", "firstLook")}`);
+  const tooLong = await post({ ...answers, partnerFullName: "x".repeat(5001) });
+  expect(tooLong.status()).toBe(400);
+  expect((await tooLong.json()).error).toContain("too long");
+});
+
+test("wedding films: a refused confirmation means no emailed line, and the plan still renders", async ({
+  page,
+  fakes,
+}) => {
+  test.slow();
+  const email = `e2e-films-plan-${Date.now()}@fail.test`;
+  const { reply, answers } = await submitQuestionnaire(page, "wedding-films", {
+    fullName: "E2E Films Plan",
+    email,
+    phone: "(703) 555-0177",
+    partnerFullName: "E2E Partner",
+    bookingStatus: "I'm already booked, let's plan",
+    package: "Still deciding",
+  });
+  expect(reply.ok).toBe(true);
+  expect(reply.planEmailed).toBeUndefined();
+
+  // Both emails were tried with the films plan attached; the client's was refused.
+  const owner = await ownerAlert(fakes);
+  const confirmation = (await emailsTo(fakes, email)).at(-1);
+  for (const sent of [owner, confirmation]) {
+    expect(attachmentsOf(sent).map((a) => a.filename)).toEqual(["Wedding-Films-Plan.pdf"]);
+  }
+  expect(String(owner?.body?.text)).toContain("Wedding Films Plan PDF is attached to this email.");
+  expect(String(confirmation?.body?.text)).toContain("A PDF copy of your Wedding Films Plan is attached to this email.");
+  const puts = (await fakes.calls("blob")).filter((c) => c.method === "PUT");
+  // Stored only when there is a project to link it on.
+  expect(puts.map((c) => c.query.pathname)).toEqual(hasTestStore ? [planPdfKey("wedding-films")] : []);
+
+  // The thank-you offers the download but doesn't claim a copy was emailed.
+  await expect(page.getByText("Your Wedding Films Plan", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download Wedding Films Plan (PDF)" })).toBeVisible();
+  await expect(page.getByText("A PDF copy was also sent to your email.")).toHaveCount(0);
+
+  const res = await page.request.post(PLAN_PDF_ROUTE, { data: { service: "wedding-films", answers } });
+  await expectPdf(res, "Wedding-Films-Plan.pdf");
+});

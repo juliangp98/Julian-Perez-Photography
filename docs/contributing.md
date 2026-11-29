@@ -14,7 +14,7 @@ Shared logic lives in `src/lib`, shared UI in `src/components/ui`. Before writin
 - Form controls: the `fields/` components; every dropdown is `Select` or `SelectField`.
 - Colors come from the theme tokens (`text-muted`, `border-border`, `text-accent`, `text-danger`, ...), never hex values or `[var(--...)]` classes.
 
-`tests/e2e/style-system.spec.ts` fails on a raw `<select>`, hard-coded colors, `[var(--...)]` color classes, retired pieces, the site's address written outside `site-settings-data.ts` and the upload allowlist, an em dash in what the AI is told (`src/lib/ai/` and the routes under `src/app/api/admin/`, `assist/` and `concierge/`), a constant-time compare outside `src/lib/secret-match.ts`, Authentication-Results read outside `src/lib/email/inbound.ts`, and any route `loading.tsx` (on this Next version a loading boundary makes `router.refresh()` drop updates after an action).
+`tests/e2e/style-system.spec.ts` fails on a raw `<select>`, hard-coded colors, `[var(--...)]` color classes, retired pieces and columns (in `src/` and `supabase/schema.sql`), the site's address written outside `site-settings-data.ts`, an em dash in what the AI is told (`src/lib/ai/` and the routes under `src/app/api/admin/`, `assist/` and `concierge/`), a constant-time compare outside `src/lib/secret-match.ts`, Authentication-Results read outside `src/lib/email/inbound.ts`, and any route `loading.tsx` (on this Next version a loading boundary makes `router.refresh()` drop updates after an action).
 
 ## One feature, one job
 

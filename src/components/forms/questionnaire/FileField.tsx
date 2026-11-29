@@ -1,28 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import type { Field } from "@/lib/questionnaires";
+import { parseFiles, type Field } from "@/lib/questionnaires";
+import { UPLOAD_KINDS, UPLOAD_ROUTE, questionnaireUploadPath } from "@/lib/uploads";
 import Button from "@/components/ui/Button";
 import type { Value } from "./types";
 
 // File field: uploads to Vercel Blob on selection so the form submit payload
-// stays JSON. State holds a JSON-encoded `{ url, name, size }[]`.
+// stays JSON. Each file goes under questionnaires/<slug>/ with a token from the
+// upload route (the questionnaire kind in src/lib/uploads.ts, whose types and
+// size cap the picker and the size check follow). State holds a JSON-encoded
+// `{ url, name, size }[]`.
 
-type UploadedFile = { url: string; name: string; size: number };
-
-function parseFiles(value: Value | undefined): UploadedFile[] {
-  if (typeof value !== "string" || !value) return [];
-  try {
-    const parsed = JSON.parse(value);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (f): f is UploadedFile =>
-        f && typeof f.url === "string" && typeof f.name === "string",
-    );
-  } catch {
-    return [];
-  }
-}
+const KIND = UPLOAD_KINDS.questionnaire;
+const KIND_MAX_MB = KIND.maxBytes / (1024 * 1024);
 
 export default function FileField({
   field,
@@ -41,14 +32,15 @@ export default function FileField({
 }) {
   const files = parseFiles(value);
   const maxFiles = field.maxFiles ?? 10;
-  const maxSizeMb = field.maxFileSizeMb ?? 10;
+  // A field may ask for less than the kind allows, never more.
+  const maxSizeMb = Math.min(field.maxFileSizeMb ?? KIND_MAX_MB, KIND_MAX_MB);
   const maxSizeBytes = maxSizeMb * 1024 * 1024;
 
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
-  async function handleFiles(selected: FileList | null) {
-    if (!selected || selected.length === 0) return;
+  async function handleFiles(selected: File[]) {
+    if (selected.length === 0) return;
     setMessage(null);
     setUploading(true);
     // The whole body runs inside try/catch/finally: the dynamic import
@@ -63,7 +55,7 @@ export default function FileField({
       const next = [...files];
       const skipped: string[] = [];
       let added = 0;
-      for (const file of Array.from(selected)) {
+      for (const file of selected) {
         if (next.length >= maxFiles) {
           skipped.push(`${file.name} (limit ${maxFiles})`);
           continue;
@@ -76,10 +68,10 @@ export default function FileField({
           // Event-handler code, not render — the timestamp uniquifies the
           // blob filename so same-named uploads can't collide.
           // eslint-disable-next-line react-hooks/purity
-          const blobName = `questionnaires/${slug}/${Date.now()}-${file.name}`;
+          const blobName = questionnaireUploadPath(slug, file.name, Date.now());
           const blob = await upload(blobName, file, {
             access: "public",
-            handleUploadUrl: "/api/questionnaire-upload",
+            handleUploadUrl: UPLOAD_ROUTE,
           });
           next.push({ url: blob.url, name: file.name, size: file.size });
           added += 1;
@@ -117,10 +109,13 @@ export default function FileField({
         type="file"
         multiple
         disabled={uploading}
-        accept={field.accept || "image/*,application/pdf"}
+        accept={field.accept || KIND.contentTypes.join(",")}
         onChange={(e) => {
-          void handleFiles(e.target.files);
+          // The files are copied out first: clearing the input empties the
+          // list it holds, and the upload reads it only after an await.
+          const picked = Array.from(e.target.files ?? []);
           e.target.value = ""; // reset so selecting the same file twice re-fires
+          void handleFiles(picked);
         }}
         className="block w-full text-sm text-muted file:mr-3 file:px-4 file:py-2 file:border-0 file:rounded-full file:bg-foreground file:text-background hover:file:opacity-90 file:cursor-pointer file:disabled:opacity-60"
       />

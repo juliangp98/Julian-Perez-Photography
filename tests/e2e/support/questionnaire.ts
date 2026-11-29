@@ -4,8 +4,10 @@ import type { Page } from "@playwright/test";
 // details are prefilled through the address, and a generic filler satisfies
 // whatever gates each section has.
 
-// Fill whatever text, date, dropdown or radio gates the on-screen section has so
-// "Next →" advances (the questionnaire renders one section at a time).
+// Fill whatever text, date, dropdown, radio or required checkbox gates the
+// on-screen section has so "Next →" advances (the questionnaire renders one
+// section at a time). A required checkbox group with no box ticked gets its
+// first box ticked; optional groups are left alone.
 export async function satisfyVisible(page: Page) {
   for (const [sel, val] of [
     // DateField is a masked MM/DD/YYYY text input, so it's filled before the
@@ -43,6 +45,32 @@ export async function satisfyVisible(page: Page) {
       const first = group.first();
       if (await first.isVisible().catch(() => false)) await first.check().catch(() => {});
     }
+  }
+  // A checkbox group sits under its question's own label, the one with no box
+  // inside it, and a required question's label ends in "*". The first box of
+  // each required group with none ticked is the one to tick.
+  const boxes = page.locator('input[type="checkbox"]');
+  const toTick: number[] = await boxes.evaluateAll((els) => {
+    const groups = new Set<Element>();
+    const firsts: number[] = [];
+    els.forEach((el, i) => {
+      let group: Element | null = el.parentElement;
+      const questionLabel = (g: Element) =>
+        Array.from(g.children).find((c) => c.tagName === "LABEL" && !c.querySelector("input"));
+      while (group && !questionLabel(group)) group = group.parentElement;
+      if (!group || groups.has(group)) return;
+      groups.add(group);
+      const required = questionLabel(group)?.textContent?.trim().endsWith("*");
+      const ticked = Array.from(group.querySelectorAll('input[type="checkbox"]')).some(
+        (b) => (b as HTMLInputElement).checked,
+      );
+      if (required && !ticked) firsts.push(i);
+    });
+    return firsts;
+  });
+  for (const i of toTick) {
+    const box = boxes.nth(i);
+    if (await box.isVisible().catch(() => false)) await box.check().catch(() => {});
   }
 }
 

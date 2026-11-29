@@ -1,8 +1,10 @@
-// Stand-ins for Resend, the OpenAI-compatible AI provider and Twilio. The app
-// under test reaches them through RESEND_BASE_URL, AI_BASE_URL and
-// TWILIO_BASE_URL (see playwright.config.ts), so no spec can reach a real
-// provider. Specs read what was sent from GET /__calls and steer replies with
-// POST /__script; DELETE /__calls resets everything.
+// Stand-ins for Resend, the OpenAI-compatible AI provider, Twilio and the Vercel
+// Blob API. The app under test reaches them through RESEND_BASE_URL,
+// AI_BASE_URL, TWILIO_BASE_URL and VERCEL_BLOB_API_URL (see
+// playwright.config.ts), so no spec can reach a real provider. Specs read what
+// was sent from GET /__calls and steer replies with POST /__script; DELETE
+// /__calls resets everything. The Blob stand-in keeps its files in memory:
+// POST /__blobs seeds them and GET /__blobs lists them.
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_PROVIDERS_PORT || 4010);
@@ -29,7 +31,14 @@ function fresh() {
     // tooLarge: models that answer 413, a request over their tokens per minute.
     // cutOff: models whose answer runs out of room before it begins (no text,
     // finish_reason "length"), as a model that spends its limit reasoning does.
-    script: { replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0 },
+    // blobDeleteFailures / blobHeadFailures: how many upcoming Blob deletes or
+    // lookups answer 503. blobDelayMs: how long each lookup is held first.
+    script: {
+      replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
+      blobDeleteFailures: 0, blobHeadFailures: 0, blobDelayMs: 0,
+    },
+    // The Blob store's files, keyed by address.
+    blobs: new Map(),
   };
 }
 let state = fresh();
@@ -39,6 +48,41 @@ const RUN = Date.now().toString(36);
 let seq = 0;
 
 const notFound = [404, { statusCode: 404, name: "not_found", message: "Not found" }];
+
+// Blob API errors carry { error: { code, message } }; the library maps the code.
+const blobError = (status, code, message) => [status, { error: { code, message } }];
+const blobUnavailable = () =>
+  blobError(503, "service_unavailable", "The blob service is currently not available. Please try again.");
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A Blob file record as a lookup (head) answers it. A seeded record may leave
+// fields out; its pathname defaults to the address's decoded path, and may be
+// given as something else.
+function blobRecord(record) {
+  const { pathname } = new URL(record.url);
+  const path = record.pathname ?? decodeURIComponent(pathname.slice(1));
+  const name = path.split("/").at(-1);
+  return {
+    url: record.url,
+    downloadUrl: record.downloadUrl ?? `${record.url}?download=1`,
+    pathname: path,
+    size: record.size ?? 0,
+    contentType: record.contentType ?? "application/octet-stream",
+    contentDisposition: record.contentDisposition ?? `attachment; filename="${name}"`,
+    cacheControl: record.cacheControl ?? "public, max-age=2592000",
+    uploadedAt: record.uploadedAt ?? new Date().toISOString(),
+    etag: record.etag ?? `"fake-etag-${RUN}-${++seq}"`,
+  };
+}
+
+// An upload's pathname as stored: with a random suffix asked for, a run-unique
+// one goes before the extension, as Blob's own does.
+function storedPathname(pathname, suffix) {
+  if (!suffix) return pathname;
+  const tag = `${RUN}${++seq}`;
+  const dot = pathname.lastIndexOf(".");
+  return dot > pathname.lastIndexOf("/") ? `${pathname.slice(0, dot)}-${tag}${pathname.slice(dot)}` : `${pathname}-${tag}`;
+}
 
 const routes = [
   ["POST", /^\/emails$/, "resend", (body, headers) => {
@@ -95,7 +139,51 @@ const routes = [
     String(body?.To ?? "").endsWith("0000")
       ? [400, { code: 21211, message: "The 'To' number is not a valid phone number." }]
       : [201, { sid: `SMfake${RUN}${++seq}`, status: "queued", to: body?.To }]],
+  // head(): GET ?url=<address>.
+  // The state is taken before the hold, so a lookup held past a reset only
+  // ever reads and counts down the state of the test that sent it.
+  ["GET", /^\/blob$/, "blob", async (_, __, ___, query) => {
+    const s = state;
+    if (s.script.blobDelayMs > 0) await sleep(s.script.blobDelayMs);
+    if (s.script.blobHeadFailures > 0) {
+      s.script.blobHeadFailures--;
+      return blobUnavailable();
+    }
+    const record = s.blobs.get(query.url);
+    return record ? [200, record] : blobError(404, "not_found", "The requested blob does not exist");
+  }],
+  // del(): POST /delete with { urls }.
+  ["POST", /^\/blob\/delete$/, "blob", (body) => {
+    if (state.script.blobDeleteFailures > 0) {
+      state.script.blobDeleteFailures--;
+      return blobUnavailable();
+    }
+    for (const url of [].concat(body?.urls ?? [])) state.blobs.delete(url);
+    return [200, {}];
+  }],
+  // put(): PUT /?pathname=<path>, the bytes as the body (counted, never kept).
+  ["PUT", /^\/blob\/$/, "blob", (body, headers, _, query) => {
+    const pathname = storedPathname(String(query.pathname ?? ""), headers["x-add-random-suffix"] === "1");
+    const host = `${headers["x-vercel-blob-store-id"]}.${headers["x-vercel-blob-access"] ?? "public"}.blob.vercel-storage.com`;
+    const url = `https://${host}/${pathname.split("/").map(encodeURIComponent).join("/")}`;
+    const record = blobRecord({
+      url,
+      pathname,
+      size: body?.size ?? 0,
+      contentType: headers["x-content-type"] ?? "application/octet-stream",
+    });
+    state.blobs.set(url, record);
+    const { url: u, downloadUrl, contentType, contentDisposition, etag } = record;
+    return [200, { url: u, downloadUrl, pathname, contentType, contentDisposition, etag }];
+  }],
 ];
+
+// An upload's bytes are only counted, so a call records { size } as its body.
+async function countBytes(req) {
+  let size = 0;
+  for await (const chunk of req) size += chunk.length;
+  return { size };
+}
 
 async function readBody(req) {
   let raw = "";
@@ -114,7 +202,9 @@ function reply(res, status, body) {
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
-  const body = await readBody(req).catch(() => null);
+  const query = Object.fromEntries(url.searchParams);
+  const upload = req.method === "PUT" && url.pathname === "/blob/";
+  const body = await (upload ? countBytes(req) : readBody(req)).catch(() => null);
 
   if (url.pathname === "/__health") return reply(res, 200, { ok: true });
   if (url.pathname === "/__calls" && req.method === "DELETE") {
@@ -133,12 +223,21 @@ createServer(async (req, res) => {
     state.inbound.set(body.id, body);
     return reply(res, 200, { ok: true });
   }
+  if (url.pathname === "/__blobs" && req.method === "POST") {
+    try {
+      for (const record of [].concat(body ?? [])) state.blobs.set(record.url, blobRecord(record));
+    } catch (err) {
+      return reply(res, 400, { error: `Couldn't seed a blob: ${err.message}` });
+    }
+    return reply(res, 200, { ok: true });
+  }
+  if (url.pathname === "/__blobs") return reply(res, 200, [...state.blobs.values()]);
 
   for (const [method, pattern, provider, handle] of routes) {
     const match = req.method === method && url.pathname.match(pattern);
     if (!match) continue;
-    state.calls.push({ provider, method, path: url.pathname, headers: req.headers, body });
-    const [status, payload] = handle(body, req.headers, match.slice(1));
+    state.calls.push({ provider, method, path: url.pathname, query, headers: req.headers, body });
+    const [status, payload] = await handle(body, req.headers, match.slice(1), query);
     return reply(res, status, payload);
   }
   reply(res, 404, { error: `No fake for ${req.method} ${url.pathname}` });

@@ -4,9 +4,9 @@ import { test, expect } from "@playwright/test";
 
 // Keeps the UI kit the only source of its pieces, and other things written
 // once. A file scan, no browser: one dropdown control, colors only from the
-// theme tokens, the retired patterns stay gone, the site's address and its
-// reply-time promise live in one place, and what the AI is told carries no em
-// dashes.
+// theme tokens, the retired patterns, routes and columns stay gone, the site's
+// address and its reply-time promise live in one place, and what the AI is
+// told carries no em dashes.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -29,13 +29,10 @@ function offenders(pattern: RegExp, allowed: string[] = []) {
 }
 
 test("the site's address is written once, as SITE_URL", () => {
-  // The upload allowlist names it with and without www, on purpose. Text
-  // without the scheme (the footer's label, signatures, addresses) is fine.
+  // Text without the scheme (the footer's label, signatures, addresses) is
+  // fine. Requests are checked against the address they reached, never a list.
   expect(
-    offenders(/https?:\/\/(www\.)?julianperezphotography\.com/, [
-      "src/lib/site-settings-data.ts",
-      "src/app/api/questionnaire-upload/route.ts",
-    ]),
+    offenders(/https?:\/\/(www\.)?julianperezphotography\.com/, ["src/lib/site-settings-data.ts"]),
   ).toEqual([]);
 });
 
@@ -84,6 +81,25 @@ test("retired pieces stay gone", () => {
   expect(offenders(/✨/)).toEqual([]);
   // The website copy drafter took over journal drafting; the meta drafter went.
   expect(offenders(/\bJournalDrafter\b|\bMetaDrafter\b|\bCopyPolisher\b|seo-pages|api\/admin\/draft-(journal|meta)\b/)).toEqual([]);
+  // One upload route and one plan-PDF route; the old paths live on only as
+  // next.config.ts's redirects.
+  expect(offenders(/\/api\/(portal\/upload|questionnaire-upload|wedding-plan|wedding-films-plan)\b/)).toEqual([]);
+  // The answer and file checks have one definition each (questionnaires.ts,
+  // uploads.ts).
+  expect(offenders(/\bisFieldEmpty\b|\bisUploadedFile\b/)).toEqual([]);
+});
+
+// The retired columns are named nowhere but schema.sql's drop lines, so
+// nothing reads or writes them. Comments don't count; the camelCase galleryUrl
+// is an email token, not the column.
+test("retired columns are named only where they're dropped", () => {
+  const retired = /\b(gallery_url|internal_notes|last_client_update|client_notes|client_notes_reply)\b/;
+  expect(offenders(retired)).toEqual([]);
+  const schema = readFileSync(join(ROOT, "supabase", "schema.sql"), "utf8")
+    .split("\n")
+    .filter((line) => !/^\s*--/.test(line) && retired.test(line));
+  const drop = /^alter table client_records drop column if exists [a-z_]+;$/;
+  expect(schema.filter((line) => !drop.test(line.trim()))).toEqual([]);
 });
 
 // A prompt written with em dashes teaches the model to use them, and the

@@ -1,13 +1,14 @@
 "use client";
 
 // A button that uploads one file to a project. It opens the file picker, sends
-// the file straight to Vercel Blob with a session-gated token
-// (/api/portal/upload), and hands the stored file to `onUploaded`, which links
-// it to the project. The caller shows the outcome with its own FormStatus.
+// the file straight to Vercel Blob under portal/ with a token from the upload
+// route (the project kind in src/lib/uploads.ts, which needs a signed-in client
+// or the owner), and hands the stored file to `onUploaded`, which links it to
+// the project. The caller shows the outcome with its own FormStatus.
 
 import { useRef, useState, type ReactNode } from "react";
 import Button, { type ButtonSize, type ButtonVariant } from "./Button";
-import { UPLOAD_CONTENT_TYPES, UPLOAD_PATH } from "@/lib/labels";
+import { UPLOAD_KINDS, UPLOAD_ROUTE, projectUploadPath } from "@/lib/uploads";
 
 export default function UploadButton({
   children,
@@ -38,9 +39,9 @@ export default function UploadButton({
     try {
       // Dynamic import keeps the Blob client out of the initial bundle.
       const { upload } = await import("@vercel/blob/client");
-      const blob = await upload(`${UPLOAD_PATH}${file.name}`, file, {
+      const blob = await upload(projectUploadPath(file.name), file, {
         access: "public",
-        handleUploadUrl: "/api/portal/upload",
+        handleUploadUrl: UPLOAD_ROUTE,
       });
       await onUploaded({ url: blob.url, name: file.name });
     } catch {
@@ -68,7 +69,7 @@ export default function UploadButton({
       <input
         ref={inputRef}
         type="file"
-        accept={UPLOAD_CONTENT_TYPES.join(",")}
+        accept={UPLOAD_KINDS.project.contentTypes.join(",")}
         onChange={onFile}
         className="hidden"
         tabIndex={-1}

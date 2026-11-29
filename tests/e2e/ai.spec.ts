@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { patchProject } from "./support/test-store";
+import { newProject as createProject, patchProject } from "./support/test-store";
 import { answerProblem, lineText, proseText } from "../../src/lib/ai/answer-shapes";
 import { z } from "zod";
 
@@ -75,15 +75,8 @@ const brief = JSON.stringify({
   sections: [{ heading: "Timeline", bullets: ["Getting ready at 1 PM"] }],
 });
 
-async function newProject(request: APIRequestContext, tag: string) {
-  const email = `e2e-ai-${tag}-${Date.now()}@example.com`;
-  const res = await request.post("/api/admin/create-project", {
-    data: { email, clientName: "E2E AI", serviceType: "weddings", eventDate: "2027-05-02", force: true },
-  });
-  const { id } = await res.json();
-  expect(id, "the project was created").toBeTruthy();
-  return id as string;
-}
+const newProject = async (request: APIRequestContext, tag: string) =>
+  (await createProject(request, `AI ${tag}`, { eventDate: "2027-05-02" })).id;
 
 test("ai: the assessment and the shoot brief are saved and shown without asking again", async ({
   adminRequest: request,

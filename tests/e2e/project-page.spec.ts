@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { addMessage, patchProject, readProject, testStore } from "./support/test-store";
+import { addMessage, newProject as createProject, patchProject, readProject, testStore } from "./support/test-store";
 import { stagesFor } from "../../src/lib/client-status";
 import {
   ownerNextStep,
@@ -599,16 +599,11 @@ test("sent templates: recorded ones that went out, and older emails by subject o
   expect(sentIds.get("booking-welcome")).toBe("");
 });
 
-// A fresh wedding project for one test.
-async function newProject(request: APIRequestContext, tag: string) {
-  const email = `e2e-page-${tag}-${Date.now()}@example.com`;
-  const res = await request.post("/api/admin/create-project", {
-    data: { email, clientName: "E2E Page", serviceType: "weddings", eventDate: "2027-06-12", force: true },
-  });
-  const { id } = await res.json();
-  expect(id, "the project was created").toBeTruthy();
-  return { id: id as string, email, page: `/admin/projects/${id}` };
-}
+// A fresh wedding project for one test, with its admin page.
+const newProject = async (request: APIRequestContext, tag: string) => {
+  const p = await createProject(request, `Page ${tag}`, { eventDate: "2027-06-12" });
+  return { ...p, page: `/admin/projects/${p.id}` };
+};
 
 // A calendar day as the date field types it.
 const typed = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;

@@ -78,15 +78,18 @@ suspected of being exposed, and as part of a quarterly audit.
       if they're reachable anonymously.
 - [ ] Settings → **Firewall** → the **"Public forms and sign-in rate limit"**
       rule allows 20 requests a minute per IP (fixed window, then 429) across
-      the public endpoints that send email, spend AI tokens or build PDFs:
-      `/api/inquire`, `/api/questionnaire`, `/api/questionnaire-upload`,
-      `/api/portal/request-link`, `/api/admin/request-link`, `/api/concierge`,
-      `/api/assist/draft`, `/api/wedding-plan` and `/api/wedding-films-plan`.
-      Add a new public route of that kind to the rule's path list. The app's
-      own limiter (`src/lib/request-guard.ts`) keeps its counters in memory on
-      each serverless instance, so it slows one client on one warm instance
-      but not a burst spread across instances; only the firewall rule limits
-      across all of them. Address autocomplete is left out on purpose: it
+      the public endpoints that send email, spend AI tokens, issue upload
+      tokens or build PDFs: `/api/inquire`, `/api/questionnaire`,
+      `/api/upload`, `/api/portal/request-link`, `/api/admin/request-link`,
+      `/api/concierge`, `/api/assist/draft` and `/api/plan-pdf`. Portal and
+      admin uploads get their tokens from `/api/upload` too, so they come
+      under the rule. Add a new public route of that kind to the rule's path
+      list. A retired path that only redirects to a listed one (see
+      `next.config.ts`) stays off it. The app's own limiter
+      (`src/lib/request-guard.ts`) keeps its counters in memory on each
+      serverless instance, so it slows one client on one warm instance but not
+      a burst spread across instances; only the firewall rule limits across
+      all of them. Address autocomplete is left out on purpose: it
       fires on every keystroke.
 - [ ] Settings → **Firewall** → keep **Attack Challenge Mode** ready to turn
       on when traffic looks hostile. It also challenges the julian@ Email
@@ -97,17 +100,29 @@ suspected of being exposed, and as part of a quarterly audit.
       Datadog if persistent debugging history becomes valuable.
 - [ ] Settings → **Members** — audit access. Only Julian should hold the
       Owner role.
-- [ ] Upload tokens. `/api/questionnaire-upload` issues a token only to a
-      browser on this site (the production domain, its www alias, a
-      `*.vercel.app` preview, or localhost outside production), only for a
-      path under `questionnaires/`, and only for images or PDFs up to 10 MB.
-      `/api/portal/upload` issues a token only to a signed-in portal session
-      or the owner's admin session, and answers 401 otherwise.
-- [ ] **Vercel Blob** lifecycle. Questionnaire uploads land in Blob and
-      persist indefinitely by default. Decide on a purge cadence (e.g. 90
-      days) and either do it manually via `vercel blob rm` or schedule a
-      cleanup function. Blob contents are PII (client names, venue
-      floorplans, schedules) and should not accumulate forever.
+- [ ] Upload tokens. One route, `/api/upload`, issues them, and only to a
+      page on this site: the request's `Origin` must be the address the
+      request reached (`originOf`), so no other site, another `*.vercel.app`
+      one included, gets a token. The path picks the kind (`UPLOAD_KINDS` in
+      `src/lib/uploads.ts`), and any other path is refused. A project file
+      (`portal/`, images or PDFs up to 15 MB) needs a signed-in portal
+      session or the owner's admin session, and answers 401 otherwise. A
+      questionnaire file (`questionnaires/<slug>/`, images, GIFs or PDFs up
+      to 10 MB) needs neither. Each kind has its own rate limit, a token
+      carries no client details, and no upload asks Vercel to call the site
+      back.
+- [ ] **Vercel Blob** lifecycle. A project's stored files (its uploads under
+      `portal/` and its plan PDFs under `client-plans/`) are deleted when
+      their entry or their project is (see "Client portal & CRM" below).
+      A plan PDF is stored only when there is a project to link it on, and
+      deleted again when that capture fails. Questionnaire uploads
+      (`questionnaires/`, which the answers and the owner email link to),
+      uploads never linked to a project, and the portfolio films
+      (`wedding-films/`) persist indefinitely. Decide on a
+      purge cadence (e.g. 90 days) for the questionnaire and unlinked uploads
+      and either do it manually via `vercel blob rm` or schedule a cleanup
+      function. Blob contents are PII (client names, venue floorplans,
+      schedules) and should not accumulate forever.
 
 ## Sanity
 
@@ -134,25 +149,32 @@ suspected of being exposed, and as part of a quarterly audit.
       RLS is enabled on the table; confirm it stays on (Supabase → Auth →
       Policies / table settings) so the anon key can't read it.
 - [ ] The portal reads the client projection (`safeSelect()` in
-      `src/lib/clients.ts`) — `internal_notes`, the budget, status history,
-      and inquiry context are never selected. The questionnaire snapshot is
-      held out of the project list and added by the single-project reads: the
-      client's own answers in full, and for a second photographer only the
-      answers about the shoot (`shootAnswers()`). A second photographer reads
-      a narrower projection (`collaboratorSelect()`): no package or payment
-      method, and only the links and files whose kind is marked for them in
-      `DOCUMENT_TYPES`. Keep internal-only columns out of both when adding
-      fields, mark a new link kind `collaborator: false` unless a second
-      photographer needs it, and mark a new questionnaire field `booking: true`
-      when it is about the tier, an add-on or a bundle. What is withheld is the
-      package the client chose and their add-ons; the planning answers still
-      describe the coverage, so the tier can sometimes be worked out from them.
+      `src/lib/clients.ts`) — the budget, the status history (which holds the
+      owner's notes), and inquiry context are never selected. The
+      questionnaire snapshot is held out of the project list and added by the
+      single-project reads: the client's own answers in full, and for a second
+      photographer only the answers about the shoot (`shootAnswers()`). A
+      second photographer reads a narrower projection
+      (`collaboratorSelect()`): no package or payment method, and only the
+      links and files whose kind is marked for them in `DOCUMENT_TYPES`. Keep
+      internal-only columns out of both when adding fields, mark a new link
+      kind `collaborator: false` unless a second photographer needs it, and
+      mark a new questionnaire field `booking: true` when it is about the
+      tier, an add-on or a bundle. What is withheld is the package the client
+      chose and their add-ons; the planning answers still describe the
+      coverage, so the tier can sometimes be worked out from them.
 - [ ] A client can file an upload only as a timeline, a moodboard or a general
-      file. Proposals, contracts, invoices and galleries are added by the owner
-      (`/api/admin/update`), and an owner-added link must be an `http(s)`
-      address. The Postgres functions that change the `documents` array
-      (`add_document`, `remove_document`, `patch_document`) are executable by
-      the service role only.
+      file, and only an upload: `/api/portal/attach-document` accepts only an
+      address in the site's own Blob store under `portal/`, with no query or
+      fragment, on a project the client owns, and stores it by its canonical
+      address in one spelling (`normalFileUrl`), so another percent-encoding of
+      a file another project lists still counts as listed. The store is pinned from `BLOB_READ_WRITE_TOKEN`, so an address
+      in any other store is refused, and never sent to Blob on removal or
+      project delete. Proposals, contracts, invoices and galleries are added
+      by the owner (`/api/admin/update`), and an owner-added link must be an
+      `http(s)` address. The Postgres functions that change the `documents`
+      array (`add_document`, `remove_document`, `patch_document`) are
+      executable by the service role only.
 - [ ] Magic links are signed tokens that expire after 20 minutes. They are
       not single-use: the verify routes (`/portal/verify`, `/admin/verify`)
       don't record used tokens, so a link works again until it expires. Anyone
@@ -204,12 +226,16 @@ suspected of being exposed, and as part of a quarterly audit.
       `ADMIN_EMAIL` allowlist. Admin write routes (`/api/admin/*`) verify the
       admin session server-side, independent of the proxy gate.
       `/admin` is in `robots.ts` disallow.
-- [ ] **Vercel Blob** lifecycle covers portal document uploads and captured
-      plan PDFs too (public, unguessable URLs). Fold these into the same purge
-      cadence as questionnaire uploads. They are PII. Removing an entry from a
-      project, or deleting the project, leaves the uploaded file in Blob at its
-      address (the remove prompt says so); delete the file itself from the
-      Vercel Blob dashboard when it must stop being reachable.
+- [ ] **Vercel Blob** for project files: portal and admin uploads and the
+      captured plan PDFs are public at unguessable addresses, and are PII.
+      Removing one's entry (the prompt says the file is deleted) or deleting
+      the project deletes the file, so its address stops working, unless
+      another project still lists it. A delete that fails on removal leaves
+      the entry removed and names the stored path to delete in the Vercel
+      Blob dashboard; one that fails on project delete keeps the project, so
+      deleting again retries. A deleted file may stay in Blob's edge cache
+      briefly. Questionnaire uploads, uploads never linked and the films
+      stay; see the lifecycle item under Vercel.
 - [ ] The Sanity dataset is public, and that includes site settings' how-to-pay
       lines and each service's booking terms. Put a Zelle or Venmo handle there
       only if it can be public.
@@ -239,7 +265,18 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] All three runtimes share `sentry.shared.ts`. `sendDefaultPii` is
       false. Before an event leaves, the request is cut to its URL and method
       (no body, headers or cookies), and stack-frame local variables are
-      removed. Keep any new Sentry config on these shared options.
+      removed. Breadcrumbs (requests and page navigations), traced spans
+      (outgoing requests, the browser's fetches and the incoming request's
+      target) and the event's own request lose their query strings and
+      fragments, and so does Next's request context on an error; their
+      addresses are cut to the origin and path, so a file address sent to
+      Blob, an email in a Supabase filter, an admin search for a client or a
+      sign-in link's token never reaches Sentry in an error, a transaction or
+      a breadcrumb. Session Replay (10% of browser sessions, and every session
+      with an error) records page addresses as they are, queries included, and
+      passes through none of these hooks: a client's form link or an admin
+      search can appear in a replay. Keep any new Sentry config on these shared
+      options.
 - [ ] The DSN in `sentry.shared.ts` is public by design. It can submit
       events but not read them. Rotate the project key in Sentry only if
       spam events start arriving.

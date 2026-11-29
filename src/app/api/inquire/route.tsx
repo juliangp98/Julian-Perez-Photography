@@ -28,6 +28,7 @@ import { draftReplyHref, triageVerdict, type InquiryTriage } from "@/lib/triage"
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 import { serviceNoun } from "@/lib/project-name";
 import { formatEventDate } from "@/lib/field-format";
+import { settleWithin } from "@/lib/settle-within";
 
 // How long a submission waits for the AI assessment. Past it the owner email
 // goes out without one (the project page's "Assess this inquiry" still works).
@@ -306,15 +307,6 @@ export const POST = defineRoute({
     return { ok: true };
   },
 });
-
-// Resolves to null if `promise` hasn't settled within `ms`.
-function settleWithin<T>(promise: Promise<T | null>, ms: number): Promise<T | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
 
 // The owner's text: who, what, when and the channel, the verdict, and a
 // one-line summary (or the opening of the message when there's no assessment),

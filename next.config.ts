@@ -11,6 +11,16 @@ const SLUG_REDIRECTS: { from: string; to: string }[] = [
   { from: "wedding-video", to: "wedding-films" },
 ];
 
+// API paths folded into one route each. A 308 keeps the method and the body,
+// so a page loaded before a deploy (a long-open questionnaire, say) still
+// reaches the route that replaced the one it was built against.
+const API_REDIRECTS: { from: string; to: string }[] = [
+  { from: "/api/portal/upload", to: "/api/upload" },
+  { from: "/api/questionnaire-upload", to: "/api/upload" },
+  { from: "/api/wedding-plan", to: "/api/plan-pdf" },
+  { from: "/api/wedding-films-plan", to: "/api/plan-pdf" },
+];
+
 // ---------------------------------------------------------------------------
 // Security headers
 // ---------------------------------------------------------------------------
@@ -105,18 +115,25 @@ const nextConfig: NextConfig = {
     ],
   },
   async redirects() {
-    return SLUG_REDIRECTS.flatMap(({ from, to }) => [
-      {
-        source: `/services/${from}`,
-        destination: `/services/${to}`,
+    return [
+      ...SLUG_REDIRECTS.flatMap(({ from, to }) => [
+        {
+          source: `/services/${from}`,
+          destination: `/services/${to}`,
+          permanent: true,
+        },
+        {
+          source: `/portfolio/${from}`,
+          destination: `/portfolio/${to}`,
+          permanent: true,
+        },
+      ]),
+      ...API_REDIRECTS.map(({ from, to }) => ({
+        source: from,
+        destination: to,
         permanent: true,
-      },
-      {
-        source: `/portfolio/${from}`,
-        destination: `/portfolio/${to}`,
-        permanent: true,
-      },
-    ]);
+      })),
+    ];
   },
   async headers() {
     return [

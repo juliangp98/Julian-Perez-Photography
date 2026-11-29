@@ -3,6 +3,7 @@ import { test, expect, hasTestStore, productionBuild } from "./support/fixtures"
 import { AUTH_SECRET } from "./support/auth-secret";
 import { WEBHOOK_SECRET } from "./support/webhook-sign";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
+import { BLOB_TOKEN } from "./support/blob";
 import { SETTINGS } from "../../src/lib/config";
 import { PAYMENT_METHODS, paymentMethodLabel } from "../../src/lib/labels";
 import { services } from "../../src/lib/services-data";
@@ -205,6 +206,8 @@ test("links to share copy in one click, and each site service shows whether it's
   await expect(card("Twilio console")).toContainText("Configured");
   await expect(card("Resend")).toContainText("Configured");
   await expect(card("Cloudflare dashboard")).toContainText("Configured");
+  // The suite's Blob token and cron secret.
+  await expect(card("Vercel dashboard")).toContainText("Configured");
   await expect(card("Google Cloud Console")).toContainText("Not set");
   await expect(card("Supabase dashboard")).toContainText(hasTestStore ? "Configured" : "Not set");
   for (const label of ["Sentry", "GitHub repository", "HSTS Preload"]) {
@@ -222,6 +225,7 @@ test("links to share copy in one click, and each site service shows whether it's
     AUTH_SECRET,
     WEBHOOK_SECRET,
     MAIL_FILING_SECRET,
+    BLOB_TOKEN,
     "+15555550100",
     process.env.TEST_SUPABASE_SERVICE_ROLE_KEY,
   ].filter((v): v is string => !!v);
