@@ -13,7 +13,7 @@ import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { blobStoreHost, discardStoredFile } from "@/lib/blob";
 import { deleteClient, documentsOf } from "@/lib/clients";
-import { isProjectFile, publicStoreHostOf } from "@/lib/uploads";
+import { isProjectFile, storeHostOf } from "@/lib/uploads";
 
 export const POST = defineRoute({
   route: "admin/delete-project",
@@ -24,14 +24,14 @@ export const POST = defineRoute({
   run: async ({ projectId }) => {
     const storeHost = blobStoreHost();
     // Each stored file once, however many entries list it. With no token the
-    // site's store can't be pinned, so such a file in any Blob store counts:
+    // site's store can't be pinned, so such a file in any private Blob store counts:
     // the project is kept rather than leaving its files with nothing listing
     // them.
     const files = [
       ...new Set(
         (await documentsOf(projectId))
           .map((d) => d.url)
-          .filter((url) => isProjectFile(url, storeHost ?? publicStoreHostOf(url))),
+          .filter((url) => isProjectFile(url, storeHost ?? storeHostOf(url))),
       ),
     ];
     if (files.length > 0 && !storeHost) {

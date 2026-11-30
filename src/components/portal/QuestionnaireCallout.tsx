@@ -11,7 +11,9 @@ import type { AnswerGroup } from "@/lib/questionnaire-digest";
 // - Submitted: a collapsible <details> (the FAQ-accordion pattern, no JS,
 //   keyboard- and screen-reader-accessible). Collapsed by default to a
 //   "✓ Submitted" card that pops out to the grouped answer read-out, an optional
-//   raw-JSON disclosure (admin), and an optional action (resubmit).
+//   raw-JSON disclosure (admin), and an optional action (resubmit). An answer
+//   that lists uploaded files shows their names, each a link when the viewer
+//   may open it (buildAnswerGroups decides).
 //
 // Submitted state is derived from the presence of answers or a raw snapshot.
 
@@ -87,9 +89,32 @@ export default function QuestionnaireCallout({
                       className="py-2 sm:grid sm:grid-cols-[12rem_1fr] sm:gap-4"
                     >
                       <dt className="text-sm text-muted">{it.label}</dt>
-                      <dd className="mt-0.5 text-sm whitespace-pre-line sm:mt-0">
-                        {it.value}
-                      </dd>
+                      {"files" in it ? (
+                        <dd className="mt-0.5 text-sm sm:mt-0">
+                          <ul className="space-y-1">
+                            {it.files.map((f, j) => (
+                              <li key={j}>
+                                {f.href ? (
+                                  <a
+                                    href={f.href}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="underline underline-offset-4 hover:text-accent"
+                                  >
+                                    {f.name}
+                                  </a>
+                                ) : (
+                                  f.name
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </dd>
+                      ) : (
+                        <dd className="mt-0.5 text-sm whitespace-pre-line sm:mt-0">
+                          {it.value}
+                        </dd>
+                      )}
                     </div>
                   ))}
                 </dl>

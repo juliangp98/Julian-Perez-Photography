@@ -25,7 +25,7 @@ The site checks itself: missing settings that production needs are logged once w
 | `SUPABASE_SERVICE_ROLE_KEY` | needed | Server-only key for the client store. | Same as SUPABASE_URL. |
 | `AUTH_SECRET` | needed | Signs portal and admin sign-in links and sessions, and the key on a project's form links that opens them with the client's details filled in. Example: `openssl rand -hex 32`. | Nobody can sign in to the portal or admin, and form links open empty. |
 | `ADMIN_EMAIL` | needed | The owner addresses allowed into /admin, comma-separated. List both the studio address and the inbox it forwards to, so a reply from either counts as yours. Example: `julian@julianperezphotography.com,you@gmail.com`. | Nobody can sign in to /admin. |
-| `BLOB_READ_WRITE_TOKEN` | needed | Vercel Blob, for questionnaire uploads, portal documents and plan PDFs. | Uploads and stored plan PDFs fail; a removed entry's file stays in storage, and a project with stored files can't be deleted. |
+| `BLOB_READ_WRITE_TOKEN` | needed | A private Vercel Blob store, for questionnaire uploads, portal documents and plan PDFs. | Uploads and stored plan PDFs fail, stored files don't open, and questionnaire file answers are refused; a removed entry's file stays in storage, and a project with stored files can't be deleted. |
 
 ## Content
 
@@ -71,7 +71,7 @@ The site checks itself: missing settings that production needs are logged once w
 |---|---|---|---|
 | `RESEND_BASE_URL` | optional | Points Resend at the e2e fake provider. Never set in production. | Nothing breaks. |
 | `TWILIO_BASE_URL` | optional | Points Twilio at the e2e fake provider. Never set in production. | Nothing breaks. |
-| `VERCEL_BLOB_API_URL` | optional | Points Vercel Blob at the e2e fake provider. Never set in production. | Nothing breaks. |
+| `VERCEL_BLOB_API_URL` | optional | Points Vercel Blob at the e2e fake provider, file reads too (test-only). Never set in production. | Nothing breaks. |
 
 ## Email relay setup
 

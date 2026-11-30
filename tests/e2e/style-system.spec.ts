@@ -5,8 +5,9 @@ import { test, expect } from "@playwright/test";
 // Keeps the UI kit the only source of its pieces, and other things written
 // once. A file scan, no browser: one dropdown control, colors only from the
 // theme tokens, the retired patterns, routes and columns stay gone, the site's
-// address and its reply-time promise live in one place, and what the AI is
-// told carries no em dashes.
+// address and its reply-time promise live in one place, a stored file is
+// linked only through the file route, and what the AI is told carries no em
+// dashes.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -49,6 +50,19 @@ test("a secret is compared in one place, and Authentication-Results is read in o
   expect(offenders(/timingSafeEqual/, ["src/lib/secret-match.ts"])).toEqual([]);
   // Who to trust in a received email's results (inbound.ts).
   expect(offenders(/authentication-results/i, ["src/lib/email/inbound.ts", "src/app/api/email/direct/route.ts"])).toEqual([]);
+});
+
+// The Blob store is private, so no browser can open a stored file's address:
+// every link to one goes through the file route (fileHref in uploads.ts).
+test("stored files are private, and linked only through the file route", () => {
+  // A private store's host is spelled where its addresses are read.
+  expect(offenders(/\.private\.blob\.vercel-storage\.com/, ["src/lib/uploads.ts"])).toEqual([]);
+  // Nothing in the site uploads as public (the film script, in scripts/, uses
+  // a public store of its own).
+  expect(offenders(/access:\s*["']public["']/)).toEqual([]);
+  // A backstop for the usual names: an entry's address straight into a link.
+  // The next step's buttons and the email tokens are checked by their specs.
+  expect(offenders(/href=\{\s*(doc|d|t|f|file|proposal)\.url\s*\}/)).toEqual([]);
 });
 
 test("one dropdown: <select> only inside ui/fields/Select", () => {

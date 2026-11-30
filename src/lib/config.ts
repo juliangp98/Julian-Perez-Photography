@@ -30,7 +30,7 @@ export const SETTINGS: Setting[] = [
   { area: "Clients and sign-in", name: "SUPABASE_SERVICE_ROLE_KEY", purpose: "Server-only key for the client store.", without: "Same as SUPABASE_URL.", neededInProd: true },
   { area: "Clients and sign-in", name: "AUTH_SECRET", purpose: "Signs portal and admin sign-in links and sessions, and the key on a project's form links that opens them with the client's details filled in.", without: "Nobody can sign in to the portal or admin, and form links open empty.", neededInProd: true, example: "openssl rand -hex 32" },
   { area: "Clients and sign-in", name: "ADMIN_EMAIL", purpose: "The owner addresses allowed into /admin, comma-separated. List both the studio address and the inbox it forwards to, so a reply from either counts as yours.", without: "Nobody can sign in to /admin.", neededInProd: true, example: "julian@julianperezphotography.com,you@gmail.com" },
-  { area: "Clients and sign-in", name: "BLOB_READ_WRITE_TOKEN", purpose: "Vercel Blob, for questionnaire uploads, portal documents and plan PDFs.", without: "Uploads and stored plan PDFs fail; a removed entry's file stays in storage, and a project with stored files can't be deleted.", neededInProd: true },
+  { area: "Clients and sign-in", name: "BLOB_READ_WRITE_TOKEN", purpose: "A private Vercel Blob store, for questionnaire uploads, portal documents and plan PDFs.", without: "Uploads and stored plan PDFs fail, stored files don't open, and questionnaire file answers are refused; a removed entry's file stays in storage, and a project with stored files can't be deleted.", neededInProd: true },
   // Content
   { area: "Content", name: "NEXT_PUBLIC_SANITY_PROJECT_ID", purpose: "The Sanity project the content comes from.", without: "The site falls back to the content built into the code; the journal is empty.", neededInProd: true },
   { area: "Content", name: "NEXT_PUBLIC_SANITY_DATASET", purpose: "The Sanity dataset.", without: "Uses production." },
@@ -56,7 +56,7 @@ export const SETTINGS: Setting[] = [
   // Stand-ins for tests
   { area: "Tests", name: "RESEND_BASE_URL", purpose: "Points Resend at the e2e fake provider. Never set in production.", without: "" },
   { area: "Tests", name: "TWILIO_BASE_URL", purpose: "Points Twilio at the e2e fake provider. Never set in production.", without: "" },
-  { area: "Tests", name: "VERCEL_BLOB_API_URL", purpose: "Points Vercel Blob at the e2e fake provider. Never set in production.", without: "" },
+  { area: "Tests", name: "VERCEL_BLOB_API_URL", purpose: "Points Vercel Blob at the e2e fake provider, file reads too (test-only). Never set in production.", without: "" },
 ];
 
 type Env = Record<string, string | undefined>;

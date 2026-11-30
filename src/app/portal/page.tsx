@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import PortalLoginForm from "@/components/portal/PortalLoginForm";
 import CalloutCard from "@/components/ui/CalloutCard";
@@ -19,14 +20,18 @@ export default async function PortalLoginPage({
 }: {
   searchParams: Promise<{ error?: string; from?: string }>;
 }) {
-  // `from` is the portal page the visitor was sent here from; the sign-in
-  // link returns them to it.
+  // `from` is the portal page or file the visitor was sent here from; the
+  // sign-in link returns them to it.
   const { error, from } = await searchParams;
-  // A signed-in visitor goes on to that page (an expired link's, say), else
-  // their dashboard rather than the sign-in form, so the "Client portal" tab
-  // resolves correctly from both states. The page itself checks access.
+  const next = portalReturnPath(from);
+  // A signed-in visitor goes on to that page or file (an expired link's, say),
+  // else their dashboard rather than the sign-in form, so the "Client portal"
+  // tab resolves correctly from both states. The page itself checks access.
   const session = await getSession();
-  if (session) redirect(portalReturnPath(from) ?? "/portal/dashboard");
+  if (session) redirect(next ?? "/portal/dashboard");
+  // A file link is also how the studio opens a project's file, so the studio
+  // sign-in is offered beside the form.
+  const openingFile = next?.startsWith("/files/") ?? false;
   const errorMsg =
     error === "invalid-link"
       ? "That sign-in link is invalid or has expired. Request a fresh one below."
@@ -50,8 +55,17 @@ export default async function PortalLoginPage({
             </p>
           )}
           <div className="mt-8">
-            <PortalLoginForm next={portalReturnPath(from)} />
+            <PortalLoginForm next={next} />
           </div>
+          {openingFile && (
+            <p className="mt-6 text-sm text-muted leading-relaxed">
+              Opening a file as the studio?{" "}
+              <Link href="/admin" className="underline underline-offset-4 hover:text-foreground">
+                Sign in to the studio
+              </Link>{" "}
+              first, then open the link again.
+            </p>
+          )}
         </div>
         <aside className="mt-10 lg:mt-0 lg:sticky lg:top-24">
           <CalloutCard

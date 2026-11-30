@@ -11,6 +11,7 @@
 // client-side.
 
 import { SignJWT, errors, jwtVerify } from "jose";
+import { FILE_KEY_PATTERN } from "./uploads";
 
 export const SESSION_COOKIE = "jpp_portal_session";
 export const ADMIN_SESSION_COOKIE = "jpp_admin_session";
@@ -26,14 +27,20 @@ export type SessionClaims = { email: string };
 // A magic link may also carry the portal page to open after signing in.
 export type MagicClaims = SessionClaims & { next?: string };
 
-// A portal page to return to after signing in: the projects list or one
-// project's page, by its id (no query, no other host, and none of the
-// portal's routes that aren't pages, like sign-out), or nothing.
+const PROJECT_ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+
+// The pages sign-in may return to: the projects list, one project's page by its
+// id, and one of a project's files (/files/<id>/<key>, the file route's own
+// key pattern). Same-origin paths only, anchored, with no query.
+const RETURN_PATH = new RegExp(
+  `^(?:/portal/(?:dashboard|projects/${PROJECT_ID})|/files/${PROJECT_ID}/${FILE_KEY_PATTERN})$`,
+);
+
+// A page to return to after signing in, or nothing: no query, no other host,
+// and none of the portal's routes that aren't pages, like sign-out.
 export function portalReturnPath(path: unknown): string | undefined {
   if (typeof path !== "string") return undefined;
-  return /^\/portal\/(dashboard|projects\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.test(path)
-    ? path
-    : undefined;
+  return RETURN_PATH.test(path) ? path : undefined;
 }
 
 function secretKey(): Uint8Array {

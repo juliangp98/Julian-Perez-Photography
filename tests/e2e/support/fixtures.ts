@@ -32,10 +32,12 @@ export type FakeCall = {
   // The parsed query string ({ url } on a Blob lookup, { pathname } on an upload).
   query: Record<string, string>;
   headers: Record<string, string>;
-  // An upload's body is { size }: the bytes are counted, never kept.
+  // An upload's body is { size }: the stand-in keeps the bytes with the file,
+  // but the call record holds only their count.
   body: Record<string, unknown> | null;
 };
-// A file in the Blob stand-in, as a lookup (head) answers it.
+// A file in the Blob stand-in, as a lookup (head) answers it: never with its
+// bytes, which only a read with the suite's token gets.
 export type FakeBlob = {
   url: string;
   downloadUrl: string;
@@ -47,7 +49,7 @@ export type FakeBlob = {
   uploadedAt: string;
   etag: string;
 };
-type Fakes = {
+export type Fakes = {
   calls(provider?: Provider): Promise<FakeCall[]>;
   script(script: {
     replies?: string[];
@@ -59,14 +61,17 @@ type Fakes = {
     emailFailures?: number;
     blobDeleteFailures?: number;
     blobHeadFailures?: number;
+    blobReadFailures?: number;
     blobDelayMs?: number;
   }): Promise<void>;
   inbound(email: Record<string, unknown>): Promise<void>;
   blobs(): Promise<FakeBlob[]>;
   // Puts a file in the stand-in store at `url`. Fields left out get defaults;
   // `pathname` defaults to the address's decoded path, and may be set to
-  // something else, as Blob can know a file by another path.
-  seedBlob(record: { url: string } & Partial<FakeBlob>): Promise<void>;
+  // something else, as Blob can know a file by another path. `body` is the
+  // file's bytes as base64 (none by default), which a read answers with
+  // `contentType`; `size` defaults to their length.
+  seedBlob(record: { url: string; body?: string } & Partial<FakeBlob>): Promise<void>;
 };
 
 function ipFor(id: string): string {

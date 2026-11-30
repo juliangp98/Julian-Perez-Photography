@@ -1,6 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newProject as createProject, patchProject } from "./support/test-store";
+import { uniqueFile } from "./support/blob";
 import { answerProblem, lineText, proseText } from "../../src/lib/ai/answer-shapes";
 import { z } from "zod";
 
@@ -8,7 +9,7 @@ import { z } from "zod";
 // `kind`: the inquiry assessment and the shoot brief are saved on the project,
 // so its page shows them without asking the AI again; the plan summary is a
 // draft for the edit form and isn't saved. The fake provider is scripted with
-// the model's answers.
+// the model's answers. A prompt names uploaded files, never their addresses.
 //
 // Without the test store, the guards still run: the auth check, the schema and
 // an id no project has (accepted, nothing generated).
@@ -114,6 +115,34 @@ test("ai: the assessment and the shoot brief are saved and shown without asking 
   await expect(page.getByText("Second look: a garden wedding.")).toBeVisible();
   await page.reload();
   await expect(page.getByText("Second look: a garden wedding.")).toBeVisible();
+});
+
+test("ai: the shoot brief is told the uploaded files by name, never their addresses", async ({
+  adminRequest: request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const id = await newProject(request, "files");
+  const upload = (name: string) => ({ url: uniqueFile("questionnaires/weddings/", name), name, size: 1 });
+  await patchProject(id, {
+    questionnaire_snapshot: JSON.stringify({
+      gettingReady: "Yes",
+      inspirationFiles: JSON.stringify([upload("mood.png"), upload("dress.jpg")]),
+      // A key the weddings questionnaire doesn't declare, as an answer kept
+      // from another questionnaire would be.
+      engagementFiles: JSON.stringify([upload("venue.png")]),
+    }),
+  });
+  await fakes.script({ replies: [brief] });
+  const res = await request.post("/api/admin/ai", { data: { projectId: id, kind: "shoot-brief" } });
+  expect(await res.json()).toMatchObject({ generated: true });
+
+  const prompt = JSON.stringify((await fakes.calls("ai")).at(-1)?.body);
+  expect(prompt).toContain("- Upload inspiration photos (optional): 2 files: mood.png, dress.jpg");
+  expect(prompt).toContain("- engagementFiles: 1 file: venue.png");
+  for (const hidden of ["blob.vercel-storage.com", "questionnaires/", '\\"url\\"']) {
+    expect(prompt, hidden).not.toContain(hidden);
+  }
 });
 
 test("ai: the plan summary is a draft for the form, built without private details", async ({

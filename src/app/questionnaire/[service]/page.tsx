@@ -57,12 +57,15 @@ export default async function QuestionnairePage({
   // A project's link (?project=&key=) opens with what the project knows about
   // the client, read here (src/lib/form-key.ts). Query params prefill too, so
   // an older link and a bundle's cross-prefill still work; arrays (repeated
-  // keys) carry multi-select answers.
+  // keys) carry multi-select answers. A file field is never prefilled: its
+  // answer lists this form's own uploads, made on the page.
   const projectId = typeof sp.project === "string" ? sp.project : undefined;
   const key = typeof sp.key === "string" ? sp.key : undefined;
   const prefill: Record<string, string | string[]> = { ...(await knownDetails(projectId, key, "questionnaire")) };
+  const fileFields = new Set(q.sections.flatMap((s) => s.fields.filter((f) => f.type === "file").map((f) => f.id)));
   for (const [k, v] of Object.entries(sp)) {
     if (k === "project" || k === "key") continue; // threaded separately
+    if (fileFields.has(k)) continue;
     if (typeof v === "string") prefill[k] = v;
     else if (Array.isArray(v)) prefill[k] = v;
   }

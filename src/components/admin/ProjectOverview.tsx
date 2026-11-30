@@ -21,6 +21,7 @@ import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/f
 import { invoiceState, paymentMethodLabel } from "@/lib/labels";
 import { openInvoice, projectLink } from "@/lib/project-links";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
+import { fileHref } from "@/lib/uploads";
 import type { AiResults } from "@/lib/ai-results";
 
 type Item = { label: string; done: boolean; detail?: string };
@@ -167,7 +168,12 @@ export default function ProjectOverview({
                 <dt className="text-xs uppercase tracking-[0.18em] text-muted">Proposal link</dt>
                 <dd className="mt-1">
                   {proposal ? (
-                    <a href={proposal.url} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-accent">
+                    <a
+                      href={fileHref(record.id, proposal.url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline underline-offset-4 hover:text-accent"
+                    >
                       {proposal.label}
                     </a>
                   ) : closed ? (

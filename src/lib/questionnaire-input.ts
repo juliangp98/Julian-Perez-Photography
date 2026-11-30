@@ -4,7 +4,8 @@
 
 import "server-only";
 import { z } from "zod";
-import { missingRequired, type Questionnaire } from "./questionnaires";
+import { blobStoreHost } from "./blob";
+import { fileAnswerProblem, missingRequired, type Questionnaire } from "./questionnaires";
 
 // `project` is the completion link's ?project=. It isn't required to be an id,
 // so an empty or malformed one still submits; attaching ignores it unless it is
@@ -20,13 +21,17 @@ export const questionnaireBody = z.object({
 const MAX_ANSWER_CHARS = 5000;
 
 // Why these answers can't be accepted, or null when they can: a required
-// question left unanswered, then a text answer over the cap.
+// question left unanswered, then a file answer naming anything but this form's
+// own uploads in the site's store (fileAnswerProblem), then a text answer over
+// the cap.
 export function answersProblem(
   q: Questionnaire,
   answers: Record<string, string | string[]>,
 ): string | null {
   const missing = missingRequired(q, answers);
   if (missing) return `Missing required field: ${missing.field.label}`;
+  const files = fileAnswerProblem(q, answers, blobStoreHost());
+  if (files) return files;
   for (const [id, v] of Object.entries(answers)) {
     if (typeof v === "string" && v.length > MAX_ANSWER_CHARS) return `Field ${id} is too long.`;
   }

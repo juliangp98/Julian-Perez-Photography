@@ -1,6 +1,6 @@
 // Server-only access to the site's own Vercel Blob store: storing a generated
-// plan PDF, and deleting a project's stored file when its entry or its project
-// goes.
+// plan PDF, reading a stored file for the file route, and deleting a project's
+// stored file when its entry or its project goes.
 //
 // The store is pinned from the token (blobStoreHost), the way the Blob library
 // builds addresses, so an address in any other store is never sent to Blob.
@@ -8,9 +8,11 @@
 // Blob can't hold a request open. The token is passed on every call, so the
 // library never picks other credentials from the environment.
 //
-// Files are `access: "public"` with a random suffix: the address is unguessable
-// but not access-controlled, and stops working once the file is deleted.
-// Without a token nothing is stored and nothing is deleted.
+// The store is private: a file opens only with the store's token, so no
+// browser can open a stored address. Every page and email links a file through
+// /files/<projectId>/<key>, which checks who is signed in and reads the file
+// here (readStoredFile). A random suffix keeps each address unique. Without a
+// token nothing is stored, read or deleted.
 
 import "server-only";
 import * as Sentry from "@sentry/nextjs";
@@ -19,17 +21,18 @@ import { fileListed } from "@/lib/clients";
 import { isSet } from "@/lib/config";
 import { PLAN_PDF_PREFIX } from "@/lib/plan-pdfs";
 import { settleOrThrow } from "@/lib/settle-within";
-import { isProjectFile, normalFileUrl, storeHostFromToken } from "@/lib/uploads";
+import { SERVED_PREFIXES, isProjectFile, normalFileUrl, storeHostFromToken } from "@/lib/uploads";
 
 export function blobConfigured(): boolean {
   return isSet("BLOB_READ_WRITE_TOKEN");
 }
 
-function blobToken(): string | null {
+// The store's read-write token, trimmed, or null without one.
+export function blobToken(): string | null {
   return blobConfigured() ? (process.env.BLOB_READ_WRITE_TOKEN ?? "").trim() : null;
 }
 
-// The public host of the site's own store, from its token. Null without one.
+// The host of the site's own private store, from its token. Null without one.
 export function blobStoreHost(): string | null {
   return storeHostFromToken(process.env.BLOB_READ_WRITE_TOKEN);
 }
@@ -57,7 +60,7 @@ export async function storePdf(opts: {
   if (!token) return null;
   const result = await blobCall((abortSignal) =>
     put(opts.key, opts.data, {
-      access: "public",
+      access: "private",
       token,
       contentType: "application/pdf",
       addRandomSuffix: true,
@@ -67,8 +70,62 @@ export async function storePdf(opts: {
   return result.url;
 }
 
+// A stored file as the file route serves it: its bytes as they arrive, the
+// type storage holds for it, and its length in bytes when storage gives the
+// length of what the stream carries (null otherwise).
+export type StoredFile = {
+  stream: ReadableStream<Uint8Array>;
+  contentType: string | null;
+  size: number | null;
+};
+
+// Where a stored file's bytes are read: its own address, or, when
+// VERCEL_BLOB_API_URL points the suite at its stand-in, the stand-in's
+// /object/<host><path>.
+function objectAddress(url: string): string {
+  const base = (process.env.VERCEL_BLOB_API_URL ?? "").trim().replace(/\/+$/, "");
+  if (!base) return url;
+  const { host, pathname } = new URL(url);
+  return `${base}/object/${host}${pathname}`;
+}
+
+// Reads a stored file with the store's token, for the file route. Null, with
+// no Blob call, for anything that isn't a served file in the site's own store
+// (SERVED_PREFIXES), and null for a file storage doesn't have. Throws when
+// storage fails or hasn't started answering at BLOB_CALL_MS; once it has, the
+// bytes stream with no cutoff. A plain fetch rather than the library's get(),
+// which reads the file's own host and can't be pointed at the stand-in, so the
+// suite runs the same read production does. Nothing about the file is logged.
+export async function readStoredFile(url: string): Promise<StoredFile | null> {
+  const token = blobToken();
+  if (!token || !isProjectFile(url, blobStoreHost(), SERVED_PREFIXES)) return null;
+  const res = await blobCall((signal) =>
+    fetch(objectAddress(url), {
+      headers: { authorization: `Bearer ${token}` },
+      signal,
+      cache: "no-store",
+    }),
+  );
+  if (!res.ok) {
+    // The answer's body isn't needed, so its connection is let go.
+    res.body?.cancel().catch(() => undefined);
+    if (res.status === 404) return null;
+    throw new Error(`Storage answered ${res.status} to a file read.`);
+  }
+  // Node's fetch decodes a compressed body but keeps the compressed length, so
+  // a length is passed on only for a body sent as it is stored.
+  const length = res.headers.get("content-length");
+  const size =
+    !res.headers.get("content-encoding") && length && /^\d+$/.test(length) ? Number(length) : null;
+  return {
+    stream: res.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() }),
+    contentType: res.headers.get("content-type"),
+    size,
+  };
+}
+
 // Deletes a plan PDF stored a moment ago that no project came to list (its
-// capture failed), so it doesn't stay at a public address nothing points to,
+// capture failed), so it doesn't stay in storage with nothing pointing to it,
 // once the store confirms no project lists it.
 // Only a plan PDF in the site's own store qualifies. Never throws: a failure
 // is reported to Sentry, at warning, with no address.
@@ -111,7 +168,7 @@ type DiscardOptions = { route: string; level: "warning" | "error"; exceptProject
 
 // A failure as Sentry gets it: with the file's addresses taken out of its
 // message, since a Blob "bad request" answer may quote one.
-function withoutAddresses(err: unknown, addresses: (string | null)[]): unknown {
+export function withoutAddresses(err: unknown, addresses: (string | null)[]): unknown {
   if (!(err instanceof Error)) return err;
   const quoted = addresses.filter((a): a is string => !!a && err.message.includes(a));
   if (quoted.length === 0) return err;

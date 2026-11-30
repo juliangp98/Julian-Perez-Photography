@@ -37,6 +37,7 @@ src/
 │   │   └── upload/            # Upload tokens for Vercel Blob (project files and questionnaire files)
 │   ├── book/                  # Square Appointments embed
 │   ├── client/                # Pic-Time gallery embed
+│   ├── files/                 # /files/<projectId>/<key>: a project's stored file, for whoever may see it
 │   ├── inquire/               # Inquiry form page
 │   ├── journal/               # Sanity-powered journal (index + [slug])
 │   ├── portfolio/             # Portfolio index + [category] dynamic routes
@@ -151,7 +152,7 @@ cp .env.example .env.local
 | `npm run email:check` | Check SPF, DMARC, the Resend domain and DKIM, the receiving MX and the webhook, with a fix for each failure. `-- --send you@example.com` also sends a test email |
 | `npm run messages:backfill` | Dry run that lists past sends in Resend's log not yet on a project thread. `-- --apply` files them |
 | `npm run import-photos -- --source <dir>` | Copy Lightroom exports into `public/portfolio/<slug>/` and regenerate `src/lib/portfolio-manifest.ts` |
-| `npm run upload-video -- <path>` | Upload a video to Vercel Blob and print its public URL, for wedding films YouTube blocks for music |
+| `npm run upload-video -- <path>` | Upload a video to a public Vercel Blob store (not the site's private one) and print its URL, for wedding films YouTube blocks for music |
 | `npm run seed:sanity` | Upsert the code-owned content into Sanity |
 | `npm run deps:check` | Read-only health report: outdated packages, security audit, live Groq, Sanity and Supabase checks |
 | `npm run deps:update` | Apply the safe update layer: in-range bumps, same-major pins, `npm audit fix`, Playwright browsers (see Maintenance) |
@@ -233,15 +234,15 @@ Films are Video Entries on the `wedding-films` portfolio in Sanity Studio. Optio
 
 **YouTube (preferred when the music isn't blocked):** upload as Public or Unlisted with embedding allowed, then add a Video Entry (Source Kind "YouTube") and paste any URL form or the bare video ID — the renderer extracts the ID and falls back to YouTube's poster frame when the thumbnail is blank. Set `featured: true` on the film that should lead `/services/wedding-films`.
 
-**Self-hosted on Vercel Blob (music-blocked films):**
+**Self-hosted on Vercel Blob (music-blocked films):** a film is public, so it plays from a public Blob store of its own. The site's store (`BLOB_READ_WRITE_TOKEN` in `.env.local`) is private and refuses a public upload, and no film is self-hosted yet; without a public store, films stay on YouTube.
 
 1. Re-encode to H.264/AAC MP4 if needed (browsers won't play VP9/HEVC/AV1 from a `<video>` tag):
    ```bash
    ffmpeg -i input.mp4 -c:v libx264 -preset slow -crf 22 -c:a aac -b:a 192k -movflags +faststart output-h264.mp4
    ```
-2. Upload — reads `BLOB_READ_WRITE_TOKEN` from `.env.local` and prints the public URL:
+2. Upload with the public store's read-write token, given on the command line (it wins over `.env.local`); the script prints the film's URL:
    ```bash
-   npm run upload-video -- ./path/to/output-h264.mp4
+   BLOB_READ_WRITE_TOKEN=<public store token> npm run upload-video -- ./path/to/output-h264.mp4
    ```
 3. Export a 16:9 thumbnail (~1280×720; required — Blob entries have no auto-fallback):
    ```bash
@@ -310,7 +311,7 @@ CI=1 npm run test:e2e                         # the same against a production bu
 npx playwright test tests/e2e/a11y.spec.ts    # a single spec file
 ```
 
-The suite never reaches a real provider. `playwright.config.ts` starts `tests/e2e/support/fake-providers.mjs` (stand-ins for Resend, the AI provider, Twilio and Vercel Blob) and points the app at it, so sends, drafts, sign-in emails and stored files run their real code paths, and the suite's own Blob token means no real store is reached; specs read what was "sent" through the `fakes` fixture in `tests/e2e/support/fixtures.ts`, which also provides signed-in `adminRequest` / `adminPage` / `portalRequest` and a per-test client IP. The client store is a separate test Supabase project: put its keys in `.env.test` as `TEST_SUPABASE_URL` and `TEST_SUPABASE_SERVICE_ROLE_KEY` (run `supabase/schema.sql` on it once). Each run starts by clearing test records over an hour old from that project (projects on `example.com` and `.test` addresses, which every spec uses; `tests/e2e/support/reset-test-store.ts`), so the store doesn't grow without bound; specs create the records they assert on and don't need it empty. Runs share the store's AI model choice, so run one suite at a time against it. Without the keys the store stays blank and store-backed specs skip. CI (`.github/workflows/ci.yml`) runs lint, typecheck and the suite against a production build on every push and PR (locally, prefer `CI=1` for the whole suite: the dev server compiles each route on first use and can stall on a long run); the same two keys go in the repository's Actions secrets. New code paths ship with a spec alongside them (see `AGENTS.md`).
+The suite never reaches a real provider. `playwright.config.ts` starts `tests/e2e/support/fake-providers.mjs` (stand-ins for Resend, the AI provider, Twilio and Vercel Blob) and points the app at it, so sends, drafts, sign-in emails and stored files run their real code paths, and the suite's own Blob token means no real store is reached. The Blob stand-in is a private store, as production's is: it refuses a public upload with production's message, keeps each file's bytes, and answers a file read only with the suite's token, so the file route reads files the way it does in production; specs read what was "sent" through the `fakes` fixture in `tests/e2e/support/fixtures.ts`, which also provides signed-in `adminRequest` / `adminPage` / `portalRequest` and a per-test client IP. The client store is a separate test Supabase project: put its keys in `.env.test` as `TEST_SUPABASE_URL` and `TEST_SUPABASE_SERVICE_ROLE_KEY` (run `supabase/schema.sql` on it once). Each run starts by clearing test records over an hour old from that project (projects on `example.com` and `.test` addresses, which every spec uses; `tests/e2e/support/reset-test-store.ts`), so the store doesn't grow without bound; specs create the records they assert on and don't need it empty. Runs share the store's AI model choice, so run one suite at a time against it. Without the keys the store stays blank and store-backed specs skip. CI (`.github/workflows/ci.yml`) runs lint, typecheck and the suite against a production build on every push and PR (locally, prefer `CI=1` for the whole suite: the dev server compiles each route on first use and can stall on a long run); the same two keys go in the repository's Actions secrets. New code paths ship with a spec alongside them (see `AGENTS.md`).
 
 ### Dependency & integration maintenance
 

@@ -2,8 +2,11 @@
 // the signed-in client's own projects. Only a project upload's address in the
 // site's own Blob store (portal/, src/lib/uploads.ts) is accepted, so a client
 // can only attach a real upload, and only to a project they own; it's stored
-// by its canonical address, the one Blob knows the file by. Julian is emailed
-// about the file (fire-and-forget).
+// by its canonical address, the one Blob knows the file by. An address another
+// project already lists is refused, so a leaked address can neither open that
+// file through the file route on the client's own project nor keep it from
+// being deleted with its entry. Julian is emailed about the file
+// (fire-and-forget).
 
 export const runtime = "nodejs";
 
@@ -11,7 +14,7 @@ import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { blobStoreHost } from "@/lib/blob";
-import { addDocument, getProjectForEmail } from "@/lib/clients";
+import { addDocument, fileListed, getProjectForEmail } from "@/lib/clients";
 import { PROJECT_UPLOAD_PREFIX, isProjectFile, normalFileUrl } from "@/lib/uploads";
 import { CLIENT_DOCUMENT_TYPES, documentTypeLabel } from "@/lib/labels";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
@@ -47,10 +50,16 @@ export const POST = defineRoute({
     const owned = await getProjectForEmail(projectId, session.email);
     if (!owned) return apiError(404, "Not found.");
 
+    // A fresh upload is listed nowhere, since Blob's random suffix makes each
+    // address unique; the project's own entries don't count, so attaching an
+    // address it already lists still works.
+    const stored = normalFileUrl(url);
+    if (await fileListed(stored, projectId)) return apiError(400, "Unsupported file URL.");
+
     await addDocument(projectId, {
       label,
       type: type ?? "other",
-      url: normalFileUrl(url),
+      url: stored,
       uploadedBy: "client",
     });
     try {

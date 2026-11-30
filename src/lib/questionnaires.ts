@@ -7,6 +7,7 @@
 
 import type { ServiceSlug } from "./types";
 import { services } from "./content";
+import { QUESTIONNAIRE_UPLOAD_PREFIX, isProjectFile } from "./uploads";
 
 // ----------------------------------------------------------------------------
 // Types
@@ -3891,6 +3892,107 @@ export function missingRequired(
     for (const field of section.fields) {
       if (!field.required || !evaluateShowIf(field.showIf, answers)) continue;
       if (isAnswerEmpty(field.type, answers[field.id])) return { section, field };
+    }
+  }
+  return null;
+}
+
+// One answer that lists uploaded files, under its field's label (or its key,
+// for an answer the questionnaire doesn't declare).
+export type FileAnswer = { key: string; label: string; files: UploadedFile[] };
+
+// Every answer that lists uploaded files: each file field of `q` with files,
+// whether its section is shown or not, and any other answer whose value reads
+// as a list of files. The other answers cover extras, such as a snapshot from
+// one service kept on a project of another. The submit check, the file route,
+// the answer read-outs and the owner's email all ask this, so they agree on
+// what a file is.
+export function fileAnswers(
+  q: Questionnaire | undefined,
+  answers: Record<string, unknown>,
+): FileAnswer[] {
+  const found: FileAnswer[] = [];
+  const seen = new Set<string>();
+  for (const section of q?.sections ?? []) {
+    for (const field of section.fields) {
+      if (seen.has(field.id)) continue;
+      seen.add(field.id);
+      if (!Object.hasOwn(answers, field.id)) continue;
+      const files = parseFiles(answers[field.id]);
+      if (files.length > 0) found.push({ key: field.id, label: field.label, files });
+    }
+  }
+  for (const [key, value] of Object.entries(answers)) {
+    if (seen.has(key)) continue;
+    const files = parseFiles(value);
+    if (files.length > 0) found.push({ key, label: key, files });
+  }
+  return found;
+}
+
+const LONGEST_FILE_NAME = 200;
+
+// Whether one entry of a file answer is an upload this form made: a name of 1
+// to 200 characters, a size, and an address in the site's own store
+// (`storeHost`) under the form's own folder.
+function isOwnUpload(entry: unknown, folder: string, storeHost: string | null): boolean {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const { name, size, url } = entry as Record<string, unknown>;
+  return (
+    typeof name === "string" &&
+    name.length >= 1 &&
+    name.length <= LONGEST_FILE_NAME &&
+    typeof size === "number" &&
+    Number.isFinite(size) &&
+    size >= 0 &&
+    typeof url === "string" &&
+    isProjectFile(url, storeHost, [folder])
+  );
+}
+
+// The entries of a raw file answer, or null when it isn't a JSON array.
+function rawFileList(v: unknown): unknown[] | null {
+  if (typeof v !== "string") return null;
+  try {
+    const parsed: unknown = JSON.parse(v);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+// What is wrong with the files in submitted answers, or null when every one is
+// this form's own upload. Every file field of `q` that was answered must be a
+// JSON list, shown or not, and every entry in it, and in any other answer that
+// lists files, must be an upload to questionnaires/<slug>/ in the site's own
+// store. The raw value is read, since parseFiles drops bad entries. With no
+// store (`storeHost` null) no upload could have happened, so any file is
+// refused. The submit route and the plan PDF route both ask this.
+export function fileAnswerProblem(
+  q: Questionnaire,
+  answers: Record<string, unknown>,
+  storeHost: string | null,
+): string | null {
+  const folder = `${QUESTIONNAIRE_UPLOAD_PREFIX}${q.slug}/`;
+  const fileFields = new Set<string>();
+  for (const section of q.sections) {
+    for (const field of section.fields) {
+      if (field.type !== "file" || fileFields.has(field.id)) continue;
+      fileFields.add(field.id);
+      const v = Object.hasOwn(answers, field.id) ? answers[field.id] : undefined;
+      if (v === undefined || v === "") continue;
+      const entries = rawFileList(v);
+      if (!entries) return `${field.label} isn't a list of uploaded files.`;
+      if (!entries.every((e) => isOwnUpload(e, folder, storeHost))) {
+        return `A file in ${field.label} isn't one of this form's uploads.`;
+      }
+    }
+  }
+  for (const answer of fileAnswers(q, answers)) {
+    if (fileFields.has(answer.key)) continue;
+    const entries = rawFileList(answers[answer.key]) ?? [];
+    if (!entries.every((e) => isOwnUpload(e, folder, storeHost))) {
+      return `A file in ${answer.label} isn't one of this form's uploads.`;
     }
   }
   return null;

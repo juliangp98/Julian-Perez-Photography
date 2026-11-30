@@ -139,9 +139,10 @@ export default async function AdminProjectDetailPage({
       )
     : undefined;
   // Render the stored questionnaire JSON as readable grouped answers (falls
-  // back to the raw snapshot only when it can't be parsed).
+  // back to the raw snapshot only when it can't be parsed), each uploaded file
+  // linked through the file route.
   const answerGroups = record?.questionnaireSnapshot
-    ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot)
+    ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot, { projectId: record.id })
     : null;
 
   // A link to send the client so their questionnaire/inquiry attaches to THIS

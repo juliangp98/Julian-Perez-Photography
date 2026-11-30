@@ -1,13 +1,15 @@
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { documentType } from "@/lib/labels";
 import { studioToday } from "@/lib/field-format";
+import { fileHref } from "@/lib/uploads";
 import type { ClientDocumentEntry, ClientRecordSafe } from "@/lib/clients";
 
 // The one builder for every link that belongs to a project: the portal page,
 // the prefilled questionnaire or inquiry, and the typed links Julian adds
 // (proposal, contract, invoice, highlights, gallery). The admin page, the
 // portal page and the email tokens all read from here, so a link is built the
-// same way wherever it shows up.
+// same way wherever it shows up. A stored file among the typed links opens
+// through the file route (fileHref), never at its private address.
 
 // The link of one kind to hand a client: the newest entry of that kind. For
 // invoices, the newest one that isn't paid yet. A kind only Julian adds never
@@ -116,6 +118,10 @@ export function projectLinks(record: ClientRecordSafe, origin: string, opts: { f
     questionnaireBareUrl = `${form}?${bare.toString()}`;
   }
 
+  // A typed link as a client follows it: a stored file through the file route,
+  // with `origin` in front for an email, anything else as it is.
+  const href = (url?: string) => (url ? fileHref(record.id, url, origin) : undefined);
+
   return {
     portalUrl: `${origin}/portal/projects/${record.id}`,
     questionnaireUrl,
@@ -123,11 +129,11 @@ export function projectLinks(record: ClientRecordSafe, origin: string, opts: { f
     inquireUrl: record.serviceType
       ? undefined
       : `${origin}/inquire?${keyed.toString()}`,
-    proposalUrl: projectLink(record, "proposal")?.url,
-    contractUrl: projectLink(record, "contract")?.url,
-    invoiceUrl: openInvoice(record, studioToday())?.url,
-    highlightsUrl: projectLink(record, "highlights")?.url,
-    galleryUrl: projectLink(record, "gallery")?.url,
-    timelineUrl: projectLink(record, "timeline", { fromOwner: true })?.url,
+    proposalUrl: href(projectLink(record, "proposal")?.url),
+    contractUrl: href(projectLink(record, "contract")?.url),
+    invoiceUrl: href(openInvoice(record, studioToday())?.url),
+    highlightsUrl: href(projectLink(record, "highlights")?.url),
+    galleryUrl: href(projectLink(record, "gallery")?.url),
+    timelineUrl: href(projectLink(record, "timeline", { fromOwner: true })?.url),
   };
 }

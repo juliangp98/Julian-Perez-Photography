@@ -5,10 +5,14 @@
 // so it leaves out the client's contact details, and for words a client reads
 // (`forClient`) how they found Julian too. The same file builds the
 // grouped read-out for the admin and portal pages (`buildAnswerGroups`) and a
-// second photographer's answers (`shootAnswers`). Server-safe — pulls the
-// schema from `questionnaires.ts` to resolve field ids back to human labels.
+// second photographer's answers (`shootAnswers`). An answer that lists uploaded
+// files (`fileAnswers`) is never shown as its stored JSON: the digest names the
+// files, and the read-out lists them, each linked through the file route when a
+// project is given. Server-safe — pulls the schema from `questionnaires.ts` to
+// resolve field ids back to human labels.
 
-import { getQuestionnaire } from "./questionnaires";
+import { fileAnswers, getQuestionnaire, type FileAnswer, type Questionnaire } from "./questionnaires";
+import { fileHref, isPrivateBlobUrl } from "./uploads";
 
 const MAX_DIGEST_CHARS = 12_000;
 
@@ -21,6 +25,18 @@ function formatVal(v: unknown): string {
   }
   if (v == null) return "";
   return String(v).trim();
+}
+
+// The answers that list uploaded files (fileAnswers), by key. A file field
+// listing none is left out of both read-outs, as an empty answer is, so its
+// stored value ("[]", say) never shows.
+function filesByKey(q: Questionnaire | undefined, answers: Record<string, unknown>): Map<string, FileAnswer> {
+  return new Map(fileAnswers(q, answers).map((a) => [a.key, a]));
+}
+
+// A file answer in the digest: how many, and their names.
+function fileLine({ files }: FileAnswer): string {
+  return `${files.length} ${files.length === 1 ? "file" : "files"}: ${files.map((f) => f.name).join(", ")}`;
 }
 
 // Answers that are the client's contact details. A model never needs them, and
@@ -54,6 +70,7 @@ export function buildAnswerDigest(
   }
 
   const q = serviceType ? getQuestionnaire(serviceType) : undefined;
+  const files = filesByKey(q, answers);
   const used = new Set<string>();
   const lines: string[] = [];
 
@@ -65,7 +82,12 @@ export function buildAnswerDigest(
           used.add(field.id);
           continue;
         }
-        const val = formatVal(answers[field.id]);
+        const listed = files.get(field.id);
+        if (!listed && field.type === "file") {
+          used.add(field.id);
+          continue;
+        }
+        const val = listed ? fileLine(listed) : formatVal(answers[field.id]);
         if (!val) continue;
         used.add(field.id);
         sectionLines.push(`- ${field.label}: ${val}`);
@@ -80,7 +102,8 @@ export function buildAnswerDigest(
   const extras: string[] = [];
   for (const [key, raw] of Object.entries(answers)) {
     if (used.has(key) || leftOut(key)) continue;
-    const val = formatVal(raw);
+    const listed = files.get(key);
+    const val = listed ? fileLine(listed) : formatVal(raw);
     if (!val) continue;
     extras.push(`- ${key}: ${val}`);
   }
@@ -93,17 +116,29 @@ export function buildAnswerDigest(
     : digest;
 }
 
+// One uploaded file in a read-out: its name, and the file route's link when
+// the viewer may open it.
+export type AnswerFile = { name: string; href?: string };
+
+// One answer in a read-out: its text, or the files it lists.
+export type AnswerItem = { label: string; value: string } | { label: string; files: AnswerFile[] };
+
 export type AnswerGroup = {
   section: string;
-  items: { label: string; value: string }[];
+  items: AnswerItem[];
 };
 
 // Same schema-resolution as `buildAnswerDigest`, but returns the answers as
 // structured groups for rich UI rendering (the admin project page) instead of a
-// flat string. Returns null when the snapshot has no usable answers.
+// flat string. Uploaded files are listed by name; with `projectId` (the owner,
+// and a second photographer) each stored file links through the file route,
+// and without it (the client's own view) they stay names, since anyone can
+// submit answers matched to a client by email. Returns null when the snapshot
+// has no usable answers.
 export function buildAnswerGroups(
   serviceType: string | undefined,
   snapshot: string,
+  { projectId }: { projectId?: string } = {},
 ): AnswerGroup[] | null {
   let answers: Record<string, unknown>;
   try {
@@ -117,13 +152,29 @@ export function buildAnswerGroups(
   }
 
   const q = serviceType ? getQuestionnaire(serviceType) : undefined;
+  const files = filesByKey(q, answers);
+  // A stored file links through the file route; any other address stays a name.
+  const listed = (answer: FileAnswer): AnswerFile[] =>
+    answer.files.map((f) =>
+      projectId && isPrivateBlobUrl(f.url) ? { name: f.name, href: fileHref(projectId, f.url) } : { name: f.name },
+    );
   const used = new Set<string>();
   const groups: AnswerGroup[] = [];
 
   if (q) {
     for (const section of q.sections) {
-      const items: { label: string; value: string }[] = [];
+      const items: AnswerItem[] = [];
       for (const field of section.fields) {
+        const fileAnswer = files.get(field.id);
+        if (fileAnswer) {
+          used.add(field.id);
+          items.push({ label: field.label, files: listed(fileAnswer) });
+          continue;
+        }
+        if (field.type === "file") {
+          used.add(field.id);
+          continue;
+        }
         const val = formatVal(answers[field.id]);
         if (!val) continue;
         used.add(field.id);
@@ -134,9 +185,14 @@ export function buildAnswerGroups(
   }
 
   // Answers not covered by the schema (e.g. schema drift) — keep them by key.
-  const extras: { label: string; value: string }[] = [];
+  const extras: AnswerItem[] = [];
   for (const [key, raw] of Object.entries(answers)) {
     if (used.has(key)) continue;
+    const fileAnswer = files.get(key);
+    if (fileAnswer) {
+      extras.push({ label: key, files: listed(fileAnswer) });
+      continue;
+    }
     const val = formatVal(raw);
     if (!val) continue;
     extras.push({ label: key, value: val });

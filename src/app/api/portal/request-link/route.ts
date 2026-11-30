@@ -1,9 +1,9 @@
 // POST /api/portal/request-link: emails a one-time magic sign-in link. The
 // response is identical whatever the input, record, store, or send outcome, so
 // it never reveals whether an email has a project; a link goes only to one that does.
-// `next` is the portal page the visitor was on, which the link opens after
-// signing in (only the projects list or one project's page is kept,
-// portalReturnPath).
+// `next` is the portal page or file the visitor was on, which the link opens
+// after signing in (only the projects list, one project's page or one of a
+// project's files is kept, portalReturnPath).
 
 export const runtime = "nodejs";
 

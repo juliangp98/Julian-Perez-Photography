@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { newProject, readProject } from "./support/test-store";
@@ -16,9 +17,10 @@ import {
 // The plan PDFs: which questionnaires have one and where it's stored
 // (src/lib/plan-pdfs.ts), and the answer rules every route and the form share
 // (src/lib/questionnaires.ts), checked without a server. Then /api/plan-pdf's
-// refusals, and a weddings and a films questionnaire walked to the end in the
-// browser: the plan is rendered, attached to both emails, stored, linked on the
-// project and downloaded, and the answers the form sent are posted back to
+// refusals, a file answer that isn't the form's own upload among them, and a
+// weddings and a films questionnaire walked to the end in the browser: the plan
+// is rendered, attached to both emails, stored privately, linked on the project
+// and downloaded, and the answers the form sent are posted back to
 // /api/plan-pdf. The redirects from the old plan routes are checked in
 // uploads.spec.ts.
 
@@ -43,31 +45,32 @@ test.describe("the plan table", () => {
   });
 });
 
-test.describe("the answer rules", () => {
-  const file = JSON.stringify([{ url: "https://store.public.blob.vercel-storage.com/x.pdf", name: "x.pdf", size: 1 }]);
+const uploaded = `https://${BLOB_STORE_HOST}/questionnaires/weddings/1700000000000-x.pdf`;
+const file = JSON.stringify([{ url: uploaded, name: "x.pdf", size: 1 }]);
 
-  // An answer of the right shape for a field, to fill a form with.
-  const answerFor = (f: Field): string | string[] => {
-    if (f.type === "checkbox") return [f.options?.[0] ?? "E2E"];
-    if (f.type === "file") return file;
-    if (f.type === "package") return "Still deciding";
-    return f.options?.[0] ?? "E2E";
-  };
+// An answer of the right shape for a field, to fill a form with.
+const answerFor = (f: Field): string | string[] => {
+  if (f.type === "checkbox") return [f.options?.[0] ?? "E2E"];
+  if (f.type === "file") return file;
+  if (f.type === "package") return "Still deciding";
+  return f.options?.[0] ?? "E2E";
+};
 
-  // Answers every required question the way the form would, one at a time, so a
-  // question revealed by an earlier answer is answered too.
-  function complete(q: Questionnaire): Record<string, string | string[]> {
-    const answers: Record<string, string | string[]> = {};
-    for (let i = 0; i < 500; i++) {
-      const missing = missingRequired(q, answers);
-      if (!missing) return answers;
-      answers[missing.field.id] = answerFor(missing.field);
-    }
-    throw new Error(`${q.slug} never completes`);
+// Answers every required question the way the form would, one at a time, so a
+// question revealed by an earlier answer is answered too.
+function complete(q: Questionnaire): Record<string, string | string[]> {
+  const answers: Record<string, string | string[]> = {};
+  for (let i = 0; i < 500; i++) {
+    const missing = missingRequired(q, answers);
+    if (!missing) return answers;
+    answers[missing.field.id] = answerFor(missing.field);
   }
+  throw new Error(`${q.slug} never completes`);
+}
 
+test.describe("the answer rules", () => {
   test("a file field's value is parsed into its files", () => {
-    expect(parseFiles(file)).toEqual([{ url: "https://store.public.blob.vercel-storage.com/x.pdf", name: "x.pdf", size: 1 }]);
+    expect(parseFiles(file)).toEqual([{ url: uploaded, name: "x.pdf", size: 1 }]);
     expect(parseFiles(JSON.stringify([{ url: "u", name: "n" }, { url: 1, name: "n" }, null, "x"]))).toEqual([
       { url: "u", name: "n" },
     ]);
@@ -150,6 +153,26 @@ test.describe("POST /api/plan-pdf", () => {
     }
   });
 
+  test("a file answer that isn't one of the form's own uploads is refused", async ({ request }) => {
+    // Another questionnaire's upload, in an optional file field.
+    const answers = {
+      ...complete(getQuestionnaire("weddings")!),
+      inspirationFiles: JSON.stringify([
+        { url: `https://${BLOB_STORE_HOST}/questionnaires/maternity/1700000000000-mood.png`, name: "mood.png", size: 1 },
+      ]),
+    };
+    // From its own address, so a rerun on a server still up stays under the
+    // route's limit.
+    const res = await request.post(PLAN_PDF_ROUTE, {
+      data: { service: "weddings", answers },
+      headers: { "x-forwarded-for": `10.252.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` },
+    });
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error).toBe(
+      `A file in ${fieldLabel("weddings", "inspirationFiles")} isn't one of this form's uploads.`,
+    );
+  });
+
   test("a filled honeypot gets a silent success, not a PDF", async ({ request }) => {
     const res = await request.post(PLAN_PDF_ROUTE, {
       data: { service: "weddings", hp_company: "bot-filled", answers: {} },
@@ -213,11 +236,14 @@ async function submitQuestionnaire(page: Page, slug: string, params: Record<stri
 // A page response or an API response holding the plan's PDF.
 type PdfResponse = { status(): number; headers(): Record<string, string>; body(): Promise<Buffer> };
 
-async function expectPdf(res: PdfResponse, filename: string) {
+// The answer's status and headers, and its bytes unless `bytes` is false: the
+// page reads the response it turns into a download, so the browser's copy of
+// the body can come back empty, and the download's own file is checked instead.
+async function expectPdf(res: PdfResponse, filename: string, { bytes = true }: { bytes?: boolean } = {}) {
   expect(res.status()).toBe(200);
   expect(res.headers()["content-type"]).toBe("application/pdf");
   expect(res.headers()["content-disposition"]).toBe(`attachment; filename="${filename}"`);
-  expect((await res.body()).subarray(0, 4).toString()).toBe("%PDF");
+  if (bytes) expect((await res.body()).subarray(0, 4).toString()).toBe("%PDF");
 }
 
 test("weddings: the plan is emailed to both, stored, linked on the project, and downloads", async ({
@@ -263,6 +289,8 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   const puts = (await fakes.calls("blob")).filter((c) => c.method === "PUT");
   expect(puts.map((c) => c.query.pathname)).toEqual([planPdfKey("weddings")]);
   expect(puts[0].headers["x-content-type"]).toBe("application/pdf");
+  // The store is private: a public upload would be refused.
+  expect(puts[0].headers["x-vercel-blob-access"]).toBe("private");
   const stored = (await fakes.blobs()).find((b) => b.pathname.startsWith("client-plans/wedding-day-plan-"));
   expect(stored?.url).toMatch(
     new RegExp(`^https://${BLOB_STORE_HOST.replaceAll(".", "\\.")}/client-plans/wedding-day-plan-[^/]+\\.pdf$`),
@@ -279,8 +307,10 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   const rendered = page.waitForResponse((r) => new URL(r.url()).pathname === PLAN_PDF_ROUTE);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download Wedding Day Plan (PDF)" }).click();
-  await expectPdf(await rendered, "Wedding-Day-Plan.pdf");
-  expect((await download).suggestedFilename()).toBe("Wedding-Day-Plan.pdf");
+  await expectPdf(await rendered, "Wedding-Day-Plan.pdf", { bytes: false });
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe("Wedding-Day-Plan.pdf");
+  expect((await readFile(await saved.path())).subarray(0, 4).toString()).toBe("%PDF");
 
   // The answers the form sent render the plan, and the route checks them the
   // way the submit route does: required questions first, then the length cap.

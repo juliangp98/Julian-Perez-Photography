@@ -2,7 +2,10 @@
 // for a project. One token route (/api/upload) serves every kind of upload;
 // each kind has its own path, file types, size cap, audience and rate-limit
 // bucket, and the route, the upload controls and the specs all read them from
-// here. Pure, so the browser builds paths with the same rules the route checks.
+// here. The store is private: no browser can open a stored file's address, so
+// every page and email links a file through the site's own route
+// (/files/<projectId>/<key>, fileHref), which checks who is signed in. Pure, so
+// the browser builds paths and links with the same rules the routes check.
 
 import { PLAN_PDF_PREFIX } from "./plan-pdfs";
 
@@ -67,11 +70,13 @@ export function uploadKindFor(pathname: string): UploadKind | null {
 
 const LONGEST_NAME = 200;
 
-// A file name that fits a single path segment: slashes, backslashes and control
-// characters become "-", only the last 200 UTF-16 units are kept (the end holds
-// the extension), and an empty name, "." or ".." becomes "file".
+// A file name that fits a single path segment: slashes, backslashes, control
+// characters, "?", "#" and "%" become "-", only the last 200 UTF-16 units are
+// kept (the end holds the extension), and an empty name, "." or ".." becomes
+// "file". The address Blob answers may leave "?", "#" and "%" as they are, and
+// a stored file's address carries no query or fragment (isProjectFile).
 export function safeName(name: string): string {
-  let safe = name.replace(/[/\\\p{Cc}]/gu, "-").slice(-LONGEST_NAME);
+  let safe = name.replace(/[/\\?#%\p{Cc}]/gu, "-").slice(-LONGEST_NAME);
   // A cut through a surrogate pair leaves half a character at the start.
   if (/^[\uDC00-\uDFFF]/.test(safe)) safe = safe.slice(1);
   return safe === "" || safe === "." || safe === ".." ? "file" : safe;
@@ -81,15 +86,27 @@ export function projectUploadPath(name: string): string {
   return `${PROJECT_UPLOAD_PREFIX}${safeName(name)}`;
 }
 
+// Where a questionnaire file field's uploads go, each form under its own slug.
+export const QUESTIONNAIRE_UPLOAD_PREFIX = "questionnaires/";
+
 // `at` (the time of the upload, in milliseconds) keeps same-named files apart.
 export function questionnaireUploadPath(slug: string, name: string, at: number): string {
-  return `questionnaires/${slug}/${at}-${safeName(name)}`;
+  return `${QUESTIONNAIRE_UPLOAD_PREFIX}${slug}/${at}-${safeName(name)}`;
 }
 
 // The files the site keeps for a project: uploads to it, and stored plan PDFs.
 // Removing one from its project deletes it from storage. Questionnaire uploads,
 // portfolio films and anything on another host are never such a file.
 export const PROJECT_FILE_PREFIXES: readonly string[] = [PROJECT_UPLOAD_PREFIX, PLAN_PDF_PREFIX];
+
+// The stored files the file route serves from a project's links and files: its
+// own uploads, its plan PDFs, and a questionnaire upload pasted in as a link.
+// Files in the questionnaire answers are served only from QUESTIONNAIRE_UPLOAD_PREFIX.
+export const SERVED_PREFIXES: readonly string[] = [
+  PROJECT_UPLOAD_PREFIX,
+  PLAN_PDF_PREFIX,
+  QUESTIONNAIRE_UPLOAD_PREFIX,
+];
 
 // Whether `url` is such a file in the site's own Blob store (`storeHost`, from
 // its token): https, that exact host, a path under one of `prefixes`, and no
@@ -107,6 +124,16 @@ export function isProjectFile(
     return false;
   }
   if (u.protocol !== "https:" || u.host !== storeHost || u.username || u.password) return false;
+  // One spelling per stored file: no empty segment (a doubled or trailing "/")
+  // and no segment that decodes to a "/" or "\". safeName and Blob's own
+  // pathname rules never make either, so an address that has one can't be the
+  // one a file is listed under.
+  try {
+    const segments = u.pathname.slice(1).split("/");
+    if (segments.some((s) => s === "" || /[/\\]/.test(decodeURIComponent(s)))) return false;
+  } catch {
+    return false; // a malformed escape
+  }
   return prefixes.some((p) => u.pathname.startsWith(`/${p}`) && u.pathname.length > p.length + 1);
 }
 
@@ -141,25 +168,71 @@ export function normalFileUrl(url: string): string {
   }
 }
 
-// A public Blob file lives at https://<store id>.public.blob.vercel-storage.com/<path>.
-const PUBLIC_STORE_SUFFIX = ".public.blob.vercel-storage.com";
+// A private Blob file lives at https://<store id>.private.blob.vercel-storage.com/<path>,
+// and opens only with the store's token.
+const STORE_SUFFIX = ".private.blob.vercel-storage.com";
 
-// The public host of the Blob store a read-write token belongs to, the way the
-// Blob library builds addresses: the store id is the token's fourth "_" part.
-// Lower-cased, as a parsed address's host is. Null with no token or no id.
+// The host of the private Blob store a read-write token belongs to, the way
+// the Blob library builds addresses: the store id is the token's fourth "_"
+// part. Lower-cased, as a parsed address's host is. Null with no token or no id.
 export function storeHostFromToken(token: string | null | undefined): string | null {
   const [, , , storeId = ""] = (token ?? "").trim().split("_");
-  return storeId ? `${storeId}${PUBLIC_STORE_SUFFIX}`.toLowerCase() : null;
+  return storeId ? `${storeId}${STORE_SUFFIX}`.toLowerCase() : null;
 }
 
-// The host of whichever public Blob store an address is in, or null when it
+// The host of whichever private Blob store an address is in, or null when it
 // isn't one. Only for telling, with no token to pin the site's own store, that
 // an entry may be a stored file; never for choosing a store to call.
-export function publicStoreHostOf(url: string): string | null {
+export function storeHostOf(url: string): string | null {
   try {
     const { host } = new URL(url);
-    return host.endsWith(PUBLIC_STORE_SUFFIX) && host.length > PUBLIC_STORE_SUFFIX.length ? host : null;
+    return host.endsWith(STORE_SUFFIX) && host.length > STORE_SUFFIX.length ? host : null;
   } catch {
     return null;
   }
+}
+
+// Whether `url` is a file's address in any private Blob store: https, a host
+// with a store id before the private suffix, and no query, fragment or
+// credentials. Says nothing about which store; the file route pins the site's own.
+export function isPrivateBlobUrl(url: string): boolean {
+  if (url.includes("?") || url.includes("#")) return false;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:" || u.username || u.password) return false;
+  return u.host.endsWith(STORE_SUFFIX) && u.host.length > STORE_SUFFIX.length;
+}
+
+// FNV-1a, 64 bits. BigInt(...) rather than n literals, which the ES2017 target
+// refuses.
+const FNV_OFFSET = BigInt("0xcbf29ce484222325");
+const FNV_PRIME = BigInt("0x100000001b3");
+
+// The pattern every fileKey matches, for the file route and its sign-in return
+// path.
+export const FILE_KEY_PATTERN = "[0-9a-f]{16}";
+
+// The key that names one stored file on its project in a file link: FNV-1a
+// over the UTF-8 of the address as stored, as 16 lower-case hex characters. It
+// isn't a secret and grants nothing; it only says which of a project's files
+// is meant, and the address carries no file name.
+export function fileKey(url: string): string {
+  let hash = FNV_OFFSET;
+  for (const byte of new TextEncoder().encode(url)) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * FNV_PRIME);
+  }
+  return hash.toString(16).padStart(16, "0");
+}
+
+// Where a page or an email links a project's link or file: a private Blob
+// address opens through the file route (`origin` in front for an email), and
+// anything else (a Square invoice, a gallery, a public film) is linked as it
+// is. No browser can open a private address directly; the route checks the
+// viewer and serves only files in the site's own store.
+export function fileHref(projectId: string, url: string, origin = ""): string {
+  return isPrivateBlobUrl(url) ? `${origin}/files/${projectId}/${fileKey(url)}` : url;
 }
