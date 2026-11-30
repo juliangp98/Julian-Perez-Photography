@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getAdminSession } from "@/lib/auth-cookies";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
+import { CONTENT_TABS } from "@/lib/admin-tabs";
 import Panel from "@/components/ui/Panel";
 import Badge from "@/components/ui/Badge";
 import { Detail } from "@/components/ui/RailCard";
@@ -32,14 +33,7 @@ export const metadata: Metadata = {
 
 const PAGE = "/admin/content";
 
-// The page's tabs, in order, by their ?tab= value ("" for the call guides).
-const TABS = [
-  { key: "", label: "Call guides" },
-  { key: "emails", label: "Emails" },
-  { key: "collections", label: "Collections" },
-  { key: "copy", label: "Website copy" },
-] as const;
-type TabKey = (typeof TABS)[number]["key"];
+type TabKey = (typeof CONTENT_TABS)[number]["key"];
 
 // One value from the address, ignoring a repeated key.
 const one = (v?: string | string[]) => (typeof v === "string" ? v : undefined);
@@ -53,7 +47,7 @@ export default async function AdminContentPage({
   if (!(await getAdminSession())) redirect("/admin");
   const sp = await searchParams;
   const tabParam = one(sp.tab);
-  const tab: TabKey = TABS.find((t) => t.key && t.key === tabParam)?.key ?? "";
+  const tab: TabKey = CONTENT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? "";
 
   return (
     <section className="max-w-3xl mx-auto px-6 lg:px-10 py-20">
@@ -67,7 +61,7 @@ export default async function AdminContentPage({
       <div className="mt-8">
         <SubNav
           label="Content"
-          items={TABS.map((t) => ({ label: t.label, href: t.key ? `${PAGE}?tab=${t.key}` : PAGE }))}
+          items={CONTENT_TABS.map((t) => ({ label: t.label, href: t.key ? `${PAGE}?tab=${t.key}` : PAGE }))}
           activeHref={tab ? `${PAGE}?tab=${tab}` : PAGE}
         />
       </div>

@@ -1,6 +1,8 @@
 // POST /api/admin/request-link: emails the owner a one-time admin sign-in link.
 // Only the configured ADMIN_EMAIL(s) ever receive one, and the response is the
 // same for any input, including a failed send, so the endpoint reveals nothing.
+// `next` is the studio page or file the visitor was on, which the link opens
+// after signing in (only the pages and keys adminReturnPath allows are kept).
 
 export const runtime = "nodejs";
 
@@ -11,6 +13,7 @@ import { defineRoute, originOf } from "@/lib/api-route";
 import { isHoneypotTriggered } from "@/lib/request-guard";
 import { sendEmail } from "@/lib/email/send";
 import {
+  adminReturnPath,
   isAdminConfigured,
   isAdminEmail,
   signAdminMagicToken,
@@ -23,6 +26,7 @@ import {
 const schema = z.object({
   email: z.string().email(),
   hp_company: z.string().max(0).optional().or(z.literal("")),
+  next: z.string().max(400).optional(),
 });
 
 const UNIFORM = {
@@ -46,7 +50,7 @@ export const POST = defineRoute({
     if (!isAdminEmail(email)) return UNIFORM;
 
     try {
-      const token = await signAdminMagicToken(email);
+      const token = await signAdminMagicToken(email, adminReturnPath(parsed.data.next));
       const link = `${originOf(req)}/admin/verify?token=${encodeURIComponent(token)}`;
 
       // Local dev without Resend: hand the link back so sign-in still works.

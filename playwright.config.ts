@@ -14,13 +14,22 @@ import { BLOB_TOKEN } from "./tests/e2e/support/blob";
 // runs on its own port so an ordinary `npm run dev` on :3000 (with real keys) is
 // never reused by mistake. The browser's own uploads go to Vercel's address,
 // which a spec answers with page.route, putting the file in the stand-in so it
-// opens afterwards.
+// opens afterwards. Nothing reaches the live monitoring and analytics either:
+// Sentry is off in the app (NEXT_PUBLIC_SENTRY_OFF), and Chromium can't resolve
+// Google's analytics hosts, whatever a spec imports. A server reused from an
+// earlier run keeps that run's env, so restart it after changing the env here.
 if (existsSync(".env.test")) process.loadEnvFile(".env.test");
 
 const APP_PORT = 3100;
 const FAKE_PORT = Number(process.env.FAKE_PROVIDERS_PORT ?? 4010);
 const FAKE_URL = `http://localhost:${FAKE_PORT}`;
 const CI = !!process.env.CI;
+
+// Google's tag and analytics hosts resolve nowhere in the suite's Chromium:
+// the gtag.js request fails with net::ERR_NAME_NOT_RESOLVED, no hit leaves,
+// and the page's own window.dataLayer still records what it would have sent.
+const BLOCK_GOOGLE_ANALYTICS =
+  "--host-resolver-rules=MAP *.googletagmanager.com ~NOTFOUND, MAP *.google-analytics.com ~NOTFOUND, MAP analytics.google.com ~NOTFOUND, MAP *.analytics.google.com ~NOTFOUND, MAP *.doubleclick.net ~NOTFOUND";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -40,7 +49,12 @@ export default defineConfig({
     trace: "retain-on-failure",
     actionTimeout: 30_000,
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"], launchOptions: { args: [BLOCK_GOOGLE_ANALYTICS] } },
+    },
+  ],
   webServer: [
     {
       command: "node tests/e2e/support/fake-providers.mjs",
@@ -97,6 +111,10 @@ export default defineConfig({
         // Empty so client mail comes from the default sender (julian@) and
         // alerts from noreply@, whatever a local .env.local holds.
         RESEND_FROM: "",
+        // Sentry off on the server, the edge and in the browser, so no error,
+        // trace or CSP report from a run reaches the live project. In CI it
+        // reaches `npm run build` too, which inlines it in the browser bundle.
+        NEXT_PUBLIC_SENTRY_OFF: "1",
       },
     },
   ],

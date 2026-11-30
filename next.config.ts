@@ -41,11 +41,11 @@ const API_REDIRECTS: { from: string; to: string }[] = [
 //     uses, shrinking the surface any third-party script can request.
 //
 // The Content-Security-Policy ships in Report-Only mode. Inline scripts
-// still in use (GA4 bootstrap, JSON-LD structured data) would block under
-// a strict enforcing policy without a hash or nonce pipeline. Report-Only
-// breaks nothing; each violation is sent to Sentry's security endpoint
-// (see CSP_REPORT_URI), so the policy can be enforced once the reports
-// go quiet.
+// still in use (JSON-LD structured data, Next's own bootstrap) would block
+// under a strict enforcing policy without a hash or nonce pipeline.
+// Report-Only breaks nothing; each violation reaches Sentry through the
+// site's /api/csp-report route (see report-uri below), so the policy can be
+// enforced once the reports go quiet.
 const SECURITY_HEADERS = [
   {
     key: "Strict-Transport-Security",
@@ -76,11 +76,11 @@ const SECURITY_HEADERS = [
 // Vercel's Blob API at `vercel.com/api/blob/`, which is all
 // `connect-src` allows of Blob.
 //
-// Violation reports go to the Sentry project's security endpoint. The
-// key and ids are the public ones in the DSN (sentry.shared.ts).
-const CSP_REPORT_URI =
-  "https://o4511373294764032.ingest.us.sentry.io/api/4511373373341696/security/?sentry_key=f2af901b1c20bb748d4c8b37f7d938d6";
-
+// Violation reports go to the site's own /api/csp-report route, which
+// cuts their addresses to the origin and path and drops the script sample
+// (scrubCspReport in sentry.shared.ts), then forwards them to the Sentry
+// project's security endpoint. A report sent straight to Sentry would
+// carry the full address of the visitor's page, query included.
 const CSP_REPORT_ONLY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.vercel-insights.com https://va.vercel-scripts.com",
@@ -94,14 +94,13 @@ const CSP_REPORT_ONLY = [
   // default-src 'self' blocks the cross-origin URL.
   "media-src 'self' https://*.blob.vercel-storage.com",
   "frame-src 'self' https://*.squareup.com https://*.pic-time.com https://www.youtube-nocookie.com https://www.youtube.com",
-  // Sentry's SDK uses Web Workers for some replay / profiling paths —
-  // allow `blob:` workers so the SDK runs without violations.
+  // Web Workers may come only from the site itself or a `blob:` URL.
   "worker-src 'self' blob:",
   "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'",
   "object-src 'none'",
-  `report-uri ${CSP_REPORT_URI}`,
+  "report-uri /api/csp-report",
 ].join("; ");
 
 const nextConfig: NextConfig = {

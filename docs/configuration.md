@@ -72,6 +72,7 @@ The site checks itself: missing settings that production needs are logged once w
 | `RESEND_BASE_URL` | optional | Points Resend at the e2e fake provider. Never set in production. | Nothing breaks. |
 | `TWILIO_BASE_URL` | optional | Points Twilio at the e2e fake provider. Never set in production. | Nothing breaks. |
 | `VERCEL_BLOB_API_URL` | optional | Points Vercel Blob at the e2e fake provider, file reads too (test-only). Never set in production. | Nothing breaks. |
+| `NEXT_PUBLIC_SENTRY_OFF` | optional | Turns Sentry off for the e2e suite. Never set in production. | Nothing breaks. |
 
 ## Email relay setup
 

@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
 import Script from "next/script";
-import { Analytics } from "@vercel/analytics/next";
-import { SpeedInsights } from "@vercel/speed-insights/next";
 import "./globals.css";
 import Nav from "@/components/marketing/Nav";
 import Footer from "@/components/marketing/Footer";
 import ConciergeWidget from "@/components/marketing/ConciergeWidget";
+import SiteAnalytics from "@/components/SiteAnalytics";
 import { getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { SITE_URL } from "@/lib/site-settings-data";
@@ -190,22 +189,9 @@ export default async function RootLayout({
         {aiEnabled() && (
           <ConciergeWidget inquireHref="/inquire" faqHref="/faq" />
         )}
-        {ga4 && (
-          <>
-            <Script
-              src={`https://www.googletagmanager.com/gtag/js?id=${ga4}`}
-              strategy="afterInteractive"
-            />
-            <Script id="ga4-init" strategy="afterInteractive">
-              {`window.dataLayer = window.dataLayer || [];
-function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());
-gtag('config', '${ga4}');`}
-            </Script>
-          </>
-        )}
-        <Analytics />
-        <SpeedInsights />
+        {/* GA4, Vercel Analytics and Speed Insights, on the pages analytics
+            may count (src/lib/recording.ts). GA4 loads only with an id. */}
+        <SiteAnalytics ga4Id={ga4} />
       </body>
     </html>
   );

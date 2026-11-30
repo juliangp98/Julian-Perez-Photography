@@ -206,7 +206,7 @@ export const SITE_SERVICES: { title: string; links: ServiceLink[] }[] = [
     title: "Monitoring and code",
     links: [
       // The error reporting address is built in, so there's no setting to check.
-      { label: "Sentry", href: "https://sentry.io", desc: "Errors, performance and session replay." },
+      { label: "Sentry", href: "https://sentry.io", desc: "Errors, performance and CSP reports." },
       {
         label: "GitHub repository",
         href: "https://github.com/juliangp98/Julian-Perez-Photography",

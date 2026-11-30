@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     if (!claims) {
       loginUrl.searchParams.set("error", "invalid-link");
       // A link that only ran out keeps its page for the fresh one.
-      const from = await expiredMagicReturnPath(token);
+      const from = await expiredMagicReturnPath(token, "magic");
       if (from) loginUrl.searchParams.set("from", from);
       return NextResponse.redirect(loginUrl);
     }

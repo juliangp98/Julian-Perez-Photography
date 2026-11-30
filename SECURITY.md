@@ -200,6 +200,18 @@ suspected of being exposed, and as part of a quarterly audit.
       `src/lib/api-route.ts`), never the `Origin` header, so a forged header
       can't point a real sign-in email at another site. Session
       cookies are httpOnly, Secure and SameSite, signed with `AUTH_SECRET`.
+- [ ] A sign-in link may carry the page to open once signed in, and only
+      a page from an allowlist in `src/lib/auth.ts`. The portal's
+      (`portalReturnPath`) is the projects list, one project's page or a
+      file link. The studio's (`adminReturnPath`) is the board, a project
+      (with its tab, Compose template and link entry), View as client,
+      Content (with its tab and guide service), Links, or a file link; its
+      query is rebuilt from those keys alone, so a board search or any other
+      query text never rides in a sign-in link or a redirect. The proxy
+      drops the original query when it sends a signed-out visitor to sign
+      in. An expired link keeps its page for the fresh one only at its own
+      verify route (a portal link at `/portal/verify`, a studio link at
+      `/admin/verify`) and only when the site signed it.
 - [ ] `client_messages` holds the body of every email and portal message on
       each project's thread, including client replies. RLS is on and no
       policy grants access, so only the service role can read it. Confirm RLS
@@ -240,7 +252,10 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] The `/admin` area (owner-only) uses a separate session cookie + the
       `ADMIN_EMAIL` allowlist. Admin write routes (`/api/admin/*`) verify the
       admin session server-side, independent of the proxy gate.
-      `/admin` is in `robots.ts` disallow, and so is `/files`.
+      `robots.ts` disallows every private area from one list,
+      `PRIVATE_PREFIXES` in `src/lib/recording.ts` (`/admin`, `/portal`,
+      `/files`, `/studio`, `/client`), plus `/api/`. A new private top-level
+      route goes in that list, which also keeps it out of analytics.
 - [ ] **Vercel Blob** for project files: portal and admin uploads,
       questionnaire uploads and the captured plan PDFs are in a private
       store, and are PII. No browser can open a stored address: every page
@@ -306,24 +321,65 @@ suspected of being exposed, and as part of a quarterly audit.
       data, a span's description or the transaction's name is cut to the
       store's origin and `/[file]` (`withoutBlobPaths`), and a span to a Blob
       host has its path set to `/[file]`. A `/files/<projectId>/<key>` link
-      carries no name and is left as it is. Session Replay (10% of browser sessions, and every session
-      with an error) records page addresses as they are, queries included, and
-      passes through none of these hooks: a client's form link or an admin
-      search can appear in a replay. Keep any new Sentry config on these shared
-      options.
+      carries no name and is left as it is. There is no Session Replay: a
+      replay records link addresses before any mask applies, and each page's
+      full address, query included, in a record none of these hooks reach,
+      so a client's form link or an admin search would leave in one. Lint
+      fails on `Sentry.replayIntegration` (`eslint.config.mjs`). Keep any new
+      Sentry config on these shared options, with Replay off.
+- [ ] The e2e suite turns Sentry off on the server, the edge and in the
+      browser (`NEXT_PUBLIC_SENTRY_OFF=1` in `playwright.config.ts`, read by
+      `sentryEnabled` in `sentry.shared.ts`), so no run reaches the live
+      project. Never set it in production.
 - [ ] The DSN in `sentry.shared.ts` is public by design. It can submit
       events but not read them. Rotate the project key in Sentry only if
       spam events start arriving.
 - [ ] The Content-Security-Policy is sent as
       `Content-Security-Policy-Report-Only` and reports violations to the
-      Sentry project's security endpoint. Review those reports. Once they go
-      quiet, the next step is to enforce the policy: send it as
+      site's own `/api/csp-report` route. It cuts each report's addresses
+      (the page, the referrer, the blocked address and the source file) to
+      their origin and path, drops the script sample (`scrubCspReport` in
+      `sentry.shared.ts`), then forwards the report to the Sentry project's
+      security endpoint; a report sent straight to Sentry would carry the
+      visitor's full address. The route takes reports up to 8 KB, 60 in 10
+      minutes per IP (per instance), and answers 204 whatever the forward
+      does; a failed forward is a Sentry warning (`stage: "forward"`).
+      Review those reports in Sentry. Once they go quiet, the next step is to enforce the policy: send it as
       `Content-Security-Policy` in `next.config.ts`. Its `connect-src` allows
       Vercel Blob's upload API (`https://vercel.com/api/blob/`), which a
       browser's upload calls, and not the store's hosts: the browser never
       fetches a stored file from Blob. `media-src` keeps the Blob hosts for
       the public films.
 - [ ] Sentry → **Settings** → **Members**: only Julian. 2FA on.
+
+## Analytics
+
+- [ ] GA4, Vercel Analytics and Speed Insights count only the pages
+      `recordable` in `src/lib/recording.ts` allows: never the private areas
+      (`/admin`, `/portal`, `/files`, `/studio`, `/client`), and a form page
+      (`/questionnaire`, `/inquire`) only when its query holds nothing but
+      the service a service page's Inquire button names, campaign tags
+      (`utm_*`) and ad click ids. A keyed or prefilled form link isn't
+      counted. A counted hit's address keeps the origin and path plus the
+      campaign tags, and its referrer never names a private page or carries
+      a query (`safeReferrer`). GA4 (`src/components/SiteAnalytics.tsx`)
+      loads on the first counted page of a visit and sends one page_view of
+      its own per counted path; moving from a counted page into one that
+      isn't reloads that page, so it arrives as a full load, where gtag.js
+      never loads. Vercel's two drop their events on pages that aren't
+      counted.
+- [ ] GA4 Admin → **Data streams** → the site's stream → **Enhanced
+      measurement** → Page views: "Page changes based on browser history
+      events" stays off. With it on, gtag sends a page_view of its own on
+      each soft navigation, with the address as it is. The rule above
+      depends on it.
+- [ ] GA4 Admin → **Data streams** → **Redact data**: `key`, `project`,
+      `q`, `email`, `phone`, `fullName` and `mc_eid` are listed as URL query
+      parameters to redact. This is the backstop, should an address slip
+      past the rule.
+- [ ] The e2e suite's Chromium can't resolve Google's analytics hosts
+      (`--host-resolver-rules` in `playwright.config.ts`), so no run sends a
+      hit to the live property.
 
 ## Twilio
 

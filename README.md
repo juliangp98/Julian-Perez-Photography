@@ -11,12 +11,12 @@ The custom marketing site for [julianperezphotography.com](https://julianperezph
 - **[Supabase](https://supabase.com)** Postgres for the private client store (projects, message threads, settings)
 - **[Twilio](https://twilio.com)** for optional SMS confirmations (skipped when its settings are unset)
 - **[Groq](https://groq.com)** (or any OpenAI-compatible provider) for the optional AI features
-- **[Sentry](https://sentry.io)** for error reporting
+- **[Sentry](https://sentry.io)** for error reporting and traces, scrubbed of client details, with no Session Replay (see `SECURITY.md`)
 - **[Square Appointments](https://squareup.com/us/en/appointments)** embedded at `/book`
 - **[Pic-Time](https://pic-time.com)** embedded at `/client`
 - **Google Places API (New)** for live Google reviews, with a manual-testimonial fallback chain
 - **[Sanity](https://sanity.io)** — embedded Studio at `/studio` is the runtime source of truth for journal posts, site settings, services, umbrellas, portfolios (metadata), and the About page
-- **[Vercel Web Analytics](https://vercel.com/analytics)** + optional **Google Analytics 4**
+- **[Vercel Web Analytics](https://vercel.com/analytics)** + optional **Google Analytics 4**, on public pages only (`src/lib/recording.ts`)
 - Hosted on **Vercel**
 
 > ⚠️ This project is on Next.js 16 — APIs and conventions may differ from what's documented for Next.js 14/15. When in doubt, check `node_modules/next/dist/docs/`. See `AGENTS.md`.
@@ -31,6 +31,7 @@ src/
 │   │   ├── inquire/           # Inquiry form POST handler (Resend + optional Twilio)
 │   │   ├── questionnaire/     # Planning-form submission handler
 │   │   ├── admin/ + portal/   # Session-gated CRM/portal endpoints (magic links, updates, AI tools)
+│   │   ├── csp-report/        # The report-only CSP's violation reports, scrubbed, then forwarded to Sentry
 │   │   ├── email/             # Resend's webhook, and mail to julian@ from the Email Worker
 │   │   ├── sanity-webhook/    # HMAC-verified revalidation endpoint
 │   │   ├── plan-pdf/          # A wedding or wedding films questionnaire's answers as its plan PDF
@@ -46,7 +47,7 @@ src/
 │   ├── studio/                # Embedded Sanity Studio at /studio ([[...tool]])
 │   ├── layout.tsx             # Global metadata + LocalBusiness JSON-LD
 │   ├── page.tsx               # Home
-│   ├── robots.ts              # robots.txt
+│   ├── robots.ts              # robots.txt (disallows the private areas listed in lib/recording.ts)
 │   └── sitemap.ts             # Auto-derived from visibleServices/visiblePortfolios
 ├── components/                # Organized by domain
 │   ├── ui/                    # Generic primitives — Button, Panel, CalloutCard, RailCard, SubNav + fields/ form controls
@@ -58,6 +59,7 @@ src/
 │   ├── content.ts             # Runtime content getters: Sanity first, hard-coded fallbacks
 │   ├── config.ts              # Every setting the code reads (source of .env.example and docs/configuration.md)
 │   ├── api-route.ts           # defineRoute(): auth, rate limit, parsing, honeypot and Sentry for JSON routes
+│   ├── recording.ts           # Which pages analytics may count, and what a counted hit's addresses keep
 │   ├── messages.ts            # Project message threads (client_messages)
 │   ├── copy-rules.json        # Banned phrases for visible text, checked by npm run lint
 │   ├── email/                 # sendEmail(), templates, layouts, inbound relay and webhook handling
@@ -311,7 +313,7 @@ CI=1 npm run test:e2e                         # the same against a production bu
 npx playwright test tests/e2e/a11y.spec.ts    # a single spec file
 ```
 
-The suite never reaches a real provider. `playwright.config.ts` starts `tests/e2e/support/fake-providers.mjs` (stand-ins for Resend, the AI provider, Twilio and Vercel Blob) and points the app at it, so sends, drafts, sign-in emails and stored files run their real code paths, and the suite's own Blob token means no real store is reached. The Blob stand-in is a private store, as production's is: it refuses a public upload with production's message, keeps each file's bytes, and answers a file read only with the suite's token, so the file route reads files the way it does in production; specs read what was "sent" through the `fakes` fixture in `tests/e2e/support/fixtures.ts`, which also provides signed-in `adminRequest` / `adminPage` / `portalRequest` and a per-test client IP. The client store is a separate test Supabase project: put its keys in `.env.test` as `TEST_SUPABASE_URL` and `TEST_SUPABASE_SERVICE_ROLE_KEY` (run `supabase/schema.sql` on it once). Each run starts by clearing test records over an hour old from that project (projects on `example.com` and `.test` addresses, which every spec uses; `tests/e2e/support/reset-test-store.ts`), so the store doesn't grow without bound; specs create the records they assert on and don't need it empty. Runs share the store's AI model choice, so run one suite at a time against it. Without the keys the store stays blank and store-backed specs skip. CI (`.github/workflows/ci.yml`) runs lint, typecheck and the suite against a production build on every push and PR (locally, prefer `CI=1` for the whole suite: the dev server compiles each route on first use and can stall on a long run); the same two keys go in the repository's Actions secrets. New code paths ship with a spec alongside them (see `AGENTS.md`).
+The suite never reaches a real provider. `playwright.config.ts` starts `tests/e2e/support/fake-providers.mjs` (stand-ins for Resend, the AI provider, Twilio and Vercel Blob) and points the app at it, so sends, drafts, sign-in emails and stored files run their real code paths, and the suite's own Blob token means no real store is reached. Nothing reaches the live monitoring or analytics either: the app server runs with `NEXT_PUBLIC_SENTRY_OFF=1`, and Chromium can't resolve Google's analytics hosts (`--host-resolver-rules` in `playwright.config.ts`), whatever a spec imports; a reused server keeps its old env, so restart it after changing that file. The Blob stand-in is a private store, as production's is: it refuses a public upload with production's message, keeps each file's bytes, and answers a file read only with the suite's token, so the file route reads files the way it does in production; specs read what was "sent" through the `fakes` fixture in `tests/e2e/support/fixtures.ts`, which also provides signed-in `adminRequest` / `adminPage` / `portalRequest` and a per-test client IP. The client store is a separate test Supabase project: put its keys in `.env.test` as `TEST_SUPABASE_URL` and `TEST_SUPABASE_SERVICE_ROLE_KEY` (run `supabase/schema.sql` on it once). Each run starts by clearing test records over an hour old from that project (projects on `example.com` and `.test` addresses, which every spec uses; `tests/e2e/support/reset-test-store.ts`), so the store doesn't grow without bound; specs create the records they assert on and don't need it empty. Runs share the store's AI model choice, so run one suite at a time against it. Without the keys the store stays blank and store-backed specs skip. CI (`.github/workflows/ci.yml`) runs lint, typecheck and the suite against a production build on every push and PR (locally, prefer `CI=1` for the whole suite: the dev server compiles each route on first use and can stall on a long run); the same two keys go in the repository's Actions secrets. New code paths ship with a spec alongside them (see `AGENTS.md`).
 
 ### Dependency & integration maintenance
 

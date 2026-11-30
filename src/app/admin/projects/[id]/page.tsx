@@ -16,6 +16,7 @@ import { getAdminSession } from "@/lib/auth-cookies";
 import { getClientFull, listClientProjectsByEmailFull } from "@/lib/clients";
 import { blobStoreHost } from "@/lib/blob";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
+import { PROJECT_TABS } from "@/lib/admin-tabs";
 import AdminProjectEditForm from "@/components/admin/AdminProjectEditForm";
 import PortalBundles from "@/components/portal/PortalBundles";
 import ComposeEmail from "@/components/admin/ComposeEmail";
@@ -58,15 +59,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-// The page's tabs, in order, by their ?tab= value ("" for the Overview).
-const TABS = [
-  { key: "", label: "Overview" },
-  { key: "call", label: "Call" },
-  { key: "messages", label: "Messages" },
-  { key: "links", label: "Links & files" },
-  { key: "details", label: "Details" },
-] as const;
-type TabKey = (typeof TABS)[number]["key"];
+type TabKey = (typeof PROJECT_TABS)[number]["key"];
 
 export default async function AdminProjectDetailPage({
   params,
@@ -85,7 +78,7 @@ export default async function AdminProjectDetailPage({
   const { id } = await params;
   const { compose, doc, tab: tabParam } = await searchParams;
   const tab: TabKey =
-    TABS.find((t) => t.key && t.key === tabParam)?.key ?? (compose ? "messages" : "");
+    PROJECT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? (compose ? "messages" : "");
   const record = await getClientFull(id);
   // Siblings (same person), offered as bundle-link choices.
   const siblings = record?.email
@@ -235,7 +228,7 @@ export default async function AdminProjectDetailPage({
           <div className="mt-8">
             <SubNav
               label="Project"
-              items={TABS.map((t) => ({ label: t.label, href: t.key ? `${page}?tab=${t.key}` : page }))}
+              items={PROJECT_TABS.map((t) => ({ label: t.label, href: t.key ? `${page}?tab=${t.key}` : page }))}
               activeHref={tab ? `${page}?tab=${tab}` : page}
             />
           </div>
