@@ -17,7 +17,7 @@ export default function PortalLoginForm({
 }: {
   endpoint?: string;
   sentMessage?: string;
-  // The page to open after signing in (the portal's link carries it).
+  // The page to open after signing in (the portal's and the studio's links carry it).
   next?: string;
 } = {}) {
   const [email, setEmail] = useState("");

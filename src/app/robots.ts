@@ -1,5 +1,9 @@
+// robots.txt: everything is open except the private pages and the API. The
+// private pages are the one list analytics also reads (PRIVATE_PREFIXES in
+// src/lib/recording.ts), so a new private top-level route goes there.
 import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/site-settings-data";
+import { PRIVATE_PREFIXES } from "@/lib/recording";
 
 export default function robots(): MetadataRoute.Robots {
   return {
@@ -7,7 +11,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/client", "/portal", "/admin", "/studio", "/api/", "/files"],
+        disallow: [...PRIVATE_PREFIXES, "/api/"],
       },
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,

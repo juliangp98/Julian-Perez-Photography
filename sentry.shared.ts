@@ -10,8 +10,12 @@
 // breadcrumb's url or message, any text in a span's or the trace's data, a
 // span's description) it is cut to the store's origin plus "/[file]", and a
 // span sent to a Blob host loses its path too. The site's /files/<id>/<key>
-// links name no file and are left as they are. Session Replay records page
-// addresses as they are, and passes through none of these hooks.
+// links name no file and are left as they are. The browser records no Session
+// Replay: a replay keeps link addresses and each page's full address where
+// none of these hooks reach. CSP violation reports reach Sentry only through
+// the site's /api/csp-report route, which cuts their addresses the same way
+// (scrubCspReport) before forwarding them. sentryEnabled says whether Sentry
+// runs at all: not in local dev unless asked, and never in the e2e suite.
 
 import type { Breadcrumb, ErrorEvent, Event } from "@sentry/nextjs";
 import { canonicalFileUrl } from "./src/lib/uploads";
@@ -19,6 +23,18 @@ import { canonicalFileUrl } from "./src/lib/uploads";
 export const DSN =
   process.env.NEXT_PUBLIC_SENTRY_DSN ||
   "https://f2af901b1c20bb748d4c8b37f7d938d6@o4511373294764032.ingest.us.sentry.io/4511373373341696";
+
+// Whether Sentry runs: off in local dev unless the dev flag is "1" (SENTRY_DEV
+// on the server and edge, NEXT_PUBLIC_SENTRY_DEV in the browser), and off
+// wherever NEXT_PUBLIC_SENTRY_OFF is "1", as the e2e suite sets it. The
+// defaults are literal reads, so Next inlines them in the browser bundle.
+export function sentryEnabled(
+  devFlag: string | undefined,
+  nodeEnv: string | undefined = process.env.NODE_ENV,
+  off: string | undefined = process.env.NEXT_PUBLIC_SENTRY_OFF,
+): boolean {
+  return (nodeEnv !== "development" || devFlag === "1") && off !== "1";
+}
 
 // A Blob store's host: a store id, then the private or public suffix.
 const BLOB_HOST = /^[a-z0-9-]+\.(?:private|public)\.blob\.vercel-storage\.com$/i;
@@ -36,7 +52,7 @@ export function withoutBlobPaths(text: string): string {
 }
 
 // An address as an event may keep it: origin and path only, and no Blob path.
-function scrubUrl(url: string): string {
+export function scrubUrl(url: string): string {
   return withoutBlobPaths(canonicalFileUrl(url));
 }
 
@@ -142,6 +158,58 @@ export function scrubTransaction<E extends Event>(event: E): E {
         ...(typeof span.description === "string" && { description: withoutBlobPaths(span.description) }),
       })),
     }),
+  };
+}
+
+// The largest CSP violation report /api/csp-report reads, in bytes.
+export const CSP_REPORT_MAX_BYTES = 8192;
+
+// The fields of a CSP report that hold an address.
+const CSP_URL_FIELDS = ["document-uri", "referrer", "blocked-uri", "source-file"];
+
+// A CSP violation report as it may leave the site: each address cut to its
+// origin and path with no Blob path, a field that should hold an address but
+// holds something else dropped, and the script sample (the start of an
+// inline script, which may hold anything the page wrote) gone. Other fields
+// pass through. A new object; never throws.
+export function scrubCspReport(report: Record<string, unknown>): Record<string, unknown> {
+  if (typeof report !== "object" || report === null || Array.isArray(report)) return {};
+  const out: Record<string, unknown> = { ...report };
+  for (const field of CSP_URL_FIELDS) {
+    if (!(field in out)) continue;
+    const value = out[field];
+    if (typeof value === "string") out[field] = scrubUrl(value);
+    else delete out[field];
+  }
+  delete out["script-sample"];
+  return out;
+}
+
+// A Sentry project's security endpoint, which takes CSP reports, from its DSN
+// (protocol://key@host[/path]/project). Throws on a DSN without a key or a
+// project id.
+export function securityEndpoint(dsn: string): string {
+  const u = new URL(dsn);
+  const segments = u.pathname.split("/").filter(Boolean);
+  const project = segments.pop();
+  if (!u.username || !project) throw new Error("The Sentry DSN has no key or project id.");
+  const path = segments.length ? `/${segments.join("/")}` : "";
+  return `${u.protocol}//${u.host}${path}/api/${project}/security/?sentry_key=${u.username}`;
+}
+
+// The request that forwards a CSP report to Sentry: a POST to the project's
+// security endpoint, carrying the scrubbed report and the visitor's browser
+// (Sentry reads it from the User-Agent).
+export function cspForward(
+  report: Record<string, unknown>,
+  userAgent: string | null | undefined,
+  dsn: string,
+): { url: string; init: RequestInit } {
+  const headers: Record<string, string> = { "Content-Type": "application/csp-report" };
+  if (userAgent) headers["User-Agent"] = userAgent;
+  return {
+    url: securityEndpoint(dsn),
+    init: { method: "POST", headers, body: JSON.stringify({ "csp-report": scrubCspReport(report) }) },
   };
 }
 

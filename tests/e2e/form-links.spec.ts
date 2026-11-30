@@ -1,6 +1,5 @@
-import { createHmac } from "node:crypto";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { AUTH_SECRET } from "./support/auth-secret";
+import { formKeyFor as key } from "./support/auth-secret";
 import { newProject, patchProject } from "./support/test-store";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 
@@ -11,8 +10,6 @@ import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 // email before the shoot asks for the questionnaire while it isn't back, how
 // to pay shows only while an invoice is open, and the planning call is the
 // one for the service.
-
-const key = (id: string) => createHmac("sha256", AUTH_SECRET).update(`form:${id}`).digest("hex").slice(0, 16);
 
 test.describe("form links against the test store", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");

@@ -26,6 +26,21 @@ const eslintConfig = defineConfig([
       "react-hooks/error-boundaries": "off",
     },
   },
+  {
+    // Session Replay stays out of the browser bundle: a replay keeps link
+    // addresses and each page's full address, which no scrub reaches.
+    rules: {
+      "no-restricted-properties": [
+        "error",
+        {
+          object: "Sentry",
+          property: "replayIntegration",
+          message:
+            "Session Replay is off on this site: it records addresses no scrub reaches. See the Sentry section of SECURITY.md.",
+        },
+      ],
+    },
+  },
 ]);
 
 export default eslintConfig;

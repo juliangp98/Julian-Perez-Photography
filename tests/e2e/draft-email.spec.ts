@@ -1,6 +1,6 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
-import { AUTH_SECRET } from "./support/auth-secret";
+import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { addMessage, newProject, patchProject, testStore } from "./support/test-store";
 import { neutraliseLinks } from "../../src/lib/linkify";
@@ -149,7 +149,7 @@ test.describe("with the test store", () => {
 
     // What comes back to Compose: the keyed link, which opens the form with
     // their details, and still carries none of them.
-    const key = createHmac("sha256", AUTH_SECRET).update(`form:${id}`).digest("hex").slice(0, 16);
+    const key = formKeyFor(id);
     expect(drafted.body).toContain(`${bare}&key=${key}`);
     expect(drafted.body).not.toContain(encodeURIComponent(email));
 
@@ -446,7 +446,7 @@ test.describe("with the test store", () => {
     baseURL,
   }) => {
     const p = await newProject(request, "Draft steer link");
-    const key = createHmac("sha256", AUTH_SECRET).update(`form:${p.id}`).digest("hex").slice(0, 16);
+    const key = formKeyFor(p.id);
     const bare = `${baseURL}/questionnaire/weddings?project=${p.id}`;
     const keyed = `${bare}&key=${key}`;
     const since = (await fakes.calls("ai")).length;

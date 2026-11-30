@@ -30,8 +30,10 @@ export default async function PortalLoginPage({
   const session = await getSession();
   if (session) redirect(next ?? "/portal/dashboard");
   // A file link is also how the studio opens a project's file, so the studio
-  // sign-in is offered beside the form.
-  const openingFile = next?.startsWith("/files/") ?? false;
+  // sign-in is offered beside the form, and it returns to the same file.
+  const studioSignIn = next?.startsWith("/files/")
+    ? `/admin?from=${encodeURIComponent(next)}`
+    : null;
   const errorMsg =
     error === "invalid-link"
       ? "That sign-in link is invalid or has expired. Request a fresh one below."
@@ -57,13 +59,13 @@ export default async function PortalLoginPage({
           <div className="mt-8">
             <PortalLoginForm next={next} />
           </div>
-          {openingFile && (
+          {studioSignIn && (
             <p className="mt-6 text-sm text-muted leading-relaxed">
               Opening a file as the studio?{" "}
-              <Link href="/admin" className="underline underline-offset-4 hover:text-foreground">
+              <Link href={studioSignIn} className="underline underline-offset-4 hover:text-foreground">
                 Sign in to the studio
-              </Link>{" "}
-              first, then open the link again.
+              </Link>
+              .
             </p>
           )}
         </div>

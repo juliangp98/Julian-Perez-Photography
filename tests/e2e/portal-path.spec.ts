@@ -823,10 +823,10 @@ test("View as client shows the client's page read-only, to the owner alone", asy
   await expect(next.getByRole("link")).toHaveCount(0);
   await expect(adminPage.locator('a[href^="/questionnaire/"]')).toHaveCount(0);
 
-  // Signed out, it's the admin sign-in.
+  // Signed out, it's the admin sign-in, which comes back here.
   await page.context().clearCookies();
   await page.goto(`/admin/projects/${p.id}/client`);
-  await expect(page).toHaveURL(/\/admin$/);
+  await expect(page).toHaveURL(`/admin?from=${encodeURIComponent(`/admin/projects/${p.id}/client`)}`);
 });
 
 // A booked wedding with Julian's stored contract and timeline, a Square

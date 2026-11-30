@@ -4,6 +4,13 @@
 // the route's tag. A handler only does its own job and returns its body (or a
 // Response when it needs a specific status).
 //
+// The body is read with req.json(), unless the route sets maxBytes. Then,
+// after the rate limit, a Content-Length over the cap answers 413, the body is
+// read as bytes and answers 413 as soon as it passes the cap, and a body
+// within it is decoded and parsed as JSON whatever its Content-Type (a
+// browser's CSP report comes as application/csp-report); a parse failure is
+// still a 400.
+//
 // Every error response is `{ error: string }`, so clients read them one way.
 
 import { NextResponse } from "next/server";
@@ -34,6 +41,8 @@ export function defineRoute<S extends z.ZodType, A extends Auth>(opts: {
   rateLimit?: { max: number; windowMs: number };
   // When true, a filled `hp_company` field gets a silent `{ ok: true }`.
   honeypot?: boolean;
+  // The largest body the route reads, in bytes; a larger one answers 413.
+  maxBytes?: number;
   // The 400 message for a body that fails the schema.
   invalid?: string;
   // What an unexpected error answers (default 500, "Something went wrong.").
@@ -63,10 +72,26 @@ export function defineRoute<S extends z.ZodType, A extends Auth>(opts: {
     }
 
     let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return apiError(400, "Invalid JSON");
+    if (opts.maxBytes === undefined) {
+      try {
+        body = await req.json();
+      } catch {
+        return apiError(400, "Invalid JSON");
+      }
+    } else {
+      if (Number(req.headers.get("content-length")) > opts.maxBytes) return apiError(413, "Too large.");
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await readCapped(req, opts.maxBytes);
+      } catch {
+        return apiError(400, "Invalid JSON");
+      }
+      if (!bytes) return apiError(413, "Too large.");
+      try {
+        body = JSON.parse(new TextDecoder().decode(bytes));
+      } catch {
+        return apiError(400, "Invalid JSON");
+      }
     }
     const parsed = opts.schema.safeParse(body);
     if (!parsed.success) return apiError(400, opts.invalid ?? "Invalid request.");
@@ -85,6 +110,32 @@ export function defineRoute<S extends z.ZodType, A extends Auth>(opts: {
       return apiError(failure.status, failure.error);
     }
   };
+}
+
+// A request's body as bytes, or null once it passes `max` (the rest is left
+// unread).
+async function readCapped(req: Request, max: number): Promise<Uint8Array | null> {
+  if (!req.body) return new Uint8Array(0);
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
 }
 
 // The site's origin for links in emails and redirects sent in answer to a

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getAdminSession } from "@/lib/auth-cookies";
+import { adminReturnPath } from "@/lib/auth";
 import PortalLoginForm from "@/components/portal/PortalLoginForm";
 
 // Admin login (public). The authenticated admin area lives under /admin/* and
@@ -13,12 +14,16 @@ export const metadata: Metadata = {
 export default async function AdminLoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; from?: string }>;
 }) {
-  // Already signed in → straight to the dashboard.
-  if (await getAdminSession()) redirect("/admin/projects");
+  // `from` is the studio page or file the visitor was sent here from (by the
+  // proxy, an expired link or the portal's studio line); the sign-in link
+  // returns them to it. adminReturnPath keeps only the pages and keys it allows.
+  const { error, from } = await searchParams;
+  const next = adminReturnPath(from);
+  // Already signed in → straight on to that page, else the board.
+  if (await getAdminSession()) redirect(next ?? "/admin/projects");
 
-  const { error } = await searchParams;
   const errorMsg =
     error === "invalid-link"
       ? "That sign-in link is invalid or has expired. Request a fresh one below."
@@ -44,6 +49,7 @@ export default async function AdminLoginPage({
         <PortalLoginForm
           endpoint="/api/admin/request-link"
           sentMessage="If that email is authorized, a sign-in link is on its way. It expires in 20 minutes."
+          next={next}
         />
       </div>
     </section>

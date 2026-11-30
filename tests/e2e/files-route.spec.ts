@@ -1,5 +1,5 @@
 import type { APIRequestContext, APIResponse } from "@playwright/test";
-import { test, expect, hasTestStore, magicLinkFor, type Fakes } from "./support/fixtures";
+import { test, expect, hasTestStore, magicLinkFor, ADMIN_EMAIL, type Fakes } from "./support/fixtures";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import { newProject, patchProject } from "./support/test-store";
 import {
@@ -24,9 +24,9 @@ import { shootAnswers } from "../../src/lib/questionnaire-digest";
 // (isPrivateBlobUrl), the key that names one on its project (fileKey), the link
 // a page builds (fileHref), the files a viewer may open (projectFiles), and the
 // type and name each download is served with. Then the route itself: a signed-
-// out visitor is sent to sign in and comes back to the file, and, over the test
-// store, who opens which of a project's files, how each is served, and what a
-// refusal says. Every file is seeded in the Blob stand-in at an address of its
+// out visitor is sent to sign in, to the portal or the studio, and comes back
+// to the file, and, over the test store, who opens which of a project's files,
+// how each is served, and what a refusal says. Every file is seeded in the Blob stand-in at an address of its
 // own.
 //
 // The route checks the owner's session first, and adminRequest and
@@ -381,10 +381,12 @@ test.describe("the file route", () => {
 
     await page.goto(`${signIn.pathname}${signIn.search}`);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await expect(
-      page.getByText("Opening a file as the studio? Sign in to the studio first, then open the link again."),
-    ).toBeVisible();
-    await expect(page.getByRole("link", { name: "Sign in to the studio" })).toHaveAttribute("href", "/admin");
+    await expect(page.getByText("Opening a file as the studio? Sign in to the studio.")).toBeVisible();
+    // The studio's sign-in, with the file to come back to.
+    await expect(page.getByRole("link", { name: "Sign in to the studio" })).toHaveAttribute(
+      "href",
+      `/admin?from=${encodeURIComponent(path)}`,
+    );
     // Sent from a portal page, the line isn't there.
     await page.goto("/portal?from=/portal/dashboard");
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -438,6 +440,25 @@ test.describe("who opens a project's files", () => {
     expect(new URL(landing.headers()["location"] ?? "").pathname).toBe(path);
     await expectServed(await open(page.request, path), p.contract);
     await expectRefused(await open(page.request, p.link(p.inspiration)));
+  });
+
+  test("signing in to the studio from a file link comes back to the file", async ({ adminRequest, page, fakes }) => {
+    const p = await weddingWithFiles(adminRequest, fakes, "studio return");
+    const path = p.link(p.contract);
+    // Signed out, the file link offers the studio's sign-in beside the portal's.
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await page.getByRole("link", { name: "Sign in to the studio" }).click();
+    await expect(page).toHaveURL(`/admin?from=${encodeURIComponent(path)}`);
+    await page.getByLabel("Email").fill(ADMIN_EMAIL);
+    await page.getByRole("button", { name: /send/i }).click();
+    await expect(page.getByText(/sign-in link is on its way/)).toBeVisible();
+
+    // The emailed link lands on the file, which then opens for the owner.
+    const landing = await page.request.get(await magicLinkFor(ADMIN_EMAIL), { maxRedirects: 0 });
+    expect(landing.status()).toBe(307);
+    expect(new URL(landing.headers()["location"] ?? "").pathname).toBe(path);
+    await expectServed(await open(page.request, path), p.contract);
   });
 
   test("the client opens their project's links and files, never the questionnaire uploads", async ({

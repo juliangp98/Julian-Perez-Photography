@@ -1,12 +1,34 @@
 import { test, expect } from "@playwright/test";
 import type { Breadcrumb, ErrorEvent, Event } from "@sentry/nextjs";
-import { scrub, scrubBreadcrumb, scrubTransaction, sharedOptions, withoutBlobPaths } from "../../sentry.shared";
+import {
+  cspForward,
+  scrub,
+  scrubBreadcrumb,
+  scrubCspReport,
+  scrubTransaction,
+  securityEndpoint,
+  sentryEnabled,
+  sharedOptions,
+  withoutBlobPaths,
+} from "../../sentry.shared";
+import {
+  addressOnly,
+  campaignAddress,
+  recordable,
+  safeReferrer,
+  speedInsightsEvent,
+  transitionTarget,
+  vercelAnalyticsEvent,
+} from "../../src/lib/recording";
 
 // What reaches Sentry from a request (sentry.shared.ts): a file address sent to
 // Blob as ?url=, a Supabase filter on an email, a search for a client or a
 // sign-in link's token never appears in a breadcrumb, a span or the event's own
 // request, and a stored file's own Blob address never carries its path (the
-// file's name) anywhere in the event. Run without a browser or server.
+// file's name) anywhere in the event. Run without a browser or server. Below
+// them, the rule for which pages analytics may count and what its hits carry
+// (src/lib/recording.ts), the CSP reports the site forwards, and when Sentry
+// runs at all.
 
 const STORE = "https://store.private.blob.vercel-storage.com";
 const FILE = `${STORE}/portal/x`;
@@ -315,4 +337,177 @@ test("a breadcrumb for a stored file keeps no path, in its url or its message", 
   // The originals are left as they were.
   expect(request.data?.url).toBe(OBJECT);
   expect(logged.message).toBe(`Couldn't read ${OBJECT} for now`);
+});
+
+// ── Analytics (src/lib/recording.ts) ──
+
+const SITE = "https://site.example";
+const PROJECT = "0f0e3c1a-1111-4222-8333-444455556666";
+const FILE_KEY = "0123456789abcdef";
+
+test("analytics counts public pages, and form pages whose query holds only a service, campaign tags or click ids", () => {
+  for (const path of [
+    "/",
+    "/portfolio?utm_source=ig",
+    "/questionnaire/weddings",
+    "/inquire",
+    "/inquire?service=weddings",
+    "/inquire?utm_source=ig&fbclid=x",
+    // Only the private routes themselves, not a path that starts with the same letters.
+    "/administrator",
+    "/portalx",
+  ]) {
+    expect(recordable(`${SITE}${path}`), path).toBe(true);
+  }
+  // A URL object as well as a string.
+  expect(recordable(new URL(`${SITE}/inquire?service=weddings`))).toBe(true);
+});
+
+test("analytics never counts a private page, a keyed or prefilled form link, or an address it can't parse", () => {
+  for (const path of [
+    "/admin",
+    "/admin/projects?q=x",
+    `/portal/projects/${PROJECT}`,
+    `/files/${PROJECT}/${FILE_KEY}`,
+    "/studio",
+    "/client/x",
+    `/questionnaire/weddings?project=${PROJECT}&key=k`,
+    "/inquire?email=someone%40example.com",
+    "/inquire?service=weddings&email=a",
+    "/inquire?service=Bad%20Value",
+    // A service only on /inquire.
+    "/questionnaire/weddings?service=weddings",
+    // Campaign keys are exact-case.
+    "/inquire?UTM_SOURCE=x",
+    // An escaped spelling of a private or form path.
+    "/%61dmin/projects?q=x",
+    "/inquir%65?email=a",
+    "/%E0%A4%A",
+  ]) {
+    expect(recordable(`${SITE}${path}`), path).toBe(false);
+  }
+  for (const bad of ["/portfolio", "portfolio", "", null, undefined]) {
+    expect(recordable(bad), String(bad)).toBe(false);
+  }
+});
+
+test("a router transition is judged by the address it resolves to", () => {
+  const project = `${SITE}/admin/projects/${PROJECT}`;
+  expect(recordable(transitionTarget("?compose=x#compose", project))).toBe(false);
+  expect(recordable(transitionTarget("#top", `${SITE}/admin/links`))).toBe(false);
+  expect(recordable(transitionTarget("/admin/projects?q=x", `${SITE}/`))).toBe(false);
+  expect(recordable(transitionTarget("?a=1", `${SITE}/portfolio`))).toBe(true);
+  expect(transitionTarget("?a=1", `${SITE}/portfolio`)?.href).toBe(`${SITE}/portfolio?a=1`);
+  // An href that can't resolve gives nothing, which is never counted.
+  expect(transitionTarget("/x", "not an address")).toBeNull();
+  expect(recordable(transitionTarget("/x", "not an address"))).toBe(false);
+});
+
+test("a counted address keeps its origin, path and campaign tags, and nothing else", () => {
+  expect(campaignAddress(`${SITE}/?utm_source=ig&utm_medium=bio&fbclid=x&email=a%40b.c#f`)).toBe(
+    `${SITE}/?utm_source=ig&utm_medium=bio`,
+  );
+  // Exact-case keys, and only tags with a value.
+  expect(campaignAddress(`${SITE}/?UTM_SOURCE=x`)).toBe(`${SITE}/`);
+  expect(campaignAddress(`${SITE}/?utm_source=`)).toBe(`${SITE}/`);
+  // Each tag once, in a fixed order.
+  expect(campaignAddress(`${SITE}/p?utm_medium=bio&utm_source=ig&utm_source=fb&utm_id=7`)).toBe(
+    `${SITE}/p?utm_source=ig&utm_medium=bio&utm_id=7`,
+  );
+  expect(addressOnly(`${SITE}/portfolio?utm_source=ig#top`)).toBe(`${SITE}/portfolio`);
+});
+
+test("a referrer never names a private page or carries a query", () => {
+  expect(safeReferrer("", SITE)).toBe("");
+  expect(safeReferrer("https://google.com/search?q=x", SITE)).toBe("https://google.com/search");
+  expect(safeReferrer(`${SITE}/portfolio?utm=1`, SITE)).toBe(`${SITE}/portfolio`);
+  for (const path of ["/admin/projects?q=x", `/portal/projects/${PROJECT}`, "/questionnaire/weddings?key=k"]) {
+    expect(safeReferrer(`${SITE}${path}`, SITE), path).toBe(SITE);
+  }
+});
+
+test("Vercel Analytics and Speed Insights drop events from pages that aren't counted", () => {
+  expect(vercelAnalyticsEvent({ type: "pageview", url: `${SITE}/questionnaire/weddings?key=k` })).toBeNull();
+  expect(vercelAnalyticsEvent({ type: "event", url: `${SITE}/?utm_source=ig&x=1` })).toEqual({
+    type: "event",
+    url: `${SITE}/?utm_source=ig`,
+  });
+  expect(speedInsightsEvent({ type: "vital", url: `${SITE}/portal/projects/${PROJECT}` })).toBeNull();
+  expect(speedInsightsEvent({ type: "vital", url: `${SITE}/?utm_source=ig`, route: "/" })).toEqual({
+    type: "vital",
+    url: `${SITE}/`,
+    route: "/",
+  });
+});
+
+// ── CSP violation reports (/api/csp-report) ──
+
+const LIVE_DSN =
+  "https://f2af901b1c20bb748d4c8b37f7d938d6@o4511373294764032.ingest.us.sentry.io/4511373373341696";
+const LIVE_ENDPOINT =
+  "https://o4511373294764032.ingest.us.sentry.io/api/4511373373341696/security/?sentry_key=f2af901b1c20bb748d4c8b37f7d938d6";
+
+test("a CSP report's addresses are cut, and its script sample goes", () => {
+  const report = {
+    "document-uri": `${SITE}/questionnaire/weddings?project=${PROJECT}&key=k`,
+    referrer: `${SITE}/admin/projects?q=someone%40example.com`,
+    "blocked-uri": `${OBJECT}?download=1`,
+    "source-file": `${SITE}/_next/static/chunks/app.js?v=1`,
+    "script-sample": "const email = 'someone@example.com'",
+    "violated-directive": "connect-src",
+    "line-number": 12,
+  };
+  expect(scrubCspReport(report)).toEqual({
+    "document-uri": `${SITE}/questionnaire/weddings`,
+    referrer: `${SITE}/admin/projects`,
+    "blocked-uri": CUT,
+    "source-file": `${SITE}/_next/static/chunks/app.js`,
+    "violated-directive": "connect-src",
+    "line-number": 12,
+  });
+  // The original is left as it was.
+  expect(report["script-sample"]).toBeDefined();
+  // A field that isn't there stays away; one that holds no address is dropped.
+  const plain = scrubCspReport({ "document-uri": `${SITE}/`, "blocked-uri": "inline" });
+  expect(plain).toEqual({ "document-uri": `${SITE}/`, "blocked-uri": "inline" });
+  expect("source-file" in plain).toBe(false);
+  expect(scrubCspReport({ "document-uri": 42, "violated-directive": "img-src" })).toEqual({
+    "violated-directive": "img-src",
+  });
+  // Never throws, whatever arrives.
+  for (const odd of [null, [], "text", { referrer: null }]) {
+    expect(() => scrubCspReport(odd as unknown as Record<string, unknown>), JSON.stringify(odd)).not.toThrow();
+  }
+});
+
+test("a DSN gives its project's security endpoint", () => {
+  expect(securityEndpoint(LIVE_DSN)).toBe(LIVE_ENDPOINT);
+  expect(securityEndpoint("https://key123@o1.ingest.example/42")).toBe(
+    "https://o1.ingest.example/api/42/security/?sentry_key=key123",
+  );
+});
+
+test("a CSP report is forwarded scrubbed, with the visitor's browser", () => {
+  const { url, init } = cspForward(
+    { "document-uri": `${SITE}/inquire?email=someone%40example.com`, "script-sample": "x", "violated-directive": "img-src" },
+    "Mozilla/5.0 Test",
+    LIVE_DSN,
+  );
+  expect(url).toBe(LIVE_ENDPOINT);
+  expect(init.method).toBe("POST");
+  expect(init.headers).toEqual({ "Content-Type": "application/csp-report", "User-Agent": "Mozilla/5.0 Test" });
+  expect(JSON.parse(String(init.body))).toEqual({
+    "csp-report": { "document-uri": `${SITE}/inquire`, "violated-directive": "img-src" },
+  });
+  expect(String(init.body)).not.toContain("someone");
+});
+
+// ── When Sentry runs ──
+
+test("Sentry runs outside local dev, in dev only when asked, and never in the e2e suite", () => {
+  expect(sentryEnabled(undefined, "development", undefined)).toBe(false);
+  expect(sentryEnabled("1", "development", undefined)).toBe(true);
+  expect(sentryEnabled(undefined, "production", undefined)).toBe(true);
+  expect(sentryEnabled(undefined, "production", "1")).toBe(false);
+  expect(sentryEnabled("1", "development", "1")).toBe(false);
 });

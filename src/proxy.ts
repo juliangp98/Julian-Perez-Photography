@@ -9,7 +9,8 @@
 // (the magic-link landings that SET the session) are public; every other
 // `/portal/*` and `/admin/*` route requires a valid session cookie. The cookie
 // is read off the request and verified with the pure `jose` helpers in
-// `src/lib/auth.ts`.
+// `src/lib/auth.ts`. A signed-out visitor is sent to the sign-in page with the
+// page they asked for in `from`, so the sign-in link returns to it.
 //
 // API routes under `/api/*` are intentionally NOT matched here: the public
 // request-link routes need to stay open, and the mutation routes verify the
@@ -19,12 +20,13 @@ import { NextResponse, type NextRequest } from "next/server";
 import {
   SESSION_COOKIE,
   ADMIN_SESSION_COOKIE,
+  adminReturnPath,
   verifySessionToken,
   verifyAdminSessionToken,
 } from "@/lib/auth";
 
 export async function proxy(req: NextRequest) {
-  const { pathname } = req.nextUrl;
+  const { pathname, search } = req.nextUrl;
 
   // ── Admin area (owner only) ──
   if (pathname.startsWith("/admin")) {
@@ -39,6 +41,12 @@ export async function proxy(req: NextRequest) {
     if (!adminSession) {
       const url = req.nextUrl.clone();
       url.pathname = "/admin";
+      // The original query never travels on (a board search, say). The page
+      // returns through adminReturnPath, which keeps only that page's own
+      // keys, and a page it refuses gets no `from` at all.
+      url.search = "";
+      const from = adminReturnPath(pathname + search);
+      if (from) url.searchParams.set("from", from);
       return NextResponse.redirect(url);
     }
     return NextResponse.next();

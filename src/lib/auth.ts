@@ -3,7 +3,8 @@
 // the token sign/verify logic stays a small, dependency-light unit usable from
 // the `proxy` gate and the route handlers alike. Cookie read/write helpers live
 // in `auth-cookies.ts` (they use `next/headers` `cookies()`), keeping this
-// module's concern limited to the tokens themselves.
+// module's concern limited to the tokens themselves and the pages a sign-in
+// link may return to (portalReturnPath, adminReturnPath).
 //
 // The `proxy` gate and the route handlers all run on the Node.js runtime, so
 // there's no Edge bundling constraint here. `AUTH_SECRET` is a non-public env
@@ -11,6 +12,8 @@
 // client-side.
 
 import { SignJWT, errors, jwtVerify } from "jose";
+import { CONTENT_TABS, PROJECT_TABS } from "./admin-tabs";
+import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import { FILE_KEY_PATTERN } from "./uploads";
 
 export const SESSION_COOKIE = "jpp_portal_session";
@@ -42,6 +45,63 @@ export function portalReturnPath(path: unknown): string | undefined {
   if (typeof path !== "string") return undefined;
   return RETURN_PATH.test(path) ? path : undefined;
 }
+
+// The query keys a studio page keeps through sign-in, each with the values it
+// may hold, in the order the return path writes them.
+type ReturnKeys = readonly (readonly [key: string, ok: (value: string) => boolean])[];
+
+const oneOf = (values: readonly string[]) => (value: string) => values.includes(value);
+const tabKeys = (tabs: readonly { key: string }[]) => tabs.map((t) => t.key).filter(Boolean);
+
+// A project's page: its tab, the Compose template it opens on, and the link
+// entry a hand-off names.
+const PROJECT_KEYS: ReturnKeys = [
+  ["tab", oneOf(tabKeys(PROJECT_TABS))],
+  ["compose", oneOf(EMAIL_TEMPLATES.map((t) => t.id))],
+  ["doc", (value) => /^[A-Za-z0-9-]{1,64}$/.test(value)],
+];
+// The Content page: its tab, and the service whose call guide it shows.
+const CONTENT_KEYS: ReturnKeys = [
+  ["tab", oneOf(tabKeys(CONTENT_TABS))],
+  ["service", (value) => /^[a-z0-9-]{1,60}$/.test(value)],
+];
+
+// The studio pages sign-in may return to, each with the query keys it keeps:
+// the board (never with its search), a project, its View as client, Content,
+// Links, and a project's file. Matched against the text before the first "?"
+// exactly as given, so a tab, a newline, "#", "..", a backslash, "//" or
+// another host fails.
+const ADMIN_RETURN_PATHS: readonly { path: RegExp; keys: ReturnKeys }[] = [
+  { path: /^\/admin\/projects$/, keys: [] },
+  { path: new RegExp(`^/admin/projects/${PROJECT_ID}$`), keys: PROJECT_KEYS },
+  { path: new RegExp(`^/admin/projects/${PROJECT_ID}/client$`), keys: [] },
+  { path: /^\/admin\/content$/, keys: CONTENT_KEYS },
+  { path: /^\/admin\/links$/, keys: [] },
+  { path: new RegExp(`^/files/${PROJECT_ID}/${FILE_KEY_PATTERN}$`), keys: [] },
+];
+
+// A studio page to return to after signing in, or nothing. The path must be
+// one of ADMIN_RETURN_PATHS as written; the query is rebuilt from that page's
+// own keys whose values pass, in a fixed order, so no other query text (a
+// search, say) and no fragment survives.
+export function adminReturnPath(path: unknown): string | undefined {
+  if (typeof path !== "string") return undefined;
+  const mark = path.indexOf("?");
+  const pathname = mark === -1 ? path : path.slice(0, mark);
+  const page = ADMIN_RETURN_PATHS.find((p) => p.path.test(pathname));
+  if (!page) return undefined;
+  const given = new URLSearchParams(mark === -1 ? "" : path.slice(mark + 1).split("#")[0]);
+  const kept = new URLSearchParams();
+  for (const [key, ok] of page.keys) {
+    const value = given.get(key);
+    if (value !== null && ok(value)) kept.set(key, value);
+  }
+  const query = kept.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}
+
+// Each sign-in link's purpose, and the filter its return path goes through.
+const RETURN_PATH_FOR = { magic: portalReturnPath, "admin-magic": adminReturnPath } as const;
 
 function secretKey(): Uint8Array {
   const s = process.env.AUTH_SECRET;
@@ -83,18 +143,22 @@ async function verify(
   }
 }
 
-// The portal page an expired sign-in link was opening, so the fresh link
-// asked for keeps it. Only a link whose signature checks out and whose time
-// alone ran out counts (jose checks the signature before the expiry), and the
-// page is held to portalReturnPath.
-export async function expiredMagicReturnPath(token: string): Promise<string | undefined> {
+// The page an expired sign-in link was opening, so the fresh link asked for
+// keeps it. Only a link whose signature checks out and whose time alone ran
+// out counts (jose checks the signature before the expiry), and only one with
+// the purpose the verify route expects (a portal link at the portal, a studio
+// link at the studio); the page is held to that purpose's return-path filter.
+export async function expiredMagicReturnPath(
+  token: string,
+  purpose: keyof typeof RETURN_PATH_FOR,
+): Promise<string | undefined> {
   try {
     await jwtVerify(token, secretKey());
     return undefined;
   } catch (err) {
     if (!(err instanceof errors.JWTExpired)) return undefined;
     const payload = err.payload as Record<string, unknown> | undefined;
-    return payload?.purpose === "magic" ? portalReturnPath(payload.next) : undefined;
+    return payload?.purpose === purpose ? RETURN_PATH_FOR[purpose](payload.next) : undefined;
   }
 }
 
@@ -109,10 +173,13 @@ export const verifySessionToken = (t: string) => verify(t, "session");
 //
 // The owner-only admin area (`/admin`) uses the same magic-link mechanism but a
 // distinct purpose + cookie, and is restricted to the configured `ADMIN_EMAIL`
-// (comma-separated for more than one). Admin tokens carry only the email — no
-// record id; the admin sees every record.
+// (comma-separated for more than one). Admin tokens carry the email and no
+// record id; the admin sees every record. A sign-in link may also carry the
+// studio page to open after signing in, held to adminReturnPath when it's
+// signed and again when it's read; the session carries the email alone.
 
 export type AdminClaims = { email: string };
+export type AdminMagicClaims = AdminClaims & { next?: string };
 
 export function isAdminEmail(email: string): boolean {
   const allowed = (process.env.ADMIN_EMAIL || "")
@@ -127,11 +194,11 @@ export function isAdminConfigured(): boolean {
 }
 
 async function signAdmin(
-  email: string,
+  claims: AdminMagicClaims,
   purpose: "admin-magic" | "admin-session",
   ttl: string,
 ): Promise<string> {
-  return new SignJWT({ email, purpose })
+  return new SignJWT({ ...claims, purpose })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(ttl)
@@ -141,7 +208,7 @@ async function signAdmin(
 async function verifyAdmin(
   token: string,
   purpose: "admin-magic" | "admin-session",
-): Promise<AdminClaims | null> {
+): Promise<AdminMagicClaims | null> {
   try {
     const { payload } = await jwtVerify(token, secretKey());
     if (payload.purpose !== purpose) return null;
@@ -149,16 +216,19 @@ async function verifyAdmin(
     // Re-check the allowlist on every verify, so removing an email from
     // ADMIN_EMAIL revokes access even on an unexpired token.
     if (!isAdminEmail(payload.email)) return null;
-    return { email: payload.email };
+    const next = purpose === "admin-magic" ? adminReturnPath(payload.next) : undefined;
+    return next ? { email: payload.email, next } : { email: payload.email };
   } catch {
     return null;
   }
 }
 
-export const signAdminMagicToken = (email: string) =>
-  signAdmin(email, "admin-magic", MAGIC_TTL);
+export const signAdminMagicToken = (email: string, next?: string) => {
+  const path = adminReturnPath(next);
+  return signAdmin(path ? { email, next: path } : { email }, "admin-magic", MAGIC_TTL);
+};
 export const verifyAdminMagicToken = (t: string) => verifyAdmin(t, "admin-magic");
 export const signAdminSessionToken = (email: string) =>
-  signAdmin(email, "admin-session", SESSION_TTL);
-export const verifyAdminSessionToken = (t: string) =>
+  signAdmin({ email }, "admin-session", SESSION_TTL);
+export const verifyAdminSessionToken = (t: string): Promise<AdminClaims | null> =>
   verifyAdmin(t, "admin-session");

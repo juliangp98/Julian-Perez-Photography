@@ -57,6 +57,7 @@ export const SETTINGS: Setting[] = [
   { area: "Tests", name: "RESEND_BASE_URL", purpose: "Points Resend at the e2e fake provider. Never set in production.", without: "" },
   { area: "Tests", name: "TWILIO_BASE_URL", purpose: "Points Twilio at the e2e fake provider. Never set in production.", without: "" },
   { area: "Tests", name: "VERCEL_BLOB_API_URL", purpose: "Points Vercel Blob at the e2e fake provider, file reads too (test-only). Never set in production.", without: "" },
+  { area: "Tests", name: "NEXT_PUBLIC_SENTRY_OFF", purpose: "Turns Sentry off for the e2e suite. Never set in production.", without: "" },
 ];
 
 type Env = Record<string, string | undefined>;
