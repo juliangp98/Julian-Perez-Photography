@@ -77,7 +77,7 @@ test("portal: attach-document rejects an unauthenticated request", async ({
   const res = await request.post("/api/portal/attach-document", {
     headers: { "x-forwarded-for": "10.99.8.3" },
     data: {
-      url: "https://example.public.blob.vercel-storage.com/portal/x.pdf",
+      url: "https://example.private.blob.vercel-storage.com/portal/x.pdf",
       label: "x.pdf",
     },
   });

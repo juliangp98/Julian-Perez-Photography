@@ -1,14 +1,15 @@
 "use client";
 
 // A button that uploads one file to a project. It opens the file picker, sends
-// the file straight to Vercel Blob under portal/ with a token from the upload
-// route (the project kind in src/lib/uploads.ts, which needs a signed-in client
-// or the owner), and hands the stored file to `onUploaded`, which links it to
-// the project. The caller shows the outcome with its own FormStatus.
+// the file straight to the private Vercel Blob store under portal/ with a token
+// from the upload route (the project kind in src/lib/uploads.ts, which needs a
+// signed-in client or the owner), and hands the stored file to `onUploaded`,
+// which links it to the project. Once linked, the file opens through the file
+// route (fileHref). The caller shows the outcome with its own FormStatus.
 
 import { useRef, useState, type ReactNode } from "react";
 import Button, { type ButtonSize, type ButtonVariant } from "./Button";
-import { UPLOAD_KINDS, UPLOAD_ROUTE, projectUploadPath } from "@/lib/uploads";
+import { UPLOAD_KINDS, UPLOAD_ROUTE, projectUploadPath, safeName } from "@/lib/uploads";
 
 export default function UploadButton({
   children,
@@ -40,10 +41,12 @@ export default function UploadButton({
       // Dynamic import keeps the Blob client out of the initial bundle.
       const { upload } = await import("@vercel/blob/client");
       const blob = await upload(projectUploadPath(file.name), file, {
-        access: "public",
+        access: "private",
         handleUploadUrl: UPLOAD_ROUTE,
       });
-      await onUploaded({ url: blob.url, name: file.name });
+      // The safe name fits the 200 characters a linked entry's label allows;
+      // a picked file's name may run to 255.
+      await onUploaded({ url: blob.url, name: safeName(file.name) });
     } catch {
       onError();
     } finally {

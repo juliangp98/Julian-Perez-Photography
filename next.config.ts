@@ -62,13 +62,19 @@ const SECURITY_HEADERS = [
 
 // Content-Security-Policy directives. The allowlists mirror the third-
 // party origins actually in use: Sanity (CMS + CDN), Vercel (Analytics
-// + Speed Insights + Blob storage, including blob-hosted wedding
-// videos), Google (Analytics + Places review avatars), Square
+// + Speed Insights, the Blob upload API, and Blob-hosted wedding
+// films), Google (Analytics + Places review avatars), Square
 // Appointments (the `/book` iframe), Pic-Time (the `/client` gallery
 // iframe), YouTube (wedding-films portfolio embeds + thumbnails served
 // from i.ytimg.com), and Sentry (error reporting goes through the
 // same-origin `/monitoring` tunnel; the direct ingest hosts are allowed
 // as a fallback for when the tunnel is unavailable).
+//
+// The browser never fetches a stored file from Blob: the store is
+// private, and every file opens through the site's own
+// `/files/<projectId>/<key>` route. An upload from the browser calls
+// Vercel's Blob API at `vercel.com/api/blob/`, which is all
+// `connect-src` allows of Blob.
 //
 // Violation reports go to the Sentry project's security endpoint. The
 // key and ids are the public ones in the DSN (sentry.shared.ts).
@@ -81,10 +87,11 @@ const CSP_REPORT_ONLY = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://cdn.sanity.io https://lh3.googleusercontent.com https://*.googleusercontent.com https://i.ytimg.com",
   "font-src 'self' data:",
-  "connect-src 'self' https://*.sanity.io https://www.google-analytics.com https://*.vercel-insights.com https://*.vercel-scripts.com https://*.blob.vercel-storage.com https://*.sentry.io https://*.ingest.sentry.io",
-  // `media-src` governs <audio>/<video> sources. Blob-hosted wedding
-  // films play through Vercel Blob; without this directive, default-src
-  // 'self' blocks the cross-origin URL.
+  "connect-src 'self' https://*.sanity.io https://www.google-analytics.com https://*.vercel-insights.com https://*.vercel-scripts.com https://vercel.com/api/blob/ https://*.sentry.io https://*.ingest.sentry.io",
+  // `media-src` governs <audio>/<video> sources. Wedding films are
+  // public content and play straight from a public Blob store's address,
+  // unlike the private store's files; without this directive,
+  // default-src 'self' blocks the cross-origin URL.
   "media-src 'self' https://*.blob.vercel-storage.com",
   "frame-src 'self' https://*.squareup.com https://*.pic-time.com https://www.youtube-nocookie.com https://www.youtube.com",
   // Sentry's SDK uses Web Workers for some replay / profiling paths —

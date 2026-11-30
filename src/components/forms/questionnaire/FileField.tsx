@@ -2,15 +2,17 @@
 
 import { useState } from "react";
 import { parseFiles, type Field } from "@/lib/questionnaires";
-import { UPLOAD_KINDS, UPLOAD_ROUTE, questionnaireUploadPath } from "@/lib/uploads";
+import { UPLOAD_KINDS, UPLOAD_ROUTE, questionnaireUploadPath, safeName } from "@/lib/uploads";
 import Button from "@/components/ui/Button";
 import type { Value } from "./types";
 
-// File field: uploads to Vercel Blob on selection so the form submit payload
-// stays JSON. Each file goes under questionnaires/<slug>/ with a token from the
-// upload route (the questionnaire kind in src/lib/uploads.ts, whose types and
-// size cap the picker and the size check follow). State holds a JSON-encoded
-// `{ url, name, size }[]`.
+// File field: uploads to the private Vercel Blob store on selection so the form
+// submit payload stays JSON. Each file goes under questionnaires/<slug>/ with a
+// token from the upload route (the questionnaire kind in src/lib/uploads.ts,
+// whose types and size cap the picker and the size check follow). State holds
+// a JSON-encoded `{ url, name, size }[]`, each name made safe (safeName), so it
+// always fits the submit check. The list shows names only: the visitor may not
+// be signed in, and the file is on no project yet, so it has no link to open.
 
 const KIND = UPLOAD_KINDS.questionnaire;
 const KIND_MAX_MB = KIND.maxBytes / (1024 * 1024);
@@ -70,10 +72,10 @@ export default function FileField({
           // eslint-disable-next-line react-hooks/purity
           const blobName = questionnaireUploadPath(slug, file.name, Date.now());
           const blob = await upload(blobName, file, {
-            access: "public",
+            access: "private",
             handleUploadUrl: UPLOAD_ROUTE,
           });
-          next.push({ url: blob.url, name: file.name, size: file.size });
+          next.push({ url: blob.url, name: safeName(file.name), size: file.size });
           added += 1;
         } catch {
           skipped.push(`${file.name} (upload failed)`);
@@ -133,14 +135,7 @@ export default function FileField({
         <ul className="mt-3 space-y-1.5 text-sm">
           {files.map((f, i) => (
             <li key={f.url} className="flex justify-between items-center gap-3">
-              <a
-                href={f.url}
-                target="_blank"
-                rel="noreferrer"
-                className="underline underline-offset-2 truncate text-foreground hover:text-accent"
-              >
-                {f.name}
-              </a>
+              <span className="truncate text-foreground">{f.name}</span>
               <Button variant="text" onClick={() => removeAt(i)}>
                 remove
               </Button>

@@ -307,7 +307,8 @@ export function InquiryEmailTemplate({
 // attachments. Keeping the arms as discrete properties — rather than a single
 // HTML string — lets the renderer emit real `<a>` elements so React's
 // auto-escaping handles any filename characters safely. Filenames originate
-// from client uploads and must never be trusted as HTML.
+// from client uploads and must never be trusted as HTML. A file's `url` is its
+// link through the site's file route, never its private storage address.
 type EmailFieldValue =
   | { label: string; value: string }
   | { label: string; files: { url: string; name: string }[] };
@@ -325,6 +326,7 @@ export function QuestionnaireEmailTemplate({
   planLabel,
   projectUrl,
   otherProject,
+  storageNote,
 }: {
   questionnaireTitle: string;
   serviceTitle: string;
@@ -336,6 +338,9 @@ export function QuestionnaireEmailTemplate({
   projectUrl?: string;
   // The link named another project, but the answers were saved on this one.
   otherProject?: boolean;
+  // Where the uploaded files are when the answers couldn't be linked to a project
+  // (the rows then list their names, with no links).
+  storageNote?: string;
 }) {
   return (
     <>
@@ -356,6 +361,9 @@ export function QuestionnaireEmailTemplate({
         <Text style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>
           Its link named another project, so the answers were saved on this one.
         </Text>
+      ) : null}
+      {storageNote ? (
+        <Text style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>{storageNote}</Text>
       ) : null}
       {projectUrl ? <PillButton href={projectUrl} label="Open the project" /> : null}
 
@@ -420,14 +428,14 @@ export function QuestionnaireEmailTemplate({
                     margin: 0,
                   }}
                 >
-                  {field.files.map((file, i) => (
+                  {field.files.map(({ name, url }, i) => (
                     <div key={i}>
                       •{" "}
                       <Link
-                        href={file.url}
+                        href={url}
                         style={{ color: ACCENT, textDecoration: "underline" }}
                       >
-                        {file.name}
+                        {name}
                       </Link>
                     </div>
                   ))}

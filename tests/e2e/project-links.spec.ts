@@ -3,14 +3,16 @@ import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newProject as createProject, patchProject } from "./support/test-store";
 import { uniqueFile } from "./support/blob";
+import { fileHref } from "../../src/lib/uploads";
 
 // Links and files on a project: the proposal, contract, invoice, highlights and
 // gallery links Julian adds from the admin, and the files a client uploads. The
 // owner's changes go through /api/admin/update; a client's upload through
 // /api/portal/attach-document, which only takes the kinds a client may add.
 // Adding highlights or the gallery moves the project along and emails no one.
-// The portal shows the client every entry and how they're paying, never the
-// budget; a second photographer sees neither money nor paperwork.
+// A stored file on the admin pages opens through the file route, never at its
+// Blob address. The portal shows the client every entry and how they're paying,
+// never the budget; a second photographer sees neither money nor paperwork.
 
 const link = (path: string) => `https://links.example.com/${path}`;
 
@@ -207,6 +209,41 @@ test("links: the owner adds an invoice, marks it paid and removes it from the pr
   await row.getByRole("button", { name: "Remove" }).click();
   await expect(links.getByRole("status").filter({ hasText: "Removed." })).toBeVisible();
   await expect(links.getByRole("link", { name: "Retainer invoice" })).toHaveCount(0);
+});
+
+test("links: a stored proposal, file and questionnaire upload open through the file route on the Overview and the Links tab", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "stored");
+  const proposal = uniqueFile("portal/", "proposal.pdf");
+  const floorPlan = uniqueFile("portal/", "floor-plan.pdf");
+  const upload = uniqueFile("questionnaires/weddings/", "mood.png");
+  await p.update({ addDocument: { type: "proposal", label: "Your proposal", url: proposal } });
+  await p.update({ addDocument: { type: "other", label: "Floor plan", url: floorPlan } });
+  await p.update({ addDocument: { type: "invoice", label: "Retainer invoice", url: link("retainer") } });
+  await patchProject(p.id, {
+    questionnaire_snapshot: JSON.stringify({
+      gettingReady: "Yes",
+      inspirationFiles: JSON.stringify([{ url: upload, name: "mood.png", size: 1 }]),
+    }),
+  });
+
+  // The Overview (a lead's, which shows the proposal link), and the upload in
+  // the client's answers.
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.locator(`a[href="${fileHref(p.id, proposal)}"]`).first()).toBeVisible();
+  await expect(page.locator(`a[href="${fileHref(p.id, upload)}"]`)).toHaveCount(1);
+  await expect(page.locator('a[href*="blob.vercel-storage.com"]')).toHaveCount(0);
+
+  // The Links tab: each stored file through the route, a link as it is.
+  await page.goto(`/admin/projects/${p.id}?tab=links`);
+  const links = page.locator("#links");
+  await expect(links.getByRole("link", { name: "Your proposal" })).toHaveAttribute("href", fileHref(p.id, proposal));
+  await expect(links.getByRole("link", { name: "Floor plan" })).toHaveAttribute("href", fileHref(p.id, floorPlan));
+  await expect(links.getByRole("link", { name: "Retainer invoice" })).toHaveAttribute("href", link("retainer"));
+  await expect(page.locator('a[href*="blob.vercel-storage.com"]')).toHaveCount(0);
 });
 
 test("portal: a client can upload a timeline, never a contract", async ({

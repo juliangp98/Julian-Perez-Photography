@@ -25,6 +25,7 @@ import {
 import { openInvoice } from "./project-links";
 import { answeredByHand, hiddenByMark, inquiryWaiting, lostAt, replyKey } from "./today";
 import { draftReplyHref } from "./triage";
+import { fileHref } from "./uploads";
 
 export type NextStep = {
   // What to do, or what it's waiting on.
@@ -703,6 +704,9 @@ export function questionnaireOutstanding(
   return opts.hasQuestionnaire && !p.questionnaireSnapshot?.trim() && preparingForShoot(p, opts.today);
 }
 
+// The one next step on the client's own project page, with the thing to do
+// as its button. A button to a stored file (a contract, an invoice PDF) opens
+// through the file route, so the link checks who is signed in.
 export type ClientStep = {
   title: string;
   detail?: string;
@@ -711,6 +715,9 @@ export type ClientStep = {
 };
 
 export type ClientStepProject = {
+  // The project's id: a stored file's button opens through the file route
+  // (fileHref).
+  id: string;
   status?: string;
   eventDate?: string;
   questionnaireSnapshot?: string;
@@ -748,7 +755,10 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   const docs = p.documents ?? [];
   // Julian's own entry of a kind, the newest (a client's upload never stands in).
   const own = (type: string) => docs.filter((d) => d.type === type && d.uploadedBy !== "client" && d.url).at(-1);
-  const link = (label: string, url?: string) => (url ? { label, href: url, external: true } : undefined);
+  // Every button's link: a stored file (a contract, an invoice PDF) opens
+  // through the file route, anything else as it is.
+  const link = (label: string, url?: string) =>
+    url ? { label, href: fileHref(p.id, url), external: true } : undefined;
   // When an invoice is due, as the owner's step words it.
   const dueLine = (what: string, dueAt?: string) =>
     dueAt && DAY.test(dueAt)
@@ -757,7 +767,7 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
         : `${what} is due ${dueAt === today ? "today" : formatHumanDate(dueAt)}.`
       : undefined;
   const invoice = openInvoice(p, today);
-  const invoiceLink = invoice?.url ? { label: "Pay the invoice", href: invoice.url, external: true } : undefined;
+  const invoiceLink = link("Pay the invoice", invoice?.url);
   const shoot = eventDay(p.eventDate);
   const editing: ClientStep = own("highlights")
     ? {

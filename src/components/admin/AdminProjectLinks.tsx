@@ -4,8 +4,9 @@
 // invoice, highlights and gallery links Julian adds, plus anything the client
 // uploaded. Adds a link or uploads a file (the shared UploadButton), removes
 // one (deleting a file the site stored for the project along with it), and
-// marks an invoice paid. Every change posts to /api/admin/update and refreshes
-// the page; nothing here emails the client.
+// marks an invoice paid. A stored file opens through the file route
+// (fileHref), since the store is private. Every change posts to
+// /api/admin/update and refreshes the page; nothing here emails the client.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -18,7 +19,7 @@ import {
   invoiceState,
   uploaderLabel,
 } from "@/lib/labels";
-import { isProjectFile } from "@/lib/uploads";
+import { fileHref, isProjectFile } from "@/lib/uploads";
 import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import ComposeLink from "@/components/admin/ComposeLink";
 import SelectField from "@/components/ui/fields/SelectField";
@@ -103,7 +104,7 @@ export default function AdminProjectLinks({
       setDone((file && REMOVED_LINE[file]) || doneText);
       if (file === "failed" && fileUrl) {
         setFileError(
-          `The file couldn't be deleted, so its address still opens it. Delete ${storedPath(fileUrl)} in Vercel Blob.`,
+          `The file couldn't be deleted, so it's still in storage. Delete ${storedPath(fileUrl)} in Vercel Blob.`,
         );
       }
       router.refresh();
@@ -152,7 +153,7 @@ export default function AdminProjectLinks({
     if (!d.id) return;
     const storedFile = isProjectFile(d.url, storeHost);
     const question = storedFile
-      ? `Remove "${d.label}" and delete the file? Its address stops working. This can't be undone.`
+      ? `Remove "${d.label}" and delete the file? This can't be undone.`
       : `Remove "${d.label}" from this project?`;
     if (!window.confirm(question)) return;
     if (storedFile) void post({ removeDocumentId: d.id, deleteFile: true }, d.id, "Removed.", d.url);
@@ -187,7 +188,7 @@ export default function AdminProjectLinks({
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <a
-                      href={d.url}
+                      href={fileHref(projectId, d.url)}
                       target="_blank"
                       rel="noreferrer"
                       className="block truncate text-sm underline underline-offset-4 hover:text-accent"

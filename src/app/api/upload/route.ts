@@ -5,6 +5,10 @@
 // (anyone for a questionnaire's file field; a signed-in client or the owner for
 // a project's file), its file types and its size cap.
 //
+// The store is private: the upload controls ask for private access, and a
+// stored file opens only through the file route (/files/<projectId>/<key>).
+// The store's token is passed explicitly, as on every other Blob call.
+//
 // Tokens go only to this site's own pages: the Origin must be the address this
 // request reached. A token carries no payload and asks for no upload-completed
 // callback, so Vercel never calls back here. A project's file is linked
@@ -17,7 +21,7 @@ import { handleUpload } from "@vercel/blob/client";
 import { z } from "zod";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getAdminSession, getSession } from "@/lib/auth-cookies";
-import { blobConfigured } from "@/lib/blob";
+import { blobToken } from "@/lib/blob";
 import { rateLimitResponse } from "@/lib/request-guard";
 import { uploadKindFor } from "@/lib/uploads";
 
@@ -50,9 +54,11 @@ export const POST = defineRoute({
       return apiError(401, "Not signed in.");
     }
 
-    if (!blobConfigured()) return apiError(503, "Uploads aren't set up.");
+    const token = blobToken();
+    if (!token) return apiError(503, "Uploads aren't set up.");
 
     return handleUpload({
+      token,
       body: {
         type,
         payload: {

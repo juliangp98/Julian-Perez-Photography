@@ -7,8 +7,9 @@ import {
   evaluateShowIf,
   visibleSectionsFor,
   isAnswerEmpty,
-  parseFiles,
+  fileAnswers,
 } from "@/lib/questionnaires";
+import { fileHref, QUESTIONNAIRE_UPLOAD_PREFIX } from "@/lib/uploads";
 import { answersProblem, questionnaireBody } from "@/lib/questionnaire-input";
 import {
   BrandedEmailLayout,
@@ -89,87 +90,6 @@ export const POST = defineRoute({
       }
     };
 
-    // ── Build structured sections for the branded email template ──
-
-    // Structured payload for the branded email renderer. The `fields` union
-    // mirrors the template's `EmailFieldValue` type — regular rows carry a
-    // string `value`, file-attachment rows carry a `files` array.
-    const emailSections: {
-      title: string;
-      fields: (
-        | { label: string; value: string }
-        | { label: string; files: { url: string; name: string }[] }
-      )[];
-    }[] = [];
-
-    // Also build a plain-text fallback alongside.
-    const lines: string[] = [];
-    lines.push(`New questionnaire: ${q.title}`);
-    lines.push(`Service: ${serviceTitle}`);
-    lines.push(`Submitted: ${submittedAt}`);
-    lines.push("");
-
-    for (const section of visibleSections) {
-      const sectionVisibleFields = section.fields.filter((f) =>
-        evaluateShowIf(f.showIf, answers),
-      );
-      const populatedFields = sectionVisibleFields.filter(
-        (f) => !isAnswerEmpty(f.type, answers[f.id]),
-      );
-      if (populatedFields.length === 0) continue;
-
-      // Accumulates one row per populated field. Regular answers carry a
-      // `value` string; file-attachment fields carry a `files` array so the
-      // email template can render React-escaped links rather than raw HTML.
-      const emailFields: (
-        | { label: string; value: string }
-        | { label: string; files: { url: string; name: string }[] }
-      )[] = [];
-      lines.push(`── ${section.title.toUpperCase()} ──`);
-
-      for (const f of populatedFields) {
-        const v = answers[f.id];
-        // `referral` renders as the friendly label, plus the companion detail
-        // (which group, venue or vendor) when supplied. `referralOther` is only
-        // that companion, so its own row is skipped.
-        if (f.id === "referral") {
-          const referralRaw = typeof v === "string" ? v : "";
-          const otherRaw = typeof answers["referralOther"] === "string"
-            ? (answers["referralOther"] as string)
-            : "";
-          const display = formatReferral(referralRaw, otherRaw);
-          emailFields.push({ label: f.label, value: display });
-          lines.push(`${f.label}:`);
-          lines.push(`  ${display}`);
-          lines.push("");
-          continue;
-        }
-        if (f.id === "referralOther") continue;
-        if (f.type === "file") {
-          // File fields carry a structured `files` array so the email template
-          // can render real <a> elements. Never concatenate filenames into a
-          // raw HTML string — filenames are user-controlled and would bypass
-          // React's auto-escaping if passed through dangerouslySetInnerHTML.
-          const files = parseFiles(v);
-          emailFields.push({ label: f.label, files });
-          lines.push(`${f.label}:`);
-          for (const file of files) {
-            lines.push(`  • ${file.name}: ${file.url}`);
-          }
-          lines.push("");
-          continue;
-        }
-        const display = Array.isArray(v) ? v.join(", ") : String(v);
-        emailFields.push({ label: f.label, value: display });
-        lines.push(`${f.label}:`);
-        lines.push(`  ${display.split("\n").join("\n  ")}`);
-        lines.push("");
-      }
-
-      emailSections.push({ title: section.title, fields: emailFields });
-    }
-
-    const text = lines.join("\n");
     // Prefer wedding-specific field, fall back to generic. Either way
     // missing/unparseable values render as an empty string.
     const eventDateForSubject =
@@ -231,10 +151,111 @@ export const POST = defineRoute({
     const projectId = await captureRecord(planPdfUrl);
     // A capture that failed links the stored PDF nowhere, so it goes again.
     if (planPdfUrl && !projectId) await discardUnlinkedPlanPdf(planPdfUrl);
-    const projectUrl = projectId ? `${originOf(req)}/admin/projects/${projectId}` : undefined;
+    const origin = originOf(req);
+    const projectUrl = projectId ? `${origin}/admin/projects/${projectId}` : undefined;
     // The link named one project, but the answers landed on another (its email
     // didn't match, so they were matched by email and service instead).
     const otherProject = !!body.project && !!projectId && projectId !== body.project;
+
+    // ── Build structured sections for the branded email template ──
+
+    // Structured payload for the branded email renderer. The `fields` union
+    // mirrors the template's `EmailFieldValue` type — regular rows carry a
+    // string `value`, file-attachment rows carry a `files` array.
+    const emailSections: {
+      title: string;
+      fields: (
+        | { label: string; value: string }
+        | { label: string; files: { url: string; name: string }[] }
+      )[];
+    }[] = [];
+
+    // The answers that list uploaded files (fileAnswers), by field. With a
+    // saved project each file links through the file route, which opens it for
+    // the owner signed in to the studio; with none they are listed by name.
+    const uploads = new Map(fileAnswers(q, answers).map((a) => [a.key, a.files]));
+    let listsFiles = false;
+
+    // Also build a plain-text fallback alongside.
+    const lines: string[] = [];
+    lines.push(`New questionnaire: ${q.title}`);
+    lines.push(`Service: ${serviceTitle}`);
+    lines.push(`Submitted: ${submittedAt}`);
+    lines.push("");
+
+    for (const section of visibleSections) {
+      const sectionVisibleFields = section.fields.filter((f) =>
+        evaluateShowIf(f.showIf, answers),
+      );
+      const populatedFields = sectionVisibleFields.filter(
+        (f) => !isAnswerEmpty(f.type, answers[f.id]),
+      );
+      if (populatedFields.length === 0) continue;
+
+      // Accumulates one row per populated field. Regular answers carry a
+      // `value` string; file-attachment fields carry a `files` array so the
+      // email template can render React-escaped links rather than raw HTML.
+      const emailFields: (
+        | { label: string; value: string }
+        | { label: string; files: { url: string; name: string }[] }
+      )[] = [];
+      lines.push(`── ${section.title.toUpperCase()} ──`);
+
+      for (const f of populatedFields) {
+        const v = answers[f.id];
+        // `referral` renders as the friendly label, plus the companion detail
+        // (which group, venue or vendor) when supplied. `referralOther` is only
+        // that companion, so its own row is skipped.
+        if (f.id === "referral") {
+          const referralRaw = typeof v === "string" ? v : "";
+          const otherRaw = typeof answers["referralOther"] === "string"
+            ? (answers["referralOther"] as string)
+            : "";
+          const display = formatReferral(referralRaw, otherRaw);
+          emailFields.push({ label: f.label, value: display });
+          lines.push(`${f.label}:`);
+          lines.push(`  ${display}`);
+          lines.push("");
+          continue;
+        }
+        if (f.id === "referralOther") continue;
+        const files = uploads.get(f.id);
+        if (files) {
+          // File fields carry a structured `files` array so the email template
+          // can render real <a> elements. Never concatenate filenames into a
+          // raw HTML string — filenames are user-controlled and would bypass
+          // React's auto-escaping if passed through dangerouslySetInnerHTML.
+          // Without a project the names go in the plain `value` arm.
+          listsFiles = true;
+          lines.push(`${f.label}:`);
+          if (projectId) {
+            const linked = files.map((file) => ({ name: file.name, url: fileHref(projectId, file.url, origin) }));
+            emailFields.push({ label: f.label, files: linked });
+            for (const file of linked) lines.push(`  • ${file.name}: ${file.url}`);
+          } else {
+            emailFields.push({ label: f.label, value: files.map((file) => file.name).join("\n") });
+            for (const file of files) lines.push(`  • ${file.name}`);
+          }
+          lines.push("");
+          continue;
+        }
+        const display = Array.isArray(v) ? v.join(", ") : String(v);
+        emailFields.push({ label: f.label, value: display });
+        lines.push(`${f.label}:`);
+        lines.push(`  ${display.split("\n").join("\n  ")}`);
+        lines.push("");
+      }
+
+      emailSections.push({ title: section.title, fields: emailFields });
+    }
+
+    const text = lines.join("\n");
+    // Where the uploads are when no project holds the answers, so the owner
+    // can still find them.
+    const storageNote =
+      listsFiles && !projectId
+        ? `The uploaded files are in storage under ${QUESTIONNAIRE_UPLOAD_PREFIX}${slug}/, since the answers couldn't be linked to a project.`
+        : undefined;
 
     // ── Send Julian's email ──
 
@@ -250,6 +271,7 @@ export const POST = defineRoute({
           planLabel={planLabel}
           projectUrl={projectUrl}
           otherProject={otherProject}
+          storageNote={storageNote}
         />
       </BrandedEmailLayout>,
     );
@@ -264,6 +286,7 @@ export const POST = defineRoute({
         text: [
           ...(otherProject ? ["Its link named another project, so the answers were saved on this one.", ""] : []),
           ...(projectUrl ? [`Open the project: ${projectUrl}`, ""] : []),
+          ...(storageNote ? [storageNote, ""] : []),
           ...(planLabel ? [`${planLabel} PDF is attached to this email.`, ""] : []),
           text,
         ].join("\n"),

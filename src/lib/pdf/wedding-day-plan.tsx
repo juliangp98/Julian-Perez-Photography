@@ -376,7 +376,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
   const sharingPhotoTypes = aList(answers, "sharingPhotoTypes").join(", ");
 
   // Inspiration uploads land as a JSON-encoded file array; surface the
-  // count so Julian knows to check the email attachment / gallery.
+  // count, since the files themselves came with the questionnaire.
   let inspirationCount = 0;
   try {
     const parsed = JSON.parse(a(answers, "inspirationFiles") || "[]");
@@ -681,7 +681,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         {inspirationCount > 0 && (
           <Field
             label="Inspiration files"
-            value={`${inspirationCount} uploaded (see email attachment / gallery)`}
+            value={`${inspirationCount} uploaded with the questionnaire`}
           />
         )}
         <Field label="Anything else" value={a(answers, "anythingElse")} />

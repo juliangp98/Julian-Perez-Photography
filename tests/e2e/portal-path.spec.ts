@@ -2,7 +2,7 @@ import type { APIRequestContext } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore, magicLinkFor, type FakeCall } from "./support/fixtures";
 import { newProject as createProject, patchProject } from "./support/test-store";
-import { uniqueFile } from "./support/blob";
+import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import {
   clientNextStep,
   shootPassed,
@@ -11,6 +11,7 @@ import {
   type ClientStepProject,
 } from "../../src/lib/next-step";
 import { portalReturnPath } from "../../src/lib/auth";
+import { fileHref, fileKey } from "../../src/lib/uploads";
 import { planningCallFor, thankYouCalls } from "../../src/lib/project-links";
 import { serviceTitle } from "../../src/lib/services-data";
 import { formatHumanDate, settledEventDate, shiftDay, studioToday } from "../../src/lib/field-format";
@@ -30,8 +31,9 @@ import { SignJWT } from "jose";
 // (clientNextStep in src/lib/next-step.ts), the project page in phone order
 // with the shared stage tracker, sign-in returning to the page the client came
 // from, a second photographer's call sheet, the owner's "View as client", and
-// the owner's emails about what clients do in the portal. The rules are
-// checked directly; the pages against the test store.
+// the owner's emails about what clients do in the portal. A stored file on any
+// of those pages opens through the file route, never at its Blob address. The
+// rules are checked directly; the pages against the test store.
 
 const TODAY = "2026-11-25";
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
@@ -49,7 +51,7 @@ const own = (type: string, more: Record<string, string> = {}) => ({
   uploadedBy: "julian",
   ...more,
 });
-const step = (p: ClientStepProject, c = ctx()) => clientNextStep(p, c);
+const step = (p: Omit<ClientStepProject, "id">, c = ctx()) => clientNextStep({ id: "p", ...p }, c);
 
 test("client next step: one per stage, from booking the call to the review", () => {
   expect(step({ status: "new-inquiry" })).toMatchObject({
@@ -413,11 +415,52 @@ test("client next step: one per stage, from booking the call to the review", () 
   expect(step({ status: "lost" })).toBeUndefined();
 });
 
-test("sign-in returns only to the projects list or a project page", () => {
-  expect(portalReturnPath("/portal/projects/0f0e3c1a-1111-4222-8333-444455556666")).toBe(
-    "/portal/projects/0f0e3c1a-1111-4222-8333-444455556666",
-  );
+test("client next step: a stored contract or invoice opens through the file route, a Square link as it is", () => {
+  const stored = (type: string, name: string, more: Record<string, string> = {}) =>
+    own(type, { url: `https://${BLOB_STORE_HOST}/portal/${name}`, ...more });
+  const contract = stored("contract", "contract-abc.pdf");
+  const invoice = stored("invoice", "invoice-abc.pdf", { dueAt: "2026-12-01" });
+  // The step helper's project id is "p".
+  const link = (url: string) => `/files/p/${fileKey(url)}`;
+
+  // Booked, with the contract: both buttons open the stored files, and both
+  // still leave the page (the owner's preview keeps them).
+  expect(step({ status: "booked", documents: [contract, invoice] })).toMatchObject({
+    action: { label: "Sign the contract", href: link(contract.url), external: true },
+    secondary: { label: "Pay the retainer", href: link(invoice.url), external: true },
+  });
+  // Before the contract, the retainer on its own.
+  expect(step({ status: "booked", documents: [invoice] })?.secondary).toEqual({
+    label: "Pay the retainer",
+    href: link(invoice.url),
+    external: true,
+  });
+  // After delivery, the invoice still open.
+  expect(step({ status: "delivered", documents: [own("gallery"), invoice] })?.secondary).toEqual({
+    label: "Pay the invoice",
+    href: link(invoice.url),
+    external: true,
+  });
+  // A Square invoice is its own link.
+  const square = own("invoice", { url: "https://square.link/u/abc123" });
+  expect(step({ status: "booked", documents: [contract, square] })?.secondary).toEqual({
+    label: "Pay the retainer",
+    href: "https://square.link/u/abc123",
+    external: true,
+  });
+  expect(step({ status: "delivered", documents: [own("gallery"), square] })?.secondary).toEqual({
+    label: "Pay the invoice",
+    href: "https://square.link/u/abc123",
+    external: true,
+  });
+});
+
+test("sign-in returns only to the projects list, a project page or one of its files", () => {
+  const id = "0f0e3c1a-1111-4222-8333-444455556666";
+  const key = "0123456789abcdef";
+  expect(portalReturnPath(`/portal/projects/${id}`)).toBe(`/portal/projects/${id}`);
   expect(portalReturnPath("/portal/dashboard")).toBe("/portal/dashboard");
+  expect(portalReturnPath(`/files/${id}/${key}`)).toBe(`/files/${id}/${key}`);
   for (const bad of [
     "https://evil.example/portal/x",
     "//evil.example",
@@ -430,6 +473,18 @@ test("sign-in returns only to the projects list or a project page", () => {
     "/portal/verify",
     "/portal/projects/not-an-id",
     "/PORTAL/dashboard",
+    // A file only by the route's own pattern.
+    `/files/${id}/${key}?download=1`,
+    `/files/${id}/${key}/x`,
+    `/files/${id}/${key}/`,
+    `/files/${id}`,
+    `/files/${id}/`,
+    `/files/not-an-id/${key}`,
+    `/files/${id}/${key.slice(1)}`,
+    `/files/${id}/${key}0`,
+    `/files/${id}/${key.toUpperCase()}`,
+    `//evil.example/files/${id}/${key}`,
+    `https://evil.example/files/${id}/${key}`,
     undefined,
   ]) {
     expect(portalReturnPath(bad), String(bad)).toBeUndefined();
@@ -772,6 +827,89 @@ test("View as client shows the client's page read-only, to the owner alone", asy
   await page.context().clearCookies();
   await page.goto(`/admin/projects/${p.id}/client`);
   await expect(page).toHaveURL(/\/admin$/);
+});
+
+// A booked wedding with Julian's stored contract and timeline, a Square
+// invoice, the client's stored moodboard, and an inspiration photo in the
+// questionnaire answers.
+async function projectWithFiles(adminRequest: APIRequestContext, tag: string) {
+  const p = await newProject(adminRequest, tag);
+  const files = {
+    contract: uniqueFile("portal/", "contract.pdf"),
+    timeline: uniqueFile("portal/", "timeline.pdf"),
+    moodboard: uniqueFile("portal/", "moodboard.png"),
+    upload: uniqueFile("questionnaires/weddings/", "mood.png"),
+    square: `https://square.link/u/${Date.now().toString(36)}`,
+  };
+  await patchProject(p.id, {
+    status: "booked",
+    documents: [
+      { id: "c", type: "contract", label: "Contract", url: files.contract, uploadedBy: "julian" },
+      { id: "i", type: "invoice", label: "Retainer", url: files.square, uploadedBy: "julian" },
+      { id: "tl", type: "timeline", label: "Day-of timeline", url: files.timeline, uploadedBy: "julian" },
+      { id: "mb", type: "moodboard", label: "Our moodboard", url: files.moodboard, uploadedBy: "client" },
+    ],
+    questionnaire_snapshot: JSON.stringify({
+      gettingReady: "Yes",
+      inspirationFiles: JSON.stringify([{ url: files.upload, name: "mood.png", size: 1 }]),
+    }),
+  });
+  return { ...p, ...files };
+}
+
+test("stored files open through the file route for the client and a second photographer, and the client's own uploads show by name", async ({
+  adminRequest,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await projectWithFiles(adminRequest, "files");
+  const page = await portalPage(p.email);
+  await page.goto(`/portal/projects/${p.id}`);
+  const next = page.getByRole("region", { name: "Your next step" });
+  await expect(next.getByRole("link", { name: "Sign the contract" })).toHaveAttribute("href", fileHref(p.id, p.contract));
+  await expect(next.getByRole("link", { name: "Pay the retainer" })).toHaveAttribute("href", p.square);
+  for (const url of [p.contract, p.timeline, p.moodboard]) {
+    await expect(page.locator(`a[href="${fileHref(p.id, url)}"]`).first(), url).toBeVisible();
+  }
+  await expect(page.locator(`a[href="${p.square}"]`).first()).toBeVisible();
+  await expect(page.locator('a[href*="blob.vercel-storage.com"]')).toHaveCount(0);
+  // The upload in their answers is named, not linked: anyone can submit
+  // answers matched to a client's email.
+  await page.locator("summary").filter({ hasText: "Your answers" }).click();
+  await expect(page.getByText("mood.png", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "mood.png" })).toHaveCount(0);
+
+  // A second photographer: the call sheet's timeline, the moodboard and the
+  // inspiration upload they shoot from, each through the route.
+  const second = `e2e-path-files-${Date.now()}@example.com`;
+  const grant = await adminRequest.post("/api/admin/collaborators", {
+    data: { action: "add", projectId: p.id, email: second, sendInvite: false },
+  });
+  expect(grant.status()).toBe(200);
+  await portalPage(second);
+  await page.goto(`/portal/projects/${p.id}`);
+  const sheet = page.getByRole("region", { name: "Call sheet" });
+  await expect(sheet.getByRole("link", { name: "Day-of timeline" })).toHaveAttribute("href", fileHref(p.id, p.timeline));
+  await expect(page.getByRole("link", { name: /Our moodboard/ })).toHaveAttribute("href", fileHref(p.id, p.moodboard));
+  await expect(page.getByRole("link", { name: "mood.png" })).toHaveAttribute("href", fileHref(p.id, p.upload));
+  await expect(page.locator('a[href*="blob.vercel-storage.com"]')).toHaveCount(0);
+});
+
+test("View as client links stored files through the file route, and names the client's uploads", async ({
+  adminRequest,
+  adminPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await projectWithFiles(adminRequest, "preview files");
+  await adminPage.goto(`/admin/projects/${p.id}/client`);
+  await expect(adminPage.getByText("Viewing as the client")).toBeVisible();
+  for (const url of [p.contract, p.timeline, p.moodboard]) {
+    await expect(adminPage.locator(`a[href="${fileHref(p.id, url)}"]`).first(), url).toBeVisible();
+  }
+  await expect(adminPage.locator('a[href*="blob.vercel-storage.com"]')).toHaveCount(0);
+  await adminPage.locator("summary").filter({ hasText: "Your answers" }).click();
+  await expect(adminPage.getByText("mood.png", { exact: true })).toBeVisible();
+  await expect(adminPage.getByRole("link", { name: "mood.png" })).toHaveCount(0);
 });
 
 test("the owner is emailed when a client starts a project or uploads a file", async ({

@@ -97,7 +97,7 @@ export const videoEntry = defineType({
       name: "blobUrl",
       type: "url",
       description:
-        "Vercel Blob URL printed by `npm run upload-video <path>`. Should start with https://...blob.vercel-storage.com.",
+        "Vercel Blob URL printed by `npm run upload-video <path>`, from a public Blob store (the site's own store is private, so a film can't play from it). Should start with https://...public.blob.vercel-storage.com.",
       hidden: ({ parent }) =>
         (parent as { sourceKind?: string } | undefined)?.sourceKind !==
         "blob",

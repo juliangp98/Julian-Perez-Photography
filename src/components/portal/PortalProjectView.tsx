@@ -30,6 +30,7 @@ import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { projectDisplayName, autoProjectName } from "@/lib/project-name";
 import { serviceTitle } from "@/lib/services-data";
 import { preparingForShoot, type ClientStep } from "@/lib/next-step";
+import { fileHref } from "@/lib/uploads";
 
 type Props = {
   record: ClientRecordSafe;
@@ -104,8 +105,15 @@ function LocationList({ locations }: { locations: NonNullable<ClientRecordSafe["
 
 
 // The project's links and files, grouped by kind in the order the kinds are
-// listed (proposal, contract, invoices, timeline, highlights, gallery, ...).
-function LinksByKind({ documents }: { documents: NonNullable<ClientRecordSafe["documents"]> }) {
+// listed (proposal, contract, invoices, timeline, highlights, gallery, ...). A
+// stored file opens through the file route, which checks who is signed in.
+function LinksByKind({
+  projectId,
+  documents,
+}: {
+  projectId: string;
+  documents: NonNullable<ClientRecordSafe["documents"]>;
+}) {
   const kinds = [
     ...DOCUMENT_TYPES.map((t) => t.value),
     ...new Set(documents.map((d) => d.type ?? "other").filter((t) => !DOCUMENT_TYPES.some((k) => k.value === t))),
@@ -126,7 +134,7 @@ function LinksByKind({ documents }: { documents: NonNullable<ClientRecordSafe["d
               {g.items.map((doc, i) => (
                 <li key={doc.id ?? i}>
                   <a
-                    href={doc.url}
+                    href={fileHref(projectId, doc.url)}
                     target="_blank"
                     rel="noreferrer"
                     className="flex items-baseline justify-between gap-4 px-4 py-3 text-sm transition hover:text-accent"
@@ -189,7 +197,12 @@ function CallSheet({ record, dayOfContact }: { record: ClientRecordSafe; dayOfCo
             <ul className="mt-2 space-y-1 text-sm">
               {timelines.map((t, i) => (
                 <li key={t.id ?? i}>
-                  <a href={t.url} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-accent">
+                  <a
+                    href={fileHref(record.id, t.url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline underline-offset-4 hover:text-accent"
+                  >
                     {t.label}
                   </a>
                 </li>
@@ -233,8 +246,13 @@ export default function PortalProjectView({
   const shown = (record.documents ?? []).filter(
     (d) => !(isCollaborator && d.type === "timeline" && d.uploadedBy !== "client"),
   );
+  // The uploads in the answers open for a second photographer; the client's
+  // own view (and View as client) lists them by name, since anyone can submit
+  // answers matched to the client by email.
   const answerGroups = record.questionnaireSnapshot
-    ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot)
+    ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot, {
+        projectId: isCollaborator ? record.id : undefined,
+      })
     : null;
   const submitted = (!!answerGroups && answerGroups.length > 0) || !!record.questionnaireSnapshot?.trim();
   const facts = [
@@ -296,7 +314,7 @@ export default function PortalProjectView({
         )}
 
         {/* A second photographer has Julian's timeline on the call sheet already. */}
-        {shown.length > 0 && <LinksByKind documents={shown} />}
+        {shown.length > 0 && <LinksByKind projectId={record.id} documents={shown} />}
 
         {!isCollaborator && (
           <section aria-labelledby="messages-heading">

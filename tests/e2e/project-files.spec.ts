@@ -2,6 +2,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { newProject, readProject, testStore } from "./support/test-store";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
+import { fileKey } from "../../src/lib/uploads";
 
 // The files the site stores for a project (portal/ uploads and client-plans/
 // plan PDFs in its own Blob store, src/lib/uploads.ts) go with their entry or
@@ -9,11 +10,12 @@ import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 // another project lists it, storage knows it by another address or it isn't
 // such a file; deleting a project deletes its own files first, and keeps the
 // project when one can't go. A client's upload is attached only from a portal/
-// address in the site's store, stored canonical. Blob is the stand-in in
+// address in the site's store that no other project lists, stored canonical.
+// Blob is the stand-in in
 // fake-providers.mjs, seeded per test, and every address is new, since entries
 // are shared across the test store.
 
-const OTHER_STORE = "other.public.blob.vercel-storage.com";
+const OTHER_STORE = "other.private.blob.vercel-storage.com";
 
 type Entry = { id: string; url: string; label: string };
 
@@ -62,7 +64,7 @@ async function projectExists(id: string): Promise<boolean> {
 }
 
 const DELETE_PROMPT = (label: string) =>
-  `Remove "${label}" and delete the file? Its address stops working. This can't be undone.`;
+  `Remove "${label}" and delete the file? This can't be undone.`;
 const KEPT_PROJECT = "Couldn't delete the project's files, so the project is kept. Try again.";
 
 test.describe("removing an entry", () => {
@@ -119,6 +121,22 @@ test.describe("removing an entry", () => {
     expect(await a.remove(file)).toEqual({ ok: true, file: "shared" });
     expect(blobCalls(await fakes.calls("blob")).deletes).toEqual([]);
     expect((await fakes.blobs()).map((f) => f.url)).toEqual([file]);
+  });
+
+  test("a pasted questionnaire upload with ?download=1 is stored canonical and links through the file route", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await filesProject(adminRequest, "pasted upload");
+    const file = uniqueFile("questionnaires/weddings/", "mood.png");
+    await fakes.seedBlob({ url: file, contentType: "image/png" });
+    await p.add(`${file}?download=1`, "Mood");
+    expect((await p.documents()).map((d) => d.url)).toEqual([file]);
+    const opened = await adminRequest.get(`/files/${p.id}/${fileKey(file)}`, { maxRedirects: 0 });
+    expect(opened.status()).toBe(200);
+    // A pasted questionnaire upload is unlinked on removal, never deleted.
+    expect(await p.remove(file)).toEqual({ ok: true });
+    expect(blobCalls(await fakes.calls("blob")).deletes).toEqual([]);
   });
 
   test("another percent-encoding of a listed file is written in the one spelling, so it still lists the file", async ({
@@ -301,7 +319,7 @@ test.describe("removing an entry", () => {
     const refusedPath = refused.replace(`https://${BLOB_STORE_HOST}/`, "").replace("%20", " ");
     expect(refusedPath).toMatch(/^portal\/.+-seating chart\.pdf$/);
     await expect(alert).toHaveText(
-      `The file couldn't be deleted, so its address still opens it. Delete ${refusedPath} in Vercel Blob.`,
+      `The file couldn't be deleted, so it's still in storage. Delete ${refusedPath} in Vercel Blob.`,
     );
 
     await removeRow("Elsewhere");
@@ -457,5 +475,48 @@ test.describe("attaching a client's upload", () => {
     expect(await p.documents()).toHaveLength(1);
     // Attaching never asks Blob anything.
     expect(await fakes.calls("blob")).toEqual([]);
+  });
+
+  test("an address another project lists is refused, and the file still goes with its own entry", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const owner = await filesProject(adminRequest, "listed owner");
+    const attacker = await filesProject(adminRequest, "listed attacker");
+    const contract = uniqueFile("portal/", "contract.pdf");
+    await fakes.seedBlob({ url: contract });
+    await owner.add(contract, "Contract");
+    const client = await portalRequest(attacker.email);
+    const attach = (url: string) =>
+      client.post("/api/portal/attach-document", {
+        data: { projectId: attacker.id, url, label: "Floor plan.pdf", type: "other" },
+      });
+
+    // The listed address in any spelling that is stored as it, and spellings
+    // no stored file has (a doubled or trailing "/").
+    for (const url of [
+      contract,
+      contract.replace(BLOB_STORE_HOST, BLOB_STORE_HOST.toUpperCase()),
+      contract.replace(/contract\.pdf$/, "%63ontract.pdf"),
+      contract.replace("/portal/", "/portal//"),
+      `${contract}/`,
+    ]) {
+      const res = await attach(url);
+      expect(res.status(), url).toBe(400);
+      expect(await res.json(), url).toEqual({ error: "Unsupported file URL." });
+    }
+    expect(await attacker.documents()).toEqual([]);
+
+    // A fresh upload attaches, and attaching it again on the same project
+    // still works: only another project's listing refuses an address.
+    const own = uniqueFile("portal/", "floor-plan.pdf");
+    expect((await attach(own)).status()).toBe(200);
+    expect((await attach(own)).status()).toBe(200);
+    expect((await attacker.documents()).map((d) => d.url)).toEqual([own, own]);
+
+    // Listed only on its own project, the file is deleted with its entry there.
+    expect(await owner.remove(contract)).toEqual({ ok: true, file: "deleted" });
+    expect(blobCalls(await fakes.calls("blob"))).toEqual({ heads: [contract], deletes: [contract] });
   });
 });

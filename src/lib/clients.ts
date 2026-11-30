@@ -38,7 +38,7 @@ import type { AiResults, SavedAiKind, SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
 import { studioToday } from "@/lib/field-format";
 import { sentTemplates, shootPassed, stillReserving, type SentEmail } from "@/lib/next-step";
-import { canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
+import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
 const TABLE = "client_records";
 
@@ -1028,10 +1028,12 @@ export async function setHold(id: string, until: string | null): Promise<void> {
 // forward to that stage; nothing is sent to the client.
 //
 // `storeHost` is the site's own Blob store (blobStoreHost in src/lib/blob.ts,
-// passed in because that module reads this one). A project file in it is kept
-// by its canonical address in one spelling (normalFileUrl), so a pasted
-// `?download=1` or `#...` form, or another percent-encoding of the same path,
-// is stored the same way; any other link is stored as given.
+// passed in because that module reads this one). A stored file the file route
+// serves (SERVED_PREFIXES: an upload, a plan PDF, a pasted questionnaire
+// upload) is kept by its canonical address in one spelling (normalFileUrl), so
+// a pasted `?download=1` or `#...` form, or another percent-encoding of the
+// same path, is stored the same way and links through the route; any other
+// link is stored as given. Deletion still covers only PROJECT_FILE_PREFIXES.
 export async function addDocument(
   id: string,
   doc: Omit<ClientDocumentEntry, "id" | "uploadedAt">,
@@ -1041,7 +1043,7 @@ export async function addDocument(
   const canonical = canonicalFileUrl(doc.url);
   const entry: ClientDocumentEntry = {
     ...doc,
-    url: isProjectFile(canonical, storeHost) ? normalFileUrl(canonical) : doc.url,
+    url: isProjectFile(canonical, storeHost, SERVED_PREFIXES) ? normalFileUrl(canonical) : doc.url,
     id: randomUUID(),
     uploadedAt: nowIso(),
   };

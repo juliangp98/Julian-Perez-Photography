@@ -90,7 +90,14 @@ suspected of being exposed, and as part of a quarterly audit.
       serverless instance, so it slows one client on one warm instance but not
       a burst spread across instances; only the firewall rule limits across
       all of them. Address autocomplete is left out on purpose: it
-      fires on every keystroke.
+      fires on every keystroke. The file route (`/files/<projectId>/<key>`)
+      is off the rule too. It sends no email and spends no AI tokens. A
+      visitor with no session only has a cookie checked and is sent to sign
+      in, so only the owner, the project's client or a second photographer
+      can make it read a file; its cost is Blob transfer and function time,
+      up to 15 MB a file. A page can link several files, and the route has
+      its own limit in the app (120 requests in 10 minutes per IP, per
+      instance).
 - [ ] Settings → **Firewall** → keep **Attack Challenge Mode** ready to turn
       on when traffic looks hostile. It also challenges the julian@ Email
       Worker: mail arriving while it's on reaches Gmail but isn't filed, so
@@ -110,15 +117,18 @@ suspected of being exposed, and as part of a quarterly audit.
       questionnaire file (`questionnaires/<slug>/`, images, GIFs or PDFs up
       to 10 MB) needs neither. Each kind has its own rate limit, a token
       carries no client details, and no upload asks Vercel to call the site
-      back.
+      back. Every upload, and every stored plan PDF, is private: the store
+      refuses a public one, and a stored file opens only with the store's
+      token, through the site's file route.
 - [ ] **Vercel Blob** lifecycle. A project's stored files (its uploads under
       `portal/` and its plan PDFs under `client-plans/`) are deleted when
       their entry or their project is (see "Client portal & CRM" below).
       A plan PDF is stored only when there is a project to link it on, and
       deleted again when that capture fails. Questionnaire uploads
-      (`questionnaires/`, which the answers and the owner email link to),
-      uploads never linked to a project, and the portfolio films
-      (`wedding-films/`) persist indefinitely. Decide on a
+      (`questionnaires/`, which open through the file route for the owner
+      and a second photographer) and uploads never linked to a project
+      persist indefinitely. The portfolio films aren't in this store: a film
+      is public, so it needs a public store of its own, or YouTube. Decide on a
       purge cadence (e.g. 90 days) for the questionnaire and unlinked uploads
       and either do it manually via `vercel blob rm` or schedule a cleanup
       function. Blob contents are PII (client names, venue floorplans,
@@ -168,7 +178,12 @@ suspected of being exposed, and as part of a quarterly audit.
       address in the site's own Blob store under `portal/`, with no query or
       fragment, on a project the client owns, and stores it by its canonical
       address in one spelling (`normalFileUrl`), so another percent-encoding of
-      a file another project lists still counts as listed. The store is pinned from `BLOB_READ_WRITE_TOKEN`, so an address
+      a file another project lists still counts as listed. An address another
+      project already lists is refused, so a leaked address can neither open
+      that file through the client's own project nor keep it from being
+      deleted with its entry; an unlisted stored file (never attached, or one
+      whose delete failed) can still be attached by its address. The store is
+      pinned from `BLOB_READ_WRITE_TOKEN`, so an address
       in any other store is refused, and never sent to Blob on removal or
       project delete. Proposals, contracts, invoices and galleries are added
       by the owner (`/api/admin/update`), and an owner-added link must be an
@@ -225,17 +240,31 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] The `/admin` area (owner-only) uses a separate session cookie + the
       `ADMIN_EMAIL` allowlist. Admin write routes (`/api/admin/*`) verify the
       admin session server-side, independent of the proxy gate.
-      `/admin` is in `robots.ts` disallow.
-- [ ] **Vercel Blob** for project files: portal and admin uploads and the
-      captured plan PDFs are public at unguessable addresses, and are PII.
+      `/admin` is in `robots.ts` disallow, and so is `/files`.
+- [ ] **Vercel Blob** for project files: portal and admin uploads,
+      questionnaire uploads and the captured plan PDFs are in a private
+      store, and are PII. No browser can open a stored address: every page
+      and email links a file through `/files/<projectId>/<key>`, where the
+      key names the file without its name. The route opens it only for the
+      owner signed in to the admin, the project's client (its links and
+      files, never the questionnaire uploads, since anyone can submit
+      answers matched to a client's email), or a second photographer (the
+      kinds meant for them and the questionnaire uploads they shoot from).
+      Anyone else, an unknown key and a missing file get the same 404, and a
+      visitor with no session is sent to sign in and back. Files are served
+      `Cache-Control: private, no-store`, `nosniff` and `noindex`, with a
+      download name whose extension comes from the served type. Submitted
+      answers may name only that form's own uploads, hidden fields and extra
+      keys included, so a client can't make the route serve another file by
+      writing its address into their answers. The address of a stored file
+      is still sensitive: the admin's "View raw JSON" shows it, owner only.
       Removing one's entry (the prompt says the file is deleted) or deleting
-      the project deletes the file, so its address stops working, unless
-      another project still lists it. A delete that fails on removal leaves
-      the entry removed and names the stored path to delete in the Vercel
-      Blob dashboard; one that fails on project delete keeps the project, so
-      deleting again retries. A deleted file may stay in Blob's edge cache
-      briefly. Questionnaire uploads, uploads never linked and the films
-      stay; see the lifecycle item under Vercel.
+      the project deletes the file, and its link answers 404 straight away,
+      unless another project still lists it. A delete that fails on removal
+      leaves the entry removed and names the stored path to delete in the
+      Vercel Blob dashboard; one that fails on project delete keeps the
+      project, so deleting again retries. Questionnaire uploads and uploads
+      never linked stay; see the lifecycle item under Vercel.
 - [ ] The Sanity dataset is public, and that includes site settings' how-to-pay
       lines and each service's booking terms. Put a Zelle or Venmo handle there
       only if it can be public.
@@ -272,7 +301,12 @@ suspected of being exposed, and as part of a quarterly audit.
       addresses are cut to the origin and path, so a file address sent to
       Blob, an email in a Supabase filter, an admin search for a client or a
       sign-in link's token never reaches Sentry in an error, a transaction or
-      a breadcrumb. Session Replay (10% of browser sessions, and every session
+      a breadcrumb. A Blob file's own address holds its name in its path, so
+      every Blob address in a request URL, a breadcrumb, span data, trace
+      data, a span's description or the transaction's name is cut to the
+      store's origin and `/[file]` (`withoutBlobPaths`), and a span to a Blob
+      host has its path set to `/[file]`. A `/files/<projectId>/<key>` link
+      carries no name and is left as it is. Session Replay (10% of browser sessions, and every session
       with an error) records page addresses as they are, queries included, and
       passes through none of these hooks: a client's form link or an admin
       search can appear in a replay. Keep any new Sentry config on these shared
@@ -284,7 +318,11 @@ suspected of being exposed, and as part of a quarterly audit.
       `Content-Security-Policy-Report-Only` and reports violations to the
       Sentry project's security endpoint. Review those reports. Once they go
       quiet, the next step is to enforce the policy: send it as
-      `Content-Security-Policy` in `next.config.ts`.
+      `Content-Security-Policy` in `next.config.ts`. Its `connect-src` allows
+      Vercel Blob's upload API (`https://vercel.com/api/blob/`), which a
+      browser's upload calls, and not the store's hosts: the browser never
+      fetches a stored file from Blob. `media-src` keeps the Blob hosts for
+      the public films.
 - [ ] Sentry → **Settings** → **Members**: only Julian. 2FA on.
 
 ## Twilio

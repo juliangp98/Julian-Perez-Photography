@@ -3,11 +3,17 @@
 // AI_BASE_URL, TWILIO_BASE_URL and VERCEL_BLOB_API_URL (see
 // playwright.config.ts), so no spec can reach a real provider. Specs read what
 // was sent from GET /__calls and steer replies with POST /__script; DELETE
-// /__calls resets everything. The Blob stand-in keeps its files in memory:
-// POST /__blobs seeds them and GET /__blobs lists them.
+// /__calls resets everything. The Blob stand-in keeps its files in memory,
+// bytes included: POST /__blobs seeds them and GET /__blobs lists them, as a
+// lookup answers them, without the bytes. Like the site's production store it
+// is private: it refuses an upload that isn't `access: "private"`, and it
+// answers a file's bytes only to a read that carries the suite's token
+// (FAKE_BLOB_TOKEN, which playwright.config.ts passes).
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_PROVIDERS_PORT || 4010);
+// With no token set, every file read is refused.
+const BLOB_TOKEN = process.env.FAKE_BLOB_TOKEN ?? "";
 
 const DEFAULT_MODELS = [
   { id: "openai/gpt-oss-120b", context_window: 131072 },
@@ -31,14 +37,18 @@ function fresh() {
     // tooLarge: models that answer 413, a request over their tokens per minute.
     // cutOff: models whose answer runs out of room before it begins (no text,
     // finish_reason "length"), as a model that spends its limit reasoning does.
-    // blobDeleteFailures / blobHeadFailures: how many upcoming Blob deletes or
-    // lookups answer 503. blobDelayMs: how long each lookup is held first.
+    // blobDeleteFailures / blobHeadFailures / blobReadFailures: how many
+    // upcoming Blob deletes, lookups or file reads answer 503. blobDelayMs: how
+    // long each lookup and each read is held first.
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
-      blobDeleteFailures: 0, blobHeadFailures: 0, blobDelayMs: 0,
+      blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
     },
-    // The Blob store's files, keyed by address.
+    // The Blob store's files, keyed by address, as a lookup answers them.
     blobs: new Map(),
+    // Each file's bytes, under the same address, kept apart so no lookup,
+    // listing or call record carries them.
+    bytes: new Map(),
   };
 }
 let state = fresh();
@@ -53,7 +63,33 @@ const notFound = [404, { statusCode: 404, name: "not_found", message: "Not found
 const blobError = (status, code, message) => [status, { error: { code, message } }];
 const blobUnavailable = () =>
   blobError(503, "service_unavailable", "The blob service is currently not available. Please try again.");
+const blobMissing = () => blobError(404, "not_found", "The requested blob does not exist");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The file at `address`, compared as a parsed address spells it, so a file
+// seeded at an address written with a space matches the encoded path a read
+// asks for.
+function storedFile(s, address) {
+  const exact = s.blobs.get(address);
+  if (exact) return exact;
+  const spelled = (url) => {
+    try {
+      const u = new URL(url);
+      return `${u.host}${u.pathname}${u.search}`;
+    } catch {
+      return null;
+    }
+  };
+  const wanted = spelled(address);
+  return wanted ? [...s.blobs.values()].find((record) => spelled(record.url) === wanted) : undefined;
+}
+
+// A seeded file's bytes: `body` as base64, or none.
+function seededBytes(record) {
+  if (record.body === undefined) return Buffer.alloc(0);
+  if (typeof record.body !== "string") throw new Error("body must be a base64 string");
+  return Buffer.from(record.body, "base64");
+}
 
 // A Blob file record as a lookup (head) answers it. A seeded record may leave
 // fields out; its pathname defaults to the address's decoded path, and may be
@@ -150,7 +186,7 @@ const routes = [
       return blobUnavailable();
     }
     const record = s.blobs.get(query.url);
-    return record ? [200, record] : blobError(404, "not_found", "The requested blob does not exist");
+    return record ? [200, record] : blobMissing();
   }],
   // del(): POST /delete with { urls }.
   ["POST", /^\/blob\/delete$/, "blob", (body) => {
@@ -158,13 +194,25 @@ const routes = [
       state.script.blobDeleteFailures--;
       return blobUnavailable();
     }
-    for (const url of [].concat(body?.urls ?? [])) state.blobs.delete(url);
+    for (const url of [].concat(body?.urls ?? [])) {
+      state.blobs.delete(url);
+      state.bytes.delete(url);
+    }
     return [200, {}];
   }],
-  // put(): PUT /?pathname=<path>, the bytes as the body (counted, never kept).
-  ["PUT", /^\/blob\/$/, "blob", (body, headers, _, query) => {
+  // put(): PUT /?pathname=<path>, the bytes as the body. They are kept with
+  // the file; the call record holds only their count. Anything but private
+  // access gets the answer production's private store gives.
+  ["PUT", /^\/blob\/$/, "blob", (body, headers, _, query, bytes) => {
+    if (headers["x-vercel-blob-access"] !== "private") {
+      return blobError(
+        400,
+        "bad_request",
+        "Cannot use public access on a private store. The store is configured with private access.",
+      );
+    }
     const pathname = storedPathname(String(query.pathname ?? ""), headers["x-add-random-suffix"] === "1");
-    const host = `${headers["x-vercel-blob-store-id"]}.${headers["x-vercel-blob-access"] ?? "public"}.blob.vercel-storage.com`;
+    const host = `${headers["x-vercel-blob-store-id"]}.private.blob.vercel-storage.com`;
     const url = `https://${host}/${pathname.split("/").map(encodeURIComponent).join("/")}`;
     const record = blobRecord({
       url,
@@ -173,21 +221,39 @@ const routes = [
       contentType: headers["x-content-type"] ?? "application/octet-stream",
     });
     state.blobs.set(url, record);
+    state.bytes.set(url, bytes ?? Buffer.alloc(0));
     const { url: u, downloadUrl, contentType, contentDisposition, etag } = record;
     return [200, { url: u, downloadUrl, pathname, contentType, contentDisposition, etag }];
   }],
+  // A private file's bytes: GET /object/<host>/<path>, which the site reads in
+  // place of the file's own address, with the store's token. A wrong or
+  // missing token gets 403. The state is taken before the hold, as a lookup's
+  // is.
+  ["GET", /^\/blob\/object\/([^/]+)(\/.*)$/, "blob", async (_, headers, [host, path]) => {
+    const s = state;
+    if (s.script.blobDelayMs > 0) await sleep(s.script.blobDelayMs);
+    if (!BLOB_TOKEN || headers.authorization !== `Bearer ${BLOB_TOKEN}`) {
+      return blobError(403, "forbidden", "Access denied, please provide a valid token for this resource.");
+    }
+    if (s.script.blobReadFailures > 0) {
+      s.script.blobReadFailures--;
+      return blobUnavailable();
+    }
+    const record = storedFile(s, `https://${host}${path}`);
+    if (!record) return blobMissing();
+    const bytes = s.bytes.get(record.url) ?? Buffer.alloc(0);
+    return [200, bytes, { "content-type": record.contentType, "content-length": String(bytes.length) }];
+  }],
 ];
 
-// An upload's bytes are only counted, so a call records { size } as its body.
-async function countBytes(req) {
-  let size = 0;
-  for await (const chunk of req) size += chunk.length;
-  return { size };
+async function readBytes(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks);
 }
 
 async function readBody(req) {
-  let raw = "";
-  for await (const chunk of req) raw += chunk;
+  const raw = (await readBytes(req)).toString("utf8");
   if (!raw) return null;
   const type = req.headers["content-type"] ?? "";
   if (type.includes("json")) return JSON.parse(raw);
@@ -195,7 +261,12 @@ async function readBody(req) {
   return raw;
 }
 
-function reply(res, status, body) {
+// A JSON answer, or raw bytes with their own headers.
+function reply(res, status, body, headers) {
+  if (Buffer.isBuffer(body)) {
+    res.writeHead(status, headers ?? {});
+    return res.end(body);
+  }
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body ?? {}));
 }
@@ -204,7 +275,9 @@ createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
   const query = Object.fromEntries(url.searchParams);
   const upload = req.method === "PUT" && url.pathname === "/blob/";
-  const body = await (upload ? countBytes(req) : readBody(req)).catch(() => null);
+  // An upload's bytes go to its handler; the call records { size } as its body.
+  const bytes = upload ? await readBytes(req).catch(() => Buffer.alloc(0)) : null;
+  const body = upload ? { size: bytes.length } : await readBody(req).catch(() => null);
 
   if (url.pathname === "/__health") return reply(res, 200, { ok: true });
   if (url.pathname === "/__calls" && req.method === "DELETE") {
@@ -223,9 +296,15 @@ createServer(async (req, res) => {
     state.inbound.set(body.id, body);
     return reply(res, 200, { ok: true });
   }
+  // Each seeded record may carry `body` (its bytes, base64) and `contentType`,
+  // which a read answers with. Its size defaults to the bytes' length.
   if (url.pathname === "/__blobs" && req.method === "POST") {
     try {
-      for (const record of [].concat(body ?? [])) state.blobs.set(record.url, blobRecord(record));
+      for (const record of [].concat(body ?? [])) {
+        const seeded = seededBytes(record);
+        state.blobs.set(record.url, blobRecord({ ...record, size: record.size ?? seeded.length }));
+        state.bytes.set(record.url, seeded);
+      }
     } catch (err) {
       return reply(res, 400, { error: `Couldn't seed a blob: ${err.message}` });
     }
@@ -237,8 +316,8 @@ createServer(async (req, res) => {
     const match = req.method === method && url.pathname.match(pattern);
     if (!match) continue;
     state.calls.push({ provider, method, path: url.pathname, query, headers: req.headers, body });
-    const [status, payload] = await handle(body, req.headers, match.slice(1), query);
-    return reply(res, status, payload);
+    const [status, payload, headers] = await handle(body, req.headers, match.slice(1), query, bytes);
+    return reply(res, status, payload, headers);
   }
   reply(res, 404, { error: `No fake for ${req.method} ${url.pathname}` });
 }).listen(PORT, () => console.log(`[fake-providers] listening on :${PORT}`));

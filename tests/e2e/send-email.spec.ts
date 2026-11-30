@@ -1,13 +1,16 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newProject as createProject, patchProject, readProject } from "./support/test-store";
+import { uniqueFile } from "./support/blob";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import { fileKey } from "../../src/lib/uploads";
 
 // Owner-composed pipeline emails (/api/admin/send-email). The owner picks a
 // stage template on a project, it prefills, they edit, then send. The recipient
 // is resolved server-side from the project id (never trusted from the body).
 // Once it has gone, the template moves the project on: its status, its next
 // follow-up and the date hold (the rules themselves are in send-effects.spec.ts).
+// A stored file's token is its file route link, never its Blob address.
 //
 // Real sends, retries and failures are in email-send.spec.ts.
 
@@ -121,6 +124,28 @@ test("send-email: the contract and retainer tell the client their date is being 
   );
   // The hold has done its job once the date is being reserved.
   await expect(client.getByText("Date held until")).toHaveCount(0);
+});
+
+test("compose: a stored contract's link is its file route link, and a Square invoice stays as it is", async ({
+  adminRequest: request,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(request, "stored");
+  const contract = uniqueFile("portal/", "contract.pdf");
+  for (const addDocument of [
+    { type: "contract", label: "Contract", url: contract },
+    { type: "invoice", label: "Retainer", url: "https://square.link/u/abc123" },
+  ]) {
+    const res = await request.post("/api/admin/update", { data: { id: p.id, addDocument } });
+    expect(res.status()).toBe(200);
+  }
+
+  await page.goto(`/admin/projects/${p.id}?compose=contract-deposit#compose`);
+  const body = page.getByLabel("Email body");
+  await expect(body).toHaveValue(new RegExp(`Sign the agreement: https?://[^\\s/]+/files/${p.id}/${fileKey(contract)}\\n`));
+  await expect(body).toHaveValue(/retainer: https:\/\/square\.link\/u\/abc123\n/);
+  expect(await body.inputValue()).not.toContain("blob.vercel-storage.com");
 });
 
 test("status: closing a project by hand clears its follow-up and hold", async ({
