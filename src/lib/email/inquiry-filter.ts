@@ -4,6 +4,8 @@
 // fresh (not a reply), to the studio address, in words about photography,
 // without a sales pitch or a page of links. Pure.
 
+import { SUBJECT_PREFIX } from "./inbound";
+
 export type InquiryProblem =
   | "unverified"
   | "reply"
@@ -135,7 +137,7 @@ export type InquiryCandidate = {
 // The first reason this email isn't made a new inquiry, or null when it is.
 export function inquiryProblem(m: InquiryCandidate): InquiryProblem | null {
   if (!m.verified) return "unverified";
-  if (m.inReplyTo?.trim() || m.references?.trim() || /^\s*(re|fwd?|aw|sv)\s*:/i.test(m.subject)) return "reply";
+  if (m.inReplyTo?.trim() || m.references?.trim() || SUBJECT_PREFIX.test(m.subject)) return "reply";
   const studio = new Set(m.studio.map((a) => a.toLowerCase()));
   if (!m.recipients.some((r) => studio.has(r.toLowerCase())) || m.recipients.length > 5) return "not-addressed";
   const text = m.text.replace(/\s+/g, " ").trim();

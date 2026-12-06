@@ -1,7 +1,10 @@
 // POST /api/inquire: public inquiry form. Files the client record, assesses the
 // inquiry with AI, and emails the owner (the only step that can fail the
 // submission); the owner text alert and the client's email and text
-// confirmations are best-effort side effects.
+// confirmations are best-effort side effects. The owner's alert keeps its own
+// subject, with Reply-To the client's address. The client's confirmation
+// joins the project's conversation: once the thread has a subject it goes as
+// "Re: <thread subject>"; a project's first keeps its own.
 
 export const runtime = "nodejs";
 
@@ -15,6 +18,7 @@ import {
 } from "@/lib/email/email-templates";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { formatSubjectDate } from "@/lib/email/email-helpers";
+import { ALERT_SUBJECTS } from "@/lib/email/inbound";
 import { sendEmail } from "@/lib/email/send";
 import { ownerAddress } from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
@@ -145,7 +149,7 @@ export const POST = defineRoute({
           direction: "in",
           kind: "inquiry",
           fromAddr: data.email,
-          subject: `New inquiry: ${serviceName}`,
+          subject: `${ALERT_SUBJECTS.inquiry}${serviceName}`,
           bodyText: data.message,
           status: "received",
           // The same repeat sent again (a retry after an error, a double
@@ -183,7 +187,7 @@ export const POST = defineRoute({
 
     // Include the event date in the subject when supplied — makes triage
     // easier when multiple inquiries for the same service land in a row.
-    const subject = `New inquiry: ${serviceName}, ${data.name}${formatSubjectDate(data.eventDate)}${referralLabel ? ` [via: ${referralLabel}]` : ""}`;
+    const subject = `${ALERT_SUBJECTS.inquiry}${serviceName}, ${data.name}${formatSubjectDate(data.eventDate)}${referralLabel ? ` [via: ${referralLabel}]` : ""}`;
     const empty = "—";
     const text = [
       `New inquiry from ${settings.siteName}`,
@@ -274,7 +278,7 @@ export const POST = defineRoute({
       await sendEmail({
         replyTo: settings.contactEmail,
         to: data.email,
-        ...(projectId ? { thread: { projectId, kind: "confirmation" as const } } : {}),
+        ...(projectId ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } } : {}),
         subject: "Thanks for your inquiry | Julian Perez Photography",
         html: confirmHtml,
         text: `Thank you, ${data.name.split(" ")[0]}. Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.\n\nJulian Perez Photography\njulianperezphotography.com`,

@@ -18,6 +18,7 @@ import {
 } from "@/lib/email/email-templates";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { formatSubjectDate } from "@/lib/email/email-helpers";
+import { ALERT_SUBJECTS } from "@/lib/email/inbound";
 import { sendEmail } from "@/lib/email/send";
 import { ownerAddress } from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
@@ -103,7 +104,7 @@ export const POST = defineRoute({
     const referralLabel = referralRaw
       ? REFERRAL_LABELS[referralRaw] ?? referralRaw
       : "";
-    const subject = `New questionnaire: ${serviceTitle}, ${clientName}${formatSubjectDate(eventDateForSubject)}${referralLabel ? ` [via: ${referralLabel}]` : ""}`;
+    const subject = `${ALERT_SUBJECTS.questionnaire}${serviceTitle}, ${clientName}${formatSubjectDate(eventDateForSubject)}${referralLabel ? ` [via: ${referralLabel}]` : ""}`;
 
     const settings = await getSiteSettings();
     const toAddress = ownerAddress(settings);
@@ -308,6 +309,9 @@ export const POST = defineRoute({
     }
 
     // ── Client confirmation email — fire and forget ──
+    // It joins the project's conversation: "Re: <thread subject>" once the
+    // thread has one, its own subject otherwise. The owner's alert above
+    // keeps its own subject and Reply-To the client.
 
     // Whether the confirmation went out with the plan PDF, so the thank-you can
     // say a copy was emailed.
@@ -329,7 +333,7 @@ export const POST = defineRoute({
         const sent = await sendEmail({
           replyTo: settings.contactEmail,
           to: clientEmail,
-          ...(projectId ? { thread: { projectId, kind: "confirmation" as const } } : {}),
+          ...(projectId ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } } : {}),
           subject: `Thanks for your ${q.title.toLowerCase()} | Julian Perez Photography`,
           html: confirmHtml,
           text: `Thank you, ${clientName.split(" ")[0]}. Your planning questionnaire is in my inbox. I'll review everything and reach out ${REPLY_WITHIN}.${planLabel ? ` A PDF copy of your ${planLabel} is attached to this email. Save or print it if you like.` : ""}\n\nJulian Perez Photography\njulianperezphotography.com`,

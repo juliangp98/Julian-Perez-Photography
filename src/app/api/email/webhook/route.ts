@@ -5,7 +5,12 @@
 // Signed by Resend (svix headers) with RESEND_WEBHOOK_SECRET. Without the
 // secret the route refuses everything; an unsigned or tampered request is a
 // 401. A processing failure answers 500 so Resend retries, and every write is
-// idempotent on Resend's ids, so a retry never doubles a message.
+// idempotent (keyed by the message's Message-ID and Resend's ids), so a retry
+// never doubles a message, a relay or an alert.
+//
+// A received email's files are read from Resend and sent on within the
+// request. The project runs on fluid compute, whose 300 s default covers
+// that, so no maxDuration is set here (a value in code would override it).
 
 export const runtime = "nodejs";
 

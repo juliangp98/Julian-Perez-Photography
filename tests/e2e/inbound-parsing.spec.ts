@@ -3,9 +3,9 @@ import {
   findThreadAddress,
   isAutomated,
   parseForwarded,
-  ownerVerified,
+  senderVerdict,
   addressOf,
-  oneAddress,
+  singleSender,
   authSegments,
   cloudflareResults,
   senderVerified,
@@ -17,7 +17,6 @@ import {
   headerRecord,
   displayName,
   mailFilingEnabled,
-  oneMailbox,
   plainFromLine,
   stripQuoted,
 } from "../../src/lib/email/inbound";
@@ -57,6 +56,70 @@ test("strips the quoted history from a reply", () => {
   expect(stripQuoted("No quote here.")).toBe("No quote here.");
 });
 
+test("strips Spanish, Portuguese and Outlook's Spanish quote headers, and everything below them", () => {
+  const sig = "\n\n--\nJulian Perez\nJulian Perez Photography";
+  // Spanish Gmail, on one line, then wrapped over two.
+  const gmailEs = [
+    "Perfecto, nos vemos el sábado.",
+    "",
+    "El lun, 17 nov 2026 a las 15:04, Julian Perez Photography (<noreply@julianperezphotography.com>) escribió:",
+    "> Hola Avery, confirmo las 2pm.",
+  ].join("\n");
+  expect(stripQuoted(gmailEs)).toBe("Perfecto, nos vemos el sábado.");
+  const wrappedEs = [
+    "Perfecto, nos vemos el sábado.",
+    "",
+    "El lun, 17 nov 2026 a las 15:04, Julian Perez Photography (<",
+    "noreply@julianperezphotography.com>) escribió:",
+    "> Hola Avery, confirmo las 2pm.",
+  ].join("\n");
+  expect(stripQuoted(wrappedEs)).toBe("Perfecto, nos vemos el sábado.");
+  // Spanish iPhone, with nothing below it, and with a signature below the quote.
+  expect(stripQuoted("Sí, gracias.\n\nEl 17 nov 2026, a las 15:04, Julian Perez <julian@example.com> escribió:")).toBe(
+    "Sí, gracias.",
+  );
+  expect(stripQuoted(`Sí, gracias.\n\nEl 17 nov 2026, a las 15:04, Julian <julian@example.com> escribió:\n\n> Hola${sig}`)).toBe(
+    "Sí, gracias.",
+  );
+  // Portuguese Gmail, on one line and wrapped.
+  expect(
+    stripQuoted("Combinado.\n\nEm seg., 17 de nov. de 2026 às 15:04, Julian Perez <julian@example.com> escreveu:\n> Oi"),
+  ).toBe("Combinado.");
+  expect(stripQuoted("Combinado.\n\nEm seg., 17 de nov. de 2026 às 15:04, Julian Perez <\njulian@example.com> escreveu:\n> Oi")).toBe(
+    "Combinado.",
+  );
+  // Outlook in Spanish: "De:" with "Enviado:" or "Fecha:" below it.
+  expect(stripQuoted("Gracias.\r\n\r\nDe: Julian Perez <julian@example.com>\r\nEnviado: lunes, 17 de noviembre\r\nPara: Avery")).toBe(
+    "Gracias.",
+  );
+  expect(stripQuoted("Gracias.\n\nDe: Julian Perez <julian@example.com>\nFecha: lunes, 17 de noviembre\nAsunto: Hola")).toBe("Gracias.");
+  // A sentence starting "El" or "De:" on its own isn't a header.
+  expect(stripQuoted("El sábado está bien.\nDe: nada.")).toBe("El sábado está bien.\nDe: nada.");
+});
+
+test("in any language, a header naming the alerts address with a quote below it is cut", () => {
+  const alerts = "noreply@julianperezphotography.com";
+  // French Gmail, on one line and wrapped after the "<".
+  const french = "Parfait, merci.\n\nLe lun. 17 nov. 2026 à 15:04, Avery via the site <noreply@julianperezphotography.com> a écrit :\n\n> Bonjour";
+  expect(stripQuoted(french, alerts)).toBe("Parfait, merci.");
+  const frenchWrapped = "Parfait, merci.\n\nLe lun. 17 nov. 2026 à 15:04, Avery via the site <\nnoreply@julianperezphotography.com> a écrit :\n> Bonjour";
+  expect(stripQuoted(frenchWrapped, alerts)).toBe("Parfait, merci.");
+  // The address split between two lines.
+  const split = "Danke.\n\nAm 17.11.2026 um 15:04 schrieb Avery <noreply@julianperez\nphotography.com>:\n> Hallo";
+  expect(stripQuoted(split, alerts)).toBe("Danke.");
+  // A signature below the quote goes too.
+  expect(stripQuoted(`${french}\n\n--\nJulian`, alerts)).toBe("Parfait, merci.");
+  // Without a quote below, or without the address given, the line stays.
+  expect(stripQuoted("Write to noreply@julianperezphotography.com, it bounces.", alerts)).toBe(
+    "Write to noreply@julianperezphotography.com, it bounces.",
+  );
+  expect(stripQuoted("Merci.\n\nVon noreply@julianperezphotography.com:\n> Hallo")).toBe(
+    "Merci.\n\nVon noreply@julianperezphotography.com:",
+  );
+  // The line above a one-line header is the reply's own.
+  expect(stripQuoted("Merci.\nVon Avery <noreply@julianperezphotography.com>:\n> Hallo", alerts)).toBe("Merci.");
+});
+
 test("recognizes automatic replies", () => {
   expect(isAutomated({ "Auto-Submitted": "auto-replied" })).toBe(true);
   expect(isAutomated({ precedence: "bulk" })).toBe(true);
@@ -66,15 +129,24 @@ test("recognizes automatic replies", () => {
 });
 
 test("trusts a sender only on Resend's own DKIM or DMARC pass, never on the message's headers", () => {
-  expect(ownerVerified({ dkim: "pass", spf: "pass", dmarc: "pass" })).toBe(true);
-  expect(ownerVerified({ dkim: "gray", dmarc: "pass" })).toBe(true);
+  expect(senderVerdict({ authentication: { dkim: "pass", spf: "pass", dmarc: "pass" } })).toEqual({ kind: "pass" });
+  expect(senderVerdict({ authentication: { dkim: "gray", dmarc: "pass" } })).toEqual({ kind: "pass" });
   // Unsigned, or signed by another domain (Gmail's own signature on julian@ mail).
-  expect(ownerVerified({ dkim: "gray", spf: "pass", dmarc: "fail" })).toBe(false);
-  expect(ownerVerified({ dkim: "fail", dmarc: "fail" })).toBe(false);
-  // No result at all (older mail, or a field the API dropped).
-  expect(ownerVerified(null)).toBe(false);
-  expect(ownerVerified(undefined)).toBe(false);
-  expect(ownerVerified({})).toBe(false);
+  expect(senderVerdict({ authentication: { dkim: "gray", spf: "pass", dmarc: "fail" } })).toEqual({
+    kind: "held",
+    dkim: "gray",
+    dmarc: "fail",
+  });
+  expect(senderVerdict({ authentication: { dkim: "fail", dmarc: "fail" } })).toEqual({ kind: "held", dkim: "fail", dmarc: "fail" });
+  // No result at all (older mail, or a field the API dropped) reads "none".
+  expect(senderVerdict({ authentication: null })).toEqual({ kind: "held", dkim: "none", dmarc: "none" });
+  expect(senderVerdict({})).toEqual({ kind: "held", dkim: "none", dmarc: "none" });
+  expect(senderVerdict(undefined)).toEqual({ kind: "held", dkim: "none", dmarc: "none" });
+  expect(senderVerdict({ authentication: { dkim: "neutral", dmarc: "" } })).toEqual({
+    kind: "held",
+    dkim: "neutral",
+    dmarc: "none",
+  });
 });
 
 test("reads the address a From line ends with, and knows a line with more than one", () => {
@@ -82,13 +154,14 @@ test("reads the address a From line ends with, and knows a line with more than o
   expect(addressOf("avery@example.com")).toBe("avery@example.com");
   // An address written into the display name isn't the sender's.
   expect(addressOf('"<julian@julianperezphotography.com>" <x@evil.test>')).toBe("x@evil.test");
-  expect(oneAddress("Julian Perez <julian@julianperezphotography.com>")).toBe(true);
-  expect(oneAddress('"<julian@julianperezphotography.com>" <x@evil.test>')).toBe(false);
-  expect(oneAddress("x@evil.test (<julian@julianperezphotography.com>)")).toBe(false);
-  expect(oneAddress("julian@julianperezphotography.com, x@evil.test")).toBe(false);
-  // Read as Julian's, but with a second address in the line it isn't proof.
-  expect(addressOf('"x@evil.test" <julian@julianperezphotography.com>')).toBe("julian@julianperezphotography.com");
-  expect(oneAddress('"x@evil.test" <julian@julianperezphotography.com>')).toBe(false);
+  const julian = "julian@julianperezphotography.com";
+  expect(singleSender("Julian Perez <julian@julianperezphotography.com>", julian)).toBe(true);
+  expect(singleSender('"<julian@julianperezphotography.com>" <x@evil.test>', "x@evil.test")).toBe(false);
+  expect(singleSender("x@evil.test (<julian@julianperezphotography.com>)", "x@evil.test")).toBe(false);
+  expect(singleSender("julian@julianperezphotography.com, x@evil.test", julian)).toBe(false);
+  // Read as Julian's, but with a second address in the line it isn't one sender.
+  expect(addressOf('"x@evil.test" <julian@julianperezphotography.com>')).toBe(julian);
+  expect(singleSender('"x@evil.test" <julian@julianperezphotography.com>', julian)).toBe(false);
 });
 
 test("reads Gmail's forwarded-message blocks", () => {
@@ -114,6 +187,29 @@ test("reads Gmail's forwarded-message blocks", () => {
   expect(m.body).toBe("Can we move the call to Thursday?");
   expect(m.date && new Date(m.date).getUTCDate()).toBe(17);
   expect(parseForwarded("Just a note, nothing forwarded.")).toEqual([]);
+});
+
+test("a forwarded block's folded To and Cc lines are read whole", () => {
+  const text = [
+    "---------- Forwarded message ---------",
+    "From: Julian Perez <julian@example.com>",
+    "Date: Mon, Nov 17, 2026 at 3:04 PM",
+    "Subject: Timeline",
+    "To: Riverside Venue <events@venue.example.com>,",
+    "  Avery Example <avery@example.com>",
+    "Cc: Sam Example <sam@example.com>,",
+    "\tPlanner <planner@events.example.com>,",
+    "coordinator@events.example.com",
+    "",
+    "Here's the timeline.",
+  ].join("\n");
+  const [m] = parseForwarded(text);
+  expect(m.to).toBe("Riverside Venue <events@venue.example.com>, Avery Example <avery@example.com>");
+  expect(m.cc).toBe("Sam Example <sam@example.com>, Planner <planner@events.example.com>, coordinator@events.example.com");
+  expect(m.subject).toBe("Timeline");
+  expect(m.body).toBe("Here's the timeline.");
+  // A block without a Cc line has none.
+  expect(parseForwarded("---------- Forwarded message ---------\nFrom: a@example.com\n\nHi")[0].cc).toBeUndefined();
 });
 
 // ── Mail to julian@ (src/lib/email/direct.ts) ──
@@ -209,13 +305,21 @@ test("a sender is verified by the first DMARC or SPF result, or a DKIM pass, for
   ).toBe(true);
 });
 
-test("a From line names one mailbox when one \"@\" sits outside its quoted name and comments", () => {
-  expect(oneMailbox('"avery@outlook.com" <avery@outlook.com>')).toBe(true);
-  expect(oneMailbox("Avery <avery@outlook.com> (avery@old.com)")).toBe(true);
-  expect(oneMailbox("avery@outlook.com")).toBe(true);
-  expect(oneMailbox("a@x.test, b@y.test")).toBe(false);
-  expect(oneMailbox("Avery @ Bloom <a@bloom.test>")).toBe(false);
-  expect(oneMailbox("")).toBe(false);
+test("a From line names one sender when one \"@\" sits outside its quoted name and comments, and any other address is the same", () => {
+  expect(singleSender('"avery@outlook.com" <avery@outlook.com>', "avery@outlook.com")).toBe(true);
+  expect(singleSender('"Avery@Outlook.com" <avery@outlook.com>', "avery@outlook.com")).toBe(true);
+  // An older address in a comment is a second one.
+  expect(singleSender("Avery <avery@outlook.com> (avery@old.com)", "avery@outlook.com")).toBe(false);
+  expect(singleSender("avery@outlook.com", "avery@outlook.com")).toBe(true);
+  expect(singleSender("a@x.test, b@y.test", "a@x.test")).toBe(false);
+  expect(singleSender("Avery @ Bloom <a@bloom.test>", "a@bloom.test")).toBe(false);
+  expect(singleSender("", "")).toBe(false);
+  // The envelope's address must be the one the line ends with.
+  expect(singleSender("Avery <avery@outlook.com>", "other@outlook.com")).toBe(false);
+  // Counted From fields: exactly one.
+  expect(singleSender("Avery <avery@outlook.com>", "avery@outlook.com", 1)).toBe(true);
+  expect(singleSender("Avery <avery@outlook.com>", "avery@outlook.com", 2)).toBe(false);
+  expect(singleSender("Avery <avery@outlook.com>", "avery@outlook.com", 0)).toBe(false);
 });
 
 test("Message-IDs are read with or without brackets, and hash the same either way", () => {

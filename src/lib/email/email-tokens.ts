@@ -1,5 +1,5 @@
 import { eventMonthYear, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
-import { projectDisplayName, serviceNoun } from "@/lib/project-name";
+import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
 import { openInvoice, planningCallFor, projectLinks } from "@/lib/project-links";
 import { formKey } from "@/lib/form-key";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
@@ -32,7 +32,7 @@ export async function emailTokens(
   // template (holdUntilFor in send-effects.ts), so Compose and the drafter add it.
   const hold = heldUntil(record, undefined, today);
   return {
-    firstName: record.clientName?.trim().split(/\s+/)[0],
+    firstName: firstName(record.clientName),
     clientName: record.clientName,
     projectName: projectDisplayName(record),
     serviceNoun: serviceNoun(record.serviceType)?.toLowerCase(),

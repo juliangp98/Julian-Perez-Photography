@@ -23,7 +23,8 @@ import {
   weekdayOf,
 } from "./field-format";
 import { openInvoice } from "./project-links";
-import { answeredByHand, hiddenByMark, inquiryWaiting, lostAt, replyKey } from "./today";
+import { firstName } from "./project-name";
+import { answeredByHand, heldKey, heldWaiting, hiddenByMark, inquiryWaiting, lostAt, replyKey } from "./today";
 import { draftReplyHref } from "./triage";
 import { fileHref } from "./uploads";
 
@@ -62,6 +63,9 @@ export type NextStepProject = {
   // When each side last wrote (the conversation only, as the board counts it).
   lastInAt?: string;
   lastOutAt?: string;
+  // When the client's newest email that Resend couldn't verify came, held
+  // for the owner to check (heldFromClient).
+  lastHeldAt?: string;
   // The Today rows marked handled or snoozed (src/lib/today.ts): a client's
   // message marked handled there needs no answer here either.
   todayDismissed?: Record<string, string>;
@@ -164,7 +168,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   const page = `/admin/projects/${p.id}`;
   const compose = (template: string) => `${page}?compose=${template}#compose`;
   const tab = (name: string) => `${page}?tab=${name}`;
-  const first = p.clientName?.trim().split(/\s+/)[0] || "the client";
+  const first = firstName(p.clientName) ?? "the client";
   const First = first.charAt(0).toUpperCase() + first.slice(1);
   const { today, sent } = ctx;
   const status = p.status as ClientStatus | undefined;
@@ -197,11 +201,24 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     action: { label: "Write a reply", href: `${page}?tab=messages#compose` },
     handled: replyKey(p.lastInAt ?? ""),
   });
+  // An email from the client's address that Resend couldn't verify, newer
+  // than anything since (heldWaiting in today.ts, as the Today list's
+  // held-reply row, which it shares): the owner checks it's theirs before
+  // answering.
+  const held = (closedAt?: string) =>
+    heldWaiting(p, closedAt) && !hiddenByMark(p.todayDismissed?.[heldKey(p.lastHeldAt ?? "")], today);
+  const check = (): NextStep => ({
+    title: `Check ${first}'s held reply`,
+    detail: `It came from ${first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but Resend couldn't verify it. Check on the thread that it's theirs.`,
+    action: { label: "Open the thread", href: tab("messages") },
+    handled: heldKey(p.lastHeldAt ?? ""),
+  });
 
   if (CLIENT_STATUS_TERMINAL.includes(status as ClientStatus)) {
     if (status === "lost") {
       // A lost lead writing back after the close is the point of the check-in.
       const closedAt = lostAt(p.statusHistory);
+      if (held(closedAt)) return check();
       if (unanswered && (!closedAt || Date.parse(p.lastInAt ?? "") > Date.parse(closedAt))) return answer();
       if (sent.has("re-engagement")) {
         return { title: "Closed as lost", detail: "A check-in went out. If they write back, it shows here." };
@@ -226,9 +243,10 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   // A lead answered outside the site (answeredByHand in today.ts).
   const byHand = answeredByHand(p.todayDismissed);
 
-  // An unanswered client comes before the stage's step. A new inquiry
-  // nothing has gone to yet, and none was marked handled on Today, gets the
-  // inquiry reply.
+  // A held email from the client, then an unanswered client, come before
+  // the stage's step. A new inquiry nothing has gone to yet, and none was
+  // marked handled on Today, gets the inquiry reply.
+  if (held()) return check();
   if (unanswered) {
     const lead = inquiryWaiting(p);
     return lead ? { ...answer(), action: { label: "Draft a reply", href: draftReplyHref(page) } } : answer();

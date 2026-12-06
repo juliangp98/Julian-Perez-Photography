@@ -9,6 +9,11 @@
 // sample of Julian's own writing.
 // The panel says up front what sending the template does to the project (its
 // status, follow-up, date hold) and confirms what moved once it has gone.
+// One conversation per project: once the thread has a subject, the email goes
+// as "Re: <thread subject>" (shown read-only) unless the New subject switch is
+// on, when it goes under the template's or a typed subject and starts a new
+// conversation. When the conversation's subject moved after the page was
+// drawn, the send goes under the newer one and the panel says so.
 
 import { useEffect, useState } from "react";
 import Select from "@/components/ui/fields/Select";
@@ -39,7 +44,14 @@ const NOTHING_TO_ANSWER: Record<string, string> = {
   inquiry: "Their inquiry is answered with the Inquiry reply template, which also moves the project on. Pick it, or add a steer.",
 };
 
+// Why a reply wasn't drafted while the client's newest email is held.
+const heldLine = (first: string) =>
+  `${first}'s newest reply is held. Check it on the thread and confirm it, or add a steer.`;
+
 const input = `${inputClass} text-sm`;
+
+// A subject as two are compared: its runs of spaces as one.
+const oneLine = (subject: string) => subject.replace(/\s+/g, " ").trim();
 
 
 type Moved = {
@@ -72,6 +84,8 @@ export default function ComposeEmail({
   initialTemplateId,
   initialSteer,
   handoff,
+  threadSubject,
+  clientFirst = "The client",
 }: {
   // Opens on this template (and AI steer), as linked from triage or the
   // project's next step.
@@ -89,6 +103,11 @@ export default function ComposeEmail({
   // When true, an "Draft with AI" affordance is offered; otherwise the panel is
   // the static template picker. Mirrors the server's AI configuration.
   aiEnabled?: boolean;
+  // The conversation's subject, without "Re:", when the thread has one.
+  threadSubject?: string;
+  // How the panel names the client (their first name, else their address
+  // before "@").
+  clientFirst?: string;
 }) {
   const router = useRouter();
   // The tokens for one template: the project's, plus the hold this template
@@ -127,6 +146,15 @@ export default function ComposeEmail({
   // Whether the text began as an AI draft: the send records it, so the
   // drafter never takes it for Julian's own writing.
   const [aiDrafted, setAiDrafted] = useState(kept?.aiDrafted ?? false);
+  // The New subject switch, kept with the email.
+  const [newSubject, setNewSubject] = useState(kept?.newSubject ?? false);
+  // The subject the last send went under, when it wasn't the one shown here
+  // (the conversation's moved since the page was drawn).
+  const [sentAs, setSentAs] = useState("");
+  // Whether the typed subject is the one it goes under: always with no
+  // thread subject, else only with the switch on.
+  const ownSubject = !threadSubject || newSubject;
+  const shownSubject = ownSubject ? subject : `Re: ${threadSubject}`;
   // A hand-off (#compose) can come from another tab of the page, where the
   // panel wasn't on screen to scroll to, so it brings itself into view.
   useEffect(() => {
@@ -134,8 +162,10 @@ export default function ComposeEmail({
   }, []);
   // Keep what's been changed for coming back to; a send clears it.
   useEffect(() => {
-    if (touched) composeDraft.set(projectId, keepAs, { templateId, subject, body, instructions, sendKey, aiDrafted });
-  }, [touched, projectId, keepAs, templateId, subject, body, instructions, sendKey, aiDrafted]);
+    if (touched) {
+      composeDraft.set(projectId, keepAs, { templateId, subject, body, instructions, sendKey, aiDrafted, newSubject });
+    }
+  }, [touched, projectId, keepAs, templateId, subject, body, instructions, sendKey, aiDrafted, newSubject]);
 
   // Picking a template shows the email left unsent on it, if there is one;
   // otherwise its fresh fill, which is kept only once it's changed, so
@@ -150,6 +180,7 @@ export default function ComposeEmail({
       setInstructions(left.draft.instructions);
       setSendKey(left.draft.sendKey);
       setAiDrafted(left.draft.aiDrafted ?? false);
+      setNewSubject(left.draft.newSubject ?? false);
       setKeepAs(left.handoff);
       setTouched(true);
       return;
@@ -158,6 +189,7 @@ export default function ComposeEmail({
     setKeepAs(handoff);
     newVersion();
     setAiDrafted(false);
+    setNewSubject(false);
     const t = EMAIL_TEMPLATES.find((x) => x.id === id);
     setSubject(t ? fillTemplate(t.subject, tokensFor(t)) : "");
     setBody(t ? fillTemplate(t.body, tokensFor(t)) : "");
@@ -181,11 +213,16 @@ export default function ComposeEmail({
       const data = await res.json();
       if (data.drafted) {
         setTouched(true);
-        setSubject(data.subject);
+        // A template draft's subject is the New subject value; a reply on a
+        // thread with a subject goes under it, so the typed one stays.
+        if (templateId || !threadSubject) setSubject(data.subject);
         setBody(data.body);
         newVersion();
         setAiDrafted(true);
         setStatus("drafted");
+      } else if (data.reason === "held") {
+        setMessage(heldLine(clientFirst));
+        setStatus("error");
       } else if (data.reason && NOTHING_TO_ANSWER[data.reason as string]) {
         setMessage(NOTHING_TO_ANSWER[data.reason as string]);
         setStatus("error");
@@ -199,10 +236,11 @@ export default function ComposeEmail({
   }
 
   async function send() {
-    if (!subject.trim() || !body.trim() || status === "sending") return;
+    if ((ownSubject && !subject.trim()) || !body.trim() || status === "sending") return;
     // Anything still in brackets (an unfilled token, a template's prompt, a
-    // placeholder the AI left) is filled in before it goes.
-    const unfilled = unfilledParts(`${subject}\n${body}`);
+    // placeholder the AI left) is filled in before it goes. The thread's own
+    // subject went out already, so only a typed one is checked.
+    const unfilled = unfilledParts(`${ownSubject ? subject : ""}\n${body}`);
     if (unfilled.length) {
       setMessage(`Fill these in first: ${unfilled.join(", ")}.`);
       setStatus("error");
@@ -212,6 +250,7 @@ export default function ComposeEmail({
     setMessage("");
     setSentNote("");
     setNotMovedNote("");
+    setSentAs("");
     try {
       const res = await fetch("/api/admin/send-email", {
         method: "POST",
@@ -219,7 +258,8 @@ export default function ComposeEmail({
         body: JSON.stringify({
           projectId,
           templateId: templateId || undefined,
-          subject,
+          ...(ownSubject ? { subject } : {}),
+          newSubject: !!threadSubject && newSubject,
           body,
           idempotencyKey: sendKey,
           aiDrafted: aiDrafted || undefined,
@@ -238,6 +278,9 @@ export default function ComposeEmail({
       }
       setSentNote(movedLine(json.moved));
       setNotMovedNote(notMovedLine("The email went", json.notMoved));
+      if (typeof json.subject === "string" && oneLine(json.subject) !== oneLine(shownSubject)) {
+        setSentAs(json.subject);
+      }
       // What was sent is gone from the kept email; one kept on another
       // template stays for later.
       if (touched || composeDraft.peek(projectId)?.draft.templateId === templateId) {
@@ -247,6 +290,9 @@ export default function ComposeEmail({
       setStatus("sent");
       newVersion();
       setAiDrafted(false);
+      // A new subject has become the conversation's, so the next email goes
+      // on it.
+      setNewSubject(false);
       router.refresh();
     } catch {
       setMessage("Couldn't reach the site. Check your connection and try again.");
@@ -313,17 +359,36 @@ export default function ComposeEmail({
             </p>
           </div>
         )}
-        <input
-          value={subject}
-          onChange={(e) => {
-            setTouched(true);
-            setSubject(e.target.value);
-            newVersion();
-          }}
-          placeholder="Subject"
-          aria-label="Subject"
-          className={input}
-        />
+        {ownSubject ? (
+          <input
+            value={subject}
+            onChange={(e) => {
+              setTouched(true);
+              setSubject(e.target.value);
+              newVersion();
+            }}
+            placeholder={threadSubject ? "New subject" : "Subject"}
+            aria-label="Subject"
+            className={input}
+          />
+        ) : (
+          <input value={shownSubject} readOnly aria-label="Subject" className={`${input} bg-background text-muted`} />
+        )}
+        {threadSubject && (
+          <label className="flex items-center gap-2 text-sm text-muted">
+            <input
+              type="checkbox"
+              checked={newSubject}
+              onChange={(e) => {
+                setTouched(true);
+                setNewSubject(e.target.checked);
+                newVersion();
+              }}
+            />
+            New subject
+            <span className="text-xs">(starts a new conversation in their inbox)</span>
+          </label>
+        )}
         <textarea
           value={body}
           onChange={(e) => {
@@ -349,13 +414,13 @@ export default function ComposeEmail({
         <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={send}
-            disabled={!hasEmail || !subject.trim() || !body.trim()}
+            disabled={!hasEmail || (ownSubject && !subject.trim()) || !body.trim()}
             loading={status === "sending"}
             loadingLabel="Sending…"
           >
             Send to client
           </Button>
-          <CopyButton text={`Subject: ${subject}\n\n${body}`} />
+          <CopyButton text={`Subject: ${shownSubject}\n\n${body}`} />
           {!hasEmail && (
             <span className="text-xs text-muted">
               No email on file for this client.
@@ -366,6 +431,9 @@ export default function ComposeEmail({
             ok={sentNote ? `Sent to the client. ${sentNote}` : "Sent to the client."}
             error={message || "Something went wrong. Try again."}
           />
+          {status === "sent" && sentAs && (
+            <FormStatus state="ok" ok={`Sent as "${sentAs}", on the conversation.`} className="basis-full" />
+          )}
           {status === "sent" && notMovedNote && (
             <FormStatus state="error" error={notMovedNote} className="basis-full" />
           )}

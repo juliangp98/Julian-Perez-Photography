@@ -1252,9 +1252,11 @@ export type ClientRecordFull = ClientRecordSafe & {
   // Today rows marked handled ("handled") or snoozed (until a calendar day),
   // by row key (src/lib/today.ts).
   todayDismissed?: Record<string, string>;
-  // When each side last wrote (listClients only, from client_last_contact).
+  // When each side last wrote, and when the client's newest held email came
+  // (listClients only, from client_last_contact).
   lastInAt?: string;
   lastOutAt?: string;
+  lastHeldAt?: string;
   // What the AI tools saved (getClientFull only).
   aiResults?: AiResults;
   // Notes from calls with the client (getClientFull only).
@@ -1284,25 +1286,46 @@ export async function listClients(): Promise<ClientRecordFull[]> {
   }));
 }
 
-// When each side last wrote, by project (the client_last_contact view). The
-// board reads it in one extra query; before the view exists it's empty.
+// Whether the view has last_held_at (the newest email from the client's
+// address held for the owner to check). A deploy before its SQL reads the
+// view without it, noted once, and Today simply has no held-reply row.
+let viewHasHeldAt = true;
+
+// When each side last wrote, and the client's newest held email, by project
+// (the client_last_contact view). The board reads it in one extra query;
+// before the view exists it's empty.
 async function lastContactByProject(): Promise<
-  Map<string, { lastInAt?: string; lastOutAt?: string }>
+  Map<string, { lastInAt?: string; lastOutAt?: string; lastHeldAt?: string }>
 > {
-  const { data, error } = await db()
-    .from("client_last_contact")
-    .select("project_id, last_in_at, last_out_at");
+  const read = () =>
+    db()
+      .from("client_last_contact")
+      .select(`project_id, last_in_at, last_out_at${viewHasHeldAt ? ", last_held_at" : ""}`);
+  let { data, error } = await read();
+  if (viewHasHeldAt && missingColumn(error, /\blast_held_at\b/)) {
+    viewHasHeldAt = false;
+    ({ data, error } = await read());
+  }
   if (error) {
     if (error.code === "42P01" || /client_last_contact/.test(error.message ?? "")) {
       return new Map();
     }
     throw error;
   }
-  type Row = { project_id: string; last_in_at: string | null; last_out_at: string | null };
+  type Row = {
+    project_id: string;
+    last_in_at: string | null;
+    last_out_at: string | null;
+    last_held_at?: string | null;
+  };
   return new Map(
-    ((data as Row[] | null) ?? []).map((r) => [
+    ((data as unknown as Row[] | null) ?? []).map((r) => [
       r.project_id,
-      { lastInAt: r.last_in_at ?? undefined, lastOutAt: r.last_out_at ?? undefined },
+      {
+        lastInAt: r.last_in_at ?? undefined,
+        lastOutAt: r.last_out_at ?? undefined,
+        lastHeldAt: r.last_held_at ?? undefined,
+      },
     ]),
   );
 }

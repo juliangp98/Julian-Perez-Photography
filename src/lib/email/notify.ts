@@ -9,10 +9,12 @@ import {
   type NotificationItem,
 } from "./email-templates";
 import { sendEmail } from "./send";
+import type { OwnerSettings } from "./email-helpers";
 import { getSiteSettings } from "@/lib/content";
 
 // Where the owner's alerts go: INQUIRY_TO, else the studio address in Sanity.
-export function ownerAddress(settings: { contactEmail: string }): string {
+// Every address of his own is ownerAddresses (email-helpers.ts).
+export function ownerAddress(settings: OwnerSettings): string {
   return process.env.INQUIRY_TO || settings.contactEmail;
 }
 

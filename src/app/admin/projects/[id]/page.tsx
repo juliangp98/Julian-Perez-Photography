@@ -49,7 +49,9 @@ import Button, { buttonClass } from "@/components/ui/Button";
 import { RailCard, Detail } from "@/components/ui/RailCard";
 import Panel from "@/components/ui/Panel";
 import MessageThread from "@/components/messages/MessageThread";
-import { isConversation, listProjectMessages, ensureReplyToken, sentEmail } from "@/lib/messages";
+import { listProjectMessages, listThreadRows, ensureReplyToken, sentEmail } from "@/lib/messages";
+import { heldFromClient, isConversation } from "@/lib/message-visibility";
+import { clientFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
 import { isCurrent } from "@/lib/ai/project-context";
 import { logAddress } from "@/lib/email/inbound";
@@ -113,21 +115,31 @@ export default async function AdminProjectDetailPage({
   const savedBrief = record?.aiResults?.["shoot-brief"];
   const briefCurrent = isCurrent(savedBrief, record?.questionnaireSnapshot);
   const ai = aiEnabled();
-  const [messages, replyToken] = record
-    ? await Promise.all([listProjectMessages(record.id), ensureReplyToken(record.id)])
-    : [[], null];
+  // The thread in full, and its light read (listThreadRows): the project's
+  // people, for the confirm buttons, and the conversation's subject, which
+  // Compose sends under, read as a send reads it.
+  const [messages, replyToken, thread] = record
+    ? await Promise.all([listProjectMessages(record.id), ensureReplyToken(record.id), listThreadRows(record.id)])
+    : [[], null, null];
   const filingAddress = replyToken ? logAddress(replyToken) : undefined;
-  // The conversation as the board counts it: when each side last wrote, and
-  // the templates that have gone out (one whose email bounced or failed
+  // The conversation as the board counts it: when each side last wrote, when
+  // the client's newest held email came (as client_last_contact reads it),
+  // and the templates that have gone out (one whose email bounced or failed
   // doesn't count).
   const conversation = messages.filter((m) => isConversation(m, record?.email));
   const lastInAt = conversation.filter((m) => m.direction === "in").at(-1)?.sentAt;
   const lastOutAt = conversation.filter((m) => m.direction === "out").at(-1)?.sentAt;
+  const lastHeldAt = messages.filter((m) => heldFromClient(m, record?.email)).at(-1)?.sentAt;
   const sent = sentTemplates(messages.map(sentEmail), record?.statusHistory);
   const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
+  const currentSubject = thread ? threadSubject(thread.rows, thread.people) : undefined;
+  // When the page was drawn, for the Release button's 30 days. A server
+  // component renders once per request, so this is stable for the page.
+  // eslint-disable-next-line react-hooks/purity
+  const drawnAt = Date.now();
   const next = record
     ? ownerNextStep(
-        { ...record, lastInAt, lastOutAt },
+        { ...record, lastInAt, lastOutAt, lastHeldAt },
         { today, sent, questionnaire: hasQuestionnaire, turnaroundDays: service?.turnaroundDays },
       )
     : undefined;
@@ -262,6 +274,7 @@ export default async function AdminProjectDetailPage({
                   viewer="owner"
                   clientLabel={record.clientName || record.email || "Client"}
                   clientEmail={record.email}
+                  owner={thread ? { projectId: record.id, people: thread.people, now: drawnAt } : undefined}
                 />
                 {filingAddress && (
                   <div className="mt-4">
@@ -311,6 +324,8 @@ export default async function AdminProjectDetailPage({
                   context={emailContext}
                   sendPlans={sendPlans}
                   aiEnabled={ai}
+                  threadSubject={currentSubject}
+                  clientFirst={thread ? clientFirst(thread.people.client) : undefined}
                 />
               </div>
             </div>

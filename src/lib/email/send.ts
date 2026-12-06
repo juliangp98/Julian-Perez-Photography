@@ -3,24 +3,40 @@
 // transient failures, keeps the subject on one line, always carries a plain-
 // text part, and keeps non-production builds away from real recipients. Mail
 // to clients comes from Julian (resendFrom); the site's alerts to him from
-// noreply@ (alertsFrom). Every send carries the site's marker header, so one
+// noreply@ (alertsFrom), or under the name of whoever's message an alert
+// carries (siteFrom). Every send carries the site's marker header, so one
 // that comes back in is never sent on, and none goes to the site's own reply
-// addresses. A send on a project's thread also gets the project's reply
-// address and is recorded in client_messages, failures included.
+// addresses.
+//
+// A send with an idempotency key goes once: a row already holding the key
+// means it went, so it isn't sent again, and Resend's answer to a key reused
+// with a different body reads as already sent, never as refused.
+//
+// A send on a project's thread gets the project's reply address, the
+// In-Reply-To and References that keep the conversation together in the
+// client's mailbox and in Julian's Gmail (src/lib/email/thread-mail.ts), and,
+// when asked, the conversation's subject ("Re: <thread subject>"). It is
+// recorded in client_messages, failures included unless the caller keeps its
+// own record of them.
 
 import { Resend, type CreateEmailOptions } from "resend";
 import * as Sentry from "@sentry/nextjs";
-import { alertsFrom, resendFrom } from "./email-helpers";
+import { alertsFrom, resendFrom, siteFrom } from "./email-helpers";
 import { addressOf, inboundDomain, replyAddress, SITE_MAIL_HEADER } from "./inbound";
+import { lateIdRow, threadHeaders, threadReferences, threadSubject, type ThreadRow } from "./thread-mail";
 import { TransientError, withRetry } from "@/lib/retry";
 import {
   ensureReplyToken,
-  lastMessageId,
+  findSendByKey,
+  listThreadRows,
+  noteMessageId,
   recordMessage,
+  type MessageAttachment,
   type MessageKind,
+  type ThreadRead,
 } from "@/lib/messages";
 
-export type EmailFailure = "not-configured" | "rejected" | "network" | "own-address";
+export type EmailFailure = "not-configured" | "rejected" | "network" | "own-address" | "already-sent";
 
 export class EmailError extends Error {
   name = "EmailError";
@@ -38,6 +54,7 @@ export function describeEmailFailure(err: unknown): string {
   if (err.reason === "not-configured") return "email isn't set up on this site yet";
   if (err.reason === "rejected") return `Resend refused it (${err.message})`;
   if (err.reason === "own-address") return "it was addressed to one of the site's own reply addresses";
+  if (err.reason === "already-sent") return "it may have gone already, so check the thread";
   return "Resend couldn't be reached, so try again in a minute";
 }
 
@@ -54,15 +71,49 @@ export type OutgoingEmail = {
   // Who it's from: Julian, for mail to clients (the default), or the site,
   // for its alerts to him.
   sender?: "client" | "site";
+  // For site mail only: the name it goes out under in place of the studio's,
+  // for an alert that carries someone's message ("Avery via the site"). From
+  // is then siteFrom(fromName), at the alerts address.
+  fromName?: string;
+  // Whether a send that fails is recorded on the thread as a failed row
+  // (the default). A caller that records its own copy of a failure, as a
+  // relay holding Julian's reply does, passes false.
+  recordFailure?: boolean;
   // A client-facing email that belongs on a project's thread.
   // `template` is the pipeline template a composed email started from, and
-  // `aiDrafted` says it began as an AI draft.
-  thread?: { projectId: string; kind: MessageKind; template?: string; aiDrafted?: boolean };
+  // `aiDrafted` says it began as an AI draft. `subject: "thread"` sends it as
+  // "Re: <thread subject>" when the conversation has one (the given subject
+  // otherwise); "own" (the default) always sends the given subject.
+  // `ownerMessageId` is the id that stands for it in Julian's Gmail (his
+  // original behind a relay). `rows` is the thread as listThreadRows read it,
+  // from a caller that already read it, so one read serves the headers and
+  // the subject. `files` are the files the row lists (a relay's), and
+  // `detail` the note a sent row carries.
+  thread?: {
+    projectId: string;
+    kind: MessageKind;
+    template?: string;
+    aiDrafted?: boolean;
+    subject?: "thread" | "own";
+    ownerMessageId?: string;
+    rows?: ThreadRead;
+    files?: MessageAttachment[];
+    detail?: string;
+  };
 };
+
+// What a send returns: Resend's id (null when Resend isn't configured outside
+// production, or when a repeat's row was recorded without one), and whether
+// it was a repeat of a send that already went under the same key.
+export type SendResult = { id: string | null; repeated?: boolean };
 
 // Resend error names that mean "try again shortly" rather than "this send is
 // wrong". Quota errors are 429s too but won't clear within a retry.
 const TRANSIENT_NAMES = new Set(["rate_limit_exceeded", "concurrent_idempotent_requests"]);
+
+// How long a send waits for Resend to name the Message-ID of the thread's
+// newest send before going without it.
+const LATE_ID_MS = 2000;
 
 // A real deploy (Vercel production, or a self-hosted production server) sends
 // as addressed. Anything else (a preview deploy, or a local server with real
@@ -90,12 +141,14 @@ function oneLine(subject: string): string {
   return subject.replace(/\s+/g, " ").trim();
 }
 
-// Sends one email and returns Resend's id. Returns `{ id: null }` only when
-// Resend isn't configured outside production, where the message is logged
-// instead. Throws EmailError otherwise, so a failed send can't pass as sent.
-export async function sendEmail(email: OutgoingEmail): Promise<{ id: string | null }> {
+// Sends one email and returns Resend's id. Returns `{ id: null }` when Resend
+// isn't configured outside production, where the message is logged instead.
+// A send repeated under a key that already went returns that send's id
+// without sending. Throws EmailError otherwise, so a failed send can't pass as
+// sent.
+export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
   const apiKey = process.env.RESEND_API_KEY;
-  const subject = oneLine(email.subject);
+  let subject = oneLine(email.subject);
 
   if (!apiKey) {
     if (process.env.NODE_ENV === "production") {
@@ -109,12 +162,20 @@ export async function sendEmail(email: OutgoingEmail): Promise<{ id: string | nu
     return { id: null };
   }
 
-  const envelope = email.thread ? await threadEnvelope(email.thread.projectId) : {};
+  // A send repeated under its key: the first one went, so this one doesn't.
+  if (email.idempotencyKey) {
+    const went = await sendUnderKey(email.idempotencyKey);
+    if (went) return { id: went.resendId, repeated: true };
+  }
+
+  const resend = new Resend(apiKey);
+  const envelope = email.thread ? await threadEnvelope(resend, email.thread) : {};
+  if (email.thread?.subject === "thread" && envelope.subject) subject = oneLine(`Re: ${envelope.subject}`);
   const replyTo = envelope.replyTo ?? email.replyTo;
   const headers: Record<string, string> = { ...email.headers, ...envelope.headers, [SITE_MAIL_HEADER]: "site" };
   const redirect = safetyRecipient();
   const payload: CreateEmailOptions = {
-    from: email.sender === "site" ? alertsFrom() : resendFrom(),
+    from: email.sender === "site" ? (email.fromName ? siteFrom(email.fromName) : alertsFrom()) : resendFrom(),
     to: redirect ?? email.to,
     subject: redirect ? `[preview → ${[email.to].flat().join(", ")}] ${subject}` : subject,
     text: email.text,
@@ -133,11 +194,14 @@ export async function sendEmail(email: OutgoingEmail): Promise<{ id: string | nu
       kind: email.thread.kind,
       template: email.thread.template,
       aiDrafted: email.thread.aiDrafted,
+      ownerMessageId: email.thread.ownerMessageId,
       fromAddr: payload.from,
       toAddr: [email.to].flat().join(", "),
       subject,
       bodyText: email.text,
       inReplyTo: headers["In-Reply-To"],
+      attachments: email.thread.files,
+      statusDetail: email.thread.detail,
       // Only a send that went out claims the key, so a retry after a failure
       // is still recorded.
       idempotencyKey: fields.status === "sent" ? email.idempotencyKey : undefined,
@@ -154,11 +218,22 @@ export async function sendEmail(email: OutgoingEmail): Promise<{ id: string | nu
     if (toOwnAddress([email.to, email.bcc ?? []].flat())) {
       throw new EmailError("own-address", "addressed to the site's own reply address");
     }
-    const sent = await deliver(apiKey, payload, email.idempotencyKey);
+    const sent = await deliver(resend, payload, email.idempotencyKey);
     await record({ resendId: sent.id, status: "sent" });
     return sent;
   } catch (err) {
-    if (err instanceof EmailError) await record({ status: "failed", statusDetail: err.message });
+    // Resend knows the key from a send with another body: that send went.
+    // The row holding the key names it; with none, nothing is recorded and
+    // the caller hears it may have gone already.
+    if (err instanceof EmailError && err.reason === "already-sent") {
+      const went = email.idempotencyKey ? await sendUnderKey(email.idempotencyKey) : null;
+      if (went) return { id: went.resendId, repeated: true };
+      Sentry.captureException(err, { tags: { route: "email/send", stage: "repeat-key" }, level: "warning" });
+      throw err;
+    }
+    if (err instanceof EmailError && email.recordFailure !== false) {
+      await record({ status: "failed", statusDetail: err.message });
+    }
     throw err;
   }
 }
@@ -168,35 +243,101 @@ function toOwnAddress(recipients: string[]): boolean {
   return !!domain && recipients.some((r) => addressOf(r).endsWith(`@${domain}`));
 }
 
-// The reply address and reply headers for a project's next email. Best effort:
-// a store hiccup sends the email without them rather than not at all.
-async function threadEnvelope(
-  projectId: string,
-): Promise<{ replyTo?: string; headers?: Record<string, string> }> {
+// The row holding a send's key, when there is one. Best effort: a store
+// hiccup reads as no row, and Resend's own key check still keeps a repeat
+// with the same body to one send.
+async function sendUnderKey(key: string) {
   try {
-    const [token, previous] = await Promise.all([
-      ensureReplyToken(projectId),
-      lastMessageId(projectId),
-    ]);
-    return {
-      replyTo: token ? replyAddress(token) : undefined,
-      headers: previous ? { "In-Reply-To": previous, References: previous } : undefined,
-    };
+    return await findSendByKey(key);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "email/send", stage: "key-check" }, level: "warning" });
+    return null;
+  }
+}
+
+type Envelope = { replyTo?: string; headers?: Record<string, string>; subject?: string };
+
+// The reply address, reply headers and conversation subject for a project's
+// next email, in three independent parts: the reply token, the thread's rows
+// and ids, and the late Message-ID of its newest send. Best effort: a failure
+// in one never drops the others, and the email goes without what failed
+// rather than not at all, so reply+ is always kept when it can be.
+async function threadEnvelope(resend: Resend, thread: NonNullable<OutgoingEmail["thread"]>): Promise<Envelope> {
+  const [replyTo, conversation] = await Promise.all([threadReplyTo(thread.projectId), threadConversation(resend, thread)]);
+  return { replyTo, ...conversation };
+}
+
+async function threadReplyTo(projectId: string): Promise<string | undefined> {
+  try {
+    const token = await ensureReplyToken(projectId);
+    return token ? replyAddress(token) : undefined;
   } catch (err) {
     Sentry.captureException(err, {
       tags: { route: "email/send", stage: "thread" },
       level: "warning",
     });
+    return undefined;
+  }
+}
+
+// In-Reply-To and References for mail to the client, and the thread subject,
+// from the caller's read of the thread or a fresh one.
+async function threadConversation(
+  resend: Resend,
+  thread: NonNullable<OutgoingEmail["thread"]>,
+): Promise<Pick<Envelope, "headers" | "subject">> {
+  let read: ThreadRead;
+  try {
+    read = thread.rows ?? (await listThreadRows(thread.projectId));
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "email/send", stage: "thread-rows" }, level: "warning" });
+    return {};
+  }
+  const rows = await withLateId(resend, read);
+  try {
+    return {
+      headers: threadHeaders(threadReferences(rows, { to: "client" }, read.people)),
+      subject: threadSubject(rows, read.people),
+    };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "email/send", stage: "thread-rows" }, level: "warning" });
     return {};
   }
 }
 
+// The thread's rows with the Message-ID of its newest send filled in, when
+// that send is what the client last received and its id hasn't arrived yet
+// (lateIdRow): Resend is asked once, for up to LATE_ID_MS, and an id it names
+// is used and saved. A 404, a network error or the wait running out is
+// reported, and the newest row that has an id is used instead; an id Resend
+// doesn't have yet falls back the same way, silently.
+async function withLateId(resend: Resend, read: ThreadRead): Promise<ThreadRow[]> {
+  const late = lateIdRow(read.rows, read.people);
+  const resendId = late?.resendId;
+  if (!late || !resendId) return read.rows;
+  let found: string;
+  try {
+    const { data, error } = await resend.emails.get(resendId, { signal: AbortSignal.timeout(LATE_ID_MS) });
+    if (error) throw new Error(`Resend didn't give the email (${error.statusCode ?? "no answer"}): ${error.message}`);
+    found = typeof data?.message_id === "string" ? data.message_id.trim() : "";
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "email/send", stage: "late-id" }, level: "warning" });
+    return read.rows;
+  }
+  if (!found) return read.rows;
+  try {
+    await noteMessageId(resendId, found);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "email/send", stage: "late-id" }, level: "warning" });
+  }
+  return read.rows.map((r) => (r.id === late.id ? { ...r, messageId: found } : r));
+}
+
 async function deliver(
-  apiKey: string,
+  resend: Resend,
   payload: CreateEmailOptions,
   idempotencyKey?: string,
 ): Promise<{ id: string }> {
-  const resend = new Resend(apiKey);
   try {
     return await withRetry(async () => {
       const { data, error } = await resend.emails.send(
@@ -204,6 +345,7 @@ async function deliver(
         idempotencyKey ? { idempotencyKey } : undefined,
       );
       if (!error) return { id: data.id };
+      if (error.name === "invalid_idempotent_request") throw new EmailError("already-sent", error.message);
       const transient =
         error.statusCode === null ||
         (error.statusCode ?? 0) >= 500 ||

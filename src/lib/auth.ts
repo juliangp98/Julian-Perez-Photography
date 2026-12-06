@@ -181,12 +181,16 @@ export const verifySessionToken = (t: string) => verify(t, "session");
 export type AdminClaims = { email: string };
 export type AdminMagicClaims = AdminClaims & { next?: string };
 
-export function isAdminEmail(email: string): boolean {
-  const allowed = (process.env.ADMIN_EMAIL || "")
+// Every address in ADMIN_EMAIL, trimmed and in lower case.
+export function adminEmails(): string[] {
+  return (process.env.ADMIN_EMAIL || "")
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
-  return allowed.includes(email.trim().toLowerCase());
+}
+
+export function isAdminEmail(email: string): boolean {
+  return adminEmails().includes(email.trim().toLowerCase());
 }
 
 export function isAdminConfigured(): boolean {
