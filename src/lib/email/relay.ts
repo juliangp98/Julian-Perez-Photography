@@ -73,10 +73,9 @@ async function recordMessageId(resendId: string, messageId: unknown) {
 
 export async function handleWebhookEvent(event: WebhookEventPayload, origin: string) {
   if (event.type === "email.received") return handleReceived(event.data, origin);
-  // Every sending event carries the send's Message-ID (the SDK's types don't
-  // name it yet), email.sent included.
-  if ("email_id" in event.data) {
-    await recordMessageId(event.data.email_id, (event.data as { message_id?: unknown }).message_id);
+  // Every sending event carries the send's Message-ID, email.sent included.
+  if ("email_id" in event.data && "message_id" in event.data) {
+    await recordMessageId(event.data.email_id, event.data.message_id);
   }
   const status = DELIVERY_STATUS[event.type];
   if (!status || !("email_id" in event.data)) return;
@@ -123,7 +122,7 @@ export async function reconcileUnsettledSends(): Promise<number> {
   let settled = 0;
   for (const id of ids) {
     const { data } = await resend.emails.get(id);
-    if (data) await recordMessageId(id, (data as { message_id?: unknown }).message_id);
+    if (data) await recordMessageId(id, data.message_id);
     const status = data && LAST_EVENT_STATUS[data.last_event];
     if (status && (await updateMessageStatus(id, status))) settled++;
   }
