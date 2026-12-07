@@ -145,8 +145,12 @@ test.describe("who a From line names", () => {
       expect(singleSender(line, envelope), line).toBe(false);
       expect(storedFrom(line, envelope, false), line).toBe(envelope);
     }
-    // Decoded, an address can stand outside the comment the encoded "(" opens.
-    expect(singleSender("=?utf-8?q?x_=40evil.test_=28?= <client@example.com> =?utf-8?q?=29?=", envelope)).toBe(false);
+    // Decoded, an address can stand before the comment an encoded "(" opens,
+    // which swallows the one the line ends with: only the decoded reading
+    // finds it.
+    const swallowed = "=?utf-8?q?x_=40evil.test_=28?= <client@example.com>";
+    expect(addressOf(swallowed)).toBe(envelope);
+    expect(singleSender(swallowed, envelope)).toBe(false);
     // An encoded comma, colon or angle brackets in a name are only part of
     // it: still one sender, though the decoded line reads as a list or group.
     const names: [string, string][] = [

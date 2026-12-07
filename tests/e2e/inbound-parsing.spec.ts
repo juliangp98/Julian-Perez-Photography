@@ -175,8 +175,10 @@ test("a reply answered inside or below its quote is told apart from one with no 
     `${header}\n\n> Can we do Saturday?`,
     `${header}\n\n> Can we do Saturday?\n> [image: logo.png]\n[image: shot.png]`,
     `${header}\n\n> Can we do Saturday?\n\n-- \nJulian Perez\nJulian Perez Photography`,
-    // Outlook's block leaves the old message unquoted: no answer is read in it.
-    "From: Avery\nSent: Monday\n\nThe old message.",
+    // Outlook's block or a separator leaves the old message unquoted, earlier
+    // quotes and all: no answer is read in it.
+    "From: Avery\nSent: Monday\n\n> An older quote\nThe old message.",
+    "-----Original Message-----\nFrom: Avery\n> earlier\nOld text.",
     "No quote at all.",
   ]) {
     expect(answeredInQuote(text, alerts), text).toBe(false);
@@ -187,8 +189,13 @@ test("lines that only stand for an image in the body are no text", () => {
   expect(withoutImagePlaceholders("[image: image.png]\r\n")).toBe("");
   expect(withoutImagePlaceholders("[cid:image001.png@01DB2C3D.4E5F6A70]")).toBe("");
   expect(withoutImagePlaceholders("Here's the plan:\n[image: plan.png]\n\n\nThanks")).toBe("Here's the plan:\n\nThanks");
+  // Several on a line, side by side or apart, and a linked one.
+  expect(withoutImagePlaceholders("[image: image.png][image: image.png]")).toBe("");
+  expect(withoutImagePlaceholders("[image: a.png] [image: b.png]\n[cid:c.png@x]")).toBe("");
+  expect(withoutImagePlaceholders("[image: Julian Perez Photography] <https://julianperezphotography.com>")).toBe("");
   // A placeholder inside a sentence is the sender's own text.
   expect(withoutImagePlaceholders("See [image: plan.png] above.")).toBe("See [image: plan.png] above.");
+  expect(withoutImagePlaceholders("[image: plan.png] is the plan.")).toBe("[image: plan.png] is the plan.");
 });
 
 test("HTML-only answers written between or below quotes are kept, and a quote at the end is cut", () => {

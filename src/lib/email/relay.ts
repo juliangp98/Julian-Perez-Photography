@@ -523,15 +523,16 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // anything that wasn't sent or that went out with an alert's text. His text
 // is what stands above the quote, without the lines that only stand for an
 // image in the body (Gmail's "[image: …]"). With none, the files he attached
-// are the message ("Attached: …"); a photo pasted in the body alone can't go
-// (his relays leave those out), nor can words written inside or below the
-// quote, so he is told; with nothing at all there is nothing to record.
+// are the message ("Attached: …"). What would go to the client can't when
+// it is only a photo pasted in the body (his relays leave those out) or
+// when he wrote inside or below the quote, whatever stands above it (the
+// relay would carry none of those words), so he is told; with nothing at
+// all there is nothing to record.
 async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: OwnerSettings, origin: string) {
   const alerts = alertsAddress();
   const own = withoutImagePlaceholders(stripQuoted(mail.text, alerts));
-  const inQuote = !own && answeredInQuote(mail.text, alerts);
-  const body =
-    own || (mail.files.length && !inQuote ? `Attached: ${mail.files.map((f) => f.filename).join(", ")}.` : "");
+  const body = own || (mail.files.length ? `Attached: ${mail.files.map((f) => f.filename).join(", ")}.` : "");
+  const inQuote = answeredInQuote(mail.text, alerts);
   if (!body && !mail.skippedImage && !inQuote) return;
   const people = threadPeople(project);
   const first = clientFirst(people.client);
@@ -564,10 +565,12 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     noticeOwner(project, mail.key, [reasons.held, reasons.others, reasons.alertWent, reasons.notSent, reasons.refused], origin);
   const row = { ...receivedRow(project, mail), direction: "out" as const, bodyText: body };
 
-  // Filed: it reached the client already, or reply+ was only a hidden copy.
-  // Only an image in its body: nothing to file.
+  // Filed: it reached the client already, or reply+ was only a hidden copy,
+  // so the client has all of it. With nothing above the quote and no files
+  // there is nothing to file, but the notice still says when the alert's
+  // text went straight to someone.
   if (mail.hidden || reached) {
-    if (!body) return;
+    if (!body) return reasons.alertWent ? notice() : undefined;
     const filed = await recordMessage({
       ...row,
       kind: "imported",
@@ -594,7 +597,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   const fail = async (detail: string) =>
     counted(!!(await recordMessage({ ...relayRow, status: "failed", statusDetail: detail })));
 
-  if (!body) {
+  if (inQuote || !body) {
     const why = inQuote ? ALERT_FRAGMENTS.answeredInQuote : ALERT_FRAGMENTS.onlyImage;
     if (!(await fail(`Not sent: ${why}`))) return;
     reasons.notSent = `It wasn't sent: ${why}`;

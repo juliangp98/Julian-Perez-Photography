@@ -50,8 +50,9 @@ export function addressOf(value: string): string {
 //   - a mail parser reading the line as it arrived finds exactly one
 //     mailbox, that same one, and no group, and reading it decoded finds no
 //     other mailbox (a quoted local part or a domain literal can hide a
-//     second mailbox from the count above; an encoded ":" or "<" in a name is
-//     only part of the name, though the decoded line reads as a group);
+//     second mailbox from the count above). Decoded, an encoded ":" in a name
+//     reads as a group and an encoded "<…>" as an address with no "@"; both
+//     are only part of the name, so neither counts;
 //   - when the caller counted the message's From fields (countFromFields),
 //     there was exactly one.
 // It runs on the whole line as it arrived, never a cut of it.
@@ -276,21 +277,27 @@ export function answeredInQuote(text: string, alertsAddress?: string): boolean {
   if (first < 0) return false;
   for (const line of below.slice(first + 1)) {
     if (/^--\s*$/.test(line)) return false;
-    if (line.trim() && !/^\s*>/.test(line) && !IMAGE_PLACEHOLDER.test(line)) return true;
+    if (line.trim() && !/^\s*>/.test(line) && !placeholderLine(line)) return true;
   }
   return false;
 }
 
-// A line that only stands for an image in the body of the email: Gmail's
-// "[image: photo.jpg]" and Outlook's "[cid:image001.png@01DB…]".
-const IMAGE_PLACEHOLDER = /^\s*(?:\[image: [^\]\n]*\]|\[cid:[^\]\n]*\])\s*$/i;
+// What stands for an image in the body of the email in its text: Gmail's
+// "[image: photo.jpg]", with the link after it when the image is one, and
+// Outlook's "[cid:image001.png@01DB…]".
+const IMAGE_PLACEHOLDERS = /\[image: [^\]\n]*\](?:[ \t]*<[^<>\s]+>)?|\[cid:[^\]\n]*\]/gi;
 
-// Text without the lines that only stand for an image in the body, so a
-// reply whose own text is only those has none.
+// Whether a line holds nothing but such placeholders, one or several.
+function placeholderLine(line: string): boolean {
+  return !!line.trim() && !line.replace(IMAGE_PLACEHOLDERS, "").trim();
+}
+
+// Text without the lines that only stand for images in the body, so a reply
+// whose own text is only those has none.
 export function withoutImagePlaceholders(text: string): string {
   return text
     .split("\n")
-    .filter((line) => !IMAGE_PLACEHOLDER.test(line))
+    .filter((line) => !placeholderLine(line))
     .join("\n")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
     .trim();

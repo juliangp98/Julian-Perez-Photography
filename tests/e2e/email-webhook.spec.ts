@@ -2533,12 +2533,13 @@ test.describe("answers with only files, and photos in the body", () => {
     fakes,
   }) => {
     const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
-    // Gmail's text holds a placeholder line where the image sits.
+    // Gmail's text holds a placeholder where each image sits, two pasted
+    // side by side on one line.
     const pasted = await receive(adminRequest, fakes, p, {
       from: ADMIN,
-      text: `[image: shot.png]\r\n\r\n${QUOTE_ONLY}`,
-      html: `<div>${shown("shot")}</div><blockquote>Can you send the contract?</blockquote>`,
-      files: [photo("shot", 2_000_000)],
+      text: `[image: shot.png][image: shot-2.png]\r\n\r\n${QUOTE_ONLY}`,
+      html: `<div>${shown("shot", "shot-2")}</div><blockquote>Can you send the contract?</blockquote>`,
+      files: [photo("shot", 2_000_000), photo("shot-2", 2_000_000)],
       authentication: VERIFIED,
     });
     expect(await keyed(p, pasted)).toMatchObject({
@@ -2576,7 +2577,11 @@ test.describe("answers with only files, and photos in the body", () => {
     }
     calls = await fakes.calls("resend");
     expect(sentTo(calls, p.email)).toHaveLength(1);
-    expect(noticesTo(calls)).toHaveLength(1);
+    // The hidden copy went to the venue with the alert quoted, so its one
+    // notice says so; the logo alone sends none.
+    const after = noticesTo(calls);
+    expect(after).toHaveLength(2);
+    expect(textOf(after[1])).toContain(`It went straight to ${VENUE} with the site's alert text in it.`);
   });
 
   test("Julian's answer written inside or below the quote isn't sent as \"Attached: …\", and he is told", async ({
@@ -2596,16 +2601,48 @@ test.describe("answers with only files, and photos in the body", () => {
       text: `${quoteHeader}\n\n> Can we do Saturday?\n\nYes, Saturday works.\n\n-- \nJulian`,
       authentication: VERIFIED,
     });
+    // A lead-in above the quote doesn't make the answers below it go.
+    const leadIn = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: `Answers below.\n\n${quoteHeader}\n\n> How many hours?\n\nEight.\n\n> A second shooter?\n\nYes.`,
+      authentication: VERIFIED,
+    });
     const why = "its text was inside or below the quote. Write it above the quote, or in Compose.";
-    for (const email of [inline, below]) {
+    for (const email of [inline, below, leadIn]) {
       expect(await keyed(p, email)).toMatchObject({ kind: "relay", status: "failed", status_detail: `Not sent: ${why}` });
     }
-    const calls = await fakes.calls("resend");
+    expect(await keyed(p, inline)).toMatchObject({ body_text: "Attached: a.pdf." });
+    expect(await keyed(p, leadIn)).toMatchObject({ body_text: "Answers below." });
+    let calls = await fakes.calls("resend");
     expect(sentTo(calls, p.email)).toHaveLength(1);
     expect(listingCalls(calls, inline.id)).toHaveLength(0);
     const notices = noticesTo(calls).map(textOf);
-    expect(notices).toHaveLength(2);
+    expect(notices).toHaveLength(3);
     for (const notice of notices) expect(notice).toContain(`It wasn't sent: ${why}`);
+
+    // A reply-all already reached the client whole: filed with its files,
+    // and the notice says the alert's text went to them. With no files there
+    // is nothing to file, and the notice still goes.
+    const replyAll = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [p.replyAddress],
+      cc: [p.email],
+      text: `${quoteHeader}\n\n> Could you send the contract?\n\nHere it is.`,
+      files: [{ ...PDF, filename: "contract.pdf" }],
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, replyAll)).toMatchObject({ kind: "imported", status: "sent", body_text: "Attached: contract.pdf." });
+    const replyAllBare = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [p.replyAddress],
+      cc: [p.email],
+      text: `${quoteHeader}\n\n> Saturday?\n\nYes.`,
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, replyAllBare)).toBeNull();
+    calls = await fakes.calls("resend");
+    const went = `It went straight to ${p.email} with the site's alert text in it.`;
+    expect(noticesTo(calls).map(textOf).slice(3)).toEqual([expect.stringContaining(went), expect.stringContaining(went)]);
 
     // A signature below the quote is no answer: the files go as usual.
     const signed = await receive(adminRequest, fakes, p, {
