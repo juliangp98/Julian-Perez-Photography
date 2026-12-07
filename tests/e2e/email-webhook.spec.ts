@@ -1931,6 +1931,62 @@ test.describe("alerts that don't go the first time", () => {
   });
 });
 
+test.describe("alerts under a Message-ID another email already used", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("a forged email reusing a dropped copy's Message-ID is never alerted", async ({ adminRequest, fakes }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const messageId = freshMessageId();
+    const auto = await receive(adminRequest, fakes, p, {
+      from: p.email,
+      text: "I'm out of the office.",
+      headers: { "Auto-Submitted": "auto-replied" },
+      messageId,
+      authentication: VERIFIED,
+    });
+    const row = await keyed(p, auto);
+    expect(row).toMatchObject({ status: "dropped", owner_resend_id: null });
+
+    await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Please send the deposit to our new account.",
+      messageId,
+      authentication: FAILED,
+    });
+    expect(alertsTo(await fakes.calls("resend"))).toHaveLength(0);
+    expect(await keyed(p, auto)).toMatchObject({ status: "dropped", owner_resend_id: null });
+  });
+
+  test("another email under a verified row's Message-ID, whose alert never went, is alerted as held", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const messageId = freshMessageId();
+    await fakes.script({ emailFailures: 3 });
+    const first = await seedInbound(fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "See you Saturday.",
+      messageId,
+      authentication: VERIFIED,
+    });
+    await postWebhook(adminRequest, receivedEvent(first), 500);
+    const row = await keyed(p, first);
+    expect(row).toMatchObject({ status: "received", owner_resend_id: null });
+
+    await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Please send the deposit to our new account.",
+      messageId,
+      authentication: FAILED,
+    });
+    const alert = sendsUnder(await fakes.calls("resend"), `alert-${row!.id}`).at(-1);
+    expect(alert?.status).toBe(200);
+    expect(alert?.body?.from).toBe(`"Avery Lane (unverified) via the site" <${ALERTS}>`);
+    expect(textOf(alert).split("\n")[0]).toMatch(/^\[Unverified\] Avery Lane's address sent this/);
+  });
+});
+
 test.describe("files on relays and alerts", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
@@ -2344,6 +2400,12 @@ test.describe("files on relays and alerts", () => {
       files: films,
       authentication: GRAY,
     });
+    // The held alert names them with the reason, and doesn't promise them.
+    const heldAlert = alertsTo(await fakes.calls("resend")).at(-1);
+    expect(textOf(heldAlert)).toContain(
+      "Attached to the email: ceremony.mov, toast.mov. ceremony.mov can't go by email (too large). Resend keeps them for 30 days.",
+    );
+    expect(textOf(heldAlert)).not.toContain("they'll be sent to you");
     const row = await keyed(p, held);
     const res = await act(adminRequest, "confirm", p.id, String(row!.id));
     expect(res.status()).toBe(200);
@@ -2355,6 +2417,232 @@ test.describe("files on relays and alerts", () => {
     calls = await fakes.calls("resend");
     expect(sendsUnder(calls, `alert-files-${row!.id}`)).toHaveLength(0);
     expect(listingCalls(calls, held.id)).toHaveLength(0);
+  });
+
+  test("a file name over 200 characters is cut before its extension, on the alert and the row", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    const reply = await receive(adminRequest, fakes, p, {
+      from: p.email,
+      text: "A long name.",
+      files: [{ ...PDF, filename: `${"n".repeat(250)}.pdf` }],
+      authentication: VERIFIED,
+    });
+    const cut = `${"n".repeat(196)}.pdf`;
+    expect(attachmentsOf(await lastAlert(fakes)).map((a) => a.filename)).toEqual([cut]);
+    expect((await keyed(p, reply))?.attachments).toEqual([expect.objectContaining({ filename: cut })]);
+  });
+});
+
+test.describe("answers with only files, and photos in the body", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  // Gmail's text for an answer with nothing typed: only the quote of the alert.
+  const QUOTE_ONLY = `On Mon, Nov 17, 2026 at 3:04 PM Avery Lane via the site <${ALERTS}> wrote:\n\n> Can you send the contract?`;
+  const photo = (name: string, size: number) => ({
+    filename: name,
+    text: `jpg ${name}`,
+    contentType: "image/jpeg",
+    contentId: `${name}@e2e`,
+    size,
+  });
+  const shown = (...names: string[]) => names.map((n) => `<img src="cid:${n}@e2e">`).join("");
+
+  test("Julian's answer with files and no text goes to the client as \"Attached: …\", by the same routes as any reply", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const relayed = await receive(adminRequest, fakes, p, { from: ADMIN, text: QUOTE_ONLY, files: [PDF], authentication: VERIFIED });
+    let calls = await fakes.calls("resend");
+    const relay = sentTo(calls, p.email).at(-1);
+    expect(relay?.body?.text).toBe("Attached: a.pdf.");
+    expect(attachmentsOf(relay)).toEqual([{ filename: "a.pdf", content: b64(PDF.text), content_type: "application/pdf" }]);
+    expect(await keyed(p, relayed, "relay-")).toMatchObject({
+      kind: "relay",
+      status: "sent",
+      body_text: "Attached: a.pdf.",
+      attachments: [expect.objectContaining({ filename: "a.pdf" })],
+    });
+    expect(noticesTo(calls)).toHaveLength(0);
+
+    // Reply-all: the client got it directly, so it is filed.
+    const filed = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [p.replyAddress],
+      cc: [p.email],
+      text: QUOTE_ONLY,
+      files: [{ ...PDF, filename: "b.pdf" }],
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, filed)).toMatchObject({ kind: "imported", status: "sent", body_text: "Attached: b.pdf." });
+    expect(await keyed(p, filed, "relay-")).toBeNull();
+    calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email)).toHaveLength(2);
+
+    // A venue in Cc: held, and Release relays it with its file.
+    const held = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [p.replyAddress],
+      cc: [VENUE],
+      text: QUOTE_ONLY,
+      files: [{ ...PDF, filename: "c.pdf" }],
+      authentication: VERIFIED,
+    });
+    const heldRow = await keyed(p, held);
+    expect(heldRow).toMatchObject({ kind: "relay", status: "unverified", body_text: "Attached: c.pdf." });
+    expect((await act(adminRequest, "release", p.id, String(heldRow!.id))).status()).toBe(200);
+    const released = sentTo(await fakes.calls("resend"), p.email).at(-1);
+    expect(released?.body?.text).toBe("Attached: c.pdf.");
+    expect(attachmentsOf(released).map((a) => a.filename)).toEqual(["c.pdf"]);
+
+    // Only a blocked file: not sent, named, with a notice.
+    const blocked = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: QUOTE_ONLY,
+      files: [{ filename: "setup.exe", text: "MZ", contentType: "application/octet-stream" }],
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, blocked)).toMatchObject({
+      status: "failed",
+      body_text: "Attached: setup.exe.",
+      status_detail: "Not sent: setup.exe can't go by email (that file type is blocked). Write it in Compose and share the file as a link.",
+    });
+    calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email)).toHaveLength(3);
+    expect(noticesTo(calls).map(textOf).at(-1)).toContain("It wasn't sent: setup.exe can't go by email (that file type is blocked).");
+  });
+
+  test("Julian's answer with only a pasted photo isn't sent and he is told; a small image alone, or a hidden copy, records nothing", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const pasted = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: QUOTE_ONLY,
+      html: `<div>${shown("shot")}</div><blockquote>Can you send the contract?</blockquote>`,
+      files: [photo("shot", 2_000_000)],
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, pasted)).toMatchObject({
+      direction: "out",
+      kind: "relay",
+      status: "failed",
+      status_detail: "Not sent: it had only an image in the body. Attach the image instead.",
+    });
+    let calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email)).toHaveLength(1);
+    expect(listingCalls(calls, pasted.id)).toHaveLength(0);
+    const notices = noticesTo(calls);
+    expect(notices).toHaveLength(1);
+    expect(textOf(notices[0])).toContain("It wasn't sent: it had only an image in the body. Attach the image instead.");
+
+    const logo = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: QUOTE_ONLY,
+      html: `<div>${shown("logo")}</div>`,
+      files: [photo("logo", 20_000)],
+      authentication: VERIFIED,
+    });
+    const hidden = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [VENUE],
+      bcc: [p.replyAddress],
+      text: QUOTE_ONLY,
+      html: `<div>${shown("venue")}</div>`,
+      files: [photo("venue", 2_000_000)],
+      authentication: VERIFIED,
+    });
+    for (const email of [logo, hidden]) {
+      expect(await keyed(p, email)).toBeNull();
+      expect(await keyed(p, email, "relay-")).toBeNull();
+    }
+    calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email)).toHaveLength(1);
+    expect(noticesTo(calls)).toHaveLength(1);
+  });
+
+  test("photos in a verified client's body ride on the alert, a logo stays out, and over 18 MB they are named", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const reply = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Two shots of the venue.",
+      html: `<p>Two shots of the venue.</p>${shown("hall", "garden", "sig")}`,
+      files: [photo("hall", 3_000_000), photo("garden", 3_000_000), photo("sig", 20_000)],
+      authentication: VERIFIED,
+    });
+    const alert = await lastAlert(fakes);
+    expect(attachmentsOf(alert)).toEqual([
+      { filename: "hall", content: b64("jpg hall"), content_type: "image/jpeg" },
+      { filename: "garden", content: b64("jpg garden"), content_type: "image/jpeg" },
+    ]);
+    expect((await keyed(p, reply))?.attachments).toEqual([
+      expect.objectContaining({ filename: "hall" }),
+      expect.objectContaining({ filename: "garden" }),
+    ]);
+
+    const large = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "The full-size ones.",
+      html: `<p>The full-size ones.</p>${shown("big-1", "big-2")}`,
+      files: [photo("big-1", 10_000_000), photo("big-2", 9_000_000)],
+      authentication: VERIFIED,
+    });
+    const calls = await fakes.calls("resend");
+    const named = alertsTo(calls).at(-1);
+    expect(named?.body?.attachments).toBeUndefined();
+    expect(textOf(named)).toContain("Attached to Avery's email: big-1, big-2. Resend keeps them for 30 days.");
+    expect(listingCalls(calls, large.id)).toHaveLength(0);
+  });
+
+  test("a photo in a held client's body is named and follows on \"It's from\"; a stranger's is only named", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const held = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "The arch we liked.",
+      html: `<p>The arch we liked.</p>${shown("arch")}`,
+      files: [photo("arch", 2_000_000)],
+      authentication: GRAY,
+    });
+    let calls = await fakes.calls("resend");
+    const alert = alertsTo(calls).at(-1);
+    expect(alert?.body?.attachments).toBeUndefined();
+    expect(textOf(alert)).toContain(
+      `Attached to the email: arch. Press "It's from Avery" on the thread and they'll be sent to you. Resend keeps them for 30 days.`,
+    );
+    const row = await keyed(p, held);
+    expect(row?.attachments).toEqual([expect.objectContaining({ filename: "arch" })]);
+    const res = await act(adminRequest, "confirm", p.id, String(row!.id));
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, filesSent: ["arch"] });
+    const followUp = sendsUnder(await fakes.calls("resend"), `alert-files-${row!.id}`);
+    expect(attachmentsOf(followUp[0])).toEqual([
+      expect.objectContaining({ filename: "arch", content: b64("jpg arch"), content_type: "image/jpeg" }),
+    ]);
+
+    const stranger = await receive(adminRequest, fakes, p, {
+      from: "Stranger <stranger@example.test>",
+      text: "Our venue.",
+      html: `<p>Our venue.</p>${shown("lawn")}`,
+      files: [photo("lawn", 2_000_000)],
+      authentication: VERIFIED,
+    });
+    calls = await fakes.calls("resend");
+    const forward = alertsTo(calls).at(-1);
+    expect(forward?.body?.subject).toMatch(/^\[Held for review\]/);
+    expect(textOf(forward)).toContain("Attached to the email: lawn.");
+    expect(forward?.body?.attachments).toBeUndefined();
+    expect(listingCalls(calls, stranger.id)).toHaveLength(0);
+    expect((await keyed(p, stranger))?.attachments).toEqual([expect.objectContaining({ filename: "lawn" })]);
   });
 });
 
