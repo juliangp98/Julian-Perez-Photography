@@ -26,7 +26,7 @@ export type TodayProject = {
   documents?: { id?: string; type?: string; label?: string; dueAt?: string; paidAt?: string; uploadedBy?: string }[];
   lastInAt?: string;
   lastOutAt?: string;
-  // When the client's newest email that Resend couldn't verify came, held
+  // When the client's newest email that couldn't be verified came, held
   // for the owner to check it's theirs (heldFromClient).
   lastHeldAt?: string;
   todayDismissed?: Record<string, string>;
@@ -124,7 +124,7 @@ function rowsFor(
       href: lead ? draftReplyHref(page) : `${page}?tab=messages#compose`,
     });
   }
-  // An email from the client's address that Resend couldn't verify, newer
+  // An email from the client's address that couldn't be verified, newer
   // than anything either side wrote since (and than a lost lead's close):
   // the owner checks it's theirs on the thread. Confirming it makes it the
   // usual "wrote" row; answering it clears this one.

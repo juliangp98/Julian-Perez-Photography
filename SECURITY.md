@@ -274,8 +274,12 @@ suspected of being exposed, and as part of a quarterly audit.
       held message's own, a venue's, a stranger's or a photographer's. Each
       id is checked (`isMessageId`: printable ASCII with no spaces, an "@"
       with text on both sides, none of `( ) < > , ; : \`, at most 250
-      characters) and re-bracketed; header text from a received email is
-      never copied into an outgoing header.
+      characters) and re-bracketed; nothing else from a received email's
+      headers goes into In-Reply-To or References. A received Subject is
+      carried into alert and relay subjects (the stranger's and second
+      photographer's alerts, and the thread subject) only without its reply
+      prefixes and as one line (`oneLine` in `send.ts`), so it can't add a
+      header.
 - [ ] Site mail never passes as the owner's writing. The marker header
       (`X-JPP-Sent-By`, in any value or position) still drops mail that
       carries it, so a loop through a forwarding rule stops there, but its
@@ -286,7 +290,11 @@ suspected of being exposed, and as part of a quarterly audit.
       (`ADMIN_EMAIL`, the contact email, `CONTACT_EMAIL`, `INQUIRY_TO`). A
       DKIM pass for julian@ proves the domain sent it, not that Julian wrote
       it, since the site itself sends signed julian@ mail to any address a
-      form is given.
+      form is given. So the site sends from julian@ only mail that has a row
+      on a thread, whose Message-ID the sending webhook records; mail with no
+      row (the portal sign-in link, a collaborator's invite, a confirmation
+      whose project couldn't be stored) goes from the alerts sender, which is
+      dropped as site mail if it comes back (`sendEmail`).
 - [ ] Files sent to a thread address are read from Resend into memory when
       they travel on, and never stored. A verified client's or second
       photographer's files ride on the owner's alert; a held sender's or a

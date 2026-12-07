@@ -149,7 +149,7 @@ select
       and m.kind in ('compose', 'relay', 'imported', 'portal')
       and m.status in ('sent', 'delivered', 'delayed')
   ) as last_out_at,
-  -- The newest mail from the client's address that Resend couldn't verify,
+  -- The newest mail from the client's address that couldn't be verified,
   -- waiting for the owner to confirm it's theirs, so Today can point at it.
   max(m.sent_at) filter (
     where m.direction = 'in'

@@ -39,6 +39,13 @@ export const BLOCKED_EXTENSIONS: readonly string[] = [
 // text.
 export const FILES_MAX_BYTES = 29_000_000;
 
+// The most files may weigh on mail to Julian (alerts and the follow-up after
+// "It's from …"). His address may be julian@, which Cloudflare Email Routing
+// takes up to 25 MiB; base64 and its line breaks make files about 1.37 times
+// larger, and this leaves room for the text. Above it, an alert names the
+// files instead of attaching them.
+export const OWNER_FILES_MAX_BYTES = 18_000_000;
+
 // An embedded image larger than this that was left out of a relay is worth
 // a word on the row: it was likely a picture, not a logo.
 export const SKIPPED_IMAGE_NOTE_BYTES = 100_000;
@@ -100,15 +107,16 @@ const EXTENSIONS: Record<string, string> = {
 };
 
 // The name a file goes under everywhere (the row, the alert, any detail):
-// its own, cleaned and at most 200 characters, or "attachment" with an
-// extension from its type when it has none.
+// its own, cleaned and at most 200 characters (a longer one is cut before its
+// extension, which is kept), or "attachment" with an extension from its type
+// when it has none.
 export function fileName(filename: string | null | undefined, contentType: string | null | undefined): string {
-  const own = (filename ?? "")
+  const whole = (filename ?? "")
     .replace(/[\u0000-\u001f\u007f]+/g, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200)
     .trim();
+  const kept = whole.length > 200 ? (/\.[^.\s]{1,10}$/.exec(whole)?.[0] ?? "") : "";
+  const own = whole.length > 200 ? `${whole.slice(0, 200 - kept.length).trim()}${kept}` : whole;
   if (own) return own;
   const type = (contentType ?? "").split(";")[0].trim().toLowerCase();
   const ext = EXTENSIONS[type];
@@ -161,13 +169,13 @@ function extensionOf(name: string): string {
 }
 
 // Why these files can never be sent on, or null when they can: the first
-// with a blocked extension, else, when they weigh more than FILES_MAX_BYTES
-// in all, the largest.
-export function cantSend(files: ReceivedFile[]): FileProblem | null {
+// with a blocked extension, else, when they weigh more than `max` in all
+// (FILES_MAX_BYTES unless given), the largest.
+export function cantSend(files: ReceivedFile[], max = FILES_MAX_BYTES): FileProblem | null {
   const blocked = files.find((f) => BLOCKED_EXTENSIONS.includes(extensionOf(f.filename)));
   if (blocked) return { file: blocked.filename, reason: "blocked" };
   const total = files.reduce((sum, f) => sum + f.size, 0);
-  if (total <= FILES_MAX_BYTES) return null;
+  if (total <= max) return null;
   const largest = files.reduce((a, b) => (b.size > a.size ? b : a));
   return { file: largest.filename, reason: "too-large" };
 }
@@ -228,12 +236,16 @@ async function download(entry: ListingEntry, name: string): Promise<string | Fil
 }
 
 // The files of received email `emailId`, ready to attach: checked first
-// (cantSend), then listed and downloaded. Each goes under its own name with
-// the type the listing gives. Throws when Resend answers a 5xx or 429, or not
-// at all.
-export async function loadReceivedFiles(emailId: string, files: ReceivedFile[]): Promise<FileLoad> {
+// (cantSend, against `max`), then listed and downloaded. Each goes under its
+// own name with the type the listing gives. Throws when Resend answers a 5xx
+// or 429, or not at all.
+export async function loadReceivedFiles(
+  emailId: string,
+  files: ReceivedFile[],
+  max = FILES_MAX_BYTES,
+): Promise<FileLoad> {
   if (!files.length) return { kind: "ready", files: [], attachments: [] };
-  const problem = cantSend(files);
+  const problem = cantSend(files, max);
   if (problem) return { kind: "never", problem };
   if (!process.env.RESEND_API_KEY) throw new Error("RESEND_API_KEY is not set");
   const resend = new Resend(process.env.RESEND_API_KEY);

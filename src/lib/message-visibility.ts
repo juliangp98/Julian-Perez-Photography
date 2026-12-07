@@ -41,8 +41,8 @@ export function visibleToClient(
   return !!clientEmail && [...addressesIn(m.toAddr), ...addressesIn(m.ccAddr)].includes(addressOf(clientEmail));
 }
 
-// Whether a message is mail from the client's own address that Resend
-// couldn't verify, held until the owner checks it's theirs: a reply, or mail
+// Whether a message is mail from the client's own address that couldn't
+// be verified, held until the owner checks it's theirs: a reply, or mail
 // to julian@. The Today list's held-reply row, the project's next step and
 // the drafter read it. Matches last_held_at in the client_last_contact view.
 export function heldFromClient(

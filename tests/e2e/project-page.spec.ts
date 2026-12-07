@@ -550,7 +550,7 @@ test("next step: a held email from the client comes before answering, until it's
   const proposed = sent("proposal");
   expect(next({ status: "proposal-sent", ...waiting }, proposed)).toEqual({
     title: "Check Avery's held reply",
-    detail: "It came from Avery's address yesterday, but Resend couldn't verify it. Check on the thread that it's theirs.",
+    detail: "It came from Avery's address yesterday, but it couldn't be verified. Check on the thread that it's theirs.",
     action: { label: "Open the thread", href: tab("messages") },
     handled: `held:${held}`,
   });
@@ -1290,7 +1290,7 @@ test("a held email from the client is the next step, Mark handled settles it, an
   await page.goto(p.page);
   await expect(nextStep(page)).toContainText("Check E2E's held reply");
   await expect(nextStep(page)).toContainText(
-    `It came from E2E's address ${dayAgo(studioDayOf(firstHeld), studioToday())}, but Resend couldn't verify it. Check on the thread that it's theirs.`,
+    `It came from E2E's address ${dayAgo(studioDayOf(firstHeld), studioToday())}, but it couldn't be verified. Check on the thread that it's theirs.`,
   );
   await expect(nextStep(page).getByRole("link", { name: "Open the thread" })).toHaveAttribute(
     "href",

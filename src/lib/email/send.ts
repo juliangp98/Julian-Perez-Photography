@@ -2,11 +2,14 @@
 // reads Resend's result (the SDK returns errors instead of throwing), retries
 // transient failures, keeps the subject on one line, always carries a plain-
 // text part, and keeps non-production builds away from real recipients. Mail
-// to clients comes from Julian (resendFrom); the site's alerts to him from
-// noreply@ (alertsFrom), or under the name of whoever's message an alert
-// carries (siteFrom). Every send carries the site's marker header, so one
-// that comes back in is never sent on, and none goes to the site's own reply
-// addresses.
+// to clients on a project's thread comes from Julian (resendFrom); the site's
+// alerts to him from noreply@ (alertsFrom), or under the name of whoever's
+// message an alert carries (siteFrom). Mail with no thread row (a sign-in
+// link, an invite) comes from noreply@ too: a site send from Julian's address
+// is told from his own writing only by the Message-ID its row keeps, so one
+// with no row would pass as his if re-sent to a thread address. Every send
+// carries the site's marker header, so one that comes back in is never sent
+// on, and none goes to the site's own reply addresses.
 //
 // A send with an idempotency key goes once: a row already holding the key
 // means it went, so it isn't sent again, and Resend's answer to a key reused
@@ -68,8 +71,9 @@ export type OutgoingEmail = {
   headers?: Record<string, string>;
   attachments?: CreateEmailOptions["attachments"];
   idempotencyKey?: string;
-  // Who it's from: Julian, for mail to clients (the default), or the site,
-  // for its alerts to him.
+  // Who it's from: Julian, for mail to clients on a thread (the default), or
+  // the site, for its alerts to him. Mail with no thread goes from the site
+  // whatever this says.
   sender?: "client" | "site";
   // For site mail only: the name it goes out under in place of the studio's,
   // for an alert that carries someone's message ("Avery via the site"). From
@@ -175,7 +179,12 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
   const headers: Record<string, string> = { ...email.headers, ...envelope.headers, [SITE_MAIL_HEADER]: "site" };
   const redirect = safetyRecipient();
   const payload: CreateEmailOptions = {
-    from: email.sender === "site" ? (email.fromName ? siteFrom(email.fromName) : alertsFrom()) : resendFrom(),
+    from:
+      email.sender === "site" || !email.thread
+        ? email.fromName
+          ? siteFrom(email.fromName)
+          : alertsFrom()
+        : resendFrom(),
     to: redirect ?? email.to,
     subject: redirect ? `[preview → ${[email.to].flat().join(", ")}] ${subject}` : subject,
     text: email.text,

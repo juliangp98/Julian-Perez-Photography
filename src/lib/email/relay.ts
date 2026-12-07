@@ -32,7 +32,7 @@ import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
 import { getSiteSettings } from "@/lib/content";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
-import { TransientError, withRetry } from "@/lib/retry";
+import { isTransient, TransientError, withRetry } from "@/lib/retry";
 import { threadLabel } from "@/lib/project-name";
 import { canRelease, RECEIVED_FILES_DAYS } from "@/lib/message-visibility";
 import {
@@ -107,6 +107,7 @@ import {
   cantSend,
   cantSendText,
   loadReceivedFiles,
+  OWNER_FILES_MAX_BYTES,
   receivedFiles,
   storedFiles,
   type LoadedFiles,
@@ -160,7 +161,9 @@ export async function handleWebhookEvent(event: WebhookEventPayload, origin: str
         : undefined;
   const updated = await updateMessageStatus(event.data.email_id, status, detail);
   if (updated && (status === "bounced" || status === "complained")) {
+    // Keyed by the event, so a retried webhook never sends a second alert.
     await alertOwner({
+      idempotencyKey: `${status}-${event.data.email_id}`,
       subject: `An email to ${updated.toAddr ?? "a client"} ${status === "bounced" ? "bounced" : "was marked as spam"}`,
       text: [
         status === "bounced"
@@ -477,7 +480,8 @@ function receivedRow(project: { id: string }, mail: ReceivedMail) {
 }
 
 // Mail from someone the site knows that it doesn't believe: counted in
-// Sentry, tags only, so a rise in held client replies shows.
+// Sentry, tags only, so a rise in held client replies shows. Called once a
+// row for it is new, so a retry or Resend's second copy isn't counted again.
 function reportHeld(sender: Exclude<Role, "stranger">, mail: ReceivedMail) {
   Sentry.captureMessage("A known sender's mail was held", {
     level: "warning",
@@ -524,7 +528,11 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   const reached = !!client && named.includes(client);
   const others = named.filter((a) => a !== client);
   const doubt = ownerDoubt(mail);
-  if (doubt) reportHeld("owner", mail);
+  // A new row for a reply he isn't believed to have sent is counted.
+  const counted = (recorded: boolean) => {
+    if (recorded && doubt) reportHeld("owner", mail);
+    return recorded;
+  };
 
   // The notice's reasons, in the order it lists them.
   const reasons: Record<"held" | "others" | "alertWent" | "notSent" | "refused", string | undefined> = {
@@ -549,16 +557,25 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
       status: doubt ? "unverified" : "sent",
       statusDetail: doubt ? `Sent from your address, but ${doubt.detail}, so it was filed for you only.` : undefined,
     });
-    if (!filed) return;
+    if (!counted(!!filed)) return;
     if (doubt) reasons.held = `${capitalized(doubt.notice)}, so it was filed for you only.`;
     return notice();
   }
 
   // From here it would go to the client: held or failed rows stand for it,
-  // under the received email's id.
+  // under the received email's id. A held row says when an image in the body
+  // was left out, and Release carries that on to the row that goes.
   const relayRow = { ...row, kind: "relay" as const, toAddr: people.client.email || undefined, resendId: mail.emailId };
-  const hold = async (detail: string) => !!(await recordMessage({ ...relayRow, status: "unverified", statusDetail: detail }));
-  const fail = async (detail: string) => !!(await recordMessage({ ...relayRow, status: "failed", statusDetail: detail }));
+  const hold = async (detail: string) =>
+    counted(
+      !!(await recordMessage({
+        ...relayRow,
+        status: "unverified",
+        statusDetail: mail.skippedImage ? `${detail} ${ALERT_FRAGMENTS.imageSkipped}` : detail,
+      })),
+    );
+  const fail = async (detail: string) =>
+    counted(!!(await recordMessage({ ...relayRow, status: "failed", statusDetail: detail })));
 
   if (quotesAlert(body, alerts)) {
     if (!(await fail(`Not sent: ${ALERT_FRAGMENTS.alertTextKept} Write the reply in Compose.`))) return;
@@ -676,7 +693,6 @@ async function theirReply(
   const people = threadPeople(project);
   const known = role !== "stranger";
   const verified = known && mail.single && mail.verdict.kind === "pass";
-  if (known && !verified) reportHeld(role, mail);
   const who = photographer ? alertSenderName(photographer, "photographer") : clientFirst(people.client);
   const detail = !known
     ? STRANGER_DETAIL
@@ -695,16 +711,20 @@ async function theirReply(
     status: verified ? "received" : "unverified",
     statusDetail: detail,
   });
+  if (rowId && known && !verified) reportHeld(role, mail);
 
-  const audience: AlertAudience =
-    role === "stranger"
-      ? { to: "stranger" }
-      : photographer
-        ? { to: verified ? "photographer" : "photographer-held", photographer }
-        : { to: verified ? "client" : "client-held" };
-  const alert = (id: string) =>
+  // Whether the message is held and whether its From line named one sender
+  // come from its row: this delivery's on the first, the stored row's on a
+  // retry, whose own checks may read differently.
+  const alert = (id: string, held: boolean, single: boolean) =>
     forwardToOwner(project, {
-      audience,
+      audience:
+        role === "stranger"
+          ? { to: "stranger" }
+          : photographer
+            ? { to: held ? "photographer-held" : "photographer", photographer }
+            : { to: held ? "client-held" : "client" },
+      single,
       // A stranger's alert id isn't saved: their row is never alerted again.
       ...(role === "stranger" ? { key: `alert-${id}` } : { rowId: id }),
       from: mail.from,
@@ -716,7 +736,7 @@ async function theirReply(
     });
 
   if (rowId) {
-    await alert(rowId);
+    await alert(rowId, !verified, mail.single);
     return;
   }
   // The row under this key may be the Worker's copy of the same message to
@@ -726,7 +746,7 @@ async function theirReply(
   const existing = await findMessageByKey(project.id, mail.key);
   if (!existing || existing.direction !== "in" || existing.kind !== "reply" || existing.ownerResendId) return;
   try {
-    await alert(existing.id);
+    await alert(existing.id, existing.status === "unverified", existing.singleSender ?? mail.single);
   } catch (err) {
     const permanent =
       err instanceof EmailError && (err.reason === "rejected" || err.reason === "not-configured" || err.reason === "own-address");
@@ -752,8 +772,7 @@ async function fileFromGmail(
 ) {
   const trusted = owner && mail.single && mail.verdict.kind === "pass";
   if (!trusted) {
-    if (owner) reportHeld("owner", mail);
-    await recordMessage({
+    const id = await recordMessage({
       ...receivedRow(project, mail),
       messageId: undefined,
       inReplyTo: undefined,
@@ -764,6 +783,7 @@ async function fileFromGmail(
       status: "unverified",
       statusDetail: "Sent to the filing address by someone other than you, so it's only shown to you.",
     });
+    if (id && owner) reportHeld("owner", mail);
     return;
   }
   const owners = ownerAddresses(settings);
@@ -894,15 +914,21 @@ export type ReleaseOutcome =
 // One still quoting an alert is refused (409). Its files are listed again
 // (their links last an hour); past Resend's 30 days, or when one still can't
 // go, it is refused (422). It is relayed to the client only, with the held
-// copy's Message-ID as Julian's, and the held copy then reads "Sent after
-// review." A failure to list, download or send is thrown.
+// copy's Message-ID as Julian's (and the held copy's note about an image left
+// out of the body), and the held copy then reads "Sent after review.", also
+// when an earlier press sent it but couldn't mark it. A failure to list,
+// download or send is thrown; one that may clear on its own as a network
+// failure, so the answer says to try again.
 export async function releaseHeldReply(messageId: string, projectId?: string): Promise<ReleaseOutcome> {
   const held = await getMessage(messageId);
   if (!held || held.direction !== "out" || held.kind !== "relay") return { kind: "not-found" };
   if (projectId !== undefined && held.projectId !== projectId) return { kind: "not-found" };
   const key = `release-${held.id}`;
   const before = await findMessageByKey(held.projectId, key);
-  if (before) return { kind: "released", row: before, repeated: true };
+  if (before) {
+    if (held.status === "unverified") await setMessageStatus(held.id, "dropped", "Sent after review.");
+    return { kind: "released", row: before, repeated: true };
+  }
   if (held.status !== "unverified") return { kind: "not-found" };
   if (!canRelease(held, Date.now(), held.projectId)) {
     return {
@@ -924,7 +950,9 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
     if (!held.resendId) {
       return { kind: "refused", status: 422, error: `Its files can't be fetched again. ${ALERT_FRAGMENTS.shareAsLink}` };
     }
-    const load = await loadReceivedFiles(held.resendId, list);
+    const load = await loadReceivedFiles(held.resendId, list).catch((err: unknown) => {
+      throw isTransient(err) ? new EmailError("network", err instanceof Error ? err.message : String(err)) : err;
+    });
     if (load.kind === "never") {
       return { kind: "refused", status: 422, error: `${cantSendText(load.problem)}. ${ALERT_FRAGMENTS.shareAsLink}` };
     }
@@ -943,6 +971,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
     key,
     ownerMessageId: held.messageId,
     files,
+    note: held.statusDetail?.includes(ALERT_FRAGMENTS.imageSkipped) ? ALERT_FRAGMENTS.imageSkipped : undefined,
   });
   await setMessageStatus(held.id, "dropped", "Sent after review.");
   return { kind: "released", row: await findMessageByKey(held.projectId, key), repeated: false };
@@ -961,6 +990,9 @@ export type AlertAudience =
 
 export type AlertMessage = {
   audience: AlertAudience;
+  // For a held sender: whether the From line named one sender. When it named
+  // more (false), the alert says so, and offers no "It's from …".
+  single?: boolean;
   // The row the alert is about: the alert's key is alert-<row id>, and its
   // Resend id is saved on the row (owner_resend_id) for its Message-ID.
   rowId?: string | null;
@@ -1013,6 +1045,9 @@ export async function forwardToOwner(
   const first = clientFirst(people.client);
   const audience = m.audience;
   const held = audience.to === "client-held" || audience.to === "photographer-held";
+  // Why a held message is held: its From line named more than one address
+  // (nothing to confirm), or Resend couldn't verify the address.
+  const why = m.single === false ? `its ${ALERT_FRAGMENTS.manyAddresses}` : ALERT_FRAGMENTS.couldNotVerify;
   const photographer = "photographer" in audience ? audience.photographer : undefined;
   const name = photographer ? alertSenderName(photographer, "photographer") : alertSenderName(people.client, "client");
   const whose = photographer ? name : first;
@@ -1024,9 +1059,11 @@ export async function forwardToOwner(
   const list = names.join(", ");
   const namedFiles = !names.length
     ? undefined
-    : held
+    : held && m.single !== false
       ? `Attached to the email: ${list}. Press "It's from ${whose}" on the thread and they'll be sent to you. ${ALERT_FRAGMENTS.filesKept}`
-      : audience.to === "stranger"
+      : held
+        ? `Attached to the email: ${list}. ${ALERT_FRAGMENTS.filesKept}`
+        : audience.to === "stranger"
         ? `Attached to the email: ${list}.`
         : `Attached to ${whose}'s email: ${list}. ${ALERT_FRAGMENTS.filesKept}`;
 
@@ -1043,7 +1080,7 @@ export async function forwardToOwner(
   } else if (photographer) {
     subject = `${name} (second photographer) on ${label}: ${stripSubjectPrefixes(m.subject) || "New message"}`;
     firstLine = held
-      ? `${ALERT_FRAGMENTS.unverified} ${name}${ALERT_FRAGMENTS.secondPhotographer}${label}, but ${ALERT_FRAGMENTS.couldNotVerify}. ${ALERT_FRAGMENTS.notTheClient}`
+      ? `${ALERT_FRAGMENTS.unverified} ${name}${ALERT_FRAGMENTS.secondPhotographer}${label}, but ${why}. ${ALERT_FRAGMENTS.notTheClient}`
       : `${name}${ALERT_FRAGMENTS.secondPhotographer}${label}. ${ALERT_FRAGMENTS.notTheClient}`;
     lastLine = `${ALERT_FRAGMENTS.replyGoesTo}${name} only.`;
     replyTo = photographer.email;
@@ -1058,7 +1095,7 @@ export async function forwardToOwner(
     subject = `Re: ${current ?? (emailed ? own : label)}`;
     firstLine =
       audience.to === "client-held"
-        ? `${ALERT_FRAGMENTS.unverified} ${name}'s address sent this, but ${ALERT_FRAGMENTS.couldNotVerify}. Replying still goes to ${first} at their saved address.`
+        ? `${ALERT_FRAGMENTS.unverified} ${name}'s address sent this, but ${why}. Replying still goes to ${first} at their saved address.`
         : audience.to === "portal"
           ? `${name} wrote in the portal on ${label}:`
           : `${name} replied on ${label}:`;
@@ -1125,11 +1162,11 @@ export async function forwardToOwner(
 }
 
 // A verified sender's files for their alert, or null when they can't go
-// (blocked or too large, which is expected and not reported) or can't be
-// read (reported).
+// (blocked, or too large for Julian's inbox at OWNER_FILES_MAX_BYTES, which
+// is expected and not reported) or can't be read (reported).
 async function alertFiles(files: { emailId: string; files: ReceivedFile[] }, route: string): Promise<LoadedFiles | null> {
   try {
-    const load = await loadReceivedFiles(files.emailId, files.files);
+    const load = await loadReceivedFiles(files.emailId, files.files, OWNER_FILES_MAX_BYTES);
     if (load.kind === "ready") return load;
     if (load.kind === "refused") {
       Sentry.captureException(load.refusal.error, { tags: { route, stage: "alert-files" }, level: "warning" });
@@ -1143,9 +1180,10 @@ async function alertFiles(files: { emailId: string; files: ReceivedFile[] }, rou
 
 // After Julian confirms a held message is from who it names ("It's from …"),
 // its files go to him in one follow-up that joins the conversation (key
-// alert-files-<row id>). Past Resend's 30 days, or when a file can't be read
-// or sent, nothing goes, the answer names the files not sent, and Sentry gets
-// a warning; the message stays confirmed either way. Mail to julian@ (kind
+// alert-files-<row id>). Past Resend's 30 days, over OWNER_FILES_MAX_BYTES,
+// or when a file can't be read or sent (a busy Resend is asked again first),
+// nothing goes, the answer names the files not sent, and Sentry gets a
+// warning; the message stays confirmed either way. Mail to julian@ (kind
 // direct) reached his Gmail with its files, so it gets none.
 export async function sendConfirmedFiles(
   message: Pick<
@@ -1171,7 +1209,8 @@ export async function sendConfirmedFiles(
     const people = threadPeople(project);
     const from = addressOf(message.fromAddr ?? "");
     const photographer = people.photographers.find((p) => addressOf(p.email) === from);
-    const load = await loadReceivedFiles(message.resendId, files);
+    const emailId = message.resendId;
+    const load = await withRetry(() => loadReceivedFiles(emailId, files, OWNER_FILES_MAX_BYTES));
     if (load.kind === "refused") {
       return notSent(() => Sentry.captureException(load.refusal.error, { tags, level: "warning" }));
     }
@@ -1201,6 +1240,7 @@ async function alertOwner(email: {
   text: string;
   replyTo?: string;
   headers?: Record<string, string>;
+  idempotencyKey?: string;
 }) {
   const settings = await getSiteSettings();
   await sendEmail({ to: ownerAddress(settings), ...email, sender: "site" });

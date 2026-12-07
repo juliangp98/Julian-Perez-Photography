@@ -69,7 +69,8 @@ export const POST = defineRoute({
     // The thread, read once: its subject decides what this email goes under,
     // and sendEmail builds the reply headers from the same read. Without it
     // the email goes under the typed subject, and sendEmail reads the thread
-    // itself.
+    // itself; with no subject typed (Compose showed the thread's, read-only),
+    // nothing goes and the answer says to try again.
     let thread: ThreadRead | undefined;
     try {
       thread = await listThreadRows(projectId);
@@ -79,6 +80,9 @@ export const POST = defineRoute({
     const current = thread ? threadSubject(thread.rows, thread.people) : undefined;
     const onThread = !newSubject && !!current;
     const own = typed?.trim() ?? "";
+    if (!thread && !newSubject && !own) {
+      return apiError(503, "Couldn't read the thread, so nothing was sent. Try again.");
+    }
     if (!onThread && !own) return apiError(422, "Write a subject first.");
     // Nothing goes out with brackets left to fill (Compose checks too; this
     // catches a page left open on an older version). Only what was typed is

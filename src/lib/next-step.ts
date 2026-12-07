@@ -63,7 +63,7 @@ export type NextStepProject = {
   // When each side last wrote (the conversation only, as the board counts it).
   lastInAt?: string;
   lastOutAt?: string;
-  // When the client's newest email that Resend couldn't verify came, held
+  // When the client's newest email that couldn't be verified came, held
   // for the owner to check (heldFromClient).
   lastHeldAt?: string;
   // The Today rows marked handled or snoozed (src/lib/today.ts): a client's
@@ -201,7 +201,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     action: { label: "Write a reply", href: `${page}?tab=messages#compose` },
     handled: replyKey(p.lastInAt ?? ""),
   });
-  // An email from the client's address that Resend couldn't verify, newer
+  // An email from the client's address that couldn't be verified, newer
   // than anything since (heldWaiting in today.ts, as the Today list's
   // held-reply row, which it shares): the owner checks it's theirs before
   // answering.
@@ -209,7 +209,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     heldWaiting(p, closedAt) && !hiddenByMark(p.todayDismissed?.[heldKey(p.lastHeldAt ?? "")], today);
   const check = (): NextStep => ({
     title: `Check ${first}'s held reply`,
-    detail: `It came from ${first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but Resend couldn't verify it. Check on the thread that it's theirs.`,
+    detail: `It came from ${first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but it couldn't be verified. Check on the thread that it's theirs.`,
     action: { label: "Open the thread", href: tab("messages") },
     handled: heldKey(p.lastHeldAt ?? ""),
   });

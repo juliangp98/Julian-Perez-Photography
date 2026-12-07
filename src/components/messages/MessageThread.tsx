@@ -165,6 +165,7 @@ export default function MessageThread({
               <ReleaseHeldReply
                 projectId={owner.projectId}
                 messageId={m.id}
+                who={clientFirst(owner.people.client)}
                 active={canRelease(m, owner.now, owner.projectId)}
               />
             )}

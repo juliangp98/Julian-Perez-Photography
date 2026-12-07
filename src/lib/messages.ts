@@ -456,13 +456,15 @@ export async function listMissingOwnerIds(): Promise<{ id: string; ownerResendId
 // A message on a project that holds an idempotency key (a received email's
 // mail key, a relay's, a portal post's), as a retry reads it: its alert's
 // Resend id is undefined while the thread columns are missing.
-export type KeyedMessage = Pick<ClientMessage, "id" | "direction" | "kind" | "status" | "ownerResendId">;
+export type KeyedMessage = Pick<ClientMessage, "id" | "direction" | "kind" | "status" | "ownerResendId" | "singleSender">;
 export async function findMessageByKey(projectId: string, key: string): Promise<KeyedMessage | null> {
   if (!isClientsStoreConfigured() || !isRecordId(projectId) || !key) return null;
   const read = () =>
     db()
       .from(TABLE)
-      .select(`id, direction, kind, status${has("threadColumns") ? ", ownerResendId:owner_resend_id" : ""}`)
+      .select(
+        `id, direction, kind, status${has("threadColumns") ? ", ownerResendId:owner_resend_id, singleSender:single_sender" : ""}`,
+      )
       .eq("project_id", projectId)
       .eq("idempotency_key", key)
       .maybeSingle();

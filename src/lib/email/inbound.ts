@@ -44,6 +44,9 @@ export function addressOf(value: string): string {
 //     in any case ('"a@x" <a@x>' is one sender, 'Avery <a@x> (a@old.x)' isn't);
 //   - the address it ends with is the envelope's (`envelopeFrom`, Resend's
 //     bare `from`, or the parser's for mail to julian@);
+//   - a mail parser reading the line as it arrived finds exactly one mailbox,
+//     that same one, and no group (a quoted local part or a domain literal
+//     can hide a second mailbox from the count above);
 //   - when the caller counted the message's From fields (countFromFields),
 //     there was exactly one.
 // It runs on the whole line as it arrived, never a cut of it.
@@ -55,7 +58,10 @@ export function singleSender(line: string, envelopeFrom: string, fromFields?: nu
   if (!mailbox.includes("@") || mailbox !== addressOf(envelopeFrom)) return false;
   const decoded = decodeWords(raw);
   if (!oneMailbox(decoded)) return false;
-  return addressTokens(decoded).every((token) => token === mailbox);
+  if (!addressTokens(decoded).every((token) => token === mailbox)) return false;
+  const parsed = addressParser(raw);
+  const only = parsed.length === 1 ? parsed[0] : undefined;
+  return !!only && !("group" in only && only.group) && String(only.address ?? "").toLowerCase() === mailbox;
 }
 
 // Every address-like piece of a header value (text on both sides of an "@"),
@@ -208,7 +214,7 @@ export function authValues(full: unknown): { dkim: string; dmarc: string } {
 //   - "On … wrote:" (Gmail, Apple Mail), on one line or wrapped over two, and
 //     its Spanish ("El … escribió:") and Portuguese ("Em … escreveu:") forms;
 //   - Outlook's "From:" block ("Sent:" or "Date:" below it) and its Spanish
-//     form ("De:", then "Enviado:" or "Fecha:");
+//     form ("De:", then "Enviado:", "Enviado el:" or "Fecha:");
 //   - "Original Message" and "Forwarded message" separators;
 //   - with `alertsAddress` given (the site's alerts sender), a line in any
 //     language that names it and has quoted lines (">") below, or two lines
@@ -221,7 +227,7 @@ export function stripQuoted(text: string, alertsAddress?: string): string {
       /^-{2,}\s*Original Message\s*-{2,}/i.test(line) ||
       /^-{5,}\s*Forwarded message/i.test(line) ||
       (/^From: .+/.test(line) && /^(Sent|Date): /.test(lines[i + 1] ?? "")) ||
-      (/^De: .+/.test(line) && /^(Enviado|Fecha): /.test(lines[i + 1] ?? "")) ||
+      (/^De: .+/.test(line) && /^(Enviado(?: el)?|Fecha): /.test(lines[i + 1] ?? "")) ||
       (!!alertsAddress && namesAlertsAbove(lines, i, addressOf(alertsAddress))),
   );
   const kept = cut === -1 ? lines : lines.slice(0, cut);
@@ -242,8 +248,9 @@ function attribution(line: string, next: string): boolean {
 
 // Whether a quote header naming the alerts address starts at line `i`: the
 // line names it, or it is wrapped from this line onto the next (this line
-// ends with "<" or "(", or the address is split between the two), and the
-// next line with anything on it after the header is quoted.
+// ends with "<" or "(", the next starts with the address, or the address is
+// split between the two), and the next line with anything on it after the
+// header is quoted.
 function namesAlertsAbove(lines: string[], i: number, alerts: string): boolean {
   if (!alerts.includes("@")) return false;
   const line = lines[i].toLowerCase();
@@ -255,7 +262,7 @@ function namesAlertsAbove(lines: string[], i: number, alerts: string): boolean {
   const next = (lines[i + 1] ?? "").toLowerCase();
   if (!line.trim() || /^\s*>/.test(line) || !next.trim()) return false;
   const wrapped =
-    (next.includes(alerts) && /[<(]\s*$/.test(line)) ||
+    (next.includes(alerts) && (/[<(]\s*$/.test(line) || next.trimStart().replace(/^[(<"]+/, "").startsWith(alerts))) ||
     (!next.includes(alerts) && `${line.trimEnd()}${next.trimStart()}`.includes(alerts));
   return wrapped && quotedAfter(i + 2);
 }
@@ -581,9 +588,11 @@ export const TEXT_MAX = 200_000;
 
 // HTML without its <script> and <style> blocks, found by position, each
 // opener searched for again only once the reading has passed it, so the whole
-// input is read about once. An unclosed block drops the rest.
+// input is read about once. An unclosed block drops the rest. Only ASCII
+// letters are lowered for the search, so a position in the lowered copy is
+// the same position in the HTML ("İ" lowers to two code units).
 function withoutBlocks(html: string): string {
-  const lower = html.toLowerCase();
+  const lower = html.replace(/[A-Z]+/g, (run) => run.toLowerCase());
   let out = "";
   let at = 0;
   let script = lower.indexOf("<script");
@@ -602,10 +611,13 @@ function withoutBlocks(html: string): string {
 }
 
 // HTML-only mail as text: tags dropped, the usual entities read, in one pass
-// each over a capped input.
+// each over a capped input. A <blockquote> starts a ">" line and no line
+// starts or ends with a space, so stripQuoted's rules read it as they read
+// plain text.
 export function htmlText(html: string): string {
   return withoutBlocks(html.slice(0, TEXT_MAX))
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
+    .replace(/<blockquote\b[^<>]*>/gi, "\n> ")
     .replace(/<[^<>]*>/g, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
@@ -614,6 +626,7 @@ export function htmlText(html: string): string {
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
     .replace(/[ \t]+/g, " ")
+    .replace(/^ | $/gm, "")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
     .trim();
 }

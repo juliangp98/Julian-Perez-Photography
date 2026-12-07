@@ -6,7 +6,8 @@ import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 
 // Sends a held reply of the owner's to the client (/api/admin/messages,
-// action "release") and says so on the spot; the refreshed thread then marks
+// action "release"), under the button the held details and notices name
+// ("Release to <first>"), and says so on the spot; the refreshed thread then marks
 // the held copy as sent after review. The button shows only while `active`
 // (canRelease), and the route checks again; it stays mounted on its row, so
 // the line saying it went outlasts the refresh. Pressed twice, the route
@@ -14,10 +15,13 @@ import FormStatus from "@/components/ui/FormStatus";
 export default function ReleaseHeldReply({
   projectId,
   messageId,
+  who,
   active,
 }: {
   projectId: string;
   messageId: string;
+  // The client's first name, as the held details give it.
+  who: string;
   active: boolean;
 }) {
   const router = useRouter();
@@ -41,13 +45,13 @@ export default function ReleaseHeldReply({
   }
 
   if (state === "ok") {
-    return <FormStatus state="ok" ok="Sent to the client." className="mt-3 block" />;
+    return <FormStatus state="ok" ok={`Sent to ${who}.`} className="mt-3 block" />;
   }
   if (!active && state === "idle") return null;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3">
       <Button size="sm" onClick={release} loading={state === "sending"} loadingLabel="Sending…">
-        It&apos;s mine, send it to the client
+        Release to {who}
       </Button>
       <FormStatus state={state} error={error} className="text-xs" />
     </div>

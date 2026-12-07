@@ -8,7 +8,7 @@ import { todayRows, type TodayProject } from "../../src/lib/today";
 import { dayAgo, studioDayOf, studioToday } from "../../src/lib/field-format";
 
 // The project page's next step for an email from the client's address that
-// Resend couldn't verify (src/lib/next-step.ts). The page finds the newest
+// couldn't be verified (src/lib/next-step.ts). The page finds the newest
 // such email in its own rows (heldFromClient, the twin of
 // client_last_contact.last_held_at, which the Today list reads), and the step
 // shares its rule and its key with Today's held-reply row, so marking either
@@ -157,7 +157,7 @@ test("the page and the board find the same held email, and marking it handled on
   await page.goto(projectPage);
   await expect(nextStep(page)).toContainText("Check E2E's held reply");
   await expect(nextStep(page)).toContainText(
-    `It came from E2E's address ${dayAgo(studioDayOf(directAt), studioToday())}, but Resend couldn't verify it.`,
+    `It came from E2E's address ${dayAgo(studioDayOf(directAt), studioToday())}, but it couldn't be verified.`,
   );
   await page.goto("/admin/projects");
   await expect(boardRow).toContainText(

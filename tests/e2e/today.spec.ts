@@ -215,7 +215,7 @@ test("a closed project keeps only its follow-up, and a lost lead writing back af
   expect(back[0].action.href).toBe("/admin/projects/p?tab=messages#compose");
 });
 
-// An email from the client's address that Resend couldn't verify is held for
+// An email from the client's address that couldn't be verified is held for
 // the owner (client_last_contact.last_held_at). It has its own row while it's
 // the newest thing on the thread: confirming it makes it the usual "wrote"
 // row, and an answer from either side clears it.
