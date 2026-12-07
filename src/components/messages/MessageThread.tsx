@@ -1,14 +1,28 @@
 import { formatDateTime } from "@/lib/field-format";
 import type { ClientMessage, MessageKind, MessageStatus } from "@/lib/messages";
 import { linkParts } from "@/lib/linkify";
-import { fromClient, senderLabel } from "@/lib/message-visibility";
+import {
+  canConfirm,
+  canRelease,
+  fromClient,
+  senderLabel,
+  visibleToClient,
+  WENT_OUT,
+} from "@/lib/message-visibility";
+import { addressOf } from "@/lib/email/inbound";
+import { alertSenderName, clientFirst, type ThreadPeople } from "@/lib/email/thread-mail";
+import ConfirmHeldMessage from "./ConfirmHeldMessage";
 import ReleaseHeldReply from "./ReleaseHeldReply";
 
 // A project's messages, oldest first. The owner sees everything, including
-// what was held or not forwarded, with mail from anyone other than the client
-// named and marked as theirs alone; the client sees only what passed between
-// them (the server already filters that for the client view). Web addresses
-// in a message are links.
+// what was held or not forwarded, with why in each row's detail. Mail from
+// anyone other than the client, and his own mail that went out but that the
+// client can't see (a Gmail reply filed when it reached only a venue), is
+// marked as not shown to the client. On a held reply of his he can release it
+// to the client (canRelease), and on a held message from the client or a
+// second photographer he can confirm it's theirs (canConfirm). The client
+// sees only what passed between them (the server already filters that for
+// the client view). Web addresses in a message are links.
 
 const STATUS: Record<MessageStatus, { label: string; tone: "muted" | "good" | "bad" }> = {
   sent: { label: "Sent", tone: "muted" },
@@ -40,11 +54,20 @@ const TONE = {
   bad: "text-danger",
 };
 
+// Who a held message's confirm button names: the client's first name, or the
+// second photographer's name or address.
+function heldSender(m: ClientMessage, people: ThreadPeople): string {
+  const from = addressOf(m.fromAddr ?? "");
+  const photographer = people.photographers.find((p) => addressOf(p.email) === from);
+  return photographer ? alertSenderName(photographer, "photographer") : clientFirst(people.client);
+}
+
 export default function MessageThread({
   messages,
   viewer,
   clientLabel,
   clientEmail,
+  owner,
 }: {
   messages: ClientMessage[];
   viewer: "owner" | "client";
@@ -52,6 +75,10 @@ export default function MessageThread({
   // The address on the project, so the owner's view can tell the client's
   // mail from someone else's.
   clientEmail?: string;
+  // For the owner's view: the project, its people (the client and the second
+  // photographers) and the time the page was drawn, for the release and
+  // confirm buttons.
+  owner?: { projectId: string; people: ThreadPeople; now: number };
 }) {
   if (!messages.length) {
     return (
@@ -68,6 +95,9 @@ export default function MessageThread({
       {messages.map((m) => {
         const fromStudio = m.direction === "out";
         const someoneElse = viewer === "owner" && !fromStudio && !fromClient(m, clientEmail);
+        // His own mail that went out but that the client can't see.
+        const notToClient =
+          viewer === "owner" && fromStudio && WENT_OUT.includes(m.status) && !visibleToClient(m, clientEmail);
         const who = fromStudio
           ? viewer === "owner"
             ? "You"
@@ -87,7 +117,7 @@ export default function MessageThread({
               <span>
                 <span className="font-medium text-foreground">{who}</span>
                 {viewer === "owner" && <span className="text-muted"> · {KIND[m.kind]}</span>}
-                {someoneElse && <span className="text-muted"> · Not shown to the client</span>}
+                {(someoneElse || notToClient) && <span className="text-muted"> · Not shown to the client</span>}
               </span>
               <span className="text-muted">
                 {formatDateTime(m.sentAt)}
@@ -100,6 +130,7 @@ export default function MessageThread({
               </span>
             </div>
             {m.subject && <p className="mt-2 text-sm font-medium">{m.subject}</p>}
+            {viewer === "owner" && m.ccAddr && <p className="mt-1 text-xs text-muted">Cc: {m.ccAddr}</p>}
             {m.bodyText && (
               <p className="mt-1 text-sm whitespace-pre-line leading-relaxed break-words">
                 {linkParts(m.bodyText).map((part, i) =>
@@ -127,8 +158,24 @@ export default function MessageThread({
             {viewer === "owner" && m.statusDetail && (
               <p className={`mt-2 text-xs ${TONE[status.tone]}`}>{m.statusDetail}</p>
             )}
-            {viewer === "owner" && m.status === "unverified" && m.direction === "out" && (
-              <ReleaseHeldReply messageId={m.id} />
+            {/* On every row of a kind that can be held, so the line saying it
+                went stays after the refresh; the button shows only while
+                the row can be released or confirmed. */}
+            {viewer === "owner" && owner && fromStudio && m.kind === "relay" && (
+              <ReleaseHeldReply
+                projectId={owner.projectId}
+                messageId={m.id}
+                who={clientFirst(owner.people.client)}
+                active={canRelease(m, owner.now, owner.projectId)}
+              />
+            )}
+            {viewer === "owner" && owner && !fromStudio && (m.kind === "reply" || m.kind === "direct") && (
+              <ConfirmHeldMessage
+                projectId={owner.projectId}
+                messageId={m.id}
+                who={heldSender(m, owner.people)}
+                active={canConfirm(m, owner.people)}
+              />
             )}
           </li>
         );

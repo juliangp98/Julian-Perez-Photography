@@ -1,16 +1,27 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { clearSetting, newProject, patchProject, putSetting, readSetting } from "./support/test-store";
+import {
+  addMessage,
+  clearSetting,
+  newProject,
+  patchProject,
+  putSetting,
+  readMessage,
+  readMessageByKey,
+  readSetting,
+} from "./support/test-store";
+import { receive, receivedKey, responseId, sentTo, startThread, VERIFIED } from "./support/inbound";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 
 // The daily cron (/api/cron/keepalive): one query against the client store so
 // the Supabase free tier never pauses, a delivery check for thread messages,
-// the morning email (the board's Today rows, once a studio day), and a fresh
-// pick of AI models from the provider's catalogue. Guarded by CRON_SECRET,
-// which Vercel sends as a bearer. The model checks run against the fake
-// catalogue and need the test store, where the choice is kept, as does the
-// morning email, whose day is claimed there.
+// the Message-IDs of alerts whose delivery event never came, the morning
+// email (the board's Today rows, once a studio day), and a fresh pick of AI
+// models from the provider's catalogue. Guarded by CRON_SECRET, which Vercel
+// sends as a bearer. The model checks run against the fake catalogue and need
+// the test store, where the choice is kept, as does the morning email, whose
+// day is claimed there, and the alerts' ids, which are kept on the thread.
 
 const SECRET = "e2e-cron-secret";
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
@@ -176,6 +187,73 @@ test.describe("the daily run against the test store", () => {
     await fakes.script({ rateLimited: ["openai/gpt-oss-120b", "qwen/qwen3-32b"] });
     const res = await draftPost(adminRequest);
     expect(res.status()).toBe(502);
+  });
+});
+
+// An alert about a client's reply joins the conversation in the owner's
+// Gmail, and later mail threads under it by its Message-ID. Resend names that
+// id on the alert's delivery event; when no event brought it, the daily check
+// asks Resend for each such alert from the last 30 days (owner_resend_id
+// without owner_message_id) and fills it in, once. An alert Resend can't
+// find, or has no id for yet, is asked about again the next day.
+test.describe("the alerts' Message-IDs", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("an alert's Message-ID that no event brought is filled in by the daily check, once", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const reply = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Thursday works.",
+      authentication: VERIFIED,
+    });
+    const key = receivedKey(p.id, String(reply.message_id));
+    const alert = sentTo(await fakes.calls("resend"), OWNER).find((c) =>
+      String(c.headers["idempotency-key"] ?? "").startsWith("alert-"),
+    );
+    const alertId = String(responseId(alert) ?? "");
+    expect(alertId).toBeTruthy();
+    expect(await readMessageByKey(key, "owner_resend_id, owner_message_id")).toEqual({
+      owner_resend_id: alertId,
+      owner_message_id: null,
+    });
+    // An alert Resend has no record of: it answers 404 for it.
+    const goneId = `fake-email-gone-${Date.now()}`;
+    const gone = await addMessage(p.id, { direction: "in", body: "An older reply.", ownerResendId: goneId });
+    const asked = async (id: string) =>
+      (await fakes.calls("resend")).filter((c) => c.method === "GET" && c.path === `/emails/${id}`).map((c) => c.status);
+    const ownerId = async () => (await readMessageByKey(key, "owner_message_id"))?.owner_message_id;
+
+    // Resend has no Message-ID for it yet: nothing filled, asked again later.
+    const first = await runCron(request);
+    expect(first.ownerIds).toBe(0);
+    expect(await ownerId()).toBeNull();
+
+    await fakes.script({ messageIds: true });
+    const second = await runCron(request);
+    expect(second.ownerIds).toBe(1);
+    expect(await ownerId()).toBe(`<${alertId}@fake-resend.test>`);
+
+    // The next run leaves it as it is and doesn't ask again.
+    const third = await runCron(request);
+    expect(third.ownerIds).toBe(0);
+    expect(await ownerId()).toBe(`<${alertId}@fake-resend.test>`);
+    expect(await asked(alertId)).toEqual([200, 200]);
+
+    // The alert Resend can't find stays empty, asked about on every run, and
+    // the runs still answered in full.
+    expect(await readMessage(gone, "owner_resend_id, owner_message_id")).toEqual({
+      owner_resend_id: goneId,
+      owner_message_id: null,
+    });
+    expect(await asked(goneId)).toEqual([404, 404, 404]);
+    for (const run of [first, second, third]) {
+      expect(run.ok).toBe(true);
+      expect(typeof run.settled).toBe("number");
+    }
   });
 });
 

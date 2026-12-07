@@ -1,7 +1,10 @@
 // Is email set up to deliver and come back? Checks the sending domain's DNS
 // (SPF, DMARC), its status and DKIM records in Resend, the receiving domain's
-// MX records, and the webhook that feeds project threads. Each failure prints
-// the fix. Read-only unless --send is given.
+// MX records, and the webhook that feeds project threads: it must be enabled
+// and list the events the site needs (a webhook with no event list fails),
+// and the check says whether it also sends email.sent, which brings each
+// email's Message-ID as soon as it leaves rather than on delivery. Each
+// failure prints the fix. Read-only unless --send is given.
 //
 //   npm run email:check
 //   npm run email:check -- --send you@example.com   also send a test email and
@@ -27,6 +30,8 @@ const bad = (msg, fix) => {
   console.log(`  ✗ ${msg}\n    → ${fix}`);
 };
 const check = (pass, okMsg, badMsg, fix) => (pass ? ok(okMsg) : bad(badMsg, fix));
+// A recommendation: printed with its fix, never counted as a failure.
+const note = (msg, fix) => console.log(`  ! ${msg}\n    → ${fix}`);
 const txt = (name) => resolveTxt(name).then((r) => r.map((parts) => parts.join("")), () => []);
 
 console.log(`Sending domain: ${sendingDomain}`);
@@ -73,11 +78,30 @@ const hook = hooks?.data.find((h) => h.endpoint.endsWith("/api/email/webhook"));
 if (!hook) {
   bad("No webhook to /api/email/webhook", "Add it in Resend → Webhooks (events: email.* including email.received).");
 } else {
-  const missing = ["email.delivered", "email.bounced", "email.complained", "email.received"].filter(
-    (e) => hook.events && !hook.events.includes(e),
-  );
+  // The events the site needs, and the one it recommends: email.sent and
+  // email.delivered each carry the Message-ID later mail threads under, and
+  // email.sent brings it as soon as an email leaves.
+  const needed = ["email.delivered", "email.bounced", "email.complained", "email.received"];
+  const events = Array.isArray(hook.events) ? hook.events : null;
   if (hook.status !== "enabled") bad(`Webhook ${hook.endpoint} is ${hook.status}`, "Enable it in Resend → Webhooks.");
-  else check(!missing.length, `Webhook: ${hook.endpoint}`, `Webhook is missing ${missing.join(", ")}`, "Edit the webhook's events in Resend.");
+  if (!events) {
+    bad(
+      `Webhook ${hook.endpoint} has no event list`,
+      `Edit the webhook in Resend → Webhooks and tick its events: ${["email.sent", ...needed].join(", ")}.`,
+    );
+  } else {
+    const missing = needed.filter((e) => !events.includes(e));
+    if (hook.status === "enabled") {
+      check(!missing.length, `Webhook: ${hook.endpoint}`, `Webhook is missing ${missing.join(", ")}`, "Edit the webhook's events in Resend.");
+    }
+    if (events.includes("email.sent")) ok("Webhook sends email.sent, so Message-IDs arrive as soon as an email leaves");
+    else {
+      note(
+        "Webhook doesn't send email.sent (recommended)",
+        "Tick email.sent in Resend → Webhooks, so each email's Message-ID arrives when it leaves, not only on delivery.",
+      );
+    }
+  }
   if (!process.env.RESEND_WEBHOOK_SECRET) {
     bad("RESEND_WEBHOOK_SECRET isn't set here", "Copy the webhook's signing secret into .env.local and Vercel.");
   }

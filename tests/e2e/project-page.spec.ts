@@ -10,9 +10,10 @@ import {
   type NextStepContext,
   type NextStepProject,
 } from "../../src/lib/next-step";
-import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import { dayAgo, formatHumanDate, shiftDay, studioDayOf, studioToday } from "../../src/lib/field-format";
 import { openInvoice } from "../../src/lib/project-links";
 import { signedWebhook } from "./support/webhook-sign";
+import { sentTo } from "./support/inbound";
 
 // The admin project page (/admin/projects/[id]): a header with the facts, the
 // stage tracker, the one next step, the status and the follow-up, over five
@@ -541,6 +542,38 @@ test("next step: a closed project, a missing email, then an unanswered client co
   expect(next({ status: "booked", documents: [{ type: "contract", uploadedBy: "client" }, own("invoice")] }).title).toBe(
     "Add the Square contract and invoice",
   );
+});
+
+test("next step: a held email from the client comes before answering, until it's checked, answered or overtaken", () => {
+  const held = "2026-11-24T15:00:00Z";
+  const waiting = { lastHeldAt: held, lastInAt: "2026-11-20T15:00:00Z", lastOutAt: "2026-11-22T15:00:00Z" };
+  const proposed = sent("proposal");
+  expect(next({ status: "proposal-sent", ...waiting }, proposed)).toEqual({
+    title: "Check Avery's held reply",
+    detail: "It came from Avery's address yesterday, but it couldn't be verified. Check on the thread that it's theirs.",
+    action: { label: "Open the thread", href: tab("messages") },
+    handled: `held:${held}`,
+  });
+  // Before the client's own unanswered message, too.
+  expect(next({ status: "proposal-sent", ...waiting, lastOutAt: "2026-11-19T15:00:00Z" }, proposed).title).toBe(
+    "Check Avery's held reply",
+  );
+  // Marked handled: back to the stage. Snoozed past today: the same.
+  expect(next({ status: "proposal-sent", ...waiting, todayDismissed: { [`held:${held}`]: "handled" } }, proposed).title).toBe(
+    "Waiting on Avery's answer",
+  );
+  expect(
+    next({ status: "proposal-sent", ...waiting, todayDismissed: { [`held:${held}`]: "2026-11-28" } }, proposed).title,
+  ).toBe("Waiting on Avery's answer");
+  // Julian wrote since, or the client did: the held one isn't the newest.
+  expect(next({ status: "proposal-sent", ...waiting, lastOutAt: "2026-11-25T09:00:00Z" }, proposed).title).toBe(
+    "Waiting on Avery's answer",
+  );
+  expect(next({ status: "proposal-sent", ...waiting, lastInAt: "2026-11-25T09:00:00Z" }, proposed).title).toBe("Answer Avery");
+  // A lost lead's held email after the close is checked; one from before isn't.
+  const closed = (changedAt: string) => ({ status: "lost", statusHistory: [{ status: "lost", changedAt }] });
+  expect(next({ ...closed("2026-11-23T15:00:00Z"), ...waiting }).title).toBe("Check Avery's held reply");
+  expect(next({ ...closed("2026-11-24T18:00:00Z"), ...waiting }).title).toBe("Closed as lost");
 });
 
 test("next step: a stage email can be noted as sent another way, and a message as handled", () => {
@@ -1164,4 +1197,149 @@ test("status: moving a closed project to another closed status asks before clear
   await page.getByRole("button", { name: "Save status" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
   expect((await readProject(p.id, "status")).status).toBe("declined");
+});
+
+test("compose: on a conversation a template goes under its subject, and New subject starts another", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "new subject");
+  const first = await adminRequest.post("/api/admin/send-email", {
+    data: { projectId: p.id, subject: "Your wedding inquiry", body: "Hi,\n\nThanks for writing.\n\nJulian" },
+  });
+  expect(first.status()).toBe(200);
+
+  await page.goto(`${p.page}?tab=messages`);
+  const panel = page.locator("#compose");
+  const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
+  const newSubject = panel.getByRole("checkbox", { name: /^New subject/ });
+  const body = panel.getByLabel("Email body");
+  // The conversation's subject, read-only, with the switch off.
+  await expect(subject).toHaveValue("Re: Your wedding inquiry");
+  await expect(subject).toHaveAttribute("readonly", "");
+  await expect(newSubject).not.toBeChecked();
+  // A template keeps it. Picking before the page has woken up is lost (and
+  // leaves the pick showing), so it's picked afresh until it takes.
+  const template = panel.getByRole("combobox", { name: "Email template" });
+  await expect(async () => {
+    await template.selectOption("");
+    await template.selectOption("discovery-invite");
+    await expect(body).toHaveValue(/A 15 to 20 minute call/, { timeout: 1_000 });
+  }).toPass();
+  await expect(subject).toHaveValue("Re: Your wedding inquiry");
+
+  // New subject on: the template's own subject, to edit.
+  await newSubject.check();
+  await expect(subject).toHaveValue(/^A quick call about your /);
+  await expect(subject).toBeEditable();
+  const own = await subject.inputValue();
+  await panel.getByRole("button", { name: "Send to client" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(panel.getByText(/^Sent as/)).toHaveCount(0);
+
+  // It went under the template's subject, which is the conversation's now.
+  expect(sentTo(await fakes.calls("resend"), p.email).map((c) => c.body?.subject)).toEqual(["Your wedding inquiry", own]);
+  const { data } = await testStore()!
+    .from("client_messages")
+    .select("subject, template")
+    .eq("project_id", p.id)
+    .order("created_at");
+  expect(data).toEqual([
+    { subject: "Your wedding inquiry", template: null },
+    { subject: own, template: "discovery-invite" },
+  ]);
+  await expect(subject).toHaveValue(`Re: ${own}`);
+  await expect(subject).toHaveAttribute("readonly", "");
+  await expect(newSubject).not.toBeChecked();
+});
+
+test("a held email from the client is the next step, Mark handled settles it, and It's from confirms it", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "held");
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const opening = await addMessage(p.id, {
+    direction: "out",
+    subject: "Your wedding inquiry",
+    body: "Hi,\n\nThanks for writing.",
+    sentAt: ago(30),
+  });
+  // Only a held message can be confirmed: Julian's own email can't. (The
+  // first answer can wait on the route being built in development.)
+  const refused = await adminRequest.post("/api/admin/messages", {
+    data: { action: "confirm", projectId: p.id, messageId: opening },
+    timeout: 60_000,
+  });
+  expect(refused.status()).toBe(404);
+  expect((await refused.json()).error).toBe("There's no held message with that id.");
+  // From the client's address, but Resend couldn't verify it.
+  const firstHeld = ago(20);
+  await addMessage(p.id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    subject: "Re: Your wedding inquiry",
+    body: "HELD-ONE Is the date still free?",
+    sentAt: firstHeld,
+  });
+
+  await page.goto(p.page);
+  await expect(nextStep(page)).toContainText("Check E2E's held reply");
+  await expect(nextStep(page)).toContainText(
+    `It came from E2E's address ${dayAgo(studioDayOf(firstHeld), studioToday())}, but it couldn't be verified. Check on the thread that it's theirs.`,
+  );
+  await expect(nextStep(page).getByRole("link", { name: "Open the thread" })).toHaveAttribute(
+    "href",
+    `${p.page}?tab=messages`,
+  );
+  // Checked another way: Mark handled settles it, here and on Today.
+  await expect(async () => {
+    if (await nextStep(page).getByText("Check E2E's held reply").isVisible()) {
+      await nextStep(page).getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    }
+    await expect(nextStep(page)).not.toContainText("held reply", { timeout: 2_000 });
+  }).toPass();
+  const dismissed = (await readProject(p.id, "today_dismissed")).today_dismissed as Record<string, string>;
+  expect(Object.entries(dismissed).filter(([k]) => k.startsWith("held:")).map(([, v]) => v)).toEqual(["handled"]);
+
+  // A newer held email is a new step.
+  await addMessage(p.id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    subject: "Re: Your wedding inquiry",
+    body: "HELD-TWO Also, can we bring the dog?",
+    sentAt: ago(10),
+  });
+  await page.goto(`${p.page}?tab=messages`);
+  await expect(nextStep(page)).toContainText("Check E2E's held reply");
+  // A reply isn't drafted from it until it's checked.
+  const panel = page.locator("#compose");
+  const heldLine = "E2E's newest reply is held. Check it on the thread and confirm it, or add a steer.";
+  await expect(async () => {
+    await panel.getByRole("button", { name: "Draft with AI" }).click();
+    await expect(panel.getByText(heldLine)).toBeVisible({ timeout: 2_000 });
+  }).toPass();
+
+  // Confirmed as theirs: it joins the conversation, and the step is answering it.
+  const row = page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: "HELD-TWO" });
+  const confirmed = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/api/admin/messages" && r.request().method() === "POST",
+  );
+  await row.getByRole("button", { name: "It's from E2E" }).click();
+  const res = await confirmed;
+  expect(res.status(), await res.text()).toBe(200);
+  await expect(row.getByText("Confirmed.", { exact: true })).toBeVisible();
+  await expect(row).toContainText("Confirmed by you.");
+  await expect(nextStep(page)).toContainText("Answer E2E");
+  const { data } = await testStore()!
+    .from("client_messages")
+    .select("status, status_detail")
+    .eq("project_id", p.id)
+    .like("body_text", "HELD-TWO%");
+  expect(data).toEqual([{ status: "received", status_detail: "Confirmed by you." }]);
 });

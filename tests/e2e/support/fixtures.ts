@@ -35,6 +35,10 @@ export type FakeCall = {
   // An upload's body is { size }: the stand-in keeps the bytes with the file,
   // but the call record holds only their count.
   body: Record<string, unknown> | null;
+  // What the stand-in answered: its status and body ({ id } for a send), or
+  // { size } for bytes. Unset while a held call is still waiting.
+  status?: number;
+  response?: unknown;
 };
 // A file in the Blob stand-in, as a lookup (head) answers it: never with its
 // bytes, which only a read with the suite's token gets.
@@ -63,7 +67,23 @@ export type Fakes = {
     blobHeadFailures?: number;
     blobReadFailures?: number;
     blobDelayMs?: number;
+    // How many upcoming attachment listings of a received email answer 503.
+    receivingAttachmentFailures?: number;
+    // The most entries one attachments listing page answers, whatever its
+    // limit asks (0, the default, for no cap).
+    receivingAttachmentPageSize?: number;
+    // The message_id GET /emails/:id names: none (false, the default), one
+    // made from each email's id (true), or the id given per email id.
+    messageIds?: boolean | Record<string, string | null>;
+    // How long each GET /emails/:id is held before it answers.
+    emailGetDelayMs?: number;
   }): Promise<void>;
+  // Seeds a received email as GET /emails/receiving/:id answers it. Besides
+  // Resend's own fields it may carry `listing` (its files, each with
+  // `content` as base64 and an optional `downloadStatus`), `rawText` (the raw
+  // copy raw.download_url serves; made from the seed's fields when left
+  // out), `raw: null` (no raw copy) and `rawStatus` (the raw download's
+  // answer). See tests/e2e/support/fake-providers.mjs.
   inbound(email: Record<string, unknown>): Promise<void>;
   blobs(): Promise<FakeBlob[]>;
   // Puts a file in the stand-in store at `url`. Fields left out get defaults;

@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { addMessage, newProject, patchProject, testStore } from "./support/test-store";
+import { addMessage, newProject, patchProject, readMessage, testStore } from "./support/test-store";
 import { cloudflareAuth, rawEmail } from "./support/mime";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 
@@ -39,15 +39,19 @@ function deliver(
 const directRows = async (projectId: string) => {
   const { data } = await testStore()!
     .from("client_messages")
-    .select("kind, status, status_detail, from_addr, body_text, attachments, sent_at")
+    .select("id, kind, status, status_detail, from_addr, to_addr, cc_addr, single_sender, body_text, attachments, sent_at")
     .eq("project_id", projectId)
     .eq("kind", "direct")
     .order("sent_at", { ascending: true });
   return (data ?? []) as {
+    id: string;
     kind: string;
     status: string;
     status_detail: string | null;
     from_addr: string;
+    to_addr: string | null;
+    cc_addr: string | null;
+    single_sender: boolean | null;
     body_text: string;
     attachments: { filename: string }[];
     sent_at: string;
@@ -104,9 +108,11 @@ test.describe("with the test store", () => {
     portalPage,
   }) => {
     const p = await newProject(adminRequest, "Direct client");
+    const venue = stranger("client-cc");
     const raw = rawEmail({
       from: `Avery <${p.email}>`,
       to: JULIAN,
+      cc: [venue],
       subject: "Timeline question",
       text: "Can we push the start to 4pm?\n\nOn Mon, Nov 23, 2026 at 3:04 PM Julian wrote:\n> The day starts at 2.",
       // A date in the future is the sender's to write; arrival time is kept.
@@ -118,6 +124,8 @@ test.describe("with the test store", () => {
 
     const [row] = await directRows(p.id);
     expect(row).toMatchObject({ kind: "direct", status: "received", body_text: "Can we push the start to 4pm?" });
+    // Who else it went to is kept for the owner, and the sender was one.
+    expect(row).toMatchObject({ to_addr: JULIAN, cc_addr: venue, single_sender: true });
     expect(Date.parse(row.sent_at)).toBeLessThan(Date.now() + 60_000);
     const { data: contact } = await testStore()!
       .from("client_last_contact")
@@ -129,6 +137,7 @@ test.describe("with the test store", () => {
     await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
     const item = adminPage.getByRole("listitem").filter({ hasText: "Can we push the start to 4pm?" });
     await expect(item).toContainText("Email to julian@");
+    await expect(item).toContainText(`Cc: ${venue}`);
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
     await expect(portal.getByRole("list", { name: "Messages" }).getByText("Can we push the start to 4pm?")).toBeVisible();
@@ -167,6 +176,98 @@ test.describe("with the test store", () => {
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
     await expect(portal.getByText("First, failing the check.")).toHaveCount(0);
+  });
+
+  // "It's from <first>" on a held email to julian@: it becomes the client's
+  // writing (their portal, last_in_at) and nothing is sent to anyone. Rows
+  // the Worker filed before the sender column existed (single_sender null)
+  // can be confirmed too, since it never files a From line naming more than
+  // one sender; a held row from anyone else can't.
+  test("a held email to julian@ from the client can be confirmed as theirs, once", async ({
+    request,
+    adminRequest,
+    adminPage,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Direct confirm");
+    const failed = cloudflareAuth("example.com", { dmarc: "fail", dkim: "fail", spf: "fail" });
+    await deliver(request, rawEmail({ from: `Avery <${p.email}>`, to: JULIAN, text: "Held, then confirmed." }), {
+      auth: failed,
+    });
+    const [held] = await directRows(p.id);
+    expect(held).toMatchObject({ status: "unverified", single_sender: true });
+    const UNVERIFIED = "The sender couldn't be verified, so it's only shown to you.";
+    const vendor = await addMessage(p.id, {
+      direction: "in",
+      kind: "direct",
+      status: "unverified",
+      statusDetail: UNVERIFIED,
+      fromAddr: "Riverside Venue <events@venue.test>",
+      body: "From the venue, held.",
+    });
+    const older = await addMessage(p.id, {
+      direction: "in",
+      kind: "direct",
+      status: "unverified",
+      statusDetail: UNVERIFIED,
+      body: "Filed before the sender check.",
+    });
+    expect((await readMessage(older, "single_sender"))?.single_sender).toBeNull();
+    const confirm = (messageId: string) =>
+      adminRequest.post("/api/admin/messages", {
+        data: { action: "confirm", projectId: p.id, messageId },
+        // The first answer can wait on the route being built in development.
+        timeout: 60_000,
+      });
+
+    // Someone else's held mail isn't the client's to confirm.
+    const refused = await confirm(vendor);
+    expect(refused.status()).toBe(404);
+    expect((await refused.json()).error).toBe("There's no held message with that id.");
+
+    const sendsBefore = (await fakes.calls("resend")).filter((c) => c.path === "/emails").length;
+    const res = await confirm(held.id);
+    expect(res.status(), await res.text()).toBe(200);
+    expect((await res.json()).message).toMatchObject({ id: held.id, status: "received", statusDetail: "Confirmed by you." });
+    expect(await readMessage(held.id, "status, status_detail")).toEqual({
+      status: "received",
+      status_detail: "Confirmed by you.",
+    });
+    expect(await lastIn(p.id)).toBeTruthy();
+    // Only once, and nothing went to the client or anyone else.
+    expect((await confirm(held.id)).status()).toBe(404);
+    expect((await fakes.calls("resend")).filter((c) => c.path === "/emails")).toHaveLength(sendsBefore);
+
+    // On the thread: the older held row has the button, the venue's doesn't.
+    await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+    const rowOf = (text: string) =>
+      adminPage.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
+    await expect(rowOf("Held, then confirmed.")).toContainText("Confirmed by you.");
+    await expect(rowOf("Held, then confirmed.").getByRole("button", { name: /^It's from/ })).toHaveCount(0);
+    await expect(rowOf("From the venue, held.").getByRole("button", { name: /^It's from/ })).toHaveCount(0);
+    const button = rowOf("Filed before the sender check.").getByRole("button", { name: "It's from E2E" });
+    await expect(button).toBeVisible();
+    // Pressed again until the page is live, so the press reaches it.
+    await expect(async () => {
+      if (await button.isVisible()) await button.click({ timeout: 2_000 });
+      await expect(rowOf("Filed before the sender check.").getByText("Confirmed.", { exact: true })).toBeVisible({
+        timeout: 5_000,
+      });
+    }).toPass({ timeout: 60_000 });
+    await expect(rowOf("Filed before the sender check.")).toContainText("Confirmed by you.");
+    expect(await readMessage(older, "status, status_detail")).toEqual({
+      status: "received",
+      status_detail: "Confirmed by you.",
+    });
+
+    // The client sees both of theirs now; never the venue's.
+    const portal = await portalPage(p.email);
+    await portal.goto(`/portal/projects/${p.id}`);
+    const messages = portal.getByRole("list", { name: "Messages" });
+    await expect(messages.getByText("Held, then confirmed.")).toBeVisible();
+    await expect(messages.getByText("Filed before the sender check.")).toBeVisible();
+    await expect(portal.getByText("From the venue, held.")).toHaveCount(0);
   });
 
   test("a client's open project takes the email over a lost one, and a closed project still files it", async ({
@@ -295,6 +396,104 @@ test.describe("with the test store", () => {
     await expect(portal.getByText("Copying the couple in.")).toHaveCount(0);
   });
 
+  // Mail filed here keeps its own Message-ID, but only ids the client
+  // already holds (their own mail, the site's, Julian's) ever travel in an
+  // email to them: the next email answers the client's newest, and a venue's
+  // id is in none of its headers, even when the venue wrote last.
+  test("a venue's email filed on the thread is in no header of the next email to the client", async ({
+    request,
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Direct headers");
+    const stamp = Date.now();
+    const opening = `<opening-${stamp}@resend.example>`;
+    await addMessage(p.id, {
+      direction: "out",
+      subject: "Your wedding inquiry",
+      messageId: opening,
+      sentAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const fromClient = `<client-${stamp}@mail.example.test>`;
+    const fromVenue = `<venue-${stamp}@mail.example.test>`;
+    const client = await (
+      await deliver(
+        request,
+        rawEmail({ from: p.email, to: JULIAN, subject: "Re: Your wedding inquiry", messageId: fromClient, inReplyTo: opening, text: "June works." }),
+      )
+    ).json();
+    expect(client).toMatchObject({ filed: true, projectId: p.id });
+    const venue = await (
+      await deliver(
+        request,
+        rawEmail({
+          from: `Venue <${stranger("venue-id")}>`,
+          to: JULIAN,
+          messageId: fromVenue,
+          inReplyTo: fromClient,
+          references: `${opening} ${fromClient}`,
+          text: "Load-in is at noon.",
+        }),
+      )
+    ).json();
+    expect(venue).toMatchObject({ filed: true, projectId: p.id });
+    expect((await directRows(p.id)).map((r) => [r.body_text, r.status])).toEqual([
+      ["June works.", "received"],
+      ["Load-in is at noon.", "received"],
+    ]);
+
+    const sent = await adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, body: "See you in June." },
+      timeout: 60_000,
+    });
+    expect(sent.status(), await sent.text()).toBe(200);
+    const [call] = (await fakes.calls("resend")).filter(
+      (c) => c.path === "/emails" && [c.body?.to].flat().includes(p.email),
+    );
+    const headers = (call?.body?.headers ?? {}) as Record<string, string>;
+    expect(headers["In-Reply-To"]).toBe(fromClient);
+    expect(headers.References).toBe(`${opening} ${fromClient}`);
+    for (const value of Object.values(headers)) expect(value).not.toContain(`venue-${stamp}`);
+  });
+
+  // Julian answered the inquiry alert straight from Gmail (its Reply-To is
+  // the client), so the client's answer comes to julian@ under the alert's
+  // subject. It's theirs, filed on the thread, but an answer to an alert is
+  // never the conversation's subject: Compose still asks for one.
+  test("a client's answer to julian@ under the inquiry alert's subject doesn't become the thread's subject", async ({
+    request,
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Direct subject");
+    const res = await (
+      await deliver(
+        request,
+        rawEmail({
+          from: p.email,
+          to: JULIAN,
+          subject: `Re: New inquiry: Weddings, ${p.name}`,
+          text: "June 6 still works for us.",
+        }),
+      )
+    ).json();
+    expect(res).toMatchObject({ filed: true, projectId: p.id });
+    expect((await directRows(p.id)).map((r) => r.status)).toEqual(["received"]);
+
+    const send = (data: Record<string, unknown>) =>
+      adminRequest.post("/api/admin/send-email", { data: { projectId: p.id, ...data }, timeout: 60_000 });
+    const asked = await send({ body: "Wonderful, June 6 it is." });
+    expect(asked.status()).toBe(422);
+    expect((await asked.json()).error).toBe("Write a subject first.");
+    const sent = await send({ subject: "Your June 6 wedding", body: "Wonderful, June 6 it is." });
+    expect(sent.status(), await sent.text()).toBe(200);
+    expect((await sent.json()).subject).toBe("Your June 6 wedding");
+    const [call] = (await fakes.calls("resend")).filter(
+      (c) => c.path === "/emails" && [c.body?.to].flat().includes(p.email),
+    );
+    expect(call?.body?.subject).toBe("Your June 6 wedding");
+  });
+
   test("a second photographer writing fresh isn't filed", async ({ request, adminRequest }) => {
     const p = await newProject(adminRequest, "Direct collaborator");
     const second = stranger("second");
@@ -330,12 +529,13 @@ test.describe("with the test store", () => {
       request,
       rawEmail({ from: p.email, to: JULIAN, html: "<p>The <b>venue</b> confirmed.</p><p>See you soon!</p>" }),
     );
+    // A signature logo: an image the HTML shows by its Content-ID.
     await deliver(
       request,
       rawEmail({
         from: p.email,
         to: JULIAN,
-        text: "Our timeline is attached.",
+        html: '<p>Our timeline is attached.</p><img src="cid:logo@e2e">',
         attachments: [
           { filename: "timeline.pdf", contentType: "application/pdf", content: "%PDF-1.4 e2e" },
           { filename: "logo.png", contentType: "image/png", content: "png", inline: true },
@@ -343,11 +543,25 @@ test.describe("with the test store", () => {
       }),
     );
     await deliver(request, rawEmail({ from: p.email, to: JULIAN, text: "A big one, with photos." }), { truncated: true });
+    // An image marked inline with a Content-ID that no HTML shows is a file
+    // like any other, as a phone's photo is.
+    await deliver(
+      request,
+      rawEmail({
+        from: p.email,
+        to: JULIAN,
+        html: "<p>A photo from the walk-through.</p>",
+        attachments: [{ filename: "walkthrough.png", contentType: "image/png", content: "png", inline: true }],
+      }),
+    );
     const rows = await directRows(p.id);
     expect(rows[0].body_text).toContain("The venue confirmed.");
+    expect(rows[1].body_text).toBe("Our timeline is attached.");
     expect(rows[1].attachments.map((a) => a.filename)).toEqual(["timeline.pdf"]);
     expect(rows[2]).toMatchObject({ body_text: "A big one, with photos.", attachments: [] });
     expect(rows[2].status_detail).toContain("Over 4 MB, so only its text is kept here.");
+    expect(rows[3].body_text).toBe("A photo from the walk-through.");
+    expect(rows[3].attachments.map((a) => a.filename)).toEqual(["walkthrough.png"]);
   });
 
   test("mail that isn't someone writing is left alone", async ({ request, adminRequest }) => {
@@ -368,6 +582,10 @@ test.describe("with the test store", () => {
       [rawEmail({ from: `\\"<x@evil.test>" <${p.email}>`, to: JULIAN, text: "An escape." }), "no-sender"],
       [rawEmail({ from: `(x@evil.test) <${p.email}>`, to: JULIAN, text: "A comment." }), "no-sender"],
       [rawEmail({ from: `"<x@evil.test>" <${p.email}>`, to: JULIAN, text: "Brackets in the name." }), "no-sender"],
+      // Another address as the name, quoted or as an encoded word: the line
+      // names two senders, whichever one a reader shows.
+      [rawEmail({ from: `"x@evil.test" <${p.email}>`, to: JULIAN, text: "An address as the name." }), "no-sender"],
+      [rawEmail({ from: `=?utf-8?Q?x=40evil.test?= <${p.email}>`, to: JULIAN, text: "An encoded address." }), "no-sender"],
       [rawEmail({ from: `<${"a".repeat(300)}@example.com>`, to: JULIAN, text: "Too long to be an address." }), "no-sender"],
     ];
     // Signed for evil.test, the domain a careless reader would check.

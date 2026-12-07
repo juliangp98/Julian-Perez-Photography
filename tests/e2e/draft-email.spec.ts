@@ -16,7 +16,9 @@ import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data
 // client's side of the discovery call with his action items as guidance, the
 // questionnaire or its link, the conversation as the client sees it, an open
 // invoice, and the portfolio. These specs read what the stand-in AI provider
-// was sent.
+// was sent. A reply goes under the conversation's subject, and while the
+// client's newest email is held it waits for the owner to check it, unless a
+// template or a steer says what to write.
 //
 // No project has the id "p1", so a well-formed signed-in request is accepted
 // but no-ops (`drafted: false`) without calling a provider.
@@ -284,13 +286,14 @@ test.describe("with the test store", () => {
     expect(plain).toContain("There's no message of theirs to answer.");
     expect(plain).not.toContain("The client's message being answered");
 
-    // The client writes again: a plain reply answers that message, under the
-    // conversation's subject (its "Re:" kept once) whatever the model wrote.
+    // The client writes again, under a subject of their own: a plain reply
+    // answers that message, and stays under the conversation's subject
+    // whatever the client or the model wrote.
     await addMessage(p.id, { direction: "in", body: "MSG-9 one more question", subject: "Re: Timeline question, call 703-555-0144", sentAt: at(9) });
     next = (await fakes.calls("ai")).length;
     await fakes.script({ replies: ["Subject: A brand new subject\n\nHi,\n\nHappy to walk through the timeline.\n\nJulian"] });
     const replied = await (await draft(request, { projectId: p.id })).json();
-    expect(replied).toMatchObject({ drafted: true, subject: "Re: Timeline question, call 703-555-0144" });
+    expect(replied).toMatchObject({ drafted: true, subject: "Re: Your proposal" });
     expect(replied.body).toContain("Happy to walk through the timeline.");
     [plain] = await promptsSince(fakes, next);
     expect(plain).toContain("Write a reply in the ongoing conversation");
@@ -440,6 +443,61 @@ test.describe("with the test store", () => {
     expect(await promptsSince(fakes, since)).toEqual([]);
   });
 
+  test("a reply waits while the client's newest email is held, unless a template or a steer says what to write", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft held");
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "out", subject: "Your proposal", body: "Here's the proposal.", sentAt: at(1) });
+    // From the client's address, but Resend couldn't verify it.
+    const held = await addMessage(p.id, {
+      direction: "in",
+      status: "unverified",
+      singleSender: true,
+      subject: "Re: Your proposal",
+      body: "HELD-SENTINEL We'd like the Silver package.",
+      sentAt: at(2),
+    });
+    const since = (await fakes.calls("ai")).length;
+    // A plain reply waits for the owner to check it, and the AI is asked nothing.
+    expect(await (await draft(request, { projectId: p.id })).json()).toEqual({ ok: true, drafted: false, reason: "held" });
+    expect(await promptsSince(fakes, since)).toEqual([]);
+
+    // A steer or a template says what to write: drafted, never from the held text.
+    await fakes.script({ replies: [REPLY] });
+    const steered = await (await draft(request, { projectId: p.id, instructions: "Ask about the venue" })).json();
+    expect(steered).toMatchObject({ drafted: true, subject: "Re: Your proposal" });
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: p.id, templateId: "proposal-follow-up" })).json()).drafted).toBe(true);
+    const prompts = await promptsSince(fakes, since);
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) expect(prompt).not.toContain("HELD-SENTINEL");
+    expect(prompts[0]).toContain("There's no message of theirs to answer.");
+
+    // Confirmed as the client's, it joins the conversation, and a plain reply answers it.
+    const confirmed = await request.post("/api/admin/messages", {
+      data: { action: "confirm", projectId: p.id, messageId: held },
+    });
+    expect(confirmed.status()).toBe(200);
+    const next = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect(await (await draft(request, { projectId: p.id })).json()).toMatchObject({
+      drafted: true,
+      subject: "Re: Your proposal",
+    });
+    const [answer] = await promptsSince(fakes, next);
+    expect(answer).toMatch(/The client's message being answered:\n"""\nHELD-SENTINEL We'd like the Silver package\.\n"""/);
+
+    // A held email Julian has written after isn't the newest: a plain reply
+    // needs a steer or a template, as after any answer.
+    const q = await newProject(request, "Draft held answered");
+    await addMessage(q.id, { direction: "in", subject: "Our date", body: "Is June 12 open?", sentAt: at(1) });
+    await addMessage(q.id, { direction: "in", status: "unverified", singleSender: true, body: "HELD-SENTINEL again", sentAt: at(2) });
+    await addMessage(q.id, { direction: "out", body: "It is. Shall we talk?", sentAt: at(3) });
+    expect(await (await draft(request, { projectId: q.id })).json()).toEqual({ ok: true, drafted: false, reason: "answered" });
+  });
+
   test("a questionnaire link pasted into the steer loses its key on the way, and comes back keyed once", async ({
     adminRequest: request,
     fakes,
@@ -548,28 +606,46 @@ test.describe("with the test store", () => {
     await expect(panel.getByRole("combobox", { name: "Email template" })).toHaveValue("");
     await expect(panel.getByText("Draft a reply with AI")).toBeVisible();
     await expect(panel.getByLabel("Extra instructions for the AI draft")).toHaveAttribute("maxlength", "600");
-    // Nothing from the client yet: it says so, and asks the AI nothing.
+    // Nothing from the client yet: it says so, and asks the AI nothing. A
+    // press before the page has woken up is lost, so it's pressed until the
+    // panel answers.
     const since = (await fakes.calls("ai")).length;
-    await panel.getByRole("button", { name: "Draft with AI" }).click();
-    await expect(panel.getByText("There's no message from the client to answer yet. Pick a template, or add a steer.")).toBeVisible();
+    const draftWithAi = panel.getByRole("button", { name: "Draft with AI" });
+    await expect(async () => {
+      await draftWithAi.click();
+      await expect(panel.getByText("There's no message from the client to answer yet. Pick a template, or add a steer.")).toBeVisible({
+        timeout: 2_000,
+      });
+    }).toPass();
     expect(await promptsSince(fakes, since)).toEqual([]);
 
     await addMessage(p.id, { direction: "in", body: "Do you shoot film as well?", subject: "Film?" });
     await page.reload();
     await fakes.script({ replies: ["Subject: Re: Film?\n\nHi,\n\nI do, on request.\n\nJulian"] });
-    await panel.getByRole("button", { name: "Draft with AI" }).click();
-    await expect(panel.getByLabel("Email body")).toHaveValue(/I do, on request\./);
-    await expect(panel.getByLabel("Subject")).toHaveValue("Re: Film?");
+    const asked = (await fakes.calls("ai")).length;
+    await expect(async () => {
+      // Pressed again only while the AI hasn't been asked.
+      if ((await promptsSince(fakes, asked)).length === 0) await draftWithAi.click();
+      await expect(panel.getByLabel("Email body")).toHaveValue(/I do, on request\./, { timeout: 2_000 });
+    }).toPass();
+    expect(await promptsSince(fakes, asked)).toHaveLength(1);
+    // The client's subject is the conversation's: shown read-only, beside the
+    // New subject switch, and the reply goes under it.
+    const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
+    await expect(subject).toHaveValue("Re: Film?");
+    await expect(subject).toHaveAttribute("readonly", "");
     // Edited, then sent: still an AI draft.
     await panel.getByLabel("Email body").fill("Hi,\n\nI do, on request, and I love it.\n\nJulian");
     await panel.getByRole("button", { name: "Send to client" }).click();
     await expect(panel.getByText(/^Sent to the client\./)).toBeVisible();
     const { data } = await testStore()!
       .from("client_messages")
-      .select("ai_drafted, body_text")
+      .select("ai_drafted, body_text, subject")
       .eq("project_id", p.id)
       .eq("direction", "out");
-    expect(data).toEqual([{ ai_drafted: true, body_text: "Hi,\n\nI do, on request, and I love it.\n\nJulian" }]);
+    expect(data).toEqual([
+      { ai_drafted: true, body_text: "Hi,\n\nI do, on request, and I love it.\n\nJulian", subject: "Re: Film?" },
+    ]);
   });
 
   test("a sent AI draft is recorded as one, and never becomes a voice sample", async ({ adminRequest: request, fakes }) => {

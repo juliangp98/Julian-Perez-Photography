@@ -33,19 +33,23 @@ import {
   cloudflareResults,
   displayName,
   findThreadAddress,
+  headerBlockEnd,
   headerRecord,
+  htmlText,
   inboundDomain,
   isAutomated,
+  isEmbeddedImage,
   isListMail,
   isMachineSender,
   isSiteMail,
   mailHash,
   mailKey,
   messageIds,
-  oneMailbox,
   plainFromLine,
   senderVerified,
+  singleSender,
   stripQuoted,
+  TEXT_MAX,
 } from "./inbound";
 import { capReached, inquiryProblem, INQUIRY_CAP } from "./inquiry-filter";
 import { alertsFrom, resendFrom } from "./email-helpers";
@@ -84,57 +88,12 @@ export type DirectOutcome = { filed: boolean; reason: string; projectId?: string
 const one = (s: string | undefined, max: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const bareAddresses = (list: { address?: string }[] | undefined) =>
   (list ?? []).flatMap((a) => (a.address ? [a.address.toLowerCase()] : []));
-// The most of a message's text read: far more than is kept (20,000), and a
-// bound on the work a stranger's email can make.
-const TEXT_MAX = 200_000;
-
-// HTML without its <script> and <style> blocks, found by position, each
-// opener searched for again only once the reading has passed it, so the whole
-// input is read about once. An unclosed block drops the rest.
-function withoutBlocks(html: string): string {
-  const lower = html.toLowerCase();
-  let out = "";
-  let at = 0;
-  let script = lower.indexOf("<script");
-  let style = lower.indexOf("<style");
-  for (;;) {
-    if (script >= 0 && script < at) script = lower.indexOf("<script", at);
-    if (style >= 0 && style < at) style = lower.indexOf("<style", at);
-    const start = script < 0 ? style : style < 0 ? script : Math.min(script, style);
-    if (start < 0) return out + html.slice(at);
-    out += `${html.slice(at, start)} `;
-    const end = lower.indexOf(start === script ? "</script" : "</style", start);
-    if (end < 0) return out;
-    const close = lower.indexOf(">", end);
-    at = close < 0 ? html.length : close + 1;
-  }
-}
-
-// HTML-only mail as text: tags dropped, the usual entities read, in one pass
-// each over a capped input.
-const htmlText = (html: string) =>
-  withoutBlocks(html.slice(0, TEXT_MAX))
-    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
-    .replace(/<[^<>]*>/g, " ")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n\s*\n\s*\n+/g, "\n\n")
-    .trim();
 
 // Up to the first blank line: the header block, for a cut-off message the
 // parser can't read whole.
 function headerBlock(bytes: Uint8Array): Uint8Array {
-  for (let i = 0; i < bytes.length - 1; i++) {
-    if (bytes[i] === 10 && (bytes[i + 1] === 10 || (bytes[i + 1] === 13 && bytes[i + 2] === 10))) {
-      return bytes.subarray(0, i + 1);
-    }
-  }
-  return bytes;
+  const end = headerBlockEnd(bytes);
+  return end < 0 ? bytes : bytes.subarray(0, end);
 }
 
 // Cloudflare's own sender check, or "" when it didn't come (every sender then
@@ -167,10 +126,13 @@ export async function readDirectMail(
   const mailbox = email.from && !email.from.group ? email.from : undefined;
   const from = (mailbox?.address ?? "").toLowerCase();
   const text = (email.text?.trim() ? email.text : email.html ? htmlText(email.html) : "").slice(0, TEXT_MAX);
+  // The files it carries: every part but an image its HTML shows
+  // (isEmbeddedImage), so a signature logo isn't listed and a photo sent
+  // inline without a Content-ID is.
   const attachments: MessageAttachment[] = meta.truncated
     ? []
     : email.attachments
-        .filter((a) => a.disposition !== "inline" && !a.related)
+        .filter((a) => !isEmbeddedImage({ contentType: a.mimeType, contentId: a.contentId }, email.html))
         .slice(0, 50)
         .map((a) => ({
           filename: one(a.filename ?? "", 200) || "attachment",
@@ -182,17 +144,18 @@ export async function readDirectMail(
     name: displayName(mailbox?.name),
     // One mailbox, read the same way by every reader: no more than an
     // address's length, a plain line (plainFromLine), no brackets in the
-    // decoded name, one "@" outside quotes, one entry to the parser, and
-    // ending with the address filed. Otherwise the sender checked and the one
-    // filed could differ.
+    // decoded name, one entry to the parser, and one sender (singleSender:
+    // one "@" outside quotes once decoded, no other address in the name, and
+    // ending with the address filed). Otherwise the sender checked and the
+    // one filed could differ. Cloudflare's check counts the From fields
+    // itself (senderVerified).
     noSender:
       !from ||
       from.length > 254 ||
       !plainFromLine(fromLine) ||
       /[<>]/.test(mailbox?.name ?? "") ||
-      !oneMailbox(fromLine) ||
       addressParser(fromLine).length !== 1 ||
-      addressOf(fromLine) !== from,
+      !singleSender(fromLine, from),
     to: bareAddresses(email.to),
     cc: bareAddresses(email.cc),
     subject: one(email.subject, 300),
@@ -276,6 +239,10 @@ async function fileOn(project: ThreadProject, mail: DirectMail): Promise<DirectO
     kind: "direct",
     fromAddr: mail.name ? `${mail.name} <${mail.from.slice(0, 320)}>` : mail.from.slice(0, 320),
     toAddr: mail.to.slice(0, 50).join(", ").slice(0, 2000) || undefined,
+    ccAddr: mail.cc.slice(0, 50).join(", ").slice(0, 2000) || undefined,
+    // Mail whose From line names more than one sender is never filed
+    // (noSender), so a filed one always named one.
+    singleSender: true,
     subject: mail.subject || undefined,
     bodyText: (stripQuoted(mail.text) || mail.text).slice(0, 20_000),
     messageId: mail.messageId,

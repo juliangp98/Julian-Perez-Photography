@@ -1,10 +1,14 @@
-import { test, expect } from "./support/fixtures";
+import { test, expect, hasTestStore } from "./support/fixtures";
+import { ALERTS, headersOf, sentTo } from "./support/inbound";
+import { newProject, readMessages } from "./support/test-store";
 
 // Auth-guard coverage for the client portal: the login page, the proxy gate,
 // invalid-token handling, and the anti-enumeration response, none of which
 // need a client record. The full loop (request a link, verify it, use the
 // session) runs against the test store in email-webhook.spec.ts, where a
-// client signs in and writes on their project's thread.
+// client signs in and writes on their project's thread. With the test store,
+// a client's link is checked for who it comes from: the site's alerts
+// address, since it isn't a message on their thread.
 
 test("portal: login page renders the email form", async ({ page }) => {
   await page.goto("/portal");
@@ -59,6 +63,25 @@ test("portal: request-link returns a uniform response (no enumeration)", async (
   expect(json.devLink).toBeUndefined();
   expect(json.message).toMatch(/if that email matches/i);
   expect(await fakes.calls("resend")).toHaveLength(0);
+});
+
+test("portal: a client's sign-in link comes from the site's alerts address and leaves nothing on their thread", async ({
+  adminRequest,
+  request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "sign-in sender");
+  const res = await request.post("/api/portal/request-link", {
+    data: { email: p.email, hp_company: "" },
+  });
+  expect(res.status()).toBe(200);
+  const [link] = sentTo(await fakes.calls("resend"), p.email);
+  expect(String(link?.body?.text)).toMatch(/\/portal\/verify\?token=/);
+  // Not from julian@: a copy sent on to a thread address would pass as his.
+  expect(link.body?.from).toBe(`Julian Perez Photography <${ALERTS}>`);
+  expect(headersOf(link)["X-JPP-Sent-By"]).toBe("site");
+  expect(await readMessages(p.id, "id")).toEqual([]);
 });
 
 test("portal: update rejects an unauthenticated request", async ({

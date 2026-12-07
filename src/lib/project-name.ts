@@ -1,5 +1,7 @@
 // Friendly project naming: a custom name when set, otherwise an auto name
 // built from who + what + when, e.g. "Julian Perez's Wedding on 6/7/2026".
+// Also the client's first name and the label a project's thread mail goes
+// under when it has no subject of its own.
 
 import { services } from "./services-data";
 import { titleCaseSlug } from "./labels";
@@ -53,4 +55,17 @@ export function autoProjectName(r: NameableRecord): string {
 // The display name: a custom name when set, otherwise the auto name.
 export function projectDisplayName(r: NameableRecord): string {
   return r.projectName?.trim() || autoProjectName(r);
+}
+
+// The client's first name: the first word of their name, or undefined when
+// there's no name. Each caller keeps its own fallback.
+export function firstName(clientName?: string | null): string | undefined {
+  return clientName?.trim().split(/\s+/)[0] || undefined;
+}
+
+// What a project's thread mail is about when it has no subject of its own
+// ("Re: <label>"): the project's own name, else the client's, else "your
+// project".
+export function threadLabel(project: { projectName?: string | null; clientName?: string | null }): string {
+  return project.projectName?.trim() || project.clientName?.trim() || "your project";
 }

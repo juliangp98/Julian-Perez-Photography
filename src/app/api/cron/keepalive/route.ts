@@ -1,8 +1,11 @@
 // The daily job (vercel.json): one query against the client store so the
 // Supabase free tier never pauses, settle thread messages whose delivery event
-// never arrived, email the owner the day's Today list (once a studio day, on
-// days with something on it), and re-check the AI models against the
-// provider's catalogue.
+// never arrived, fill in the Message-IDs of alerts whose delivery event never
+// arrived (so later mail threads under them in the owner's Gmail), email the
+// owner the day's Today list (once a studio day, on days with something on
+// it), and re-check the AI models against the provider's catalogue. Each
+// stage after the ping has its own try, so one failing never stops the rest;
+// the JSON reports what each did.
 
 export const runtime = "nodejs";
 // Every run must reach Postgres to count as activity.
@@ -11,7 +14,7 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { pingClientsStore, isClientsStoreConfigured } from "@/lib/clients";
-import { reconcileUnsettledSends } from "@/lib/email/relay";
+import { fillOwnerMessageIds, reconcileUnsettledSends } from "@/lib/email/relay";
 import { bearerMatches } from "@/lib/secret-match";
 import { sendMorningEmail } from "@/lib/morning-email";
 import { aiEnabled, refreshAiModels } from "@/lib/ai/ai";
@@ -53,6 +56,16 @@ export async function GET(req: Request) {
       level: "warning",
     });
   }
+  // The alerts' Message-IDs that no delivery event brought (the rows filled).
+  let ownerIds = 0;
+  try {
+    ownerIds = await fillOwnerMessageIds();
+  } catch (err) {
+    Sentry.captureException(err, {
+      tags: { route: "cron/keepalive", stage: "owner-ids" },
+      level: "warning",
+    });
+  }
   // The morning email, after the delivery check: a send it settles as bounced
   // puts a reply or inquiry row back on the list. Before the model check,
   // which can email the owner too.
@@ -79,5 +92,5 @@ export async function GET(req: Request) {
       });
     }
   }
-  return NextResponse.json({ ok: true, count, settled, morning, models });
+  return NextResponse.json({ ok: true, count, settled, ownerIds, morning, models });
 }

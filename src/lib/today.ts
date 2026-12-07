@@ -7,6 +7,7 @@
 
 import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
+import { firstName } from "./project-name";
 import { SITE_URL } from "./site-settings-data";
 import { draftReplyHref } from "./triage";
 
@@ -25,6 +26,9 @@ export type TodayProject = {
   documents?: { id?: string; type?: string; label?: string; dueAt?: string; paidAt?: string; uploadedBy?: string }[];
   lastInAt?: string;
   lastOutAt?: string;
+  // When the client's newest email that couldn't be verified came, held
+  // for the owner to check it's theirs (heldFromClient).
+  lastHeldAt?: string;
   todayDismissed?: Record<string, string>;
   // When the project was created: an inquiry's arrival.
   createdAt?: string;
@@ -35,6 +39,7 @@ export type TodayProject = {
 export type TodayRule =
   | "follow-up"
   | "reply"
+  | "held-reply"
   | "inquiry"
   | "hold"
   | "invoice"
@@ -82,7 +87,7 @@ function rowsFor(
     rows.push({ projectId: p.id, projectName: p.name, rule, key, reason, due, action });
   const rank = statusRank(p.status);
   const closed = isClosed(p.status);
-  const first = p.clientName?.trim().split(/\s+/)[0] || "The client";
+  const first = firstName(p.clientName) ?? "The client";
   // Booked by phone, or a yes before the proposal's hold ran out.
   const booked = hasOwnContract(p.documents);
 
@@ -117,6 +122,17 @@ function rowsFor(
     add("reply", replyKey(p.lastInAt ?? ""), `${first} wrote ${dayAgo(day, today)}, not answered yet`, day, {
       label: "Reply",
       href: lead ? draftReplyHref(page) : `${page}?tab=messages#compose`,
+    });
+  }
+  // An email from the client's address that couldn't be verified, newer
+  // than anything either side wrote since (and than a lost lead's close):
+  // the owner checks it's theirs on the thread. Confirming it makes it the
+  // usual "wrote" row; answering it clears this one.
+  if (heldWaiting(p, closedAt)) {
+    const day = dayOf(p.lastHeldAt);
+    add("held-reply", heldKey(p.lastHeldAt ?? ""), `${first}'s reply is held, check it's theirs (${dayAgo(day, today)})`, day, {
+      label: "Open",
+      href: `${page}?tab=messages`,
     });
   }
   if (closed) return rows;
@@ -238,6 +254,23 @@ export function inquiryWaiting(p: {
 
 // The key of the row for a client's message that hasn't had an answer.
 export const replyKey = (lastInAt: string) => `reply:${lastInAt}`;
+
+// The key of the row for the client's held email.
+export const heldKey = (lastHeldAt: string) => `held:${lastHeldAt}`;
+
+// Whether the client's newest held email still waits for the owner: it came
+// after the client's last message that counts, after the owner last wrote,
+// and after a lost lead was closed. The project page's next step reads it
+// too.
+export function heldWaiting(
+  p: { lastHeldAt?: string; lastInAt?: string; lastOutAt?: string },
+  closedAt?: string,
+): boolean {
+  const held = p.lastHeldAt ? Date.parse(p.lastHeldAt) : NaN;
+  if (Number.isNaN(held)) return false;
+  const after = (iso?: string) => !iso || held > Date.parse(iso);
+  return after(p.lastInAt) && after(p.lastOutAt) && after(closedAt);
+}
 
 // When a lead was last closed as lost: a message from before then had its
 // answer in the closing.

@@ -1,0 +1,331 @@
+import type { APIRequestContext } from "@playwright/test";
+import { expect, FAKE_PROVIDERS_URL, type FakeCall, type Fakes } from "./fixtures";
+import { patchProject, readProject } from "./test-store";
+import { signedWebhook } from "./webhook-sign";
+import { mailHash, mailKey } from "../../../src/lib/email/inbound";
+
+// Mail arriving at a project's thread addresses, as Resend hands it over: a
+// project with a thread to receive on, a received email seeded in the fake
+// Resend the way its retrieve endpoint answers it (the bare address in
+// `from`, the whole From line in `headers.from`, Resend's own verdict in
+// `authentication`, the raw header block behind `raw.download_url`, and the
+// files behind the attachments listing), and the signed webhook event that
+// announces it. Every seed names its verdict; none is assumed.
+
+// Addresses the suite's server knows (playwright.config.ts and the site's
+// built-in settings).
+export const OWNER = "owner@example.com"; // INQUIRY_TO, where alerts and notices go
+export const ADMIN = "admin@example.com"; // ADMIN_EMAIL, one of the owner's own
+export const JULIAN = "julian@julianperezphotography.com"; // the contact email and the client sender
+export const ALERTS = "noreply@julianperezphotography.com"; // the alerts sender
+export const INBOUND_DOMAIN = "in.example.test"; // RESEND_INBOUND_DOMAIN
+export const WEBHOOK = "/api/email/webhook";
+
+// Resend's verdicts on received mail. VERIFIED: signed by the From domain.
+// GRAY: unsigned, or signed by another domain (a client's provider), with
+// DMARC unread. FAILED: a signature that didn't hold. A null verdict (Resend
+// made no check) is passed as null.
+export const VERIFIED = { spf: "pass", dkim: "pass", dmarc: "pass" };
+export const GRAY = { spf: "pass", dkim: "gray", dmarc: "gray" };
+export const FAILED = { spf: "fail", dkim: "fail", dmarc: "fail" };
+export type Verdict = { spf?: string; dkim?: string; dmarc?: string };
+
+// The sends the fake Resend took for `to` (To only, as each send names it).
+export const sentTo = (calls: FakeCall[], to: string) =>
+  calls.filter((c) => c.method === "POST" && c.path === "/emails" && [c.body?.to].flat().includes(to));
+
+// The sends made under one idempotency key, whatever the fake answered.
+export const sendsUnder = (calls: FakeCall[], key: string) =>
+  calls.filter((c) => c.method === "POST" && c.path === "/emails" && c.headers["idempotency-key"] === key);
+
+// The owner's notices about his own replies ("About your reply on …").
+export const noticesTo = (calls: FakeCall[]) =>
+  sentTo(calls, OWNER).filter((c) => String(c.body?.subject).startsWith("About your reply on"));
+
+// The attachments listing reads the fake answered, for one received email or
+// any.
+export const listingCalls = (calls: FakeCall[], emailId?: string) =>
+  calls.filter(
+    (c) =>
+      c.method === "GET" &&
+      /^\/emails\/receiving\/[^/]+\/attachments$/.test(c.path) &&
+      (!emailId || c.path === `/emails/receiving/${encodeURIComponent(emailId)}/attachments`),
+  );
+
+// The ids of a seeded email's files, in the order its listing answers them.
+export const listedIds = (email: SeededEmail) => ((email.listing ?? []) as { id: string }[]).map((f) => f.id);
+
+// The id the fake Resend gave a send.
+export const responseId = (call: FakeCall | undefined) => (call?.response as { id?: string } | undefined)?.id;
+
+export const headersOf = (call: FakeCall | undefined) => (call?.body?.headers ?? {}) as Record<string, string>;
+
+export type Thread = {
+  id: string;
+  email: string;
+  name: string;
+  // The opening send's Resend id, or "" when the thread was started without one.
+  resendId: string;
+  replyAddress: string;
+  logAddress: string;
+};
+
+// A project with a thread: created as the owner (`request` is the signed-in
+// adminRequest), then an opening email from Compose ("Opening note"), whose
+// Reply-To is the project's reply address. With `opening: null` nothing is
+// sent and the project gets a reply token of its own, so the thread has no
+// subject yet.
+export async function startThread(
+  request: APIRequestContext,
+  fakes: Pick<Fakes, "calls">,
+  opts: { clientName?: string; opening?: string | null } = {},
+): Promise<Thread> {
+  const email = `e2e-thread-${Date.now()}@example.com`;
+  const name = opts.clientName ?? "E2E Thread";
+  const created = await request.post("/api/admin/create-project", {
+    data: { email, clientName: name, serviceType: "weddings", force: true },
+  });
+  const { id } = (await created.json()) as { id: string };
+  expect(id, `creating the thread's project failed (${created.status()})`).toBeTruthy();
+  const opening = opts.opening === undefined ? "Opening note" : opts.opening;
+  if (opening === null) {
+    const token = `e2e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    await patchProject(id, { reply_token: token });
+    return { id, email, name, resendId: "", ...threadAddresses(token) };
+  }
+  const sent = await request.post("/api/admin/send-email", {
+    data: { projectId: id, subject: opening, body: "Looking forward to it." },
+  });
+  expect(sent.status()).toBe(200);
+  const { id: resendId } = (await sent.json()) as { id: string };
+  const [call] = sentTo(await fakes.calls("resend"), email);
+  const replyAddress = String(call.body?.reply_to);
+  const token = replyAddress.match(/^reply\+([a-z0-9]+)@/)?.[1];
+  expect(token, "the opening send had no reply address").toBeTruthy();
+  expect((await readProject(id, "reply_token")).reply_token).toBe(token);
+  return { id, email, name, resendId, ...threadAddresses(token!) };
+}
+
+const threadAddresses = (token: string) => ({
+  replyAddress: `reply+${token}@${INBOUND_DOMAIN}`,
+  logAddress: `log+${token}@${INBOUND_DOMAIN}`,
+});
+
+// A file on a received email: what the email and its attachments listing
+// name, and its bytes (`text`, sent as base64 content). `listedType` is the
+// type the listing gives when it differs from the email's own. `contentId`
+// makes it a part the HTML can show inline (as cid:<id>, which the fake
+// answers as a data: URI of its bytes unless asked for html_format=cid);
+// `downloadStatus` makes its download answer that.
+export type SeedFile = {
+  id?: string;
+  filename: string | null;
+  text?: string;
+  contentType?: string;
+  listedType?: string;
+  size?: number;
+  contentId?: string;
+  downloadStatus?: number;
+};
+
+export type Incoming = {
+  // The From line as the sender wrote it. Resend's `from` (the event's and
+  // the retrieve endpoint's) is its bare address unless `envelopeFrom` says
+  // otherwise; the line itself is only in headers.from.
+  from: string;
+  envelopeFrom?: string;
+  // Resend's own check of the sender, made on arrival; null when it made none.
+  authentication: Verdict | null;
+  text?: string | null;
+  html?: string | null;
+  to?: string[];
+  cc?: string[];
+  bcc?: string[];
+  receivedFor?: string[];
+  subject?: string;
+  // More header fields (Resend's headers object), beside from.
+  headers?: Record<string, string>;
+  // The Message-ID; a unique one unless given, none with null.
+  messageId?: string | null;
+  // The raw copy: its text (header block, blank line, body), none at all
+  // (raw: null), or a download that answers `rawStatus`. Left out, the fake
+  // makes it from the seed's own header fields.
+  rawText?: string;
+  raw?: null;
+  rawStatus?: number;
+  // The email's files, behind the attachments listing.
+  files?: SeedFile[];
+  // false: the files are on the email but the listing answers 404.
+  listing?: false;
+  // When it arrived (the event's created_at); now unless given.
+  createdAt?: string;
+  // Resend's id for this received email; a fresh one unless given (a second
+  // Resend copy of the same message gets its own).
+  id?: string;
+};
+
+export type SeededEmail = {
+  id: string;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  received_for: string[];
+  subject: string;
+  message_id: string | null;
+  created_at: string;
+  [field: string]: unknown;
+};
+
+const RUN = Date.now().toString(36);
+let inboundSeq = 0;
+
+// The bare address of a From line, as Resend's `from` gives it.
+export const bare = (line: string) => (line.match(/<([^<>]+)>\s*$/)?.[1] ?? line).trim().toLowerCase();
+
+// A fresh Message-ID, never reused by a later run against the same store.
+export const freshMessageId = (tag = "reply") => `<${tag}-${RUN}-${++inboundSeq}@mail.example.com>`;
+
+// Seeds a received email in the fake Resend for thread `p` (to its reply
+// address unless `to` says otherwise) and returns it as seeded.
+export async function seedInbound(fakes: Pick<Fakes, "inbound">, p: Pick<Thread, "replyAddress">, m: Incoming) {
+  const seq = ++inboundSeq;
+  const id = m.id ?? `in-${RUN}-${seq}`;
+  const files = (m.files ?? []).map((f, i) => {
+    const content = f.text !== undefined ? Buffer.from(f.text).toString("base64") : undefined;
+    return {
+      id: f.id ?? `att-${RUN}-${seq}-${i}`,
+      filename: f.filename,
+      size: f.size ?? (content ? Buffer.from(content, "base64").length : 0),
+      content_type: f.contentType ?? "application/octet-stream",
+      listed_type: f.listedType ?? f.contentType ?? "application/octet-stream",
+      content_disposition: f.contentId ? "inline" : "attachment",
+      content_id: f.contentId ?? null,
+      content,
+      downloadStatus: f.downloadStatus,
+    };
+  });
+  const email: SeededEmail = {
+    id,
+    from: m.envelopeFrom ?? bare(m.from),
+    to: m.to ?? [p.replyAddress],
+    cc: m.cc ?? [],
+    bcc: m.bcc ?? [],
+    received_for: m.receivedFor ?? [],
+    subject: m.subject ?? "Re: Opening note",
+    text: m.text === undefined ? "" : m.text,
+    html: m.html ?? null,
+    headers: { from: m.from, ...(m.headers ?? {}) },
+    authentication: m.authentication,
+    message_id: m.messageId === undefined ? freshMessageId() : m.messageId,
+    created_at: m.createdAt ?? new Date().toISOString(),
+    // The email's own list of its parts, and (unless `listing` is false) the
+    // listing behind it.
+    attachments: files.map((f) => ({
+      id: f.id,
+      filename: f.filename,
+      size: f.size,
+      content_type: f.content_type,
+      content_disposition: f.content_disposition,
+      content_id: f.content_id,
+    })),
+    ...(m.listing === false
+      ? {}
+      : {
+          listing: files.map((f) => ({
+            id: f.id,
+            filename: f.filename,
+            size: f.size,
+            content_type: f.listed_type,
+            content_disposition: f.content_disposition,
+            content_id: f.content_id,
+            ...(f.content !== undefined ? { content: f.content } : {}),
+            ...(f.downloadStatus ? { downloadStatus: f.downloadStatus } : {}),
+          })),
+        }),
+    ...(m.rawText !== undefined ? { rawText: m.rawText } : {}),
+    ...(m.raw === null ? { raw: null } : {}),
+    ...(m.rawStatus ? { rawStatus: m.rawStatus } : {}),
+  };
+  await fakes.inbound(email);
+  return email;
+}
+
+// The signed webhook event that announces a received email, as Resend sends
+// it: the bare `from`, the envelope's recipients, and when it arrived.
+export function receivedEvent(
+  email: Pick<SeededEmail, "id" | "from" | "to"> & Partial<SeededEmail>,
+  opts: { createdAt?: string } = {},
+) {
+  const at = opts.createdAt ?? email.created_at ?? new Date().toISOString();
+  return {
+    type: "email.received",
+    created_at: at,
+    data: {
+      email_id: email.id,
+      created_at: at,
+      from: email.from,
+      to: email.to,
+      cc: email.cc ?? [],
+      bcc: email.bcc ?? [],
+      received_for: email.received_for ?? [],
+      message_id: email.message_id ?? "",
+      subject: email.subject ?? "",
+      attachments: [],
+    },
+  };
+}
+
+// A delivery event (email.sent, email.delivered, email.bounced…) for a send,
+// with the Message-ID Resend gave it when `messageId` is named.
+export function deliveryEvent(type: string, emailId: string, extra: Record<string, unknown> = {}) {
+  return {
+    type,
+    created_at: new Date().toISOString(),
+    data: { email_id: emailId, created_at: new Date().toISOString(), from: "", to: [], subject: "", ...extra },
+  };
+}
+
+// Posts a signed event to the webhook and expects `status` (200 unless said).
+export async function postWebhook(request: APIRequestContext, event: unknown, status = 200) {
+  const res = await request.post(WEBHOOK, signedWebhook(event));
+  expect(res.status(), await res.text()).toBe(status);
+  return res;
+}
+
+// Seeds a received email and posts its event; returns the email as seeded.
+export async function receive(
+  request: APIRequestContext,
+  fakes: Pick<Fakes, "inbound">,
+  p: Pick<Thread, "replyAddress">,
+  m: Incoming,
+  status = 200,
+) {
+  const email = await seedInbound(fakes, p, m);
+  await postWebhook(request, receivedEvent(email), status);
+  return email;
+}
+
+// The key a received email's row (or, with a prefix, its relay or notice)
+// holds on a project, as the site makes it from the Message-ID.
+export function receivedKey(projectId: string, messageId: string, prefix: "" | "relay-" | "notice-" = "") {
+  const hash = mailHash(messageId);
+  if (!hash) throw new Error(`No usable Message-ID in ${messageId}`);
+  return `${prefix}${mailKey(projectId, hash)}`;
+}
+
+// Records the Message-ID Resend gave a send (email.sent), as its event does.
+export async function noteSent(request: APIRequestContext, resendId: string, messageId: string) {
+  await postWebhook(request, deliveryEvent("email.sent", resendId, { message_id: messageId }));
+}
+
+// A send under `key` that the fake Resend already took with another body, so
+// the site's next send under it is answered 409 invalid_idempotent_request.
+export async function takeKey(key: string) {
+  const res = await fetch(`${FAKE_PROVIDERS_URL}/emails`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": key },
+    body: JSON.stringify({ from: "e2e@example.test", to: "e2e@example.test", subject: "Another body", text: "Not the same." }),
+  });
+  expect(res.status).toBe(200);
+}

@@ -1,6 +1,7 @@
 // POST /api/portal/messages: a signed-in client writes on their project's
 // thread. Only the project owner may post (collaborators can read, not write);
-// the message is filed on the thread and forwarded to the owner's inbox.
+// the message is filed on the thread and forwarded to the owner's inbox, in
+// the project's conversation there, with Reply-To the project's reply address.
 
 export const runtime = "nodejs";
 
@@ -32,7 +33,7 @@ export const POST = defineRoute({
     }
     const { record } = viewer;
 
-    await recordMessage({
+    const rowId = await recordMessage({
       projectId: record.id,
       direction: "in",
       channel: "portal",
@@ -43,12 +44,15 @@ export const POST = defineRoute({
     });
 
     try {
+      // The alert joins the client conversation in Julian's Gmail, and its
+      // Resend id is saved on the post's row (forwardToOwner) so its
+      // Message-ID can be filled in later.
       await forwardToOwner(record, {
-        from: session.email,
-        subject: `New message on ${record.projectName || record.clientName || "your project"}`,
+        audience: { to: "portal" },
+        rowId,
         body,
         origin: originOf(req),
-        viaPortal: true,
+        route: "portal/messages",
       });
     } catch (err) {
       // The message is on the thread either way; the owner sees it there.

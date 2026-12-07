@@ -1,8 +1,12 @@
-// Small formatting helpers shared by the inquiry + questionnaire email
-// routes. Kept separate from email-templates.tsx (which is React) so
-// non-JSX callers don't pay the renderer import cost.
+// Small helpers shared by the email paths: the subject date of the inquiry
+// and questionnaire alerts, the site's sending addresses, and which addresses
+// are the owner's and the studio's. Kept separate from email-templates.tsx
+// (which is React) so non-JSX callers don't pay the renderer import cost.
+// Pure.
 
+import { adminEmails } from "@/lib/auth";
 import { formatHumanDate } from "@/lib/field-format";
+import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import { addressOf } from "./inbound";
 
 /**
@@ -42,10 +46,55 @@ export function resendFrom(): string {
   return from;
 }
 
+// The address the site's own alerts to Julian come from: noreply@ on the
+// sending domain.
+export function alertsAddress(): string {
+  const domain = addressOf(resendFrom()).split("@")[1] || "julianperezphotography.com";
+  return `noreply@${domain}`;
+}
+
 // The sender of the site's own alerts to Julian (new inquiries, the morning
 // email, portal notices): noreply@ on the same domain, so they stand apart
 // from client mail in his inbox rather than reading as sent by him.
 export function alertsFrom(): string {
-  const domain = addressOf(resendFrom()).split("@")[1] || "julianperezphotography.com";
-  return `Julian Perez Photography <noreply@${domain}>`;
+  return `Julian Perez Photography <${alertsAddress()}>`;
+}
+
+// The alerts address under another name, for an alert that carries someone's
+// message ("Avery via the site"). The name is always written as a quoted
+// string, so ( ) : @ & , ; . stay part of it and can't make a comment, a
+// group or a second address; line breaks, control characters, '"' and "\"
+// are dropped first.
+export function siteFrom(fromName: string): string {
+  const name = fromName
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
+    .replace(/["\\]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return `"${name}" <${alertsAddress()}>`;
+}
+
+// What ownerAddress and ownerAddresses read of the site settings.
+export type OwnerSettings = { contactEmail: string };
+
+// Every address that is the owner's own: each ADMIN_EMAIL entry, the contact
+// email in Sanity, the studio address (CONTACT_EMAIL) and INQUIRY_TO, bare and
+// in lower case. The site's sender (resendFrom) is the owner's only when it is
+// one of these, as julian@ is; the alerts address never is.
+export function ownerAddresses(settings: OwnerSettings): string[] {
+  const all = [
+    ...adminEmails(),
+    settings.contactEmail,
+    CONTACT_EMAIL,
+    ...(process.env.INQUIRY_TO ?? "").split(","),
+  ].map((a) => addressOf(a));
+  const alerts = alertsAddress();
+  return [...new Set(all.filter((a) => a.includes("@") && a !== alerts))];
+}
+
+// The owner's addresses and the site's two senders: every address mail from
+// the studio can come from or go to, other than the thread addresses on the
+// inbound domain.
+export function studioAddresses(settings: OwnerSettings): string[] {
+  return [...new Set([...ownerAddresses(settings), addressOf(resendFrom()), alertsAddress()])];
 }

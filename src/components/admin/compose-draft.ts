@@ -17,6 +17,9 @@ export type ComposeDraftState = {
   sendKey: string;
   // The text began as an AI draft (edited since or not).
   aiDrafted?: boolean;
+  // The New subject switch: on, it goes under the typed subject and starts a
+  // new conversation; off, as "Re: <thread subject>" when the thread has one.
+  newSubject?: boolean;
 };
 
 // The Messages tab's own address names no hand-off.

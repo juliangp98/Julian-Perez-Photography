@@ -2,13 +2,34 @@
 // Blob API. The app under test reaches them through RESEND_BASE_URL,
 // AI_BASE_URL, TWILIO_BASE_URL and VERCEL_BLOB_API_URL (see
 // playwright.config.ts), so no spec can reach a real provider. Specs read what
-// was sent from GET /__calls and steer replies with POST /__script; DELETE
-// /__calls resets everything. The Blob stand-in keeps its files in memory,
-// bytes included: POST /__blobs seeds them and GET /__blobs lists them, as a
-// lookup answers them, without the bytes. Like the site's production store it
-// is private: it refuses an upload that isn't `access: "private"`, and it
-// answers a file's bytes only to a read that carries the suite's token
-// (FAKE_BLOB_TOKEN, which playwright.config.ts passes).
+// was sent from GET /__calls (each call with the answer it got) and steer
+// replies with POST /__script; DELETE /__calls resets everything. The Blob
+// stand-in keeps its files in memory, bytes included: POST /__blobs seeds them
+// and GET /__blobs lists them, as a lookup answers them, without the bytes.
+// Like the site's production store it is private: it refuses an upload that
+// isn't `access: "private"`, and it answers a file's bytes only to a read that
+// carries the suite's token (FAKE_BLOB_TOKEN, which playwright.config.ts
+// passes).
+//
+// Resend's received mail: POST /__inbound seeds a received email as GET
+// /emails/receiving/:id answers it, plus fields only the stand-in reads:
+//   listing    its files as the attachments listing answers them (id,
+//              filename, content_type, size, content_id, content_disposition)
+//              and `content`, each file's bytes as base64, which the file's
+//              download_url serves; `downloadStatus` makes one download
+//              answer that status instead. With no `listing`, the listing
+//              answers 404. `attachments`, when left out, is made from it.
+//   rawText    the message's raw text (its header block, a blank line, a
+//              body), which raw.download_url serves, honouring Range. Left
+//              out, it is made from the seed's own From, To, Cc, Subject,
+//              Message-ID and headers. `raw: null` seeds an email with no raw
+//              copy; `rawStatus` makes the raw download answer that status.
+// As Resend's does, the retrieve endpoint answers the HTML's cid: references
+// as data: URIs of the files they name, unless asked for html_format=cid.
+// Sends with an idempotency key are kept by a hash of their body: the same key
+// with the same body answers the first id, with another body 409
+// invalid_idempotent_request, as Resend does.
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_PROVIDERS_PORT || 4010);
@@ -40,9 +61,18 @@ function fresh() {
     // blobDeleteFailures / blobHeadFailures / blobReadFailures: how many
     // upcoming Blob deletes, lookups or file reads answer 503. blobDelayMs: how
     // long each lookup and each read is held first.
+    // receivingAttachmentFailures: how many upcoming attachment listings of a
+    // received email answer 503. receivingAttachmentPageSize: the most
+    // entries one listing page answers, whatever its limit asks (0, no cap),
+    // so a few files take several pages.
+    // messageIds: the message_id GET /emails/:id names. Off (false), none, as
+    // before Resend has it; true, one made from the email's id; an object,
+    // the id given for each email id (none for the rest).
+    // emailGetDelayMs: how long each GET /emails/:id is held first.
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
+      receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
     },
     // The Blob store's files, keyed by address, as a lookup answers them.
     blobs: new Map(),
@@ -58,6 +88,117 @@ const RUN = Date.now().toString(36);
 let seq = 0;
 
 const notFound = [404, { statusCode: 404, name: "not_found", message: "Not found" }];
+const resendUnavailable = () => [503, { statusCode: 503, name: "internal_server_error", message: "Service unavailable" }];
+const resendStatus = (status) => [status, { statusCode: status, name: "application_error", message: `Answered ${status}` }];
+const hashOf = (body) => createHash("sha256").update(JSON.stringify(body ?? null)).digest("hex");
+// The stand-in's own address, as the app reached it, for the download links it
+// hands out.
+const originOf = (headers) => `http://${headers.host ?? `localhost:${PORT}`}`;
+// A day ahead, as Resend's signed links expire.
+const expiresAt = () => new Date(Date.now() + 86_400_000).toISOString();
+
+// The fields only the stand-in reads, kept out of what the API answers.
+const SEED_ONLY = ["listing", "rawText", "rawStatus"];
+
+// A received email's raw text when the seed gives none: its own header
+// fields, a blank line, then its text.
+function madeRaw(email) {
+  const own = Object.entries(email.headers ?? {});
+  const named = (name) => own.some(([k]) => k.toLowerCase() === name);
+  const lines = [];
+  if (!named("from")) lines.push(`From: ${email.from ?? ""}`);
+  if (!named("to")) lines.push(`To: ${[].concat(email.to ?? []).join(", ")}`);
+  if (email.cc?.length && !named("cc")) lines.push(`Cc: ${[].concat(email.cc).join(", ")}`);
+  if (!named("subject")) lines.push(`Subject: ${email.subject ?? ""}`);
+  if (email.message_id && !named("message-id")) lines.push(`Message-ID: ${email.message_id}`);
+  for (const [k, v] of own) lines.push(`${k}: ${v}`);
+  return `${lines.join("\r\n")}\r\n\r\n${email.text ?? ""}`;
+}
+
+// A seeded file as the attachments listing answers it.
+function listingEntry(origin, emailId, file) {
+  const bytes = file.content ? Buffer.from(file.content, "base64") : Buffer.alloc(0);
+  return {
+    id: file.id,
+    filename: file.filename ?? null,
+    size: file.size ?? bytes.length,
+    content_type: file.content_type ?? "application/octet-stream",
+    content_disposition: file.content_disposition ?? "attachment",
+    content_id: file.content_id ?? null,
+    download_url: `${origin}/files/receiving/${encodeURIComponent(emailId)}/${encodeURIComponent(file.id)}`,
+    expires_at: expiresAt(),
+  };
+}
+
+// The Content-ID a cid: reference or a listing entry names: percent-decoded,
+// without angle brackets, in lower case.
+function contentIdOf(value) {
+  let id = String(value ?? "");
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    // Left as written.
+  }
+  return id.trim().replace(/^<|>$/g, "").trim().toLowerCase();
+}
+
+// HTML with each cid: reference to one of the email's files written as a
+// data: URI of its bytes, as Resend answers when html_format isn't "cid". A
+// reference that names no file is left as it is.
+function inlinedHtml(html, listing) {
+  const byId = new Map(listing.filter((f) => f.content_id).map((f) => [contentIdOf(f.content_id), f]));
+  return html.replace(/\bcid:([^"'\s<>)]+)/gi, (whole, id) => {
+    const file = byId.get(contentIdOf(id));
+    return file ? `data:${file.content_type ?? "application/octet-stream"};base64,${file.content ?? ""}` : whole;
+  });
+}
+
+// A received email as GET /emails/receiving/:id answers it, its HTML keeping
+// its cid: references only when `htmlFormat` is "cid".
+function receivedEmail(origin, email, htmlFormat) {
+  const answer = Object.fromEntries(Object.entries(email).filter(([k]) => !SEED_ONLY.includes(k)));
+  const listing = Array.isArray(email.listing) ? email.listing : [];
+  if (typeof answer.html === "string" && htmlFormat !== "cid") answer.html = inlinedHtml(answer.html, listing);
+  if (answer.attachments === undefined) {
+    answer.attachments = listing.map((f) => {
+      const { id, filename, size, content_type, content_disposition, content_id } = listingEntry(origin, email.id, f);
+      return { id, filename, size, content_type, content_disposition, content_id };
+    });
+  }
+  if (!("raw" in email)) {
+    answer.raw = { download_url: `${origin}/files/raw/${encodeURIComponent(email.id)}`, expires_at: expiresAt() };
+  }
+  return { object: "email", ...answer };
+}
+
+// The message_id GET /emails/:id names, as script.messageIds says.
+function scriptedMessageId(s, id) {
+  const ids = s.script.messageIds;
+  if (ids === true) return `<${id}@fake-resend.test>`;
+  if (ids && typeof ids === "object") return ids[id] ?? null;
+  return null;
+}
+
+// The part of `bytes` a Range header ("bytes=0-65535") asks for, with the
+// status and headers it's answered with.
+function ranged(bytes, range, contentType) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(range ?? "").trim());
+  if (!m || (!m[1] && !m[2])) {
+    return [200, bytes, { "content-type": contentType, "content-length": String(bytes.length) }];
+  }
+  const total = bytes.length;
+  const start = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+  if (start >= total || start > end) {
+    return [416, Buffer.alloc(0), { "content-range": `bytes */${total}` }];
+  }
+  const part = bytes.subarray(start, end + 1);
+  return [
+    206,
+    part,
+    { "content-type": contentType, "content-length": String(part.length), "content-range": `bytes ${start}-${end}/${total}` },
+  ];
+}
 
 // Blob API errors carry { error: { code, message } }; the library maps the code.
 const blobError = (status, code, message) => [status, { error: { code, message } }];
@@ -124,24 +265,84 @@ const routes = [
   ["POST", /^\/emails$/, "resend", (body, headers) => {
     if (state.script.emailFailures > 0) {
       state.script.emailFailures--;
-      return [503, { statusCode: 503, name: "internal_server_error", message: "Service unavailable" }];
+      return resendUnavailable();
     }
     const to = [].concat(body?.to ?? []);
     if (to.some((a) => String(a).endsWith("@fail.test"))) {
       return [422, { statusCode: 422, name: "validation_error", message: "The recipient was rejected." }];
     }
+    const refused = [].concat(body?.attachments ?? []).find((f) => String(f?.filename ?? "").endsWith(".fail"));
+    if (refused) {
+      return [422, { statusCode: 422, name: "validation_error", message: `The attachment ${refused.filename} isn't allowed.` }];
+    }
     const key = headers["idempotency-key"];
-    if (key && state.idempotency.has(key)) return [200, { id: state.idempotency.get(key) }];
+    const hash = hashOf(body);
+    const seen = key ? state.idempotency.get(key) : undefined;
+    if (seen && seen.hash !== hash) {
+      return [409, {
+        statusCode: 409,
+        name: "invalid_idempotent_request",
+        message: "Same idempotency key used with a different request payload. Change your idempotency key or payload.",
+      }];
+    }
+    if (seen) return [200, { id: seen.id }];
     const id = `fake-email-${RUN}-${++seq}`;
     state.emails.set(id, { ...body, id, created_at: new Date().toISOString(), last_event: "delivered" });
-    if (key) state.idempotency.set(key, id);
+    if (key) state.idempotency.set(key, { id, hash });
     return [200, { id }];
   }],
   ["GET", /^\/emails$/, "resend", () => [200, { object: "list", has_more: false, data: [...state.emails.values()] }]],
-  ["GET", /^\/emails\/receiving\/([^/]+)$/, "resend", (_, __, [id]) =>
-    state.inbound.has(id) ? [200, { object: "email", ...state.inbound.get(id) }] : notFound],
-  ["GET", /^\/emails\/([^/]+)$/, "resend", (_, __, [id]) =>
-    state.emails.has(id) ? [200, { object: "email", ...state.emails.get(id) }] : notFound],
+  ["GET", /^\/emails\/receiving\/([^/]+)$/, "resend", (_, headers, [id], query) =>
+    state.inbound.has(id)
+      ? [200, receivedEmail(originOf(headers), state.inbound.get(id), query.html_format)]
+      : notFound],
+  // The attachments listing: `limit` (20 unless given, at most 100, and at
+  // most receivingAttachmentPageSize when set) after the file `after`, and
+  // whether more follow.
+  ["GET", /^\/emails\/receiving\/([^/]+)\/attachments$/, "resend", (_, headers, [id], query) => {
+    if (state.script.receivingAttachmentFailures > 0) {
+      state.script.receivingAttachmentFailures--;
+      return resendUnavailable();
+    }
+    const email = state.inbound.get(id);
+    if (!email || !Array.isArray(email.listing)) return notFound;
+    const all = email.listing.map((f) => listingEntry(originOf(headers), id, f));
+    const cap = state.script.receivingAttachmentPageSize > 0 ? state.script.receivingAttachmentPageSize : 100;
+    const limit = Math.min(100, cap, Math.max(1, Number(query.limit) || 20));
+    const start = query.after ? all.findIndex((f) => f.id === query.after) + 1 : 0;
+    const data = all.slice(start, start + limit);
+    return [200, { object: "list", has_more: start + limit < all.length, data }];
+  }],
+  // A received file's bytes, at the download_url its listing entry gives.
+  ["GET", /^\/files\/receiving\/([^/]+)\/([^/]+)$/, "resend", (_, __, [emailId, fileId]) => {
+    const email = state.inbound.get(decodeURIComponent(emailId));
+    const file = Array.isArray(email?.listing)
+      ? email.listing.find((f) => f.id === decodeURIComponent(fileId))
+      : undefined;
+    if (!file) return notFound;
+    if (file.downloadStatus) return resendStatus(file.downloadStatus);
+    const bytes = file.content ? Buffer.from(file.content, "base64") : Buffer.alloc(0);
+    return [200, bytes, {
+      "content-type": file.content_type ?? "application/octet-stream",
+      "content-length": String(bytes.length),
+    }];
+  }],
+  // A received email's raw copy, at raw.download_url, honouring Range.
+  ["GET", /^\/files\/raw\/([^/]+)$/, "resend", (_, headers, [emailId]) => {
+    const email = state.inbound.get(decodeURIComponent(emailId));
+    if (!email || email.raw === null) return notFound;
+    if (email.rawStatus) return resendStatus(email.rawStatus);
+    const text = typeof email.rawText === "string" ? email.rawText : madeRaw(email);
+    return ranged(Buffer.from(text, "utf8"), headers.range, "message/rfc822");
+  }],
+  // A sent email. The state is taken before the hold, so a read held past a
+  // reset only ever reads the state of the test that sent it.
+  ["GET", /^\/emails\/([^/]+)$/, "resend", async (_, __, [id]) => {
+    const s = state;
+    if (s.script.emailGetDelayMs > 0) await sleep(s.script.emailGetDelayMs);
+    if (!s.emails.has(id)) return notFound;
+    return [200, { object: "email", ...s.emails.get(id), message_id: scriptedMessageId(s, id) }];
+  }],
   ["GET", /^\/domains$/, "resend", () =>
     [200, { object: "list", data: [{ id: "fake-domain", name: "example.test", status: "verified" }] }]],
   ["GET", /^\/models$/, "ai", () => [200, { object: "list", data: state.script.models ?? DEFAULT_MODELS }]],
@@ -315,8 +516,12 @@ createServer(async (req, res) => {
   for (const [method, pattern, provider, handle] of routes) {
     const match = req.method === method && url.pathname.match(pattern);
     if (!match) continue;
-    state.calls.push({ provider, method, path: url.pathname, query, headers: req.headers, body });
+    const call = { provider, method, path: url.pathname, query, headers: req.headers, body };
+    state.calls.push(call);
     const [status, payload, headers] = await handle(body, req.headers, match.slice(1), query, bytes);
+    // What it was answered, bytes counted rather than kept.
+    call.status = status;
+    call.response = Buffer.isBuffer(payload) ? { size: payload.length } : payload;
     return reply(res, status, payload, headers);
   }
   reply(res, 404, { error: `No fake for ${req.method} ${url.pathname}` });

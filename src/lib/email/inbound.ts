@@ -2,10 +2,15 @@
 // inbound domain, reply+<token>@ (a reply in the thread) and log+<token>@ (the
 // owner filing an old email from Gmail into the thread), and mail to julian@
 // handed over by the Cloudflare Email Worker (src/app/api/email/direct): who
-// sent it, whether Cloudflare's own check says so, and whether it's a list or
-// a machine writing. Pure functions, no I/O.
+// sent it and whether its From line names one sender, whether Resend's or
+// Cloudflare's own check says so, whether it's a list or a machine writing,
+// its new text without the quoted history, its files without the images
+// embedded in its body, and whether it still quotes one of the site's alerts.
+// Also the subject rules every thread email shares: the reply prefixes and
+// the alerts' own subjects. Pure functions, no I/O.
 
 import { createHash } from "node:crypto";
+import { addressParser, decodeWords } from "postal-mime";
 
 export function inboundDomain(): string | undefined {
   return process.env.RESEND_INBOUND_DOMAIN?.trim() || undefined;
@@ -29,12 +34,82 @@ export function addressOf(value: string): string {
   return (inBrackets ?? value).trim().toLowerCase();
 }
 
-// Whether a From line names a single mailbox: one "@" in all. A line with
-// more (a second address, or one tucked into the display name or a comment)
-// can make the address read here differ from the one the sender's domain was
-// checked for, so it never counts as proof that mail is the owner's.
-export function oneAddress(value: string): boolean {
-  return (value.match(/@/g) ?? []).length === 1;
+// Whether a received email's From line names one sender, the one its
+// envelope names, so the address read here is the one the sender's domain
+// was checked for. All of these hold:
+//   - the line isn't JSON text (a header Resend passed on as a list);
+//   - exactly one "@" stands outside its quoted strings and comments
+//     (oneMailbox), both as it arrived and once its encoded words are
+//     decoded (an encoded '"' or "(" can open a quote or comment that hides
+//     an address in one form and not the other);
+//   - every address in its display name or a comment is that same mailbox,
+//     in any case ('"a@x" <a@x>' is one sender, 'Avery (a@old.x) <a@x>'
+//     isn't);
+//   - the address it ends with is the envelope's (`envelopeFrom`, Resend's
+//     bare `from`, or the parser's for mail to julian@);
+//   - a mail parser reading the line as it arrived finds exactly one
+//     mailbox, that same one, and no group, and reading it decoded finds no
+//     other mailbox (a quoted local part or a domain literal can hide a
+//     second mailbox from the count above). Decoded, an encoded ":" in a name
+//     reads as a group and an encoded "<…>" as an address with no "@"; both
+//     are only part of the name, so neither counts;
+//   - when the caller counted the message's From fields (countFromFields),
+//     there was exactly one.
+// It runs on the whole line as it arrived, never a cut of it.
+export function singleSender(line: string, envelopeFrom: string, fromFields?: number): boolean {
+  if (fromFields !== undefined && fromFields !== 1) return false;
+  const raw = line.trim();
+  if (!raw || raw.startsWith("[")) return false;
+  const mailbox = addressOf(raw);
+  if (!mailbox.includes("@") || mailbox !== addressOf(envelopeFrom)) return false;
+  const decoded = decodeWords(raw);
+  if (!oneMailbox(raw) || !oneMailbox(decoded)) return false;
+  if (!addressTokens(decoded).every((token) => token === mailbox)) return false;
+  const parsed = addressParser(raw);
+  const only = parsed.length === 1 ? parsed[0] : undefined;
+  if (!only || ("group" in only && only.group) || String(only.address ?? "").toLowerCase() !== mailbox) return false;
+  return parsedMailboxes(decoded).every((address) => address === mailbox);
+}
+
+// Every mailbox a mail parser reads in a line, groups opened, in lower case.
+function parsedMailboxes(line: string): string[] {
+  return addressParser(line)
+    .flatMap((entry) => ("group" in entry && entry.group ? entry.group : [entry]))
+    .map((entry) => String(entry.address ?? "").toLowerCase())
+    .filter((address) => address.includes("@"));
+}
+
+// Every address-like piece of a header value (text on both sides of an "@"),
+// in lower case, wherever it stands: brackets, quotes and comments are only
+// separators here.
+function addressTokens(value: string): string[] {
+  return value
+    .split(/[\s<>(),;:"\\[\]]+/)
+    .filter((t) => t.indexOf("@") > 0 && t.lastIndexOf("@") < t.length - 1)
+    .map((t) => t.toLowerCase());
+}
+
+// Where a raw message's header block ends: just past the line before its
+// first blank line (LF or CRLF), or -1 when the bytes hold no blank line.
+export function headerBlockEnd(bytes: Uint8Array): number {
+  for (let i = 0; i < bytes.length - 1; i++) {
+    if (bytes[i] === 10 && (bytes[i + 1] === 10 || (bytes[i + 1] === 13 && bytes[i + 2] === 10))) return i + 1;
+  }
+  return -1;
+}
+
+// How many From fields a message's header block holds: each line that
+// starts with "From" and a colon (stray spaces before the colon count, as
+// "From :"), not a folded line's continuation, up to the blank line that ends
+// the block. A message with none, or with more than one, has no single sender.
+export function countFromFields(headerBlock: string): number {
+  let count = 0;
+  for (const line of headerBlock.split(/\r?\n/)) {
+    if (line === "") break;
+    if (/^[ \t]/.test(line)) continue;
+    if (/^from[ \t]*:/i.test(line)) count++;
+  }
+  return count;
 }
 
 export function findThreadAddress(
@@ -57,25 +132,51 @@ export function header(headers: Record<string, string> | null | undefined, name:
 
 // Every email the site sends carries this header, so one that comes back in
 // (a loop through a forwarding rule, or an alert answered by an auto-reply)
-// is recognised and never sent on.
+// is recognised and never sent on. Its presence is enough, whatever its value
+// and wherever it stands: a copy with a second marker of another value (which
+// Resend passes on as JSON text) is still the site's.
 export const SITE_MAIL_HEADER = "X-JPP-Sent-By";
 
 export function isSiteMail(headers: Record<string, string> | null | undefined): boolean {
-  return header(headers, SITE_MAIL_HEADER.toLowerCase()).trim().toLowerCase() === "site";
+  if (!headers) return false;
+  const name = SITE_MAIL_HEADER.toLowerCase();
+  return Object.keys(headers).some((k) => k.trim().toLowerCase() === name);
+}
+
+// The prefixes mail apps put before a subject on a reply or a forward, in
+// the languages the studio's clients write in: Re, Fw and Fwd, AW (German),
+// SV (Scandinavian) and RV (Spanish), any case, repeated ("RE: Fwd: Re: …").
+export const SUBJECT_PREFIX = /^\s*(?:(?:re|fwd?|aw|sv|rv)\s*:\s*)+/i;
+
+// A subject without its reply and forward prefixes, trimmed.
+export function stripSubjectPrefixes(subject: string | null | undefined): string {
+  return (subject ?? "").replace(SUBJECT_PREFIX, "").trim();
+}
+
+// How the site's own alerts to the owner begin their subjects. The alert
+// writers build their subjects from these, and answersAlert reads them, so an
+// answer to one never passes the alert's wording on to a client.
+export const ALERT_SUBJECTS = {
+  inquiry: "New inquiry: ",
+  questionnaire: "New questionnaire: ",
+  message: "New message on ",
+  held: "[Held for review]",
+} as const;
+
+// Whether a subject answers one of the site's alerts: once its prefixes are
+// stripped, it starts with an alert's subject, in any case.
+export function answersAlert(subject?: string | null): boolean {
+  const s = stripSubjectPrefixes(subject).toLowerCase();
+  return Object.values(ALERT_SUBJECTS).some((alert) => s.startsWith(alert.toLowerCase()));
 }
 
 // The subject a client sees on Julian's answer from Gmail. Answering one of
-// the site's own alerts ("New message on …", "[Held for review] …") would
-// otherwise show them the alert's wording; the thread's own subject is used
-// instead.
-const PREFIXES = /^((re|fwd?):\s*)+/i;
-export function answersAlert(subject?: string): boolean {
-  return /^(new message on |\[held for review\])/i.test((subject ?? "").trim().replace(PREFIXES, ""));
-}
+// the site's own alerts would otherwise show them the alert's wording; the
+// thread's own subject is used instead.
 export function clientSubject(ownerSubject: string | undefined, threadSubject?: string, projectName?: string): string {
   const subject = (ownerSubject ?? "").trim();
   if (subject && !answersAlert(subject)) return subject;
-  const base = (threadSubject ?? "").trim().replace(PREFIXES, "") || projectName?.trim() || "Your project";
+  const base = stripSubjectPrefixes(threadSubject) || projectName?.trim() || "Your project";
   return `Re: ${base}`;
 }
 
@@ -94,32 +195,160 @@ export function isAutomated(headers: Record<string, string> | null | undefined):
 // other than the From domain.
 export type ReceivedAuthentication = { spf?: string | null; dkim?: string | null; dmarc?: string | null };
 
-// Whether that check says the mail really came from its From domain: DKIM
-// signed by it, or DMARC passed. Required before a message claiming to be
-// from the owner is relayed to a client, so the owner's address can't be
-// spoofed into a thread. No result counts as not verified.
-export function ownerVerified(auth: ReceivedAuthentication | null | undefined): boolean {
-  return auth?.dkim === "pass" || auth?.dmarc === "pass";
+// What that check says about the sender: `pass` when the mail really came
+// from its From domain (DKIM signed by it, or DMARC passed), otherwise `held`
+// with the two results as Resend gave them, a missing one reading "none".
+// Mail from someone the site knows (the owner, the client, a second
+// photographer) is believed only on a pass. `full` is the received email as
+// Resend's retrieve endpoint returns it; the SDK's types don't name the field.
+export type SenderVerdict = { kind: "pass" } | { kind: "held"; dkim: string; dmarc: string };
+export function senderVerdict(full: unknown): SenderVerdict {
+  const auth = receivedAuthentication(full);
+  if (auth?.dkim === "pass" || auth?.dmarc === "pass") return { kind: "pass" };
+  return { kind: "held", ...authValues(full) };
 }
 
-// The new part of a reply, without the quoted history mail apps append.
-export function stripQuoted(text: string): string {
+function receivedAuthentication(full: unknown): ReceivedAuthentication | null | undefined {
+  return full && typeof full === "object"
+    ? (full as { authentication?: ReceivedAuthentication | null }).authentication
+    : undefined;
+}
+
+// The DKIM and DMARC results of that check as the site reports them (a held
+// message's detail, Sentry's tags): trimmed, in lower case, at most 32
+// characters, "none" when missing.
+export function authValues(full: unknown): { dkim: string; dmarc: string } {
+  const auth = receivedAuthentication(full);
+  const value = (v: string | null | undefined) => (typeof v === "string" && v.trim() ? v.trim().toLowerCase().slice(0, 32) : "none");
+  return { dkim: value(auth?.dkim), dmarc: value(auth?.dmarc) };
+}
+
+// The new part of a reply, without the quoted history mail apps append. It
+// is cut at the first of these, and everything below goes, a signature under
+// the quote included:
+//   - "On … wrote:" (Gmail, Apple Mail), on one line or wrapped over two, and
+//     its Spanish ("El … escribió:") and Portuguese ("Em … escreveu:") forms;
+//   - Outlook's "From:" block ("Sent:" or "Date:" below it) and its Spanish
+//     form ("De:", then "Enviado:", "Enviado el:" or "Fecha:");
+//   - "Original Message" and "Forwarded message" separators;
+//   - with `alertsAddress` given (the site's alerts sender), a line in any
+//     language that names it and has quoted lines (">") below, or two lines
+//     that do between them, since that's the header above a quoted alert.
+export function stripQuoted(text: string, alertsAddress?: string): string {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const cut = lines.findIndex(
-    (line, i) =>
-      /^On .+wrote:\s*$/.test(line) ||
-      // Gmail wraps a long "On …, Name <addr> wrote:" over two lines.
-      (/^On .+/.test(line) && /wrote:\s*$/.test(lines[i + 1] ?? "")) ||
-      /^-{2,}\s*Original Message\s*-{2,}/i.test(line) ||
-      /^-{5,}\s*Forwarded message/i.test(line) ||
-      /^From: .+/.test(line) && /^(Sent|Date): /.test(lines[i + 1] ?? ""),
-  );
-  const kept = cut === -1 ? lines : lines.slice(0, cut);
+  const cut = quoteCut(lines, alertsAddress);
+  const kept = cut ? lines.slice(0, cut.at) : lines;
   while (kept.length && /^\s*(>.*)?$/.test(kept[kept.length - 1])) kept.pop();
   return kept.join("\n").trim();
 }
 
-export type ForwardedMessage = { from: string; to?: string; date?: string; subject?: string; body: string };
+// Where stripQuoted cuts, and whether the cut is a quote header with ">"
+// lines below it (an attribution, or a header naming the alerts address)
+// rather than a block or separator above an old message left unquoted.
+function quoteCut(lines: string[], alertsAddress?: string): { at: number; header: boolean } | null {
+  const alerts = alertsAddress ? addressOf(alertsAddress) : "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (attribution(line.normalize("NFC"), (lines[i + 1] ?? "").normalize("NFC"))) return { at: i, header: true };
+    if (
+      /^-{2,}\s*Original Message\s*-{2,}/i.test(line) ||
+      /^-{5,}\s*Forwarded message/i.test(line) ||
+      (/^From: .+/.test(line) && /^(Sent|Date): /.test(lines[i + 1] ?? "")) ||
+      (/^De: .+/.test(line) && /^(Enviado(?: el)?|Fecha): /.test(lines[i + 1] ?? ""))
+    ) {
+      return { at: i, header: false };
+    }
+    if (alerts && namesAlertsAbove(lines, i, alerts)) return { at: i, header: true };
+  }
+  return null;
+}
+
+// Whether a reply was written inside or below its quoted history (answered
+// inline, or under the quote): after a quote header's first quoted line, a
+// line stands that isn't quoted, blank, an image's placeholder, or in a
+// signature ("--" and below). stripQuoted keeps only the text above the
+// quote, so such a reply's words aren't in it.
+export function answeredInQuote(text: string, alertsAddress?: string): boolean {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const cut = quoteCut(lines, alertsAddress);
+  if (!cut?.header) return false;
+  const below = lines.slice(cut.at);
+  const first = below.findIndex((line) => /^\s*>/.test(line));
+  if (first < 0) return false;
+  for (const line of below.slice(first + 1)) {
+    if (/^--\s*$/.test(line)) return false;
+    if (line.trim() && !/^\s*>/.test(line) && !placeholderLine(line)) return true;
+  }
+  return false;
+}
+
+// What stands for an image in the body of the email in its text: Gmail's
+// "[image: photo.jpg]", with the link after it when the image is one, and
+// Outlook's "[cid:image001.png@01DB…]".
+const IMAGE_PLACEHOLDERS = /\[image: [^\]\n]*\](?:[ \t]*<[^<>\s]+>)?|\[cid:[^\]\n]*\]/gi;
+
+// Whether a line holds nothing but such placeholders, one or several.
+function placeholderLine(line: string): boolean {
+  return !!line.trim() && !line.replace(IMAGE_PLACEHOLDERS, "").trim();
+}
+
+// Text without the lines that only stand for images in the body, so a reply
+// whose own text is only those has none.
+export function withoutImagePlaceholders(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !placeholderLine(line))
+    .join("\n")
+    .replace(/\n\s*\n\s*\n+/g, "\n\n")
+    .trim();
+}
+
+// "On … wrote:", "El … escribió:" or "Em … escreveu:" starting at this line,
+// whole or wrapped onto the next (Gmail wraps a long one before the address).
+const ATTRIBUTIONS: [RegExp, RegExp][] = [
+  [/^On .+/, /wrote:\s*$/],
+  [/^El .+/, /escribió:\s*$/],
+  [/^Em .+/, /escreveu:\s*$/],
+];
+function attribution(line: string, next: string): boolean {
+  return ATTRIBUTIONS.some(([start, end]) => start.test(line) && (end.test(line) || end.test(next)));
+}
+
+// Whether a quote header naming the alerts address starts at line `i`: the
+// line names it, or it is wrapped from this line onto the next (this line
+// ends with "<" or "(", the next starts with the address, or the address is
+// split between the two), and the next line with anything on it after the
+// header is quoted. When the next line starts with the address, this line
+// counts as the header's start only if it reads like one: it has the date
+// (a digit) and doesn't end a sentence, so the reply's own last line just
+// above a header that starts with the address is kept.
+function namesAlertsAbove(lines: string[], i: number, alerts: string): boolean {
+  if (!alerts.includes("@")) return false;
+  const line = lines[i].toLowerCase();
+  const quotedAfter = (from: number) => {
+    const next = lines.slice(from).find((l) => l.trim());
+    return !!next && /^\s*>/.test(next);
+  };
+  if (line.includes(alerts)) return quotedAfter(i + 1);
+  const next = (lines[i + 1] ?? "").toLowerCase();
+  if (!line.trim() || /^\s*>/.test(line) || !next.trim()) return false;
+  const headerStart = /\d/.test(line) && !/[.!?…]\s*$/.test(line);
+  const wrapped =
+    (next.includes(alerts) &&
+      (/[<(]\s*$/.test(line) ||
+        (headerStart && next.trimStart().replace(/^[(<"]+/, "").startsWith(alerts)))) ||
+    (!next.includes(alerts) && `${line.trimEnd()}${next.trimStart()}`.includes(alerts));
+  return wrapped && quotedAfter(i + 2);
+}
+
+export type ForwardedMessage = {
+  from: string;
+  to?: string;
+  cc?: string;
+  date?: string;
+  subject?: string;
+  body: string;
+};
 
 // Gmail's forward format, one block per forwarded message:
 //   ---------- Forwarded message ---------
@@ -127,26 +356,49 @@ export type ForwardedMessage = { from: string; to?: string; date?: string; subje
 //   Date: Mon, Nov 17, 2026 at 3:04 PM
 //   Subject: Re: Your wedding
 //   To: <julian@example.com>
+//   Cc: Sam <sam@example.com>
 //   (blank line, then the body)
+// A header wrapped over more than one line (a long To or Cc list) is read
+// whole.
 export function parseForwarded(text: string): ForwardedMessage[] {
   const blocks = text.replace(/\r\n/g, "\n").split(/^-{5,}\s*Forwarded message\s*-{5,}\s*$/im).slice(1);
   return blocks.flatMap((block) => {
     const [head, ...rest] = block.replace(/^\n+/, "").split(/\n\s*\n/);
-    const field = (name: string) => head.match(new RegExp(`^${name}:\\s*(.+)$`, "im"))?.[1]?.trim();
-    const from = field("From");
+    const fields = headerFields(head);
+    const field = (name: string) => fields.get(name) || undefined;
+    const from = field("from");
     if (!from) return [];
-    const date = field("Date")?.replace(/\s+at\s+/i, " ");
+    const date = field("date")?.replace(/\s+at\s+/i, " ");
     const parsed = date ? new Date(date) : null;
     return [
       {
         from,
-        to: field("To"),
+        to: field("to"),
+        cc: field("cc"),
         date: parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : undefined,
-        subject: field("Subject"),
+        subject: field("subject"),
         body: stripQuoted(rest.join("\n\n")),
       },
     ];
   });
+}
+
+// A block of "Name: value" lines as a map by lower-case name, the first of
+// each name winning. Folded lines are joined first: a line that starts with a
+// space or tab, or that doesn't start with a name and a colon, continues the
+// one above it.
+function headerFields(head: string): Map<string, string> {
+  const entries: { name: string; value: string }[] = [];
+  for (const line of head.split("\n")) {
+    const m = /^[ \t]/.test(line) ? null : line.match(/^([A-Za-z][A-Za-z0-9-]*)[ \t]*:[ \t]*(.*)$/);
+    if (m) entries.push({ name: m[1].toLowerCase(), value: m[2] });
+    else if (entries.length) entries[entries.length - 1].value += ` ${line.trim()}`;
+  }
+  const fields = new Map<string, string>();
+  for (const { name, value } of entries) {
+    if (!fields.has(name)) fields.set(name, value.replace(/\s+/g, " ").trim());
+  }
+  return fields;
 }
 
 // ── Mail to julian@, handed over by the Email Worker ──
@@ -259,23 +511,53 @@ export function senderVerified(results: string, from: string, fromHeaderCount: n
   );
 }
 
+// Whether a Message-ID (without its angle brackets) is safe to name in an
+// outgoing header: printable ASCII with no spaces, an "@" with text on both
+// sides, none of ( ) < > , ; : \, and at most 250 characters. Ids from
+// anywhere (a received header, a stored row, the Worker's message_id) pass
+// this before any header the site sends names them.
+export function isMessageId(id: string): boolean {
+  return (
+    id.length <= 250 &&
+    /^[!-~]+$/.test(id) &&
+    !/[()<>,;:\\]/.test(id) &&
+    id.indexOf("@") > 0 &&
+    id.lastIndexOf("@") < id.length - 1
+  );
+}
+
 // The Message-IDs a header names (In-Reply-To, References), without their
-// angle brackets: the bracketed ones, else each word, keeping only what looks
-// like an id.
+// angle brackets: the bracketed ones, else each word, keeping only ids that
+// pass isMessageId. A value Resend passed on as JSON text ('["<a@b>"]') reads
+// the same as the header, since "[", "]" and '"' are dropped first.
 export function messageIds(value: string | null | undefined): string[] {
   if (!value) return [];
-  const bracketed = [...value.matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]);
-  const ids = bracketed.length ? bracketed : value.split(/[\s,]+/);
+  const text = value.replace(/["[\]]/g, "");
+  const bracketed = [...text.matchAll(/<([^<>\s]+)>/g)].map((m) => m[1]);
+  const ids = bracketed.length ? bracketed : text.split(/[\s,]+/);
+  return ids.map((id) => id.trim().replace(/^<|>$/g, "")).filter(isMessageId);
+}
+
+// The one Message-ID a stored or received value holds, bare and checked, or
+// undefined when it holds none that's safe to send on.
+export function cleanMessageId(value: string | null | undefined): string | undefined {
+  return messageIds(value)[0];
+}
+
+// Ids as an outgoing header writes them: each in its own angle brackets,
+// space-separated. Only ids that pass isMessageId are written.
+export function bracketIds(ids: string[]): string {
   return ids
-    .map((id) => id.trim().replace(/^<|>$/g, ""))
-    .filter((id) => id.includes("@") && id.length <= 250);
+    .filter(isMessageId)
+    .map((id) => `<${id}>`)
+    .join(" ");
 }
 
 // A message's identity for filing it once: a hash of its Message-ID (the
 // first one the header names, without brackets), so the same email handed
 // over twice is one row. Undefined when it names none.
 export function mailHash(messageId: string | null | undefined): string | undefined {
-  const id = messageIds(messageId)[0];
+  const id = cleanMessageId(messageId);
   return id ? createHash("sha256").update(id).digest("hex").slice(0, 32) : undefined;
 }
 
@@ -313,8 +595,8 @@ export function plainFromLine(value: string): boolean {
 
 // Whether a From line names a single mailbox, counting the "@"s outside its
 // quoted display name and comments: '"avery@outlook.com" <avery@outlook.com>'
-// is one, 'a@x.test, b@y.test' two.
-export function oneMailbox(value: string): boolean {
+// is one, 'a@x.test, b@y.test' two. One of singleSender's checks.
+function oneMailbox(value: string): boolean {
   let ats = 0;
   walkBare(value, (ch) => {
     if (ch === "@") ats++;
@@ -358,4 +640,186 @@ export function displayName(name: string | null | undefined): string | null {
     .trim();
   if (!clean || clean.includes("@")) return null;
   return clean;
+}
+
+// The From a received email is stored under, never a cut of its line. When
+// the line names one sender (singleSender): its display name as the site
+// keeps it (decoded, displayName) and the envelope's address, or the bare
+// address when it has no name. Otherwise the envelope's address alone.
+export function storedFrom(line: string, envelopeFrom: string, single: boolean): string {
+  const address = addressOf(envelopeFrom);
+  if (!single) return address;
+  const first = addressParser(line)[0];
+  const name = first && !("group" in first && first.group) ? displayName(first.name) : null;
+  return name ? `${name} <${address}>` : address;
+}
+
+// ── A received email's text and files ──
+
+// The most of a message's text read: far more than is kept (20,000), and a
+// bound on the work a stranger's email can make.
+export const TEXT_MAX = 200_000;
+
+// HTML without its <script> and <style> blocks, found by position, each
+// opener searched for again only once the reading has passed it, so the whole
+// input is read about once. An unclosed block drops the rest. Only ASCII
+// letters are lowered for the search, so a position in the lowered copy is
+// the same position in the HTML ("İ" lowers to two code units).
+function withoutBlocks(html: string): string {
+  const lower = html.replace(/[A-Z]+/g, (run) => run.toLowerCase());
+  let out = "";
+  let at = 0;
+  let script = lower.indexOf("<script");
+  let style = lower.indexOf("<style");
+  for (;;) {
+    if (script >= 0 && script < at) script = lower.indexOf("<script", at);
+    if (style >= 0 && style < at) style = lower.indexOf("<style", at);
+    const start = script < 0 ? style : style < 0 ? script : Math.min(script, style);
+    if (start < 0) return out + html.slice(at);
+    out += `${html.slice(at, start)} `;
+    const end = lower.indexOf(start === script ? "</script" : "</style", start);
+    if (end < 0) return out;
+    const close = lower.indexOf(">", end);
+    at = close < 0 ? html.length : close + 1;
+  }
+}
+
+// HTML-only mail as text: line breaks as "\n", tags dropped, the usual
+// entities read, in one pass each over a capped input. A <blockquote> and its
+// end each start a new line, every line inside one starts with "> " (once,
+// however deep), and no line starts or ends with a space, so stripQuoted
+// reads it as it reads plain text.
+export function htmlText(html: string): string {
+  const text = withoutBlocks(html.slice(0, TEXT_MAX).replace(/[\u0001\u0002]/g, " ").replace(/\r\n?/g, "\n"))
+    .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
+    .replace(/<blockquote\b[^<>]*>/gi, `\n${QUOTE_OPEN}\n`)
+    .replace(/<\/blockquote\s*>/gi, `\n${QUOTE_CLOSE}\n`)
+    .replace(/<[^<>]*>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/^ | $/gm, "");
+  let depth = 0;
+  const lines: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line === QUOTE_OPEN) depth++;
+    else if (line === QUOTE_CLOSE) depth = Math.max(0, depth - 1);
+    else lines.push(depth && line ? `> ${line}` : line);
+  }
+  return lines
+    .join("\n")
+    .replace(/\n\s*\n\s*\n+/g, "\n\n")
+    .trim();
+}
+// Where a quote opens and closes while htmlText reads the HTML, on lines of
+// their own; the characters are taken out of the input first.
+const QUOTE_OPEN = "\u0001";
+const QUOTE_CLOSE = "\u0002";
+
+// Runs of %XX escapes read as UTF-8, the rest left as written (RFC 2392's
+// cid: URLs are percent-encoded). A broken sequence reads as U+FFFD rather
+// than failing.
+function percentDecoded(value: string): string {
+  return value.replace(/(?:%[0-9a-f]{2})+/gi, (run) =>
+    new TextDecoder().decode(Uint8Array.from(run.slice(1).split("%"), (h) => parseInt(h, 16))),
+  );
+}
+
+// The Content-IDs an HTML body shows as images (its cid: references),
+// percent-decoded, without angle brackets, in lower case. The last body read
+// is kept, so checking each part of one email reads its HTML once.
+let cidCache: { html: string; ids: Set<string> } | undefined;
+function cidsIn(html: string): Set<string> {
+  if (cidCache?.html === html) return cidCache.ids;
+  const ids = new Set<string>();
+  for (const m of html.matchAll(/\bcid:([^"'\s<>)]+)/gi)) {
+    ids.add(percentDecoded(m[1]).replace(/^<|>$/g, "").trim().toLowerCase());
+  }
+  cidCache = { html, ids };
+  return ids;
+}
+
+// Whether a part of a received email is an image embedded in its body (a
+// signature logo, say) rather than a file the sender attached: an image whose
+// Content-ID the HTML shows as cid:<id>. The Content-ID is read without its
+// angle brackets (the parser keeps them, Resend's listing doesn't) and in any
+// case. Anything else is a file, an iPhone photo marked inline with no
+// Content-ID included. `contentType` and `contentId` are Resend's
+// content_type and content_id, or the parser's mimeType and contentId.
+export function isEmbeddedImage(
+  part: { contentType?: string | null; contentId?: string | null },
+  html: string | null | undefined,
+): boolean {
+  if (!/^image\//i.test(part.contentType?.trim() ?? "") || !html) return false;
+  const id = (part.contentId ?? "").trim().replace(/^<|>$/g, "").trim().toLowerCase();
+  return !!id && cidsIn(html).has(id);
+}
+
+// ── The site's alerts, quoted back ──
+
+// The fixed wording of the site's alerts and notices to the owner: their
+// markers, first lines, footers and file lines, and the details the owner's
+// thread shows. The alert and notice writers build their lines from these,
+// and quotesAlert matches any of them, so a reply that still quotes an alert
+// is caught. The client's and the portal's first lines ("<name> replied on
+// <project>:", "<name> wrote in the portal on <project>:") aren't here: their
+// wording is ordinary enough to turn up in the owner's own writing, and the
+// alerts they open always carry the footer, the "Open the thread" line, an
+// admin link and the alerts address.
+export const ALERT_FRAGMENTS = {
+  // Markers.
+  unverified: "[Unverified]",
+  heldForReview: ALERT_SUBJECTS.held,
+  // The line every alert and notice ends with, before its admin link.
+  openThread: "Open the thread: ",
+  // Footers: "… it goes to <first> from the studio address, on the thread."
+  // and "… it goes to <name> only."
+  replyGoesTo: "Reply to this email and it goes to ",
+  // A held sender's first line, the held details and the notice's reason.
+  couldNotVerify: "Resend couldn't verify it",
+  // A second photographer's first line.
+  secondPhotographer: " (second photographer) wrote on ",
+  notTheClient: "Replying goes to them, not the client.",
+  // A stranger's alert.
+  notOnProject: "That address isn't on the project, so the client can't see it and nothing was relayed.",
+  // The files lines.
+  filesKept: "Resend keeps them for 30 days.",
+  // The notice's reasons and the held relays' details.
+  refused: "Resend refused it",
+  releaseOnThread: "Release it on the thread to send it to ",
+  releaseSends: "Release sends it to ",
+  onceFixed: "Release it once that's fixed.",
+  alertTextWent: "with the site's alert text in it.",
+  alertTextKept: "it still had the alert's text.",
+  shareAsLink: "Write it in Compose and share the file as a link.",
+  manyAddresses: "From line names more than one address",
+  imageSkipped: "An image in the body wasn't sent; attach it instead.",
+  onlyImage: "it had only an image in the body. Attach the image instead.",
+  answeredInQuote: "its text was inside or below the quote. Write it above the quote, or in Compose.",
+} as const;
+
+// An admin project page's path, as every alert links to it.
+const ADMIN_PROJECT_PATH = /\/admin\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+// Whether text (an owner's reply, before or after stripQuoted) still holds
+// one of the site's alerts: an admin project path, the alerts address
+// (`alertsAddress`, noreply@ on the studio's domain), or any of
+// ALERT_FRAGMENTS. Each line is read without its leading ">" and spaces, and
+// the lines are read together, so a quoted alert re-wrapped by a mail app
+// still matches.
+export function quotesAlert(text: string, alertsAddress: string): boolean {
+  const flat = text
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/^[\s>]+/, ""))
+    .join(" ")
+    .replace(/\s+/g, " ");
+  if (ADMIN_PROJECT_PATH.test(flat)) return true;
+  const alerts = addressOf(alertsAddress);
+  if (alerts.includes("@") && flat.toLowerCase().includes(alerts)) return true;
+  return Object.values(ALERT_FRAGMENTS).some((fragment) => flat.includes(fragment.replace(/\s+/g, " ")));
 }

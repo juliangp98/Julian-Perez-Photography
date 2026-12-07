@@ -129,8 +129,9 @@ create index if not exists client_records_follow_up_idx
 -- that Julian filed), and the owner's newest one out that actually went
 -- (composed here, answered from Gmail, filed from Gmail, or a reply posted in
 -- the portal). Automatic emails don't count as the owner writing. Matches
--- isConversation in src/lib/messages.ts. security_invoker keeps the view under
--- the tables' row-level security, so it opens nothing the tables don't.
+-- isConversation in src/lib/message-visibility.ts. security_invoker keeps the
+-- view under the tables' row-level security, so it opens nothing the tables
+-- don't.
 create or replace view client_last_contact with (security_invoker = true) as
 select
   m.project_id,
@@ -147,7 +148,15 @@ select
     where m.direction = 'out'
       and m.kind in ('compose', 'relay', 'imported', 'portal')
       and m.status in ('sent', 'delivered', 'delayed')
-  ) as last_out_at
+  ) as last_out_at,
+  -- The newest mail from the client's address that couldn't be verified,
+  -- waiting for the owner to confirm it's theirs, so Today can point at it.
+  max(m.sent_at) filter (
+    where m.direction = 'in'
+      and m.status = 'unverified'
+      and m.kind in ('reply', 'direct')
+      and lower(trim(coalesce(substring(m.from_addr from '<([^<>]+)>\s*$'), m.from_addr))) = lower(trim(r.email))
+  ) as last_held_at
 from client_messages m
 join client_records r on r.id = m.project_id
 group by m.project_id;
@@ -422,6 +431,36 @@ returns boolean language sql as $$
 $$;
 revoke execute on function set_status(uuid, text, text, jsonb, boolean) from public, anon, authenticated;
 grant execute on function set_status(uuid, text, text, jsonb, boolean) to service_role;
+
+-- One conversation per project in both mailboxes. owner_message_id is the
+-- email that stands for a message in Julian's Gmail when it isn't the message
+-- itself: the alert about a client's reply or portal post, or his own
+-- original behind a relay. owner_resend_id is that alert's Resend id until
+-- its Message-ID arrives.
+alter table client_messages add column if not exists owner_message_id text;
+alter table client_messages add column if not exists owner_resend_id text;
+create unique index if not exists client_messages_owner_resend_idx
+  on client_messages (owner_resend_id) where owner_resend_id is not null;
+create index if not exists client_messages_owner_message_id_idx
+  on client_messages (owner_message_id) where owner_message_id is not null;
+
+-- Who else an email named, beside To.
+alter table client_messages add column if not exists cc_addr text;
+
+-- Whether a received email's From line named one sender, decided when it
+-- arrived, so confirming a held message never re-reads a stored value.
+alter table client_messages add column if not exists single_sender boolean;
+
+-- A released held reply's relay carries the held copy's id as Julian's.
+-- Runs once; later releases set it as they send.
+update client_messages r
+set owner_message_id = h.message_id
+from client_messages h
+where r.idempotency_key = 'release-' || h.id::text
+  and h.direction = 'out' and h.kind = 'relay' and h.status = 'dropped'
+  and h.message_id is not null and r.owner_message_id is null;
+
+notify pgrst, 'reload schema';
 
 -- Retired columns: the gallery link (now a 'gallery' entry in the documents
 -- array), the portal notes and the owner's reply (now on the thread), the

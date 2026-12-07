@@ -9,10 +9,19 @@
 // contact details come out of everything the client wrote or said; Julian's
 // own plan summary, payment line and steer go in as he wrote them. It never
 // sends.
+//
+// A reply goes under the conversation's subject ("Re: <thread subject>",
+// threadSubject in src/lib/email/thread-mail.ts) when the thread has one; a
+// template draft keeps the template's subject, which Compose holds for its
+// New subject switch. When the client's newest email is held (Resend couldn't
+// verify it, and nothing the client can see came after it), a reply isn't
+// drafted without a template or a steer (reason "held"): the owner checks it
+// first. A held message's text never goes into the prompt.
 
 export const runtime = "nodejs";
 
 import { z } from "zod";
+import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getClientFull } from "@/lib/clients";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
@@ -24,7 +33,9 @@ import { formatHumanDate, studioToday } from "@/lib/field-format";
 import { generateText, aiEnabled, aiModel } from "@/lib/ai/ai";
 import { buildVoiceSystemPrompt } from "@/lib/ai/ai-voice";
 import { pickVoiceSamples, voiceSection } from "@/lib/ai/voice-samples";
-import { listOwnerWriting, listProjectMessages } from "@/lib/messages";
+import { listOwnerWriting, listProjectMessages, listThreadRows, type ThreadRead } from "@/lib/messages";
+import { fromClient, heldFromClient, visibleToClient } from "@/lib/message-visibility";
+import { threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
 import {
   conversation,
   conversationLines,
@@ -79,6 +90,28 @@ const cut = (text: string, max: number) => {
 // Words the client wrote or Julian noted, set apart from the instructions.
 const quoted = (text: string) => ['"""', text, '"""'].join("\n");
 
+// The thread's light read. Best effort: without it a reply's subject comes
+// from clientSubject and the held check is skipped (a held message's text
+// is never in the client's view the prompt is built from either way).
+async function readThread(projectId: string): Promise<ThreadRead | null> {
+  try {
+    return await listThreadRows(projectId);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "admin/draft-email", stage: "thread-rows" }, level: "warning" });
+    return null;
+  }
+}
+
+// Whether the client's newest message is an email from their address that's
+// held (heldFromClient), with nothing the client can see after it. The rows
+// are oldest first.
+function heldNewest(rows: ThreadRow[], clientEmail?: string): boolean {
+  const newest = rows.filter((r) => fromClient(r, clientEmail)).at(-1);
+  if (!newest || !heldFromClient(newest, clientEmail)) return false;
+  const seen = rows.filter((r) => visibleToClient(r, clientEmail)).at(-1);
+  return !seen || Date.parse(newest.sentAt) > Date.parse(seen.sentAt);
+}
+
 export const POST = defineRoute({
   route: "admin/draft-email",
   auth: "admin",
@@ -99,8 +132,17 @@ export const POST = defineRoute({
     const steer = data.instructions?.trim();
 
     // The conversation as the client sees it: their own writing and what
-    // Julian sent them, never mail filed from anyone else or held back.
-    const messages = await listProjectMessages(record.id, { clientView: { email: record.email } });
+    // Julian sent them, never mail filed from anyone else or held back. And
+    // the thread's light read, for its subject and for a held reply.
+    const [messages, read] = await Promise.all([
+      listProjectMessages(record.id, { clientView: { email: record.email } }),
+      readThread(record.id),
+    ]);
+    // The client's newest email is held: a reply waits until the owner has
+    // checked it, unless a template or a steer says what to write.
+    if (!template && !steer && read && heldNewest(read.rows, record.email)) {
+      return { ok: true, drafted: false, reason: "held" };
+    }
     const talk = conversation(messages, record.email, { clientView: true });
     // The client's message is the one being answered while nothing of
     // Julian's has come after it.
@@ -238,15 +280,19 @@ export const POST = defineRoute({
       { count: 6, each: CAP.message, clientView: true },
     );
     // A reply keeps the conversation's subject, so it stays one conversation
-    // in the client's inbox: the answered message's (or the newest one's),
-    // without its "Re:", else the project's name. The site's own label on a
-    // repeat inquiry isn't a subject to answer under.
+    // in the client's inbox and in Julian's Gmail: "Re: <thread subject>".
+    // With none yet, the answered message's (or the newest one's), without
+    // its "Re:", else the project's name. The site's own label on a repeat
+    // inquiry isn't a subject to answer under.
+    const current = read ? threadSubject(read.rows, read.people) : undefined;
     const subjectFrom = answering ?? talk.at(-1);
-    const replySubject = clientSubject(
-      undefined,
-      subjectFrom?.kind === "inquiry" ? undefined : subjectFrom?.subject,
-      projectDisplayName(record),
-    );
+    const replySubject = current
+      ? `Re: ${current}`
+      : clientSubject(
+          undefined,
+          subjectFrom?.kind === "inquiry" ? undefined : subjectFrom?.subject,
+          projectDisplayName(record),
+        );
 
     // ── The prompt ──
     const guide = template ? fillTemplate(template.body, ctx) : "";

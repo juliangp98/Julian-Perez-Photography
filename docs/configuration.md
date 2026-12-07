@@ -9,8 +9,8 @@ The site checks itself: missing settings that production needs are logged once w
 | Setting | Production | What it's for | Without it |
 |---|---|---|---|
 | `RESEND_API_KEY` | needed | Sends every email (inquiries, confirmations, sign-in links, client messages). Example: `re_...`. | No email goes out; in production, forms report an error instead of pretending to send. |
-| `RESEND_FROM` | optional | The sender of mail to clients, on the domain verified in Resend. The site's alerts to you come from noreply@ on the same domain. Example: `Julian Perez <julian@julianperezphotography.com>`. | Client mail comes from Julian Perez <julian@julianperezphotography.com>. |
-| `INQUIRY_TO` | optional | Where owner alerts go (new inquiries, forwarded client replies, the morning email). | Owner alerts go to the contact email in Sanity site settings. |
+| `RESEND_FROM` | optional | The sender of mail on a project's thread, on the domain verified in Resend. Sign-in links, invites and the site's alerts to you come from noreply@ on the same domain. Example: `Julian Perez <julian@julianperezphotography.com>`. | Mail on a project's thread comes from Julian Perez <julian@julianperezphotography.com>. |
+| `INQUIRY_TO` | optional | Where owner alerts go (new inquiries, forwarded client replies, the morning email) and the Bcc copy of each Compose send. | Owner alerts and Compose's Bcc copies go to the contact email in Sanity site settings. |
 | `RESEND_INBOUND_DOMAIN` | optional | The receiving subdomain for client replies (reply+<token>@ and log+<token>@). Example: `in.julianperezphotography.com`. | Replies go straight to your inbox and don't appear on the project thread. |
 | `RESEND_WEBHOOK_SECRET` | optional | Verifies Resend's delivery and inbound events at /api/email/webhook. Example: `whsec_...`. | No delivery status or replies on project threads (the webhook refuses everything). |
 | `MAIL_FILING_SECRET` | optional | Lets the Cloudflare Email Worker on julian@ hand mail to /api/email/direct, which files it on the sender's project thread or starts a new inquiry. The Worker's FILING_SECRET holds the same value. At least 32 characters. Example: `openssl rand -hex 32`. | Mail to julian@ still reaches your inbox but isn't filed (the endpoint refuses everything). |
@@ -79,9 +79,9 @@ The site checks itself: missing settings that production needs are logged once w
 Client replies come back to the site through Resend's receiving domains, so they land on the project's thread as well as your inbox.
 
 1. In Resend → Domains, add a receiving domain on a subdomain, e.g. `in.julianperezphotography.com`. Its MX records go on that subdomain only, so Gmail on the root domain is untouched.
-2. In Resend → Webhooks, add `https://julianperezphotography.com/api/email/webhook` for the `email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`, `email.suppressed` and `email.received` events. Copy its signing secret.
+2. In Resend → Webhooks, add `https://julianperezphotography.com/api/email/webhook` for the `email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`, `email.suppressed` and `email.received` events. Copy its signing secret. `email.sent` and `email.delivered` each fill in an email's Message-ID (a send's, and an alert's), which later mail on the thread names so it stays one conversation; `email.sent` is recommended, since it brings the id as soon as the email leaves rather than on delivery.
 3. Set `RESEND_INBOUND_DOMAIN` and `RESEND_WEBHOOK_SECRET` in Vercel and redeploy.
-4. Run `npm run email:check`: it confirms SPF, DKIM and DMARC, the domain's status, the receiving MX records and the webhook.
+4. Run `npm run email:check`: it confirms SPF, DKIM and DMARC, the domain's status, the receiving MX records and the webhook's events, and says whether the webhook sends `email.sent`.
 5. Client mail comes from `Julian Perez <julian@julianperezphotography.com>` and the site's alerts to you from noreply@ on the same domain. If `RESEND_FROM` is set in Vercel to another address, change it or delete it so this default applies.
 
 Until step 3, sends are still recorded on each thread, and replies reach julian@ (your inbox) rather than the thread.
