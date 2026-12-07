@@ -738,6 +738,7 @@ export const ALERT_FRAGMENTS = {
   shareAsLink: "Write it in Compose and share the file as a link.",
   manyAddresses: "From line names more than one address",
   imageSkipped: "An image in the body wasn't sent; attach it instead.",
+  onlyImage: "it had only an image in the body. Attach the image instead.",
 } as const;
 
 // An admin project page's path, as every alert links to it.

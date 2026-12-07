@@ -258,7 +258,11 @@ type ReceivedMail = {
   // Checked and in angle brackets.
   messageId?: string;
   inReplyTo?: string;
+  // Its files. In mail from anyone but Julian these include the photos in
+  // its body (receivedFiles' `inline`); his own are left off his relays.
   files: ReceivedFile[];
+  // Whether an image over SKIPPED_IMAGE_NOTE_BYTES in its body was left out
+  // (Julian's mail only).
   skippedImage: boolean;
   // mailKey, or reply-<email id> when it has no Message-ID.
   key: string;
@@ -364,7 +368,8 @@ async function handleReceived(data: ReceivedData, origin: string) {
   // The From fields are counted for anyone the site would believe.
   const counted = role === "owner" || (!log && role !== "stranger");
   const single = singleSender(line, data.from, counted ? await fromFieldCount(full) : undefined);
-  const { files, skippedImage } = receivedFiles(full);
+  const received = receivedFiles(full);
+  const owner = role === "owner";
   const messageId = cleanMessageId(full.message_id);
   const inReplyTo = messageIds(header(full.headers, "in-reply-to"))[0];
   const mail: ReceivedMail = {
@@ -382,8 +387,8 @@ async function handleReceived(data: ReceivedData, origin: string) {
     text,
     messageId: messageId ? bracketIds([messageId]) : undefined,
     inReplyTo: inReplyTo ? bracketIds([inReplyTo]) : undefined,
-    files,
-    skippedImage,
+    files: owner ? received.files : [...received.files, ...received.inline],
+    skippedImage: owner && received.inline.length > 0,
     key,
     sentAt: data.created_at,
   };
@@ -513,11 +518,16 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // the project here. It is filed when reply+ was hidden or the client got it
 // directly, held for Release when it also went to someone else and not to the
 // client, and relayed to the client otherwise. One notice tells him about
-// anything that wasn't sent or that went out with an alert's text.
+// anything that wasn't sent or that went out with an alert's text. With no
+// text of his own, the files he attached are the message ("Attached: …"); a
+// photo pasted in the body alone can't go (his relays leave those out), so
+// he is told; with nothing at all there is nothing to record.
 async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: OwnerSettings, origin: string) {
   const alerts = alertsAddress();
-  const body = stripQuoted(mail.text, alerts);
-  if (!body) return;
+  const body =
+    stripQuoted(mail.text, alerts) ||
+    (mail.files.length ? `Attached: ${mail.files.map((f) => f.filename).join(", ")}.` : "");
+  if (!body && !mail.skippedImage) return;
   const people = threadPeople(project);
   const first = clientFirst(people.client);
   const client = addressOf(people.client.email);
@@ -550,7 +560,9 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   const row = { ...receivedRow(project, mail), direction: "out" as const, bodyText: body };
 
   // Filed: it reached the client already, or reply+ was only a hidden copy.
+  // Only an image in its body: nothing to file.
   if (mail.hidden || reached) {
+    if (!body) return;
     const filed = await recordMessage({
       ...row,
       kind: "imported",
@@ -576,6 +588,12 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     );
   const fail = async (detail: string) =>
     counted(!!(await recordMessage({ ...relayRow, status: "failed", statusDetail: detail })));
+
+  if (!body) {
+    if (!(await fail(`Not sent: ${ALERT_FRAGMENTS.onlyImage}`))) return;
+    reasons.notSent = `It wasn't sent: ${ALERT_FRAGMENTS.onlyImage}`;
+    return notice();
+  }
 
   if (quotesAlert(body, alerts)) {
     if (!(await fail(`Not sent: ${ALERT_FRAGMENTS.alertTextKept} Write the reply in Compose.`))) return;

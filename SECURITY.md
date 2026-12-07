@@ -302,8 +302,9 @@ suspected of being exposed, and as part of a quarterly audit.
       photographer's files ride on the owner's alert; a held sender's or a
       stranger's are only named, since the alert is signed by the studio's
       domain and a held sender may be forged (a held sender's go to the
-      owner once he confirms the message). The owner's files on a relay go to
-      the client. A blocked file type, or more than 29 MB in all, is never
+      owner once he confirms the message). A photo in the body (an embedded
+      image over 100 KB) counts as a file in mail from anyone but the owner.
+      The owner's files on a relay go to the client. A blocked file type, or more than 29 MB in all, is never
       sent on.
 - [ ] Mail to a `log+<token>@` address is filed only. The forward itself
       must be verifiably the owner's (one of his addresses, one sender, the

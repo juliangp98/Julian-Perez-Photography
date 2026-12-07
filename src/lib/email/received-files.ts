@@ -46,8 +46,9 @@ export const FILES_MAX_BYTES = 29_000_000;
 // files instead of attaching them.
 export const OWNER_FILES_MAX_BYTES = 18_000_000;
 
-// An embedded image larger than this that was left out of a relay is worth
-// a word on the row: it was likely a picture, not a logo.
+// An embedded image larger than this is likely a photo, not a logo: in
+// mail from anyone but Julian it travels as a file, and left out of one of
+// his relays it is worth a word on the row.
 export const SKIPPED_IMAGE_NOTE_BYTES = 100_000;
 
 // How long one listing page or one download may take.
@@ -132,23 +133,25 @@ type InboundPart = {
 };
 
 // A received email's files (its parts without the images its HTML shows),
-// and whether an embedded image left out was large enough to mention.
+// and apart, the images its HTML shows that are larger than
+// SKIPPED_IMAGE_NOTE_BYTES (`inline`: likely photos, not a logo).
 export function receivedFiles(full: {
   attachments?: InboundPart[] | null;
   html?: string | null;
-}): { files: ReceivedFile[]; skippedImage: boolean } {
+}): { files: ReceivedFile[]; inline: ReceivedFile[] } {
   const files: ReceivedFile[] = [];
-  let skippedImage = false;
+  const inline: ReceivedFile[] = [];
   for (const part of full.attachments ?? []) {
     const size = typeof part.size === "number" && part.size > 0 ? part.size : 0;
+    const contentType = part.content_type?.trim() || "application/octet-stream";
+    const file = { id: part.id, filename: fileName(part.filename, contentType), contentType, size };
     if (isEmbeddedImage({ contentType: part.content_type, contentId: part.content_id }, full.html)) {
-      if (size > SKIPPED_IMAGE_NOTE_BYTES) skippedImage = true;
+      if (size > SKIPPED_IMAGE_NOTE_BYTES) inline.push(file);
       continue;
     }
-    const contentType = part.content_type?.trim() || "application/octet-stream";
-    files.push({ id: part.id, filename: fileName(part.filename, contentType), contentType, size });
+    files.push(file);
   }
-  return { files, skippedImage };
+  return { files, inline };
 }
 
 // The files a stored row lists, as the loader reads them. A file stored
