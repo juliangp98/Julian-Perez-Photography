@@ -218,34 +218,102 @@ suspected of being exposed, and as part of a quarterly audit.
       stays on, as for `client_records`. The client portal shows only sent,
       delivered, delayed and received messages, and of those only what passed
       between the client and Julian (`src/lib/message-visibility.ts`): mail
-      Julian files from others, and held messages, stay admin-only.
+      Julian files from others, his own filed mail that wasn't to them (in
+      To or Cc), and held messages stay admin-only.
 - [ ] Each project's reply address carries a secret token
       (`client_records.reply_token`). Anyone who has the address can post to
-      that project's thread. What they send is filed and forwarded to the
-      owner, flagged when the sender isn't the client or a collaborator.
-      Those messages stay out of the client's portal view.
-- [ ] The owner's reply reaches a client only when Resend's own check of
-      the received mail passes: its `authentication` result (DKIM signed by
-      the From domain, or DMARC passed), computed on arrival rather than read
-      from the message's headers, which the sender writes
+      that project's thread. A message from anyone who isn't the client, a
+      second photographer or the owner is held for the owner alone, and his
+      alert ("[Held for review]") has no Reply-To, so answering it can't
+      reach them, and only names their files. A thread address whose token
+      names no project gets a tags-only Sentry warning (stage `no-project`);
+      mail on the inbound domain with no thread address is ignored, with
+      nothing stored and nothing sent to Sentry.
+- [ ] Mail on a thread address from someone the site knows (the owner, the
+      client, a second photographer) is believed only when Resend's own check
+      passes and its From line names one sender. The check is the received
+      email's `authentication` result (DKIM signed by the From domain, or
+      DMARC passed), computed on arrival rather than read from the message's
+      headers, which the sender writes
       (https://resend.com/docs/api-reference/emails/retrieve-received-email).
-      A message that claims the owner's address without that pass, or arrives
-      with no result at all (a Sentry warning, stage `owner-auth`), is held on
-      the thread as unverified, and goes out only when the owner clicks send
-      in the admin. Mail sent to a `log+<token>@` address by anyone else is
-      filed as unverified and never sent. Mail carrying the site's own marker
-      header (`X-JPP-Sent-By`) is filed and never sent on, so a loop through a
-      forwarding rule stops there. Review held messages on the thread.
+      One sender (`singleSender` in `src/lib/email/inbound.ts`) is read from
+      the whole From line in `headers.from` (the event's `from` is only the
+      bare address): not JSON text, one "@" outside quotes and comments once
+      decoded, no other address in the name or a comment, ending with the
+      address Resend reports, and exactly one From field in the header block
+      of Resend's raw copy. Whether the line named one sender is stored with
+      the row (`single_sender`), and the stored From is never a cut of the
+      line, so nothing later re-reads a forged line. Anything else from a
+      known sender is held, and each is a Sentry warning (stage `sender-auth`,
+      tags only: who, DKIM, DMARC). Review held messages on the thread.
+- [ ] A held reply of the owner's goes to the client only when he presses
+      Release on the thread. A held message from the client or a second
+      photographer is confirmed with "It's from …" on the thread, which only
+      shows, and the route only accepts, for a message whose From line named
+      one sender when it arrived, from the client's or a photographer's stored
+      address. Until then a client's stays his alone, and a photographer's
+      stays his even after; confirming sends nothing to the client. A reply of
+      the owner's that still quotes one of the site's alerts after the quoted
+      history is cut (an admin project link, noreply@, or the alerts' fixed
+      wording; `quotesAlert`) is never sent, and Release refuses it too. One
+      that also went to someone not on the project, and not to the client, is
+      held for Release, which sends it to the client only.
+- [ ] Alerts never take a name from the email. The From name of an alert
+      that carries someone's message comes from the record (the client's
+      name, else their address before "@"; a photographer's stored name or
+      address), loses control characters, quotes and backslashes, is capped,
+      and is always written as a quoted string, "(unverified)" included when
+      it was held. Its Reply-To is the project's reply address (the client's
+      and portal alerts) or the photographer's stored address, so a forged
+      message can only send the owner's answer to the real person.
+- [ ] Mail to the client carries Message-IDs of its own thread in
+      `In-Reply-To` and `References`: the client's (every message they can
+      see) and the owner's (his Bcc copies, his own originals behind relays
+      and filings, and the site's alerts about the client's messages, a held
+      message's alert included). Never another sender's Message-ID: not a
+      held message's own, a venue's, a stranger's or a photographer's. Each
+      id is checked (`isMessageId`: printable ASCII with no spaces, an "@"
+      with text on both sides, none of `( ) < > , ; : \`, at most 250
+      characters) and re-bracketed; header text from a received email is
+      never copied into an outgoing header.
+- [ ] Site mail never passes as the owner's writing. The marker header
+      (`X-JPP-Sent-By`, in any value or position) still drops mail that
+      carries it, so a loop through a forwarding rule stops there, but its
+      absence proves nothing: mail whose Message-ID matches one a site send
+      went out under, on any project, is dropped whatever its headers say, as
+      is mail from the alerts sender, or from the site's client sender
+      (`RESEND_FROM`) when that isn't one of the owner's addresses
+      (`ADMIN_EMAIL`, the contact email, `CONTACT_EMAIL`, `INQUIRY_TO`). A
+      DKIM pass for julian@ proves the domain sent it, not that Julian wrote
+      it, since the site itself sends signed julian@ mail to any address a
+      form is given.
+- [ ] Files sent to a thread address are read from Resend into memory when
+      they travel on, and never stored. A verified client's or second
+      photographer's files ride on the owner's alert; a held sender's or a
+      stranger's are only named, since the alert is signed by the studio's
+      domain and a held sender may be forged (a held sender's go to the
+      owner once he confirms the message). The owner's files on a relay go to
+      the client. A blocked file type, or more than 29 MB in all, is never
+      sent on.
+- [ ] Mail to a `log+<token>@` address is filed only. The forward itself
+      must be verifiably the owner's (one of his addresses, one sender, the
+      check passing); anything else there is filed as unverified, for him
+      alone, and never sent. A verified forward's blocks are each believed as
+      they read (their From, To and Cc), since the owner chooses what he
+      forwards there, and a block that claims the client's address is filed
+      as theirs.
 - [ ] Mail to julian@ handed over by the Email Worker (`/api/email/direct`)
       is trusted only as far as Cloudflare's own sender check goes: the
       Worker passes the Authentication-Results value Cloudflare's receiving
       server (`mx.cloudflare.net`) wrote, and the site never reads one from
-      the message, where the sender writes. Only a verified email from the
+      the message, where the sender writes. A verified email from the
       client's own address reaches their portal and counts as them writing;
-      anything else is filed for the owner alone. A stranger's email starts a
-      new inquiry only from a verified sender, through strict filters, at
-      most five a day. The endpoint needs the shared secret, sends nothing in
-      answer, and logs no address, subject or body.
+      a held one does only after the owner confirms it on the thread, and a
+      second photographer's stays owner-only after confirming. Anything else
+      is filed for the owner alone. A stranger's email starts a new inquiry
+      only from a verified sender, through strict filters, at most five a
+      day. The endpoint needs the shared secret, sends nothing in answer,
+      and logs no address, subject or body.
 - [ ] Portal reads/writes always resolve the record id from the verified
       session cookie, never from a URL or request body (no IDOR). Confirm any
       new portal route follows this.

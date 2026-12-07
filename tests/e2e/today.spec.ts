@@ -1,14 +1,16 @@
 import type { APIRequestContext } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { addMessage, newProject as createProject, patchProject, readProject } from "./support/test-store";
+import { addMessage, newProject as createProject, patchProject, readProject, testStore } from "./support/test-store";
 import { morningEmail, todayRows, type TodayProject, type TodayServiceTerms } from "../../src/lib/today";
 import {
+  dayAgo,
   eventDay,
   eventMonthYear,
   formatEventDate,
   formatHumanDate,
   shiftDay,
+  studioDayOf,
   studioToday,
 } from "../../src/lib/field-format";
 import { autoProjectName } from "../../src/lib/project-name";
@@ -211,6 +213,76 @@ test("a closed project keeps only its follow-up, and a lost lead writing back af
   const back = one({ status: "lost", ...closed, statusHistory: [{ status: "lost", changedAt: "2026-11-20T12:00:00Z" }] });
   expect(back.map((r) => r.rule)).toEqual(["reply", "follow-up"]);
   expect(back[0].action.href).toBe("/admin/projects/p?tab=messages#compose");
+});
+
+// An email from the client's address that Resend couldn't verify is held for
+// the owner (client_last_contact.last_held_at). It has its own row while it's
+// the newest thing on the thread: confirming it makes it the usual "wrote"
+// row, and an answer from either side clears it.
+test("a held reply from the client shows until it's checked, confirmed, answered or overtaken", () => {
+  const held = "2026-11-24T15:00:00Z";
+  const waiting = {
+    status: "proposal-sent",
+    clientName: "Avery Example",
+    lastHeldAt: held,
+    lastInAt: "2026-11-20T15:00:00Z",
+    lastOutAt: "2026-11-22T15:00:00Z",
+  };
+  expect(one(waiting)).toEqual([
+    {
+      projectId: "p",
+      projectName: "Test project",
+      rule: "held-reply",
+      key: `held:${held}`,
+      reason: "Avery's reply is held, check it's theirs (yesterday)",
+      due: "2026-11-24",
+      action: { label: "Open", href: "/admin/projects/p?tab=messages" },
+    },
+  ]);
+  // Nothing from either side yet, and no name on the project.
+  expect(one({ status: "proposal-sent", lastHeldAt: held })).toMatchObject([
+    { rule: "held-reply", reason: "The client's reply is held, check it's theirs (yesterday)" },
+  ]);
+  // The owner answered it, or wrote at the same moment: nothing waits.
+  expect(one({ ...waiting, lastOutAt: "2026-11-24T16:00:00Z" })).toEqual([]);
+  expect(one({ ...waiting, lastOutAt: held })).toEqual([]);
+  // Confirmed as theirs, it counts as them writing (last_in_at) and leaves
+  // the held list; an older held one behind it doesn't come back.
+  const confirmed = one({ ...waiting, lastInAt: held, lastHeldAt: "2026-11-21T15:00:00Z" });
+  expect(confirmed).toMatchObject([
+    { rule: "reply", key: `reply:${held}`, reason: "Avery wrote yesterday, not answered yet" },
+  ]);
+  // The client wrote again since, verified: their reply is the row.
+  expect(one({ ...waiting, lastInAt: "2026-11-25T09:00:00Z" }).map((r) => r.rule)).toEqual(["reply"]);
+  // An unanswered message of theirs from before the held one: both show,
+  // longest waiting first.
+  expect(one({ ...waiting, lastInAt: "2026-11-23T15:00:00Z" }).map((r) => [r.rule, r.key])).toEqual([
+    ["reply", "reply:2026-11-23T15:00:00Z"],
+    ["held-reply", `held:${held}`],
+  ]);
+  // Marked handled stays gone; snoozed comes back on its day; a newer held
+  // email is a new row.
+  expect(one({ ...waiting, todayDismissed: { [`held:${held}`]: "handled" } })).toEqual([]);
+  expect(one({ ...waiting, todayDismissed: { [`held:${held}`]: "2026-11-28" } })).toEqual([]);
+  expect(one({ ...waiting, todayDismissed: { [`held:${held}`]: TODAY } })).toHaveLength(1);
+  expect(
+    one({ ...waiting, lastHeldAt: "2026-11-25T09:00:00Z", todayDismissed: { [`held:${held}`]: "handled" } }),
+  ).toMatchObject([{ rule: "held-reply", key: "held:2026-11-25T09:00:00Z" }]);
+  // A lost lead: held after the close, it's the check-in working; from
+  // before, the close answered it. Any other closed project stays quiet.
+  const lost = (changedAt: string) => ({ ...waiting, status: "lost", statusHistory: [{ status: "lost", changedAt }] });
+  expect(one(lost("2026-11-23T15:00:00Z")).map((r) => r.rule)).toEqual(["held-reply"]);
+  expect(one(lost("2026-11-24T18:00:00Z"))).toEqual([]);
+  expect(one({ ...waiting, status: "archived" })).toEqual([]);
+  // The morning email carries it through Today, with its link on the site's
+  // address.
+  expect(morningEmail(one(waiting), TODAY)?.items).toEqual([
+    {
+      title: "Test project",
+      text: "Avery's reply is held, check it's theirs (yesterday)",
+      link: { label: "Open", href: `${SITE_URL}/admin/projects/p?tab=messages` },
+    },
+  ]);
 });
 
 // The morning email lists the day's rows, in the board's order, on the
@@ -486,4 +558,108 @@ test("a vendor's or a second photographer's mail isn't the client writing", asyn
   await expect(list.getByRole("listitem").filter({ hasText: `E2E Today vendor-${stamp}` })).toHaveCount(0);
   await page.goto(`/admin/projects/${id}`);
   await expect(page.getByText(/Client wrote today, you today/)).toBeVisible();
+});
+
+// A held email from the client's address, against the store: only the
+// client's own held mail counts (client_last_contact.last_held_at), the row
+// can be marked handled, a newer one comes back, confirming it turns it into
+// the "wrote" row, and an answer clears the board.
+test("a held reply from the client is on the board until it's checked, confirmed or answered", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const stamp = Date.now();
+  const tag = `held-${stamp}`;
+  const id = await newProject(adminRequest, tag);
+  const { email } = (await readProject(id, "email")) as { email: string };
+  await patchProject(id, { status: "proposal-sent" });
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const lastContact = async () => {
+    const { data } = await testStore()!
+      .from("client_last_contact")
+      .select("last_in_at, last_out_at, last_held_at")
+      .eq("project_id", id)
+      .maybeSingle();
+    return (data ?? {}) as { last_in_at?: string | null; last_out_at?: string | null; last_held_at?: string | null };
+  };
+  const proposal = ago(40);
+  await addMessage(id, { direction: "out", subject: "Your proposal", sentAt: proposal });
+  // The client's held email, from their address in another case and with a
+  // name: theirs all the same.
+  const firstHeld = ago(30);
+  await addMessage(id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    fromAddr: `E2E Today <${email.toUpperCase()}>`,
+    body: "Is the date still free?",
+    sentAt: firstHeld,
+  });
+  // Newer held mail that isn't the client's, and the owner's own held reply,
+  // which never went: none of it moves the row.
+  await addMessage(id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    fromAddr: "Second <second@shooters.test>",
+    sentAt: ago(25),
+  });
+  await addMessage(id, { direction: "in", status: "unverified", fromAddr: "stranger@elsewhere.test", sentAt: ago(24) });
+  await addMessage(id, { direction: "out", kind: "relay", status: "unverified", sentAt: ago(23) });
+  const before = await lastContact();
+  expect(Date.parse(String(before.last_held_at))).toBe(Date.parse(firstHeld));
+  expect(before.last_in_at ?? null).toBeNull();
+  expect(Date.parse(String(before.last_out_at))).toBe(Date.parse(proposal));
+
+  await page.goto("/admin/projects");
+  const list = page.getByRole("region", { name: "Today" });
+  const row = list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(`E2E's reply is held, check it's theirs (${dayAgo(studioDayOf(firstHeld), studioToday())})`);
+  await expect(row.getByRole("link", { name: "Open" })).toHaveAttribute("href", `/admin/projects/${id}?tab=messages`);
+
+  // Checked another way: marked handled under its own key, and gone.
+  // (Pressed again until the page is live, so the press reaches it.)
+  await expect(async () => {
+    if (await row.count()) await row.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    await expect(row).toHaveCount(0, { timeout: 3_000 });
+  }).toPass();
+  expect((await readProject(id, "today_dismissed")).today_dismissed).toEqual({
+    [`held:${before.last_held_at}`]: "handled",
+  });
+
+  // A newer held email is a new row.
+  const secondAt = ago(10);
+  const secondHeld = await addMessage(id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    body: "Also, can we bring the dog?",
+    sentAt: secondAt,
+  });
+  await page.goto("/admin/projects");
+  await expect(row).toContainText(`E2E's reply is held, check it's theirs (${dayAgo(studioDayOf(secondAt), studioToday())})`);
+
+  // Confirmed as theirs: it's the client writing, so the "wrote" row shows
+  // instead (the older held one behind it is overtaken).
+  const confirmed = await adminRequest.post("/api/admin/messages", {
+    data: { action: "confirm", projectId: id, messageId: secondHeld },
+    timeout: 60_000,
+  });
+  expect(confirmed.status(), await confirmed.text()).toBe(200);
+  await page.goto("/admin/projects");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(`E2E wrote ${dayAgo(studioDayOf(secondAt), studioToday())}, not answered yet`);
+  await expect(row).not.toContainText("reply is held");
+
+  // Answered (Julian's reply from Gmail, relayed): nothing of theirs waits.
+  await addMessage(id, {
+    direction: "out",
+    kind: "relay",
+    subject: "Re: Your proposal",
+    sentAt: new Date(Date.now() + 1000).toISOString(),
+  });
+  await page.goto("/admin/projects");
+  await expect(row).toHaveCount(0);
 });

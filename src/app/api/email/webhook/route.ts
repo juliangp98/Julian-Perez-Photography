@@ -1,6 +1,8 @@
-// POST /api/email/webhook: Resend's events for this site. Delivery events
-// (delivered, bounced, ...) update the matching thread message; received mail
-// is filed on its project's thread (see src/lib/email/relay.ts).
+// POST /api/email/webhook: Resend's events for this site. Sending events
+// update the matching thread message (delivered, bounced, ...) and fill in
+// the Message-ID of a send or an alert (email.sent included); received mail
+// is filed on its project's thread, and relayed or alerted from there (see
+// src/lib/email/relay.ts).
 //
 // Signed by Resend (svix headers) with RESEND_WEBHOOK_SECRET. Without the
 // secret the route refuses everything; an unsigned or tampered request is a

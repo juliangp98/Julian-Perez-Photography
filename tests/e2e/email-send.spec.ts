@@ -1,11 +1,14 @@
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { newProject } from "./support/test-store";
+import { newProject, readMessages, readProject } from "./support/test-store";
+import { sendsUnder } from "./support/inbound";
 
 // Every email the site sends goes through sendEmail(); these follow real sends
 // into the fake Resend and check what actually left: recipients, reply-to, a
 // one-line subject, a plain-text part, retries on transient failures, and an
 // honest answer when a send fails. The fake records the API payload, which
-// uses Resend's snake_case keys (reply_to).
+// uses Resend's snake_case keys (reply_to). The client's confirmation joins
+// the project's conversation, under its subject once it has one; the owner's
+// alert keeps its own subject, with Reply-To the client.
 
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 
@@ -148,7 +151,7 @@ test.describe("send-email against the test store", () => {
     expect(sent.body?.text).toBe("Hello.");
   });
 
-  test("the same idempotency key sends once", async ({ adminRequest }) => {
+  test("the same idempotency key sends once", async ({ adminRequest, fakes }) => {
     const { id: projectId } = await newProject(adminRequest, "Send idempotent");
     const data = {
       projectId,
@@ -156,9 +159,16 @@ test.describe("send-email against the test store", () => {
       body: "Only once.",
       idempotencyKey: crypto.randomUUID(),
     };
-    const first = await (await adminRequest.post("/api/admin/send-email", { data })).json();
-    const second = await (await adminRequest.post("/api/admin/send-email", { data })).json();
-    expect(second.id).toBe(first.id);
+    const firstRes = await adminRequest.post("/api/admin/send-email", { data });
+    const secondRes = await adminRequest.post("/api/admin/send-email", { data });
+    expect([firstRes.status(), secondRes.status()]).toEqual([200, 200]);
+    const first = await firstRes.json();
+    const second = await secondRes.json();
+    expect(second).toMatchObject({ sent: true, id: first.id, subject: "Once" });
+    // One email left, and the thread holds it once, with no failed row.
+    expect(sendsUnder(await fakes.calls("resend"), data.idempotencyKey)).toHaveLength(1);
+    const rows = await readMessages(projectId, "status, idempotency_key");
+    expect(rows.map((r) => [r.status, r.idempotency_key])).toEqual([["sent", data.idempotencyKey]]);
   });
 
   test("a refused send is reported with Resend's reason", async ({ adminRequest }) => {
@@ -168,5 +178,53 @@ test.describe("send-email against the test store", () => {
     });
     expect(res.status()).toBe(502);
     expect((await res.json()).error).toMatch(/Not sent: Resend refused it/);
+  });
+
+  test("an inquiry's confirmation keeps its own subject until the conversation has one, then goes under it", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Confirm subject");
+    const ask = async (message: string) => {
+      const res = await request.post("/api/inquire", {
+        data: inquiry({ name: "Robin Example", email: p.email, project: p.id, message }),
+      });
+      expect(res.status()).toBe(200);
+      const calls = await fakes.calls("resend");
+      const alerts = sentTo(calls, OWNER).filter((c) => c.body?.reply_to === p.email);
+      return { confirmation: sentTo(calls, p.email).at(-1), alert: alerts.at(-1), alerts: alerts.length };
+    };
+
+    // The project's first: its own subject, on the project's thread (whose
+    // reply address the first send made).
+    const first = await ask("We're getting married next fall.");
+    const { reply_token: token } = await readProject(p.id, "reply_token");
+    const replyAddress = `reply+${token}@in.example.test`;
+    expect(first.confirmation?.body?.subject).toBe("Thanks for your inquiry | Julian Perez Photography");
+    expect(first.confirmation?.body?.reply_to).toBe(replyAddress);
+    expect(String(first.alert?.body?.subject)).toMatch(/^New inquiry: .*Robin Example/);
+
+    // Julian writes, and the conversation has a subject.
+    const sent = await adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, subject: "Your wedding date", body: "Hi,\n\nIs June 12 the date?\n\nJulian" },
+    });
+    expect(sent.status()).toBe(200);
+
+    // A second inquiry: its confirmation goes under the conversation's
+    // subject; the alert keeps its own, with Reply-To the client.
+    const second = await ask("Could we add an engagement session?");
+    expect(second.confirmation?.body?.subject).toBe("Re: Your wedding date");
+    expect(second.confirmation?.body?.reply_to).toBe(replyAddress);
+    expect([first.alerts, second.alerts]).toEqual([1, 2]);
+    expect(String(second.alert?.body?.subject)).toMatch(/^New inquiry: .*Robin Example/);
+    expect(second.alert?.body?.reply_to).toBe(p.email);
+
+    const rows = await readMessages(p.id, "direction, kind, subject");
+    expect(rows.filter((r) => r.direction === "out").map((r) => [r.kind, r.subject])).toEqual([
+      ["confirmation", "Thanks for your inquiry | Julian Perez Photography"],
+      ["compose", "Your wedding date"],
+      ["confirmation", "Re: Your wedding date"],
+    ]);
   });
 });

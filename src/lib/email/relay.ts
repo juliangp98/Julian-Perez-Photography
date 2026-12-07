@@ -19,7 +19,8 @@
 //   - the client's and a second photographer's mail is received when
 //     verified and held for him otherwise, and he gets an alert that joins
 //     the client conversation in his Gmail (a photographer's gets its own);
-//   - anyone else's is held, and he gets today's "[Held for review]" alert.
+//   - anyone else's is held, and he gets a "[Held for review]" alert with
+//     no Reply-To, naming any files rather than carrying them.
 // Every row is keyed by the message's Message-ID (mailKey), so a webhook
 // retry, a replay or a second Resend copy is handled once. log+ files what
 // Julian forwards there, one row per forwarded block. Mail to julian@ itself

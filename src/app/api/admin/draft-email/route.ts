@@ -90,8 +90,8 @@ const cut = (text: string, max: number) => {
 // Words the client wrote or Julian noted, set apart from the instructions.
 const quoted = (text: string) => ['"""', text, '"""'].join("\n");
 
-// The thread's light read. Best effort: without it a reply goes under
-// today's subject rule and the held check is skipped (a held message's text
+// The thread's light read. Best effort: without it a reply's subject comes
+// from clientSubject and the held check is skipped (a held message's text
 // is never in the client's view the prompt is built from either way).
 async function readThread(projectId: string): Promise<ThreadRead | null> {
   try {

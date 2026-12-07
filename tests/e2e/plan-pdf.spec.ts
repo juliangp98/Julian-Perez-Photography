@@ -21,7 +21,9 @@ import {
 // weddings and a films questionnaire walked to the end in the browser: the plan
 // is rendered, attached to both emails, stored privately, linked on the project
 // and downloaded, and the answers the form sent are posted back to
-// /api/plan-pdf. The redirects from the old plan routes are checked in
+// /api/plan-pdf. The client's confirmation joins the project's conversation,
+// under its subject once it has one; the owner's alert keeps its own, with
+// Reply-To the client. The redirects from the old plan routes are checked in
 // uploads.spec.ts.
 
 test.describe("the plan table", () => {
@@ -254,6 +256,13 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   test.slow();
   const p = await newProject(adminRequest, "Plan PDF");
+  // The conversation so far: Julian's first email, then one under a new subject.
+  for (const data of [
+    { subject: "Your wedding inquiry", body: "Hi,\n\nThanks for writing.\n\nJulian" },
+    { subject: "Planning your wedding day", newSubject: true, body: "Hi,\n\nThe questionnaire is ready.\n\nJulian" },
+  ]) {
+    expect((await adminRequest.post("/api/admin/send-email", { data: { projectId: p.id, ...data } })).status()).toBe(200);
+  }
   const { reply, answers } = await submitQuestionnaire(page, "weddings", {
     project: p.id,
     fullName: p.name,
@@ -267,9 +276,14 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   // The required checkbox group was answered by ticking one box.
   expect(answers.firstLook).toHaveLength(1);
 
-  // Both emails carry the PDF under the plan's filename, and say so.
+  // Both emails carry the PDF under the plan's filename, and say so. The
+  // confirmation goes under the conversation's newest subject; the alert
+  // keeps its own, with Reply-To the client.
   const owner = await ownerAlert(fakes);
   const confirmation = (await emailsTo(fakes, p.email)).at(-1);
+  expect(confirmation?.body?.subject).toBe("Re: Planning your wedding day");
+  expect(String(owner?.body?.subject)).toMatch(new RegExp(`^New questionnaire: .*${p.name}`));
+  expect(owner?.body?.reply_to).toBe(p.email);
   for (const sent of [owner, confirmation]) {
     const attached = attachmentsOf(sent);
     expect(attached.map((a) => a.filename)).toEqual(["Wedding-Day-Plan.pdf"]);
@@ -341,9 +355,14 @@ test("wedding films: a refused confirmation means no emailed line, and the plan 
   expect(reply.ok).toBe(true);
   expect(reply.planEmailed).toBeUndefined();
 
-  // Both emails were tried with the films plan attached; the client's was refused.
+  // Both emails were tried with the films plan attached; the client's was
+  // refused. A project's first confirmation keeps its own subject.
   const owner = await ownerAlert(fakes);
   const confirmation = (await emailsTo(fakes, email)).at(-1);
+  expect(confirmation?.body?.subject).toBe(
+    `Thanks for your ${getQuestionnaire("wedding-films")!.title.toLowerCase()} | Julian Perez Photography`,
+  );
+  expect(owner?.body?.reply_to).toBe(email);
   for (const sent of [owner, confirmation]) {
     expect(attachmentsOf(sent).map((a) => a.filename)).toEqual(["Wedding-Films-Plan.pdf"]);
   }
