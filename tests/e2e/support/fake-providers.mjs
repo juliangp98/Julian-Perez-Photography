@@ -24,6 +24,8 @@
 //              out, it is made from the seed's own From, To, Cc, Subject,
 //              Message-ID and headers. `raw: null` seeds an email with no raw
 //              copy; `rawStatus` makes the raw download answer that status.
+// As Resend's does, the retrieve endpoint answers the HTML's cid: references
+// as data: URIs of the files they name, unless asked for html_format=cid.
 // Sends with an idempotency key are kept by a hash of their body: the same key
 // with the same body answers the first id, with another body 409
 // invalid_idempotent_request, as Resend does.
@@ -60,7 +62,9 @@ function fresh() {
     // upcoming Blob deletes, lookups or file reads answer 503. blobDelayMs: how
     // long each lookup and each read is held first.
     // receivingAttachmentFailures: how many upcoming attachment listings of a
-    // received email answer 503.
+    // received email answer 503. receivingAttachmentPageSize: the most
+    // entries one listing page answers, whatever its limit asks (0, no cap),
+    // so a few files take several pages.
     // messageIds: the message_id GET /emails/:id names. Off (false), none, as
     // before Resend has it; true, one made from the email's id; an object,
     // the id given for each email id (none for the rest).
@@ -68,7 +72,7 @@ function fresh() {
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
-      receivingAttachmentFailures: 0, messageIds: false, emailGetDelayMs: 0,
+      receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
     },
     // The Blob store's files, keyed by address, as a lookup answers them.
     blobs: new Map(),
@@ -126,10 +130,35 @@ function listingEntry(origin, emailId, file) {
   };
 }
 
-// A received email as GET /emails/receiving/:id answers it.
-function receivedEmail(origin, email) {
+// The Content-ID a cid: reference or a listing entry names: percent-decoded,
+// without angle brackets, in lower case.
+function contentIdOf(value) {
+  let id = String(value ?? "");
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    // Left as written.
+  }
+  return id.trim().replace(/^<|>$/g, "").trim().toLowerCase();
+}
+
+// HTML with each cid: reference to one of the email's files written as a
+// data: URI of its bytes, as Resend answers when html_format isn't "cid". A
+// reference that names no file is left as it is.
+function inlinedHtml(html, listing) {
+  const byId = new Map(listing.filter((f) => f.content_id).map((f) => [contentIdOf(f.content_id), f]));
+  return html.replace(/\bcid:([^"'\s<>)]+)/gi, (whole, id) => {
+    const file = byId.get(contentIdOf(id));
+    return file ? `data:${file.content_type ?? "application/octet-stream"};base64,${file.content ?? ""}` : whole;
+  });
+}
+
+// A received email as GET /emails/receiving/:id answers it, its HTML keeping
+// its cid: references only when `htmlFormat` is "cid".
+function receivedEmail(origin, email, htmlFormat) {
   const answer = Object.fromEntries(Object.entries(email).filter(([k]) => !SEED_ONLY.includes(k)));
   const listing = Array.isArray(email.listing) ? email.listing : [];
+  if (typeof answer.html === "string" && htmlFormat !== "cid") answer.html = inlinedHtml(answer.html, listing);
   if (answer.attachments === undefined) {
     answer.attachments = listing.map((f) => {
       const { id, filename, size, content_type, content_disposition, content_id } = listingEntry(origin, email.id, f);
@@ -263,10 +292,13 @@ const routes = [
     return [200, { id }];
   }],
   ["GET", /^\/emails$/, "resend", () => [200, { object: "list", has_more: false, data: [...state.emails.values()] }]],
-  ["GET", /^\/emails\/receiving\/([^/]+)$/, "resend", (_, headers, [id]) =>
-    state.inbound.has(id) ? [200, receivedEmail(originOf(headers), state.inbound.get(id))] : notFound],
-  // The attachments listing: `limit` (20 unless given, at most 100) after the
-  // file `after`, and whether more follow.
+  ["GET", /^\/emails\/receiving\/([^/]+)$/, "resend", (_, headers, [id], query) =>
+    state.inbound.has(id)
+      ? [200, receivedEmail(originOf(headers), state.inbound.get(id), query.html_format)]
+      : notFound],
+  // The attachments listing: `limit` (20 unless given, at most 100, and at
+  // most receivingAttachmentPageSize when set) after the file `after`, and
+  // whether more follow.
   ["GET", /^\/emails\/receiving\/([^/]+)\/attachments$/, "resend", (_, headers, [id], query) => {
     if (state.script.receivingAttachmentFailures > 0) {
       state.script.receivingAttachmentFailures--;
@@ -275,7 +307,8 @@ const routes = [
     const email = state.inbound.get(id);
     if (!email || !Array.isArray(email.listing)) return notFound;
     const all = email.listing.map((f) => listingEntry(originOf(headers), id, f));
-    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const cap = state.script.receivingAttachmentPageSize > 0 ? state.script.receivingAttachmentPageSize : 100;
+    const limit = Math.min(100, cap, Math.max(1, Number(query.limit) || 20));
     const start = query.after ? all.findIndex((f) => f.id === query.after) + 1 : 0;
     const data = all.slice(start, start + limit);
     return [200, { object: "list", has_more: start + limit < all.length, data }];

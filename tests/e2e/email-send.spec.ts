@@ -1,6 +1,6 @@
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { newProject, readMessages, readProject } from "./support/test-store";
-import { sendsUnder } from "./support/inbound";
+import { ALERTS, JULIAN, sendsUnder } from "./support/inbound";
 
 // Every email the site sends goes through sendEmail(); these follow real sends
 // into the fake Resend and check what actually left: recipients, reply-to, a
@@ -44,9 +44,15 @@ test("inquiry: emails the owner and the client, each with a text part", async ({
   expect(client.body?.text).toBeTruthy();
   expect(client.body?.reply_to).toBeTruthy();
 
-  // The client hears from Julian; the owner's alert comes from the site, with
-  // the date written out. Both carry the site's marker.
-  expect(client.body?.from).toBe("Julian Perez <julian@julianperezphotography.com>");
+  // The client hears from Julian on the project's thread (the test store
+  // makes one; with none there's no thread, and the confirmation comes from
+  // the site). The owner's alert comes from the site, with the date written
+  // out. Both carry the site's marker.
+  expect(client.body?.from).toBe(
+    hasTestStore
+      ? "Julian Perez <julian@julianperezphotography.com>"
+      : "Julian Perez Photography <noreply@julianperezphotography.com>",
+  );
   expect(owner.body?.from).toBe("Julian Perez Photography <noreply@julianperezphotography.com>");
   expect(String(owner.body?.text)).toContain("Date:      August 15, 2027");
   for (const c of [owner, client]) {
@@ -203,6 +209,9 @@ test.describe("send-email against the test store", () => {
     const replyAddress = `reply+${token}@in.example.test`;
     expect(first.confirmation?.body?.subject).toBe("Thanks for your inquiry | Julian Perez Photography");
     expect(first.confirmation?.body?.reply_to).toBe(replyAddress);
+    // On the thread, it comes from Julian; the alert from the site.
+    expect(first.confirmation?.body?.from).toBe(`Julian Perez <${JULIAN}>`);
+    expect(first.alert?.body?.from).toBe(`Julian Perez Photography <${ALERTS}>`);
     expect(String(first.alert?.body?.subject)).toMatch(/^New inquiry: .*Robin Example/);
 
     // Julian writes, and the conversation has a subject.
@@ -216,6 +225,7 @@ test.describe("send-email against the test store", () => {
     const second = await ask("Could we add an engagement session?");
     expect(second.confirmation?.body?.subject).toBe("Re: Your wedding date");
     expect(second.confirmation?.body?.reply_to).toBe(replyAddress);
+    expect(second.confirmation?.body?.from).toBe(`Julian Perez <${JULIAN}>`);
     expect([first.alerts, second.alerts]).toEqual([1, 2]);
     expect(String(second.alert?.body?.subject)).toMatch(/^New inquiry: .*Robin Example/);
     expect(second.alert?.body?.reply_to).toBe(p.email);

@@ -1,4 +1,6 @@
 import { test, expect, hasTestStore } from "./support/fixtures";
+import { ALERTS, JULIAN } from "./support/inbound";
+import { readMessages } from "./support/test-store";
 
 // Per-project second-photographer access. The admin grants/revokes a
 // collaborator email via /api/admin/collaborators; the portal magic-link gate
@@ -85,7 +87,7 @@ test("admin collaborators: granting access on a project confirms and lists them"
   await expect(adminPage.getByRole("listitem").filter({ hasText: second })).toBeVisible();
 });
 
-test("admin collaborators: the invite is in Julian's voice and says where to get a fresh link", async ({
+test("admin collaborators: the invite is in Julian's voice, comes from the site with replies to Julian, and says where to get a fresh link", async ({
   adminRequest,
   fakes,
 }) => {
@@ -107,4 +109,9 @@ test("admin collaborators: the invite is in Julian's voice and says where to get
   expect(text).not.toContain("couple");
   expect(text).toMatch(/This sign-in link expires in 20 minutes\. For a fresh one, sign in at https?:\/\/[^\s]+\/portal\./);
   expect(String(invite?.body?.html)).toContain("expires in 20 minutes");
+  // It isn't a message on the client's thread, so it goes from the alerts
+  // address, not julian@, and leaves no row; a reply still reaches Julian.
+  expect(invite?.body?.from).toBe(`Julian Perez Photography <${ALERTS}>`);
+  expect(invite?.body?.reply_to).toBe(JULIAN);
+  expect(await readMessages(id, "id")).toEqual([]);
 });

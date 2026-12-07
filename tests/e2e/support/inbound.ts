@@ -52,6 +52,9 @@ export const listingCalls = (calls: FakeCall[], emailId?: string) =>
       (!emailId || c.path === `/emails/receiving/${encodeURIComponent(emailId)}/attachments`),
   );
 
+// The ids of a seeded email's files, in the order its listing answers them.
+export const listedIds = (email: SeededEmail) => ((email.listing ?? []) as { id: string }[]).map((f) => f.id);
+
 // The id the fake Resend gave a send.
 export const responseId = (call: FakeCall | undefined) => (call?.response as { id?: string } | undefined)?.id;
 
@@ -111,8 +114,9 @@ const threadAddresses = (token: string) => ({
 // A file on a received email: what the email and its attachments listing
 // name, and its bytes (`text`, sent as base64 content). `listedType` is the
 // type the listing gives when it differs from the email's own. `contentId`
-// makes it a part the HTML can show inline; `downloadStatus` makes its
-// download answer that.
+// makes it a part the HTML can show inline (as cid:<id>, which the fake
+// answers as a data: URI of its bytes unless asked for html_format=cid);
+// `downloadStatus` makes its download answer that.
 export type SeedFile = {
   id?: string;
   filename: string | null;

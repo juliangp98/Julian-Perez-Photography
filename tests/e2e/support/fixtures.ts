@@ -69,6 +69,9 @@ export type Fakes = {
     blobDelayMs?: number;
     // How many upcoming attachment listings of a received email answer 503.
     receivingAttachmentFailures?: number;
+    // The most entries one attachments listing page answers, whatever its
+    // limit asks (0, the default, for no cap).
+    receivingAttachmentPageSize?: number;
     // The message_id GET /emails/:id names: none (false, the default), one
     // made from each email's id (true), or the id given per email id.
     messageIds?: boolean | Record<string, string | null>;

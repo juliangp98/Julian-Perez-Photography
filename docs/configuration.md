@@ -9,7 +9,7 @@ The site checks itself: missing settings that production needs are logged once w
 | Setting | Production | What it's for | Without it |
 |---|---|---|---|
 | `RESEND_API_KEY` | needed | Sends every email (inquiries, confirmations, sign-in links, client messages). Example: `re_...`. | No email goes out; in production, forms report an error instead of pretending to send. |
-| `RESEND_FROM` | optional | The sender of mail to clients, on the domain verified in Resend. The site's alerts to you come from noreply@ on the same domain. Example: `Julian Perez <julian@julianperezphotography.com>`. | Client mail comes from Julian Perez <julian@julianperezphotography.com>. |
+| `RESEND_FROM` | optional | The sender of mail on a project's thread, on the domain verified in Resend. Sign-in links, invites and the site's alerts to you come from noreply@ on the same domain. Example: `Julian Perez <julian@julianperezphotography.com>`. | Mail on a project's thread comes from Julian Perez <julian@julianperezphotography.com>. |
 | `INQUIRY_TO` | optional | Where owner alerts go (new inquiries, forwarded client replies, the morning email) and the Bcc copy of each Compose send. | Owner alerts and Compose's Bcc copies go to the contact email in Sanity site settings. |
 | `RESEND_INBOUND_DOMAIN` | optional | The receiving subdomain for client replies (reply+<token>@ and log+<token>@). Example: `in.julianperezphotography.com`. | Replies go straight to your inbox and don't appear on the project thread. |
 | `RESEND_WEBHOOK_SECRET` | optional | Verifies Resend's delivery and inbound events at /api/email/webhook. Example: `whsec_...`. | No delivery status or replies on project threads (the webhook refuses everything). |

@@ -19,6 +19,7 @@ import {
   mailFilingEnabled,
   plainFromLine,
   stripQuoted,
+  htmlText,
 } from "../../src/lib/email/inbound";
 
 // The pure pieces of inbound mail handling, run without a browser or server.
@@ -88,10 +89,15 @@ test("strips Spanish, Portuguese and Outlook's Spanish quote headers, and everyt
   expect(stripQuoted("Combinado.\n\nEm seg., 17 de nov. de 2026 às 15:04, Julian Perez <\njulian@example.com> escreveu:\n> Oi")).toBe(
     "Combinado.",
   );
-  // Outlook in Spanish: "De:" with "Enviado:" or "Fecha:" below it.
+  // Outlook in Spanish: "De:" with "Enviado:", desktop Outlook's "Enviado el:" or "Fecha:" below it.
   expect(stripQuoted("Gracias.\r\n\r\nDe: Julian Perez <julian@example.com>\r\nEnviado: lunes, 17 de noviembre\r\nPara: Avery")).toBe(
     "Gracias.",
   );
+  expect(
+    stripQuoted(
+      "Gracias.\r\n\r\nDe: Julian Perez <julian@example.com>\r\nEnviado el: lunes, 17 de noviembre de 2026 15:04\r\nPara: Avery\r\nAsunto: Hola",
+    ),
+  ).toBe("Gracias.");
   expect(stripQuoted("Gracias.\n\nDe: Julian Perez <julian@example.com>\nFecha: lunes, 17 de noviembre\nAsunto: Hola")).toBe("Gracias.");
   // A sentence starting "El" or "De:" on its own isn't a header.
   expect(stripQuoted("El sábado está bien.\nDe: nada.")).toBe("El sábado está bien.\nDe: nada.");
@@ -104,6 +110,18 @@ test("in any language, a header naming the alerts address with a quote below it 
   expect(stripQuoted(french, alerts)).toBe("Parfait, merci.");
   const frenchWrapped = "Parfait, merci.\n\nLe lun. 17 nov. 2026 à 15:04, Avery via the site <\nnoreply@julianperezphotography.com> a écrit :\n> Bonjour";
   expect(stripQuoted(frenchWrapped, alerts)).toBe("Parfait, merci.");
+  // Wrapped at the space before the "<", that space left on the first line or not.
+  for (const end of ["", " "]) {
+    const atSpace = `Parfait, merci.\n\nLe lun. 17 nov. 2026 à 15:04, Avery via the site${end}\n<noreply@julianperezphotography.com> a écrit :\n> Bonjour`;
+    expect(stripQuoted(atSpace, alerts), JSON.stringify(end)).toBe("Parfait, merci.");
+  }
+  // German, wrapped the same way, under a blank line or straight under the reply.
+  expect(
+    stripQuoted("Danke.\n\nAm Mo., 17. Nov. 2026 um 15:04 Uhr schrieb Avery via the site\n<noreply@julianperezphotography.com>:\n> Hallo", alerts),
+  ).toBe("Danke.");
+  expect(
+    stripQuoted("Danke.\nAm Mo., 17. Nov. 2026 um 15:04 Uhr schrieb Avery via the site\n<noreply@julianperezphotography.com>:\n> Hallo", alerts),
+  ).toBe("Danke.");
   // The address split between two lines.
   const split = "Danke.\n\nAm 17.11.2026 um 15:04 schrieb Avery <noreply@julianperez\nphotography.com>:\n> Hallo";
   expect(stripQuoted(split, alerts)).toBe("Danke.");
@@ -118,6 +136,46 @@ test("in any language, a header naming the alerts address with a quote below it 
   );
   // The line above a one-line header is the reply's own.
   expect(stripQuoted("Merci.\nVon Avery <noreply@julianperezphotography.com>:\n> Hallo", alerts)).toBe("Merci.");
+  // Also when the header starts with the address: a line without the date,
+  // or one that ends a sentence, isn't the start of a wrapped header.
+  expect(stripQuoted("Merci.\n<noreply@julianperezphotography.com> a écrit :\n> Hallo", alerts)).toBe("Merci.");
+  expect(stripQuoted("Thanks\n<noreply@julianperezphotography.com> wrote:\n> Hallo", alerts)).toBe("Thanks");
+  expect(stripQuoted("See you at 3.\n<noreply@julianperezphotography.com> wrote:\n> Hallo", alerts)).toBe("See you at 3.");
+});
+
+test("HTML-only mail reads as plain text: no line starts or ends with a space, and every quoted line starts with >", () => {
+  const text = htmlText(
+    '<div>  Hello there  </div>\n\t<p>\t Second line&nbsp;</p>  <span> </span><br>   <b>Third</b> <i>line</i> \n<blockquote type="cite"><div> Quoted </div><div>And more</div></blockquote>\n<p>After</p>',
+  );
+  for (const line of text.split("\n")) expect(line, JSON.stringify(line)).not.toMatch(/^[ \t]|[ \t]$/);
+  expect(text).toBe("Hello there\n\nSecond line\n\nThird line\n\n> Quoted\n> And more\n\nAfter");
+  // Nested quotes are marked once; the text after a quote is the sender's.
+  expect(htmlText("<p>A</p><blockquote>Q1<blockquote>Q2</blockquote>Q3</blockquote>B")).toBe("A\n\n> Q1\n> Q2\n> Q3\nB");
+  // The characters that mark a quote while reading are taken out of the input.
+  expect(htmlText("a\u0001b<blockquote>q\u0002</blockquote>c")).toBe("a b\n> q\nc");
+});
+
+test("HTML-only answers written between or below quotes are kept, and a quote at the end is cut", () => {
+  // Inline answers, with the quoted questions in bare text (no block inside).
+  const inline = htmlText(
+    "<div>Hi Julian,</div><blockquote>How many guests?</blockquote><div>About 120.</div><blockquote>Any shot list?</blockquote><div>Yes, attached.</div>",
+  );
+  expect(stripQuoted(inline)).toBe("Hi Julian,\n\n> How many guests?\nAbout 120.\n\n> Any shot list?\nYes, attached.");
+  // An answer below a one-line quote.
+  expect(stripQuoted(htmlText("<blockquote>Can we do 3pm?</blockquote><div>Yes, 3pm works.</div>"))).toBe(
+    "> Can we do 3pm?\nYes, 3pm works.",
+  );
+  // A quote with no header line, at the end, goes whole.
+  expect(stripQuoted(htmlText("<div>New text</div><blockquote><div>Old line one</div><div>Old line two</div></blockquote>"))).toBe(
+    "New text",
+  );
+});
+
+test("a dotted capital I before a style or script block leaves the text after it whole", () => {
+  // "İ" lowers to two characters; each block is still found where it stands.
+  expect(htmlText("İ<style>p{}</style>Saturday works.")).toBe("İ Saturday works.");
+  expect(htmlText("İİİİİİ<STYLE>p{}</STYLE><p>Saturday works.</p>")).toBe("İİİİİİ Saturday works.");
+  expect(htmlText("<p>İİİ</p><script>x()</script>Saturday works.")).toBe("İİİ\nSaturday works.");
 });
 
 test("recognizes automatic replies", () => {
@@ -157,6 +215,7 @@ test("reads the address a From line ends with, and knows a line with more than o
   const julian = "julian@julianperezphotography.com";
   expect(singleSender("Julian Perez <julian@julianperezphotography.com>", julian)).toBe(true);
   expect(singleSender('"<julian@julianperezphotography.com>" <x@evil.test>', "x@evil.test")).toBe(false);
+  // A comment after the address: the line doesn't end with it.
   expect(singleSender("x@evil.test (<julian@julianperezphotography.com>)", "x@evil.test")).toBe(false);
   expect(singleSender("julian@julianperezphotography.com, x@evil.test", julian)).toBe(false);
   // Read as Julian's, but with a second address in the line it isn't one sender.
@@ -308,7 +367,7 @@ test("a sender is verified by the first DMARC or SPF result, or a DKIM pass, for
 test("a From line names one sender when one \"@\" sits outside its quoted name and comments, and any other address is the same", () => {
   expect(singleSender('"avery@outlook.com" <avery@outlook.com>', "avery@outlook.com")).toBe(true);
   expect(singleSender('"Avery@Outlook.com" <avery@outlook.com>', "avery@outlook.com")).toBe(true);
-  // An older address in a comment is a second one.
+  // A comment after the address: the line doesn't end with it.
   expect(singleSender("Avery <avery@outlook.com> (avery@old.com)", "avery@outlook.com")).toBe(false);
   expect(singleSender("avery@outlook.com", "avery@outlook.com")).toBe(true);
   expect(singleSender("a@x.test, b@y.test", "a@x.test")).toBe(false);

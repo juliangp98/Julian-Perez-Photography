@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { addressParser } from "postal-mime";
 import {
+  addressOf,
   ALERT_FRAGMENTS,
   ALERT_SUBJECTS,
   answersAlert,
@@ -8,6 +9,7 @@ import {
   cleanMessageId,
   countFromFields,
   header,
+  htmlText,
   isEmbeddedImage,
   isMessageId,
   messageIds,
@@ -88,7 +90,13 @@ test.describe("who a From line names", () => {
       { line: '["Avery <a@x.test>"]', single: false, stored: "a@x.test" },
       { line: "=?UTF-8?Q?Jos=C3=A9?= <a@x.test>", single: true, stored: "José <a@x.test>" },
       { line: '"a@x.test" <a@x.test>', single: true, stored: "a@x.test" },
+      // A comment before the address may repeat it, in any case, but not name another.
+      { line: "Avery (A@X.test) <a@x.test>", single: true, stored: "Avery <a@x.test>" },
+      { line: "Avery (a@old.x.test) <a@x.test>", single: false, stored: "a@x.test" },
+      // A comment after the address: the line doesn't end with it.
       { line: "Avery <a@x.test> (a@old.x.test)", single: false, stored: "a@x.test" },
+      // A group: "Avery" names the group, and no sender.
+      { line: "Avery: Wedding <a@x.test>", single: false, stored: "a@x.test" },
       // An address in the name, written plainly or as an encoded word.
       { line: '"b@y.test" <a@x.test>', single: false, stored: "a@x.test" },
       { line: "=?utf-8?q?b=40y.test?= <a@x.test>", single: false, stored: "a@x.test" },
@@ -102,6 +110,45 @@ test.describe("who a From line names", () => {
     }
     // Missing headers.from: the event's own from is the line.
     expect(singleSender(header({}, "from") || from, from)).toBe(true);
+  });
+
+  test("a quoted local part or a domain literal can't hide a second mailbox", () => {
+    // Each has one "@" outside its quotes and comments by the count, and ends
+    // with the envelope's address; a mail parser reading the line finds two.
+    const cases: [string, string][] = [
+      ['"x y"@evil.test, =?utf-8?q?=22?= <client@example.com>', "client@example.com"],
+      ['"x y"@evil.test, \\" <a@x.test>', "a@x.test"],
+      ["x@[1.2.3.4], =?utf-8?q?=22?= <a@x>", "a@x"],
+      ['"x y"@evil.test, " <client@example.com>', "client@example.com"],
+    ];
+    for (const [line, envelope] of cases) {
+      expect(addressOf(line), line).toBe(envelope);
+      expect(addressParser(line).length, line).toBeGreaterThan(1);
+      expect(singleSender(line, envelope), line).toBe(false);
+      expect(storedFrom(line, envelope, false), line).toBe(envelope);
+    }
+  });
+
+  test("an encoded quote or parenthesis can't hide a leading address", () => {
+    // Decoded, the encoded '"' or "(" opens a quote or comment that swallows
+    // the address the line ends with, so only the leading one is counted;
+    // as it arrived, both are.
+    const envelope = "client@example.com";
+    const lines = [
+      '"x"@evil.test =?utf-8?q?=22?= <client@example.com>',
+      "x @evil.test =?utf-8?q?=28?= <client@example.com>",
+      '"x y"@evil.test (=?utf-8?q?=28?= ) <client@example.com>',
+      "x@[1.2.3.4] =?utf-8?q?=28?= <client@example.com>",
+    ];
+    for (const line of lines) {
+      expect(addressOf(line), line).toBe(envelope);
+      expect(singleSender(line, envelope), line).toBe(false);
+      expect(storedFrom(line, envelope, false), line).toBe(envelope);
+    }
+    // An encoded comma in a name ("Pérez, Avery") is still one sender.
+    const comma = "=?utf-8?q?P=C3=A9rez=2C_Avery?= <client@example.com>";
+    expect(singleSender(comma, envelope)).toBe(true);
+    expect(storedFrom(comma, envelope, true)).toBe("Pérez, Avery <client@example.com>");
   });
 
   test("a padded line is read whole, and a long name is capped but kept as the client's", () => {
@@ -395,6 +442,12 @@ test.describe("the thread subject", () => {
     const filedLate = row(8, { direction: "in", kind: "direct", status: "received", fromAddr: CLIENT, subject: "From last year" });
     filedLate.sentAt = "2025-01-01T00:00:00.000Z";
     expect(threadSubject([...rows, filedLate], PEOPLE)).toBe("Your contract is ready");
+    // Nor on a thread with no Compose send: the first subject is the first
+    // row made, not the first sent.
+    const hello = row(1, { ...fromAvery, status: "received", subject: "Hello" });
+    const filedAfter = row(2, { direction: "in", kind: "direct", status: "received", fromAddr: CLIENT, subject: "From last year" });
+    filedAfter.sentAt = "2025-01-01T00:00:00.000Z";
+    expect(threadSubject([hello, filedAfter], PEOPLE)).toBe("Hello");
   });
 
   test("what is never the thread subject", () => {
@@ -520,6 +573,54 @@ test.describe("quoted alerts", () => {
     const body = stripQuoted(reply, ALERTS);
     expect(body).toBe("Saturday at 2 works.");
     expect(quotesAlert(body, ALERTS)).toBe(false);
+  });
+
+  test("an HTML-only reply keeps only its new text, as a plain one does", () => {
+    const sender = `Avery via the site &lt;<a href="mailto:${ALERTS}">${ALERTS}</a>&gt;`;
+    const quote = [
+      '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">',
+      "<div>Avery replied on Avery's Wedding:</div>",
+      "<div>Can we do Saturday?</div>",
+      "<div>Reply to this email and it goes to Avery from the studio address, on the thread.</div>",
+      "</blockquote>",
+    ].join("");
+    const gmail = [
+      '<div dir="ltr">Saturday at 2 works.<br></div><br>',
+      '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">',
+      `On Mon, Nov 17, 2026 at 3:04 PM ${sender} wrote:<br></div>`,
+      `${quote}</div>`,
+    ].join("");
+    const outlook = [
+      '<html><head><style>p.MsoNormal{margin:0in}</style></head><body lang="EN-US"><div class="WordSection1">',
+      '<p class="MsoNormal">Saturday at 2 works.<o:p></o:p></p><p class="MsoNormal"><o:p>&nbsp;</o:p></p>',
+      '<div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in"><p class="MsoNormal">',
+      `<b>From:</b> Avery via the site &lt;${ALERTS}&gt; <br>`,
+      "<b>Sent:</b> Monday, November 17, 2026 3:04 PM<br>",
+      "<b>To:</b> Julian Perez &lt;julian@studio.example.com&gt;<br>",
+      "<b>Subject:</b> New message on Avery's Wedding<o:p></o:p></p></div>",
+      `<p class="MsoNormal">Avery replied on Avery's Wedding:<o:p></o:p></p>`,
+      '<p class="MsoNormal">Reply to this email and it goes to Avery from the studio address, on the thread.<o:p></o:p></p>',
+      "</div></body></html>",
+    ].join("");
+    // French Gmail: no attribution rule of its own, so the header is cut for
+    // naming the alerts address above the quote.
+    const french = [
+      '<div dir="ltr">Parfait, samedi à 14 h.</div><br>',
+      '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">',
+      `Le lun. 17 nov. 2026 à 15:04, ${sender} a écrit&nbsp;:<br></div>`,
+      `${quote}</div>`,
+    ].join("");
+    for (const [html, reply] of [
+      [gmail, "Saturday at 2 works."],
+      [outlook, "Saturday at 2 works."],
+      [french, "Parfait, samedi à 14 h."],
+    ]) {
+      const text = htmlText(html);
+      expect(quotesAlert(text, ALERTS), reply).toBe(true);
+      const body = stripQuoted(text, ALERTS);
+      expect(body).toBe(reply);
+      expect(quotesAlert(body, ALERTS), reply).toBe(false);
+    }
   });
 });
 

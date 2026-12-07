@@ -714,8 +714,10 @@ async function theirReply(
   if (rowId && known && !verified) reportHeld(role, mail);
 
   // Whether the message is held and whether its From line named one sender
-  // come from its row: this delivery's on the first, the stored row's on a
-  // retry, whose own checks may read differently.
+  // come from its row: this delivery's on the first, the stored row's on
+  // Resend's retry of the same delivery, whose own checks may read
+  // differently. Another email under the same key never reads as more
+  // trusted than both its own checks and the row.
   const alert = (id: string, held: boolean, single: boolean) =>
     forwardToOwner(project, {
       audience:
@@ -740,13 +742,23 @@ async function theirReply(
     return;
   }
   // The row under this key may be the Worker's copy of the same message to
-  // julian@ (kind direct), which Julian has in Gmail already: only a reply
-  // row whose alert never went is alerted again.
+  // julian@ (kind direct), which Julian has in Gmail already, or a dropped
+  // copy (the site's own mail, an automatic reply): only a received or held
+  // reply row whose alert never went is alerted again. The key comes from a
+  // Message-ID the sender chooses, so a different email (another Resend id)
+  // is held unless its own checks and the row both say verified.
   if (role === "stranger") return;
   const existing = await findMessageByKey(project.id, mail.key);
   if (!existing || existing.direction !== "in" || existing.kind !== "reply" || existing.ownerResendId) return;
+  if (existing.status !== "received" && existing.status !== "unverified") return;
+  const same = existing.resendId === mail.emailId;
+  const storedSingle = existing.singleSender ?? mail.single;
   try {
-    await alert(existing.id, existing.status === "unverified", existing.singleSender ?? mail.single);
+    await alert(
+      existing.id,
+      existing.status === "unverified" || (!same && !verified),
+      same ? storedSingle : storedSingle && mail.single,
+    );
   } catch (err) {
     const permanent =
       err instanceof EmailError && (err.reason === "rejected" || err.reason === "not-configured" || err.reason === "own-address");
@@ -1057,15 +1069,20 @@ export async function forwardToOwner(
   const attachable = audience.to === "client" || audience.to === "photographer";
   const loaded = m.loaded ?? (attachable && m.files?.files.length ? await alertFiles(m.files, route) : null);
   const list = names.join(", ");
+  // A held message's files go to Julian on "It's from" only when they could
+  // go by email to him at all (sendConfirmedFiles).
+  const ownerProblem = held && m.files?.files.length ? cantSend(m.files.files, OWNER_FILES_MAX_BYTES) : null;
   const namedFiles = !names.length
     ? undefined
-    : held && m.single !== false
+    : held && m.single !== false && !ownerProblem
       ? `Attached to the email: ${list}. Press "It's from ${whose}" on the thread and they'll be sent to you. ${ALERT_FRAGMENTS.filesKept}`
-      : held
-        ? `Attached to the email: ${list}. ${ALERT_FRAGMENTS.filesKept}`
-        : audience.to === "stranger"
-        ? `Attached to the email: ${list}.`
-        : `Attached to ${whose}'s email: ${list}. ${ALERT_FRAGMENTS.filesKept}`;
+      : held && ownerProblem
+        ? `Attached to the email: ${list}. ${cantSendText(ownerProblem)}. ${ALERT_FRAGMENTS.filesKept}`
+        : held
+          ? `Attached to the email: ${list}. ${ALERT_FRAGMENTS.filesKept}`
+          : audience.to === "stranger"
+            ? `Attached to the email: ${list}.`
+            : `Attached to ${whose}'s email: ${list}. ${ALERT_FRAGMENTS.filesKept}`;
 
   let subject: string;
   let firstLine: string;

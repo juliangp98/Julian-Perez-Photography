@@ -10,7 +10,8 @@ import { threadSubject, type ThreadPeople, type ThreadRow } from "../../src/lib/
 // owner, Julian's answer from Gmail goes under the conversation's subject,
 // and mail the site sent itself is recognised. The rules are checked
 // directly; the last spec reads the owner's view of a thread, where his own
-// filed mail that never reached the client is marked as not shown to them.
+// filed mail that never reached the client is marked as not shown to them,
+// and a held reply of his is released to the client by name.
 
 const CLIENT = "Avery <Avery@Example.com>";
 
@@ -119,7 +120,7 @@ test("mail the site sent itself is recognised by its marker header", () => {
   expect(isSiteMail(undefined)).toBe(false);
 });
 
-test("the owner's view marks his filed mail that missed the client, and names who it was copied to", async ({
+test("the owner's view marks his filed mail that missed the client, names who it was copied to, and offers Release to the client by name", async ({
   adminRequest: request,
   adminPage: page,
 }) => {
@@ -154,6 +155,15 @@ test("the owner's view marks his filed mail that missed the client, and names wh
     body: "FAILED-RELAY never sent.",
     sentAt: at(4),
   });
+  // His reply from Gmail held for review: its button names the client.
+  await addMessage(p.id, {
+    direction: "out",
+    kind: "relay",
+    status: "unverified",
+    subject: "Re: Your wedding inquiry",
+    body: "HELD-RELAY waiting for a click.",
+    sentAt: at(5),
+  });
 
   await page.goto(`/admin/projects/${p.id}?tab=messages`);
   const rowOf = (text: string) =>
@@ -165,4 +175,6 @@ test("the owner's view marks his filed mail that missed the client, and names wh
   await expect(rowOf("OPENING-NOTE")).not.toContainText("Not shown to the client");
   await expect(rowOf("FAILED-RELAY")).toContainText("Not sent");
   await expect(rowOf("FAILED-RELAY")).not.toContainText("Not shown to the client");
+  await expect(rowOf("FAILED-RELAY").getByRole("button", { name: /^Release to / })).toHaveCount(0);
+  await expect(rowOf("HELD-RELAY").getByRole("button", { name: "Release to E2E" })).toBeVisible();
 });

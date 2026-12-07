@@ -20,6 +20,7 @@ import {
   GRAY,
   headersOf,
   JULIAN,
+  listedIds,
   listingCalls,
   noteSent,
   noticesTo,
@@ -73,6 +74,8 @@ const keyed = (p: Thread, email: SeededEmail, prefix: "" | "relay-" = "") =>
 const thread = (page: Page) => page.getByRole("list", { name: "Messages" });
 const rowOn = (page: Page, text: string) => thread(page).getByRole("listitem").filter({ hasText: text });
 const openThread = (page: Page, p: Thread) => page.goto(`/admin/projects/${p.id}?tab=messages`);
+// A Release button, whoever it names ("Release to <first>").
+const ANY_RELEASE = /^Release to /;
 
 // Routes that relay or alert can take a while to answer the first time the
 // dev server builds them (and again after it restarts), so their calls wait
@@ -201,6 +204,23 @@ test.describe("the thread against the test store", () => {
     expect(textOf(alert)).toContain(`/admin/projects/${p.id}?tab=messages`);
     await openThread(adminPage, p);
     await expect(adminPage.getByText("Mailbox does not exist")).toBeVisible();
+  });
+
+  test("a bounce delivered twice tells the owner once, under its event's key", async ({ adminRequest, fakes }) => {
+    const p = await startThread(adminRequest, fakes);
+    const bounced = deliveryEvent("email.bounced", p.resendId, {
+      bounce: { message: "Mailbox does not exist", type: "Permanent", subType: "General" },
+    });
+    await postWebhook(adminRequest, bounced);
+    await postWebhook(adminRequest, bounced);
+    const alerts = sentTo(await fakes.calls("resend"), OWNER).filter((c) => /bounced/.test(String(c.body?.subject)));
+    expect(alerts.length).toBeGreaterThanOrEqual(1);
+    for (const alert of alerts) {
+      expect(alert.headers["idempotency-key"]).toBe(`bounced-${p.resendId}`);
+      expect(alert.status).toBe(200);
+    }
+    // Resend answers a repeat of the same key and body with the first send's id.
+    expect(new Set(alerts.map(responseId)).size).toBe(1);
   });
 
   test("a client reply lands on the thread and is forwarded with the reply address", async ({
@@ -419,9 +439,9 @@ test.describe("the thread against the test store", () => {
     }
     await openThread(adminPage, p);
     const held = rowOn(adminPage, "Through Gmail.");
-    await expect(held.getByRole("button", { name: /send it to the client/i })).toBeVisible();
+    await expect(held.getByRole("button", { name: "Release to E2E" })).toBeVisible();
     const twoAddresses = rowOn(adminPage, "Two addresses in one line.");
-    await expect(twoAddresses.getByRole("button", { name: /send it to the client/i })).toBeVisible();
+    await expect(twoAddresses.getByRole("button", { name: "Release to E2E" })).toBeVisible();
 
     // Forwarded from julian@ to the filing address: filed, nothing sent.
     const sends = sentTo(await fakes.calls("resend"), p.email).length;
@@ -654,6 +674,32 @@ test.describe("who wrote it", () => {
 
     await openThread(adminPage, p);
     await expect(rowOn(adminPage, "The photographer's, twice over.").getByRole("button", { name: /It's from/ })).toHaveCount(0);
+  });
+
+  test("a client's From line naming two addresses is held though it passed DKIM, and its alert says why and only names its files", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const held = await receive(adminRequest, fakes, p, {
+      from: `"A" <e@evil.test>, Avery Lane <${p.email}>`,
+      envelopeFrom: p.email,
+      text: "The timeline, from two addresses.",
+      files: [PDF],
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, held)).toMatchObject({ status: "unverified", single_sender: false });
+    const calls = await fakes.calls("resend");
+    const alert = alertsTo(calls).at(-1);
+    expect(alert?.body?.from).toBe(`"Avery Lane (unverified) via the site" <${ALERTS}>`);
+    expect(textOf(alert).split("\n")[0]).toBe(
+      "[Unverified] Avery Lane's address sent this, but its From line names more than one address. Replying still goes to Avery at their saved address.",
+    );
+    // Nothing to confirm, so no "It's from Avery" to press.
+    expect(textOf(alert)).toContain("Attached to the email: a.pdf. Resend keeps them for 30 days.");
+    expect(textOf(alert)).not.toContain("It's from");
+    expect(alert?.body?.attachments).toBeUndefined();
+    expect(listingCalls(calls, held.id)).toHaveLength(0);
   });
 
   test("the raw copy: a 503 is retried; none, or a 404, counts as not one sender", async ({ adminRequest, fakes }) => {
@@ -914,9 +960,9 @@ test.describe("Julian's replies on reply+", () => {
     const heldRow = rowOn(adminPage, "Copying the venue on this.");
     await expect(heldRow).toContainText(`It also went to ${VENUE}`);
     const released = adminPage.waitForResponse((r) => r.url().endsWith("/api/admin/messages"), { timeout: 60_000 });
-    await heldRow.getByRole("button", { name: /send it to the client/i }).click();
+    await heldRow.getByRole("button", { name: "Release to Avery" }).click();
     expect((await released).status()).toBe(200);
-    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to Avery." })).toBeVisible();
 
     calls = await fakes.calls("resend");
     const relay = sentTo(calls, p.email).at(-1);
@@ -964,7 +1010,7 @@ test.describe("Julian's replies on reply+", () => {
     });
   });
 
-  test("quote headers in Spanish, Portuguese and Outlook's De: are cut before the relay, signature and all", async ({
+  test("quote headers in Spanish, Portuguese, French and Outlook's De: are cut before the relay, signature and all", async ({
     adminRequest,
     fakes,
   }) => {
@@ -1008,6 +1054,32 @@ test.describe("Julian's replies on reply+", () => {
           ...signature,
         ],
       ],
+      // Desktop Outlook's Spanish block, "Enviado el:" below the "De:".
+      [
+        "Me parece bien.",
+        [
+          `De: ${via}`,
+          "Enviado el: lunes, 7 de diciembre de 2026 10:00",
+          `Para: Julian Perez <${JULIAN}>`,
+          "Asunto: Re: Opening note",
+          "",
+          "Avery Lane replied on Avery Lane:",
+          `Open the thread: http://localhost:3100/admin/projects/${p.id}?tab=messages`,
+          ...signature,
+        ],
+      ],
+      // French Gmail, the header naming the alert wrapped at the space before "<".
+      [
+        "Parfait, merci.",
+        [
+          "Le lun. 7 déc. 2026 à 10:00, Avery Lane via the site",
+          `<${ALERTS}> a écrit :`,
+          "",
+          "> Avery Lane replied on Avery Lane:",
+          `> Open the thread: http://localhost:3100/admin/projects/${p.id}?tab=messages`,
+          ...signature,
+        ],
+      ],
     ];
     for (const [answer, quote] of cases) {
       await receive(adminRequest, fakes, p, {
@@ -1019,6 +1091,32 @@ test.describe("Julian's replies on reply+", () => {
       expect(relay.body?.text).toBe(answer);
     }
     expect(noticesTo(await fakes.calls("resend"))).toHaveLength(0);
+  });
+
+  test("an HTML-only reply quoting the alert in Gmail's HTML is relayed with only his new text", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const link = `http://localhost:3100/admin/projects/${p.id}?tab=messages`;
+    const html = [
+      '<div dir="ltr">Saturday at 2 works.<br></div><br>',
+      '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">',
+      `On Mon, Dec 7, 2026 at 10:00 AM Avery Lane via the site &lt;<a href="mailto:${ALERTS}">${ALERTS}</a>&gt; wrote:<br></div>`,
+      '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">',
+      "<div>Avery Lane replied on Avery Lane:</div>",
+      "<div>Can we do Saturday?</div>",
+      `<div>Open the thread: <a href="${link}">${link}</a></div>`,
+      "<div>Reply to this email and it goes to Avery from the studio address, on the thread.</div>",
+      "</blockquote></div>",
+    ].join("");
+    const reply = await receive(adminRequest, fakes, p, { from: ADMIN, text: null, html, authentication: VERIFIED });
+    const calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email).at(-1)?.body?.text).toBe("Saturday at 2 works.");
+    expect(await keyed(p, reply, "relay-")).toMatchObject({ status: "sent", body_text: "Saturday at 2 works." });
+    // Not held or failed, and nothing to tell him.
+    expect(await keyed(p, reply)).toBeNull();
+    expect(noticesTo(calls)).toHaveLength(0);
   });
 
   test("alert text that survives the cut fails the reply, with a notice and no Release", async ({
@@ -1064,8 +1162,8 @@ test.describe("Julian's replies on reply+", () => {
     }
     await openThread(adminPage, p);
     await expect(rowOn(adminPage, "Here's the page")).toContainText("Not sent");
-    await expect(rowOn(adminPage, "Here's the page").getByRole("button", { name: /send it to the client/i })).toHaveCount(0);
-    await expect(rowOn(adminPage, "D'accord.").getByRole("button", { name: /send it to the client/i })).toHaveCount(0);
+    await expect(rowOn(adminPage, "Here's the page").getByRole("button", { name: ANY_RELEASE })).toHaveCount(0);
+    await expect(rowOn(adminPage, "D'accord.").getByRole("button", { name: ANY_RELEASE })).toHaveCount(0);
   });
 
   test("the owner's unverified reply is held until released, and Release pressed twice sends once", async ({
@@ -1095,12 +1193,12 @@ test.describe("Julian's replies on reply+", () => {
 
     await openThread(adminPage, p);
     const released = adminPage.waitForResponse((r) => r.url().endsWith("/api/admin/messages"), { timeout: 60_000 });
-    await adminPage.getByRole("button", { name: /send it to the client/i }).click();
+    await adminPage.getByRole("button", { name: "Release to E2E" }).click();
     const first = await released;
     expect(first.status()).toBe(200);
     const went = (await first.json()) as { message: { id: string }; repeated: boolean };
     expect(went.repeated).toBe(false);
-    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to E2E." })).toBeVisible();
     calls = await fakes.calls("resend");
     expect(sentTo(calls, p.email).at(-1)?.body?.text).toBe("Unverified hello.");
     await expect(adminPage.getByText("Sent after review.")).toBeVisible();
@@ -1114,7 +1212,33 @@ test.describe("Julian's replies on reply+", () => {
     // The thread records it: the held copy is marked, and there's nothing left to release.
     await adminPage.reload();
     await expect(adminPage.getByText("Sent after review.")).toBeVisible();
-    await expect(adminPage.getByRole("button", { name: /send it to the client/i })).toHaveCount(0);
+    await expect(adminPage.getByRole("button", { name: ANY_RELEASE })).toHaveCount(0);
+  });
+
+  test("Release pressed again after a send whose held copy wasn't marked answers as sent and marks it", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    const held = await receive(adminRequest, fakes, p, { from: ADMIN, text: "Marked on the second press.", authentication: FAILED });
+    const row = await keyed(p, held);
+    const detail = String(row!.status_detail);
+    const first = await act(adminRequest, "release", p.id, String(row!.id));
+    expect(first.status()).toBe(200);
+    const went = (await first.json()) as { message: { id: string } };
+    // The send went and its row holds release-<id>, but the held copy was
+    // never marked: it still reads as held.
+    await patchMessage(String(row!.id), { status: "unverified", status_detail: detail });
+    const sends = sentTo(await fakes.calls("resend"), p.email).length;
+
+    const again = await act(adminRequest, "release", p.id, String(row!.id));
+    expect(again.status()).toBe(200);
+    expect(await again.json()).toMatchObject({ ok: true, repeated: true, message: { id: went.message.id } });
+    expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(sends);
+    expect(await readMessage(String(row!.id), "status, status_detail")).toMatchObject({
+      status: "dropped",
+      status_detail: "Sent after review.",
+    });
   });
 
   test("an unverified reply that reached the client directly is filed for him only, with no Release", async ({
@@ -1149,7 +1273,7 @@ test.describe("Julian's replies on reply+", () => {
     await openThread(adminPage, p);
     await expect(rowOn(adminPage, "Straight to you, unverified.")).toContainText("Held for review");
     await expect(
-      rowOn(adminPage, "Straight to you, unverified.").getByRole("button", { name: /send it to the client/i }),
+      rowOn(adminPage, "Straight to you, unverified.").getByRole("button", { name: ANY_RELEASE }),
     ).toHaveCount(0);
   });
 
@@ -1764,6 +1888,47 @@ test.describe("alerts that don't go the first time", () => {
     expect(sends.map((c) => c.status)).toEqual([200, 409]);
     expect((await readMessage(String(row!.id), "owner_resend_id"))?.owner_resend_id).toBeNull();
   });
+
+  test("an alert retried goes as its stored row reads, held and not one sender, whatever the retry's own checks say", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    // First delivery: no raw copy, so its From fields can't be counted and it
+    // is held as not one sender; its alert fails on every try.
+    const email = await seedInbound(fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Sent before the raw copy was ready.",
+      files: [PDF],
+      raw: null,
+      authentication: VERIFIED,
+    });
+    await fakes.script({ emailFailures: 3 });
+    await postWebhook(adminRequest, receivedEvent(email), 500);
+    const row = await keyed(p, email);
+    expect(row).toMatchObject({ status: "unverified", single_sender: false, owner_resend_id: null });
+
+    // The retry finds the raw copy, which alone would make it one verified sender.
+    await fakes.inbound({ ...email, raw: undefined });
+    await postWebhook(adminRequest, receivedEvent(email));
+    const calls = await fakes.calls("resend");
+    const sends = sendsUnder(calls, `alert-${row!.id}`);
+    expect(sends.map((c) => c.status)).toEqual([503, 503, 503, 200]);
+    const alert = sends.at(-1);
+    expect(alert?.body?.from).toBe(`"Avery Lane (unverified) via the site" <${ALERTS}>`);
+    expect(textOf(alert).split("\n")[0]).toBe(
+      "[Unverified] Avery Lane's address sent this, but its From line names more than one address. Replying still goes to Avery at their saved address.",
+    );
+    expect(alert?.body?.attachments).toBeUndefined();
+    expect(textOf(alert)).toContain("Attached to the email: a.pdf. Resend keeps them for 30 days.");
+    expect(textOf(alert)).not.toContain("It's from");
+    expect(listingCalls(calls, email.id)).toHaveLength(0);
+    expect(await keyed(p, email)).toMatchObject({
+      status: "unverified",
+      single_sender: false,
+      owner_resend_id: responseId(alert),
+    });
+  });
 });
 
 test.describe("files on relays and alerts", () => {
@@ -1836,8 +2001,20 @@ test.describe("files on relays and alerts", () => {
     ]);
   });
 
-  test("22 files and 3 signature images: all 22 go, on the relay and on the alert", async ({ adminRequest, fakes }) => {
+  test("22 files and 3 signature images over three listing pages: all 22 go, on the relay and on the alert", async ({
+    adminRequest,
+    fakes,
+  }) => {
     const p = await startThread(adminRequest, fakes);
+    // Ten entries a page, so the listing is read after the 10th and 20th.
+    await fakes.script({ receivingAttachmentPageSize: 10 });
+    const pagesRead = async (email: SeededEmail) => {
+      const ids = listedIds(email);
+      expect(ids).toHaveLength(25);
+      const reads = listingCalls(await fakes.calls("resend"), email.id);
+      expect(reads.map((c) => c.query.after ?? null)).toEqual([null, ids[9], ids[19]]);
+      expect(reads.map((c) => c.status)).toEqual([200, 200, 200]);
+    };
     const files = [
       ...Array.from({ length: 3 }, (_, i) => ({
         filename: `sig-${i}.png`,
@@ -1859,11 +2036,14 @@ test.describe("files on relays and alerts", () => {
     expect(attachmentsOf(relay)).toHaveLength(22);
     expect(attachmentsOf(relay).some((a) => a.filename?.startsWith("sig-"))).toBe(false);
     expect((await keyed(p, relayed, "relay-"))?.attachments).toHaveLength(22);
+    await pagesRead(relayed);
 
     const reply = await receive(adminRequest, fakes, p, { from: p.email, text: "All the pages.", html, files, authentication: VERIFIED });
     const alert = await lastAlert(fakes);
     expect(attachmentsOf(alert)).toHaveLength(22);
+    expect(attachmentsOf(alert).some((a) => a.filename?.startsWith("sig-"))).toBe(false);
     expect((await keyed(p, reply))?.attachments).toHaveLength(22);
+    await pagesRead(reply);
   });
 
   test("a file listing that answers 503 is retried; a 404 holds the reply, and past 30 days it can't be released", async ({
@@ -1901,12 +2081,12 @@ test.describe("files on relays and alerts", () => {
     expect(textOf(notice)).toContain("It's waiting for you: Resend refused it (the file list answered 404). Release it once that's fixed.");
 
     await openThread(adminPage, p);
-    await expect(rowOn(adminPage, "Behind a missing listing.").getByRole("button", { name: /send it to the client/i })).toBeVisible();
+    await expect(rowOn(adminPage, "Behind a missing listing.").getByRole("button", { name: "Release to E2E" })).toBeVisible();
     await patchMessage(String(row!.id), { sent_at: daysAgo(31) });
     await adminPage.reload();
     await expect(rowOn(adminPage, "Behind a missing listing.")).toBeVisible();
     await expect(
-      rowOn(adminPage, "Behind a missing listing.").getByRole("button", { name: /send it to the client/i }),
+      rowOn(adminPage, "Behind a missing listing.").getByRole("button", { name: ANY_RELEASE }),
     ).toHaveCount(0);
     const res = await act(adminRequest, "release", p.id, String(row!.id));
     expect(res.status()).toBe(422);
@@ -1958,7 +2138,7 @@ test.describe("files on relays and alerts", () => {
     await openThread(adminPage, p);
     for (const text of ["The installer is attached.", "The full-resolution set."]) {
       await expect(rowOn(adminPage, text)).toContainText("Not sent");
-      await expect(rowOn(adminPage, text).getByRole("button", { name: /send it to the client/i })).toHaveCount(0);
+      await expect(rowOn(adminPage, text).getByRole("button", { name: ANY_RELEASE })).toHaveCount(0);
     }
   });
 
@@ -1980,6 +2160,201 @@ test.describe("files on relays and alerts", () => {
     expect(textOf(alert)).toContain("Attached to Avery's email: contract.pdf. Resend keeps them for 30 days.");
     expect(listingCalls(await fakes.calls("resend"), reply.id).map((c) => c.status)).toEqual([503]);
     expect((await keyed(p, reply))?.attachments).toEqual([expect.objectContaining({ filename: "contract.pdf" })]);
+  });
+
+  test("a file Resend won't send, or one whose download answers 403, holds Julian's reply for Release with a notice", async ({
+    adminRequest,
+    adminPage,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    // The fake Resend answers 422 to a send carrying a *.fail file.
+    const refused = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: "The signed form is attached.",
+      files: [{ filename: "form.fail", text: "form", contentType: "application/octet-stream" }],
+      authentication: VERIFIED,
+    });
+    let calls = await fakes.calls("resend");
+    expect(sendsUnder(calls, receivedKey(p.id, String(refused.message_id), "relay-")).map((c) => c.status)).toEqual([422]);
+    const refusal = "Resend refused it (The attachment form.fail isn't allowed.)";
+    expect(await keyed(p, refused)).toMatchObject({
+      direction: "out",
+      kind: "relay",
+      status: "unverified",
+      status_detail: `Not sent yet: ${refusal}. Release it once that's fixed.`,
+    });
+    expect(await keyed(p, refused, "relay-")).toBeNull();
+    // The held row stands for the relay; its failed send isn't recorded beside it.
+    expect((await readMessages(p.id, "status")).filter((r) => r.status === "failed")).toHaveLength(0);
+    let notices = noticesTo(calls);
+    expect(notices).toHaveLength(1);
+    expect(textOf(notices[0])).toContain(`It's waiting for you: ${refusal}. Release it once that's fixed.`);
+
+    const forbidden = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: "The plan is attached.",
+      files: [{ ...PDF, filename: "plan.pdf", downloadStatus: 403 }],
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, forbidden)).toMatchObject({
+      direction: "out",
+      kind: "relay",
+      status: "unverified",
+      status_detail: "Not sent yet: Resend refused it (the download of plan.pdf answered 403). Release it once that's fixed.",
+    });
+    calls = await fakes.calls("resend");
+    notices = noticesTo(calls);
+    expect(notices).toHaveLength(2);
+    expect(textOf(notices[1])).toContain("It's waiting for you: Resend refused it (the download of plan.pdf answered 403).");
+    // Only the opening send reached the client.
+    expect(sentTo(calls, p.email).filter((c) => c.status === 200)).toHaveLength(1);
+
+    await openThread(adminPage, p);
+    for (const text of ["The signed form is attached.", "The plan is attached."]) {
+      await expect(rowOn(adminPage, text).getByRole("button", { name: "Release to E2E" })).toBeVisible();
+    }
+  });
+
+  test("Julian's reply held for a venue in Cc notes a large image left out of its body, and Release carries the note on", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const held = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [p.replyAddress],
+      cc: [`Riverside Venue <${VENUE}>`],
+      text: "Here's the floor plan.",
+      html: '<p>Here\'s the floor plan.</p><img src="cid:plan@e2e" alt="">',
+      files: [{ filename: "floor-plan.jpg", text: "jpg", contentType: "image/jpeg", contentId: "plan@e2e", size: 150_000 }],
+      authentication: VERIFIED,
+    });
+    const note = "An image in the body wasn't sent; attach it instead.";
+    const row = await keyed(p, held);
+    expect(row).toMatchObject({
+      kind: "relay",
+      status: "unverified",
+      status_detail: `It also went to ${VENUE}, so it wasn't sent to Avery. Release sends it to Avery only. ${note}`,
+    });
+
+    const res = await act(adminRequest, "release", p.id, String(row!.id));
+    expect(res.status()).toBe(200);
+    const relay = sentTo(await fakes.calls("resend"), p.email).at(-1);
+    expect(relay?.body?.text).toBe("Here's the floor plan.");
+    expect(relay?.body?.attachments).toBeUndefined();
+    expect(await readMessageByKey(`release-${row!.id}`)).toMatchObject({
+      kind: "relay",
+      status: "sent",
+      status_detail: note,
+    });
+  });
+
+  test("Release whose file listing answers 503 says to try again and keeps the reply held, and the next press sends it", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    const held = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: "Unverified, with the plan.",
+      files: [PDF],
+      authentication: FAILED,
+    });
+    const row = await keyed(p, held);
+    expect(row).toMatchObject({ kind: "relay", status: "unverified" });
+    await fakes.script({ receivingAttachmentFailures: 1 });
+    const res = await act(adminRequest, "release", p.id, String(row!.id));
+    expect(res.status()).toBe(502);
+    expect((await res.json()).error).toBe("Not sent: Resend couldn't be reached, so try again in a minute.");
+    let calls = await fakes.calls("resend");
+    expect(listingCalls(calls, held.id).map((c) => c.status)).toEqual([503]);
+    expect(sentTo(calls, p.email)).toHaveLength(1);
+    expect(await readMessage(String(row!.id), "status")).toMatchObject({ status: "unverified" });
+    expect(await readMessageByKey(`release-${row!.id}`)).toBeNull();
+
+    const again = await act(adminRequest, "release", p.id, String(row!.id));
+    expect(again.status()).toBe(200);
+    calls = await fakes.calls("resend");
+    expect(attachmentsOf(sentTo(calls, p.email).at(-1)).map((a) => a.filename)).toEqual(["a.pdf"]);
+    expect(await readMessage(String(row!.id), "status, status_detail")).toMatchObject({
+      status: "dropped",
+      status_detail: "Sent after review.",
+    });
+  });
+
+  test("confirming a held reply whose file listing answers 503 once still sends its files, asked again in place", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const held = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "The timeline, unverified.",
+      files: [PDF],
+      authentication: GRAY,
+    });
+    const row = await keyed(p, held);
+    await fakes.script({ receivingAttachmentFailures: 1 });
+    const res = await act(adminRequest, "confirm", p.id, String(row!.id));
+    expect(res.status()).toBe(200);
+    const answer = await res.json();
+    expect(answer).toMatchObject({ ok: true, filesSent: ["a.pdf"], message: { status: "received" } });
+    expect(answer.notSent).toBeUndefined();
+    const calls = await fakes.calls("resend");
+    expect(listingCalls(calls, held.id).map((c) => c.status)).toEqual([503, 200]);
+    const followUp = sendsUnder(calls, `alert-files-${row!.id}`);
+    expect(followUp).toHaveLength(1);
+    expect(attachmentsOf(followUp[0])).toEqual([
+      expect.objectContaining({ filename: "a.pdf", content: b64(PDF.text), content_type: "application/pdf" }),
+    ]);
+  });
+
+  test("files over 18 MB in all stay off a verified client's alert, which names them, and a held one's confirm names them as not sent", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    // 19 MB in all: under what a relay to the client may carry, over what
+    // mail to Julian may.
+    const films = [
+      { filename: "ceremony.mov", text: "mov", contentType: "video/quicktime", size: 10_000_000 },
+      { filename: "toast.mov", text: "mov", contentType: "video/quicktime", size: 9_000_000 },
+    ];
+    const verified = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Our two films.",
+      files: films,
+      authentication: VERIFIED,
+    });
+    let calls = await fakes.calls("resend");
+    const alert = alertsTo(calls).at(-1);
+    expect(textOf(alert)).toContain("Our two films.");
+    expect(alert?.body?.attachments).toBeUndefined();
+    expect(textOf(alert)).toContain("Attached to Avery's email: ceremony.mov, toast.mov. Resend keeps them for 30 days.");
+    expect(listingCalls(calls, verified.id)).toHaveLength(0);
+    expect((await keyed(p, verified))?.attachments).toEqual([
+      expect.objectContaining({ filename: "ceremony.mov" }),
+      expect.objectContaining({ filename: "toast.mov" }),
+    ]);
+
+    const held = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "The films again.",
+      files: films,
+      authentication: GRAY,
+    });
+    const row = await keyed(p, held);
+    const res = await act(adminRequest, "confirm", p.id, String(row!.id));
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      notSent: ["ceremony.mov", "toast.mov"],
+      message: { status: "received" },
+    });
+    calls = await fakes.calls("resend");
+    expect(sendsUnder(calls, `alert-files-${row!.id}`)).toHaveLength(0);
+    expect(listingCalls(calls, held.id)).toHaveLength(0);
   });
 });
 

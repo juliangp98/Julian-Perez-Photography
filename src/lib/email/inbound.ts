@@ -38,15 +38,18 @@ export function addressOf(value: string): string {
 // envelope names, so the address read here is the one the sender's domain
 // was checked for. All of these hold:
 //   - the line isn't JSON text (a header Resend passed on as a list);
-//   - once its encoded words are decoded, exactly one "@" stands outside its
-//     quoted strings and comments (oneMailbox);
+//   - exactly one "@" stands outside its quoted strings and comments
+//     (oneMailbox), both as it arrived and once its encoded words are
+//     decoded (an encoded '"' or "(" can open a quote or comment that hides
+//     an address in one form and not the other);
 //   - every address in its display name or a comment is that same mailbox,
-//     in any case ('"a@x" <a@x>' is one sender, 'Avery <a@x> (a@old.x)' isn't);
+//     in any case ('"a@x" <a@x>' is one sender, 'Avery (a@old.x) <a@x>'
+//     isn't);
 //   - the address it ends with is the envelope's (`envelopeFrom`, Resend's
 //     bare `from`, or the parser's for mail to julian@);
-//   - a mail parser reading the line as it arrived finds exactly one mailbox,
-//     that same one, and no group (a quoted local part or a domain literal
-//     can hide a second mailbox from the count above);
+//   - a mail parser finds exactly one mailbox, that same one, and no group,
+//     reading the line both as it arrived and decoded (a quoted local part
+//     or a domain literal can hide a second mailbox from the count above);
 //   - when the caller counted the message's From fields (countFromFields),
 //     there was exactly one.
 // It runs on the whole line as it arrived, never a cut of it.
@@ -57,9 +60,15 @@ export function singleSender(line: string, envelopeFrom: string, fromFields?: nu
   const mailbox = addressOf(raw);
   if (!mailbox.includes("@") || mailbox !== addressOf(envelopeFrom)) return false;
   const decoded = decodeWords(raw);
-  if (!oneMailbox(decoded)) return false;
+  if (!oneMailbox(raw) || !oneMailbox(decoded)) return false;
   if (!addressTokens(decoded).every((token) => token === mailbox)) return false;
-  const parsed = addressParser(raw);
+  return parsesAs(raw, mailbox) && parsesAs(decoded, mailbox);
+}
+
+// Whether a mail parser reads the line as exactly one mailbox, this one, and
+// no group.
+function parsesAs(line: string, mailbox: string): boolean {
+  const parsed = addressParser(line);
   const only = parsed.length === 1 ? parsed[0] : undefined;
   return !!only && !("group" in only && only.group) && String(only.address ?? "").toLowerCase() === mailbox;
 }
@@ -250,7 +259,10 @@ function attribution(line: string, next: string): boolean {
 // line names it, or it is wrapped from this line onto the next (this line
 // ends with "<" or "(", the next starts with the address, or the address is
 // split between the two), and the next line with anything on it after the
-// header is quoted.
+// header is quoted. When the next line starts with the address, this line
+// counts as the header's start only if it reads like one: it has the date
+// (a digit) and doesn't end a sentence, so the reply's own last line just
+// above a header that starts with the address is kept.
 function namesAlertsAbove(lines: string[], i: number, alerts: string): boolean {
   if (!alerts.includes("@")) return false;
   const line = lines[i].toLowerCase();
@@ -261,8 +273,11 @@ function namesAlertsAbove(lines: string[], i: number, alerts: string): boolean {
   if (line.includes(alerts)) return quotedAfter(i + 1);
   const next = (lines[i + 1] ?? "").toLowerCase();
   if (!line.trim() || /^\s*>/.test(line) || !next.trim()) return false;
+  const headerStart = /\d/.test(line) && !/[.!?…]\s*$/.test(line);
   const wrapped =
-    (next.includes(alerts) && (/[<(]\s*$/.test(line) || next.trimStart().replace(/^[(<"]+/, "").startsWith(alerts))) ||
+    (next.includes(alerts) &&
+      (/[<(]\s*$/.test(line) ||
+        (headerStart && next.trimStart().replace(/^[(<"]+/, "").startsWith(alerts)))) ||
     (!next.includes(alerts) && `${line.trimEnd()}${next.trimStart()}`.includes(alerts));
   return wrapped && quotedAfter(i + 2);
 }
@@ -611,13 +626,14 @@ function withoutBlocks(html: string): string {
 }
 
 // HTML-only mail as text: tags dropped, the usual entities read, in one pass
-// each over a capped input. A <blockquote> starts a ">" line and no line
-// starts or ends with a space, so stripQuoted's rules read it as they read
-// plain text.
+// each over a capped input. A <blockquote> and its end each start a new line,
+// every line inside one starts with "> " (once, however deep), and no line
+// starts or ends with a space, so stripQuoted reads it as it reads plain text.
 export function htmlText(html: string): string {
-  return withoutBlocks(html.slice(0, TEXT_MAX))
+  const text = withoutBlocks(html.slice(0, TEXT_MAX).replace(/[\u0001\u0002]/g, " "))
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
-    .replace(/<blockquote\b[^<>]*>/gi, "\n> ")
+    .replace(/<blockquote\b[^<>]*>/gi, `\n${QUOTE_OPEN}\n`)
+    .replace(/<\/blockquote\s*>/gi, `\n${QUOTE_CLOSE}\n`)
     .replace(/<[^<>]*>/g, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
@@ -626,10 +642,23 @@ export function htmlText(html: string): string {
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
     .replace(/[ \t]+/g, " ")
-    .replace(/^ | $/gm, "")
+    .replace(/^ | $/gm, "");
+  let depth = 0;
+  const lines: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line === QUOTE_OPEN) depth++;
+    else if (line === QUOTE_CLOSE) depth = Math.max(0, depth - 1);
+    else lines.push(depth && line ? `> ${line}` : line);
+  }
+  return lines
+    .join("\n")
     .replace(/\n\s*\n\s*\n+/g, "\n\n")
     .trim();
 }
+// Where a quote opens and closes while htmlText reads the HTML, on lines of
+// their own; the characters are taken out of the input first.
+const QUOTE_OPEN = "\u0001";
+const QUOTE_CLOSE = "\u0002";
 
 // Runs of %XX escapes read as UTF-8, the rest left as written (RFC 2392's
 // cid: URLs are percent-encoded). A broken sequence reads as U+FFFD rather

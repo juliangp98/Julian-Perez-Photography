@@ -384,6 +384,14 @@ test.describe("one conversation per project", () => {
       ownerMessageId: id.original,
       sentAt: at(3),
     });
+    // A note of his from Compose whose Message-ID hasn't arrived; the client
+    // writes after it.
+    await addMessage(p.id, {
+      direction: "out",
+      subject: "Re: Your wedding inquiry",
+      resendId: `fake-email-late-${Date.now().toString(36)}`,
+      sentAt: at(3.5),
+    });
     await addMessage(p.id, {
       direction: "in",
       subject: "Re: Your wedding inquiry",
@@ -405,7 +413,8 @@ test.describe("one conversation per project", () => {
     const res = await compose(request, p.id, { subject: "Ignored" });
     expect(await res.json()).toMatchObject({ sent: true, subject: "Re: Your wedding inquiry" });
     const calls = (await fakes.calls("resend")).slice(before);
-    // The newest message the client holds is theirs, so Resend isn't asked.
+    // The newest message the client holds is theirs, so Resend isn't asked,
+    // though the note before it has no Message-ID yet.
     expect(emailReads(calls)).toEqual([]);
     const headers = headersOf(sentTo(calls, p.email).at(-1));
     // The relay's and the alerts' ids ride in References; In-Reply-To is the
