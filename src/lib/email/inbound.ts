@@ -47,9 +47,11 @@ export function addressOf(value: string): string {
 //     isn't);
 //   - the address it ends with is the envelope's (`envelopeFrom`, Resend's
 //     bare `from`, or the parser's for mail to julian@);
-//   - a mail parser finds exactly one mailbox, that same one, and no group,
-//     reading the line both as it arrived and decoded (a quoted local part
-//     or a domain literal can hide a second mailbox from the count above);
+//   - a mail parser reading the line as it arrived finds exactly one
+//     mailbox, that same one, and no group, and reading it decoded finds no
+//     other mailbox (a quoted local part or a domain literal can hide a
+//     second mailbox from the count above; an encoded ":" or "<" in a name is
+//     only part of the name, though the decoded line reads as a group);
 //   - when the caller counted the message's From fields (countFromFields),
 //     there was exactly one.
 // It runs on the whole line as it arrived, never a cut of it.
@@ -62,15 +64,18 @@ export function singleSender(line: string, envelopeFrom: string, fromFields?: nu
   const decoded = decodeWords(raw);
   if (!oneMailbox(raw) || !oneMailbox(decoded)) return false;
   if (!addressTokens(decoded).every((token) => token === mailbox)) return false;
-  return parsesAs(raw, mailbox) && parsesAs(decoded, mailbox);
+  const parsed = addressParser(raw);
+  const only = parsed.length === 1 ? parsed[0] : undefined;
+  if (!only || ("group" in only && only.group) || String(only.address ?? "").toLowerCase() !== mailbox) return false;
+  return parsedMailboxes(decoded).every((address) => address === mailbox);
 }
 
-// Whether a mail parser reads the line as exactly one mailbox, this one, and
-// no group.
-function parsesAs(line: string, mailbox: string): boolean {
-  const parsed = addressParser(line);
-  const only = parsed.length === 1 ? parsed[0] : undefined;
-  return !!only && !("group" in only && only.group) && String(only.address ?? "").toLowerCase() === mailbox;
+// Every mailbox a mail parser reads in a line, groups opened, in lower case.
+function parsedMailboxes(line: string): string[] {
+  return addressParser(line)
+    .flatMap((entry) => ("group" in entry && entry.group ? entry.group : [entry]))
+    .map((entry) => String(entry.address ?? "").toLowerCase())
+    .filter((address) => address.includes("@"));
 }
 
 // Every address-like piece of a header value (text on both sides of an "@"),
@@ -230,18 +235,65 @@ export function authValues(full: unknown): { dkim: string; dmarc: string } {
 //     that do between them, since that's the header above a quoted alert.
 export function stripQuoted(text: string, alertsAddress?: string): string {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
-  const cut = lines.findIndex(
-    (line, i) =>
-      attribution(line.normalize("NFC"), (lines[i + 1] ?? "").normalize("NFC")) ||
+  const cut = quoteCut(lines, alertsAddress);
+  const kept = cut ? lines.slice(0, cut.at) : lines;
+  while (kept.length && /^\s*(>.*)?$/.test(kept[kept.length - 1])) kept.pop();
+  return kept.join("\n").trim();
+}
+
+// Where stripQuoted cuts, and whether the cut is a quote header with ">"
+// lines below it (an attribution, or a header naming the alerts address)
+// rather than a block or separator above an old message left unquoted.
+function quoteCut(lines: string[], alertsAddress?: string): { at: number; header: boolean } | null {
+  const alerts = alertsAddress ? addressOf(alertsAddress) : "";
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (attribution(line.normalize("NFC"), (lines[i + 1] ?? "").normalize("NFC"))) return { at: i, header: true };
+    if (
       /^-{2,}\s*Original Message\s*-{2,}/i.test(line) ||
       /^-{5,}\s*Forwarded message/i.test(line) ||
       (/^From: .+/.test(line) && /^(Sent|Date): /.test(lines[i + 1] ?? "")) ||
-      (/^De: .+/.test(line) && /^(Enviado(?: el)?|Fecha): /.test(lines[i + 1] ?? "")) ||
-      (!!alertsAddress && namesAlertsAbove(lines, i, addressOf(alertsAddress))),
-  );
-  const kept = cut === -1 ? lines : lines.slice(0, cut);
-  while (kept.length && /^\s*(>.*)?$/.test(kept[kept.length - 1])) kept.pop();
-  return kept.join("\n").trim();
+      (/^De: .+/.test(line) && /^(Enviado(?: el)?|Fecha): /.test(lines[i + 1] ?? ""))
+    ) {
+      return { at: i, header: false };
+    }
+    if (alerts && namesAlertsAbove(lines, i, alerts)) return { at: i, header: true };
+  }
+  return null;
+}
+
+// Whether a reply was written inside or below its quoted history (answered
+// inline, or under the quote): after a quote header's first quoted line, a
+// line stands that isn't quoted, blank, an image's placeholder, or in a
+// signature ("--" and below). stripQuoted keeps only the text above the
+// quote, so such a reply's words aren't in it.
+export function answeredInQuote(text: string, alertsAddress?: string): boolean {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const cut = quoteCut(lines, alertsAddress);
+  if (!cut?.header) return false;
+  const below = lines.slice(cut.at);
+  const first = below.findIndex((line) => /^\s*>/.test(line));
+  if (first < 0) return false;
+  for (const line of below.slice(first + 1)) {
+    if (/^--\s*$/.test(line)) return false;
+    if (line.trim() && !/^\s*>/.test(line) && !IMAGE_PLACEHOLDER.test(line)) return true;
+  }
+  return false;
+}
+
+// A line that only stands for an image in the body of the email: Gmail's
+// "[image: photo.jpg]" and Outlook's "[cid:image001.png@01DB…]".
+const IMAGE_PLACEHOLDER = /^\s*(?:\[image: [^\]\n]*\]|\[cid:[^\]\n]*\])\s*$/i;
+
+// Text without the lines that only stand for an image in the body, so a
+// reply whose own text is only those has none.
+export function withoutImagePlaceholders(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !IMAGE_PLACEHOLDER.test(line))
+    .join("\n")
+    .replace(/\n\s*\n\s*\n+/g, "\n\n")
+    .trim();
 }
 
 // "On … wrote:", "El … escribió:" or "Em … escreveu:" starting at this line,
@@ -625,12 +677,13 @@ function withoutBlocks(html: string): string {
   }
 }
 
-// HTML-only mail as text: tags dropped, the usual entities read, in one pass
-// each over a capped input. A <blockquote> and its end each start a new line,
-// every line inside one starts with "> " (once, however deep), and no line
-// starts or ends with a space, so stripQuoted reads it as it reads plain text.
+// HTML-only mail as text: line breaks as "\n", tags dropped, the usual
+// entities read, in one pass each over a capped input. A <blockquote> and its
+// end each start a new line, every line inside one starts with "> " (once,
+// however deep), and no line starts or ends with a space, so stripQuoted
+// reads it as it reads plain text.
 export function htmlText(html: string): string {
-  const text = withoutBlocks(html.slice(0, TEXT_MAX).replace(/[\u0001\u0002]/g, " "))
+  const text = withoutBlocks(html.slice(0, TEXT_MAX).replace(/[\u0001\u0002]/g, " ").replace(/\r\n?/g, "\n"))
     .replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, "\n")
     .replace(/<blockquote\b[^<>]*>/gi, `\n${QUOTE_OPEN}\n`)
     .replace(/<\/blockquote\s*>/gi, `\n${QUOTE_CLOSE}\n`)
@@ -739,6 +792,7 @@ export const ALERT_FRAGMENTS = {
   manyAddresses: "From line names more than one address",
   imageSkipped: "An image in the body wasn't sent; attach it instead.",
   onlyImage: "it had only an image in the body. Attach the image instead.",
+  answeredInQuote: "its text was inside or below the quote. Write it above the quote, or in Compose.",
 } as const;
 
 // An admin project page's path, as every alert links to it.

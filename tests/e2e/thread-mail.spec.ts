@@ -145,10 +145,20 @@ test.describe("who a From line names", () => {
       expect(singleSender(line, envelope), line).toBe(false);
       expect(storedFrom(line, envelope, false), line).toBe(envelope);
     }
-    // An encoded comma in a name ("Pérez, Avery") is still one sender.
-    const comma = "=?utf-8?q?P=C3=A9rez=2C_Avery?= <client@example.com>";
-    expect(singleSender(comma, envelope)).toBe(true);
-    expect(storedFrom(comma, envelope, true)).toBe("Pérez, Avery <client@example.com>");
+    // Decoded, an address can stand outside the comment the encoded "(" opens.
+    expect(singleSender("=?utf-8?q?x_=40evil.test_=28?= <client@example.com> =?utf-8?q?=29?=", envelope)).toBe(false);
+    // An encoded comma, colon or angle brackets in a name are only part of
+    // it: still one sender, though the decoded line reads as a list or group.
+    const names: [string, string][] = [
+      ["=?utf-8?q?P=C3=A9rez=2C_Avery?= <client@example.com>", "Pérez, Avery <client@example.com>"],
+      ["=?utf-8?q?Mar=C3=ADa=3A_Fotograf=C3=ADa?= <client@example.com>", "María: Fotografía <client@example.com>"],
+      ["=?utf-8?q?Re=3A_Jos=C3=A9?= <client@example.com>", "Re: José <client@example.com>"],
+      ["=?utf-8?q?Zo=C3=AB_=3CBride=3E?= <client@example.com>", "Zoë Bride <client@example.com>"],
+    ];
+    for (const [line, stored] of names) {
+      expect(singleSender(line, envelope), line).toBe(true);
+      expect(storedFrom(line, envelope, true), line).toBe(stored);
+    }
   });
 
   test("a padded line is read whole, and a long name is capped but kept as the client's", () => {

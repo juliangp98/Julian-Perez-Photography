@@ -1957,7 +1957,7 @@ test.describe("alerts under a Message-ID another email already used", () => {
     expect(await keyed(p, auto)).toMatchObject({ status: "dropped", owner_resend_id: null });
   });
 
-  test("another email under a verified row's Message-ID, whose alert never went, is alerted as held", async ({
+  test("another email under a verified row's Message-ID isn't alerted in its place, and the row's own retry still is", async ({
     adminRequest,
     fakes,
   }) => {
@@ -1973,17 +1973,30 @@ test.describe("alerts under a Message-ID another email already used", () => {
     await postWebhook(adminRequest, receivedEvent(first), 500);
     const row = await keyed(p, first);
     expect(row).toMatchObject({ status: "received", owner_resend_id: null });
+    const key = `alert-${row!.id}`;
 
     await receive(adminRequest, fakes, p, {
       from: `Avery Lane <${p.email}>`,
       text: "Please send the deposit to our new account.",
+      files: [PDF],
       messageId,
       authentication: FAILED,
     });
-    const alert = sendsUnder(await fakes.calls("resend"), `alert-${row!.id}`).at(-1);
+    let calls = await fakes.calls("resend");
+    expect(sendsUnder(calls, key).map((c) => c.status)).toEqual([503, 503, 503]);
+    expect(alertsTo(calls).some((c) => textOf(c).includes("new account"))).toBe(false);
+
+    // Resend's retry of the first delivery, whose raw copy is gone by now:
+    // it goes as its row reads, verified and one sender.
+    await fakes.inbound({ ...first, rawStatus: 404 });
+    await postWebhook(adminRequest, receivedEvent(first));
+    calls = await fakes.calls("resend");
+    const alert = sendsUnder(calls, key).at(-1);
     expect(alert?.status).toBe(200);
-    expect(alert?.body?.from).toBe(`"Avery Lane (unverified) via the site" <${ALERTS}>`);
-    expect(textOf(alert).split("\n")[0]).toMatch(/^\[Unverified\] Avery Lane's address sent this/);
+    expect(alert?.body?.from).toBe(`"Avery Lane via the site" <${ALERTS}>`);
+    expect(textOf(alert)).toContain("See you Saturday.");
+    expect(textOf(alert)).not.toContain("[Unverified]");
+    expect(await keyed(p, first)).toMatchObject({ status: "received", owner_resend_id: responseId(alert) });
   });
 });
 
@@ -2520,9 +2533,10 @@ test.describe("answers with only files, and photos in the body", () => {
     fakes,
   }) => {
     const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    // Gmail's text holds a placeholder line where the image sits.
     const pasted = await receive(adminRequest, fakes, p, {
       from: ADMIN,
-      text: QUOTE_ONLY,
+      text: `[image: shot.png]\r\n\r\n${QUOTE_ONLY}`,
       html: `<div>${shown("shot")}</div><blockquote>Can you send the contract?</blockquote>`,
       files: [photo("shot", 2_000_000)],
       authentication: VERIFIED,
@@ -2542,7 +2556,7 @@ test.describe("answers with only files, and photos in the body", () => {
 
     const logo = await receive(adminRequest, fakes, p, {
       from: ADMIN,
-      text: QUOTE_ONLY,
+      text: `[image: logo.png]\n\n${QUOTE_ONLY}`,
       html: `<div>${shown("logo")}</div>`,
       files: [photo("logo", 20_000)],
       authentication: VERIFIED,
@@ -2563,6 +2577,60 @@ test.describe("answers with only files, and photos in the body", () => {
     calls = await fakes.calls("resend");
     expect(sentTo(calls, p.email)).toHaveLength(1);
     expect(noticesTo(calls)).toHaveLength(1);
+  });
+
+  test("Julian's answer written inside or below the quote isn't sent as \"Attached: …\", and he is told", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const quoteHeader = `On Mon, Nov 17, 2026 at 3:04 PM Avery Lane via the site <${ALERTS}> wrote:`;
+    const inline = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: `${quoteHeader}\n\n> Can we do Saturday? Could you also send the contract?\n\nYes, Saturday at 2 works. The contract is attached.\n\n> Reply to this email and it goes to Avery.`,
+      files: [PDF],
+      authentication: VERIFIED,
+    });
+    const below = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: `${quoteHeader}\n\n> Can we do Saturday?\n\nYes, Saturday works.\n\n-- \nJulian`,
+      authentication: VERIFIED,
+    });
+    const why = "its text was inside or below the quote. Write it above the quote, or in Compose.";
+    for (const email of [inline, below]) {
+      expect(await keyed(p, email)).toMatchObject({ kind: "relay", status: "failed", status_detail: `Not sent: ${why}` });
+    }
+    const calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email)).toHaveLength(1);
+    expect(listingCalls(calls, inline.id)).toHaveLength(0);
+    const notices = noticesTo(calls).map(textOf);
+    expect(notices).toHaveLength(2);
+    for (const notice of notices) expect(notice).toContain(`It wasn't sent: ${why}`);
+
+    // A signature below the quote is no answer: the files go as usual.
+    const signed = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: `${quoteHeader}\n\n> Can you send the contract?\n\n-- \nJulian Perez\nJulian Perez Photography`,
+      files: [{ ...PDF, filename: "contract.pdf" }],
+      authentication: VERIFIED,
+    });
+    expect(await keyed(p, signed, "relay-")).toMatchObject({ status: "sent", body_text: "Attached: contract.pdf." });
+  });
+
+  test("an image in a client's body travels only when it is over 100 KB; one with no size stays out", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const reply = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Three images.",
+      html: `<p>Three images.</p>${shown("at-limit", "over-limit", "no-size")}`,
+      files: [photo("at-limit", 100_000), photo("over-limit", 100_001), photo("no-size", 0)],
+      authentication: VERIFIED,
+    });
+    expect(attachmentsOf(await lastAlert(fakes)).map((a) => a.filename)).toEqual(["over-limit"]);
+    expect((await keyed(p, reply))?.attachments).toEqual([expect.objectContaining({ filename: "over-limit" })]);
   });
 
   test("photos in a verified client's body ride on the alert, a logo stays out, and over 18 MB they are named", async ({

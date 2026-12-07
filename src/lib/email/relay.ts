@@ -75,6 +75,7 @@ import {
   addressOf,
   ALERT_FRAGMENTS,
   ALERT_SUBJECTS,
+  answeredInQuote,
   answersAlert,
   authValues,
   bracketIds,
@@ -101,6 +102,7 @@ import {
   stripQuoted,
   stripSubjectPrefixes,
   TEXT_MAX,
+  withoutImagePlaceholders,
   type SenderVerdict,
 } from "./inbound";
 import {
@@ -518,16 +520,19 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // the project here. It is filed when reply+ was hidden or the client got it
 // directly, held for Release when it also went to someone else and not to the
 // client, and relayed to the client otherwise. One notice tells him about
-// anything that wasn't sent or that went out with an alert's text. With no
-// text of his own, the files he attached are the message ("Attached: …"); a
-// photo pasted in the body alone can't go (his relays leave those out), so
-// he is told; with nothing at all there is nothing to record.
+// anything that wasn't sent or that went out with an alert's text. His text
+// is what stands above the quote, without the lines that only stand for an
+// image in the body (Gmail's "[image: …]"). With none, the files he attached
+// are the message ("Attached: …"); a photo pasted in the body alone can't go
+// (his relays leave those out), nor can words written inside or below the
+// quote, so he is told; with nothing at all there is nothing to record.
 async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: OwnerSettings, origin: string) {
   const alerts = alertsAddress();
+  const own = withoutImagePlaceholders(stripQuoted(mail.text, alerts));
+  const inQuote = !own && answeredInQuote(mail.text, alerts);
   const body =
-    stripQuoted(mail.text, alerts) ||
-    (mail.files.length ? `Attached: ${mail.files.map((f) => f.filename).join(", ")}.` : "");
-  if (!body && !mail.skippedImage) return;
+    own || (mail.files.length && !inQuote ? `Attached: ${mail.files.map((f) => f.filename).join(", ")}.` : "");
+  if (!body && !mail.skippedImage && !inQuote) return;
   const people = threadPeople(project);
   const first = clientFirst(people.client);
   const client = addressOf(people.client.email);
@@ -590,8 +595,9 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     counted(!!(await recordMessage({ ...relayRow, status: "failed", statusDetail: detail })));
 
   if (!body) {
-    if (!(await fail(`Not sent: ${ALERT_FRAGMENTS.onlyImage}`))) return;
-    reasons.notSent = `It wasn't sent: ${ALERT_FRAGMENTS.onlyImage}`;
+    const why = inQuote ? ALERT_FRAGMENTS.answeredInQuote : ALERT_FRAGMENTS.onlyImage;
+    if (!(await fail(`Not sent: ${why}`))) return;
+    reasons.notSent = `It wasn't sent: ${why}`;
     return notice();
   }
 
@@ -734,8 +740,7 @@ async function theirReply(
   // Whether the message is held and whether its From line named one sender
   // come from its row: this delivery's on the first, the stored row's on
   // Resend's retry of the same delivery, whose own checks may read
-  // differently. Another email under the same key never reads as more
-  // trusted than both its own checks and the row.
+  // differently.
   const alert = (id: string, held: boolean, single: boolean) =>
     forwardToOwner(project, {
       audience:
@@ -762,21 +767,17 @@ async function theirReply(
   // The row under this key may be the Worker's copy of the same message to
   // julian@ (kind direct), which Julian has in Gmail already, or a dropped
   // copy (the site's own mail, an automatic reply): only a received or held
-  // reply row whose alert never went is alerted again. The key comes from a
-  // Message-ID the sender chooses, so a different email (another Resend id)
-  // is held unless its own checks and the row both say verified.
+  // reply row whose alert never went is alerted again, and only on Resend's
+  // retry of the delivery that made it. The key comes from a Message-ID the
+  // sender chooses, so another email under it (a forged reuse, or a second
+  // Resend copy) never stands in for the row's own alert.
   if (role === "stranger") return;
   const existing = await findMessageByKey(project.id, mail.key);
   if (!existing || existing.direction !== "in" || existing.kind !== "reply" || existing.ownerResendId) return;
+  if (existing.resendId !== mail.emailId) return;
   if (existing.status !== "received" && existing.status !== "unverified") return;
-  const same = existing.resendId === mail.emailId;
-  const storedSingle = existing.singleSender ?? mail.single;
   try {
-    await alert(
-      existing.id,
-      existing.status === "unverified" || (!same && !verified),
-      same ? storedSingle : storedSingle && mail.single,
-    );
+    await alert(existing.id, existing.status === "unverified", existing.singleSender ?? mail.single);
   } catch (err) {
     const permanent =
       err instanceof EmailError && (err.reason === "rejected" || err.reason === "not-configured" || err.reason === "own-address");

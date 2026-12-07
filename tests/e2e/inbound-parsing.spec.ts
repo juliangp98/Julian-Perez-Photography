@@ -19,6 +19,8 @@ import {
   mailFilingEnabled,
   plainFromLine,
   stripQuoted,
+  answeredInQuote,
+  withoutImagePlaceholders,
   htmlText,
 } from "../../src/lib/email/inbound";
 
@@ -153,6 +155,40 @@ test("HTML-only mail reads as plain text: no line starts or ends with a space, a
   expect(htmlText("<p>A</p><blockquote>Q1<blockquote>Q2</blockquote>Q3</blockquote>B")).toBe("A\n\n> Q1\n> Q2\n> Q3\nB");
   // The characters that mark a quote while reading are taken out of the input.
   expect(htmlText("a\u0001b<blockquote>q\u0002</blockquote>c")).toBe("a b\n> q\nc");
+  // CRLF line breaks: a blank line inside a quote stays blank.
+  expect(
+    htmlText('<div>Hi</div>\r\n<blockquote type="cite">\r\n<div>How many guests?</div>\r\n\r\n<div>Shot list?</div>\r\n</blockquote>\r\n<div>About 120.</div>'),
+  ).toBe("Hi\n\n> How many guests?\n\n> Shot list?\n\nAbout 120.");
+});
+
+test("a reply answered inside or below its quote is told apart from one with no text at all", () => {
+  const alerts = "noreply@julianperezphotography.com";
+  const header = `On Mon, Nov 17, 2026 at 3:04 PM Avery via the site <${alerts}> wrote:`;
+  const inline = `${header}\n\n> Can we do Saturday?\n\nYes, at 2.\n\n> Reply to this email and it goes to Avery.`;
+  const below = `On 11/17/26 Avery wrote:\n> Can we do Saturday?\n\nYes, Saturday works.`;
+  for (const text of [inline, below]) {
+    expect(stripQuoted(text, alerts), text).toBe("");
+    expect(answeredInQuote(text, alerts), text).toBe(true);
+  }
+  // Nothing but the quote, a placeholder in it, or a signature below it.
+  for (const text of [
+    `${header}\n\n> Can we do Saturday?`,
+    `${header}\n\n> Can we do Saturday?\n> [image: logo.png]\n[image: shot.png]`,
+    `${header}\n\n> Can we do Saturday?\n\n-- \nJulian Perez\nJulian Perez Photography`,
+    // Outlook's block leaves the old message unquoted: no answer is read in it.
+    "From: Avery\nSent: Monday\n\nThe old message.",
+    "No quote at all.",
+  ]) {
+    expect(answeredInQuote(text, alerts), text).toBe(false);
+  }
+});
+
+test("lines that only stand for an image in the body are no text", () => {
+  expect(withoutImagePlaceholders("[image: image.png]\r\n")).toBe("");
+  expect(withoutImagePlaceholders("[cid:image001.png@01DB2C3D.4E5F6A70]")).toBe("");
+  expect(withoutImagePlaceholders("Here's the plan:\n[image: plan.png]\n\n\nThanks")).toBe("Here's the plan:\n\nThanks");
+  // A placeholder inside a sentence is the sender's own text.
+  expect(withoutImagePlaceholders("See [image: plan.png] above.")).toBe("See [image: plan.png] above.");
 });
 
 test("HTML-only answers written between or below quotes are kept, and a quote at the end is cut", () => {

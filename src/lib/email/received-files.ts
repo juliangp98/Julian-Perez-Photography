@@ -7,13 +7,15 @@
 // so a repeated send under the same key carries the same body.
 //
 // The set of files and their sizes come from the received email itself;
-// images its HTML shows (a signature logo) are left out. Files Resend won't
-// send (a blocked type, or more than FILES_MAX_BYTES in all) are refused
-// before anything is fetched. Then the attachments listing is read, page by
-// page, each file matched to its entry by id, and each file downloaded. A
-// 5xx, a 429 or no answer is thrown, so the webhook answers 500 and Resend
-// retries; a 4xx, or a file missing from the listing, comes back as a
-// refusal for the caller to report and act on. Server-only.
+// images its HTML shows are left out of the files, and those over
+// SKIPPED_IMAGE_NOTE_BYTES (likely photos, not a signature logo) are returned
+// apart, for the caller to send on or note. Files Resend won't send (a
+// blocked type, or more than FILES_MAX_BYTES in all) are refused before
+// anything is fetched. Then the attachments listing is read, page by page,
+// each file matched to its entry by id, and each file downloaded. A 5xx, a
+// 429 or no answer is thrown, so the webhook answers 500 and Resend retries;
+// a 4xx, or a file missing from the listing, comes back as a refusal for the
+// caller to report and act on. Server-only.
 
 import "server-only";
 import { Resend, type CreateEmailOptions } from "resend";
