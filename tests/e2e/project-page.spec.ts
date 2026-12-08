@@ -1608,6 +1608,39 @@ test("compose: Keep asks first, copies the address, saves it once the email has 
   await expect(c.keep(planner)).toHaveCount(0);
 });
 
+test("compose: Keep on two addresses asks once, naming both, and says the client gets a separate email about each", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const planner = stampedAddress("planner");
+  const mother = stampedAddress("mother");
+  const p = await newProject(adminRequest, "keep two");
+  const c = composer(page);
+  await page.goto(`${p.page}?tab=messages`);
+  for (const address of [planner, mother]) {
+    await addChip(c, address);
+    await c.keep(address).check();
+  }
+  await writePlain(c, "Your planner and family, copied");
+
+  // Saying no sends nothing and keeps nothing.
+  const asked: string[] = [];
+  page.once("dialog", (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await c.send.click();
+  await expect
+    .poll(() => asked)
+    .toEqual([
+      `${planner} and ${mother} will be copied on your emails from the site, and E2E gets a separate email about each of them.`,
+    ]);
+  expect(sentTo(await fakes.calls("resend"), p.email)).toEqual([]);
+  expect((await readProject(p.id, "cc_emails")).cc_emails).toEqual([]);
+});
+
 test("compose: a kept address is saved even when the client's note about it is refused, and the panel says to tell them", async ({
   adminRequest,
   adminPage: page,
@@ -1818,6 +1851,79 @@ test("compose: the questionnaire lead and link follow the Cc chips, both ways", 
   expect((await readProject(p.id, "cc_emails")).cc_emails).toEqual([]);
 });
 
+test("compose: a sentence of Julian's that opens like the unkeyed lead stays as written while the questionnaire lead and link follow the Cc chips", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const planner = stampedAddress("planner");
+  const p = await newProject(adminRequest, "own lead");
+  const c = composer(page);
+  const tabs = page.getByRole("navigation", { name: "Project" });
+  // The unkeyed lead's words before another link, at the end of the body.
+  const own = `Here it is: https://example.com/files/${p.id}/timeline.pdf`;
+  const ownLast = new RegExp(`${esc(`\n\n${own}`)}$`);
+
+  await page.goto(`${p.page}?tab=messages`);
+  await pickTemplate(c, "planning-kickoff", /time to plan/);
+  await c.body.fill(`${await c.body.inputValue()}\n\n${own}`);
+  await expect(c.body).toHaveValue(keyedLead(p.id));
+
+  // Drawn again from the kept email, with nobody in Cc.
+  await tabs.getByRole("link", { name: "Overview" }).click();
+  await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
+  await tabs.getByRole("link", { name: "Messages" }).click();
+  await expect(c.body).toHaveValue(ownLast);
+  await expect(c.body).toHaveValue(keyedLead(p.id));
+
+  // A chip added and taken off: the template's lead and link switch both
+  // ways, and the sentence stays as it was written.
+  await addChip(c, planner);
+  await expect(c.body).toHaveValue(bareLead(p.id));
+  await expect(c.body).not.toHaveValue(KEYED_TEXT);
+  await expect(c.body).toHaveValue(ownLast);
+  await removeChip(c, planner);
+  await expect(c.body).toHaveValue(keyedLead(p.id));
+  await expect(c.body).toHaveValue(ownLast);
+  await expect(c.body).not.toHaveValue(/already filled in with what I have: https:\/\/example\.com/);
+
+  await c.send.click();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible();
+  const sends = sentTo(await fakes.calls("resend"), p.email);
+  expect(sends).toHaveLength(1);
+  expect(String(sends[0].body?.text)).toContain(own);
+  expect(String(sends[0].body?.text)).toMatch(keyedLead(p.id));
+});
+
+test("compose: with a Cc, the keyed lead goes even when it no longer sits right before its link", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const planner = stampedAddress("planner");
+  const p = await newProject(adminRequest, "lead apart");
+  const c = composer(page);
+  const keyedWords = "It's already filled in with what I have:";
+
+  await page.goto(`${p.page}?tab=messages`);
+  await pickTemplate(c, "planning-kickoff", /time to plan/);
+  // The link moved to a line of its own under the lead.
+  await c.body.fill((await c.body.inputValue()).replace(`${keyedWords} `, `${keyedWords}\n`));
+  await expect(c.body).toHaveValue(new RegExp(`${esc(keyedWords)}\n\\S+/questionnaire/weddings\\?project=${p.id}&key=`));
+
+  await addChip(c, planner);
+  await expect(c.body).not.toHaveValue(KEYED_TEXT);
+  await expect(c.body).toHaveValue(new RegExp(`Here it is:\n\\S+/questionnaire/weddings\\?project=${p.id}(?![&\\w-])`));
+
+  await c.send.click();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible();
+  const sends = sentTo(await fakes.calls("resend"), p.email);
+  expect(sends).toHaveLength(1);
+  expect(String(sends[0].body?.text)).not.toMatch(KEYED_TEXT);
+});
+
 test("compose: a kept email follows the project's Cc list as it changes, and goes without the key while anyone is in Cc", async ({
   adminRequest,
   adminPage: page,
@@ -1899,6 +2005,52 @@ test("compose: changing the Cc after a refused send makes it a new email under a
   expect(firstKey).toBeTruthy();
   expect(secondKey).toBeTruthy();
   expect(secondKey).not.toBe(firstKey);
+});
+
+test("compose: ticking Keep after a send whose answer was lost sends it again under the same key, so it goes once", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const planner = stampedAddress("planner");
+  const p = await newProject(adminRequest, "keep retry");
+  const c = composer(page);
+  await page.goto(`${p.page}?tab=messages`);
+  await addChip(c, planner);
+  await writePlain(c, "Your planner, copied");
+
+  // The first send goes, but its answer is lost on the way back.
+  const keys: string[] = [];
+  await page.route("**/api/admin/send-email", async (route) => {
+    keys.push((route.request().postDataJSON() as { idempotencyKey: string }).idempotencyKey);
+    if (keys.length > 1) {
+      await route.continue();
+      return;
+    }
+    await route.fetch();
+    await route.fulfill({ status: 502, contentType: "text/plain", body: "Bad gateway" });
+  });
+  await c.send.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Couldn't send. Try again." })).toBeVisible();
+
+  // Keep ticked, then sent again: the same email, under the same key.
+  await c.keep(planner).check();
+  page.once("dialog", (d) => void d.accept());
+  await c.send.click();
+  await expect(
+    page.getByRole("status").filter({
+      hasText: `Sent to the client. To E2E, Cc ${planner}. Kept ${planner} on the project. E2E was emailed about it.`,
+    }),
+  ).toBeVisible();
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+
+  // One email, Cc the planner, and one note to the client about them.
+  const sends = sentTo(await fakes.calls("resend"), p.email);
+  expect(sends.filter((s) => ccOf(s).includes(planner))).toHaveLength(1);
+  expect(sends.filter((s) => String(s.body?.subject).startsWith(`I'm copying ${planner} on emails about `))).toHaveLength(1);
+  expect((await readProject(p.id, "cc_emails")).cc_emails).toEqual([planner]);
 });
 
 test("details: the people card sits above second photographer access, its fields and the date are described by their help, and the tab passes axe with chips on it", async ({

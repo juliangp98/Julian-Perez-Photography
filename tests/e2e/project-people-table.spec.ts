@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import {
   CC_MAX,
   isCouple,
+  isStudioAddress,
   PEOPLE_REFUSALS,
   peopleRefusal,
   personFor,
@@ -19,10 +20,11 @@ import { clientProjectLabel } from "../../src/lib/project-name";
 import { missingFunction } from "../../src/lib/missing-column";
 
 // The pure tables behind the people on a project (the partner and the Cc
-// list): who an address is, why one can't be saved, who an email to the
-// couple goes to, how a send is addressed, how each row's To and Cc line
-// reads, and the helpers that keep addresses, form keys and sign-in tokens
-// where they belong. No browser, no server, no store.
+// list): who an address is, why one can't be saved, whether it's the
+// studio's own, who an email to the couple goes to, how a send is addressed,
+// how each row's To and Cc line reads, and the helpers that keep addresses,
+// form keys and sign-in tokens where they belong. No browser, no server, no
+// store.
 
 const CLIENT = "avery@example.com";
 const PARTNER = "jordan@example.com";
@@ -155,6 +157,33 @@ test.describe("why an address can't be saved", () => {
     }
     // Another address at the personal address's domain is no one's.
     expect(refusal("friend@personal.example.test", "cc")).toBeNull();
+  });
+
+  test("whether an address is the studio's own: its addresses and its whole domains, in any case", () => {
+    // One of its addresses, in any case or spacing, bare or with a name.
+    for (const address of ["julian@studio.example.test", " JULIAN@Personal.Example.test ", "Julian Perez <NoReply@Studio.example.test>"]) {
+      expect(isStudioAddress(address, STUDIO), address).toBe(true);
+    }
+    // Any address on a studio domain or the inbound domain.
+    for (const address of ["someone@studio.example.test", "Someone@STUDIO.Example.Test", "reply+abc123@in.example.test"]) {
+      expect(isStudioAddress(address, STUDIO), address).toBe(true);
+    }
+    // A domain saved in capitals still matches.
+    expect(isStudioAddress("someone@studio.example.test", { addresses: [], domains: ["Studio.Example.TEST"] })).toBe(true);
+    // A subdomain that isn't the studio's, a domain that only ends like one,
+    // the personal address's domain, an outside address, and no address.
+    for (const address of [
+      "someone@mail.studio.example.test",
+      "someone@notstudio.example.test",
+      "friend@personal.example.test",
+      "events@venue.test",
+      "studio.example.test",
+      "",
+    ]) {
+      expect(isStudioAddress(address, STUDIO), address).toBe(false);
+    }
+    expect(isStudioAddress(undefined, STUDIO)).toBe(false);
+    expect(isStudioAddress(null, STUDIO)).toBe(false);
   });
 
   test("a sixth on the Cc list", () => {

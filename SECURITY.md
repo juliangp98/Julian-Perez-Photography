@@ -170,11 +170,11 @@ suspected of being exposed, and as part of a quarterly audit.
       single-project reads: the couple's own answers in full, and for a second
       photographer only the answers about the shoot (`shootAnswers()`). A
       second photographer reads a narrower projection
-      (`collaboratorSelect()`): no package, payment method or partner, and
-      only the links and files whose kind is marked for them in
-      `DOCUMENT_TYPES`. Keep
-      internal-only columns out of both when adding fields, mark a new link
-      kind `collaborator: false` unless a second photographer needs it, and
+      (`collaboratorSelect()`): no package, payment method or partner's
+      address (`partner_email`), and only the links and files whose kind is
+      marked for them in `DOCUMENT_TYPES`. Keep internal-only columns out of
+      both when adding fields, mark a new link kind `collaborator: false`
+      unless a second photographer needs it, and
       mark a new questionnaire field `booking: true` when it is about the
       tier, an add-on or a bundle. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
@@ -234,8 +234,10 @@ suspected of being exposed, and as part of a quarterly audit.
       never owns a project and is never read as the client: the sign-in
       lookup, the ownership filter and the forms don't read it. Neither the
       client nor the partner can change the people from the portal; only the
-      owner can, on the Details tab (`/api/admin/people`), each change
-      confirmed in the browser and noted in the activity log. One address
+      owner can: on the Details tab (`/api/admin/people`) or with Keep in
+      Compose (`/api/admin/send-email`), both through `savePeople`
+      (`src/lib/email/people-change.ts`), each change confirmed in the
+      browser and noted in the activity log. One address
       has one role on a project: the partner and the Cc list refuse anything
       that isn't one plain address (`plainAddress` in
       `src/lib/email/inbound.ts`), the client's address, each other's, a
@@ -422,18 +424,25 @@ suspected of being exposed, and as part of a quarterly audit.
       confirms it on the thread, and a second photographer's stays
       owner-only after confirming. A verified one from someone on the Cc
       list shows in the portal only when the client or the partner was on
-      it, and anything else is filed for the owner alone. Mail from someone
-      on a Cc list that their own open project or a copied client doesn't
-      place first is filed on the one open project whose list holds them
-      (or, with none open, the one lost one); on several open lists, or only
-      closed projects' lists, it isn't filed, and it never starts a new
-      inquiry. A
+      it, and anything else is filed for the owner alone. The sender's own
+      address in To or Cc is passed over, so copying themselves changes
+      nothing. Someone on an open project's Cc list who copies its client
+      or partner is filed on that project, unless they have an open project
+      of their own. Mail from someone on a Cc list that
+      their own open project or a copied client doesn't place first is
+      filed on the one open project whose list holds them (or, with none
+      open, the one lost one); on several open lists, or only closed
+      projects' lists, it isn't filed, and it never starts a new inquiry. A
       stranger's email starts a new inquiry only from a verified sender,
       through strict filters, at most five a day. Every address the Worker
       passes (From, To and Cc) is looked up only when it is a plain address
       (`plainAddress` in `src/lib/email/inbound.ts`), since postal-mime keeps
       a quoted local part as written, so an address can hold PostgREST's
-      filter syntax. Ownership is two equality queries, one on `email` and
+      filter syntax. A sender whose address isn't plain is filed only by
+      the filing address, a Message-ID it answers, or a client or partner
+      it copies in, and is otherwise turned away as having no sender
+      (`no-sender`), so it never starts a new inquiry. Ownership is two
+      equality queries, one on `email` and
       one on `partner_email` (`ownedRows` in `src/lib/clients.ts`), never an
       `.or()` on an address, and every lookup in an array column (the Cc
       lists, the second photographers) goes through `arrayHas`, whose filter

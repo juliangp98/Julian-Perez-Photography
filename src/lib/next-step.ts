@@ -3,8 +3,8 @@
 // with one button. A step that waits on the client says so, and its button is
 // the thing to do meanwhile (or none). The couple's writing counts whoever of
 // them wrote (the client or the partner), and the steps name the client by
-// their first name, as the Today list does. Pure, so the page and the specs
-// share it.
+// their first name, as the Today list does; only a held email's detail names
+// whoever of them sent it. Pure, so the page and the specs share it.
 
 import {
   CLIENT_STATUS_TERMINAL,
@@ -71,6 +71,10 @@ export type NextStepProject = {
   // When the newest email from the client's or the partner's address that
   // couldn't be verified came, held for the owner to check (heldFromClient).
   lastHeldAt?: string;
+  // Who of the couple sent that email, by first name, when it wasn't the
+  // client (the partner's). The step's detail names them; its title and key
+  // stay the client's, as Today's row.
+  heldFrom?: string;
   // The Today rows marked handled or snoozed (src/lib/today.ts): a client's
   // message marked handled there needs no answer here either.
   todayDismissed?: Record<string, string>;
@@ -214,7 +218,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     heldWaiting(p, closedAt) && !hiddenByMark(p.todayDismissed?.[heldKey(p.lastHeldAt ?? "")], today);
   const check = (): NextStep => ({
     title: `Check ${first}'s held reply`,
-    detail: `It came from ${first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but it couldn't be verified. Check on the thread that it's theirs.`,
+    detail: `It came from ${p.heldFrom ?? first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but it couldn't be verified. Check on the thread that it's theirs.`,
     action: { label: "Open the thread", href: tab("messages") },
     handled: heldKey(p.lastHeldAt ?? ""),
   });

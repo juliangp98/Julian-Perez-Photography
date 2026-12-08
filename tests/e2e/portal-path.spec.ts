@@ -1023,6 +1023,8 @@ test.describe("the partner and the Cc list in the portal", () => {
   }) => {
     const partner = stampedAddress("path partner");
     const p = await newProject(adminRequest, "partner view", { partner: { email: partner, name: "Sam Lane" } });
+    // Answers on file, so the questionnaire box shows.
+    await patchProject(p.id, { questionnaire_snapshot: "{}" });
     const page = await portalPage(partner);
     await page.goto("/portal/dashboard");
     await expect(page.locator(`a[href="/portal/projects/${p.id}"]`)).toBeVisible();
@@ -1034,6 +1036,13 @@ test.describe("the partner and the Cc list in the portal", () => {
     await expect(page.getByPlaceholder("Write to Julian…")).toBeVisible();
     await expect(page.getByRole("region", { name: "Call sheet" })).toHaveCount(0);
     await expect(page.getByText("Shared with you")).toHaveCount(0);
+    // Read from the partner's side: their partner is the client, and the
+    // questionnaire carries the project's details, not theirs.
+    const glance = page.getByRole("region", { name: "At a glance" });
+    await expect(glance).toContainText(p.name);
+    await expect(glance).not.toContainText("Sam Lane");
+    await expect(page.getByText("The project’s details carry over", { exact: false })).toBeVisible();
+    await expect(page.getByText("Your details here carry over", { exact: false })).toHaveCount(0);
     const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze();
     expect(scan.violations).toEqual([]);
   });
@@ -1081,6 +1090,21 @@ test.describe("the partner and the Cc list in the portal", () => {
     await expect(page.getByText("Linked.", { exact: true })).toHaveCount(0);
     expect((await readProject(own.id, "bundle_id")).bundle_id).toBeNull();
     expect((await readProject(couple.id, "bundle_id")).bundle_id).toBeNull();
+  });
+
+  test("a file the partner uploads is announced to the owner as the partner's", async ({ adminRequest, portalRequest, fakes }) => {
+    const partner = stampedAddress("path upload partner");
+    const p = await newProject(adminRequest, "partner upload", { partner: { email: partner, name: "Sam Lane" } });
+    const asPartner = await portalRequest(partner);
+    const attached = await asPartner.post("/api/portal/attach-document", {
+      data: { projectId: p.id, url: uniqueFile("portal/", "seating.pdf"), label: "Seating.pdf", type: "other" },
+    });
+    expect(attached.status()).toBe(200);
+    const alert = sentTo(await fakes.calls("resend"), OWNER).at(-1);
+    expect(alert?.body?.subject).toMatch(/^New file on .+: Seating\.pdf$/);
+    expect(String(alert?.body?.text)).toContain("The partner uploaded a file");
+    expect(String(alert?.body?.text)).toContain(`${partner} (partner) added "Seating.pdf"`);
+    expect(String(alert?.body?.text)).not.toContain("A client uploaded a file");
   });
 
   test("the partner's details form: no phone, their own name, the guest count and the project name, and the owner's notice names them", async ({

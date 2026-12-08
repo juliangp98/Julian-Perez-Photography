@@ -225,8 +225,10 @@ export function canConfirm(
   return personFor(m.fromAddr, people) !== undefined;
 }
 
-// A sender as the owner's thread names them: the display name, else the
-// address ("Riverside Venue <events@x.com>" → "Riverside Venue").
+// A second photographer as the owner's thread names them: the display name
+// their mail gave, else the address ("Sam Second <second@x.com>" → "Sam
+// Second"), and "Someone else" for a row with no sender. Anyone with no role
+// on the project reads by bare address instead (MessageThread).
 export function senderLabel(fromAddr?: string): string {
   if (!fromAddr) return "Someone else";
   const name = fromAddr.replace(/<[^>]*>/, "").replace(/"/g, "").trim();

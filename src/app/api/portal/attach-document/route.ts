@@ -7,7 +7,7 @@
 // project already lists is refused, so a leaked address can neither open that
 // file through the file route on the client's own project nor keep it from
 // being deleted with its entry. Julian is emailed about the file
-// (fire-and-forget).
+// (fire-and-forget), with the partner named as the partner.
 
 export const runtime = "nodejs";
 
@@ -63,12 +63,14 @@ export const POST = defineRoute({
       url: stored,
       uploadedBy: "client",
     });
+    // The partner is named as such, as the details notice names them.
+    const partner = owned.viewer.as === "partner";
     try {
       await notifyOwnerOfPortal({
         subject: `New file on ${projectDisplayName(owned)}: ${label}`,
-        heading: "A client uploaded a file",
+        heading: partner ? "The partner uploaded a file" : "A client uploaded a file",
         lines: [
-          `${session.email} added "${label}" (${documentTypeLabel(type ?? "other")}) to ${projectDisplayName(owned)} in the client portal.`,
+          `${session.email}${partner ? " (partner)" : ""} added "${label}" (${documentTypeLabel(type ?? "other")}) to ${projectDisplayName(owned)} in the client portal.`,
         ],
         cta: { label: "Open its links and files →", href: `${originOf(req)}/admin/projects/${projectId}?tab=links` },
       });

@@ -23,13 +23,14 @@ import ReleaseHeldReply from "./ReleaseHeldReply";
 // delivery note under its status. Each row names who wrote it, read from its
 // sender's address against the project as it is now: for the owner the
 // client by name, "Sam (partner)", "planner@x.com (Cc)", a second
-// photographer or anyone else by the name their mail gave (a person taken off
-// the project reads by address). A row the couple can't see is marked "Not
-// shown to the client": mail from anyone but the couple that their portal
-// doesn't show (a Cc person's mail the couple wasn't on, a second
-// photographer's, a stranger's), and his own mail that went out but that
-// they can't see (a Gmail reply filed when it reached only a venue). The
-// couple's own held mail shows only as held. Under the header, each row's
+// photographer by the name their mail gave, and anyone else (a stranger, a
+// person taken off the project) by their bare address rather than a header's
+// display name (a From line with no address in it reads as written). A row the couple can't see is marked "Not shown to the
+// client": mail from anyone but the couple that their portal doesn't show (a
+// Cc person's mail the couple wasn't on, a second photographer's, a
+// stranger's), and his own mail that went out but that they can't see (a
+// Gmail reply filed when it reached only a venue). The couple's own held
+// mail shows only as held. Under the header, each row's
 // "To: … · Cc: …" line (recipientLabels; `studio` is the studio's own
 // addresses, never the settings). On a held reply of his the owner can
 // release it to the people it was held for who are still on the project,
@@ -86,13 +87,21 @@ function heldSender(m: ClientMessage, people: ThreadPeople): string {
   return photographer ? alertSenderName(photographer, "photographer") : clientFirst(people.client);
 }
 
-// Who wrote an incoming row, as the owner reads it.
+// Who wrote an incoming row, as the owner reads it: the client by the
+// project's label, the partner as "Sam (partner)", a Cc person by address
+// with "(Cc)", a second photographer by the name their mail gave, and anyone
+// with no role on the project by their bare address, so a stranger's or a
+// removed person's own display name never names them. A row with no sender
+// reads "Someone else", and a From line that holds no address at all (a
+// forwarded block's "From: Riverside Venue") reads as written (senderLabel).
 function ownerSender(m: ClientMessage, people: People, clientLabel: string): string {
   const role = personFor(m.fromAddr, people);
   if (role === "client") return clientLabel;
   if (role === "partner" && people.partner) return `${partnerFirst(people.partner)} (partner)`;
-  if (role === "cc") return `${addressOf(m.fromAddr ?? "")} (Cc)`;
-  return senderLabel(m.fromAddr);
+  if (role === "photographer") return senderLabel(m.fromAddr);
+  const from = addressOf(m.fromAddr ?? "");
+  if (role === "cc") return `${from} (Cc)`;
+  return from.includes("@") ? from : senderLabel(m.fromAddr);
 }
 
 // Who wrote an incoming row, as one of the couple reads it: "You" for their

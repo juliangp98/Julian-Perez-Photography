@@ -56,7 +56,7 @@ import { heldFromClient, isConversation } from "@/lib/message-visibility";
 import { projectPeople } from "@/lib/project-people";
 import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
-import { isCurrent } from "@/lib/ai/project-context";
+import { fromPartner, isCurrent } from "@/lib/ai/project-context";
 import { logAddress } from "@/lib/email/inbound";
 
 export const metadata: Metadata = {
@@ -147,7 +147,11 @@ export default async function AdminProjectDetailPage({
   const conversation = messages.filter((m) => isConversation(m, people));
   const lastInAt = conversation.filter((m) => m.direction === "in").at(-1)?.sentAt;
   const lastOutAt = conversation.filter((m) => m.direction === "out").at(-1)?.sentAt;
-  const lastHeldAt = messages.filter((m) => heldFromClient(m, people)).at(-1)?.sentAt;
+  const held = messages.filter((m) => heldFromClient(m, people)).at(-1);
+  const lastHeldAt = held?.sentAt;
+  // Who of the couple sent it, when it was the partner, named as the drafter
+  // names a held reply: the next step's detail says so.
+  const heldFrom = held && people.partner && fromPartner(held, people) ? partnerFirst(people.partner) : undefined;
   const sent = sentTemplates(messages.map(sentEmail), record?.statusHistory);
   const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
   const currentSubject = thread ? threadSubject(thread.rows, thread.people) : undefined;
@@ -157,7 +161,7 @@ export default async function AdminProjectDetailPage({
   const drawnAt = Date.now();
   const next = record
     ? ownerNextStep(
-        { ...record, lastInAt, lastOutAt, lastHeldAt },
+        { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom },
         { today, sent, questionnaire: hasQuestionnaire, turnaroundDays: service?.turnaroundDays },
       )
     : undefined;

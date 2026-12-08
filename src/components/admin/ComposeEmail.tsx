@@ -39,7 +39,7 @@ import {
 } from "@/lib/email/email-pipeline";
 import { statusTitle } from "@/lib/labels";
 import { formatHumanDate } from "@/lib/field-format";
-import { notMovedLine, planEffectsLine, type SendEffectsPlan } from "@/lib/email/send-effects";
+import { listOf, notMovedLine, planEffectsLine, type SendEffectsPlan } from "@/lib/email/send-effects";
 import { inputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import { composeDraft } from "@/components/admin/compose-draft";
@@ -82,15 +82,6 @@ type KeptAnswer = { email: string; saved: boolean; notice: "sent" | "failed" | "
 // A reason as the end of a sentence.
 const ending = (reason: string) => (/[.!?]$/.test(reason) ? reason : `${reason}.`);
 
-// Names in a sentence: "a", "a and b", "a, b and c".
-function listed(items: string[]): string {
-  return items.length < 2 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-
-// The questionnaire tokens whose text differs between the keyed and the
-// unkeyed set, in the order they are swapped (the nudge holds the link).
-const FORM_TOKENS = ["questionnaireNudge", "questionnaireLead", "questionnaireUrl"] as const;
-
 // `from` replaced with `to` wherever it stands whole: never where it runs on
 // into a longer link (the bare questionnaire link is the start of the keyed
 // one).
@@ -100,9 +91,22 @@ function swap(text: string, from?: string, to?: string): string {
   return text.replace(new RegExp(`${escaped}(?![\\w&=%-])`, "g"), () => to);
 }
 
+// The questionnaire templates' lead with the link after it, as they write
+// them, when the set has both.
+function leadWithLink(set: Record<string, string | undefined>): string | undefined {
+  return set.questionnaireLead && set.questionnaireUrl
+    ? `${set.questionnaireLead} ${set.questionnaireUrl}`
+    : undefined;
+}
+
 // The body as the chips have it: with anyone in Cc, the keyed set's
 // questionnaire text still in it becomes the unkeyed set's; with nobody, the
-// reverse. Text that was changed by hand isn't touched.
+// reverse. Swapped in order: the nudge (which holds the link), the lead with
+// its link, then the link standing alone. The unkeyed lead ("Here it is:") is
+// everyday wording a sentence of Julian's or a draft's may hold, so it only
+// goes with its link. With a Cc, the keyed lead goes wherever it stands, so
+// no copy promises a form that's already filled in. Text that was changed by
+// hand isn't touched.
 function following(
   text: string,
   copied: boolean,
@@ -110,7 +114,13 @@ function following(
   unkeyed: Record<string, string | undefined>,
 ): string {
   const [from, to] = copied ? [keyed, unkeyed] : [unkeyed, keyed];
-  return FORM_TOKENS.reduce((t, k) => swap(t, from[k], to[k]), text);
+  const pairs: [string | undefined, string | undefined][] = [
+    [from.questionnaireNudge, to.questionnaireNudge],
+    [leadWithLink(from), leadWithLink(to)],
+    ...(copied ? [[keyed.questionnaireLead, unkeyed.questionnaireLead] as [string | undefined, string | undefined]] : []),
+    [from.questionnaireUrl, to.questionnaireUrl],
+  ];
+  return pairs.reduce((t, [a, b]) => swap(t, a, b), text);
 }
 
 // What the send changed, in a line after "Sent to the client."
@@ -358,10 +368,11 @@ export default function ComposeEmail({
       return;
     }
     // Keeping an address emails the client about it, so it's asked first.
+    // Each kept address gets its own email.
     if (
       keeping.length &&
       !window.confirm(
-        `${listed(keeping)} will be copied on your emails from the site, and ${clientFirst} gets an email naming them.`,
+        `${listOf(keeping)} will be copied on your emails from the site, and ${clientFirst} gets ${keeping.length > 1 ? "a separate email about each of them" : "an email naming them"}.`,
       )
     ) {
       return;
@@ -531,11 +542,13 @@ export default function ComposeEmail({
                   type="checkbox"
                   checked={keep.some((k) => same(k, address))}
                   onChange={(e) => {
+                    // Keep changes what's saved after the send, not the
+                    // email, so the send key stays: a retry after an answer
+                    // that never came back still sends once.
                     setTouched(true);
                     setKeep((k) =>
                       e.target.checked ? [...k.filter((a) => !same(a, address)), address] : k.filter((a) => !same(a, address)),
                     );
-                    newVersion();
                   }}
                   aria-describedby="compose-cc-keep-hint"
                 />

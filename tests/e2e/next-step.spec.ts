@@ -13,9 +13,9 @@ import { dayAgo, studioDayOf, studioToday } from "../../src/lib/field-format";
 // of client_last_contact.last_held_at, which the Today list reads), and the
 // step shares its rule and its key with Today's held-reply row, so marking
 // either one handled settles both. Both name the client by their first name,
-// whoever of the couple wrote. Confirming the email makes the step answering
-// it; an answer clears it. The rules are checked directly; the page and the
-// board against the test store.
+// whoever of the couple wrote; the step's detail names whoever sent it.
+// Confirming the email makes the step answering it; an answer clears it. The
+// rules are checked directly; the page and the board against the test store.
 
 const CLIENT = "avery@example.com";
 type Held = Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr">;
@@ -124,6 +124,19 @@ test("the held step and Today's held-reply row show together, under one key, and
     ownerNextStep(answered, { today: TODAY, sent: new Map([["proposal", "2026-11-01"]]), questionnaire: true }).title,
   ).toBe("Waiting on Avery's answer");
   expect(todayRows([answered], TODAY, () => ({ questionnaire: true }))).toEqual([]);
+
+  // Sent by the partner: the detail names them, while the title and the key
+  // stay the client's, as Today's row.
+  const partners = { ...base, heldFrom: "Sam" };
+  const partnersRow = todayRows([partners], TODAY, () => ({ questionnaire: true })).find((r) => r.rule === "held-reply");
+  expect(
+    ownerNextStep(partners, { today: TODAY, sent: new Map([["proposal", "2026-11-01"]]), questionnaire: true }),
+  ).toMatchObject({
+    title: "Check Avery's held reply",
+    detail: "It came from Sam's address yesterday, but it couldn't be verified. Check on the thread that it's theirs.",
+    handled: partnersRow?.key,
+  });
+  expect(partnersRow?.key).toBe(`held:${held}`);
 });
 
 const nextStep = (page: Page) => page.getByRole("region", { name: "Next step" });
@@ -243,7 +256,7 @@ test("the page and the board find the same held email, and marking it handled on
   await expect(boardRow).toHaveCount(0);
 });
 
-test("the partner's held email is the couple's: the page and the board name the client, and confirming it is the couple writing", async ({
+test("the partner's held email is the couple's: the step's title and the board name the client, its detail the partner, and confirming it is the couple writing", async ({
   adminRequest,
   adminPage: page,
 }) => {
@@ -283,13 +296,13 @@ test("the partner's held email is the couple's: the page and the board name the 
   await addMessage(p.id, { direction: "in", fromAddr: planner, ccAddr: p.email, sentAt: ago(18) });
   await addMessage(p.id, { direction: "in", status: "unverified", singleSender: true, fromAddr: planner, sentAt: ago(15) });
 
-  // The step and the row name the client, as for the client's own held
-  // email. The step's detail says the email came from the client's address
-  // even though it was the partner's.
+  // The step's title and the row name the client, as for the client's own
+  // held email; the step's detail names the partner, whose address it came
+  // from.
   await page.goto(projectPage);
   await expect(nextStep(page)).toContainText("Check E2E's held reply");
-  await expect(nextStep(page)).toContainText(`It came from E2E's address ${day(heldAt)}, but it couldn't be verified.`);
-  await expect(nextStep(page)).not.toContainText("Sam");
+  await expect(nextStep(page)).toContainText(`It came from Sam's address ${day(heldAt)}, but it couldn't be verified.`);
+  await expect(nextStep(page)).not.toContainText("E2E's address");
   await page.goto("/admin/projects");
   await expect(boardRow).toContainText(`E2E's reply is held, check it's theirs (${day(heldAt)})`);
   await expect(boardRow).not.toContainText("Sam");

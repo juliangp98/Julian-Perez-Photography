@@ -702,6 +702,20 @@ test.describe("with the test store", () => {
     expect(await projectsFor(unverified)).toEqual([]);
   });
 
+  // A "~" passes every From-line check but isn't in an address plainAddress
+  // accepts, so no lookup by address would ever find the sender again: a
+  // project made for it would take none of their later mail.
+  test("a verified stranger whose address isn't a plain one starts nothing", async ({ request }) => {
+    const odd = `e2e-direct~odd-${Date.now()}-${++seq}@evil.test`;
+    made.push(odd);
+    const res = await deliver(request, rawEmail({ from: odd, to: JULIAN, text: ASKING }), {
+      auth: cloudflareAuth("evil.test"),
+    });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, filed: false, reason: "no-sender" });
+    expect(await projectsFor(odd)).toEqual([]);
+  });
+
   test("a lead who emails first and then sends the questionnaire keeps one project", async ({ request }) => {
     const email = stranger("questionnaire");
     const first = await (
@@ -986,6 +1000,80 @@ test.describe("with the test store", () => {
       expect(await directRows(listed.id)).toEqual([]);
     });
 
+    test("a past client copying themselves is never filed on their own complete project", async ({
+      request,
+      adminRequest,
+      adminPage,
+    }) => {
+      const past = person("past self copy");
+      const own = await newProject(adminRequest, "Direct past self own", { email: past });
+      await patchProject(own.id, { status: "complete", updated_at: later(60_000) });
+      const listed = await newProject(adminRequest, "Direct past self listed", { cc: [past] });
+      const current = await newProject(adminRequest, "Direct past self current");
+
+      // A current client copied in after the sender's own address: the
+      // client's project, for Julian alone.
+      const copying = "Introducing my friends, and copying myself for my records.";
+      const first = await (
+        await deliver(request, rawEmail({ from: past, to: JULIAN, cc: [past, current.email], text: copying }))
+      ).json();
+      expect(first).toMatchObject({ filed: true, reason: "filed", projectId: current.id });
+      const [row] = await directRows(current.id);
+      expect(row).toMatchObject({
+        status: "received",
+        body_text: copying,
+        to_addr: JULIAN,
+        cc_addr: `${past}, ${current.email}`,
+      });
+      expect(await lastIn(current.id)).toBeNull();
+
+      // Only their own address copied in: the project whose Cc list holds them.
+      const alone = "A note on my sister's timeline, copied to myself.";
+      const second = await (await deliver(request, rawEmail({ from: past, to: JULIAN, cc: [past], text: alone }))).json();
+      expect(second).toMatchObject({ filed: true, reason: "filed", projectId: listed.id });
+      expect((await directRows(listed.id)).map((r) => r.body_text)).toEqual([alone]);
+      expect(await lastIn(listed.id)).toBeNull();
+
+      expect(await directRows(own.id)).toEqual([]);
+      expect(await lastIn(own.id)).toBeNull();
+      await adminPage.goto(`/admin/projects/${current.id}?tab=messages`);
+      await expect(rowOf(adminPage, copying)).toContainText("Not shown to the client");
+      await adminPage.goto(`/admin/projects/${listed.id}?tab=messages`);
+      await expect(rowOf(adminPage, alone)).toContainText("Not shown to the client");
+    });
+
+    test("someone on a Cc list copying a client with two open projects is filed on the one whose list holds them, where the client sees it", async ({
+      request,
+      adminRequest,
+      adminPage,
+      portalPage,
+    }) => {
+      const planner = person("planner two of theirs");
+      const listed = await newProject(adminRequest, "Direct cc older", { cc: [planner] });
+      const newer = await newProject(adminRequest, "Direct cc newer", { email: listed.email, serviceType: "portraiture" });
+      // The client's other project is the more recently updated one, so only
+      // the Cc list puts this one first.
+      await patchProject(newer.id, { updated_at: later(60_000) });
+      const text = "Sharing the ceremony run sheet with you both.";
+      const res = await (
+        await deliver(request, rawEmail({ from: `Priya Shah <${planner}>`, to: JULIAN, cc: [listed.email], text }))
+      ).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: listed.id });
+      expect(await directRows(newer.id)).toEqual([]);
+      const [row] = await directRows(listed.id);
+      expect(row).toMatchObject({ status: "received", body_text: text, to_addr: JULIAN, cc_addr: listed.email });
+      // It never counts as the couple writing.
+      expect(await lastIn(listed.id)).toBeNull();
+
+      await adminPage.goto(`/admin/projects/${listed.id}?tab=messages`);
+      await expect(rowOf(adminPage, text)).toContainText(`${planner} (Cc)`);
+      await expect(rowOf(adminPage, text)).not.toContainText("Not shown to the client");
+      const portal = await portalPage(listed.email);
+      await portal.goto(`/portal/projects/${listed.id}`);
+      await expect(rowOf(portal, text)).toBeVisible();
+      await expect(rowOf(portal, text)).toContainText(planner);
+    });
+
     test("someone on the Cc list writing with the client copied is shown to the client; a vendor not on it isn't, with the client or the partner copied", async ({
       request,
       adminRequest,
@@ -1034,8 +1122,14 @@ test.describe("with the test store", () => {
     });
 
     // A quoted local part can carry a filter's or an array's syntax, which a
-    // lookup by address must never read as its own: no address that isn't a
-    // plain one is looked up, so nothing is filed on anyone's project and
+    // lookup by address must never read as its own. A From line with a
+    // parenthesis isn't a plain From line, so that sender is refused
+    // (no-sender) before any lookup. The other crafted senders pass every
+    // From-line check, so each lookup receives them and skips an address that
+    // isn't a plain one; with nothing found, the sender is refused (no-sender)
+    // before the second-photographer check and the inquiry. Crafted addresses
+    // copied in are skipped the same way, so the plain sender beside them goes
+    // on to the inquiry check. Nothing is filed on anyone's project and
     // nothing fails.
     test("a sender or a copied address built to break a lookup files nowhere, and never fails", async ({
       request,
@@ -1047,22 +1141,32 @@ test.describe("with the test store", () => {
       });
       const startedAt = new Date(Date.now() - 60_000).toISOString();
       const filter = `"x),id.not.is.null,email.eq.(y"@evil.test`;
+      // The same filter with no parentheses, which a plain From line allows.
+      const plainFilter = `"x,id.not.is.null,email.eq.y"@evil.test`;
       const array = `"a,b}"@evil.test`;
-      // Signed for evil.test, so a sender there reads as verified and every
-      // lookup runs.
+      // Signed for evil.test, so a sender there reads as verified: only the
+      // address checks keep it from being filed or starting an inquiry.
       const evil =
         "mx.cloudflare.net; spf=pass smtp.mailfrom=bounce@evil.test; dkim=pass header.d=evil.test; dmarc=pass header.from=evil.test";
       const stamp = `${Date.now()}-${++seq}`;
-      const cases: { from: string; cc?: string[]; text: string }[] = [
-        { from: filter, text: `A filter in the sender ${stamp}.` },
-        { from: array, text: `An array in the sender ${stamp}.` },
-        { from: `Someone <${array}>`, text: `An array in a named sender ${stamp}.` },
-        { from: stranger("crafted copy"), cc: [filter, array], text: `Forwarding this along ${stamp}.` },
+      const cases: { from: string; cc?: string[]; text: string; reason?: string }[] = [
+        { from: filter, text: `A filter in the sender ${stamp}.`, reason: "no-sender" },
+        { from: plainFilter, text: `A filter in a plain From line ${stamp}.`, reason: "no-sender" },
+        { from: array, text: `An array in the sender ${stamp}.`, reason: "no-sender" },
+        { from: `Someone <${array}>`, text: `An array in a named sender ${stamp}.`, reason: "no-sender" },
+        // A plain sender at example.com, which the evil.test signature doesn't
+        // vouch for.
+        {
+          from: stranger("crafted-copy"),
+          cc: [filter, array],
+          text: `Forwarding this along ${stamp}.`,
+          reason: "not-an-inquiry:unverified",
+        },
       ];
       for (const c of cases) {
         const res = await deliver(request, rawEmail({ from: c.from, to: JULIAN, cc: c.cc, text: c.text }), { auth: evil });
         expect(res.status(), c.text).toBe(200);
-        expect(await res.json(), c.text).toMatchObject({ ok: true, filed: false });
+        expect(await res.json(), c.text).toMatchObject({ ok: true, filed: false, ...(c.reason ? { reason: c.reason } : {}) });
         // Not on this project, nor on anyone else's.
         const { data, error } = await testStore()!
           .from("client_messages")

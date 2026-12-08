@@ -241,15 +241,15 @@ test.describe("the partner's inquiry", () => {
     return (data ?? []) as { id: string; inquiry_message: string | null }[];
   };
 
-  test("posted with the project's id and the partner's email, it attaches there; the client's empty name and phone stay empty", async ({
+  test("posted with the project's id and the partner's email, it attaches there; the client's empty name and phone stay empty, and the partner's name is saved", async ({
     request,
     adminRequest,
     fakes,
   }) => {
     const partner = stampedAddress("inquire partner");
     const p = await newProject(adminRequest, "Inquire partner", { partner: { email: partner, name: "Sam Lane" } });
-    // A project that knows only the client's address.
-    await patchProject(p.id, { client_name: null, phone: null });
+    // A project that knows only the client's and the partner's addresses.
+    await patchProject(p.id, { client_name: null, phone: null, partner_name: null });
 
     const message = "Sam here, writing for the two of us about the wedding.";
     const res = await request.post("/api/inquire", {
@@ -266,11 +266,12 @@ test.describe("the partner's inquiry", () => {
     });
     expect(res.status()).toBe(200);
 
-    expect(await readProject(p.id, "email, client_name, phone, partner_email, inquiry_message")).toEqual({
+    expect(await readProject(p.id, "email, client_name, phone, partner_email, partner_name, inquiry_message")).toEqual({
       email: p.email,
       client_name: null,
       phone: null,
       partner_email: partner,
+      partner_name: "Sam Lane",
       inquiry_message: message,
     });
     // Attached, so the partner has no project of their own.
@@ -286,6 +287,27 @@ test.describe("the partner's inquiry", () => {
     expect(bccOf(confirmations[0])).toEqual([]);
     expect(String(confirmations[0].body?.subject)).toContain("Thanks for your inquiry");
     expect(sends.filter((c) => toOf(c).includes(p.email))).toEqual([]);
+  });
+
+  test("the partner's inquiry never saves the client's name as the partner's, and never replaces a saved one", async ({
+    request,
+    adminRequest,
+  }) => {
+    const partner = stampedAddress("inquire partner name");
+    const p = await newProject(adminRequest, "Inquire partner name", { partner: { email: partner } });
+    const post = (name: string) =>
+      request.post("/api/inquire", {
+        headers: ip(),
+        data: { name, email: partner, service: "weddings", message: "About our date.", project: p.id, hp_company: "" },
+      });
+
+    // The keyed link prefilled the client's name and the partner kept it.
+    expect((await post(` ${p.name.toUpperCase()} `)).status()).toBe(200);
+    expect(await readProject(p.id, "client_name, partner_name")).toEqual({ client_name: p.name, partner_name: null });
+
+    await patchProject(p.id, { partner_name: "Sam Lane" });
+    expect((await post("Someone Else")).status()).toBe(200);
+    expect(await readProject(p.id, "partner_name")).toEqual({ partner_name: "Sam Lane" });
   });
 
   test("posted with no project, the partner's email starts a project of their own", async ({

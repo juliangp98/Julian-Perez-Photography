@@ -819,6 +819,7 @@ export async function upsertClientFromInquiry(input: {
     referral?: string;
     inquiry_message?: string;
     partner_email?: string | null;
+    partner_name?: string | null;
   };
   let existing: FillRow | undefined;
 
@@ -826,7 +827,7 @@ export async function upsertClientFromInquiry(input: {
   // as its client or its partner, so a leaked completion link can't write
   // into someone else's record.
   if (input.projectId && isRecordId(input.projectId)) {
-    const row = await readFormProject<FillRow>(input.projectId, FILL, ", partner_email");
+    const row = await readFormProject<FillRow>(input.projectId, FILL, ", partner_email, partner_name");
     if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
       existing = row;
     }
@@ -843,12 +844,18 @@ export async function upsertClientFromInquiry(input: {
   if (existing?.id) {
     const patch: Record<string, unknown> = { updated_at: ts };
     // The partner's submit (by id, with their own address) never fills the
-    // client's own name, email or phone.
+    // client's own name, email or phone. Its name is the partner's, saved
+    // when none is yet, as the questionnaire does, unless it's the client's
+    // (a keyed link prefills the client's name).
     const partnerSubmit = sameAddress(existing.partner_email, email) && !sameAddress(existing.email, email);
     if (!partnerSubmit) {
       if (!existing.email) patch.email = email;
       if (!existing.client_name && input.name) patch.client_name = input.name;
       if (!existing.phone && input.phone) patch.phone = input.phone;
+    } else {
+      const name = input.name?.trim();
+      const clientName = existing.client_name?.trim().toLowerCase();
+      if (name && !existing.partner_name?.trim() && name.toLowerCase() !== clientName) patch.partner_name = name;
     }
     if (!existing.service_type && input.service) patch.service_type = input.service;
     if (!existing.event_date && input.eventDate) patch.event_date = input.eventDate;

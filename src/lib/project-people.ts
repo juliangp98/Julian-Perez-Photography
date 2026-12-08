@@ -5,10 +5,11 @@
 // project, read in this order: client, partner, second photographer, Cc
 // (owner addresses are checked before any of them). Also who an email to the
 // couple goes to, why an address can't be saved as the partner or on the Cc
-// list, how a person's projects rank when their mail is filed, and an address
-// list as a quoted Postgres array. Pure: no store, no settings, so the specs
-// and every server path share it. Client components read CC_MAX from
-// people-limits.ts instead, since this module reaches the mail parser.
+// list, whether an address is the studio's own, how a person's projects rank
+// when their mail is filed, and an address list as a quoted Postgres array.
+// Pure: no store, no settings, so the specs and every server path share it.
+// Client components read CC_MAX from people-limits.ts instead, since this
+// module reaches the mail parser.
 
 import { CC_FULL, CC_MAX } from "./people-limits";
 import { addressOf, plainAddress } from "./email/inbound";
@@ -160,12 +161,21 @@ export function peopleRefusal(
   const listed = people.cc.includes(a);
   if (role === "partner" && listed) return PEOPLE_REFUSALS.cc;
   if (photographer && people.photographers.some((p) => bare(p.email) === a)) return PEOPLE_REFUSALS.photographer;
-  const domain = a.split("@").pop() ?? "";
-  if (studio.addresses.some((s) => bare(s) === a) || studio.domains.some((d) => d.toLowerCase() === domain)) {
-    return PEOPLE_REFUSALS.studio;
-  }
+  if (isStudioAddress(a, studio)) return PEOPLE_REFUSALS.studio;
   if (role === "cc" && count && !listed && people.cc.length >= CC_MAX) return PEOPLE_REFUSALS.full;
   return null;
+}
+
+// Whether an address is the studio's own: one of its addresses, or any
+// address on one of its domains (`studio`, from studioMatch, which includes
+// the inbound domain). Compared bare and in lower case, and by the whole
+// domain, so a subdomain of a studio domain is not the studio's. A blank
+// address is no one's.
+export function isStudioAddress(address: string | null | undefined, studio: StudioMatch): boolean {
+  const a = bare(address);
+  if (!isAddress(a)) return false;
+  const domain = a.split("@").pop() ?? "";
+  return studio.addresses.some((s) => bare(s) === a) || studio.domains.some((d) => d.trim().toLowerCase() === domain);
 }
 
 // A person's projects in the order their mail is filed: their own open

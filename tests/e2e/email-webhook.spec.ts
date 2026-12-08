@@ -167,6 +167,14 @@ async function activityNotes(projectId: string): Promise<string[]> {
   return ((status_history ?? []) as { note?: string }[]).map((h) => h.note ?? "").filter(Boolean);
 }
 
+// The place in a project's activity log of the last entry with this note (-1
+// when there is none), counting every entry, as a suppression alert's key
+// counts them.
+async function noteAt(projectId: string, note: string): Promise<number> {
+  const { status_history } = await readProject(projectId, "status_history");
+  return ((status_history ?? []) as { note?: string }[]).map((h) => h.note).lastIndexOf(note);
+}
+
 // An activity note written as the site writes one (add_activity), standing in
 // for a save on the Details card, which would also email the client.
 async function noteOnProject(projectId: string, note: string) {
@@ -2938,7 +2946,7 @@ test.describe("filing from Gmail (log+)", () => {
     await expect(portal.getByRole("list", { name: "Messages" }).getByText("Vendors load in at noon.")).toBeVisible();
   });
 
-  test("mail filed from a vendor stays the owner's, named by its sender, and Julian's filed mail shows only when it was to the client", async ({
+  test("mail filed from a vendor stays the owner's, named by its bare address, and Julian's filed mail shows only when it was to the client", async ({
     adminRequest,
     adminPage,
     portalRequest,
@@ -2984,7 +2992,10 @@ test.describe("filing from Gmail (log+)", () => {
 
     await openThread(adminPage, p);
     const vendor = rowOn(adminPage, "Vendors load in at noon.");
-    await expect(vendor).toContainText("Riverside Venue");
+    // Someone with no role on the project reads by their address, never the
+    // display name their mail gave.
+    await expect(vendor).toContainText("events@venue.test · Filed from Gmail");
+    await expect(vendor).not.toContainText("Riverside Venue");
     await expect(vendor).toContainText("Not shown to the client");
 
     const client = await portalRequest(p.email);
@@ -4465,9 +4476,77 @@ test.describe("delivery events on a send with several recipients", () => {
     await noteOnProject(p.id, `Cc added: ${planner}.`);
     await postWebhook(adminRequest, suppressedEvent(second, planner));
     const again = deliveryAlerts(await fakes.calls("resend"));
-    expect(again.map(keyOf)).toEqual([key]);
+    // Keyed by the note that added the address back, too.
+    expect(again.map(keyOf)).toEqual([`${key}-${await noteAt(p.id, `Cc added: ${planner}.`)}`]);
     expect(again[0].status).toBe(200);
     expect((await activityNotes(p.id)).filter((n) => n === `Resend won't send to ${planner}.`)).toHaveLength(2);
+  });
+
+  test("a Cc address taken off, added back and suppressed again the same day is alerted again under a new key", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const planner = stampedAddress("planner");
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane", cc: [planner] });
+    const second = await compose(adminRequest, p, "A second email.");
+    const key = `suppressed-${p.id}-${mailHash(planner)}`;
+    const told = `Resend won't send to ${planner}.`;
+
+    await postWebhook(adminRequest, suppressedEvent(p.resendId, planner));
+
+    // The same day, while Resend still holds the first alert's key: the
+    // address taken off and added back, with the activity notes the Details
+    // card writes, then suppressed again.
+    await seedPeople(p.id, { cc: [] });
+    await noteOnProject(p.id, `Cc removed: ${planner}.`);
+    await seedPeople(p.id, { cc: [planner] });
+    await noteOnProject(p.id, `Cc added: ${planner}.`);
+    await postWebhook(adminRequest, suppressedEvent(second, planner));
+
+    const alerts = deliveryAlerts(await fakes.calls("resend"));
+    expect(alerts.map(keyOf)).toEqual([key, `${key}-${await noteAt(p.id, `Cc added: ${planner}.`)}`]);
+    expect(alerts.map((c) => c.status)).toEqual([200, 200]);
+    // Both went: Resend answers a key it already holds with the first id.
+    expect(new Set(alerts.map(responseId)).size).toBe(2);
+    expect(alerts.map((c) => c.body?.subject)).toEqual([`Resend won't send to ${planner}`, `Resend won't send to ${planner}`]);
+    expect((await activityNotes(p.id)).filter((n) => n === told)).toHaveLength(2);
+  });
+
+  test("a note about a longer address never stands for a shorter one: the shorter is alerted and noted, and the longer added back doesn't alert it again", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    // Two Cc addresses, the second the first with ".au" after it.
+    const planner = stampedAddress("planner");
+    const longer = `${planner}.au`;
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane", cc: [longer, planner] });
+    const second = await compose(adminRequest, p, "A second email.");
+    const toldNotes = async () => (await activityNotes(p.id)).filter((n) => n.startsWith("Resend won't send to "));
+
+    // The longer address suppressed first, then the shorter.
+    await postWebhook(adminRequest, suppressedEvent(p.resendId, longer));
+    await postWebhook(adminRequest, suppressedEvent(p.resendId, planner));
+    expect(await sendRow(p.resendId)).toMatchObject({
+      status_detail: `Didn't reach ${longer}: ${SUPPRESSED_DETAIL} Didn't reach ${planner}: ${SUPPRESSED_DETAIL}`,
+    });
+    const alerts = deliveryAlerts(await fakes.calls("resend"));
+    expect(alerts.map(keyOf)).toEqual([`suppressed-${p.id}-${mailHash(longer)}`, `suppressed-${p.id}-${mailHash(planner)}`]);
+    expect(alerts.map((c) => c.status)).toEqual([200, 200]);
+    expect(alerts.map((c) => c.body?.subject)).toEqual([`Resend won't send to ${longer}`, `Resend won't send to ${planner}`]);
+    expect(await toldNotes()).toEqual([`Resend won't send to ${longer}.`, `Resend won't send to ${planner}.`]);
+
+    // A day later, the longer address taken off and added back: that note
+    // puts only the longer one on the project, so the shorter one, suppressed
+    // again, isn't alerted again.
+    await fakes.reset();
+    await seedPeople(p.id, { cc: [planner] });
+    await noteOnProject(p.id, `Cc removed: ${longer}.`);
+    await seedPeople(p.id, { cc: [longer, planner] });
+    await noteOnProject(p.id, `Cc added: ${longer}.`);
+    await postWebhook(adminRequest, suppressedEvent(second, planner));
+    expect(await sendRow(second)).toMatchObject({ status_detail: `Didn't reach ${planner}: ${SUPPRESSED_DETAIL}` });
+    expect(deliveryAlerts(await fakes.calls("resend"))).toHaveLength(0);
+    expect(await toldNotes()).toEqual([`Resend won't send to ${longer}.`, `Resend won't send to ${planner}.`]);
   });
 
   test("Resend suppressing the partner or the client is noted without undoing Delivered, and each is alerted once, by who they are", async ({

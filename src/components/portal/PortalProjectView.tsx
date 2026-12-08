@@ -280,7 +280,11 @@ export default function PortalProjectView({
     record.package && { label: "Package", value: record.package },
     formatEventDate(record.eventDate) && { label: "Event date", value: formatEventDate(record.eventDate) },
     record.guestCount != null && { label: "Guest count", value: String(record.guestCount) },
-    record.partnerName && { label: "Partner", value: record.partnerName },
+    // The partner reads the client as their partner, as the note assistant does.
+    (asPartner ? record.clientName : record.partnerName) && {
+      label: "Partner",
+      value: (asPartner ? record.clientName : record.partnerName) ?? "",
+    },
     holdUntil && { label: "Date held until", value: formatHumanDate(holdUntil) },
     record.paymentMethod && { label: "Paying by", value: paymentMethodLabel(record.paymentMethod) },
   ].filter((f): f is { label: string; value: string } => !!f && !!f.value);
@@ -424,7 +428,7 @@ export default function PortalProjectView({
           (submitted || preparing) && (
             <QuestionnaireCallout
               groups={answerGroups}
-              description="Fill it out so I show up prepared. Your details here carry over, and anything you add goes straight back to this project."
+              description={`Fill it out so I show up prepared. ${asPartner ? "The project’s details" : "Your details here"} carry over, and anything you add goes straight back to this project.`}
               action={
                 preview
                   ? undefined

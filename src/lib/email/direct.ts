@@ -8,11 +8,16 @@
 //
 // The project, after the filing address and the Message-IDs it answers: the
 // sender's open project, their own before one they're the partner on; then a
-// project whose client or partner is copied in; then the project whose Cc
-// list holds the sender, when exactly one open one does (or, with none open,
-// exactly one lost one); then the sender's own newest project of any status.
+// project whose client or partner is copied in (an open project whose Cc list
+// holds the sender before any other, and never by the sender's own address);
+// then the project whose Cc list holds the sender, when exactly one open one
+// does (or, with none open, exactly one lost one); then the sender's newest
+// project of any status, their own before one they're the partner on.
 // Someone on several open Cc lists, or only on closed projects' lists, isn't
-// filed (cc-list), and someone on a Cc list is never a new inquiry.
+// filed (cc-list), and someone on a Cc list is never a new inquiry. A sender
+// whose address isn't a plain one (plainAddress) is never looked up itself:
+// it files only by the filing address, a Message-ID, or a client or partner
+// it copies in, and otherwise never starts anything (no-sender).
 
 import "server-only";
 import { createHash } from "node:crypto";
@@ -57,6 +62,7 @@ import {
   mailHash,
   mailKey,
   messageIds,
+  plainAddress,
   plainFromLine,
   senderVerified,
   singleSender,
@@ -67,6 +73,7 @@ import {
 import { capReached, inquiryProblem, INQUIRY_CAP } from "./inquiry-filter";
 import { studioMatch } from "./email-helpers";
 import { ownerAddress } from "./notify";
+import { isCouple, projectPeople } from "@/lib/project-people";
 import { assessInquiry } from "@/lib/ai/assess-inquiry";
 import { aiBasis } from "@/lib/ai/project-context";
 
@@ -221,29 +228,46 @@ export async function fileDirectMail(mail: DirectMail): Promise<DirectOutcome> {
   }
   // The sender's open project: their own, then one they're the partner on.
   if (!project) project = await openThreadProjectFor(mail.from);
+  // The sender's place on Cc lists, read once for the steps below.
+  const lists = project ? undefined : await ccProjectsFor(mail.from);
+  // The addresses copied in that may be a project's client or partner: not
+  // the studio's, and not the sender's own, which is looked up as the
+  // sender's (copied in, a past client's own address would find their closed
+  // project ahead of a Cc list and of anyone else copied).
+  const copied = recipients.filter((r) => r !== mail.from && !studioDomains.has(domainOf(r)));
+  if (!project && lists?.open.length && copied.length && recipients.length <= 5) {
+    // Someone on an open project's Cc list writing with that project's client
+    // or partner copied in: that project, where the couple may see it, over
+    // any other project of the client's.
+    const listed = await Promise.all(lists.open.map((id) => getThreadProject(id)));
+    project = listed.find((p) => !!p && copied.some((r) => isCouple(r, projectPeople(p)))) ?? null;
+  }
   if (!project && recipients.length <= 5) {
     // Someone writing with a project's client or partner copied in: on that
     // project's thread, for Julian only.
-    for (const r of recipients) {
-      if (studioDomains.has(domainOf(r))) continue;
+    for (const r of copied) {
       project = await threadProjectForSender(r);
       if (project) break;
     }
   }
   // The sender's place on Cc lists: one open project's list, or, with none
   // open, one lost one's. On several open lists it's anyone's guess.
-  const lists = project ? undefined : await ccProjectsFor(mail.from);
-  if (lists && lists.open.length > 1) return { filed: false, reason: "cc-list" };
+  if (!project && lists && lists.open.length > 1) return { filed: false, reason: "cc-list" };
   if (!project && lists) {
     const only = lists.open.length === 1 ? lists.open[0] : lists.lost.length === 1 ? lists.lost[0] : undefined;
     if (only) project = await getThreadProject(only);
   }
-  // A past client's note: their own newest project of any status.
+  // A past client's note: their newest project of any status, their own
+  // before one they're the partner on.
   if (!project) project = await newestThreadProjectFor(mail.from);
   if (project) return fileOn(project, mail);
   // Only on lost or closed projects' Cc lists: never a new inquiry.
   if (lists && (lists.lost.length || lists.closed.length)) return { filed: false, reason: "cc-list" };
 
+  // An address that isn't a plain one was looked up nowhere above, so who
+  // sent it can't be told: never a new inquiry, nor a project the Worker
+  // would never file to again.
+  if (!plainAddress(mail.from)) return { filed: false, reason: "no-sender" };
   // A second photographer writing fresh: which project is anyone's guess.
   if (await emailHasPortalAccess(mail.from)) return { filed: false, reason: "collaborator" };
   return newInquiry(mail, settings.contactEmail);

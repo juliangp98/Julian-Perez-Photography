@@ -53,7 +53,7 @@ import { getSiteSettings } from "@/lib/content";
 import { normalizeEmail, shiftDay, studioToday } from "@/lib/field-format";
 import { addressOf } from "@/lib/email/inbound";
 import { studioMatch, type StudioMatch } from "@/lib/email/email-helpers";
-import { PEOPLE_REFUSALS, projectPeople, type PeopleRecord } from "@/lib/project-people";
+import { isStudioAddress, PEOPLE_REFUSALS, projectPeople, type PeopleRecord } from "@/lib/project-people";
 import { OWNER_DOCUMENT_TYPES, PAYMENT_METHODS } from "@/lib/labels";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { applySendEffects } from "@/lib/email/apply-send";
@@ -90,10 +90,7 @@ function clientEmailRefusal(address: string, record: PeopleRecord, studio: Studi
   if (people.partner && addressOf(people.partner.email) === a) return PEOPLE_REFUSALS.partner;
   if (people.cc.includes(a)) return PEOPLE_REFUSALS.cc;
   if (people.photographers.some((p) => addressOf(p.email) === a)) return PEOPLE_REFUSALS.photographer;
-  const domain = a.split("@").pop() ?? "";
-  if (studio.addresses.some((s) => addressOf(s) === a) || studio.domains.some((d) => d.toLowerCase() === domain)) {
-    return PEOPLE_REFUSALS.studio;
-  }
+  if (isStudioAddress(a, studio)) return PEOPLE_REFUSALS.studio;
   return null;
 }
 

@@ -358,8 +358,13 @@ async function failureAlert(
 // The client, the partner or someone on the Cc list: once per project and
 // address, through the project's activity (a "Resend won't send to <address>."
 // note newer than the note that put the address on the project means he was
-// told), then that note. Anyone else: once per email and address, with no
-// note. An address that can't be told: once per email.
+// told), then that note. Its key names the project and the address, and,
+// when a note put the address on the project, that note's place in the
+// activity: Resend replays a key's first answer for a day and sends nothing,
+// so an address taken off, added back and suppressed again within the day
+// still alerts, while two events at once read the same activity and share a
+// key. Anyone else: once per email and address, with no note. An address that
+// can't be told: once per email.
 async function suppressionAlert(id: string, send: SendRecipients, about: string | undefined, origin: string) {
   const project = await getThreadProject(send.projectId);
   const label = project ? threadLabel(project) : "your project";
@@ -391,7 +396,8 @@ async function suppressionAlert(id: string, send: SendRecipients, about: string 
     return;
   }
   const record = await getClientFull(project.id);
-  if (toldOfSuppression(record?.statusHistory ?? [], about)) return;
+  const { told, added } = suppressionHistory(record?.statusHistory ?? [], about);
+  if (told) return;
   const lead = `Resend won't send to ${about} (it bounced or complained before), so`;
   const text =
     role === "client"
@@ -400,7 +406,7 @@ async function suppressionAlert(id: string, send: SendRecipients, about: string 
         ? `${lead} ${partnerFirst(people.partner)} isn't getting your emails on ${label}. Change or remove the partner's address in Details, or remove it from Resend's suppression list if it's right.`
         : `${lead} they aren't getting your emails on ${label}. Take them off the Cc list or fix the address.`;
   await alertOwner({
-    idempotencyKey: `suppressed-${project.id}-${addressHash(about)}`,
+    idempotencyKey: `suppressed-${project.id}-${addressHash(about)}${added < 0 ? "" : `-${added}`}`,
     subject: `Resend won't send to ${about}`,
     text: [text, "", link].join("\n"),
   });
@@ -415,26 +421,39 @@ async function suppressionAlert(id: string, send: SendRecipients, about: string 
 // address: "Resend won't send to <address>."
 const SUPPRESSED_NOTE = "Resend won't send to ";
 
-// Whether Julian was told already that Resend won't send to this address on
-// this project: its suppression note is newer than the last note that put
-// the address on the project (added to the Cc list, or saved as the
-// partner). Taking it off and adding it again means a new suppression is
-// told again.
-function toldOfSuppression(history: readonly { note?: string }[], address: string): boolean {
+// The partner change note's new address ("Partner email changed from <old>
+// to <new>.", the client's notice part possibly after it).
+const PARTNER_CHANGED = /^Partner email changed from \S+ to (\S+)\.(?: |$)/;
+
+// What a project's activity says about an address and Resend's suppression
+// list: `added`, the place of the last note that put the address on the
+// project (added to the Cc list, or saved as the partner), -1 when there is
+// none; `told`, whether a suppression note for it is newer than that, so
+// Julian was told already. Taking it off and adding it again means a new
+// suppression is told again. Addresses are compared whole, so a note about
+// x@a.co.uk never stands for x@a.co: the suppression note is matched exactly,
+// and a note that put an address on the project only when that note's
+// sentence ends with the address's full stop (the client's notice part can
+// follow it after a space).
+function suppressionHistory(
+  history: readonly { note?: string }[],
+  address: string,
+): { told: boolean; added: number } {
   let told = -1;
   let added = -1;
   history.forEach((entry, i) => {
     const note = entry.note ?? "";
-    if (note.startsWith(`${SUPPRESSED_NOTE}${address}.`)) told = i;
+    const opens = (sentence: string) => note === sentence || note.startsWith(`${sentence} `);
+    if (note === `${SUPPRESSED_NOTE}${address}.`) told = i;
     if (
-      note.startsWith(`Cc added: ${address}.`) ||
-      note.startsWith(`Partner email set to ${address}.`) ||
-      (note.startsWith("Partner email changed from ") && note.includes(` to ${address}.`))
+      opens(`Cc added: ${address}.`) ||
+      opens(`Partner email set to ${address}.`) ||
+      PARTNER_CHANGED.exec(note)?.[1] === address
     ) {
       added = i;
     }
   });
-  return told > added;
+  return { told: told > added, added };
 }
 
 // Resend's last_event for a sent email → the status it implies on a send

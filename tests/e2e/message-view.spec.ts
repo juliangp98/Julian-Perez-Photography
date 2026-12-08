@@ -16,14 +16,16 @@ import { threadSubject, type ThreadPeople, type ThreadRow } from "../../src/lib/
 // How a project's thread reads: web addresses become links, the couple (the
 // client and the partner) see only what passed between them and Julian, a
 // Cc person's mail only when one of them was on it, other senders are named
-// for the owner, Julian's answer from Gmail goes under the conversation's
-// subject, and mail the site sent itself is recognised. The rules are
-// checked directly; the store-backed specs read the owner's view of a
-// thread, View as client and the partner's portal: each row's To and Cc
-// line, who wrote each row as the project stands now, the "Not shown to the
-// client" marker, the confirm button naming the sender, and Release naming
-// the people a held reply still reaches, with anyone it won't under it.
-// Every partner and Cc address is stamped per run.
+// for the owner (a second photographer by the name their mail gave, anyone
+// with no role on the project by bare address), Julian's answer from Gmail
+// goes under the conversation's subject, and mail the site sent itself is
+// recognised. The rules are checked directly; the store-backed specs read
+// the owner's view of a thread, View as client and the partner's portal:
+// each row's To and Cc line, who wrote each row as the project stands now,
+// the "Not shown to the client" marker, the confirm button naming the
+// sender, and Release naming the people a held reply still reaches, with
+// anyone it won't under it. Every partner and Cc address is stamped per
+// run.
 
 const CLIENT = "Avery <Avery@Example.com>";
 
@@ -127,10 +129,10 @@ test("the partner writes as the client does; a Cc person's mail shows to the cou
   expect(isConversation(inRow({ kind: "inquiry", fromAddr: "sam@example.com" }), removed)).toBe(false);
 });
 
-test("someone else on the thread is named by their display name, else their address", () => {
-  expect(senderLabel("Riverside Venue <events@venue.com>")).toBe("Riverside Venue");
-  expect(senderLabel('"Sam Lee" <sam@x.com>')).toBe("Sam Lee");
-  expect(senderLabel("sam@x.com")).toBe("sam@x.com");
+test("a second photographer is named by the display name their mail gave, else their address", () => {
+  expect(senderLabel("Second Shooter <second@shooters.example.test>")).toBe("Second Shooter");
+  expect(senderLabel('"Second Shooter" <second@shooters.example.test>')).toBe("Second Shooter");
+  expect(senderLabel("second@shooters.example.test")).toBe("second@shooters.example.test");
   expect(senderLabel(undefined)).toBe("Someone else");
 });
 
@@ -489,12 +491,13 @@ test("Release names the people it reaches, and under it anyone it was held for w
   await expect(rowIn(page, "HELD-PARTNER").getByText(/^Not to /)).toHaveCount(0);
 });
 
-test("the partner's portal posts and inquiries count as the couple's until the partner is taken off, then read by address and stay the owner's", async ({
+test("the partner's mail, portal posts and inquiries count as the couple's until the partner is taken off, then read by bare address, as a stranger's mail does, and stay the owner's", async ({
   adminRequest: request,
   adminPage: page,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const partner = stampedAddress("partner");
+  const venue = stampedAddress("venue");
   const p = await newProject(request, "Partner posts", { partner: { email: partner, name: "Sam Lane" } });
   await addMessage(p.id, {
     direction: "in",
@@ -511,26 +514,53 @@ test("the partner's portal posts and inquiries count as the couple's until the p
     body: "PARTNER-INQUIRY We'd love an engagement session too.",
     sentAt: minute(2),
   });
+  // Mail rows keep the From line whole, the sender's own display name in it.
+  await addMessage(p.id, {
+    direction: "in",
+    kind: "reply",
+    fromAddr: `Sam Lane <${partner}>`,
+    toAddr: threadAddress(),
+    body: "PARTNER-MAIL Can we add a first look?",
+    sentAt: minute(3),
+  });
+  // Someone with no role on the project, the client copied.
+  await addMessage(p.id, {
+    direction: "in",
+    kind: "direct",
+    fromAddr: `Riverside Venue <${venue}>`,
+    toAddr: JULIAN,
+    ccAddr: p.email,
+    body: "VENUE-MAIL Load-in is at noon.",
+    sentAt: minute(4),
+  });
+  const partnerRows = ["PARTNER-POST", "PARTNER-INQUIRY", "PARTNER-MAIL"];
 
   await page.goto(ownerView(p.id));
   await expect(rowIn(page, "PARTNER-POST")).toContainText("Sam (partner) · Portal");
   await expect(rowIn(page, "PARTNER-INQUIRY")).toContainText("Sam (partner) · Inquiry form");
-  for (const row of ["PARTNER-POST", "PARTNER-INQUIRY"]) {
+  await expect(rowIn(page, "PARTNER-MAIL")).toContainText("Sam (partner) · Reply");
+  for (const row of partnerRows) {
     await expect(rowIn(page, row)).not.toContainText("Not shown to the client");
   }
+  // A stranger reads by bare address, never the name their mail gave.
+  await expect(rowIn(page, "VENUE-MAIL")).toContainText(`${venue} · Email to julian@ · Not shown to the client`);
+  await expect(rowIn(page, "VENUE-MAIL")).not.toContainText("Riverside Venue");
   await expect(nextStepOf(page)).toContainText("Answer E2E");
   await page.goto(clientView(p.id));
-  for (const row of ["PARTNER-POST", "PARTNER-INQUIRY"]) await expect(rowIn(page, row)).toBeVisible();
+  for (const row of partnerRows) await expect(rowIn(page, row)).toBeVisible();
+  await expect(rowIn(page, "VENUE-MAIL")).toHaveCount(0);
 
-  // Taken off: still on Julian's thread, by address, and nobody's writing.
+  // Taken off: still on Julian's thread, by bare address, and nobody's writing.
   await patchProject(p.id, { partner_email: null });
   await page.goto(ownerView(p.id));
   await expect(rowIn(page, "PARTNER-POST")).toContainText(`${partner} · Portal · Not shown to the client`);
   await expect(rowIn(page, "PARTNER-INQUIRY")).toContainText(`${partner} · Inquiry form · Not shown to the client`);
+  await expect(rowIn(page, "PARTNER-MAIL")).toContainText(`${partner} · Reply · Not shown to the client`);
+  for (const row of partnerRows) await expect(rowIn(page, row)).not.toContainText("Sam");
   await expect(nextStepOf(page)).not.toContainText("Answer E2E");
   await page.goto(clientView(p.id));
   await expect(page.getByText("Viewing as the client")).toBeVisible();
-  for (const row of ["PARTNER-POST", "PARTNER-INQUIRY"]) await expect(rowIn(page, row)).toHaveCount(0);
+  for (const row of partnerRows) await expect(rowIn(page, row)).toHaveCount(0);
 });
 
 test("a client's portal posts from an address they've since changed are read by that address and stop counting, as their mail from it does", async ({
