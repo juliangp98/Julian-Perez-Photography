@@ -1,16 +1,21 @@
 import type { APIRequestContext } from "@playwright/test";
-import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
+import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import {
   addMessage,
   clearSetting,
   newProject,
+  patchMessage,
   patchProject,
   putSetting,
   readMessage,
   readMessageByKey,
+  readMessages,
   readSetting,
+  stampedAddress,
+  testStore,
+  type PeopleSeed,
 } from "./support/test-store";
-import { receive, receivedKey, responseId, sentTo, startThread, VERIFIED } from "./support/inbound";
+import { receive, receivedKey, recipientsOf, responseId, sentTo, startThread, VERIFIED } from "./support/inbound";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 
@@ -254,6 +259,203 @@ test.describe("the alerts' Message-IDs", () => {
       expect(run.ok).toBe(true);
       expect(typeof run.settled).toBe("number");
     }
+  });
+});
+
+// The delivery check: a site send still at "sent" after two days (and within
+// the 30 days Resend keeps it) is settled from Resend's last_event, which the
+// fake answers per email id (script.lastEvents, "delivered" otherwise). On a
+// send with several recipients, or a Compose send (the owner's Bcc copy makes
+// two), last_event stands for the whole email, so it never sets a bounce or a
+// suppression: those leave the row at sent, which counts as gone, with a note
+// added once. A send to one recipient takes the event as its status, as
+// before, and no event the check reads clears a note the row already has.
+// Each row is moved just past the check's line (48 hours and 5 minutes ago)
+// so it is among the newest the check reads in the shared store, and each is
+// asserted on, never the run's `settled` count.
+test.describe("the daily delivery check", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const pastTheLine = () => new Date(Date.now() - (48 * 60 + 5) * 60_000).toISOString();
+
+  // A request's own address, so a test that sends many times stays under the
+  // routes' limits when it's run again on a server that's still up.
+  const freshIp = () => `10.252.${Math.floor(Math.random() * 250)}.${2 + Math.floor(Math.random() * 250)}`;
+
+  type Row = { id: string; resend_id: string; kind: string; status: string; to_addr: unknown; cc_addr: unknown };
+  const SENT_ROW = "id, resend_id, kind, status, to_addr, cc_addr";
+
+  // A Compose send on a fresh project, To the client (and the partner, Cc the
+  // list, when given), and its row on the thread.
+  async function composed(adminRequest: APIRequestContext, tag: string, people: PeopleSeed = {}) {
+    const p = await newProject(adminRequest, `Daily ${tag}`, people);
+    const res = await adminRequest.post("/api/admin/send-email", {
+      headers: { "x-forwarded-for": freshIp() },
+      data: { projectId: p.id, subject: "Your wedding", body: "Hi,\n\nA quick note.\n\nJulian" },
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    const resendId = String((await res.json()).id);
+    const row = (await readMessages(p.id, SENT_ROW)).find((r) => r.resend_id === resendId) as Row | undefined;
+    expect(row, `no row for ${resendId}`).toBeTruthy();
+    return { p, resendId, row: row! };
+  }
+
+  // An inquiry's confirmation on a fresh project: a site send to the client
+  // alone that isn't a Compose send, and its row on the thread.
+  async function confirmed(adminRequest: APIRequestContext, request: APIRequestContext, tag: string) {
+    const p = await newProject(adminRequest, `Daily ${tag}`);
+    const res = await request.post("/api/inquire", {
+      headers: { "x-forwarded-for": freshIp() },
+      data: { name: p.name, email: p.email, service: "weddings", project: p.id, message: "Is our date still open?" },
+    });
+    expect(res.status()).toBe(200);
+    const row = (await readMessages(p.id, SENT_ROW)).find((r) => r.kind === "confirmation") as Row | undefined;
+    expect(row, "no confirmation row").toBeTruthy();
+    expect(row!.resend_id).toBeTruthy();
+    return { p, resendId: String(row!.resend_id), row: row! };
+  }
+
+  const settledAs = (id: string) => readMessage(id, "status, status_detail");
+  const asked = async (fakes: Pick<Fakes, "calls">, id: string) =>
+    (await fakes.calls("resend")).filter((c) => c.method === "GET" && c.path === `/emails/${id}`).map((c) => c.status);
+
+  // When the owner last wrote on a project, as the board reads it.
+  async function lastOutAt(projectId: string): Promise<string | null> {
+    const db = testStore();
+    if (!db) throw new Error("The test store isn't configured (.env.test).");
+    const { data, error } = await db
+      .from("client_last_contact")
+      .select("last_out_at")
+      .eq("project_id", projectId)
+      .maybeSingle();
+    if (error) throw new Error(`Reading the last contact failed: ${error.message}`);
+    return (data?.last_out_at as string | null | undefined) ?? null;
+  }
+
+  test("a send to the client and the partner, with a Cc, that Resend reads as bounced stays sent with one note and still counts as Julian writing", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const { p, resendId, row } = await composed(adminRequest, "bounced", {
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner],
+    });
+    expect(recipientsOf(row.to_addr)).toEqual([p.email, partner]);
+    expect(recipientsOf(row.cc_addr)).toEqual([planner]);
+    const sentAt = pastTheLine();
+    await patchMessage(row.id, { sent_at: sentAt });
+    await fakes.script({ lastEvents: { [resendId]: "bounced" } });
+
+    await runCron(request);
+    expect(await asked(fakes, resendId)).toEqual([200]);
+    expect(await settledAs(row.id)).toEqual({ status: "sent", status_detail: "Didn't reach one of its recipients." });
+    // The next run asks again and adds nothing.
+    await runCron(request);
+    expect(await asked(fakes, resendId)).toEqual([200, 200]);
+    expect(await settledAs(row.id)).toEqual({ status: "sent", status_detail: "Didn't reach one of its recipients." });
+    // Left at sent, it still went: the board counts it as Julian writing.
+    const last = await lastOutAt(p.id);
+    expect(last).toBeTruthy();
+    expect(Date.parse(String(last))).toBe(Date.parse(sentAt));
+  });
+
+  test("on a send with several recipients or a Compose send, Resend's last event settles the row but never as a bounce or a suppression", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const several = (tag: string) =>
+      composed(adminRequest, tag, {
+        partner: { email: stampedAddress(`${tag} partner`), name: "Sam Lane" },
+        cc: [stampedAddress(`${tag} planner`)],
+      });
+    const cases = [
+      { event: "complained", send: await several("complained"), status: "delivered", detail: "One of its recipients marked it as spam." },
+      { event: "delivered", send: await several("delivered"), status: "delivered", detail: null },
+      { event: "opened", send: await several("opened"), status: "delivered", detail: null },
+      { event: "failed", send: await several("failed"), status: "failed", detail: null },
+      { event: "suppressed", send: await several("suppressed"), status: "sent", detail: "Didn't reach one of its recipients." },
+      { event: "delivery_delayed", send: await several("delayed"), status: "delayed", detail: null },
+      // To the client alone: the owner's Bcc copy makes two recipients.
+      { event: "bounced", send: await composed(adminRequest, "compose alone"), status: "sent", detail: "Didn't reach one of its recipients." },
+    ];
+    for (const c of cases) await patchMessage(c.send.row.id, { sent_at: pastTheLine() });
+    await fakes.script({ lastEvents: Object.fromEntries(cases.map((c) => [c.send.resendId, c.event])) });
+
+    await runCron(request);
+    for (const c of cases) {
+      expect(await asked(fakes, c.send.resendId), c.event).toEqual([200]);
+      expect(await settledAs(c.send.row.id), c.event).toEqual({ status: c.status, status_detail: c.detail });
+    }
+  });
+
+  test("a send to one recipient that isn't a Compose send still takes Resend's last event as its status, and keeps its note", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const bounced = await confirmed(adminRequest, request, "one bounced");
+    const delivered = await confirmed(adminRequest, request, "one delivered");
+    for (const c of [bounced, delivered]) {
+      expect(recipientsOf(c.row.to_addr)).toEqual([c.p.email]);
+      expect(recipientsOf(c.row.cc_addr)).toEqual([]);
+    }
+    const note = "Resend reported a delay earlier.";
+    await patchMessage(bounced.row.id, { sent_at: pastTheLine() });
+    await patchMessage(delivered.row.id, { sent_at: pastTheLine(), status_detail: note });
+    await fakes.script({ lastEvents: { [bounced.resendId]: "bounced", [delivered.resendId]: "delivered" } });
+
+    await runCron(request);
+    expect(await settledAs(bounced.row.id)).toEqual({ status: "bounced", status_detail: null });
+    expect(await settledAs(delivered.row.id)).toEqual({ status: "delivered", status_detail: note });
+  });
+
+  test("on a send with several recipients, a note the row already has stays when the check settles it", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const people = (tag: string) => ({
+      partner: { email: stampedAddress(`${tag} partner`), name: "Sam Lane" },
+      cc: [stampedAddress(`${tag} planner`)],
+    });
+    const delivered = await composed(adminRequest, "kept delivered", people("kept delivered"));
+    const bounced = await composed(adminRequest, "kept bounced", people("kept bounced"));
+    // A note from an earlier delivery event, naming the Cc address.
+    const noteFor = (send: typeof delivered) => `Didn't reach ${recipientsOf(send.row.cc_addr)[0]}: Mailbox full.`;
+    for (const send of [delivered, bounced]) {
+      await patchMessage(send.row.id, { sent_at: pastTheLine(), status_detail: noteFor(send) });
+    }
+    await fakes.script({ lastEvents: { [delivered.resendId]: "delivered", [bounced.resendId]: "bounced" } });
+
+    await runCron(request);
+    expect(await settledAs(delivered.row.id)).toEqual({ status: "delivered", status_detail: noteFor(delivered) });
+    expect(await settledAs(bounced.row.id)).toEqual({
+      status: "sent",
+      status_detail: `${noteFor(bounced)} Didn't reach one of its recipients.`,
+    });
+  });
+
+  test("a send older than the 30 days Resend keeps it isn't asked about, and stays as it is", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const old = await composed(adminRequest, "past the window");
+    const recent = await composed(adminRequest, "within the window");
+    await patchMessage(old.row.id, { sent_at: new Date(Date.now() - 31 * 86_400_000).toISOString() });
+    await patchMessage(recent.row.id, { sent_at: pastTheLine() });
+    await fakes.script({ lastEvents: { [old.resendId]: "delivered", [recent.resendId]: "delivered" } });
+
+    await runCron(request);
+    expect(await asked(fakes, old.resendId)).toEqual([]);
+    expect((await settledAs(old.row.id))?.status).toBe("sent");
+    // The one inside the window is asked about and settled on the same run.
+    expect(await asked(fakes, recent.resendId)).toEqual([200]);
+    expect((await settledAs(recent.row.id))?.status).toBe("delivered");
   });
 });
 

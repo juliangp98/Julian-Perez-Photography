@@ -1,5 +1,6 @@
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { patchProject, testStore } from "./support/test-store";
+import { bccOf, ccOf, toOf } from "./support/inbound";
+import { newProject, patchProject, readProject, stampedAddress, testStore } from "./support/test-store";
 
 // Submits the public inquiry form and asserts the success screen. The emails
 // it sends go to the fake Resend (see playwright.config.ts).
@@ -216,4 +217,96 @@ test("a questionnaire without a project link goes to the open project, not last 
   expect(rows).toHaveLength(2);
   expect(rows![0].questionnaire_snapshot).toBe('{"old":"answers"}');
   expect(String(rows![1].questionnaire_snapshot)).toContain("Soft / outdoor / golden hour");
+});
+
+// The project's link (its id) takes the partner's inquiry too: it attaches to
+// the couple's project and is read from the partner's side, so the client's
+// own name, email and phone are never filled from it, and the confirmation
+// goes to the partner alone. With no link the form matches by the sender's
+// own address only, so the partner gets a project of their own.
+test.describe("the partner's inquiry", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  // Each from its own address, so a rerun on a server still up stays under
+  // the inquiry limit.
+  const ip = () => ({
+    "x-forwarded-for": `10.252.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}`,
+  });
+  const ownProjects = async (email: string) => {
+    const { data, error } = await testStore()!
+      .from("client_records")
+      .select("id, inquiry_message")
+      .eq("email", email);
+    if (error) throw new Error(`Reading the test projects failed: ${error.message}`);
+    return (data ?? []) as { id: string; inquiry_message: string | null }[];
+  };
+
+  test("posted with the project's id and the partner's email, it attaches there; the client's empty name and phone stay empty", async ({
+    request,
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("inquire partner");
+    const p = await newProject(adminRequest, "Inquire partner", { partner: { email: partner, name: "Sam Lane" } });
+    // A project that knows only the client's address.
+    await patchProject(p.id, { client_name: null, phone: null });
+
+    const message = "Sam here, writing for the two of us about the wedding.";
+    const res = await request.post("/api/inquire", {
+      headers: ip(),
+      data: {
+        name: "Sam Lane",
+        email: partner,
+        phone: "(703) 555-0123",
+        service: "weddings",
+        message,
+        project: p.id,
+        hp_company: "",
+      },
+    });
+    expect(res.status()).toBe(200);
+
+    expect(await readProject(p.id, "email, client_name, phone, partner_email, inquiry_message")).toEqual({
+      email: p.email,
+      client_name: null,
+      phone: null,
+      partner_email: partner,
+      inquiry_message: message,
+    });
+    // Attached, so the partner has no project of their own.
+    expect(await ownProjects(partner)).toEqual([]);
+
+    // The confirmation goes to whoever wrote, alone; nothing goes to the
+    // client.
+    const sends = (await fakes.calls("resend")).filter((c) => c.method === "POST" && c.path === "/emails");
+    const confirmations = sends.filter((c) => toOf(c).includes(partner));
+    expect(confirmations).toHaveLength(1);
+    expect(toOf(confirmations[0])).toEqual([partner]);
+    expect(ccOf(confirmations[0])).toEqual([]);
+    expect(bccOf(confirmations[0])).toEqual([]);
+    expect(String(confirmations[0].body?.subject)).toContain("Thanks for your inquiry");
+    expect(sends.filter((c) => toOf(c).includes(p.email))).toEqual([]);
+  });
+
+  test("posted with no project, the partner's email starts a project of their own", async ({
+    request,
+    adminRequest,
+  }) => {
+    const partner = stampedAddress("inquire keyless partner");
+    const p = await newProject(adminRequest, "Inquire keyless", { partner: { email: partner, name: "Sam Lane" } });
+
+    const message = "Sam here, without the project's link.";
+    const res = await request.post("/api/inquire", {
+      headers: ip(),
+      data: { name: "Sam Lane", email: partner, service: "weddings", message, hp_company: "" },
+    });
+    expect(res.status()).toBe(200);
+
+    const own = await ownProjects(partner);
+    expect(own).toHaveLength(1);
+    expect(own[0].id).not.toBe(p.id);
+    expect(own[0].inquiry_message).toBe(message);
+    // The couple's project gained nothing.
+    expect((await readProject(p.id, "inquiry_message")).inquiry_message).toBeNull();
+  });
 });

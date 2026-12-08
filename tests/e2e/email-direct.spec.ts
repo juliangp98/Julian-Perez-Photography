@@ -1,15 +1,17 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { addMessage, newProject, patchProject, readMessage, testStore } from "./support/test-store";
+import { addMessage, newProject, patchProject, readMessage, stampedAddress, testStore } from "./support/test-store";
 import { cloudflareAuth, rawEmail } from "./support/mime";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 
 // Mail to julian@ (/api/email/direct): the Cloudflare Email Worker hands each
 // message over, raw, once it has gone on to Gmail. A client's email is filed
 // on their thread (theirs to see only when Cloudflare vouches for the sender),
-// a reply that names a thread message files there for Julian alone, a
-// stranger's photography question starts a new inquiry, and mail that isn't
-// anyone writing is left alone. Nothing is ever sent in answer.
+// and the partner's on the couple's thread as theirs; someone on a project's
+// Cc list is filed on that project for Julian alone; a reply that names a
+// thread message files there for Julian alone, a stranger's photography
+// question starts a new inquiry, and mail that isn't anyone writing is left
+// alone. Nothing is ever sent in answer.
 
 const JULIAN = "julian@julianperezphotography.com";
 const URL = "/api/email/direct";
@@ -22,6 +24,16 @@ const stranger = (tag: string) => {
   made.push(address);
   return address;
 };
+// A partner or a Cc address, stamped per run, and cleared like a stranger's
+// should a regression make an inquiry of it.
+const person = (tag: string) => {
+  const address = stampedAddress(`direct ${tag}`);
+  made.push(address);
+  return address;
+};
+// Reads like a photography inquiry, so only the filing rules keep it from
+// starting one.
+const ASKING = "Are you available for a family photo session in May? We'd love to see pricing.";
 
 function deliver(
   request: APIRequestContext,
@@ -738,5 +750,330 @@ test.describe("with the test store", () => {
       .eq("project_id", first.projectId)
       .eq("kind", "inquiry");
     expect(data).toEqual([{ kind: "inquiry", body_text: "Following up on my email: March 10 works best." }]);
+  });
+
+  // The people beside the client. The partner writes as the client does: their
+  // mail files on the couple's project, theirs to see, and counts as the
+  // couple writing, though an open project of their own comes first. Someone
+  // on a project's Cc list is filed on that project (its one open project, or
+  // with none open its one lost one), for Julian alone unless the couple was
+  // on the mail, and is never a new inquiry, even about a session of their
+  // own. On several open lists, or only on lost or closed ones, it isn't
+  // filed and stays in Julian's Gmail.
+  test.describe("people on a project", () => {
+    const rowOf = (page: Page, text: string) =>
+      page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
+    const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+    test("the partner's verified email files on the couple's project as theirs, and counts as the couple writing", async ({
+      request,
+      adminRequest,
+      adminPage,
+      portalPage,
+    }) => {
+      const partner = person("partner");
+      const p = await newProject(adminRequest, "Direct partner", { partner: { email: partner, name: "Sam Lane" } });
+      const text = "Could we add a second shooter for the ceremony?";
+      const res = await deliver(request, rawEmail({ from: `Sam Lane <${partner}>`, to: JULIAN, subject: "Ceremony", text }));
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toMatchObject({ ok: true, filed: true, reason: "filed", projectId: p.id });
+      const [row] = await directRows(p.id);
+      expect(row).toMatchObject({
+        status: "received",
+        from_addr: `Sam Lane <${partner}>`,
+        to_addr: JULIAN,
+        single_sender: true,
+        body_text: text,
+      });
+      expect(await lastIn(p.id)).toBeTruthy();
+
+      // Named as the partner on Julian's thread, and shown to the client.
+      await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+      await expect(rowOf(adminPage, text)).toContainText("Sam (partner)");
+      await expect(rowOf(adminPage, text)).not.toContainText("Not shown to the client");
+      const portal = await portalPage(p.email);
+      await portal.goto(`/portal/projects/${p.id}`);
+      await expect(rowOf(portal, text)).toBeVisible();
+      await expect(rowOf(portal, text)).toContainText("Sam");
+    });
+
+    test("the partner's email goes to an open project of their own first, and to the couple's over a lost one of their own", async ({
+      request,
+      adminRequest,
+    }) => {
+      const partner = person("partner own");
+      const couple = await newProject(adminRequest, "Direct partner couple", { partner: { email: partner, name: "Sam Lane" } });
+      const own = await newProject(adminRequest, "Direct partner own", { email: partner, serviceType: "portraiture" });
+      // The couple's project is the newer one, so only the ranking puts their own first.
+      await patchProject(couple.id, { updated_at: later(60_000) });
+      const first = await (await deliver(request, rawEmail({ from: partner, to: JULIAN, text: "About my headshots." }))).json();
+      expect(first).toMatchObject({ filed: true, reason: "filed", projectId: own.id });
+      expect(await directRows(couple.id)).toEqual([]);
+
+      // Their own lost lead comes after the couple's open project.
+      await patchProject(own.id, { status: "lost", updated_at: later(120_000) });
+      const second = await (await deliver(request, rawEmail({ from: partner, to: JULIAN, text: "About the wedding day." }))).json();
+      expect(second).toMatchObject({ filed: true, reason: "filed", projectId: couple.id });
+      expect((await directRows(own.id)).map((r) => r.body_text)).toEqual(["About my headshots."]);
+    });
+
+    // The portal invite's answer can quote its sign-in link with nothing
+    // written above it, so the whole email is kept: the link's token never is.
+    test("the partner's email quoting the portal invite with nothing above it is filed with the sign-in token removed", async ({
+      request,
+      adminRequest,
+    }) => {
+      const partner = person("partner invite");
+      const p = await newProject(adminRequest, "Direct partner invite", { partner: { email: partner, name: "Sam Lane" } });
+      const token = `e2e${Date.now()}.c2lnbmVkLWxpbms-${++seq}`;
+      const text = [
+        "On Mon, Dec 7, 2026 at 3:04 PM Julian Perez Photography <noreply@julianperezphotography.com> wrote:",
+        "> Hi, you're now on my client portal for your wedding, with E2E.",
+        "> Sign in to see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
+        `> Open the project → http://localhost:3000/portal/verify?token=${token}`,
+        "> This sign-in link expires in 20 minutes. For a fresh one, sign in at http://localhost:3000/portal with this address.",
+      ].join("\n");
+      const res = await (
+        await deliver(request, rawEmail({ from: partner, to: JULIAN, subject: "Re: Your client portal for your wedding", text }))
+      ).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: p.id });
+      const [row] = await directRows(p.id);
+      expect(row.status).toBe("received");
+      expect(row.body_text).toContain("http://localhost:3000/portal/verify?token=removed");
+      expect(row.body_text).toContain("sign in at http://localhost:3000/portal with this address.");
+      expect(row.body_text).not.toContain(token);
+    });
+
+    test("someone on one open project's Cc list writing fresh is filed there for Julian alone, never as a new inquiry", async ({
+      request,
+      adminRequest,
+      adminPage,
+      portalPage,
+    }) => {
+      const planner = person("planner");
+      const p = await newProject(adminRequest, "Direct cc one", { cc: [planner] });
+      // About a session of their own, which still isn't a new lead.
+      const res = await (await deliver(request, rawEmail({ from: `Priya Shah <${planner}>`, to: JULIAN, text: ASKING }))).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: p.id });
+      expect(await projectsFor(planner)).toEqual([]);
+      const [row] = await directRows(p.id);
+      expect(row).toMatchObject({ status: "received", body_text: ASKING, to_addr: JULIAN, cc_addr: null });
+      // It never counts as the couple writing, so Today has nothing new from it.
+      expect(await lastIn(p.id)).toBeNull();
+
+      await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+      await expect(rowOf(adminPage, ASKING)).toContainText(`${planner} (Cc)`);
+      await expect(rowOf(adminPage, ASKING)).toContainText("Not shown to the client");
+      const portal = await portalPage(p.email);
+      await portal.goto(`/portal/projects/${p.id}`);
+      await expect(portal.getByText(ASKING)).toHaveCount(0);
+    });
+
+    test("someone on two open projects' Cc lists isn't filed, and isn't a new inquiry", async ({ request, adminRequest }) => {
+      const planner = person("planner two");
+      const a = await newProject(adminRequest, "Direct cc two a", { cc: [planner] });
+      const b = await newProject(adminRequest, "Direct cc two b", { cc: [planner] });
+      const res = await deliver(request, rawEmail({ from: planner, to: JULIAN, text: ASKING }));
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, filed: false, reason: "cc-list" });
+      expect(await projectsFor(planner)).toEqual([]);
+      expect(await directRows(a.id)).toEqual([]);
+      expect(await directRows(b.id)).toEqual([]);
+    });
+
+    test("a past client on an open project's Cc list is filed there, not on their own complete project", async ({
+      request,
+      adminRequest,
+      adminPage,
+    }) => {
+      const past = person("past client");
+      const own = await newProject(adminRequest, "Direct past own", { email: past });
+      await patchProject(own.id, { status: "complete", updated_at: later(60_000) });
+      const couple = await newProject(adminRequest, "Direct past couple", { cc: [past] });
+      const text = "So glad you're photographing my sister's day. A quick note on the timeline.";
+      const res = await (await deliver(request, rawEmail({ from: past, to: JULIAN, text }))).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: couple.id });
+      expect(await directRows(own.id)).toEqual([]);
+      expect(await lastIn(own.id)).toBeNull();
+      expect(await lastIn(couple.id)).toBeNull();
+      await adminPage.goto(`/admin/projects/${couple.id}?tab=messages`);
+      await expect(rowOf(adminPage, text)).toContainText("Not shown to the client");
+    });
+
+    test("someone only on a complete project's Cc list isn't filed, and isn't a new inquiry", async ({
+      request,
+      adminRequest,
+    }) => {
+      const planner = person("planner closed");
+      const p = await newProject(adminRequest, "Direct cc closed", { cc: [planner] });
+      await patchProject(p.id, { status: "complete" });
+      const res = await deliver(request, rawEmail({ from: planner, to: JULIAN, text: ASKING }));
+      expect(await res.json()).toEqual({ ok: true, filed: false, reason: "cc-list" });
+      expect(await projectsFor(planner)).toEqual([]);
+      expect(await directRows(p.id)).toEqual([]);
+    });
+
+    test("Cc lists on an open and a lost project file on the open one; on one lost one alone, there; on two lost ones, nowhere", async ({
+      request,
+      adminRequest,
+    }) => {
+      // An active project's list and a lost one's: the active one, though the lost one is newer.
+      const a = person("planner active");
+      const active = await newProject(adminRequest, "Direct cc active", { cc: [a] });
+      const lostToo = await newProject(adminRequest, "Direct cc lost too", { cc: [a] });
+      await patchProject(lostToo.id, { status: "lost", updated_at: later(60_000) });
+      expect(await (await deliver(request, rawEmail({ from: a, to: JULIAN, text: ASKING }))).json()).toMatchObject({
+        filed: true,
+        reason: "filed",
+        projectId: active.id,
+      });
+      expect(await directRows(lostToo.id)).toEqual([]);
+
+      // One lost project's list and no open one: that project.
+      const b = person("planner lost");
+      const lost = await newProject(adminRequest, "Direct cc lost", { cc: [b] });
+      await patchProject(lost.id, { status: "lost" });
+      expect(await (await deliver(request, rawEmail({ from: b, to: JULIAN, text: ASKING }))).json()).toMatchObject({
+        filed: true,
+        reason: "filed",
+        projectId: lost.id,
+      });
+
+      // Two lost projects' lists: neither, and still no new inquiry.
+      const c = person("planner two lost");
+      const one = await newProject(adminRequest, "Direct cc lost one", { cc: [c] });
+      const two = await newProject(adminRequest, "Direct cc lost two", { cc: [c] });
+      await patchProject(one.id, { status: "lost" });
+      await patchProject(two.id, { status: "lost" });
+      expect(await (await deliver(request, rawEmail({ from: c, to: JULIAN, text: ASKING }))).json()).toEqual({
+        ok: true,
+        filed: false,
+        reason: "cc-list",
+      });
+      expect(await directRows(one.id)).toEqual([]);
+      expect(await directRows(two.id)).toEqual([]);
+      for (const address of [a, b, c]) expect(await projectsFor(address), address).toEqual([]);
+    });
+
+    test("a past client with no open project, writing with a current client copied, is filed on the current client's project for Julian alone", async ({
+      request,
+      adminRequest,
+      adminPage,
+    }) => {
+      const past = person("past copy");
+      const own = await newProject(adminRequest, "Direct past copy own", { email: past });
+      await patchProject(own.id, { status: "complete", updated_at: later(60_000) });
+      const current = await newProject(adminRequest, "Direct past copy current");
+      const text = "Introducing you to my friends, who loved our photos.";
+      const res = await (await deliver(request, rawEmail({ from: past, to: JULIAN, cc: [current.email], text }))).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: current.id });
+      expect(await directRows(own.id)).toEqual([]);
+      const [row] = await directRows(current.id);
+      expect(row).toMatchObject({ status: "received", body_text: text, to_addr: JULIAN, cc_addr: current.email });
+      expect(await lastIn(current.id)).toBeNull();
+      await adminPage.goto(`/admin/projects/${current.id}?tab=messages`);
+      await expect(rowOf(adminPage, text)).toContainText("Not shown to the client");
+    });
+
+    test("a client copied in comes before the sender's own place on a Cc list", async ({ request, adminRequest }) => {
+      const planner = person("planner copying");
+      const listed = await newProject(adminRequest, "Direct cc listed", { cc: [planner] });
+      const copied = await newProject(adminRequest, "Direct cc copied");
+      const res = await (
+        await deliver(request, rawEmail({ from: planner, to: JULIAN, cc: [copied.email], text: "Copying you on the venue's floor plan." }))
+      ).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: copied.id });
+      expect(await directRows(listed.id)).toEqual([]);
+    });
+
+    test("someone on the Cc list writing with the client copied is shown to the client; a vendor not on it isn't, with the client or the partner copied", async ({
+      request,
+      adminRequest,
+      adminPage,
+      portalPage,
+    }) => {
+      const partner = person("shown partner");
+      const planner = person("shown planner");
+      const p = await newProject(adminRequest, "Direct cc shown", {
+        partner: { email: partner, name: "Sam Lane" },
+        cc: [planner],
+      });
+      const shared = "Sharing the updated timeline with you both.";
+      const florist = "The florist here, copying the couple on the delivery time.";
+      const caterer = "The caterer here, copying the partner on the tasting.";
+      for (const [from, cc, text] of [
+        [`Priya Shah <${planner}>`, p.email, shared],
+        [`Florist <${stranger("florist")}>`, p.email, florist],
+        // The partner copied in finds the couple's project as the client does.
+        [`Caterer <${stranger("caterer")}>`, partner, caterer],
+      ]) {
+        const res = await (await deliver(request, rawEmail({ from, to: JULIAN, cc: [cc], text }))).json();
+        expect(res, text).toMatchObject({ filed: true, reason: "filed", projectId: p.id });
+      }
+      // Who else each went to is kept on the row.
+      expect((await directRows(p.id)).map((r) => [r.body_text, r.status, r.to_addr, r.cc_addr])).toEqual([
+        [shared, "received", JULIAN, p.email],
+        [florist, "received", JULIAN, p.email],
+        [caterer, "received", JULIAN, partner],
+      ]);
+      // None of it is the couple writing.
+      expect(await lastIn(p.id)).toBeNull();
+
+      await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+      await expect(rowOf(adminPage, shared)).toContainText(`${planner} (Cc)`);
+      await expect(rowOf(adminPage, shared)).not.toContainText("Not shown to the client");
+      for (const text of [florist, caterer]) {
+        await expect(rowOf(adminPage, text)).toContainText("Not shown to the client");
+      }
+      const portal = await portalPage(p.email);
+      await portal.goto(`/portal/projects/${p.id}`);
+      await expect(rowOf(portal, shared)).toBeVisible();
+      await expect(rowOf(portal, shared)).toContainText(planner);
+      await expect(portal.getByText(florist)).toHaveCount(0);
+      await expect(portal.getByText(caterer)).toHaveCount(0);
+    });
+
+    // A quoted local part can carry a filter's or an array's syntax, which a
+    // lookup by address must never read as its own: no address that isn't a
+    // plain one is looked up, so nothing is filed on anyone's project and
+    // nothing fails.
+    test("a sender or a copied address built to break a lookup files nowhere, and never fails", async ({
+      request,
+      adminRequest,
+    }) => {
+      const p = await newProject(adminRequest, "Direct crafted", {
+        partner: { email: person("crafted partner") },
+        cc: [person("crafted planner")],
+      });
+      const startedAt = new Date(Date.now() - 60_000).toISOString();
+      const filter = `"x),id.not.is.null,email.eq.(y"@evil.test`;
+      const array = `"a,b}"@evil.test`;
+      // Signed for evil.test, so a sender there reads as verified and every
+      // lookup runs.
+      const evil =
+        "mx.cloudflare.net; spf=pass smtp.mailfrom=bounce@evil.test; dkim=pass header.d=evil.test; dmarc=pass header.from=evil.test";
+      const stamp = `${Date.now()}-${++seq}`;
+      const cases: { from: string; cc?: string[]; text: string }[] = [
+        { from: filter, text: `A filter in the sender ${stamp}.` },
+        { from: array, text: `An array in the sender ${stamp}.` },
+        { from: `Someone <${array}>`, text: `An array in a named sender ${stamp}.` },
+        { from: stranger("crafted copy"), cc: [filter, array], text: `Forwarding this along ${stamp}.` },
+      ];
+      for (const c of cases) {
+        const res = await deliver(request, rawEmail({ from: c.from, to: JULIAN, cc: c.cc, text: c.text }), { auth: evil });
+        expect(res.status(), c.text).toBe(200);
+        expect(await res.json(), c.text).toMatchObject({ ok: true, filed: false });
+        // Not on this project, nor on anyone else's.
+        const { data, error } = await testStore()!
+          .from("client_messages")
+          .select("id, project_id")
+          .eq("kind", "direct")
+          .gte("sent_at", startedAt)
+          .eq("body_text", c.text);
+        expect(error, c.text).toBeNull();
+        expect(data, c.text).toEqual([]);
+      }
+      expect(await directRows(p.id)).toEqual([]);
+    });
   });
 });

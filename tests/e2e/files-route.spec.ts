@@ -1,7 +1,8 @@
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import { test, expect, hasTestStore, magicLinkFor, ADMIN_EMAIL, type Fakes } from "./support/fixtures";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
-import { newProject, patchProject } from "./support/test-store";
+import { newProject, patchProject, seedPeople, stampedAddress } from "./support/test-store";
+import { ccTo, sentTo } from "./support/inbound";
 import {
   SERVED_PREFIXES,
   UPLOAD_KINDS,
@@ -26,8 +27,10 @@ import { shootAnswers } from "../../src/lib/questionnaire-digest";
 // type and name each download is served with. Then the route itself: a signed-
 // out visitor is sent to sign in, to the portal or the studio, and comes back
 // to the file, and, over the test store, who opens which of a project's files,
-// how each is served, and what a refusal says. Every file is seeded in the Blob stand-in at an address of its
-// own.
+// how each is served, and what a refusal says. The couple open the same
+// files: the partner saved on a project as the client does, until they're
+// taken off it; an address on its Cc list never signs in, so never opens one.
+// Every file is seeded in the Blob stand-in at an address of its own.
 //
 // The route checks the owner's session first, and adminRequest and
 // portalRequest share one cookie jar (as adminPage and portalPage share
@@ -475,6 +478,52 @@ test.describe("who opens a project's files", () => {
     // them aren't the client's to open; their page lists them by name.
     await expectRefused(await open(client, p.link(p.inspiration)));
     await expectRefused(await open(client, `/files/${p.id}/0123456789abcdef`));
+  });
+
+  test("the partner opens the couple's links and files as the client does, never the questionnaire uploads, until moved to the Cc list", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await weddingWithFiles(adminRequest, fakes, "partner");
+    const partner = stampedAddress("files partner");
+    await seedPeople(p.id, { partner: { email: partner, name: "Sam Lane" } });
+    const sam = (await portalPage(partner)).request;
+    for (const file of [p.upload, p.moodboard, p.contract, p.timeline, p.plan]) {
+      await expectServed(await open(sam, p.link(file)), file);
+    }
+    // The answers' uploads aren't the couple's to open, whoever of them asks.
+    await expectRefused(await open(sam, p.link(p.inspiration)));
+    await expectRefused(await open(sam, `/files/${p.id}/0123456789abcdef`));
+
+    // Taken off as the partner and put on the Cc list: the same session opens
+    // none of them at its next request.
+    await patchProject(p.id, { partner_email: null, cc_emails: [partner] });
+    for (const file of [p.upload, p.moodboard, p.contract, p.timeline, p.plan, p.inspiration]) {
+      await expectRefused(await open(sam, p.link(file)));
+    }
+  });
+
+  test("an address on the Cc list gets no sign-in link, so a file link only sends it to sign in", async ({
+    adminRequest,
+    page,
+    fakes,
+  }) => {
+    const p = await weddingWithFiles(adminRequest, fakes, "cc");
+    const planner = stampedAddress("files planner");
+    await seedPeople(p.id, { cc: [planner] });
+    const path = p.link(p.contract);
+    const asked = await page.request.post("/api/portal/request-link", {
+      data: { email: planner, hp_company: "", next: path },
+    });
+    expect(asked.status()).toBe(200);
+    const calls = await fakes.calls("resend");
+    expect(sentTo(calls, planner)).toEqual([]);
+    expect(ccTo(calls, planner)).toEqual([]);
+    const res = await open(page.request, path);
+    expect(res.status()).toBe(307);
+    expect(new URL(res.headers()["location"] ?? "").searchParams.get("from")).toBe(path);
+    expect(await fileReads(fakes)).toBe(0);
   });
 
   test("another client, signed in, gets the same 404 for each of them", async ({ adminRequest, portalPage, fakes }) => {

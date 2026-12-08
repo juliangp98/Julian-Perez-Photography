@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { expect, FAKE_PROVIDERS_URL, type FakeCall, type Fakes } from "./fixtures";
-import { patchProject, readProject } from "./test-store";
+import { patchProject, readProject, seedPeople, type PeopleSeed, type SeededPeople } from "./test-store";
 import { signedWebhook } from "./webhook-sign";
 import { mailHash, mailKey } from "../../../src/lib/email/inbound";
 
@@ -11,6 +11,10 @@ import { mailHash, mailKey } from "../../../src/lib/email/inbound";
 // `authentication`, the raw header block behind `raw.download_url`, and the
 // files behind the attachments listing), and the signed webhook event that
 // announces it. Every seed names its verdict; none is assumed.
+
+// Stamped addresses for a partner or a Cc list, from test-store.ts, so a spec
+// that reads mail helpers from here finds it too.
+export { stampedAddress } from "./test-store";
 
 // Addresses the suite's server knows (playwright.config.ts and the site's
 // built-in settings).
@@ -33,6 +37,28 @@ export type Verdict = { spf?: string; dkim?: string; dmarc?: string };
 // The sends the fake Resend took for `to` (To only, as each send names it).
 export const sentTo = (calls: FakeCall[], to: string) =>
   calls.filter((c) => c.method === "POST" && c.path === "/emails" && [c.body?.to].flat().includes(to));
+
+// The bare addresses, in lower case and in order, that a send's field (a
+// string or a list) or a row's to_addr / cc_addr (comma-joined, possibly
+// with display names, as a filed row keeps the received To) names; [] for
+// none.
+export function recipientsOf(value: unknown): string[] {
+  const text = [value ?? []].flat().map(String).join(", ");
+  return (text.match(/[^\s<>,;"()]+@[^\s<>,;"()]+/g) ?? []).map((a) => a.toLowerCase());
+}
+
+// Who a send the fake Resend took names in To, Cc and Bcc, as lower-case
+// lists ([] when the field is absent, as Cc is on a send with no Cc).
+export const toOf = (call: FakeCall | undefined) => recipientsOf(call?.body?.to);
+export const ccOf = (call: FakeCall | undefined) => recipientsOf(call?.body?.cc);
+export const bccOf = (call: FakeCall | undefined) => recipientsOf(call?.body?.bcc);
+
+// The sends the fake Resend took with `address` in Cc (compared in lower
+// case), whatever it answered.
+export const ccTo = (calls: FakeCall[], address: string) =>
+  calls.filter(
+    (c) => c.method === "POST" && c.path === "/emails" && ccOf(c).includes(address.trim().toLowerCase()),
+  );
 
 // The sends made under one idempotency key, whatever the fake answered.
 export const sendsUnder = (calls: FakeCall[], key: string) =>
@@ -60,7 +86,7 @@ export const responseId = (call: FakeCall | undefined) => (call?.response as { i
 
 export const headersOf = (call: FakeCall | undefined) => (call?.body?.headers ?? {}) as Record<string, string>;
 
-export type Thread = {
+export type Thread = SeededPeople & {
   id: string;
   email: string;
   name: string;
@@ -74,11 +100,16 @@ export type Thread = {
 // adminRequest), then an opening email from Compose ("Opening note"), whose
 // Reply-To is the project's reply address. With `opening: null` nothing is
 // sent and the project gets a reply token of its own, so the thread has no
-// subject yet.
+// subject yet. A `partner` ({ email, name? }) or `cc` list is written onto the
+// project with seedPeople (trimmed, lower case) right after the create and
+// before the opening, so the opening goes To the client and the partner with
+// the Cc list, and no notice goes to the client. Pass stamped addresses
+// (stampedAddress in test-store.ts), never fixed ones. The result carries
+// them as stored: `partner` when one was given, `cc` ([] when none).
 export async function startThread(
   request: APIRequestContext,
   fakes: Pick<Fakes, "calls">,
-  opts: { clientName?: string; opening?: string | null } = {},
+  opts: PeopleSeed & { clientName?: string; opening?: string | null } = {},
 ): Promise<Thread> {
   const email = `e2e-thread-${Date.now()}@example.com`;
   const name = opts.clientName ?? "E2E Thread";
@@ -87,23 +118,24 @@ export async function startThread(
   });
   const { id } = (await created.json()) as { id: string };
   expect(id, `creating the thread's project failed (${created.status()})`).toBeTruthy();
+  const people = await seedPeople(id, { partner: opts.partner, cc: opts.cc });
   const opening = opts.opening === undefined ? "Opening note" : opts.opening;
   if (opening === null) {
     const token = `e2e${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
     await patchProject(id, { reply_token: token });
-    return { id, email, name, resendId: "", ...threadAddresses(token) };
+    return { id, email, name, resendId: "", ...people, ...threadAddresses(token) };
   }
   const sent = await request.post("/api/admin/send-email", {
     data: { projectId: id, subject: opening, body: "Looking forward to it." },
   });
-  expect(sent.status()).toBe(200);
+  expect(sent.status(), await sent.text()).toBe(200);
   const { id: resendId } = (await sent.json()) as { id: string };
   const [call] = sentTo(await fakes.calls("resend"), email);
   const replyAddress = String(call.body?.reply_to);
   const token = replyAddress.match(/^reply\+([a-z0-9]+)@/)?.[1];
   expect(token, "the opening send had no reply address").toBeTruthy();
   expect((await readProject(id, "reply_token")).reply_token).toBe(token);
-  return { id, email, name, resendId, ...threadAddresses(token!) };
+  return { id, email, name, resendId, ...people, ...threadAddresses(token!) };
 }
 
 const threadAddresses = (token: string) => ({
@@ -277,12 +309,29 @@ export function receivedEvent(
 }
 
 // A delivery event (email.sent, email.delivered, email.bounced…) for a send,
-// with the Message-ID Resend gave it when `messageId` is named.
-export function deliveryEvent(type: string, emailId: string, extra: Record<string, unknown> = {}) {
+// with the Message-ID Resend gave it when `messageId` is named. Resend sends
+// one event per recipient (To, Cc and Bcc alike), naming that recipient alone
+// in `to`: `to` is that address, as given (a list makes an event that names
+// several, which Resend doesn't send). Left out, `to` is extra.to, else []
+// (an event that names nobody), as before.
+export function deliveryEvent(
+  type: string,
+  emailId: string,
+  extra: Record<string, unknown> = {},
+  to?: string | string[],
+) {
   return {
     type,
     created_at: new Date().toISOString(),
-    data: { email_id: emailId, created_at: new Date().toISOString(), from: "", to: [], subject: "", ...extra },
+    data: {
+      email_id: emailId,
+      created_at: new Date().toISOString(),
+      from: "",
+      to: [],
+      subject: "",
+      ...extra,
+      ...(to !== undefined ? { to: [to].flat() } : {}),
+    },
   };
 }
 
@@ -314,9 +363,10 @@ export function receivedKey(projectId: string, messageId: string, prefix: "" | "
   return `${prefix}${mailKey(projectId, hash)}`;
 }
 
-// Records the Message-ID Resend gave a send (email.sent), as its event does.
-export async function noteSent(request: APIRequestContext, resendId: string, messageId: string) {
-  await postWebhook(request, deliveryEvent("email.sent", resendId, { message_id: messageId }));
+// Records the Message-ID Resend gave a send (email.sent), as its event does,
+// for the recipient `to` names when given (deliveryEvent's `to`).
+export async function noteSent(request: APIRequestContext, resendId: string, messageId: string, to?: string) {
+  await postWebhook(request, deliveryEvent("email.sent", resendId, { message_id: messageId }, to));
 }
 
 // A send under `key` that the fake Resend already took with another body, so

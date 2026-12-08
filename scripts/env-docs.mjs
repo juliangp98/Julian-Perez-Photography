@@ -61,7 +61,7 @@ function renderConfigDoc(settings = SETTINGS) {
     "3. Deploy the Worker: `npx wrangler@4 login`, then `npx wrangler@4 deploy --config workers/mail-filing/wrangler.toml`.",
     "4. Set its secrets, each with `--config workers/mail-filing/wrangler.toml`: `npx wrangler@4 secret put FILING_SECRET` (the same value) and `npx wrangler@4 secret put FORWARD_TO` (the Gmail address julian@ forwards to now).",
     "5. In Cloudflare, Email Routing, Routing rules: edit the existing julian@ rule's action to \"Send to a Worker\" and choose `mail-filing`. Edit it; don't add a second rule.",
-    "6. Test from an address of your own that isn't your Gmail, isn't an admin address and isn't on any project.",
+    "6. Test from an address of your own that isn't your Gmail, isn't an admin address and isn't a client, partner or Cc on any project.",
     "",
     "To roll back, set the rule back to \"Send to an email\" with your Gmail, then unset `MAIL_FILING_SECRET` and redeploy.",
   );

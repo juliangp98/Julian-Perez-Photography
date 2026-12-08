@@ -93,11 +93,11 @@ suspected of being exposed, and as part of a quarterly audit.
       fires on every keystroke. The file route (`/files/<projectId>/<key>`)
       is off the rule too. It sends no email and spends no AI tokens. A
       visitor with no session only has a cookie checked and is sent to sign
-      in, so only the owner, the project's client or a second photographer
-      can make it read a file; its cost is Blob transfer and function time,
-      up to 15 MB a file. A page can link several files, and the route has
-      its own limit in the app (120 requests in 10 minutes per IP, per
-      instance).
+      in, so only the owner, the project's client or partner, or a second
+      photographer can make it read a file; its cost is Blob transfer and
+      function time, up to 15 MB a file. A page can link several files, and
+      the route has its own limit in the app (120 requests in 10 minutes per
+      IP, per instance).
 - [ ] Settings → **Firewall** → keep **Attack Challenge Mode** ready to turn
       on when traffic looks hostile. It also challenges the julian@ Email
       Worker: mail arriving while it's on reaches Gmail but isn't filed, so
@@ -160,24 +160,31 @@ suspected of being exposed, and as part of a quarterly audit.
       Policies / table settings) so the anon key can't read it.
 - [ ] The portal reads the client projection (`safeSelect()` in
       `src/lib/clients.ts`) — the budget, the status history (which holds the
-      owner's notes), and inquiry context are never selected. The
+      owner's notes), and inquiry context are never selected. It carries the
+      partner's address (`partner_email`) and never the Cc list
+      (`cc_emails`), which only the owner's full read (`fullSelect()`) and
+      the thread's own read (`threadSelect()` in `src/lib/messages.ts`)
+      select; the portal uses the list only on the server, to choose and
+      label the thread's rows, so it never reaches a browser. The
       questionnaire snapshot is held out of the project list and added by the
-      single-project reads: the client's own answers in full, and for a second
+      single-project reads: the couple's own answers in full, and for a second
       photographer only the answers about the shoot (`shootAnswers()`). A
       second photographer reads a narrower projection
-      (`collaboratorSelect()`): no package or payment method, and only the
-      links and files whose kind is marked for them in `DOCUMENT_TYPES`. Keep
+      (`collaboratorSelect()`): no package, payment method or partner, and
+      only the links and files whose kind is marked for them in
+      `DOCUMENT_TYPES`. Keep
       internal-only columns out of both when adding fields, mark a new link
       kind `collaborator: false` unless a second photographer needs it, and
       mark a new questionnaire field `booking: true` when it is about the
       tier, an add-on or a bundle. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
       coverage, so the tier can sometimes be worked out from them.
-- [ ] A client can file an upload only as a timeline, a moodboard or a general
-      file, and only an upload: `/api/portal/attach-document` accepts only an
-      address in the site's own Blob store under `portal/`, with no query or
-      fragment, on a project the client owns, and stores it by its canonical
-      address in one spelling (`normalFileUrl`), so another percent-encoding of
+- [ ] A client or partner can file an upload only as a timeline, a moodboard
+      or a general file, and only an upload: `/api/portal/attach-document`
+      accepts only an address in the site's own Blob store under `portal/`,
+      with no query or fragment, on a project they own as its client or
+      partner, and stores it by its canonical address in one spelling
+      (`normalFileUrl`), so another percent-encoding of
       a file another project lists still counts as listed. An address another
       project already lists is refused, so a leaked address can neither open
       that file through the client's own project nor keep it from being
@@ -194,8 +201,12 @@ suspected of being exposed, and as part of a quarterly audit.
       not single-use: the verify routes (`/portal/verify`, `/admin/verify`)
       don't record used tokens, so a link works again until it expires. Anyone
       who gets a forwarded or leaked link inside that window can sign in.
-      The request-link endpoints return the same response whether or not the
-      address has an account, and carry the per-instance rate limit. A link's
+      A portal link goes only to an address that is a project's client or
+      partner (`partner_email`) or one of its second photographers; a Cc'd
+      address, like an unknown one, gets the same answer and no link, since
+      the sign-in lookup never reads `cc_emails`. The request-link endpoints
+      return the same response whether or not the address has an account,
+      and carry the per-instance rate limit. A link's
       address comes from the URL the request reached (`originOf` in
       `src/lib/api-route.ts`), never the `Origin` header, so a forged header
       can't point a real sign-in email at another site. Session
@@ -212,26 +223,85 @@ suspected of being exposed, and as part of a quarterly audit.
       in. An expired link keeps its page for the fresh one only at its own
       verify route (a portal link at `/portal/verify`, a studio link at
       `/admin/verify`) and only when the site signed it.
+- [ ] The people beside the client (`src/lib/project-people.ts`). The
+      partner (`partner_email`) signs in with their own address and reads
+      and writes the project as the client does, except the client's phone:
+      a phone in a partner's portal save is dropped before anything is
+      written, compared or listed. Their mail is verified, shown and counted
+      as the client's, and they are in To beside the client on Compose sends
+      and relays. The Cc list (`cc_emails`, at most five) is copied on those
+      sends and its replies are filed on the thread, but it never signs in,
+      never owns a project and is never read as the client: the sign-in
+      lookup, the ownership filter and the forms don't read it. Neither the
+      client nor the partner can change the people from the portal; only the
+      owner can, on the Details tab (`/api/admin/people`), each change
+      confirmed in the browser and noted in the activity log. One address
+      has one role on a project: the partner and the Cc list refuse anything
+      that isn't one plain address (`plainAddress` in
+      `src/lib/email/inbound.ts`), the client's address, each other's, a
+      second photographer's on the project, a studio address, any address on
+      a studio domain and the inbound domain (`peopleRefusal`), and the
+      client's email in Details and a new second photographer refuse theirs
+      in turn. An address copied for one send in Compose may be a second
+      photographer's, whose replies stay owner-only, but it is never kept.
+      Taking someone off ends their portal access and their mail's place in
+      the portal at their next request; an upload from a removed partner's
+      page left open can't be attached, since attaching checks ownership.
+- [ ] Mail to and about the people beside the client. Saving a partner or a
+      Cc address emails the client at their saved address alone (no Cc, no
+      Bcc, never the new address), on the thread from julian@, naming the
+      address (never `partner_name`, which a form can write) and what it
+      gets: the partner sees the whole project, earlier messages included,
+      and a Cc address gets the site's emails and their links but no portal
+      and no filled-in questionnaire. The client can answer to object; that
+      answer stays out of the partner's portal, and the owner's alert about
+      it says to take the address off first. The partner's portal invite is
+      its own confirmed click on the Details tab: a 20-minute sign-in link
+      minted for the partner saved at that moment (the address posted is
+      only compared with it), sent to them alone from the alerts sender,
+      with the project's reply address as Reply-To, and never recorded on
+      the thread. Received mail that quotes any sign-in link
+      (`/portal/verify` or `/admin/verify`, plain or percent-encoded inside
+      a wrapper such as Outlook's Safe Links) is stored and alerted with its
+      token replaced (`withoutSignInTokens` in `src/lib/email/inbound.ts`),
+      so a live link never reaches the thread, the portal, a relay or the
+      drafter. A project's form key, which opens the questionnaire filled in
+      with the client's details, goes only to the couple: a send with anyone
+      in Cc (Compose, a relay, a release) carries the form links without it
+      (`withoutFormKey` in `src/lib/project-links.ts`), since a key sent to a
+      Cc address could never be taken back. A form posted with the project's
+      id attaches when its email is the client's or the partner's, key or
+      not, so the id and either address are enough to post answers onto a
+      project.
 - [ ] `client_messages` holds the body of every email and portal message on
       each project's thread, including client replies. RLS is on and no
       policy grants access, so only the service role can read it. Confirm RLS
       stays on, as for `client_records`. The client portal shows only sent,
       delivered, delayed and received messages, and of those only what passed
-      between the client and Julian (`src/lib/message-visibility.ts`): mail
-      Julian files from others, his own filed mail that wasn't to them (in
-      To or Cc), and held messages stay admin-only.
+      between the couple (the client and the partner) and Julian
+      (`src/lib/message-visibility.ts`): mail Julian files from others (a Cc
+      person's shows only when the client or the partner was on it), his own
+      filed mail that wasn't to either of them in To or Cc, or that names no
+      recipient, and held messages stay admin-only. Who wrote is read from
+      each row's sender against the project as it is now, so someone taken
+      off the project stops being shown. Delivery events change a row with
+      several recipients through `note_delivery`, and the Cc list changes
+      only through `add_cc` and `remove_cc`; each is one statement and
+      executable by the service role only.
 - [ ] Each project's reply address carries a secret token
       (`client_records.reply_token`). Anyone who has the address can post to
-      that project's thread. A message from anyone who isn't the client, a
-      second photographer or the owner is held for the owner alone, and his
-      alert ("[Held for review]") has no Reply-To, so answering it can't
-      reach them, and only names their files. A thread address whose token
-      names no project gets a tags-only Sentry warning (stage `no-project`);
-      mail on the inbound domain with no thread address is ignored, with
-      nothing stored and nothing sent to Sentry.
+      that project's thread. A message from anyone who isn't the client, the
+      partner, someone on the Cc list, a second photographer or the owner is
+      held for the owner alone, and his alert ("[Held for review]") has no
+      Reply-To, so answering it can't reach them, and only names their files.
+      A one-off Cc from Compose is held the same way. A thread address whose
+      token names no project gets a tags-only Sentry warning (stage
+      `no-project`); mail on the inbound domain with no thread address is
+      ignored, with nothing stored and nothing sent to Sentry.
 - [ ] Mail on a thread address from someone the site knows (the owner, the
-      client, a second photographer) is believed only when Resend's own check
-      passes and its From line names one sender. The check is the received
+      client, the partner, someone on the Cc list, a second photographer) is
+      believed only when Resend's own check passes and its From line names
+      one sender. The check is the received
       email's `authentication` result (DKIM signed by the From domain, or
       DMARC passed), computed on arrival rather than read from the message's
       headers, which the sender writes
@@ -246,32 +316,60 @@ suspected of being exposed, and as part of a quarterly audit.
       line, so nothing later re-reads a forged line. Anything else from a
       known sender is held, and each is a Sentry warning (stage `sender-auth`,
       tags only: who, DKIM, DMARC). Review held messages on the thread.
-- [ ] A held reply of the owner's goes to the client only when he presses
-      Release on the thread. A held message from the client or a second
-      photographer is confirmed with "It's from …" on the thread, which only
-      shows, and the route only accepts, for a message whose From line named
-      one sender when it arrived, from the client's or a photographer's stored
-      address. Until then a client's stays his alone, and a photographer's
-      stays his even after; confirming sends nothing to the client. A reply of
-      the owner's that still quotes one of the site's alerts after the quoted
-      history is cut (an admin project link, noreply@, or the alerts' fixed
-      wording; `quotesAlert`) is never sent, and Release refuses it too. One
-      that also went to someone not on the project, and not to the client, is
-      held for Release, which sends it to the client only.
+- [ ] A held reply of the owner's goes out only when he presses Release on
+      the thread, and only to the people it was held for who are still on
+      the project at that address (`releaseTarget` in
+      `src/lib/message-visibility.ts`): an address that is nobody's on the
+      project now is named under the button and never sent to, and with none
+      of its To left there is no Release (the route answers 409). A hold from
+      before the people rule goes to the client's current address alone, as
+      it promised. A held message from the client, the partner, someone on
+      the Cc list or a second photographer is confirmed with "It's from …" on
+      the thread, which only shows, and the route only accepts, for a message
+      whose From line named one sender when it arrived, from an address that
+      is one of those people's now. A message held as a stranger's is never
+      confirmed, even after its address joins the project, since its From
+      fields were never counted. Until then the couple's and a Cc person's
+      stay his alone, and a photographer's stays his even after; confirming
+      sends nothing to the client. A reply of the owner's that still quotes
+      one of the site's alerts after the quoted history is cut (an admin
+      project link, noreply@, or the alerts' fixed wording; `quotesAlert`) is
+      never sent, and Release refuses it too. Where his answer from Gmail
+      goes follows the people rule (`ownerReply` in `src/lib/email/relay.ts`):
+      one that also went to someone not on the project is filed, never
+      relayed, and he is told when that left out the client or the partner;
+      one that reached the client and the partner both, or had the thread
+      address only as a hidden copy, is filed too, so nobody on the Cc list
+      gets a copy addressed only to them; otherwise it goes only to the
+      people it didn't reach.
 - [ ] Alerts never take a name from the email. The From name of an alert
-      that carries someone's message comes from the record (the client's
-      name, else their address before "@"; a photographer's stored name or
-      address), loses control characters, quotes and backslashes, is capped,
-      and is always written as a quoted string, "(unverified)" included when
-      it was held. Its Reply-To is the project's reply address (the client's
-      and portal alerts) or the photographer's stored address, so a forged
-      message can only send the owner's answer to the real person.
-- [ ] Mail to the client carries Message-IDs of its own thread in
-      `In-Reply-To` and `References`: the client's (every message they can
-      see) and the owner's (his Bcc copies, his own originals behind relays
-      and filings, and the site's alerts about the client's messages, a held
+      that carries someone's message comes from the record (the client's or
+      the partner's name, else their address before "@"; a Cc person's
+      address before "@"; a photographer's stored name or address), loses
+      control characters, quotes and backslashes, is capped, and is always
+      written as a quoted string, "(unverified)" included when it was held.
+      Its Reply-To is the project's reply address (the couple's, a Cc
+      person's and portal alerts) or the photographer's stored address, so a
+      forged message can only send the owner's answer to the real people.
+      The partner's name (`partner_name`) is client-editable: the partner
+      edits it in the portal, and a form can write it. It reaches the
+      owner's alerts and views, cleaned as above, and never mail to the
+      client: the client's note about a new partner and the partner's invite
+      name the saved address alone, and a send's To and Cc carry bare
+      addresses, never a name.
+- [ ] Mail to the couple carries Message-IDs of its own thread in
+      `In-Reply-To` and `References`: the couple's (every message they can
+      see, the partner's and a Cc person's mail the couple was on included)
+      and the owner's (his Bcc copies, his own originals behind relays and
+      filings, and the site's alerts about the people's messages, a held
       message's alert included). Never another sender's Message-ID: not a
-      held message's own, a venue's, a stranger's or a photographer's. Each
+      held message's own, a venue's, a stranger's, a photographer's, or a Cc
+      person's from mail the couple wasn't on. A send with anyone in Cc
+      carries only the ids the site or the owner made (the site's sends,
+      filings, his originals behind relays, the alerts), never one the
+      couple or a Cc person made, so their own Message-IDs never reach a Cc
+      mailbox; a project's first send, with none of those yet, uses the
+      others so it still threads. Each
       id is checked (`isMessageId`: printable ASCII with no spaces, an "@"
       with text on both sides, none of `( ) < > , ; : \`, at most 250
       characters) and re-bracketed; nothing else from a received email's
@@ -294,18 +392,19 @@ suspected of being exposed, and as part of a quarterly audit.
       which records its row and the Message-ID the sending webhook reports
       (a row that fails to save is a Sentry warning, stage `record`, and the
       one gap); mail with no thread (the portal sign-in link, a
-      collaborator's invite, a confirmation whose project couldn't be
-      stored) goes from the alerts sender, which is dropped as site mail if
-      it comes back (`sendEmail`).
+      collaborator's invite, the partner's portal invite, a confirmation
+      whose project couldn't be stored) goes from the alerts sender, which
+      is dropped as site mail if it comes back (`sendEmail`).
 - [ ] Files sent to a thread address are read from Resend into memory when
-      they travel on, and never stored. A verified client's or second
-      photographer's files ride on the owner's alert; a held sender's or a
-      stranger's are only named, since the alert is signed by the studio's
-      domain and a held sender may be forged (a held sender's go to the
-      owner once he confirms the message). A photo in the body (an embedded
-      image over 100 KB) counts as a file in mail from anyone but the owner.
-      The owner's files on a relay go to the client. A blocked file type, or more than 29 MB in all, is never
-      sent on.
+      they travel on, and never stored. A verified client's, partner's, Cc
+      person's or second photographer's files ride on the owner's alert; a
+      held sender's or a stranger's are only named, since the alert is
+      signed by the studio's domain and a held sender may be forged (a held
+      sender's go to the owner once he confirms the message). A photo in the
+      body (an embedded image over 100 KB) counts as a file in mail from
+      anyone but the owner. The owner's files on a relay go to the people it
+      goes to. A blocked file type, or more than 29 MB in all, is never sent
+      on.
 - [ ] Mail to a `log+<token>@` address is filed only. The forward itself
       must be verifiably the owner's (one of his addresses, one sender, the
       check passing); anything else there is filed as unverified, for him
@@ -318,13 +417,28 @@ suspected of being exposed, and as part of a quarterly audit.
       Worker passes the Authentication-Results value Cloudflare's receiving
       server (`mx.cloudflare.net`) wrote, and the site never reads one from
       the message, where the sender writes. A verified email from the
-      client's own address reaches their portal and counts as them writing;
-      a held one does only after the owner confirms it on the thread, and a
-      second photographer's stays owner-only after confirming. Anything else
-      is filed for the owner alone. A stranger's email starts a new inquiry
-      only from a verified sender, through strict filters, at most five a
-      day. The endpoint needs the shared secret, sends nothing in answer,
-      and logs no address, subject or body.
+      client's or the partner's address reaches the couple's portal and
+      counts as the client writing; a held one does only after the owner
+      confirms it on the thread, and a second photographer's stays
+      owner-only after confirming. A verified one from someone on the Cc
+      list shows in the portal only when the client or the partner was on
+      it, and anything else is filed for the owner alone. Mail from someone
+      on a Cc list that their own open project or a copied client doesn't
+      place first is filed on the one open project whose list holds them
+      (or, with none open, the one lost one); on several open lists, or only
+      closed projects' lists, it isn't filed, and it never starts a new
+      inquiry. A
+      stranger's email starts a new inquiry only from a verified sender,
+      through strict filters, at most five a day. Every address the Worker
+      passes (From, To and Cc) is looked up only when it is a plain address
+      (`plainAddress` in `src/lib/email/inbound.ts`), since postal-mime keeps
+      a quoted local part as written, so an address can hold PostgREST's
+      filter syntax. Ownership is two equality queries, one on `email` and
+      one on `partner_email` (`ownedRows` in `src/lib/clients.ts`), never an
+      `.or()` on an address, and every lookup in an array column (the Cc
+      lists, the second photographers) goes through `arrayHas`, whose filter
+      quotes each element. The endpoint needs the shared secret, sends
+      nothing in answer, and logs no address, subject or body.
 - [ ] Portal reads/writes always resolve the record id from the verified
       session cookie, never from a URL or request body (no IDOR). Confirm any
       new portal route follows this.
@@ -340,10 +454,11 @@ suspected of being exposed, and as part of a quarterly audit.
       store, and are PII. No browser can open a stored address: every page
       and email links a file through `/files/<projectId>/<key>`, where the
       key names the file without its name. The route opens it only for the
-      owner signed in to the admin, the project's client (its links and
-      files, never the questionnaire uploads, since anyone can submit
-      answers matched to a client's email), or a second photographer (the
-      kinds meant for them and the questionnaire uploads they shoot from).
+      owner signed in to the admin, the project's client or partner (its
+      links and files, never the questionnaire uploads, since anyone can
+      submit answers matched to a client's email), or a second photographer
+      (the kinds meant for them and the questionnaire uploads they shoot
+      from).
       Anyone else, an unknown key and a missing file get the same 404, and a
       visitor with no session is sent to sign in and back. Files are served
       `Cache-Control: private, no-store`, `nosniff` and `noindex`, with a

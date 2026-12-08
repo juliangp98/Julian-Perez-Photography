@@ -1,7 +1,15 @@
-import { test, expect, hasTestStore } from "./support/fixtures";
+import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
-import { newProject, patchProject, readProject } from "./support/test-store";
-import { fileAnswerProblem, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
+import { formKeyFor } from "./support/auth-secret";
+import { bccOf, ccOf, toOf } from "./support/inbound";
+import { newProject, patchProject, readProject, stampedAddress, testStore } from "./support/test-store";
+import {
+  fileAnswerProblem,
+  getQuestionnaire,
+  missingRequired,
+  type Field,
+  type Questionnaire,
+} from "../../src/lib/questionnaires";
 import { fileKey } from "../../src/lib/uploads";
 
 // Coverage for /api/questionnaire. The honeypot, a missing or unknown service,
@@ -10,6 +18,11 @@ import { fileKey } from "../../src/lib/uploads";
 // these writes to the store. With the test store, a valid submission attaches
 // to its project: a booked project moves on to Planning, a prospect keeps its
 // place, and the owner's email links each uploaded file through the file route.
+// The project's link takes the partner's answers too (their own email with the
+// project's id): those are read from the partner's side, so the client's own
+// name and email are never filled from them, and the confirmation goes to the
+// partner alone. Without the link, the partner's email still starts a project
+// of their own, since the keyless match reads the client's address only.
 // The check that submitted answers name only the form's own uploads
 // (fileAnswerProblem) is checked without a server at the end.
 
@@ -228,6 +241,204 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const opened = await adminRequest.get(link, { maxRedirects: 0 });
   expect(opened.status()).toBe(200);
   expect((await opened.body()).toString()).toBe("e2e mood board");
+});
+
+// The engagements-couples questionnaire, the shortest one that asks for the
+// partner's name, with every required question answered the way the form
+// would, one at a time, so a question an earlier answer reveals is answered
+// too. `who` is the details section as submitted.
+const engagements = getQuestionnaire("engagements-couples")!;
+const answerFor = (f: Field): string | string[] => {
+  if (f.type === "checkbox") return [f.options?.[0] ?? "E2E"];
+  if (f.type === "date") return "2027-05-02";
+  if (f.type === "time") return "12:00";
+  if (f.type === "number") return "1";
+  if (f.type === "package") return "Still deciding";
+  return f.options?.[0] ?? "E2E test";
+};
+function engagement(
+  project: string | undefined,
+  who: { fullName: string; email: string; partnerFullName: string },
+) {
+  const answers: Record<string, string | string[]> = { ...who, phone: "(703) 555-0177", eventDate: "2027-05-02" };
+  for (let i = 0; i < 100; i++) {
+    const missing = missingRequired(engagements, answers);
+    if (!missing) break;
+    answers[missing.field.id] = answerFor(missing.field);
+  }
+  expect(missingRequired(engagements, answers)).toBeNull();
+  return { service: "engagements-couples", hp_company: "", ...(project ? { project } : {}), answers };
+}
+
+// The emails the fake Resend took with `address` in To.
+const sendsTo = (calls: FakeCall[], address: string) =>
+  calls.filter((c) => c.method === "POST" && c.path === "/emails" && toOf(c).includes(address));
+
+// The projects whose client's address is this one.
+async function projectsOf(email: string) {
+  const { data, error } = await testStore()!
+    .from("client_records")
+    .select("id, source, questionnaire_snapshot")
+    .eq("email", email);
+  if (error) throw new Error(`Reading the test projects failed: ${error.message}`);
+  return (data ?? []) as { id: string; source: string; questionnaire_snapshot: string | null }[];
+}
+
+test.describe("the partner's answers", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("questionnaire: the partner's answers on the project's link attach there; the client's name and email and the partner's saved name stay, and the confirmation goes to the partner alone", async ({
+    request,
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("questionnaire partner");
+    const p = await newProject(adminRequest, "Questionnaire couple", {
+      serviceType: "engagements-couples",
+      partner: { email: partner, name: "Sam Lane" },
+    });
+    // Their own name in the form's full name, and the client's in the
+    // partner's name.
+    const res = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshAddress() },
+      data: engagement(p.id, { fullName: "Samuel Lane", email: partner, partnerFullName: p.name }),
+    });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).attachedToProject).toBe(true);
+
+    const row = await readProject(p.id, "email, client_name, partner_email, partner_name, questionnaire_snapshot");
+    expect(row).toMatchObject({ email: p.email, client_name: p.name, partner_email: partner, partner_name: "Sam Lane" });
+    expect(String(row.questionnaire_snapshot)).toContain("Samuel Lane");
+    // Attached, so the partner has no project of their own.
+    expect(await projectsOf(partner)).toEqual([]);
+
+    // The confirmation goes to whoever submitted, alone; nothing goes to the
+    // client.
+    const calls = await fakes.calls("resend");
+    const confirmations = sendsTo(calls, partner);
+    expect(confirmations).toHaveLength(1);
+    expect(toOf(confirmations[0])).toEqual([partner]);
+    expect(ccOf(confirmations[0])).toEqual([]);
+    expect(bccOf(confirmations[0])).toEqual([]);
+    expect(String(confirmations[0].body?.subject)).toContain("Thanks for your");
+    expect(sendsTo(calls, p.email)).toEqual([]);
+  });
+
+  test("questionnaire: with no partner's name saved, the partner's own name fills it in, and a client's name left empty stays empty", async ({
+    request,
+    adminRequest,
+  }) => {
+    // The client's name saved: it stays, and the partner's name is the
+    // partner's own full name.
+    const unnamed = stampedAddress("questionnaire unnamed partner");
+    const p = await newProject(adminRequest, "Questionnaire unnamed", {
+      serviceType: "engagements-couples",
+      partner: { email: unnamed },
+    });
+    const first = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshAddress() },
+      data: engagement(p.id, { fullName: "Sam Lane", email: unnamed, partnerFullName: p.name }),
+    });
+    expect(first.status()).toBe(200);
+    expect((await first.json()).attachedToProject).toBe(true);
+    expect(await readProject(p.id, "email, client_name, partner_name")).toEqual({
+      email: p.email,
+      client_name: p.name,
+      partner_name: "Sam Lane",
+    });
+
+    // No client's name on the project: the partner's submit never fills it.
+    const partner = stampedAddress("questionnaire nameless client");
+    const q = await newProject(adminRequest, "Questionnaire nameless", {
+      serviceType: "engagements-couples",
+      partner: { email: partner },
+    });
+    await patchProject(q.id, { client_name: null });
+    const second = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshAddress() },
+      data: engagement(q.id, { fullName: "Sam Lane", email: partner, partnerFullName: "Avery Client" }),
+    });
+    expect(second.status()).toBe(200);
+    expect((await second.json()).attachedToProject).toBe(true);
+    expect(await readProject(q.id, "email, client_name, partner_name")).toEqual({
+      email: q.email,
+      client_name: null,
+      partner_name: "Sam Lane",
+    });
+  });
+
+  test("questionnaire: the partner who keeps the keyed link's name and changes only the email attaches, and their partner's name saves as the client's would", async ({
+    request,
+    adminRequest,
+    page,
+  }) => {
+    const partner = stampedAddress("questionnaire keyed partner");
+    const p = await newProject(adminRequest, "Questionnaire keyed", {
+      serviceType: "engagements-couples",
+      partner: { email: partner, name: "Sam Lane" },
+    });
+    // The link opens with the client's details.
+    await page.goto(`/questionnaire/engagements-couples?project=${p.id}&key=${formKeyFor(p.id)}`);
+    await expect(page.getByLabel("Your full name")).toHaveValue(p.name);
+    await expect(page.getByLabel("Email address")).toHaveValue(p.email);
+
+    // Only the email changed: it attaches, and nothing about the client moves.
+    const kept = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshAddress() },
+      data: engagement(p.id, { fullName: p.name, email: partner, partnerFullName: "Sam Lane" }),
+    });
+    expect(kept.status()).toBe(200);
+    expect((await kept.json()).attachedToProject).toBe(true);
+    expect(await readProject(p.id, "email, client_name, partner_name")).toEqual({
+      email: p.email,
+      client_name: p.name,
+      partner_name: "Sam Lane",
+    });
+
+    // The form still reads as the client's (the name compared trimmed and in
+    // any case), so the partner's name field is synced, as for the client.
+    const synced = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshAddress() },
+      data: engagement(p.id, {
+        fullName: `  ${p.name.toUpperCase()} `,
+        email: partner,
+        partnerFullName: "Samantha Lane",
+      }),
+    });
+    expect(synced.status()).toBe(200);
+    expect((await synced.json()).attachedToProject).toBe(true);
+    expect(await readProject(p.id, "email, client_name, partner_name")).toEqual({
+      email: p.email,
+      client_name: p.name,
+      partner_name: "Samantha Lane",
+    });
+    expect(await projectsOf(partner)).toEqual([]);
+  });
+
+  test("questionnaire: without the project's link, the partner's email still starts a project of their own", async ({
+    request,
+    adminRequest,
+  }) => {
+    const partner = stampedAddress("questionnaire keyless partner");
+    const p = await newProject(adminRequest, "Questionnaire keyless", {
+      serviceType: "engagements-couples",
+      partner: { email: partner, name: "Sam Lane" },
+    });
+    const res = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshAddress() },
+      data: engagement(undefined, { fullName: "Sam Lane", email: partner, partnerFullName: p.name }),
+    });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).attachedToProject).toBe(false);
+
+    const own = await projectsOf(partner);
+    expect(own).toHaveLength(1);
+    expect(own[0].id).not.toBe(p.id);
+    expect(own[0].source).toBe("questionnaire");
+    expect(String(own[0].questionnaire_snapshot)).toContain("Sam Lane");
+    // The couple's project gained nothing.
+    expect((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot).toBeNull();
+  });
 });
 
 test.describe("the file answers check", () => {

@@ -1,18 +1,19 @@
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { addMessage, newProject, patchProject, readProject } from "./support/test-store";
+import { addMessage, newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
 import { heldFromClient } from "../../src/lib/message-visibility";
 import type { ClientMessage } from "../../src/lib/messages";
 import { ownerNextStep, type NextStepProject } from "../../src/lib/next-step";
 import { todayRows, type TodayProject } from "../../src/lib/today";
 import { dayAgo, studioDayOf, studioToday } from "../../src/lib/field-format";
 
-// The project page's next step for an email from the client's address that
-// couldn't be verified (src/lib/next-step.ts). The page finds the newest
-// such email in its own rows (heldFromClient, the twin of
-// client_last_contact.last_held_at, which the Today list reads), and the step
-// shares its rule and its key with Today's held-reply row, so marking either
-// one handled settles both. Confirming the email makes the step answering
+// The project page's next step for an email from the client's or the
+// partner's address that couldn't be verified (src/lib/next-step.ts). The
+// page finds the newest such email in its own rows (heldFromClient, the twin
+// of client_last_contact.last_held_at, which the Today list reads), and the
+// step shares its rule and its key with Today's held-reply row, so marking
+// either one handled settles both. Both name the client by their first name,
+// whoever of the couple wrote. Confirming the email makes the step answering
 // it; an answer clears it. The rules are checked directly; the page and the
 // board against the test store.
 
@@ -33,7 +34,7 @@ test("a held email is the client's only when it came in, is held, is a reply or 
     ["a name and the address in capitals", message({ fromAddr: "Avery <AVERY@Example.com>" })],
     ["spaces around the address", message({ fromAddr: " avery@example.com " })],
   ] as const) {
-    expect(heldFromClient(m, CLIENT), why).toBe(true);
+    expect(heldFromClient(m, { client: { email: CLIENT } }), why).toBe(true);
   }
   for (const [why, m] of [
     ["received", message({ status: "received" })],
@@ -45,11 +46,33 @@ test("a held email is the client's only when it came in, is held, is a reply or 
     ["an address ending in the client's", message({ fromAddr: "xavery@example.com" })],
     ["no sender", message({ fromAddr: undefined })],
   ] as const) {
-    expect(heldFromClient(m, CLIENT), why).toBe(false);
+    expect(heldFromClient(m, { client: { email: CLIENT } }), why).toBe(false);
   }
   // A project with no address has no held email of the client's.
-  expect(heldFromClient(message(), undefined)).toBe(false);
-  expect(heldFromClient(message(), "")).toBe(false);
+  expect(heldFromClient(message(), { client: { email: "" } })).toBe(false);
+});
+
+test("a held email from the partner's address is the couple's; one from the Cc list isn't", () => {
+  const partner = stampedAddress("partner");
+  const planner = stampedAddress("planner");
+  const people = { client: { email: CLIENT }, partner: { email: partner, name: "Sam Lane" }, cc: [planner] };
+  for (const [why, m] of [
+    ["the partner's reply", message({ fromAddr: partner })],
+    ["the partner's mail to julian@", message({ kind: "direct", fromAddr: partner })],
+    ["the partner's name and address in capitals", message({ fromAddr: `Sam Lane <${partner.toUpperCase()}>` })],
+    ["the client's, beside a partner", message()],
+  ] as const) {
+    expect(heldFromClient(m, people), why).toBe(true);
+  }
+  for (const [why, m] of [
+    ["someone on the Cc list", message({ fromAddr: planner })],
+    ["the partner's received reply", message({ status: "received", fromAddr: partner })],
+    ["the partner's portal post", message({ kind: "portal", fromAddr: partner })],
+  ] as const) {
+    expect(heldFromClient(m, people), why).toBe(false);
+  }
+  // Taken off the project, the partner's address is nobody's.
+  expect(heldFromClient(message({ fromAddr: partner }), { client: { email: CLIENT } })).toBe(false);
 });
 
 test("the held step and Today's held-reply row show together, under one key, and settle together", () => {
@@ -218,4 +241,71 @@ test("the page and the board find the same held email, and marking it handled on
   await page.goto("/admin/projects");
   await expect(page.getByRole("region", { name: "Today" })).toBeVisible();
   await expect(boardRow).toHaveCount(0);
+});
+
+test("the partner's held email is the couple's: the page and the board name the client, and confirming it is the couple writing", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const stamp = Date.now();
+  const partner = stampedAddress("partner");
+  const planner = stampedAddress("planner");
+  const p = await newProject(adminRequest, `Next partner-${stamp}`, {
+    partner: { email: partner, name: "Sam Lane" },
+    cc: [planner],
+  });
+  await patchProject(p.id, { status: "proposal-sent" });
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const day = (iso: string) => dayAgo(studioDayOf(iso), studioToday());
+  const projectPage = `/admin/projects/${p.id}`;
+  const boardRow = page
+    .getByRole("region", { name: "Today" })
+    .getByRole("listitem")
+    .filter({ hasText: `E2E Next partner-${stamp}` });
+
+  await addMessage(p.id, { direction: "out", subject: "Your proposal", sentAt: ago(40) });
+  // From the partner's address (their name, in capitals), but it couldn't be
+  // verified.
+  const heldAt = ago(20);
+  const held = await addMessage(p.id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    fromAddr: `Sam Lane <${partner.toUpperCase()}>`,
+    subject: "Re: Your proposal",
+    body: "HELD-PARTNER Could we add an hour?",
+    sentAt: heldAt,
+  });
+  // Newer mail from someone on the Cc list, with the client copied or held,
+  // isn't the couple's: neither the page nor the board takes it for theirs,
+  // or for an answer to the held email.
+  await addMessage(p.id, { direction: "in", fromAddr: planner, ccAddr: p.email, sentAt: ago(18) });
+  await addMessage(p.id, { direction: "in", status: "unverified", singleSender: true, fromAddr: planner, sentAt: ago(15) });
+
+  // The step and the row name the client, as for the client's own held
+  // email. The step's detail says the email came from the client's address
+  // even though it was the partner's.
+  await page.goto(projectPage);
+  await expect(nextStep(page)).toContainText("Check E2E's held reply");
+  await expect(nextStep(page)).toContainText(`It came from E2E's address ${day(heldAt)}, but it couldn't be verified.`);
+  await expect(nextStep(page)).not.toContainText("Sam");
+  await page.goto("/admin/projects");
+  await expect(boardRow).toContainText(`E2E's reply is held, check it's theirs (${day(heldAt)})`);
+  await expect(boardRow).not.toContainText("Sam");
+
+  // Confirmed as the partner's: the couple writing, so the step is answering
+  // them, still under the client's name, on the page and the board.
+  const confirmed = await adminRequest.post("/api/admin/messages", {
+    data: { action: "confirm", projectId: p.id, messageId: held },
+    timeout: 60_000,
+  });
+  expect(confirmed.status(), await confirmed.text()).toBe(200);
+  await page.goto(projectPage);
+  await expect(nextStep(page)).toContainText("Answer E2E");
+  await expect(nextStep(page)).toContainText(`E2E wrote ${day(heldAt)}.`);
+  await expect(nextStep(page)).not.toContainText("held reply");
+  await page.goto("/admin/projects");
+  await expect(boardRow).toContainText(`E2E wrote ${day(heldAt)}, not answered yet`);
+  await expect(boardRow).not.toContainText("reply is held");
 });

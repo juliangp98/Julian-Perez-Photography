@@ -65,9 +65,14 @@ export default defineConfig({
       env: { FAKE_PROVIDERS_PORT: String(FAKE_PORT), FAKE_BLOB_TOKEN: BLOB_TOKEN },
     },
     {
+      // The dev server runs without server Fast Refresh: nothing edits the
+      // code during a run, and with it on the server's heap grows by tens of
+      // megabytes a request until Next restarts it near its memory limit,
+      // dropping whatever request is in flight (a few minutes into a long
+      // run). Without it the heap stays under 1 GB.
       command: CI
         ? `npm run build && npx next start -p ${APP_PORT}`
-        : `npx next dev -p ${APP_PORT}`,
+        : `npx next dev --no-server-fast-refresh -p ${APP_PORT}`,
       url: `http://localhost:${APP_PORT}`,
       reuseExistingServer: !CI,
       timeout: CI ? 300_000 : 120_000,
