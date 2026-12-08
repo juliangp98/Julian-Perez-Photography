@@ -18,9 +18,15 @@
 // questionnaire snapshot is held out of the list and layered onto the
 // single-project reads: the client's own answers in full, and for a second
 // photographer only the answers about the shoot. Portal reads are additionally
-// scoped to the signed-in person's email (ownership); a second photographer
-// reads a narrower projection still (`collaboratorSelect()`), and the admin
-// dashboard sees the full row (`fullSelect()`).
+// scoped to the signed-in person's email (ownership): a project is theirs when
+// they are its client (`email`) or its partner (`partner_email`), each matched
+// by its own equality query (ownedRows), never an `.or()` on an address. A
+// second photographer reads a narrower projection still
+// (`collaboratorSelect()`), and the admin dashboard sees the full row
+// (`fullSelect()`), the Cc list included. The Cc list never owns a project:
+// it is read only by the admin, the thread and the Email Worker's lookup
+// (ccProjectsFor), and an array is only ever searched through arrayHas's
+// quoted filter.
 
 import "server-only";
 import { randomUUID } from "node:crypto";
@@ -32,12 +38,15 @@ import {
   type StageProject,
 } from "@/lib/client-status";
 import { documentType } from "@/lib/labels";
-import { missingColumn } from "@/lib/missing-column";
+import { missingColumn, missingFunction } from "@/lib/missing-column";
 import { shootAnswers } from "@/lib/questionnaire-digest";
 import type { AiResults, SavedAiKind, SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
-import { studioToday } from "@/lib/field-format";
+import { normalizeEmail, studioToday } from "@/lib/field-format";
 import { sentTemplates, shootPassed, stillReserving, type SentEmail } from "@/lib/next-step";
+import { pgTextArray, rankOwned } from "@/lib/project-people";
+import { plainAddress } from "@/lib/email/inbound";
+import { clientFirst } from "@/lib/email/thread-mail";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
 const TABLE = "client_records";
@@ -114,6 +123,9 @@ export type ClientRecordSafe = {
   email?: string;
   phone?: string;
   partnerName?: string;
+  // The partner's address (normalized), who reads, writes and signs in as the
+  // client does. Absent before the people columns exist.
+  partnerEmail?: string;
   status?: ClientStatus;
   serviceType?: string;
   package?: string;
@@ -165,7 +177,10 @@ const FULL_SELECT_EXTRA =
 // them). Each migration's columns are a group of their own, so one missing group
 // never takes an established one down with it. Writes aren't covered: a write to
 // a missing column fails, so a migration is applied before the code that writes.
-type ColumnGroup = { present: boolean; select: string; match: RegExp };
+// A caller's own optional columns (messages.ts's thread people) are a flag of
+// the same kind, passed to the reads that select them.
+export type ColumnFlag = { present: boolean; match: RegExp };
+type ColumnGroup = ColumnFlag & { select: string };
 // Bundles and the project name.
 const optionalGroup: ColumnGroup = {
   present: true,
@@ -209,6 +224,16 @@ const callsGroup: ColumnGroup = {
   select: ", calls",
   match: /\bcalls\b/,
 };
+// The people beside the client: the partner's address, in the client's
+// projection and the admin's, and the Cc list, in the admin's alone (never a
+// portal viewer's). The ownership filter's partner query, the forms' by-id
+// reads, the Cc lookup and the people writes read the same flag.
+const peopleGroup: ColumnGroup = {
+  present: true,
+  select: ", partnerEmail:partner_email",
+  match: /\b(partner_email|cc_emails)\b/,
+};
+const CC_SELECT = ", ccEmails:cc_emails";
 const COLUMN_GROUPS = [
   optionalGroup,
   termsGroup,
@@ -217,20 +242,34 @@ const COLUMN_GROUPS = [
   todayGroup,
   aiGroup,
   callsGroup,
+  peopleGroup,
 ];
 const cols = (group: ColumnGroup) => (group.present ? group.select : "");
+
+// Whether the people columns (partner_email, cc_emails) are there to read
+// and write. Off once a read or write found them missing, for the rest of
+// the process: the people's own route then answers that the SQL comes first.
+export function peopleColumnsPresent(): boolean {
+  return peopleGroup.present;
+}
 
 type DbResult = { data: unknown; error: { code?: string; message?: string } | null };
 
 // Match a group's own columns specifically so an unrelated schema error is
 // never swallowed by the fallback.
-function isMissing(group: ColumnGroup, error: DbResult["error"]): boolean {
+function isMissing(group: ColumnFlag, error: DbResult["error"]): boolean {
   return !!error && error.code === "42703" && group.match.test(error.message ?? "");
 }
 
 // The client's own projects, as the portal lists them.
 function safeSelect(): string {
-  return VIEWER_SELECT_BASE + CLIENT_SELECT_EXTRA + cols(optionalGroup) + cols(termsGroup);
+  return (
+    VIEWER_SELECT_BASE +
+    CLIENT_SELECT_EXTRA +
+    cols(optionalGroup) +
+    cols(termsGroup) +
+    cols(peopleGroup)
+  );
 }
 function fullSelect(): string {
   return (
@@ -238,7 +277,8 @@ function fullSelect(): string {
     FULL_SELECT_EXTRA +
     cols(collaboratorGroup) +
     cols(followUpGroup) +
-    cols(todayGroup)
+    cols(todayGroup) +
+    (peopleGroup.present ? CC_SELECT : "")
   );
 }
 // One project's full read, with what the AI tools saved and the call notes.
@@ -263,16 +303,19 @@ function collaboratorDocuments(
   return (docs ?? []).filter((d) => documentType(d.type)?.collaborator);
 }
 
-// Run a projected read; on a missing-column error from any group, remember it
-// and retry once with the reduced projection.
+// Run a projected read; on a missing-column error from any group (or from a
+// caller's own `extra` flags, which its projection reads), remember it and
+// retry once with the reduced projection. A read built before another read
+// noticed retries too, so two reads running together both recover.
 async function readWithOptionalColumns(
   projection: () => string,
   build: (select: string) => PromiseLike<DbResult>,
+  extra: readonly ColumnFlag[] = [],
 ): Promise<DbResult> {
   const res = await build(projection());
   let retry = false;
-  for (const group of COLUMN_GROUPS) {
-    if (group.present && isMissing(group, res.error)) {
+  for (const group of [...COLUMN_GROUPS, ...extra]) {
+    if (isMissing(group, res.error)) {
       group.present = false;
       retry = true;
     }
@@ -280,9 +323,82 @@ async function readWithOptionalColumns(
   return retry ? build(projection()) : res;
 }
 
-export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
+// ── Who owns a project ──
+//
+// A person owns a project as its client (`email`) or its partner
+// (`partner_email`). Each is its own equality query, so an address is always
+// sent as a value and never read as filter syntax. The Cc list never owns a
+// project.
+
+export type MatchedBy = "client" | "partner";
+export type Owned<T> = T & { matchedBy: MatchedBy };
+type OwnerColumn = "email" | "partner_email";
+
+// Who a portal viewer is on a project they own: their address and whether
+// they're its client or its partner. The same address can be the client on
+// one project and the partner on another; each is read in its own role.
+export type PortalViewer = { email: string; as: MatchedBy };
+
+const rowsOf = <T>(data: unknown): T[] => (Array.isArray(data) ? (data as T[]) : data ? [data as T] : []);
+
+// The rows a person owns: `build(column)` runs the caller's query filtered by
+// `.eq(column, <their address>)`, once on `email` and, with `partner` on and
+// the people columns present, once on `partner_email`. The client's rows come
+// first, each list in its own order, once each by id (owning a row as its
+// client wins). An error from the client's query is thrown; from the
+// partner's, only a missing `partner_email` (a store before the people SQL)
+// is forgiven, which turns the people columns off and answers the client's
+// rows alone.
+export async function ownedRows<T extends { id: string }>(
+  build: (column: OwnerColumn) => PromiseLike<DbResult>,
+  { partner }: { partner: boolean },
+): Promise<Owned<T>[]> {
+  const [own, theirs] = await Promise.all([
+    build("email"),
+    partner && peopleGroup.present ? build("partner_email") : Promise.resolve(null),
+  ]);
+  if (own.error) throw own.error;
+  let partnerRows: T[] = [];
+  if (theirs && missingColumn(theirs.error, /\bpartner_email\b/)) peopleGroup.present = false;
+  else if (theirs?.error) throw theirs.error;
+  else if (theirs) partnerRows = rowsOf<T>(theirs.data);
+  const seen = new Set<string>();
+  const rows: Owned<T>[] = [];
+  const add = (list: T[], matchedBy: MatchedBy) => {
+    for (const r of list) {
+      if (!r?.id || seen.has(r.id)) continue;
+      seen.add(r.id);
+      rows.push({ ...r, matchedBy });
+    }
+  };
+  add(rowsOf<T>(own.data), "client");
+  add(partnerRows, "partner");
+  return rows;
 }
+
+// A row without its ownership tag.
+function untagged<T>(row: Owned<T>): T {
+  const { matchedBy: _drop, ...rest } = row;
+  void _drop;
+  return rest as T;
+}
+
+// An array column holds this address: a containment filter with the address
+// quoted as a Postgres array element (pgTextArray), so an address can never be
+// read as the array's own syntax. Every array lookup by address goes through
+// here, and only with a plain address (plainAddress); a caller skips the
+// lookup for anything else.
+function arrayHas<Q extends { filter(column: string, operator: string, value: unknown): Q }>(
+  q: Q,
+  column: string,
+  address: string,
+): Q {
+  return q.filter(column, "cs", pgTextArray([normalizeEmail(address)]));
+}
+
+// The store's address rule lives in field-format.ts, beside the other field
+// rules; it's re-exported here for the store's callers.
+export { normalizeEmail };
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -310,56 +426,61 @@ export async function getClientById(
 }
 
 // Existence check for the portal magic link — does this email have ANY
-// project? `limit(1)` because there may now be several rows per email.
+// project, as its client or its partner? `limit(1)` because there may be
+// several rows per email.
 export async function findClientIdByEmail(
   email: string,
 ): Promise<string | null> {
   if (!isClientsStoreConfigured()) return null;
-  const { data, error } = await db()
-    .from(TABLE)
-    .select("id")
-    .eq("email", normalizeEmail(email))
-    .limit(1);
-  if (error) throw error;
-  return (data?.[0]?.id as string | undefined) ?? null;
+  const e = normalizeEmail(email);
+  const rows = await ownedRows<{ id: string }>(
+    (column) => db().from(TABLE).select("id").eq(column, e).limit(1),
+    { partner: true },
+  );
+  return rows[0]?.id ?? null;
 }
 
-// All projects for a person — the portal menu lists these.
+// All projects a person owns, as the client or the partner, each tagged with
+// which: their own first, then the ones they're the partner on, each newest
+// first. The portal menu lists these.
 export async function listProjectsByEmail(
   email: string,
-): Promise<ClientRecordSafe[]> {
+): Promise<Owned<ClientRecordSafe>[]> {
   if (!isClientsStoreConfigured()) return [];
-  const { data, error } = await readWithOptionalColumns(safeSelect, (sel) =>
-    db()
-      .from(TABLE)
-      .select(sel)
-      .eq("email", normalizeEmail(email))
-      .order("updated_at", { ascending: false }),
+  const e = normalizeEmail(email);
+  return ownedRows<ClientRecordSafe>(
+    (column) =>
+      readWithOptionalColumns(safeSelect, (sel) =>
+        db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }),
+      ),
+    { partner: true },
   );
-  if (error) throw error;
-  return (data as ClientRecordSafe[] | null) ?? [];
 }
 
-// A single project, but ONLY if it belongs to this email — the ownership gate
-// for every portal project page + mutation (prevents IDOR across people). Uses
-// the owner projection so the client sees their own questionnaire snapshot.
+// A project as its owner reads it in the portal, with who they are on it.
+export type OwnedProject = ClientRecordSafe & { viewer: PortalViewer };
+
+// A single project, but ONLY if this email is its client or its partner —
+// the ownership gate for every portal project page + mutation (prevents IDOR
+// across people). Uses the owner projection so the couple see their own
+// questionnaire snapshot. `viewer` says which of the couple is reading; an
+// address that is both (an older row) reads as the client.
 export async function getProjectForEmail(
   id: string,
   email: string,
-): Promise<ClientRecordSafe | null> {
+): Promise<OwnedProject | null> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
-  const { data, error } = await readWithOptionalColumns(
-    projectForOwnerSelect,
-    (sel) =>
-      db()
-        .from(TABLE)
-        .select(sel)
-        .eq("id", id)
-        .eq("email", normalizeEmail(email))
-        .maybeSingle(),
+  const e = normalizeEmail(email);
+  const rows = await ownedRows<ClientRecordSafe>(
+    (column) =>
+      readWithOptionalColumns(projectForOwnerSelect, (sel) =>
+        db().from(TABLE).select(sel).eq("id", id).eq(column, e).maybeSingle(),
+      ),
+    { partner: true },
   );
-  if (error) throw error;
-  return (data as ClientRecordSafe | null) ?? null;
+  const row = rows[0];
+  if (!row) return null;
+  return { ...untagged(row), viewer: { email: e, as: row.matchedBy } };
 }
 
 // ── Collaborator (second-photographer) read access ──
@@ -371,19 +492,20 @@ export async function getProjectForEmail(
 
 export type PortalViewerRole = "owner" | "collaborator";
 
-// Does this email own OR collaborate on any project? The magic-link gate
-// (request-link + verify). Degrades to owner-only if the collaborator column
-// isn't migrated yet.
+// A project in a portal viewer's list: their role, and for a project they own
+// (the client's or the partner's), which of the couple they are on it.
+export type PortalProject = ClientRecordSafe & { viewerRole: PortalViewerRole; viewer?: PortalViewer };
+
+// Does this email own (as the client or the partner) OR collaborate on any
+// project? The magic-link gate (request-link + verify). Never the Cc list: a
+// Cc'd address gets no portal access. Degrades to the client alone before the
+// people columns exist, and to owners alone before the collaborator column.
 export async function emailHasPortalAccess(email: string): Promise<boolean> {
   if (!isClientsStoreConfigured()) return false;
   const e = normalizeEmail(email);
   if (await findClientIdByEmail(e)) return true;
-  if (!collaboratorGroup.present) return false;
-  const { data, error } = await db()
-    .from(TABLE)
-    .select("id")
-    .contains("collaborator_emails", [e])
-    .limit(1);
+  if (!collaboratorGroup.present || !plainAddress(e)) return false;
+  const { data, error } = await arrayHas(db().from(TABLE).select("id"), "collaborator_emails", e).limit(1);
   if (isMissing(collaboratorGroup, error)) {
     collaboratorGroup.present = false;
     return false;
@@ -392,25 +514,25 @@ export async function emailHasPortalAccess(email: string): Promise<boolean> {
   return (data?.length ?? 0) > 0;
 }
 
-// All projects a portal viewer can see: their own (owner) plus any shared with
-// them (collaborator), each tagged with the viewer's role. Owner wins on overlap.
-// Shared projects come through the narrower collaborator projection.
-export async function listPortalProjects(
-  email: string,
-): Promise<Array<ClientRecordSafe & { viewerRole: PortalViewerRole }>> {
+// All projects a portal viewer can see: their own, as the client or the
+// partner (owner), plus any shared with them (collaborator), each tagged with
+// the viewer's role, and an owned one with which of the couple they are.
+// Owner wins on overlap. Shared projects come through the narrower
+// collaborator projection.
+export async function listPortalProjects(email: string): Promise<PortalProject[]> {
   if (!isClientsStoreConfigured()) return [];
   const e = normalizeEmail(email);
   const owned = await listProjectsByEmail(e);
-  const byId = new Map<string, ClientRecordSafe & { viewerRole: PortalViewerRole }>();
-  for (const p of owned) byId.set(p.id, { ...p, viewerRole: "owner" });
+  const byId = new Map<string, PortalProject>();
+  for (const p of owned) {
+    byId.set(p.id, { ...untagged(p), viewerRole: "owner", viewer: { email: e, as: p.matchedBy } });
+  }
 
-  if (collaboratorGroup.present) {
+  if (collaboratorGroup.present && plainAddress(e)) {
     const { data, error } = await readWithOptionalColumns(collaboratorSelect, (sel) =>
-      db()
-        .from(TABLE)
-        .select(sel)
-        .contains("collaborator_emails", [e])
-        .order("updated_at", { ascending: false }),
+      arrayHas(db().from(TABLE).select(sel), "collaborator_emails", e).order("updated_at", {
+        ascending: false,
+      }),
     );
     if (isMissing(collaboratorGroup, error)) {
       collaboratorGroup.present = false;
@@ -431,21 +553,25 @@ export async function listPortalProjects(
 }
 
 // The single-project READ gate for the portal page: returns the record if this
-// email is the owner OR a collaborator, with the viewer's role. A collaborator
-// gets the narrower projection: no package, payment terms or message thread,
-// and only the links and files meant for them, plus the planning answers they
-// shoot from (without the booking ones). Distinct from getProjectForEmail so WRITES (which use that) stay
-// strictly owner-only.
+// email is an owner (the client or the partner) OR a collaborator, with the
+// viewer's role, and for an owner which of the couple they are (`viewer`). A
+// collaborator gets the narrower projection: no package, payment terms or
+// message thread, and only the links and files meant for them, plus the
+// planning answers they shoot from (without the booking ones). Distinct from
+// getProjectForEmail so WRITES (which use that) stay strictly owner-only.
 export async function getProjectForViewer(
   id: string,
   email: string,
-): Promise<{ record: ClientRecordSafe; viewerRole: PortalViewerRole } | null> {
+): Promise<{ record: ClientRecordSafe; viewerRole: PortalViewerRole; viewer?: PortalViewer } | null> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
   const e = normalizeEmail(email);
 
   // Owner path first — also covers the pre-migration window with no extra query.
   const owned = await getProjectForEmail(id, e);
-  if (owned) return { record: owned, viewerRole: "owner" };
+  if (owned) {
+    const { viewer, ...record } = owned;
+    return { record, viewerRole: "owner", viewer };
+  }
   if (!collaboratorGroup.present) return null;
 
   // Collaborator path: read the row by id, then authorize against its
@@ -536,39 +662,131 @@ export async function listStageFacts(
 
 // ── Writes ──
 
-// Create or update a project from an inquiry. Matches by email + service, so a
-// new service for an existing person becomes a separate project while a repeat
-// inquiry for the same service updates the existing one. On a match we only
-// fill blank fields + bump the timestamp (never clobber a curated field or an
-// advanced status). New projects start at `new-inquiry`. Says which project,
-// and whether it now holds this message.
+// How a caller's own read of a person's projects is built: its projection
+// (a getter when it changes with optional columns) and those columns' flag.
+type OwnedSelect = { select: string | (() => string); columns?: ColumnFlag };
+const projectionOf = (select: OwnedSelect["select"]) => (typeof select === "string" ? () => select : select);
+
 // The project mail or a form from this email belongs to: one still open, the
 // newest first, a lost lead's after any other (the check-in worked).
 // Archived, declined and completed projects are left out, so a client coming
 // back starts a new one rather than writing over the last. `service` narrows
 // it to that service, `null` to projects with none, and undefined leaves the
 // service open; `source` narrows it to projects started that way. `select`
-// must name the status.
-export async function openProjectFor<T extends { status?: string }>(
-  select: string,
+// must name the id and the status. Matched by the client's address alone,
+// unless `partner` is on (the thread's lookup for mail): then the projects
+// the address is the partner on count too, ranked by rankOwned (their own
+// open ones, the partner's open ones, their own lost leads, the partner's).
+// `columns` is the flag of optional columns in `select`, turned off and read
+// again without them when the store lacks them.
+export async function openProjectFor<T extends { id: string; status?: string }>(
+  select: string | (() => string),
   email: string,
   service: string | null | undefined,
-  { source }: { source?: string } = {},
+  { source, partner = false, columns }: { source?: string; partner?: boolean; columns?: ColumnFlag } = {},
 ): Promise<T | undefined> {
-  let match = db()
-    .from(TABLE)
-    .select(select)
-    .eq("email", normalizeEmail(email))
-    .or("status.is.null,status.not.in.(archived,declined,complete)");
-  if (service) match = match.eq("service_type", service);
-  else if (service === null) match = match.is("service_type", null);
-  if (source) match = match.eq("source", source);
-  const { data, error } = await match.order("updated_at", { ascending: false }).limit(10);
-  if (error) throw error;
-  const rows = (data ?? []) as unknown as T[];
-  return rows.find((r) => r.status !== "lost") ?? rows[0];
+  const e = normalizeEmail(email);
+  const projection = projectionOf(select);
+  const rows = await ownedRows<T>(
+    (column) =>
+      readWithOptionalColumns(
+        projection,
+        (sel) => {
+          let match = db()
+            .from(TABLE)
+            .select(sel)
+            .eq(column, e)
+            .or("status.is.null,status.not.in.(archived,declined,complete)");
+          if (service) match = match.eq("service_type", service);
+          else if (service === null) match = match.is("service_type", null);
+          if (source) match = match.eq("source", source);
+          return match.order("updated_at", { ascending: false }).limit(10);
+        },
+        columns ? [columns] : [],
+      ),
+    { partner },
+  );
+  const first = rankOwned(rows)[0];
+  return first ? untagged(first) : undefined;
 }
 
+// A person's newest project of any status, their own before one they're the
+// partner on, so a past client's note still lands on their own thread.
+export async function newestProjectFor<T extends { id: string }>(
+  email: string,
+  { select, columns }: OwnedSelect,
+): Promise<T | undefined> {
+  const e = normalizeEmail(email);
+  const projection = projectionOf(select);
+  const rows = await ownedRows<T>(
+    (column) =>
+      readWithOptionalColumns(
+        projection,
+        (sel) => db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }).limit(1),
+        columns ? [columns] : [],
+      ),
+    { partner: true },
+  );
+  return rows[0] ? untagged(rows[0]) : undefined;
+}
+
+// The projects whose Cc list holds this address, by how they stand, each list
+// newest first: `open` (not archived, declined, complete or lost), `lost`, and
+// `closed` (archived, declined or complete). The Email Worker files mail from
+// a Cc'd person by these. Nothing for an address that isn't a plain one, and
+// nothing before the people columns exist (a missing `cc_emails` turns them
+// off for the process).
+export type CcProjects = { open: string[]; lost: string[]; closed: string[] };
+export async function ccProjectsFor(address: string): Promise<CcProjects> {
+  const found: CcProjects = { open: [], lost: [], closed: [] };
+  if (!isClientsStoreConfigured() || !peopleGroup.present || !plainAddress(address)) return found;
+  const { data, error } = await arrayHas(db().from(TABLE).select("id, status"), "cc_emails", address)
+    .order("updated_at", { ascending: false })
+    .limit(50);
+  if (missingColumn(error, /\bcc_emails\b/)) {
+    peopleGroup.present = false;
+    return found;
+  }
+  if (error) throw error;
+  for (const r of (data as { id: string; status?: string | null }[] | null) ?? []) {
+    if (r.status === "lost") found.lost.push(r.id);
+    else if (r.status === "archived" || r.status === "declined" || r.status === "complete") found.closed.push(r.id);
+    else found.open.push(r.id);
+  }
+  return found;
+}
+
+// A form's by-id read, with the partner's columns (`people`) while the people
+// columns exist; a store without them is noted once and read again without.
+// Any other error reads as no project, so the form falls back to matching by
+// its email, as the read always has.
+async function readFormProject<T>(id: string, select: string, people: string): Promise<T | null> {
+  const read = () =>
+    db()
+      .from(TABLE)
+      .select(select + (peopleGroup.present ? people : ""))
+      .eq("id", id)
+      .maybeSingle();
+  let { data, error } = await read();
+  if (missingColumn(error, /\bpartner_(email|name)\b/)) {
+    peopleGroup.present = false;
+    ({ data, error } = await read());
+  }
+  return error ? null : ((data as T | null) ?? null);
+}
+
+// Whether a stored address is this (normalized) one.
+const sameAddress = (stored: string | null | undefined, email: string) =>
+  !!stored && normalizeEmail(stored) === email;
+
+// Create or update a project from an inquiry. Matches by email + service, so a
+// new service for an existing person becomes a separate project while a repeat
+// inquiry for the same service updates the existing one. On a match we only
+// fill blank fields + bump the timestamp (never clobber a curated field or an
+// advanced status). New projects start at `new-inquiry`. Says which project,
+// and whether it now holds this message. Posted with a project's id (its
+// completion link), it attaches there when the form's email is the project's
+// client's or partner's, or the project has no client yet.
 export async function upsertClientFromInquiry(input: {
   name: string;
   email: string;
@@ -600,19 +818,18 @@ export async function upsertClientFromInquiry(input: {
     budget?: string;
     referral?: string;
     inquiry_message?: string;
+    partner_email?: string | null;
   };
   let existing: FillRow | undefined;
 
-  // Attach-by-id: only when the project is unclaimed or already this email's, so
-  // a leaked completion link can't write into someone else's record.
+  // Attach-by-id: only when the project is unclaimed or already this email's,
+  // as its client or its partner, so a leaked completion link can't write
+  // into someone else's record.
   if (input.projectId && isRecordId(input.projectId)) {
-    const { data: byId } = await db()
-      .from(TABLE)
-      .select(FILL)
-      .eq("id", input.projectId)
-      .maybeSingle();
-    const row = byId as FillRow | null;
-    if (row && (!row.email || normalizeEmail(row.email) === email)) existing = row;
+    const row = await readFormProject<FillRow>(input.projectId, FILL, ", partner_email");
+    if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
+      existing = row;
+    }
   }
 
   // Otherwise dedup by email + service, on a project still open; else a
@@ -625,9 +842,14 @@ export async function upsertClientFromInquiry(input: {
 
   if (existing?.id) {
     const patch: Record<string, unknown> = { updated_at: ts };
-    if (!existing.email) patch.email = email;
-    if (!existing.client_name && input.name) patch.client_name = input.name;
-    if (!existing.phone && input.phone) patch.phone = input.phone;
+    // The partner's submit (by id, with their own address) never fills the
+    // client's own name, email or phone.
+    const partnerSubmit = sameAddress(existing.partner_email, email) && !sameAddress(existing.email, email);
+    if (!partnerSubmit) {
+      if (!existing.email) patch.email = email;
+      if (!existing.client_name && input.name) patch.client_name = input.name;
+      if (!existing.phone && input.phone) patch.phone = input.phone;
+    }
     if (!existing.service_type && input.service) patch.service_type = input.service;
     if (!existing.event_date && input.eventDate) patch.event_date = input.eventDate;
     if (!existing.budget && input.budget) patch.budget = input.budget;
@@ -770,33 +992,49 @@ export async function createProjectManual(input: {
 
 // An existing project for this email + service — drives the "you already have a
 // … project" warning on manual creation (the user can still create a second).
+// With `partner` (the portal's create-project), a project this address is the
+// partner on counts too, after their own. `as` says which of the couple the
+// address is on it, and `clientFirst` names the project's client.
+export type DuplicateProject = {
+  id: string;
+  clientName?: string;
+  serviceType?: string;
+  as: MatchedBy;
+  clientFirst: string;
+};
 export async function findDuplicateProject(
   email: string,
   serviceType?: string,
-): Promise<{ id: string; clientName?: string; serviceType?: string } | null> {
+  { partner = false }: { partner?: boolean } = {},
+): Promise<DuplicateProject | null> {
   if (!isClientsStoreConfigured()) return null;
-  let q = db()
-    .from(TABLE)
-    .select("id, client_name, service_type")
-    .eq("email", normalizeEmail(email));
-  q = serviceType
-    ? q.eq("service_type", serviceType)
-    : q.is("service_type", null);
-  const { data, error } = await q.limit(1);
-  if (error) throw error;
-  const row = data?.[0];
+  const e = normalizeEmail(email);
+  type Row = { id: string; email?: string | null; client_name?: string | null; service_type?: string | null };
+  const rows = await ownedRows<Row>(
+    (column) => {
+      const q = db().from(TABLE).select("id, email, client_name, service_type").eq(column, e);
+      return (serviceType ? q.eq("service_type", serviceType) : q.is("service_type", null)).limit(1);
+    },
+    { partner },
+  );
+  const row = rows[0];
   if (!row) return null;
   return {
-    id: row.id as string,
-    clientName: (row.client_name as string) || undefined,
-    serviceType: (row.service_type as string) || undefined,
+    id: row.id,
+    clientName: row.client_name || undefined,
+    serviceType: row.service_type || undefined,
+    as: row.matchedBy,
+    clientFirst: clientFirst({ email: row.email ?? "", name: row.client_name ?? undefined }),
   };
 }
 
 // Attach a questionnaire submission to the matching record (creating one if
 // none exists), snapshot the answers and link the generated PDF. A booked
 // project moves on to "planning"; a prospect (not booked yet, or a new record)
-// keeps its place, since filling in the questionnaire isn't booking.
+// keeps its place, since filling in the questionnaire isn't booking. Posted
+// with a project's id, it attaches there when the form's email is the
+// project's client's or partner's (or the project has no client yet); the
+// partner's submit is read from their side.
 export async function attachQuestionnaire(input: {
   name?: string;
   email: string;
@@ -817,19 +1055,19 @@ export async function attachQuestionnaire(input: {
     service_type?: string;
     client_name?: string;
     status?: string;
+    partner_email?: string | null;
+    partner_name?: string | null;
   };
   const SEL = "id, email, service_type, client_name, status";
   let existing: QRow | undefined;
 
-  // Attach-by-id when the project is unclaimed or already this email's.
+  // Attach-by-id when the project is unclaimed or already this email's, as
+  // its client or its partner.
   if (input.projectId && isRecordId(input.projectId)) {
-    const { data: byId } = await db()
-      .from(TABLE)
-      .select(SEL)
-      .eq("id", input.projectId)
-      .maybeSingle();
-    const row = byId as QRow | null;
-    if (row && (!row.email || normalizeEmail(row.email) === email)) existing = row;
+    const row = await readFormProject<QRow>(input.projectId, SEL, ", partner_email, partner_name");
+    if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
+      existing = row;
+    }
   }
 
   // Otherwise match the open project for this service (so an engagement
@@ -839,6 +1077,11 @@ export async function attachQuestionnaire(input: {
   if (!existing && input.service) {
     existing = await openProjectFor<QRow>(SEL, email, null, { source: "email" });
   }
+
+  // The partner's submit (by id, with their own address): its names are read
+  // from their side, and it never fills the client's own name or email.
+  const partnerSubmit =
+    !!existing && sameAddress(existing.partner_email, email) && !sameAddress(existing.email, email);
 
   // Sync the structured answers the client gave back onto the record so the
   // portal + admin reflect them without re-entry — one canonical value per
@@ -854,7 +1097,19 @@ export async function attachQuestionnaire(input: {
     const ed = str("eventDate");
     if (ed) synced.event_date = ed;
     const pn = str("partnerFullName");
-    if (pn) synced.partner_name = pn;
+    // A partner who kept the client's name (the keyed link prefilled it)
+    // filled the form in as the client, so its partner's name is theirs.
+    // Otherwise their own name is the form's full name, and the partner's
+    // name field names the client: the partner's name is filled from the
+    // full name, only when it's empty.
+    const fullName = str("fullName");
+    const keptClientName =
+      !!fullName && !!existing?.client_name && fullName.toLowerCase() === existing.client_name.trim().toLowerCase();
+    if (!partnerSubmit || keptClientName) {
+      if (pn) synced.partner_name = pn;
+    } else if (fullName && !existing?.partner_name?.trim()) {
+      synced.partner_name = fullName;
+    }
     const gc = str("guestCount");
     if (gc && !Number.isNaN(Number(gc))) synced.guest_count = Number(gc);
   } catch {
@@ -890,8 +1145,10 @@ export async function attachQuestionnaire(input: {
       updated_at: ts,
     };
     if (!existing?.service_type && input.service) patch.service_type = input.service;
-    if (!existing?.email) patch.email = email;
-    if (!existing?.client_name && input.name) patch.client_name = input.name;
+    if (!partnerSubmit) {
+      if (!existing?.email) patch.email = email;
+      if (!existing?.client_name && input.name) patch.client_name = input.name;
+    }
     const { error } = await db().from(TABLE).update(patch).eq("id", id);
     if (error) throw error;
     if (statusRank(existing?.status) >= statusRank("booked")) {
@@ -1194,11 +1451,85 @@ export async function removeCollaborator(
   if (error) throw error;
 }
 
+// ── The people beside the client ──
+//
+// The partner (`partner_email`) and the Cc list (`cc_emails`), saved by the
+// owner. Each write names only its own column, guarded in the same statement
+// so two saves at once can't overwrite each other: the partner through an
+// update whose filter carries the guard, the Cc list only through add_cc and
+// remove_cc (supabase/schema.sql), since an array can't be compared through
+// the API. Whether a change is allowed (peopleRefusal in
+// src/lib/project-people.ts), and the client's notice and the activity note,
+// are savePeople's (src/lib/email/people-change.ts); these only write.
+
+export type PeopleAction = "set-partner" | "remove-partner" | "add-cc" | "remove-cc";
+
+// What a people write answered: the columns it changed, as they are now (a
+// removed partner is null), or that nothing changed (the partner wasn't the
+// one named, the address is already there or isn't, the list is full, or the
+// address became the partner's, the client's or a Cc address meanwhile).
+export type PeopleWrite =
+  | { changed: true; partnerEmail?: string | null; ccEmails?: string[] }
+  | { changed: false };
+
+// Change one of the project's people. Never reads the project and never
+// refuses: the caller checks first. `set-partner` writes only while the
+// address isn't on the Cc list; `remove-partner` only while that address is
+// still the partner (the address the page showed). "missing" when the store
+// has no people columns or functions yet.
+export async function changePeople(
+  projectId: string,
+  change: { action: PeopleAction; email: string },
+): Promise<PeopleWrite | "missing"> {
+  if (!isClientsStoreConfigured() || !isRecordId(projectId)) return { changed: false };
+  const e = normalizeEmail(change.email);
+  if (change.action === "add-cc" || change.action === "remove-cc") {
+    const { data, error } = await db().rpc(change.action === "add-cc" ? "add_cc" : "remove_cc", {
+      p_id: projectId,
+      p_email: e,
+    });
+    if (missingFunction(error, /\b(add_cc|remove_cc)\b/)) return "missing";
+    if (missingColumn(error, peopleGroup.match)) {
+      peopleGroup.present = false;
+      return "missing";
+    }
+    // The list's own limit, reached through another writer.
+    if (error?.code === "23514") return { changed: false };
+    if (error) throw error;
+    return Array.isArray(data) ? { changed: true, ccEmails: data as string[] } : { changed: false };
+  }
+  const update = db()
+    .from(TABLE)
+    .update({ partner_email: change.action === "set-partner" ? e : null, updated_at: nowIso() })
+    .eq("id", projectId);
+  const guarded =
+    change.action === "set-partner"
+      ? update.not("cc_emails", "cs", pgTextArray([e]))
+      : update.eq("partner_email", e);
+  const { data, error } = await guarded.select("partnerEmail:partner_email, ccEmails:cc_emails");
+  if (missingColumn(error, peopleGroup.match)) {
+    peopleGroup.present = false;
+    return "missing";
+  }
+  if (error) throw error;
+  const row = (data as { partnerEmail?: string | null; ccEmails?: string[] | null }[] | null)?.[0];
+  if (!row) return { changed: false };
+  return {
+    changed: true,
+    partnerEmail: row.partnerEmail ?? null,
+    ccEmails: Array.isArray(row.ccEmails) ? row.ccEmails : [],
+  };
+}
+
 // The only fields a signed-in client may edit on their own project. Status,
 // package, pricing, the admin-authored plan and internal fields never are;
-// questions and notes go in the message thread.
+// questions and notes go in the message thread. The partner may edit the same
+// fields except the client's phone (their own name is the partner's name);
+// neither of the couple can change who is on the project.
 const CLIENT_EDITABLE = ["phone", "partnerName", "guestCount", "projectName"] as const;
-const EDITABLE_COLUMN: Record<(typeof CLIENT_EDITABLE)[number], string> = {
+export type ClientEditableKey = (typeof CLIENT_EDITABLE)[number];
+const PARTNER_EDITABLE: readonly ClientEditableKey[] = CLIENT_EDITABLE.filter((k) => k !== "phone");
+const EDITABLE_COLUMN: Record<ClientEditableKey, string> = {
   phone: "phone",
   partnerName: "partner_name",
   guestCount: "guest_count",
@@ -1211,13 +1542,21 @@ export type ClientEditableFields = Partial<{
   projectName: string;
 }>;
 
+// The fields this side of the couple may edit in the portal.
+export function clientEditableFor(as: MatchedBy): readonly ClientEditableKey[] {
+  return as === "partner" ? PARTNER_EDITABLE : CLIENT_EDITABLE;
+}
+
+// Save a portal edit. `as` is who of the couple made it: a field they may not
+// edit (the partner's phone) is never written, whatever was posted.
 export async function updateClientFields(
   id: string,
   fields: ClientEditableFields,
+  as: MatchedBy = "client",
 ): Promise<void> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return;
   const patch: Record<string, unknown> = {};
-  for (const k of CLIENT_EDITABLE) {
+  for (const k of clientEditableFor(as)) {
     const v = fields[k];
     if (v !== undefined) patch[EDITABLE_COLUMN[k]] = v;
   }
@@ -1267,6 +1606,9 @@ export type ClientRecordFull = ClientRecordSafe & {
   referral?: string;
   statusHistory?: ClientStatusEntry[];
   collaborators?: CollaboratorEntry[];
+  // The addresses copied on the project's mail (normalized, at most CC_MAX).
+  // Admin and thread only; absent before the people columns exist.
+  ccEmails?: string[];
   createdAt?: string;
   updatedAt?: string;
 };
@@ -1410,7 +1752,8 @@ export async function addNote(id: string, note: string): Promise<boolean> {
 }
 
 // List the full set of a person's projects (admin) — used to offer "link into
-// a bundle" choices on the project edit page.
+// a bundle" choices on the project edit page. Matched by the client's address
+// alone, since a bundle never spans two clients.
 export async function listClientProjectsByEmailFull(
   email: string,
 ): Promise<ClientRecordFull[]> {
@@ -1432,7 +1775,11 @@ export async function listClientProjectsByEmailFull(
 // name (denormalized onto each row). Linking assigns a fresh shared id + label
 // to the selected projects; unlinking clears them on one project. Both the
 // client and admin paths enforce that every project in a bundle belongs to the
-// same person (same email), so a bundle can never span two clients.
+// same client (one `email`), so a bundle can never span two clients. In the
+// portal the person may be the client or the partner on each project they
+// link or unlink; the partner is saved per project, so a bundle can hold
+// projects with different partners, and a partner's dashboard groups only the
+// projects they're on.
 
 async function applyBundle(
   ids: string[],
@@ -1446,40 +1793,52 @@ async function applyBundle(
   if (error) throw error;
 }
 
-// Client: link 2+ of the signed-in person's own projects. Any id not owned by
-// `email` is silently dropped, so a client can't pull in someone else's row.
+// What linking from the portal did: linked; refused, since the projects are
+// under two different clients; or not theirs, since fewer than two of the
+// asked projects are the person's now (a partner taken off since the page
+// loaded). Nothing is written unless it linked.
+export type BundleLink = "linked" | "two-clients" | "not-theirs";
+
+// Client: link 2+ of the signed-in person's own projects, as the client or
+// the partner. Any id they don't own is dropped, so they can't pull in
+// someone else's row, and the ones they do own must share one client email.
 export async function setBundleForEmail(
   email: string,
   projectIds: string[],
   label: string,
-): Promise<void> {
+): Promise<BundleLink> {
   const asked = projectIds.filter(isRecordId);
-  if (!isClientsStoreConfigured() || asked.length < 2) return;
-  const { data: owned, error } = await db()
-    .from(TABLE)
-    .select("id")
-    .eq("email", normalizeEmail(email))
-    .in("id", asked);
-  if (error) throw error;
-  const ids = (owned ?? []).map((r) => r.id as string);
-  if (ids.length < 2) return;
-  await applyBundle(ids, randomUUID(), label.trim() || "Bundle");
+  if (!isClientsStoreConfigured() || asked.length < 2) return "not-theirs";
+  const e = normalizeEmail(email);
+  const owned = await ownedRows<{ id: string; email?: string | null }>(
+    (column) => db().from(TABLE).select("id, email").eq(column, e).in("id", asked),
+    { partner: true },
+  );
+  if (owned.length < 2) return "not-theirs";
+  if (new Set(owned.map((r) => normalizeEmail(r.email ?? ""))).size !== 1) return "two-clients";
+  await applyBundle(
+    owned.map((r) => r.id),
+    randomUUID(),
+    label.trim() || "Bundle",
+  );
+  return "linked";
 }
 
+// Client: unlink one of the signed-in person's own projects, as the client or
+// the partner. False, with nothing written, when it isn't theirs (now).
 export async function clearBundleForEmail(
   email: string,
   projectId: string,
-): Promise<void> {
-  if (!isClientsStoreConfigured() || !isRecordId(projectId)) return;
-  const { data: owned, error } = await db()
-    .from(TABLE)
-    .select("id")
-    .eq("email", normalizeEmail(email))
-    .eq("id", projectId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!owned) return;
+): Promise<boolean> {
+  if (!isClientsStoreConfigured() || !isRecordId(projectId)) return false;
+  const e = normalizeEmail(email);
+  const owned = await ownedRows<{ id: string }>(
+    (column) => db().from(TABLE).select("id").eq(column, e).eq("id", projectId).maybeSingle(),
+    { partner: true },
+  );
+  if (!owned.length) return false;
   await applyBundle([projectId], null, null);
+  return true;
 }
 
 // Admin: link projects into a bundle. Enforces they all belong to one person.

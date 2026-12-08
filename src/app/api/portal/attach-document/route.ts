@@ -1,7 +1,8 @@
 // POST /api/portal/attach-document: links a just-uploaded Blob file to one of
-// the signed-in client's own projects. Only a project upload's address in the
-// site's own Blob store (portal/, src/lib/uploads.ts) is accepted, so a client
-// can only attach a real upload, and only to a project they own; it's stored
+// the signed-in person's own projects, as its client or its partner
+// (getProjectForEmail). Only a project upload's address in the site's own Blob
+// store (portal/, src/lib/uploads.ts) is accepted, so they can only attach a
+// real upload, and only to a project they own; it's stored
 // by its canonical address, the one Blob knows the file by. An address another
 // project already lists is refused, so a leaked address can neither open that
 // file through the file route on the client's own project nor keep it from

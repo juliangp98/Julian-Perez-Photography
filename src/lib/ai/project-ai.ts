@@ -5,7 +5,8 @@
 // (src/lib/ai/project-context.ts) at the tier its output reaches: internal for
 // what only Julian reads, client for what a client will. The questionnaire's
 // answers come at the same tier (projectAnswers), and the conversation through
-// conversationLines.
+// conversationLines, with the project's people, so the partner's lines are
+// labelled as theirs.
 
 import "server-only";
 import { z } from "zod";
@@ -21,6 +22,7 @@ import {
 } from "@/lib/ai/project-context";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
+import { projectPeople } from "@/lib/project-people";
 import type { ServiceCategory } from "@/lib/types";
 import { type InquiryTriage, triageVerdict } from "@/lib/triage";
 import type {
@@ -233,7 +235,7 @@ export async function buildCallGuide(
       '"""',
       "",
       "The latest messages:",
-      conversationLines(messages, record.email),
+      conversationLines(messages, projectPeople(record)),
       "",
       answers ? `Their questionnaire answers:\n${withoutContacts(answers).slice(0, 4000)}` : "(No questionnaire yet.)",
       "",

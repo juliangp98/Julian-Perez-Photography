@@ -3,25 +3,40 @@
 // reply address, mail to julian@ filed by the Email Worker, and messages
 // posted in the portal. Also the light read a thread email is built from
 // (listThreadRows: the rows' ids, subjects and senders, and the project's
-// people), the ids that tie a message to Julian's Gmail (the alert about it,
-// or his original behind a relay), and the lookups that keep a send or a
-// filing to once: by its idempotency key, or by the Message-ID of a send the
-// site made. Server-only, service-role.
+// people: the client, the partner, the Cc list and the second photographers),
+// the ids that tie a message to Julian's Gmail (the alert about it, or his
+// original behind a relay), the lookups that keep a send or a filing to once
+// (by its idempotency key, or by the Message-ID of a send the site made), the
+// projects mail from an address belongs to, and what a delivery event changes
+// on a send: a send with one recipient takes the event's status, and one with
+// several goes through note_delivery, so a failure for one recipient never
+// hides that it reached the others. Server-only, service-role.
 
 import "server-only";
 import { randomBytes } from "node:crypto";
-import { db, isClientsStoreConfigured, isRecordId, normalizeEmail, openProjectFor } from "@/lib/clients";
+import {
+  db,
+  isClientsStoreConfigured,
+  isRecordId,
+  newestProjectFor,
+  openProjectFor,
+  type ColumnFlag,
+} from "@/lib/clients";
 import type { SentEmail } from "@/lib/next-step";
 import {
+  addressesIn,
   canConfirm,
   CLIENT_VISIBLE,
   isConversation,
+  peopleNotices,
   visibleToClient,
-  wentOutWritten,
+  wentOut,
+  type VisibilityPeople,
 } from "@/lib/message-visibility";
-import { missingColumn } from "@/lib/missing-column";
-import { addressOf, cleanMessageId } from "@/lib/email/inbound";
-import { SITE_SENDS, type ThreadPeople, type ThreadPerson, type ThreadRow } from "@/lib/email/thread-mail";
+import { missingColumn, missingFunction } from "@/lib/missing-column";
+import { projectPeople, type ProjectPeople } from "@/lib/project-people";
+import { cleanMessageId, plainAddress } from "@/lib/email/inbound";
+import { SITE_SENDS, type ThreadRow } from "@/lib/email/thread-mail";
 
 const TABLE = "client_messages";
 
@@ -140,7 +155,7 @@ export function sentEmail(
     template: m.template,
     subject: m.subject,
     sentAt: m.sentAt,
-    wentOut: wentOutWritten(m) || (m.direction === "out" && m.status === "complained"),
+    wentOut: wentOut(m) || (m.direction === "out" && m.status === "complained"),
   };
 }
 
@@ -236,12 +251,19 @@ function insertMessage(m: NewMessage) {
     .maybeSingle();
 }
 
-// A project's thread, oldest first. The client's view (`clientView`, with
-// the address on the project) holds only what passed between them and Julian
-// (src/lib/message-visibility.ts).
+// Who reads a project's thread in the portal: the project's people (the
+// client, the partner and the Cc list, as projectPeople builds them) and which
+// of the couple is reading.
+export type ClientView = { people: VisibilityPeople; viewer: "client" | "partner" };
+
+// A project's thread, oldest first. The couple's view (`clientView`) holds
+// only what passed between them and Julian (visibleToClient in
+// src/lib/message-visibility.ts). For the partner, the client's answers to
+// the people notices stay out: the notices are found among the rows read,
+// before any is left out.
 export async function listProjectMessages(
   projectId: string,
-  opts: { clientView?: { email?: string } } = {},
+  opts: { clientView?: ClientView } = {},
 ): Promise<ClientMessage[]> {
   if (!isClientsStoreConfigured() || !isRecordId(projectId)) return [];
   const read = () => {
@@ -254,7 +276,9 @@ export async function listProjectMessages(
   if (error) throw error;
   const messages = (data as unknown as ClientMessage[] | null) ?? [];
   const view = opts.clientView;
-  return view ? messages.filter((m) => visibleToClient(m, view.email)) : messages;
+  if (!view) return messages;
+  const reader = view.viewer === "partner" ? { as: "partner" as const, notices: peopleNotices(messages) } : undefined;
+  return messages.filter((m) => visibleToClient(m, view.people, reader));
 }
 
 export async function getMessage(id: string): Promise<ClientMessage | null> {
@@ -268,14 +292,14 @@ export async function getMessage(id: string): Promise<ClientMessage | null> {
 
 // The thread as an email on it is built from: each row's ids, subject,
 // sender and recipients (no bodies), oldest first, and the project's people.
-export type ThreadRead = { rows: ThreadRow[]; people: ThreadPeople };
+export type ThreadRead = { rows: ThreadRow[]; people: ProjectPeople };
 
 const THREAD_ROW_BASE =
   "id, direction, kind, channel, status, fromAddr:from_addr, toAddr:to_addr, subject, messageId:message_id, resendId:resend_id, idempotencyKey:idempotency_key, sentAt:sent_at, createdAt:created_at";
 const THREAD_ROW_LATER = ", ccAddr:cc_addr, ownerMessageId:owner_message_id, singleSender:single_sender";
 const threadRowSelect = () => THREAD_ROW_BASE + (has("threadColumns") ? THREAD_ROW_LATER : "");
 
-const NO_PEOPLE: ThreadPeople = { client: { email: "" }, photographers: [] };
+const NO_PEOPLE: ProjectPeople = { client: { email: "" }, cc: [], photographers: [] };
 
 // The light read of a project's thread, once per send or alert. A project
 // that isn't there reads as an empty thread with no people.
@@ -289,7 +313,7 @@ export async function listThreadRows(projectId: string): Promise<ThreadRead> {
   if (error) throw error;
   return {
     rows: (data as unknown as ThreadRow[] | null) ?? [],
-    people: project ? threadPeople(project) : NO_PEOPLE,
+    people: project ? projectPeople(project) : NO_PEOPLE,
   };
 }
 
@@ -298,15 +322,17 @@ const CONFIRMED = "Confirmed by you.";
 
 // Confirms a held message is from who it names ("It's from …"): only incoming
 // mail on this project held as unverified, a reply or mail to julian@, that
-// canConfirm allows (one sender when it arrived, from the client's or a
-// second photographer's stored address). It becomes "received", so it joins
-// the conversation (or stays the owner's, for a photographer). Returns the
-// updated row, or null when no held message matched.
+// canConfirm allows (one sender when it arrived, from the client's, the
+// partner's, a second photographer's or a Cc address on the project, never
+// one held as a stranger's). It becomes "received": the client's or the
+// partner's then joins the conversation, a Cc person's shows to the couple
+// when one of them was on it, and a photographer's stays the owner's. Returns
+// the updated row, or null when no held message matched.
 export async function confirmMessage(projectId: string, messageId: string): Promise<ClientMessage | null> {
   if (!isClientsStoreConfigured() || !isRecordId(projectId) || !isRecordId(messageId)) return null;
   const [message, project] = await Promise.all([getMessage(messageId), getThreadProject(projectId)]);
   if (!message || !project || message.projectId !== projectId) return null;
-  if (!canConfirm(message, threadPeople(project))) return null;
+  if (!canConfirm(message, projectPeople(project))) return null;
   const update = () => {
     let q = db()
       .from(TABLE)
@@ -325,11 +351,54 @@ export async function confirmMessage(projectId: string, messageId: string): Prom
   return (data as unknown as ClientMessage | null) ?? null;
 }
 
+// ── Delivery ──
+
 // Delivery events arrive out of order (a `delivered` can follow a
 // `delivery_delayed`); a final state is never walked back to an earlier one.
 const FINAL: MessageStatus[] = ["delivered", "bounced", "complained", "failed"];
 
-// Returns the message's project id when a thread message was updated.
+// A send as a delivery event reads it: its row, project, kind and status,
+// and its recipients, the distinct bare addresses its To and Cc name (none
+// recorded reads as an empty list).
+export type SendRecipients = {
+  id: string;
+  projectId: string;
+  kind: MessageKind;
+  status: MessageStatus;
+  recipients: string[];
+};
+
+const recipientsOf = (m: { toAddr?: string | null; ccAddr?: string | null }) => [
+  ...new Set([...addressesIn(m.toAddr ?? undefined), ...addressesIn(m.ccAddr ?? undefined)]),
+];
+
+// The send behind a Resend id, read before an event changes it, or null when
+// no row holds that id. Before the thread columns exist, its Cc isn't read.
+export async function sendRecipients(resendId: string): Promise<SendRecipients | null> {
+  if (!isClientsStoreConfigured() || !resendId) return null;
+  const read = () =>
+    db()
+      .from(TABLE)
+      .select(
+        `id, projectId:project_id, kind, status, toAddr:to_addr${has("threadColumns") ? ", ccAddr:cc_addr" : ""}`,
+      )
+      .eq("resend_id", resendId)
+      .limit(1);
+  let { data, error } = await read();
+  if (laterColumnMissing(error)) ({ data, error } = await read());
+  if (error) throw error;
+  type Row = Omit<SendRecipients, "recipients"> & { toAddr?: string | null; ccAddr?: string | null };
+  const row = (data as unknown as Row[] | null)?.[0];
+  if (!row) return null;
+  return { id: row.id, projectId: row.projectId, kind: row.kind, status: row.status, recipients: recipientsOf(row) };
+}
+
+// A delivery event on a send with one recipient (or none recorded). A final
+// status replaces any other; a non-final one never replaces a final one. The
+// event's own detail (a bounce's message, a whole-send failure's reason)
+// becomes the row's detail; an event with none keeps the detail it has, so a
+// relay's note on its images survives a delivery. Returns the message's
+// project id when a thread message was updated.
 export async function updateMessageStatus(
   resendId: string,
   status: MessageStatus,
@@ -338,12 +407,49 @@ export async function updateMessageStatus(
   if (!isClientsStoreConfigured()) return null;
   let q = db()
     .from(TABLE)
-    .update({ status, status_detail: detail ?? null })
+    .update(detail === undefined ? { status } : { status, status_detail: detail })
     .eq("resend_id", resendId);
   if (!FINAL.includes(status)) q = q.not("status", "in", `(${FINAL.join(",")})`);
   const { data, error } = await q.select("projectId:project_id, toAddr:to_addr");
   if (error) throw error;
   return (data?.[0] as { projectId: string; toAddr?: string } | undefined) ?? null;
+}
+
+// Whether the store has note_delivery. A deploy before its SQL finds it
+// missing once, and every event for the rest of the process takes the
+// one-recipient update.
+let noteDeliveryPresent = true;
+
+// A delivery event on a send with several recipients, in one statement
+// (note_delivery in supabase/schema.sql), so two events at once never lose a
+// note: `delivered` always wins and keeps the detail; any other status is set
+// only while the row is still at sent or delayed; `note`, when there is one,
+// is added once: not when a note already there starts with `key`, or, with
+// no key, is the same whole note. Answers the row's project and its status
+// now, null when no row holds the id, or "missing" before the function
+// exists (the caller then updates as for one recipient). Any other error is
+// thrown.
+export async function noteDelivery(
+  resendId: string,
+  status: MessageStatus,
+  note: string | null,
+  key?: string,
+): Promise<{ projectId: string; status: MessageStatus } | null | "missing"> {
+  if (!isClientsStoreConfigured() || !resendId) return null;
+  if (!noteDeliveryPresent) return "missing";
+  const { data, error } = await db().rpc("note_delivery", {
+    p_resend_id: resendId,
+    p_status: status,
+    p_note: note,
+    p_key: key ?? null,
+  });
+  if (missingFunction(error, /\bnote_delivery\b/)) {
+    noteDeliveryPresent = false;
+    return "missing";
+  }
+  if (error) throw error;
+  const row = (Array.isArray(data) ? data[0] : data) as { project_id?: string; status?: string } | null | undefined;
+  return row?.project_id ? { projectId: row.project_id, status: row.status as MessageStatus } : null;
 }
 
 // Records the Message-ID Resend gave a send, once: the next email on the
@@ -368,26 +474,46 @@ export async function setMessageStatus(id: string, status: MessageStatus, detail
   if (error) throw error;
 }
 
-// The site's own sends to clients (compose, relay, confirmation or a legacy
-// update) still at "sent" after `olderThanHours`, newest first: the daily
-// check asks Resend what became of them, in case a webhook never arrived.
-// Rows whose resend_id is a received email's id (incoming mail, held or
-// released relays) are never asked about.
-export async function listUnsettledSends(olderThanHours: number) {
+// How long Resend keeps a sent email to be asked about.
+const RESEND_KEEPS_DAYS = 30;
+
+// A send the daily check asks Resend about: its Resend id, its kind (a
+// Compose send has Julian's Bcc copy beside its To) and its recipients (as
+// sendRecipients reads them).
+export type UnsettledSend = { resendId: string; kind: MessageKind; recipients: string[] };
+
+// The site's own sends to clients (compose, relay, confirmation or update)
+// still at "sent" after `olderThanHours` and sent within the days Resend
+// keeps them, newest first, at most 50: the daily check asks Resend what
+// became of them, in case a webhook never arrived. A row left at sent stops
+// being asked about once Resend no longer has it. Rows whose resend_id is a
+// received email's id (incoming mail, held or released relays) are never
+// asked about.
+export async function listUnsettledSends(olderThanHours: number): Promise<UnsettledSend[]> {
   if (!isClientsStoreConfigured()) return [];
   const before = new Date(Date.now() - olderThanHours * 3_600_000).toISOString();
-  const { data, error } = await db()
-    .from(TABLE)
-    .select("resendId:resend_id")
-    .eq("direction", "out")
-    .in("kind", SITE_SENDS)
-    .eq("status", "sent")
-    .not("resend_id", "is", null)
-    .lt("sent_at", before)
-    .order("sent_at", { ascending: false })
-    .limit(50);
+  const since = new Date(Date.now() - RESEND_KEEPS_DAYS * 86_400_000).toISOString();
+  const read = () =>
+    db()
+      .from(TABLE)
+      .select(`resendId:resend_id, kind, toAddr:to_addr${has("threadColumns") ? ", ccAddr:cc_addr" : ""}`)
+      .eq("direction", "out")
+      .in("kind", SITE_SENDS)
+      .eq("status", "sent")
+      .not("resend_id", "is", null)
+      .lt("sent_at", before)
+      .gte("sent_at", since)
+      .order("sent_at", { ascending: false })
+      .limit(50);
+  let { data, error } = await read();
+  if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;
-  return ((data as { resendId: string }[] | null) ?? []).map((r) => r.resendId);
+  type Row = { resendId: string; kind: MessageKind; toAddr?: string | null; ccAddr?: string | null };
+  return ((data as unknown as Row[] | null) ?? []).map((r) => ({
+    resendId: r.resendId,
+    kind: r.kind,
+    recipients: recipientsOf(r),
+  }));
 }
 
 // ── The owner's ids ──
@@ -544,64 +670,72 @@ export async function ensureReplyToken(projectId: string): Promise<string | null
 export type ThreadProject = {
   id: string;
   email: string;
+  status?: string;
   clientName?: string;
   projectName?: string;
   serviceType?: string;
   eventDate?: string;
+  // The partner (their address and the name on the record) and the Cc list.
+  // Absent before the people columns exist; the people are then the client
+  // and the second photographers alone.
+  partnerEmail?: string;
+  partnerName?: string;
+  ccEmails?: string[];
   // The second photographers with portal access: each one's address and the
   // name the owner gave them, and the addresses alone.
   collaborators: { email: string; name?: string }[];
   collaboratorEmails: string[];
 };
 
-// What a thread's handling reads of its project.
+// What a thread's handling reads of its project: the client, the second
+// photographers and, while the people columns exist (`peopleColumns`), the
+// partner and the Cc list. Built per call, so a read after the columns were
+// found missing asks for them no more.
 const THREAD_SELECT =
   "id, email, status, clientName:client_name, projectName:project_name, serviceType:service_type, eventDate:event_date, collaborators, collaboratorEmails:collaborator_emails";
+const PEOPLE_SELECT = ", partnerEmail:partner_email, partnerName:partner_name, ccEmails:cc_emails";
+const peopleColumns: ColumnFlag = { present: true, match: /\b(partner_email|cc_emails)\b/ };
+const threadSelect = () => THREAD_SELECT + (peopleColumns.present ? PEOPLE_SELECT : "");
 const threadProject = (data: unknown): ThreadProject | null => {
   if (!data) return null;
   const row = data as ThreadProject;
   return {
     ...row,
+    partnerEmail: row.partnerEmail || undefined,
+    partnerName: row.partnerName || undefined,
+    ccEmails: Array.isArray(row.ccEmails) ? row.ccEmails : undefined,
     collaborators: Array.isArray(row.collaborators) ? row.collaborators : [],
     collaboratorEmails: row.collaboratorEmails ?? [],
   };
 };
 
-// The people on a project as thread mail names them: the client (the
-// record's email and client name) and the second photographers (each
-// collaborator, with the name the owner gave them when there is one).
-export function threadPeople(
-  project: Pick<ThreadProject, "email" | "clientName" | "collaborators" | "collaboratorEmails">,
-): ThreadPeople {
-  const photographers = new Map<string, ThreadPerson>();
-  for (const c of project.collaborators ?? []) {
-    const email = typeof c?.email === "string" ? c.email.trim() : "";
-    if (!email || photographers.has(addressOf(email))) continue;
-    const name = typeof c.name === "string" ? c.name.trim() : "";
-    photographers.set(addressOf(email), name ? { email, name } : { email });
+// One project read for the thread, asked again without the people columns
+// when the store doesn't have them yet (noted for the rest of the process; a
+// read built before another noticed retries too).
+async function readThreadProject(
+  build: (select: string) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>,
+): Promise<ThreadProject | null> {
+  let { data, error } = await build(threadSelect());
+  if (missingColumn(error, peopleColumns.match)) {
+    peopleColumns.present = false;
+    ({ data, error } = await build(threadSelect()));
   }
-  for (const email of project.collaboratorEmails ?? []) {
-    if (email && !photographers.has(addressOf(email))) photographers.set(addressOf(email), { email });
-  }
-  const clientName = project.clientName?.trim();
-  return {
-    client: clientName ? { email: project.email ?? "", name: clientName } : { email: project.email ?? "" },
-    photographers: [...photographers.values()],
-  };
+  if (error) throw error;
+  return threadProject(data);
 }
+
+// The people on a project as thread mail names them (projectPeople in
+// src/lib/project-people.ts), for the callers that read it from here.
+export { projectPeople as threadPeople };
 
 export async function findProjectByReplyToken(token: string): Promise<ThreadProject | null> {
   if (!isClientsStoreConfigured() || !token) return null;
-  const { data, error } = await db().from("client_records").select(THREAD_SELECT).eq("reply_token", token).maybeSingle();
-  if (error) throw error;
-  return threadProject(data);
+  return readThreadProject((sel) => db().from("client_records").select(sel).eq("reply_token", token).maybeSingle());
 }
 
 export async function getThreadProject(id: string): Promise<ThreadProject | null> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
-  const { data, error } = await db().from("client_records").select(THREAD_SELECT).eq("id", id).maybeSingle();
-  if (error) throw error;
-  return threadProject(data);
+  return readThreadProject((sel) => db().from("client_records").select(sel).eq("id", id).maybeSingle());
 }
 
 // ── Mail to julian@ ──
@@ -636,21 +770,35 @@ export async function findProjectByMessageIds(ids: string[]): Promise<ThreadProj
   return hit ? getThreadProject(hit.projectId) : null;
 }
 
-// The project mail from this address belongs to: their open one (any
-// service, a lost lead's after the rest), else their newest of any status, so
-// a past client's note still lands on their own thread.
+// The open project mail from this address belongs to, as its client or its
+// partner (any service): their own open one, then one they're the partner
+// on, then their own lost lead, then the partner's (rankOwned in
+// src/lib/project-people.ts). Only for a plain address (plainAddress): an
+// address from mail that isn't one finds nothing. Before the people columns
+// exist it reads without them, matched by the client's address alone.
+export async function openThreadProjectFor(email: string): Promise<ThreadProject | null> {
+  if (!isClientsStoreConfigured() || !email || !plainAddress(email)) return null;
+  const open = await openProjectFor<ThreadProject>(threadSelect, email, undefined, {
+    partner: true,
+    columns: peopleColumns,
+  });
+  return threadProject(open);
+}
+
+// This address's newest project of any status, their own before one they're
+// the partner on, so a past client's note still lands on their own thread.
+// Only for a plain address, as openThreadProjectFor.
+export async function newestThreadProjectFor(email: string): Promise<ThreadProject | null> {
+  if (!isClientsStoreConfigured() || !email || !plainAddress(email)) return null;
+  const newest = await newestProjectFor<ThreadProject>(email, { select: threadSelect, columns: peopleColumns });
+  return threadProject(newest);
+}
+
+// The project mail from this address belongs to: their open one
+// (openThreadProjectFor), else their newest of any status
+// (newestThreadProjectFor). The Cc list never makes a project theirs.
 export async function threadProjectForSender(email: string): Promise<ThreadProject | null> {
-  if (!isClientsStoreConfigured() || !email) return null;
-  const open = await openProjectFor<ThreadProject & { status?: string }>(THREAD_SELECT, email, undefined);
-  if (open) return threadProject(open);
-  const { data, error } = await db()
-    .from("client_records")
-    .select(THREAD_SELECT)
-    .eq("email", normalizeEmail(email))
-    .order("updated_at", { ascending: false })
-    .limit(1);
-  if (error) throw error;
-  return threadProject(data?.[0]);
+  return (await openThreadProjectFor(email)) ?? (await newestThreadProjectFor(email));
 }
 
 // The owner's own recent writing to clients (composed here, answered from

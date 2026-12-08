@@ -1,6 +1,10 @@
 // Transactional notification senders (server-only). Each renders the shared
 // branded layout and sends through sendEmail(), which throws when an email
-// doesn't go out; callers decide whether that fails their request.
+// doesn't go out; callers decide whether that fails their request. Beside
+// Julian's own alerts and the second photographer's invite: the note to the
+// client when a partner or a Cc address is saved on their project (on the
+// thread, to the client alone), and the partner's portal invite (from the
+// alerts sender, to the partner alone, never on the thread).
 
 import { render } from "@react-email/components";
 import {
@@ -8,9 +12,12 @@ import {
   NotificationEmailTemplate,
   type NotificationItem,
 } from "./email-templates";
-import { sendEmail } from "./send";
+import { sendEmail, type SendResult } from "./send";
 import type { OwnerSettings } from "./email-helpers";
+import { PARTNER_INVITE_SUBJECT } from "./inbound";
+import { clientFirst } from "./thread-mail";
 import { getSiteSettings } from "@/lib/content";
+import { clientProjectLabel } from "@/lib/project-name";
 
 // Where the owner's alerts go: INQUIRY_TO, else the studio address in Sanity.
 // Every address of his own is ownerAddresses (email-helpers.ts).
@@ -111,5 +118,107 @@ export async function sendCollaboratorInviteEmail(opts: {
     subject: `${settings.siteName} shared "${opts.projectName}" with you`,
     html,
     text: `${lines.join("\n\n")}\n\nOpen the project: ${opts.inviteLink}\n\n${expiry}`,
+  });
+}
+
+// What the people notice and the partner's invite read of a project: the
+// client's address and name (for their first name), and what names the
+// project to the couple (clientProjectLabel). Never the partner's name, which
+// a form can write.
+export type PeopleMailProject = {
+  id: string;
+  email?: string | null;
+  clientName?: string | null;
+  projectName?: string | null;
+  serviceType?: string | null;
+};
+
+// Tell the client that Julian saved a partner (`role` "partner") or added an
+// address to the Cc list ("cc") on their project. It goes to the client's
+// saved address alone (no Cc, no Bcc, never the new address), from Julian on
+// the project's thread as a project update, under its own subject, keyed
+// people-<key> so a retry never sends it twice. It names the address only.
+// Throws when it doesn't go out.
+export async function sendPeopleNotice(notice: {
+  project: PeopleMailProject;
+  role: "partner" | "cc";
+  address: string;
+  key: string;
+}): Promise<SendResult> {
+  const { project, address } = notice;
+  const to = project.email?.trim();
+  if (!to) throw new Error("The project has no client email.");
+  const first = clientFirst({ email: to, name: project.clientName ?? undefined });
+  const label = clientProjectLabel(project);
+  const subject =
+    notice.role === "partner" ? `I added ${address} to ${label}` : `I'm copying ${address} on emails about ${label}`;
+  const lines =
+    notice.role === "partner"
+      ? [
+          `Hi ${first}, I added ${address} to ${label} as your partner.`,
+          "From now on my emails about it go to you both. They can write to me on this thread, and they can sign in to your client portal with that address, where they'll see the whole project, our earlier messages included.",
+          "If you didn't ask for this, reply to this email and I'll take them off.",
+        ]
+      : [
+          `Hi ${first}, from now on I'll copy ${address} on my emails about ${label}.`,
+          "They'll see those emails and their links, and they can reply. They can't sign in to your client portal, and the questionnaire link they get doesn't show your details.",
+          "If you didn't ask for this, reply to this email and I'll stop.",
+        ];
+  const html = await render(
+    BrandedEmailLayout({
+      preview: subject,
+      children: NotificationEmailTemplate({ heading: subject, lines }),
+    }),
+  );
+  return sendEmail({
+    to,
+    subject,
+    html,
+    text: lines.join("\n\n"),
+    idempotencyKey: `people-${notice.key}`,
+    thread: { projectId: project.id, kind: "update", subject: "own" },
+  });
+}
+
+// Invite the partner saved on a project to its client portal. `inviteLink`
+// is a one-click sign-in link the caller minted for the stored partner
+// address (it has the request origin); `replyTo` is the project's reply
+// address, so an answer lands on the thread as the partner's. It goes to the
+// partner alone, from the alerts sender, with no thread row: a copy that
+// comes back is dropped as the site's own mail, and its live link is never
+// relayed. Keyed partner-invite-<key>. Throws when it doesn't go out.
+export async function sendPartnerInviteEmail(invite: {
+  to: string;
+  project: PeopleMailProject;
+  inviteLink: string;
+  replyTo: string;
+  key: string;
+}): Promise<void> {
+  const label = clientProjectLabel(invite.project);
+  const first = clientFirst({ email: invite.project.email ?? "", name: invite.project.clientName ?? undefined });
+  const signIn = `${new URL(invite.inviteLink).origin}/portal`;
+  const subject = `${PARTNER_INVITE_SUBJECT}${label}`;
+  const lines = [
+    `Hi, you're now on my client portal for ${label}, with ${first}.`,
+    "Sign in to see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
+  ];
+  const expiry = `This sign-in link expires in 20 minutes. For a fresh one, sign in at ${signIn} with this address.`;
+  const html = await render(
+    BrandedEmailLayout({
+      preview: subject,
+      children: NotificationEmailTemplate({
+        heading: subject,
+        lines: [...lines, expiry],
+        cta: { label: "Open the project →", href: invite.inviteLink },
+      }),
+    }),
+  );
+  await sendEmail({
+    replyTo: invite.replyTo,
+    to: invite.to,
+    subject,
+    html,
+    text: `${lines.join("\n\n")}\n\nOpen the project: ${invite.inviteLink}\n\n${expiry}`,
+    idempotencyKey: `partner-invite-${invite.key}`,
   });
 }

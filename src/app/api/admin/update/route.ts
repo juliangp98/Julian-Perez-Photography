@@ -15,8 +15,13 @@
 // prompt has said so, a file the site stored for the project
 // (src/lib/uploads.ts) is deleted from storage too, unless another project
 // still lists it; the answer's `file` says what happened to it, and the
-// removal stands either way. Nothing here emails the client; telling them is a
-// Compose email.
+// removal stands either way. A changed client email is refused (422, nothing
+// from that save written) when it is the partner's, on the Cc list, a second
+// photographer's on this project, or one of the studio's own addresses; an
+// unchanged one is never checked, so an older row that disagrees still saves
+// its other fields. Nothing here emails the client; telling them is a Compose
+// email, and the people beside the client have their own route
+// (/api/admin/people).
 
 export const runtime = "nodejs";
 
@@ -44,7 +49,11 @@ import {
   statusRank,
   type ClientStatus,
 } from "@/lib/client-status";
-import { shiftDay, studioToday } from "@/lib/field-format";
+import { getSiteSettings } from "@/lib/content";
+import { normalizeEmail, shiftDay, studioToday } from "@/lib/field-format";
+import { addressOf } from "@/lib/email/inbound";
+import { studioMatch, type StudioMatch } from "@/lib/email/email-helpers";
+import { PEOPLE_REFUSALS, projectPeople, type PeopleRecord } from "@/lib/project-people";
 import { OWNER_DOCUMENT_TYPES, PAYMENT_METHODS } from "@/lib/labels";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { applySendEffects } from "@/lib/email/apply-send";
@@ -70,6 +79,23 @@ const answerKey = z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/).max(100);
 const summaryPart = z.string().max(SUMMARY_PART_MAX);
 const documentId = z.string().min(1).max(100);
 const documentLabel = z.string().trim().min(1).max(200);
+
+// Why a new client email can't be saved on this project, or null: another
+// person's address on it (the partner, the Cc list, a second photographer,
+// read from the record it is about to change), or one of the studio's own
+// addresses or domains.
+function clientEmailRefusal(address: string, record: PeopleRecord, studio: StudioMatch): string | null {
+  const a = addressOf(address);
+  const people = projectPeople(record);
+  if (people.partner && addressOf(people.partner.email) === a) return PEOPLE_REFUSALS.partner;
+  if (people.cc.includes(a)) return PEOPLE_REFUSALS.cc;
+  if (people.photographers.some((p) => addressOf(p.email) === a)) return PEOPLE_REFUSALS.photographer;
+  const domain = a.split("@").pop() ?? "";
+  if (studio.addresses.some((s) => addressOf(s) === a) || studio.domains.some((d) => d.toLowerCase() === domain)) {
+    return PEOPLE_REFUSALS.studio;
+  }
+  return null;
+}
 
 const schema = z.object({
   id: z.string().min(1),
@@ -192,6 +218,13 @@ export const POST = defineRoute({
     note,
     sent,
   }) => {
+    if (fields?.email !== undefined) {
+      const record = await getClientFull(id);
+      if (record && normalizeEmail(fields.email) !== normalizeEmail(record.email ?? "")) {
+        const reason = clientEmailRefusal(fields.email, record, studioMatch(await getSiteSettings()));
+        if (reason) return apiError(422, reason);
+      }
+    }
     if (fields) await updateClientAdmin(id, fields);
     if (note && !(await addNote(id, note))) return apiError(404, "That project wasn't found.");
     if (sent) {

@@ -1,7 +1,8 @@
 // Friendly project naming: a custom name when set, otherwise an auto name
 // built from who + what + when, e.g. "Julian Perez's Wedding on 6/7/2026".
-// Also the client's first name and the label a project's thread mail goes
-// under when it has no subject of its own.
+// Also the client's first name, the label a project's thread mail goes
+// under when it has no subject of its own, and how mail to the client names
+// their project.
 
 import { services } from "./services-data";
 import { titleCaseSlug } from "./labels";
@@ -68,4 +69,15 @@ export function firstName(clientName?: string | null): string | undefined {
 // project".
 export function threadLabel(project: { projectName?: string | null; clientName?: string | null }): string {
   return project.projectName?.trim() || project.clientName?.trim() || "your project";
+}
+
+// How mail to the client names their project: its own name, else "your"
+// and the service's noun in lower case ("your wedding", "your family
+// session"), else "your project". Never the client's name, since the client
+// is the one reading.
+export function clientProjectLabel(project: { projectName?: string | null; serviceType?: string | null }): string {
+  const name = project.projectName?.trim();
+  if (name) return name;
+  const noun = serviceNoun(project.serviceType ?? undefined)?.trim();
+  return noun ? `your ${noun.toLowerCase()}` : "your project";
 }

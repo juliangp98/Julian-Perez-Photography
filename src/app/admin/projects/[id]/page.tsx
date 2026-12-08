@@ -29,13 +29,15 @@ import { getQuestionnaire } from "@/lib/questionnaires";
 import { emailTokens } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { heldUntil, planSendEffects, type SendEffectsPlan } from "@/lib/email/send-effects";
-import { getAnyService } from "@/lib/content";
+import { getAnyService, getSiteSettings } from "@/lib/content";
+import { studioAddresses } from "@/lib/email/email-helpers";
 import { serviceTitle } from "@/lib/services-data";
 import { projectLink, projectLinks } from "@/lib/project-links";
 import { formKey } from "@/lib/form-key";
 import { ownerNextStep, sentTemplates } from "@/lib/next-step";
 import DeleteProjectButton from "@/components/admin/DeleteProjectButton";
 import AdminCollaborators from "@/components/admin/AdminCollaborators";
+import AdminPeople from "@/components/admin/AdminPeople";
 import AdminProjectLinks from "@/components/admin/AdminProjectLinks";
 import ActivityLog from "@/components/admin/ActivityLog";
 import CallTab from "@/components/admin/CallTab";
@@ -51,7 +53,8 @@ import Panel from "@/components/ui/Panel";
 import MessageThread from "@/components/messages/MessageThread";
 import { listProjectMessages, listThreadRows, ensureReplyToken, sentEmail } from "@/lib/messages";
 import { heldFromClient, isConversation } from "@/lib/message-visibility";
-import { clientFirst, threadSubject } from "@/lib/email/thread-mail";
+import { projectPeople } from "@/lib/project-people";
+import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
 import { isCurrent } from "@/lib/ai/project-context";
 import { logAddress } from "@/lib/email/inbound";
@@ -94,7 +97,11 @@ export default async function AdminProjectDetailPage({
   const origin = host
     ? `${h.get("x-forwarded-proto") ?? "https"}://${host}`
     : "";
-  const emailContext = record ? await emailTokens(record, origin) : {};
+  // Two token sets: the keyed one for an email to the couple alone, and the
+  // unkeyed one Compose fills from while anyone is in Cc.
+  const [emailContext, unkeyedContext] = record
+    ? await Promise.all([emailTokens(record, origin), emailTokens(record, origin, { keyed: false })])
+    : [{}, {}];
   // What sending each template would do to this project today, for Compose to
   // say before sending and to name the hold a proposal starts.
   const today = studioToday();
@@ -115,21 +122,32 @@ export default async function AdminProjectDetailPage({
   const savedBrief = record?.aiResults?.["shoot-brief"];
   const briefCurrent = isCurrent(savedBrief, record?.questionnaireSnapshot);
   const ai = aiEnabled();
-  // The thread in full, and its light read (listThreadRows): the project's
-  // people, for the confirm buttons, and the conversation's subject, which
-  // Compose sends under, read as a send reads it.
-  const [messages, replyToken, thread] = record
-    ? await Promise.all([listProjectMessages(record.id), ensureReplyToken(record.id), listThreadRows(record.id)])
-    : [[], null, null];
+  // The thread in full, its light read (listThreadRows) for the
+  // conversation's subject, which Compose sends under, read as a send reads
+  // it, and the studio's own addresses, which the thread's To and Cc lines
+  // name as "You".
+  const [messages, replyToken, thread, settings] = record
+    ? await Promise.all([
+        listProjectMessages(record.id),
+        ensureReplyToken(record.id),
+        listThreadRows(record.id),
+        getSiteSettings(),
+      ])
+    : [[], null, null, null];
+  const studio = settings ? studioAddresses(settings) : [];
   const filingAddress = replyToken ? logAddress(replyToken) : undefined;
-  // The conversation as the board counts it: when each side last wrote, when
-  // the client's newest held email came (as client_last_contact reads it),
-  // and the templates that have gone out (one whose email bounced or failed
-  // doesn't count).
-  const conversation = messages.filter((m) => isConversation(m, record?.email));
+  // The project's people (the client, the partner, the Cc list and the
+  // second photographers), for the thread's names and buttons, Compose and
+  // the people card. The conversation as the board counts it: when each side
+  // last wrote, when the couple's newest held email came (as
+  // client_last_contact reads it), and the templates that have gone out (one
+  // whose email bounced or failed doesn't count).
+  const people = projectPeople(record ?? {});
+  const first = clientFirst(people.client);
+  const conversation = messages.filter((m) => isConversation(m, people));
   const lastInAt = conversation.filter((m) => m.direction === "in").at(-1)?.sentAt;
   const lastOutAt = conversation.filter((m) => m.direction === "out").at(-1)?.sentAt;
-  const lastHeldAt = messages.filter((m) => heldFromClient(m, record?.email)).at(-1)?.sentAt;
+  const lastHeldAt = messages.filter((m) => heldFromClient(m, people)).at(-1)?.sentAt;
   const sent = sentTemplates(messages.map(sentEmail), record?.statusHistory);
   const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
   const currentSubject = thread ? threadSubject(thread.rows, thread.people) : undefined;
@@ -274,7 +292,8 @@ export default async function AdminProjectDetailPage({
                   viewer="owner"
                   clientLabel={record.clientName || record.email || "Client"}
                   clientEmail={record.email}
-                  owner={thread ? { projectId: record.id, people: thread.people, now: drawnAt } : undefined}
+                  studio={studio}
+                  owner={{ projectId: record.id, people, now: drawnAt }}
                 />
                 {filingAddress && (
                   <div className="mt-4">
@@ -322,10 +341,16 @@ export default async function AdminProjectDetailPage({
                   projectId={record.id}
                   hasEmail={!!record.email}
                   context={emailContext}
+                  unkeyedContext={unkeyedContext}
+                  toNames={
+                    record.email ? [first, ...(people.partner ? [partnerFirst(people.partner)] : [])] : []
+                  }
+                  savedCc={people.cc}
+                  photographers={people.photographers.map((p) => p.email)}
                   sendPlans={sendPlans}
                   aiEnabled={ai}
                   threadSubject={currentSubject}
-                  clientFirst={thread ? clientFirst(thread.people.client) : undefined}
+                  clientFirst={first}
                 />
               </div>
             </div>
@@ -433,6 +458,16 @@ export default async function AdminProjectDetailPage({
                     />
                   </RailCard>
                 )}
+
+                <RailCard title="Who gets the emails">
+                  <AdminPeople
+                    projectId={record.id}
+                    clientFirst={first}
+                    partnerEmail={record.partnerEmail}
+                    partnerName={record.partnerName}
+                    ccEmails={record.ccEmails ?? []}
+                  />
+                </RailCard>
 
                 <RailCard title="Second photographer access">
                   <p className="mb-4 text-sm text-muted">

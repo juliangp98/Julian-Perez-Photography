@@ -1,9 +1,16 @@
 // One project as a client sees it, in the order a phone shows it: the stage,
 // the one next step, the stage tracker, the prompt to set up a service when
 // none is picked, the links and files by kind, the messages, the plan and
-// details, then the questionnaire, the details they can edit and the upload. The portal page draws it for the client (and, narrower,
-// for a second photographer, who gets a call sheet instead of the next step),
-// and the admin draws it read-only for "View as client". Server-rendered.
+// details, then the questionnaire, the details they can edit and the upload.
+// The portal page draws it for the client or the partner, each reading the
+// project in their own role (and, narrower, for a second photographer, who
+// gets a call sheet instead of the next step), and the admin draws it
+// read-only for "View as client", read as the client. The partner sees what
+// the client sees, except that they can't edit the client's phone: their
+// edit form has no phone field and calls the partner's name "Your name", and
+// the note assistant writes as them. The thread names its rows from the
+// project's people as they are now ("You" on the reader's own rows).
+// Server-rendered.
 
 import CalloutCard from "@/components/ui/CalloutCard";
 import Panel from "@/components/ui/Panel";
@@ -15,8 +22,9 @@ import PortalEditForm from "@/components/portal/PortalEditForm";
 import PortalDocumentUpload from "@/components/portal/PortalDocumentUpload";
 import MessageThread from "@/components/messages/MessageThread";
 import PortalMessageBox from "@/components/messages/PortalMessageBox";
-import type { ClientRecordSafe, PortalViewerRole } from "@/lib/clients";
+import { clientEditableFor, type ClientRecordSafe, type PortalViewer, type PortalViewerRole } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
+import type { ProjectPeople } from "@/lib/project-people";
 import { reachedStatus, shownLabel, statusRank, type StageProject } from "@/lib/client-status";
 import {
   formatEventDate,
@@ -35,6 +43,14 @@ import { fileHref } from "@/lib/uploads";
 type Props = {
   record: ClientRecordSafe;
   viewerRole: PortalViewerRole;
+  // Who of the couple reads it (none for a second photographer).
+  viewer?: PortalViewer;
+  // The project's people, for the thread's sender names and To and Cc lines
+  // (none for a second photographer).
+  people?: ProjectPeople;
+  // The studio's own addresses, which the thread's To and Cc lines read as
+  // "Julian".
+  studio: string[];
   messages: ClientMessage[];
   // What the stage tracker and the status read (portalStageFacts).
   stage: StageProject;
@@ -220,6 +236,9 @@ function CallSheet({ record, dayOfContact }: { record: ClientRecordSafe; dayOfCo
 export default function PortalProjectView({
   record,
   viewerRole,
+  viewer,
+  people,
+  studio,
   messages,
   stage,
   next,
@@ -232,6 +251,7 @@ export default function PortalProjectView({
   preview = false,
 }: Props) {
   const isCollaborator = viewerRole === "collaborator";
+  const asPartner = viewer?.as === "partner";
   const clientLabel = shownLabel(stage, record.status);
   // Before a proposal, the plan isn't settled yet: the page shows the next
   // step and the messages, not the plan. It goes by how far the project has
@@ -325,19 +345,28 @@ export default function PortalProjectView({
               Everything we&rsquo;ve written each other about this project. Write here, or just reply to
               any of my emails.
             </p>
-            <MessageThread messages={messages} viewer="client" clientLabel={record.clientName || "You"} />
+            <MessageThread
+              messages={messages}
+              viewer="client"
+              clientLabel={record.clientName || "You"}
+              people={people}
+              viewerEmail={viewer?.email}
+              studio={studio}
+            />
             {!preview && (
               <PortalMessageBox
                 projectId={record.id}
                 aiEnabled={aiEnabled}
                 service={serviceTitle(record.serviceType)}
+                // The assistant writes as the reader: for the partner, their
+                // own name, with the client as their partner.
                 assistContext={{
-                  clientName: record.clientName,
+                  clientName: (asPartner ? record.partnerName : record.clientName) || undefined,
                   details: [
                     { label: "Event date", value: record.eventDate ?? "" },
                     { label: "Project status", value: clientLabel },
                     { label: "Project name", value: record.projectName ?? "" },
-                    { label: "Partner name", value: record.partnerName ?? "" },
+                    { label: "Partner name", value: (asPartner ? record.clientName : record.partnerName) ?? "" },
                   ].filter((d) => d.value),
                 }}
               />
@@ -414,16 +443,22 @@ export default function PortalProjectView({
           <>
             <section aria-labelledby="details-heading">
               <h2 id="details-heading" className="font-serif text-2xl">
-                Update your details
+                {asPartner ? "Update the project’s details" : "Update your details"}
               </h2>
               <p className="mt-2 mb-5 text-sm text-muted">
-                Keep your contact info current. I&rsquo;ll see any changes you make here.
+                {asPartner
+                  ? "I’ll see any changes you make here."
+                  : "Keep your contact info current. I’ll see any changes you make here."}
               </p>
+              {/* The partner's form has no phone field, and never holds the
+                  client's phone. */}
               <PortalEditForm
                 projectId={record.id}
                 namePlaceholder={autoProjectName(record)}
+                fields={clientEditableFor(viewer?.as ?? "client")}
+                as={viewer?.as ?? "client"}
                 initial={{
-                  phone: record.phone,
+                  phone: asPartner ? undefined : record.phone,
                   partnerName: record.partnerName,
                   guestCount: record.guestCount,
                   projectName: record.projectName,

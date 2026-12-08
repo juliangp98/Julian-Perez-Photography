@@ -110,9 +110,14 @@ export default async function AdminProjectsPage({
   const filtered = all.filter((r) => {
     if (serviceFilter && (r.serviceType ?? "") !== serviceFilter) return false;
     if (words.length) {
+      // The people on it as well: the partner's address and name, and the
+      // Cc list.
       const hay = [
         r.clientName,
         r.email,
+        r.partnerEmail,
+        r.partnerName,
+        ...(r.ccEmails ?? []),
         r.serviceType,
         serviceTitle(r.serviceType),
         r.projectName,

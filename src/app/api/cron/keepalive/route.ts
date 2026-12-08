@@ -1,11 +1,14 @@
 // The daily job (vercel.json): one query against the client store so the
-// Supabase free tier never pauses, settle thread messages whose delivery event
-// never arrived, fill in the Message-IDs of alerts whose delivery event never
-// arrived (so later mail threads under them in the owner's Gmail), email the
-// owner the day's Today list (once a studio day, on days with something on
-// it), and re-check the AI models against the provider's catalogue. Each
-// stage after the ping has its own try, so one failing never stops the rest;
-// the JSON reports what each did.
+// Supabase free tier never pauses, settle thread messages whose delivery
+// event never arrived (a send with several recipients, or a Compose send with
+// the owner's copy beside it, is never marked bounced from Resend's one
+// answer for the whole email: it stays sent, with a note), fill in the
+// Message-IDs of alerts whose delivery event never arrived (so later mail
+// threads under them in the owner's Gmail), email the owner the day's Today
+// list (once a studio day, on days with something on it), and re-check the
+// AI models against the provider's catalogue. Each stage after the ping has
+// its own try, so one failing never stops the rest; the JSON reports what
+// each did.
 
 export const runtime = "nodejs";
 // Every run must reach Postgres to count as activity.

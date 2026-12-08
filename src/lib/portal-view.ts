@@ -1,12 +1,18 @@
 // What a client's project page shows, worked out once for the two places that
-// draw it: the client's portal page, and the owner's "View as client". The
-// record is the client-safe projection (or a second photographer's narrower
-// one); the stage tracker's facts come from listStageFacts, which lets only
-// those facts out of the owner-side columns. Server-only.
+// draw it: the portal page, for the client or the partner, and the owner's
+// "View as client", which reads as the client. The record is the client-safe
+// projection (or a second photographer's narrower one); the stage tracker's
+// facts come from listStageFacts, which lets only those facts out of the
+// owner-side columns. The couple's thread is read with the project's people
+// from the thread's own read of the project (getThreadProject), which holds
+// the Cc list the portal's projection never carries; the list is used only to
+// choose and label the rows, on the server. Server-only.
 
 import "server-only";
-import { listStageFacts, type ClientRecordSafe, type PortalViewerRole } from "@/lib/clients";
-import { listProjectMessages, listSentEmails } from "@/lib/messages";
+import { listStageFacts, type ClientRecordSafe, type PortalViewer, type PortalViewerRole } from "@/lib/clients";
+import { getThreadProject, listProjectMessages, listSentEmails, type ClientMessage } from "@/lib/messages";
+import { projectPeople, type ProjectPeople } from "@/lib/project-people";
+import { studioAddresses } from "@/lib/email/email-helpers";
 import { shootStage, type StageProject } from "@/lib/client-status";
 import { getSiteSettings } from "@/lib/content";
 import { heldUntil } from "@/lib/email/send-effects";
@@ -38,12 +44,34 @@ export async function portalStageFacts(
   return facts;
 }
 
-export async function clientViewProps(record: ClientRecordSafe, viewerRole: PortalViewerRole) {
+// The couple's thread on a project: its people as the thread reads them (the
+// client, the partner, the Cc list and the second photographers), or, when
+// that read finds no project, the record's own (the client and the partner,
+// with no Cc list), and the rows the reader may see. For the partner, the
+// client's answers to the people notices stay out (listProjectMessages).
+async function coupleThread(
+  record: ClientRecordSafe,
+  as: PortalViewer["as"],
+): Promise<{ people: ProjectPeople; messages: ClientMessage[] }> {
+  const people = projectPeople((await getThreadProject(record.id)) ?? record);
+  const messages = await listProjectMessages(record.id, { clientView: { people, viewer: as } });
+  return { people, messages };
+}
+
+// `viewer` is who of the couple reads it, as the portal's session found them
+// on the project (the owner's View as client passes the client). A second
+// photographer has none, and reads no thread. An owner with no viewer given
+// reads as the client. The answer carries the viewer, the people and the
+// studio's own addresses (studioAddresses) for the thread's sender names and
+// its To and Cc lines.
+export async function clientViewProps(record: ClientRecordSafe, viewerRole: PortalViewerRole, viewer?: PortalViewer) {
   const today = studioToday();
-  const [settings, messages, facts] = await Promise.all([
+  const reader: PortalViewer | undefined =
+    viewerRole === "owner" ? (viewer ?? { email: record.email ?? "", as: "client" }) : undefined;
+  const [settings, thread, facts] = await Promise.all([
     getSiteSettings(),
     // A second photographer doesn't see the client's thread.
-    viewerRole === "owner" ? listProjectMessages(record.id, { clientView: { email: record.email } }) : Promise.resolve([]),
+    reader ? coupleThread(record, reader.as) : Promise.resolve(undefined),
     portalStageFacts([{ id: record.id, viewerRole, status: record.status }]),
   ]);
   // In-app links (no origin): the prefilled questionnaire, or the inquiry for
@@ -71,7 +99,10 @@ export async function clientViewProps(record: ClientRecordSafe, viewerRole: Port
   return {
     record,
     viewerRole,
-    messages,
+    viewer: reader,
+    people: thread?.people,
+    studio: studioAddresses(settings),
+    messages: thread?.messages ?? [],
     stage,
     next,
     holdUntil: hold?.until,

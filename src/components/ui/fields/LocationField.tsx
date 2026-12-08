@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import Field, { controlClass, errorId } from "./Field";
+import Field, { controlClass, describedBy } from "./Field";
 import type { PlacePrediction } from "@/lib/places";
 
 // Address / venue input with Google-Places suggestions. As the user types (≥3
@@ -134,7 +134,7 @@ export default function LocationField({
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId(id) : undefined}
+          aria-describedby={describedBy(id, { error, help })}
           className={controlClass(!!error)}
         />
         {open && predictions.length > 0 && (

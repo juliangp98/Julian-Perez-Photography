@@ -1,6 +1,7 @@
 // POST /api/admin/search: owner-only, read-only. The model turns a plain-English
 // query into a structured filter applied to the client list server-side; matches
-// carry the fields the board already shows, never the owner's notes.
+// carry the fields the board already shows, never the owner's notes. A name or
+// address fragment matches the client, the partner and the Cc list.
 
 export const runtime = "nodejs";
 
@@ -61,7 +62,7 @@ function applySpec(
     if (statuses && !statuses.has(r.status ?? "")) return false;
     if (spec.service && r.serviceType !== spec.service) return false;
     if (text) {
-      const hay = [r.clientName, r.email, projectDisplayName(r)]
+      const hay = [r.clientName, r.email, r.partnerName, r.partnerEmail, ...(r.ccEmails ?? []), projectDisplayName(r)]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();

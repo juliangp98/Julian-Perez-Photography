@@ -1,14 +1,18 @@
-// POST /api/portal/create-project: a signed-in client starts a new project for
-// their own email (from the session, never the body). Without `force` it
-// answers with an existing email+service duplicate instead of creating one.
-// Julian is emailed about the new project (fire-and-forget).
+// POST /api/portal/create-project: a signed-in client or partner starts a new
+// project of their own, for their email (from the session, never the body),
+// so a partner's new project is theirs as its client. The session's access is
+// checked again first, so a session whose access was taken away since (a
+// partner taken off) can't start projects. Without `force` it answers with an
+// existing duplicate the person owns as the client or the partner, for the
+// same service, instead of creating one; their own comes first. Julian is
+// emailed about the new project (fire-and-forget).
 
 export const runtime = "nodejs";
 
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
-import { defineRoute, originOf } from "@/lib/api-route";
-import { createProjectManual, findDuplicateProject } from "@/lib/clients";
+import { apiError, defineRoute, originOf } from "@/lib/api-route";
+import { createProjectManual, emailHasPortalAccess, findDuplicateProject } from "@/lib/clients";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
 import { serviceTitle } from "@/lib/services-data";
 
@@ -23,8 +27,9 @@ export const POST = defineRoute({
   rateLimit: { max: 15, windowMs: 10 * 60 * 1000 },
   failure: { status: 500, error: "Couldn't create. Try again." },
   run: async ({ force, serviceType, eventDate }, { req, session }) => {
+    if (!(await emailHasPortalAccess(session.email))) return apiError(401, "Not signed in.");
     if (!force) {
-      const dup = await findDuplicateProject(session.email, serviceType);
+      const dup = await findDuplicateProject(session.email, serviceType, { partner: true });
       if (dup) return { ok: true, duplicate: dup };
     }
     const id = await createProjectManual({

@@ -40,6 +40,7 @@ export const EMAIL_TOKENS = [
   "paymentMethod",
   "paymentInstructions",
   "questionnaireNudge",
+  "questionnaireLead",
   "planningCallUrl",
 ] as const;
 export type EmailToken = (typeof EMAIL_TOKENS)[number];
@@ -284,7 +285,7 @@ Julian`,
 
 Your {{serviceNoun}} is getting close, so it's time to plan.
 
-When you have a few minutes, please fill out the planning questionnaire. It's already filled in with what I have: {{questionnaireUrl}}
+When you have a few minutes, please fill out the planning questionnaire. {{questionnaireLead}} {{questionnaireUrl}}
 
 It covers your timeline, the shots you care about most, the key people, and any details you want me to catch. Your portal is here too: {{portalUrl}}
 
@@ -301,7 +302,7 @@ Julian`,
     subject: "Your planning questionnaire",
     body: `Hi {{firstName}},
 
-When you have a few minutes, finishing the planning questionnaire helps me arrive prepared for your {{serviceNoun}}. It's already filled in with what I have: {{questionnaireUrl}}
+When you have a few minutes, finishing the planning questionnaire helps me arrive prepared for your {{serviceNoun}}. {{questionnaireLead}} {{questionnaireUrl}}
 
 It covers your timeline, the shots you care about most, the key people, and any details you want me to catch. Your portal is here too: {{portalUrl}}
 

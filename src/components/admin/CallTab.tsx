@@ -22,18 +22,22 @@ import { aiBasis, callGuideBasisText, isCurrent } from "@/lib/ai/project-context
 const FIT_TONE: Record<TriageFit, BadgeTone> = { good: "good", maybe: "warn", poor: "muted" };
 
 // Who else has this date: projects booked on it, and leads holding it. The
-// same client's other projects (a photo and film pair, a second inquiry for
-// the same day) aren't a clash, and are named apart.
+// couple's other projects (the client's or the partner's, a photo and film
+// pair, a second inquiry for the same day) aren't a clash, and are named
+// apart: one is theirs when its client or partner address is this project's
+// client or partner address, or it's in the same bundle. The Cc list never
+// counts, since a planner works other couples' days.
 async function dateCheck(
   record: ClientRecordFull,
 ): Promise<{ taken: string[]; theirs: string[] } | null> {
   const day = record.eventDate?.trim();
   if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
   const today = studioToday();
-  const mine = record.email ? normalizeEmail(record.email) : "";
+  const couple = (p: ClientRecordFull) =>
+    [p.email, p.partnerEmail].map((e) => (e ? normalizeEmail(e) : "")).filter(Boolean);
+  const mine = couple(record);
   const isTheirs = (p: ClientRecordFull) =>
-    (!!mine && !!p.email && normalizeEmail(p.email) === mine) ||
-    (!!record.bundleId && p.bundleId === record.bundleId);
+    couple(p).some((e) => mine.includes(e)) || (!!record.bundleId && p.bundleId === record.bundleId);
   const others = (await listClients()).filter((p) => p.id !== record.id && p.eventDate?.trim() === day);
   const lines: string[] = [];
   const theirs: string[] = [];

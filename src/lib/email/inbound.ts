@@ -5,12 +5,16 @@
 // sent it and whether its From line names one sender, whether Resend's or
 // Cloudflare's own check says so, whether it's a list or a machine writing,
 // its new text without the quoted history, its files without the images
-// embedded in its body, and whether it still quotes one of the site's alerts.
-// Also the subject rules every thread email shares: the reply prefixes and
-// the alerts' own subjects. Pure functions, no I/O.
+// embedded in its body, its sign-in links with their tokens taken out, and
+// whether it still quotes one of the site's alerts. Also the subject rules
+// every thread email shares (the reply prefixes, the alerts' own subjects,
+// the partner invite's), and whether an address is plain enough to save on a
+// project or look one up by. Pure functions, no I/O.
 
 import { createHash } from "node:crypto";
 import { addressParser, decodeWords } from "postal-mime";
+import { z } from "zod";
+import { normalizeEmail } from "../field-format";
 
 export function inboundDomain(): string | undefined {
   return process.env.RESEND_INBOUND_DOMAIN?.trim() || undefined;
@@ -32,6 +36,21 @@ export function logAddress(token: string): string | undefined {
 export function addressOf(value: string): string {
   const inBrackets = value.match(/<([^<>]+)>\s*$/)?.[1];
   return (inBrackets ?? value).trim().toLowerCase();
+}
+
+// Whether a value is one bare address and nothing else, the way a project's
+// partner and Cc list are saved: read as an address it is the same text the
+// store would keep (normalizeEmail), a well-formed address by zod's rule, at
+// most 254 characters, with none of " ( ) , ; : < > [ ] \ or whitespace
+// inside. Every saved people address passes it, and a lookup by an address
+// taken from mail skips one that doesn't, so no address can carry a filter's
+// syntax into a query.
+const NOT_PLAIN = /["(),;:<>[\]\\\s]/;
+export function plainAddress(value: string): boolean {
+  if (typeof value !== "string") return false;
+  const address = normalizeEmail(value);
+  if (!address || address.length > 254 || addressOf(value) !== address || NOT_PLAIN.test(address)) return false;
+  return z.string().email().safeParse(address).success;
 }
 
 // Whether a received email's From line names one sender, the one its
@@ -153,6 +172,12 @@ export function stripSubjectPrefixes(subject: string | null | undefined): string
   return (subject ?? "").replace(SUBJECT_PREFIX, "").trim();
 }
 
+// A subject as two are compared: prefixes stripped, spaces collapsed, in
+// lower case.
+export function subjectKey(subject: string | null | undefined): string {
+  return stripSubjectPrefixes(subject).replace(/\s+/g, " ").toLowerCase();
+}
+
 // How the site's own alerts to the owner begin their subjects. The alert
 // writers build their subjects from these, and answersAlert reads them, so an
 // answer to one never passes the alert's wording on to a client.
@@ -179,6 +204,13 @@ export function clientSubject(ownerSubject: string | undefined, threadSubject?: 
   const base = stripSubjectPrefixes(threadSubject) || projectName?.trim() || "Your project";
   return `Re: ${base}`;
 }
+
+// How the partner's portal invite begins its subject ("Your client portal
+// for <project>"). It records no thread row, so the partner's answer to it is
+// recognised by this and never becomes the conversation's subject. Not one of
+// ALERT_SUBJECTS: those also choose the subject of Julian's alerts and of his
+// answers to the client, which stay as they are.
+export const PARTNER_INVITE_SUBJECT = "Your client portal for ";
 
 // Out-of-office replies, bounces and list mail: recorded, never forwarded.
 export function isAutomated(headers: Record<string, string> | null | undefined): boolean {
@@ -290,6 +322,15 @@ const IMAGE_PLACEHOLDERS = /\[image: [^\]\n]*\](?:[ \t]*<[^<>\s]+>)?|\[cid:[^\]\
 // Whether a line holds nothing but such placeholders, one or several.
 function placeholderLine(line: string): boolean {
   return !!line.trim() && !line.replace(IMAGE_PLACEHOLDERS, "").trim();
+}
+
+// Text with the token of every sign-in link in it replaced with "removed"
+// (".../portal/verify?token=removed"), plain or percent-encoded inside a
+// wrapper such as Outlook's Safe Links, so a reply that quotes a sign-in link
+// never keeps a working one on the thread, in the portal or in an alert.
+const SIGN_IN_TOKEN = /((?:portal|admin)(?:\/|%2F)verify(?:\?|%3F)token(?:=|%3D))[^\s"'<>()[\]&]+/gi;
+export function withoutSignInTokens(text: string): string {
+  return text.replace(SIGN_IN_TOKEN, "$1removed");
 }
 
 // Text without the lines that only stand for images in the body, so a reply
@@ -800,6 +841,20 @@ export const ALERT_FRAGMENTS = {
   imageSkipped: "An image in the body wasn't sent; attach it instead.",
   onlyImage: "it had only an image in the body. Attach the image instead.",
   answeredInQuote: "its text was inside or below the quote. Write it above the quote, or in Compose.",
+  // The notice for Julian's answer filed because it also went to someone not
+  // on the project: "… it also went to <others>, who aren't on the project,
+  // so <unreached> didn't get it. Write it in Compose to send it to <couple>.
+  // To copy <others> from now on, add them to the Cc list."
+  othersNotOnProject: "who aren't on the project, so",
+  writeToCouple: "didn't get it. Write it in Compose to send it to",
+  copyFromNowOn: "from now on, add them to the Cc list",
+  // A Cc person's first line.
+  onCcList: " (on the Cc list) wrote on ",
+  // The client's answer to a people notice: "<first> answered the note about
+  // <address>:" and "Take <address> off first if they shouldn't get your
+  // answer."
+  answeredNote: " answered the note about ",
+  takeOffFirst: " off first if they shouldn't get your answer.",
 } as const;
 
 // An admin project page's path, as every alert links to it.

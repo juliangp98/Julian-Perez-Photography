@@ -1,7 +1,8 @@
 // The email being written in a project's Compose panel and not sent yet, kept
 // while the page stays loaded (moving between the project page's tabs and
 // the site's other pages; a reload starts afresh): one per project, with the
-// hand-off it was opened on (the template and link in the address).
+// hand-off it was opened on (the template and link in the address), and its
+// Cc chips when they were edited.
 // Switching tabs on the project page unmounts the panel; the Messages tab, or
 // the same hand-off again (by a link or the back button), shows the email as
 // it was left. A hand-off to something else opens afresh, except one to the
@@ -20,6 +21,11 @@ export type ComposeDraftState = {
   // The New subject switch: on, it goes under the typed subject and starts a
   // new conversation; off, as "Re: <thread subject>" when the thread has one.
   newSubject?: boolean;
+  // The Cc chips, only when they were edited: an unedited list follows the
+  // project's saved one, so a kept email can't bring back an address taken
+  // off since. `keep` is the chips ticked to keep on the project.
+  cc?: string[];
+  keep?: string[];
 };
 
 // The Messages tab's own address names no hand-off.

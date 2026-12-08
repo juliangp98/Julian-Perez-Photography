@@ -3,7 +3,10 @@
 // Owner edit form for one project's details, in two parts: what the client
 // sees in their portal, and what stays private. Posts the fields and locations
 // to /api/admin/update (admin-gated). The status is set in the project's
-// header, and private notes go in the activity log.
+// header, and private notes go in the activity log. A client email the route
+// refuses (another person's address on the project, or the studio's own)
+// saves nothing, and its reason shows under Save changes. Who else gets the
+// emails is the people card's (AdminPeople).
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -81,6 +84,8 @@ export default function AdminProjectEditForm({
     initial.locations ?? [],
   );
   const [status, setStatus] = useState<Status>("idle");
+  // Why the route refused the save, shown as it said it.
+  const [refusal, setRefusal] = useState("");
   const [planStatus, setPlanStatus] = useState<
     "idle" | "drafting" | "drafted" | "error"
   >("idle");
@@ -134,6 +139,7 @@ export default function AdminProjectEditForm({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setStatus("saving");
+    setRefusal("");
     try {
       const res = await fetch("/api/admin/update", {
         method: "POST",
@@ -147,6 +153,14 @@ export default function AdminProjectEditForm({
           },
         }),
       });
+      if (res.status === 422) {
+        const json = await res.json().catch(() => null);
+        if (typeof json?.error === "string") {
+          setRefusal(json.error);
+          setStatus("error");
+          return;
+        }
+      }
       if (!res.ok) throw new Error("save failed");
       setStatus("saved");
       router.refresh();
@@ -313,7 +327,7 @@ export default function AdminProjectEditForm({
         <Button type="submit" size="lg" loading={status === "saving"} loadingLabel="Saving…">
           Save changes
         </Button>
-        <FormStatus state={status === "saved" ? "ok" : status} />
+        <FormStatus state={status === "saved" ? "ok" : status} {...(refusal ? { error: refusal } : {})} />
       </div>
     </form>
   );

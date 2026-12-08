@@ -3,6 +3,10 @@
 // "Create a project" panel. On /admin/projects the owner enters the client's
 // contact details; on the portal dashboard the email comes from the session.
 // Warns (but allows) on a duplicate and lands on the new project on success.
+// In the portal the duplicate can be one the person is the partner on, and the
+// warning then names its client ("…project with Avery."): the routes answer
+// findDuplicateProject's shape, where `as` is which of the couple the email
+// is on it and `clientFirst` names its client.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -16,8 +20,8 @@ import DateField from "@/components/ui/fields/DateField";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Panel from "@/components/ui/Panel";
+import type { DuplicateProject } from "@/lib/clients";
 
-type Dup = { id: string; clientName?: string; serviceType?: string };
 type Audience = "admin" | "portal";
 
 const CONFIG = {
@@ -34,6 +38,8 @@ const CONFIG = {
     dateLabel: "Event date",
     dupLead: "A",
     dupTail: "project already exists for this email.",
+    // The admin's duplicate is always the client's own.
+    dupPartnerTail: null,
     forceLabel: "Create another anyway",
   },
   portal: {
@@ -53,6 +59,8 @@ const CONFIG = {
     dateLabel: "Date (if you have one)",
     dupLead: "You already have a",
     dupTail: "project.",
+    // A project the person is the partner on.
+    dupPartnerTail: (first: string) => `project with ${first}.`,
     forceLabel: "Start another anyway",
   },
 } satisfies Record<Audience, unknown>;
@@ -70,7 +78,7 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
     eventDate: "",
   });
   const [status, setStatus] = useState<"idle" | "saving" | "error">("idle");
-  const [dup, setDup] = useState<Dup | null>(null);
+  const [dup, setDup] = useState<DuplicateProject | null>(null);
 
   const setStr =
     (k: keyof typeof v) =>
@@ -185,7 +193,9 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
           <div className="rounded-lg border border-accent/40 bg-accent/[0.05] p-3 text-sm">
             {c.dupLead}{" "}
             {dup.serviceType ? `${serviceTitle(dup.serviceType)} ` : ""}
-            {c.dupTail}
+            {dup.as === "partner" && c.dupPartnerTail
+              ? c.dupPartnerTail(dup.clientFirst)
+              : c.dupTail}
             <div className="mt-2 flex flex-wrap gap-4">
               <Link
                 href={`${c.projectPath}/${dup.id}`}

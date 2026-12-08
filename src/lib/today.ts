@@ -3,7 +3,10 @@
 // offers one thing to do. Rows can be marked handled or snoozed; a row's key
 // names the rule and what set it off, so the same rule firing for something
 // new (a later message, a new hold, an invoice gone overdue) shows again.
-// Pure, so the board, the morning email and the specs share it.
+// The couple's writing counts the same whoever of them wrote (the client or
+// the partner, as the client_last_contact view reads it), and every row names
+// the client by their first name. Pure, so the board, the morning email and
+// the specs share it.
 
 import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
@@ -24,10 +27,13 @@ export type TodayProject = {
   holdUntil?: string;
   questionnaireSnapshot?: string;
   documents?: { id?: string; type?: string; label?: string; dueAt?: string; paidAt?: string; uploadedBy?: string }[];
+  // When the couple (the client or the partner) last wrote, and when Julian
+  // last wrote to them (isConversation in src/lib/message-visibility.ts).
   lastInAt?: string;
   lastOutAt?: string;
-  // When the client's newest email that couldn't be verified came, held
-  // for the owner to check it's theirs (heldFromClient).
+  // When the newest email from the client's or the partner's address that
+  // couldn't be verified came, held for the owner to check it's theirs
+  // (heldFromClient).
   lastHeldAt?: string;
   todayDismissed?: Record<string, string>;
   // When the project was created: an inquiry's arrival.
@@ -106,9 +112,9 @@ function rowsFor(
   // after it was closed: the check-in worked.
   if (closed && p.status !== "lost") return rows;
 
-  // The client wrote last, and hasn't had an answer. A new inquiry nothing
-  // has gone to yet gets the inquiry reply; otherwise Compose opens on no
-  // template, as the project page's next step does.
+  // The client (or the partner) wrote last, and hasn't had an answer. A new
+  // inquiry nothing has gone to yet gets the inquiry reply; otherwise Compose
+  // opens on no template, as the project page's next step does.
   const closedAt = closed ? lostAt(p.statusHistory) : undefined;
   const replied =
     !!p.lastInAt &&
@@ -124,10 +130,10 @@ function rowsFor(
       href: lead ? draftReplyHref(page) : `${page}?tab=messages#compose`,
     });
   }
-  // An email from the client's address that couldn't be verified, newer
-  // than anything either side wrote since (and than a lost lead's close):
-  // the owner checks it's theirs on the thread. Confirming it makes it the
-  // usual "wrote" row; answering it clears this one.
+  // An email from the client's or the partner's address that couldn't be
+  // verified, newer than anything either side wrote since (and than a lost
+  // lead's close): the owner checks it's theirs on the thread. Confirming it
+  // makes it the usual "wrote" row; answering it clears this one.
   if (heldWaiting(p, closedAt)) {
     const day = dayOf(p.lastHeldAt);
     add("held-reply", heldKey(p.lastHeldAt ?? ""), `${first}'s reply is held, check it's theirs (${dayAgo(day, today)})`, day, {
@@ -252,14 +258,14 @@ export function inquiryWaiting(p: {
   );
 }
 
-// The key of the row for a client's message that hasn't had an answer.
+// The key of the row for the couple's message that hasn't had an answer.
 export const replyKey = (lastInAt: string) => `reply:${lastInAt}`;
 
-// The key of the row for the client's held email.
+// The key of the row for the couple's held email.
 export const heldKey = (lastHeldAt: string) => `held:${lastHeldAt}`;
 
-// Whether the client's newest held email still waits for the owner: it came
-// after the client's last message that counts, after the owner last wrote,
+// Whether the couple's newest held email still waits for the owner: it came
+// after their last message that counts, after the owner last wrote,
 // and after a lost lead was closed. The project page's next step reads it
 // too.
 export function heldWaiting(

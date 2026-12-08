@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Field, { controlClass, errorId } from "./Field";
+import Field, { controlClass, describedBy } from "./Field";
 import { withDollar, formatBudget } from "@/lib/field-format";
 
 // Budget input — a "$" appears as soon as you type, and a plain number is
@@ -38,7 +38,7 @@ export default function BudgetField({
         onBlur={(e) => onChange(formatBudget(e.target.value))}
         placeholder={placeholder}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId(id) : undefined}
+        aria-describedby={describedBy(id, { error, help })}
         className={controlClass(!!error)}
       />
     </Field>

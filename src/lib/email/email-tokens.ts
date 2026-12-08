@@ -15,9 +15,17 @@ import type { EmailToken } from "@/lib/email/email-pipeline";
 // real URL the template would have had. Every project link comes from
 // projectLinks(); booking terms come from the service (Studio) and site
 // settings.
+//
+// Two sets: the keyed one (the default), whose form links carry the
+// project's key and open filled in with the client's details, for an email
+// to the couple alone; and `keyed: false`, for an email with anyone in Cc,
+// whose links carry no key and whose questionnaire lines don't promise a
+// filled-in form. The key stays with the couple, since it can't be taken
+// back once sent.
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
+  { keyed = true }: { keyed?: boolean } = {},
 ): Promise<Record<EmailToken, string | undefined>> {
   const [settings, service, portfolios] = await Promise.all([
     getSiteSettings(),
@@ -25,7 +33,7 @@ export async function emailTokens(
     getVisiblePortfolios(),
   ]);
   const today = studioToday();
-  const links = projectLinks(record, origin, { formKey: formKey(record.id) });
+  const links = projectLinks(record, origin, keyed ? { formKey: formKey(record.id) } : {});
   const invoice = openInvoice(record, today);
   const pkg = service?.packages.find((p) => p.name === record.package);
   // Only a hold that's running: the one a template would start depends on the
@@ -80,8 +88,12 @@ export async function emailTokens(
     questionnaireNudge:
       links.questionnaireUrl &&
       questionnaireOutstanding(record, { today, hasQuestionnaire: true })
-        ? `When you have a few minutes, the planning questionnaire helps me prepare, and it's already filled in with what I have: ${links.questionnaireUrl}`
+        ? keyed
+          ? `When you have a few minutes, the planning questionnaire helps me prepare, and it's already filled in with what I have: ${links.questionnaireUrl}`
+          : `When you have a few minutes, the planning questionnaire helps me prepare: ${links.questionnaireUrl}`
         : undefined,
+    // What the questionnaire templates say before its link.
+    questionnaireLead: keyed ? "It's already filled in with what I have:" : "Here it is:",
     // The call that plans the shoot: the timeline call for a wedding or its
     // film, the planning call otherwise.
     planningCallUrl: planningCallFor(record.serviceType, settings.calls).url || undefined,

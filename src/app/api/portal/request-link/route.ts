@@ -46,7 +46,8 @@ export const POST = defineRoute({
     const email = parsed.data.email.trim().toLowerCase();
 
     try {
-      // Only issue a link if this email owns or collaborates on a project.
+      // Only issue a link if this email owns a project (as its client or its
+      // partner) or collaborates on one. A Cc'd address gets none.
       const hasAccess = await emailHasPortalAccess(email);
       if (!hasAccess) return UNIFORM;
 

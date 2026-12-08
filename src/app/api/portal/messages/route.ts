@@ -1,7 +1,9 @@
-// POST /api/portal/messages: a signed-in client writes on their project's
-// thread. Only the project owner may post (collaborators can read, not write);
-// the message is filed on the thread and forwarded to the owner's inbox, in
-// the project's conversation there, with Reply-To the project's reply address.
+// POST /api/portal/messages: a signed-in client or partner writes on their
+// project's thread. Only the couple may post (second photographers can read,
+// not write); the message is filed on the thread under the poster's own
+// address, which is how the thread, the portal and the alert tell the client's
+// posts from the partner's, and forwarded to the owner's inbox, in the
+// project's conversation there, with Reply-To the project's reply address.
 
 export const runtime = "nodejs";
 
@@ -50,6 +52,8 @@ export const POST = defineRoute({
       await forwardToOwner(record, {
         audience: { to: "portal" },
         rowId,
+        // The poster, whom the alert names (the client or the partner).
+        from: session.email,
         body,
         origin: originOf(req),
         route: "portal/messages",

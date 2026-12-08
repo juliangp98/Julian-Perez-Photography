@@ -1,12 +1,17 @@
-// Whether a store error says a column that came after its table is missing,
-// as when a deploy lands before its SQL has run: a read names the column to
-// Postgres (SQLSTATE 42703), and a write is refused by the API layer first
-// (PGRST204). The pattern names the column itself, so an unrelated error is
-// never mistaken for it. Pure.
+// Whether a store error says something that came after its table is
+// missing, as when a deploy lands before its SQL has run. A column: a read
+// names it to Postgres (SQLSTATE 42703), and a write is refused by the API
+// layer first (PGRST204). A function called through `.rpc`: the API layer
+// can't find it in its schema cache (PGRST202), or Postgres says it doesn't
+// exist (42883) when that cache is stale. The pattern names the column or the
+// function itself, so an unrelated error is never mistaken for it. Pure.
 
-export function missingColumn(
-  error: { code?: string; message?: string } | null | undefined,
-  column: RegExp,
-): boolean {
+type StoreError = { code?: string; message?: string } | null | undefined;
+
+export function missingColumn(error: StoreError, column: RegExp): boolean {
   return (error?.code === "42703" || error?.code === "PGRST204") && column.test(error?.message ?? "");
+}
+
+export function missingFunction(error: StoreError, fn: RegExp): boolean {
+  return (error?.code === "PGRST202" || error?.code === "42883") && fn.test(error?.message ?? "");
 }

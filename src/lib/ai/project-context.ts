@@ -10,14 +10,20 @@
 //
 // A fact that isn't known is said so ("not provided"), so a model never fills
 // the gap itself.
+//
+// The conversation is read with the project's people (projectPeople), so the
+// partner's writing is in it and labelled as theirs, by the sender's address
+// against the record and never by an address of its own: a prompt carries no
+// contact details.
 
 import "server-only";
 import { createHash } from "node:crypto";
 import type { ClientRecordFull } from "@/lib/clients";
 import { isConversation, type ClientMessage } from "@/lib/messages";
-import { visibleToClient } from "@/lib/message-visibility";
+import { visibleToClient, type VisibilityPeople } from "@/lib/message-visibility";
 import { daysUntil, formatEventDate } from "@/lib/field-format";
-import { projectDisplayName, serviceNoun } from "@/lib/project-name";
+import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
+import { personFor, projectPeople } from "@/lib/project-people";
 import { formatReferral } from "@/lib/referral";
 import { sourceLabel, statusTitle } from "@/lib/labels";
 import { CLIENT_STATUS_CLIENT_LABEL, type ClientStatus } from "@/lib/client-status";
@@ -108,32 +114,47 @@ export function withoutContacts(text: string): string {
     .replace(/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, "[phone]");
 }
 
-// The conversation with the client (isConversation) that has words in it,
+// The conversation with the couple (isConversation) that has words in it,
 // oldest first. `clientView` keeps only what the client can see of it
 // (visibleToClient), for words written back to them: Julian's mail filed
 // from Gmail to a venue counts as him writing, but isn't theirs to read.
 export function conversation(
   messages: ClientMessage[],
-  clientEmail?: string,
+  people: VisibilityPeople,
   { clientView = false }: { clientView?: boolean } = {},
 ): ClientMessage[] {
   return messages.filter(
-    (m) => isConversation(m, clientEmail) && m.bodyText?.trim() && (!clientView || visibleToClient(m, clientEmail)),
+    (m) => isConversation(m, people) && m.bodyText?.trim() && (!clientView || visibleToClient(m, people)),
   );
 }
 
+// Whether a message of the couple's was written by the partner.
+export function fromPartner(m: Pick<ClientMessage, "direction" | "fromAddr">, people: VisibilityPeople): boolean {
+  return m.direction === "in" && personFor(m.fromAddr, people) === "partner";
+}
+
+// How a prompt labels a line of the conversation: "Julian" for his, the
+// partner's as "Partner (<first name>)" ("Partner" with no name saved), and
+// the client's, or anything else, as "Client".
+export function writerLabel(m: Pick<ClientMessage, "direction" | "fromAddr">, people: VisibilityPeople): string {
+  if (m.direction === "out") return "Julian";
+  if (!fromPartner(m, people)) return "Client";
+  const first = firstName(people.partner?.name);
+  return first ? `Partner (${first})` : "Partner";
+}
+
 // The newest `count` messages of the conversation, oldest first, as
-// "Client: …" / "Julian: …" lines without contact details, each cut to
-// `each` characters.
+// "Client: …" / "Partner (Sam): …" / "Julian: …" lines without contact
+// details, each cut to `each` characters.
 export function conversationLines(
   messages: ClientMessage[],
-  clientEmail: string | undefined,
+  people: VisibilityPeople,
   { count = 6, each = 600, clientView = false }: { count?: number; each?: number; clientView?: boolean } = {},
 ): string {
-  const recent = conversation(messages, clientEmail, { clientView }).slice(-count);
+  const recent = conversation(messages, people, { clientView }).slice(-count);
   if (!recent.length) return "(No messages yet.)";
   return recent
-    .map((m) => `${m.direction === "in" ? "Client" : "Julian"}: ${withoutContacts(m.bodyText ?? "").trim().slice(0, each)}`)
+    .map((m) => `${writerLabel(m, people)}: ${withoutContacts(m.bodyText ?? "").trim().slice(0, each)}`)
     .join("\n\n");
 }
 
@@ -141,6 +162,7 @@ export function conversationLines(
 // of the conversation (see isConversation) and the questionnaire. Any of them
 // changing makes it out of date.
 export function callGuideBasisText(record: ClientRecordFull, messages: ClientMessage[]): string {
-  const newest = messages.filter((m) => isConversation(m, record.email)).at(-1)?.id;
+  const people = projectPeople(record);
+  const newest = messages.filter((m) => isConversation(m, people)).at(-1)?.id;
   return [record.inquiryMessage ?? "", newest ?? "", record.questionnaireSnapshot ?? ""].join("\u0000");
 }

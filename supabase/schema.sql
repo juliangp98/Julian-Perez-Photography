@@ -122,46 +122,6 @@ alter table client_records add column if not exists payment_method text;
 create index if not exists client_records_follow_up_idx
   on client_records (follow_up_at) where follow_up_at is not null;
 
--- When each side last wrote, per project: the client's newest message in
--- (received, so not an out-of-office notice or mail held from an unknown
--- sender, and the client's own: a portal post, a repeat inquiry, or mail from
--- the address on the project, never a vendor's or a second photographer's
--- that Julian filed), and the owner's newest one out that actually went
--- (composed here, answered from Gmail, filed from Gmail, or a reply posted in
--- the portal). Automatic emails don't count as the owner writing. Matches
--- isConversation in src/lib/message-visibility.ts. security_invoker keeps the
--- view under the tables' row-level security, so it opens nothing the tables
--- don't.
-create or replace view client_last_contact with (security_invoker = true) as
-select
-  m.project_id,
-  max(m.sent_at) filter (
-    where m.direction = 'in'
-      and m.status = 'received'
-      and (
-        m.channel = 'portal'
-        or m.kind = 'inquiry'
-        or lower(trim(coalesce(substring(m.from_addr from '<([^<>]+)>\s*$'), m.from_addr))) = lower(trim(r.email))
-      )
-  ) as last_in_at,
-  max(m.sent_at) filter (
-    where m.direction = 'out'
-      and m.kind in ('compose', 'relay', 'imported', 'portal')
-      and m.status in ('sent', 'delivered', 'delayed')
-  ) as last_out_at,
-  -- The newest mail from the client's address that couldn't be verified,
-  -- waiting for the owner to confirm it's theirs, so Today can point at it.
-  max(m.sent_at) filter (
-    where m.direction = 'in'
-      and m.status = 'unverified'
-      and m.kind in ('reply', 'direct')
-      and lower(trim(coalesce(substring(m.from_addr from '<([^<>]+)>\s*$'), m.from_addr))) = lower(trim(r.email))
-  ) as last_held_at
-from client_messages m
-join client_records r on r.id = m.project_id
-group by m.project_id;
-revoke all on client_last_contact from public, anon, authenticated;
-
 -- Links and files on a project (the documents array) change through these
 -- functions, one statement each, so two saves at once can't overwrite each
 -- other the way read-then-write would. Entries are matched by their id.
@@ -459,6 +419,135 @@ from client_messages h
 where r.idempotency_key = 'release-' || h.id::text
   and h.direction = 'out' and h.kind = 'relay' and h.status = 'dropped'
   and h.message_id is not null and r.owner_message_id is null;
+
+-- People on a project beside the client: the partner, who reads, writes and
+-- signs in as the client does, and up to five addresses copied on its mail
+-- (CC_MAX in src/lib/people-limits.ts), who get no portal access. Stored as
+-- normalizeEmail writes them, so a plain equality finds a partner; no partner
+-- is null, never ''.
+alter table client_records add column if not exists partner_email text;
+alter table client_records add column if not exists cc_emails text[] not null default '{}'
+  check (cardinality(cc_emails) <= 5);
+create index if not exists client_records_partner_email_idx
+  on client_records (partner_email) where partner_email is not null;
+create index if not exists client_records_cc_emails_idx
+  on client_records using gin (cc_emails);
+
+-- The Cc list changes through these, one statement each, so two saves at
+-- once can't overwrite each other. Each answers the new list, or null when
+-- nothing changed: already there, the list full, the address now the
+-- client's or the partner's, or not on the list to remove.
+create or replace function add_cc(p_id uuid, p_email text)
+returns text[] language sql as $$
+  update client_records
+  set cc_emails = array_append(cc_emails, p_email), updated_at = now()
+  where id = p_id
+    and not (cc_emails @> array[p_email])
+    and cardinality(cc_emails) < 5
+    and partner_email is distinct from p_email
+    and lower(trim(coalesce(email, ''))) <> p_email
+  returning cc_emails
+$$;
+create or replace function remove_cc(p_id uuid, p_email text)
+returns text[] language sql as $$
+  update client_records
+  set cc_emails = array_remove(cc_emails, p_email), updated_at = now()
+  where id = p_id and cc_emails @> array[p_email]
+  returning cc_emails
+$$;
+revoke execute on function add_cc(uuid, text) from public, anon, authenticated;
+revoke execute on function remove_cc(uuid, text) from public, anon, authenticated;
+grant execute on function add_cc(uuid, text) to service_role;
+grant execute on function remove_cc(uuid, text) to service_role;
+
+-- A stranger's From fields were never counted, so their rows can't be
+-- confirmed once that address joins the project. (canConfirm also refuses
+-- the stranger's detail, which covers rows written before the deploy.)
+update client_messages set single_sender = null
+where direction = 'in' and kind = 'reply' and status = 'unverified'
+  and status_detail = 'From an address that isn''t on this project, so it''s only shown to you.'
+  and single_sender is not null;
+
+-- A delivery event on a send with several recipients: delivered always wins
+-- and keeps the detail; a failure sets the status only from sent or delayed.
+-- A note is added once: not when a note already there starts with p_key
+-- ('Didn''t reach <address>:', so one note per address), or, with no key, is
+-- the same whole note. The caller names the key because a provider's bounce
+-- message can hold ': ' itself. The match is anchored at a note's start, so
+-- one address never matches inside another. One statement per event, so two
+-- events at once don't lose a note.
+drop function if exists note_delivery(text, text, text);
+create or replace function note_delivery(
+  p_resend_id text, p_status text, p_note text default null, p_key text default null
+)
+returns table (project_id uuid, status text)
+language sql as $$
+  with k as (select coalesce(nullif(p_key, ''), p_note) as prefix)
+  update client_messages m set
+    status = case
+      when p_status = 'delivered' then 'delivered'
+      when m.status in ('sent', 'delayed') then p_status
+      else m.status end,
+    status_detail = case
+      when p_note is null or p_note = '' then m.status_detail
+      when m.status_detail is null then p_note
+      when starts_with(m.status_detail, k.prefix)
+        or position(' ' || k.prefix in m.status_detail) > 0 then m.status_detail
+      else m.status_detail || ' ' || p_note end
+  from k
+  where m.resend_id = p_resend_id
+  returning m.project_id, m.status;
+$$;
+revoke execute on function note_delivery(text, text, text, text) from public, anon, authenticated;
+grant execute on function note_delivery(text, text, text, text) to service_role;
+
+-- When each side last wrote, per project. last_in_at: the couple's newest
+-- received message (received, so not an out-of-office notice or held mail),
+-- read by its sender's address: a portal post, a repeat inquiry or mail from
+-- the client's or the partner's address counts; a vendor's, a second
+-- photographer's, a removed partner's or a Cc'd person's never does.
+-- last_out_at: the owner's newest message out that actually went
+-- (composed here, answered from Gmail, a reply posted in the portal, or mail
+-- filed from Gmail that named the client or the partner in To or Cc; filed mail
+-- with no recipient recorded doesn't count). Automatic emails don't count as
+-- the owner writing. last_held_at: the newest mail from the client's or the
+-- partner's address that couldn't be verified, so Today can point at it.
+-- Matches isConversation and heldFromClient in src/lib/message-visibility.ts.
+-- security_invoker keeps the view under the tables' row-level security, so it
+-- opens nothing the tables don't.
+create or replace view client_last_contact with (security_invoker = true) as
+select
+  m.project_id,
+  max(m.sent_at) filter (
+    where m.direction = 'in'
+      and m.status = 'received'
+      and lower(trim(coalesce(substring(m.from_addr from '<([^<>]+)>\s*$'), m.from_addr)))
+          in (nullif(lower(trim(r.email)), ''), nullif(lower(trim(r.partner_email)), ''))
+  ) as last_in_at,
+  max(m.sent_at) filter (
+    where m.direction = 'out'
+      and m.kind in ('compose', 'relay', 'imported', 'portal')
+      and m.status in ('sent', 'delivered', 'delayed')
+      and (
+        -- FILED_OUT_KINDS in src/lib/message-visibility.ts: Julian's mail filed
+        -- from outside the site counts only when the client or partner was in
+        -- To or Cc. A new filed kind joins both lists.
+        m.kind not in ('imported')
+        or regexp_split_to_array(lower(concat_ws(',', m.to_addr, m.cc_addr)), '[\s<>,;"]+')
+           && array[nullif(lower(trim(r.email)), ''), nullif(lower(trim(r.partner_email)), '')]
+      )
+  ) as last_out_at,
+  max(m.sent_at) filter (
+    where m.direction = 'in'
+      and m.status = 'unverified'
+      and m.kind in ('reply', 'direct')
+      and lower(trim(coalesce(substring(m.from_addr from '<([^<>]+)>\s*$'), m.from_addr)))
+          in (nullif(lower(trim(r.email)), ''), nullif(lower(trim(r.partner_email)), ''))
+  ) as last_held_at
+from client_messages m
+join client_records r on r.id = m.project_id
+group by m.project_id;
+revoke all on client_last_contact from public, anon, authenticated;
 
 notify pgrst, 'reload schema';
 
