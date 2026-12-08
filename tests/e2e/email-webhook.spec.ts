@@ -1048,6 +1048,39 @@ test.describe("Julian's replies on reply+", () => {
     await expect(messages.getByText("To the venue, the thread in the envelope.")).toHaveCount(0);
   });
 
+  // Resend's `to` is the address an email reached (the thread's), not its To
+  // line, which is only in the headers. An answer To the couple with the
+  // thread in Cc arrives that way, and is filed, never sent to them again.
+  test("an answer To the client and the partner with the thread in Cc, as Resend gives it, is filed and not relayed", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("resend shape partner");
+    const p = await startThread(adminRequest, fakes, { partner: { email: partner, name: "Sam Lane" } });
+    const before = (await fakes.calls("resend")).length;
+    const answer = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [p.replyAddress],
+      cc: [p.replyAddress],
+      headers: { to: `"E2E Thread" <${p.email}>, "Lane, Sam" <${partner}>`, cc: p.replyAddress },
+      text: "To the couple, the thread in Cc.",
+      authentication: VERIFIED,
+    });
+
+    const after = (await fakes.calls("resend")).slice(before);
+    expect(sentTo(after, p.email)).toHaveLength(0);
+    expect(sentTo(after, partner)).toHaveLength(0);
+    expect(noticesTo(after)).toHaveLength(0);
+    expect(await keyed(p, answer)).toMatchObject({
+      direction: "out",
+      kind: "imported",
+      status: "sent",
+      to_addr: `${p.email}, ${partner}`,
+      cc_addr: p.replyAddress,
+    });
+    expect(await keyed(p, answer, "relay-")).toBeNull();
+  });
+
   // The people rule: an answer that also named someone not on the project is
   // filed, never sent on, and Julian is told when it left out the client.
   test("a reply that also went to a venue is filed for Julian only, and the notice says to write it in Compose", async ({
