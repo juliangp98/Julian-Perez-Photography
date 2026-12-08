@@ -98,6 +98,18 @@ function parsedMailboxes(line: string): string[] {
     .filter((address) => address.includes("@"));
 }
 
+// The addresses a raw To or Cc header names ("Avery <a@x.com>, b@y.com"), in
+// lower case and once each, read outside its "quoted" display names and
+// (comments), so a name that only looks like an address never counts.
+export function headerAddresses(value: string): string[] {
+  let bare = "";
+  walkBare(value, (ch) => {
+    bare += ch;
+  });
+  const found = bare.match(/[^\s<>(),;:"\\[\]]+@[^\s<>(),;:"\\[\]]+/g) ?? [];
+  return [...new Set(found.map((a) => a.toLowerCase()))];
+}
+
 // Every address-like piece of a header value (text on both sides of an "@"),
 // in lower case, wherever it stands: brackets, quotes and comments are only
 // separators here.

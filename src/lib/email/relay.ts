@@ -115,6 +115,7 @@ import {
   countFromFields,
   findThreadAddress,
   header,
+  headerAddresses,
   headerBlockEnd,
   htmlText,
   inboundDomain,
@@ -620,8 +621,17 @@ async function handleReceived(data: ReceivedData, origin: string) {
   // A quoted sign-in link (the partner's invite) never keeps a working token
   // on any row, alert or relay made from this text.
   const text = withoutSignInTokens((full.text?.trim() ? full.text : full.html ? htmlText(full.html) : "").slice(0, TEXT_MAX));
-  const to = data.to ?? [];
-  const cc = data.cc ?? [];
+  // Resend's `to` is the address it received the email at (the thread
+  // address), not the To line: an answer To the client with reply+ in Cc
+  // arrives with `to` holding only reply+. So To and Cc are read from the
+  // email's own headers, as its From line is, and Resend's lists stand in
+  // only when a header names no address.
+  const listed = (name: "to" | "cc", fallback: string[] | null | undefined) => {
+    const named = headerAddresses(header(full.headers, name));
+    return named.length ? named : (fallback ?? []);
+  };
+  const to = listed("to", data.to);
+  const cc = listed("cc", data.cc);
 
   // The site's own mail looping back (its marker header, its alerts sender,
   // its client sender when that isn't one of Julian's addresses, or a
