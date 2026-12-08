@@ -1,7 +1,17 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore, magicLinkFor, type FakeCall } from "./support/fixtures";
-import { newProject as createProject, patchProject } from "./support/test-store";
+import {
+  addMessage,
+  newProject as createProject,
+  patchProject,
+  readMessages,
+  readProject,
+  stampedAddress,
+  type NewProjectOptions,
+} from "./support/test-store";
+import { ALERTS, VERIFIED, freshMessageId, receive, startThread } from "./support/inbound";
+import { autoProjectName } from "../../src/lib/project-name";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import {
   clientNextStep,
@@ -33,7 +43,9 @@ import { SignJWT } from "jose";
 // from, a second photographer's call sheet, the owner's "View as client", and
 // the owner's emails about what clients do in the portal. A stored file on any
 // of those pages opens through the file route, never at its Blob address. The
-// rules are checked directly; the pages against the test store.
+// partner saved on a project walks the same path in their own role on it,
+// and the thread names each of the couple as the reader sees them. The rules
+// are checked directly; the pages against the test store.
 
 const TODAY = "2026-11-25";
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
@@ -492,10 +504,11 @@ test("sign-in returns only to the projects list, a project page or one of its fi
 });
 
 // A fresh wedding project for one test, with the address its client signs in
-// with. The wedding is months out, so its steps read as before the shoot
+// with (and the partner or the Cc list when given, written before anything is
+// sent). The wedding is months out, so its steps read as before the shoot
 // whenever the suite runs.
-const newProject = (adminRequest: APIRequestContext, tag: string) =>
-  createProject(adminRequest, `Path ${tag}`, { eventDate: shiftDay(studioToday(), { months: 7 }) });
+const newProject = (adminRequest: APIRequestContext, tag: string, opts: NewProjectOptions = {}) =>
+  createProject(adminRequest, `Path ${tag}`, { eventDate: shiftDay(studioToday(), { months: 7 }), ...opts });
 const sentTo = (calls: FakeCall[], to: string) =>
   calls.filter((c) => c.path === "/emails" && [c.body?.to].flat().includes(to));
 
@@ -991,4 +1004,461 @@ test("the questionnaire's thank-you page leads back to the project the answers w
     await page.getByRole("button", { name: "Submit questionnaire" }).click();
     await expect(page.getByRole("link", { name })).toHaveAttribute("href", href);
   }
+});
+
+// The partner saved on a project reads and writes on it as the client does,
+// in their own role there: never as a second photographer, with no phone of
+// the client's to edit, and named as themselves on the thread and to the
+// owner. Mail from someone on the Cc list shows in the couple's portal only
+// when the couple was on it. Every partner and Cc address is stamped per run.
+test.describe("the partner and the Cc list in the portal", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const rowOf = (page: Page, text: string) =>
+    page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
+
+  test("the partner signed in reads the couple's project as the client does, never as shared with them", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const partner = stampedAddress("path partner");
+    const p = await newProject(adminRequest, "partner view", { partner: { email: partner, name: "Sam Lane" } });
+    // Answers on file, so the questionnaire box shows.
+    await patchProject(p.id, { questionnaire_snapshot: "{}" });
+    const page = await portalPage(partner);
+    await page.goto("/portal/dashboard");
+    await expect(page.locator(`a[href="/portal/projects/${p.id}"]`)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Shared with you" })).toHaveCount(0);
+
+    await page.goto(`/portal/projects/${p.id}`);
+    await expect(page.getByRole("region", { name: "Your next step" })).toContainText("Book a discovery call");
+    await expect(page.getByRole("heading", { name: "Messages", exact: true })).toBeVisible();
+    await expect(page.getByPlaceholder("Write to Julian…")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Call sheet" })).toHaveCount(0);
+    await expect(page.getByText("Shared with you")).toHaveCount(0);
+    // Read from the partner's side: their partner is the client, and the
+    // questionnaire carries the project's details, not theirs.
+    const glance = page.getByRole("region", { name: "At a glance" });
+    await expect(glance).toContainText(p.name);
+    await expect(glance).not.toContainText("Sam Lane");
+    await expect(page.getByText("The project’s details carry over", { exact: false })).toBeVisible();
+    await expect(page.getByText("Your details here carry over", { exact: false })).toHaveCount(0);
+    const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze();
+    expect(scan.violations).toEqual([]);
+  });
+
+  test("a partner who is also a client sees their own projects first, each opens in its own role, and the bundle card won't join them", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const partner = stampedAddress("path own partner");
+    // Their own wedding first, so the couple's is the newer of the two.
+    const own = await newProject(adminRequest, "own wedding", { email: partner });
+    const couple = await newProject(adminRequest, "couple wedding", { partner: { email: partner, name: "Sam Lane" } });
+    const page = await portalPage(partner);
+    await page.goto("/portal/dashboard");
+    await expect(page.locator(`a[href="/portal/projects/${couple.id}"]`)).toBeVisible();
+    const order = await page
+      .locator('a[href^="/portal/projects/"]')
+      .evaluateAll((links) => links.map((a) => a.getAttribute("href") ?? ""));
+    const ownAt = order.indexOf(`/portal/projects/${own.id}`);
+    expect(ownAt).toBeGreaterThanOrEqual(0);
+    expect(ownAt).toBeLessThan(order.indexOf(`/portal/projects/${couple.id}`));
+
+    // Their own project reads as the client's: their phone, their partner's name.
+    await page.goto(`/portal/projects/${own.id}`);
+    const yours = page.getByRole("region", { name: "Update your details" });
+    await expect(yours.getByLabel("Phone")).toBeVisible();
+    await expect(yours.getByLabel("Partner name")).toBeVisible();
+    // The couple's reads as the partner's.
+    await page.goto(`/portal/projects/${couple.id}`);
+    const theirs = page.getByRole("region", { name: "Update the project’s details" });
+    await expect(theirs.getByLabel("Your name")).toHaveValue("Sam Lane");
+    await expect(theirs.getByLabel("Phone")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Update your details" })).toHaveCount(0);
+
+    // The two are under different clients: the bundle card shows why, and
+    // nothing is linked.
+    await page.goto("/portal/dashboard");
+    await page.getByRole("button", { name: "Link projects into a bundle" }).click();
+    const boxes = page.getByRole("checkbox");
+    await expect(boxes).toHaveCount(2);
+    for (const box of await boxes.all()) await box.check();
+    await page.getByPlaceholder("Bundle name (e.g. Wedding + Engagement)").fill("Both weddings");
+    await page.getByRole("button", { name: "Link selected" }).click();
+    await expect(page.getByText("These projects are under two different clients, so they can't be linked.")).toBeVisible();
+    await expect(page.getByText("Linked.", { exact: true })).toHaveCount(0);
+    expect((await readProject(own.id, "bundle_id")).bundle_id).toBeNull();
+    expect((await readProject(couple.id, "bundle_id")).bundle_id).toBeNull();
+  });
+
+  test("a file the partner uploads is announced to the owner as the partner's", async ({ adminRequest, portalRequest, fakes }) => {
+    const partner = stampedAddress("path upload partner");
+    const p = await newProject(adminRequest, "partner upload", { partner: { email: partner, name: "Sam Lane" } });
+    const asPartner = await portalRequest(partner);
+    const attached = await asPartner.post("/api/portal/attach-document", {
+      data: { projectId: p.id, url: uniqueFile("portal/", "seating.pdf"), label: "Seating.pdf", type: "other" },
+    });
+    expect(attached.status()).toBe(200);
+    const alert = sentTo(await fakes.calls("resend"), OWNER).at(-1);
+    expect(alert?.body?.subject).toMatch(/^New file on .+: Seating\.pdf$/);
+    expect(String(alert?.body?.text)).toContain("The partner uploaded a file");
+    expect(String(alert?.body?.text)).toContain(`${partner} (partner) added "Seating.pdf"`);
+    expect(String(alert?.body?.text)).not.toContain("A client uploaded a file");
+  });
+
+  test("the partner's details form: no phone, their own name, the guest count and the project name, and the owner's notice names them", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const partner = stampedAddress("path edit partner");
+    const p = await newProject(adminRequest, "partner edit", { partner: { email: partner, name: "Sam Lane" } });
+    await patchProject(p.id, { phone: "(703) 555-0142" });
+    const page = await portalPage(partner);
+    await page.goto(`/portal/projects/${p.id}`);
+    const details = page.getByRole("region", { name: "Update the project’s details" });
+    await expect(details).toContainText("I’ll see any changes you make here.");
+    await expect(details.getByLabel("Phone")).toHaveCount(0);
+    await details.getByLabel("Your name").fill("Sam Rivera");
+    await details.getByLabel("Guest count").fill("120");
+    await details.getByLabel(/^Project name/).fill("Avery and Sam's wedding");
+    await details.getByRole("button", { name: "Save changes" }).click();
+    await expect(details.getByText("Saved. Thank you!")).toBeVisible();
+    expect(await readProject(p.id, "phone, partner_name, guest_count, project_name")).toEqual({
+      phone: "(703) 555-0142",
+      partner_name: "Sam Rivera",
+      guest_count: 120,
+      project_name: "Avery and Sam's wedding",
+    });
+
+    const notice = sentTo(await fakes.calls("resend"), OWNER).at(-1);
+    expect(notice?.body?.subject).toBe("Partner updated the details: Sam Rivera");
+    const text = String(notice?.body?.text);
+    expect(text).toContain(
+      `Sam Rivera (partner) updated the details on ${autoProjectName({ clientName: p.name, serviceType: "weddings", eventDate: p.eventDate })} in the client portal:`,
+    );
+    expect(text).toContain("Partner's name: Sam Lane → Sam Rivera");
+    expect(text).toContain("Guest count: none → 120");
+    expect(text).toContain("Project name: none → Avery and Sam's wedding");
+    expect(text).not.toMatch(/^Phone:/m);
+    expect(text).not.toContain("555-0142");
+  });
+
+  test("a partner's save that posts a phone with a guest count saves the guest count, keeps the client's phone, and the notice lists only the guest count", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("path phone partner");
+    const p = await newProject(adminRequest, "partner phone", { partner: { email: partner, name: "Sam Lane" } });
+    await patchProject(p.id, { phone: "(703) 555-0142" });
+    const sam = await portalRequest(partner);
+    const res = await sam.post("/api/portal/update", {
+      data: { projectId: p.id, phone: "(703) 555-0199", guestCount: 80 },
+    });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(await readProject(p.id, "phone, guest_count")).toEqual({ phone: "(703) 555-0142", guest_count: 80 });
+
+    const notices = sentTo(await fakes.calls("resend"), OWNER);
+    const text = String(notices.at(-1)?.body?.text);
+    expect(notices.at(-1)?.body?.subject).toBe("Partner updated the details: Sam Lane");
+    expect(text).toContain("Sam Lane (partner) updated the details on");
+    expect(text).toContain("Guest count: none → 80");
+    expect(text).not.toMatch(/^Phone:/m);
+    expect(text).not.toContain("555-0199");
+
+    // A phone alone from the partner writes nothing and emails no one.
+    const alone = await sam.post("/api/portal/update", { data: { projectId: p.id, phone: "(703) 555-0111" } });
+    expect(alone.status()).toBe(200);
+    expect((await readProject(p.id, "phone")).phone).toBe("(703) 555-0142");
+    expect(sentTo(await fakes.calls("resend"), OWNER)).toHaveLength(notices.length);
+  });
+
+  test("the note assistant writes as whoever reads: for the partner their own name, with the client as their partner", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const partner = stampedAddress("path assist partner");
+    const p = await newProject(adminRequest, "assist", { partner: { email: partner, name: "Sam Lane" } });
+    await patchProject(p.id, { client_name: "Avery Lane" });
+    type Asked = {
+      kind?: string;
+      context?: { clientName?: string; details?: { label: string; value: string }[] };
+    };
+    // The draft request as the page sends it; the answer is made up here,
+    // since only what was asked matters.
+    const askedAs = async (email: string): Promise<Asked> => {
+      const page = await portalPage(email);
+      await page.route("**/api/assist/draft", (route) => route.fulfill({ json: { draft: "A draft from the stand-in." } }));
+      await page.goto(`/portal/projects/${p.id}`);
+      const messages = page.getByRole("region", { name: "Messages", exact: true });
+      await messages.getByRole("button", { name: "Help me write this" }).click();
+      const asked = page.waitForRequest((r) => r.url().endsWith("/api/assist/draft") && r.method() === "POST");
+      await messages.getByRole("button", { name: "Draft this" }).click();
+      const body = (await asked).postDataJSON() as Asked;
+      await page.unroute("**/api/assist/draft");
+      return body;
+    };
+
+    const sam = await askedAs(partner);
+    expect(sam.kind).toBe("portal-note");
+    expect(sam.context?.clientName).toBe("Sam Lane");
+    expect(sam.context?.details).toContainEqual({ label: "Partner name", value: "Avery Lane" });
+    // The client's own request, for contrast.
+    const avery = await askedAs(p.email);
+    expect(avery.context?.clientName).toBe("Avery Lane");
+    expect(avery.context?.details).toContainEqual({ label: "Partner name", value: "Sam Lane" });
+  });
+
+  test("the couple's thread: 'You' on the reader's own rows and in the To line, the other of the couple by first name, and the partner's post is theirs to the owner", async ({
+    adminRequest,
+    portalPage,
+    adminPage,
+    fakes,
+  }) => {
+    const partner = stampedAddress("path thread partner");
+    const planner = stampedAddress("path thread planner");
+    const p = await startThread(adminRequest, fakes, {
+      clientName: "Avery Lane",
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner],
+    });
+    // The client writes first.
+    let page = await portalPage(p.email);
+    const fromAvery = await page.request.post("/api/portal/messages", {
+      data: { projectId: p.id, body: "Avery here, from the portal." },
+    });
+    expect(fromAvery.status()).toBe(200);
+
+    // The partner reads the thread as theirs, and writes on it.
+    page = await portalPage(partner);
+    await page.goto(`/portal/projects/${p.id}`);
+    const opening = rowOf(page, "Looking forward to it.");
+    await expect(opening.getByText("Julian", { exact: true })).toBeVisible();
+    await expect(opening).toContainText(`To: Avery, You · Cc: ${planner}`);
+    await expect(rowOf(page, "Avery here, from the portal.").getByText("Avery", { exact: true })).toBeVisible();
+    await page.getByPlaceholder("Write to Julian…").fill("Sam here: can we start at four?");
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Sent. I'll see it in my email too." })).toBeVisible();
+    await expect(rowOf(page, "Sam here: can we start at four?").getByText("You", { exact: true })).toBeVisible();
+
+    // Filed under the partner's own address, and the owner's alert names them.
+    const post = (await readMessages(p.id, "kind, from_addr, body_text")).find(
+      (r) => r.body_text === "Sam here: can we start at four?",
+    );
+    expect(post).toMatchObject({ kind: "portal", from_addr: partner });
+    const alert = sentTo(await fakes.calls("resend"), OWNER).at(-1);
+    expect(alert?.body?.from).toBe(`"Sam Lane via the site" <${ALERTS}>`);
+    expect(String(alert?.body?.text).split("\n")[0]).toBe("Sam Lane wrote in the portal on Avery Lane:");
+    expect(alert?.body?.reply_to).toBe(p.replyAddress);
+
+    // The client, and the owner's View as client, read it as Sam's.
+    const asTheClient = async (view: Page) => {
+      await expect(rowOf(view, "Looking forward to it.")).toContainText(`To: You, Sam · Cc: ${planner}`);
+      const sams = rowOf(view, "Sam here: can we start at four?");
+      await expect(sams.getByText("Sam", { exact: true })).toBeVisible();
+      await expect(sams.getByText("You", { exact: true })).toHaveCount(0);
+      await expect(rowOf(view, "Avery here, from the portal.").getByText("You", { exact: true })).toBeVisible();
+    };
+    page = await portalPage(p.email);
+    await page.goto(`/portal/projects/${p.id}`);
+    await asTheClient(page);
+    await adminPage.goto(`/admin/projects/${p.id}/client`);
+    await expect(adminPage.getByText("Viewing as the client")).toBeVisible();
+    await asTheClient(adminPage);
+  });
+
+  test("the client's answer to the note about a new partner shows in the client's portal, never the partner's", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const partner = stampedAddress("path notice partner");
+    const p = await startThread(adminRequest, fakes, {
+      clientName: "Avery Lane",
+      partner: { email: partner, name: "Sam Lane" },
+    });
+    // The client's notice about the partner, as the site records one.
+    const notice = freshMessageId("notice");
+    const subject = `I added ${partner} to your wedding`;
+    await addMessage(p.id, {
+      direction: "out",
+      kind: "update",
+      status: "delivered",
+      subject,
+      body: `Hi Avery, I added ${partner} to your wedding as your partner.`,
+      toAddr: p.email,
+      messageId: notice,
+    });
+    await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      subject: `Re: ${subject}`,
+      headers: { "In-Reply-To": notice },
+      text: "Yes, that's Sam. Thank you!",
+      authentication: VERIFIED,
+    });
+    // Later mail from the client about something else.
+    await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "See you on Saturday.",
+      authentication: VERIFIED,
+    });
+    expect(await readMessages(p.id, "body_text, status")).toEqual(
+      expect.arrayContaining([
+        { body_text: "Yes, that's Sam. Thank you!", status: "received" },
+        { body_text: "See you on Saturday.", status: "received" },
+      ]),
+    );
+
+    let page = await portalPage(p.email);
+    await page.goto(`/portal/projects/${p.id}`);
+    await expect(rowOf(page, "Yes, that's Sam. Thank you!")).toBeVisible();
+    await expect(rowOf(page, "See you on Saturday.")).toBeVisible();
+    page = await portalPage(partner);
+    await page.goto(`/portal/projects/${p.id}`);
+    await expect(rowOf(page, "See you on Saturday.")).toBeVisible();
+    await expect(rowOf(page, "Yes, that's Sam. Thank you!")).toHaveCount(0);
+  });
+
+  test("a Cc person's verified reply with the client copied shows in the client's portal and View as client, by address; one to the studio alone doesn't", async ({
+    adminRequest,
+    portalPage,
+    adminPage,
+    fakes,
+  }) => {
+    const planner = stampedAddress("path cc planner");
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane", cc: [planner] });
+    await receive(adminRequest, fakes, p, {
+      from: planner,
+      cc: [p.email],
+      text: "Planner here: the venue confirmed four o'clock.",
+      authentication: VERIFIED,
+    });
+    await receive(adminRequest, fakes, p, {
+      from: planner,
+      text: "Just between us, Julian: the timeline is tight.",
+      authentication: VERIFIED,
+    });
+    expect(await readMessages(p.id, "body_text, status")).toEqual(
+      expect.arrayContaining([
+        { body_text: "Planner here: the venue confirmed four o'clock.", status: "received" },
+        { body_text: "Just between us, Julian: the timeline is tight.", status: "received" },
+      ]),
+    );
+
+    const asTheClient = async (view: Page) => {
+      const copied = rowOf(view, "Planner here: the venue confirmed four o'clock.");
+      await expect(copied.getByText(planner, { exact: true })).toBeVisible();
+      await expect(rowOf(view, "Just between us, Julian")).toHaveCount(0);
+    };
+    const page = await portalPage(p.email);
+    await page.goto(`/portal/projects/${p.id}`);
+    await asTheClient(page);
+    await adminPage.goto(`/admin/projects/${p.id}/client`);
+    await expect(adminPage.getByText("Viewing as the client")).toBeVisible();
+    await asTheClient(adminPage);
+  });
+
+  test("a partner taken off loses the project at their next request, and their posts stay on the owner's thread alone, by address", async ({
+    adminRequest,
+    portalRequest,
+    portalPage,
+    adminPage,
+    fakes,
+  }) => {
+    const partner = stampedAddress("path removed partner");
+    const p = await newProject(adminRequest, "removed", { partner: { email: partner, name: "Sam Lane" } });
+    await patchProject(p.id, { client_name: "Avery Lane" });
+    const sam = await portalRequest(partner);
+    const posted = await sam.post("/api/portal/messages", { data: { projectId: p.id, body: "Sam's note from the portal." } });
+    expect(posted.status()).toBe(200);
+    // A second inquiry from the partner's address, as the inquiry form files one.
+    await addMessage(p.id, {
+      direction: "in",
+      kind: "inquiry",
+      fromAddr: partner,
+      subject: "New inquiry: Weddings",
+      body: "Sam's second inquiry.",
+    });
+    const page = await portalPage(p.email);
+    await page.goto(`/portal/projects/${p.id}`);
+    for (const text of ["Sam's note from the portal.", "Sam's second inquiry."]) {
+      await expect(rowOf(page, text).getByText("Sam", { exact: true })).toBeVisible();
+    }
+
+    const toClient = sentTo(await fakes.calls("resend"), p.email).length;
+    const removed = await adminRequest.post("/api/admin/people", {
+      data: { projectId: p.id, action: "remove-partner", email: partner, key: crypto.randomUUID() },
+    });
+    expect(removed.status(), await removed.text()).toBe(200);
+    expect((await readProject(p.id, "partner_email")).partner_email).toBeNull();
+    expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(toClient);
+
+    // The same session, at its next request: no project to open, post on or
+    // edit, and no new project to start.
+    expect(await (await sam.get(`/portal/projects/${p.id}`)).text()).toContain("Project not found");
+    const late = await sam.post("/api/portal/messages", { data: { projectId: p.id, body: "Still here?" } });
+    expect(late.status()).toBe(404);
+    const edit = await sam.post("/api/portal/update", { data: { projectId: p.id, guestCount: 9 } });
+    expect(edit.status()).toBe(404);
+    expect((await readProject(p.id, "guest_count")).guest_count).toBeNull();
+    const started = await sam.post("/api/portal/create-project", { data: { serviceType: "newborn", force: true } });
+    expect(started.status()).toBe(401);
+    expect(await started.json()).toEqual({ error: "Not signed in." });
+    expect((await readMessages(p.id, "body_text")).map((r) => r.body_text)).not.toContain("Still here?");
+
+    // The client's portal no longer shows them; the owner's thread keeps
+    // them, named by address and marked as not shown.
+    await page.reload();
+    await expect(rowOf(page, "Sam's note from the portal.")).toHaveCount(0);
+    await expect(rowOf(page, "Sam's second inquiry.")).toHaveCount(0);
+    await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+    for (const text of ["Sam's note from the portal.", "Sam's second inquiry."]) {
+      const row = rowOf(adminPage, text);
+      await expect(row).toContainText(partner);
+      await expect(row).toContainText("Not shown to the client");
+      await expect(row).not.toContainText("(partner)");
+    }
+  });
+
+  test("a partner starting a project for a service the couple has is told it's the couple's, and can still start their own", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const partner = stampedAddress("path dup partner");
+    const p = await newProject(adminRequest, "dup", { partner: { email: partner, name: "Sam Lane" } });
+    await patchProject(p.id, { client_name: "Avery Lane" });
+    const page = await portalPage(partner);
+    const asked = await page.request.post("/api/portal/create-project", { data: { serviceType: "weddings" } });
+    expect(asked.status()).toBe(200);
+    expect((await asked.json()).duplicate).toEqual({
+      id: p.id,
+      clientName: "Avery Lane",
+      serviceType: "weddings",
+      as: "partner",
+      clientFirst: "Avery",
+    });
+
+    await page.goto("/portal/dashboard");
+    await page.getByRole("button", { name: "+ Start a new project" }).click();
+    await page.getByLabel("What are you thinking?").selectOption("weddings");
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(page.getByText("You already have a Weddings project with Avery.")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Open it" })).toHaveAttribute("href", `/portal/projects/${p.id}`);
+    await page.getByRole("button", { name: "Start another anyway" }).click();
+    await page.waitForURL((url) => /^\/portal\/projects\/[0-9a-f-]{36}$/.test(url.pathname) && !url.pathname.endsWith(p.id));
+    const own = new URL(page.url()).pathname.split("/").pop()!;
+    // Theirs, as its client.
+    expect(await readProject(own, "email, partner_email, service_type")).toEqual({
+      email: partner,
+      partner_email: null,
+      service_type: "weddings",
+    });
+    await expect(page.getByRole("heading", { name: "Update your details" })).toBeVisible();
+    // Their own now comes first.
+    const again = await page.request.post("/api/portal/create-project", { data: { serviceType: "weddings" } });
+    expect((await again.json()).duplicate).toMatchObject({ id: own, as: "client" });
+  });
 });

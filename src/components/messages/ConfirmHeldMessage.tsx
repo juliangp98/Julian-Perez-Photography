@@ -5,14 +5,15 @@ import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 
-// Confirms a held message is really from who it names ("It's from Avery";
-// /api/admin/messages, action "confirm") and says so on the spot. A client's
-// message then joins the conversation and their portal; a second
-// photographer's stays the owner's. Nothing goes to the client. Files the
-// message carried follow to the owner in one email, and the line names any
-// that couldn't. The button shows only while `active` (canConfirm), and the
-// route checks again; it stays mounted on its row, so that line outlasts the
-// refresh.
+// Confirms a held message is really from who it names ("It's from Avery",
+// "It's from Sam", "It's from planner@x.com"; /api/admin/messages, action
+// "confirm") and says so on the spot. The couple's message then joins the
+// conversation and their portal; a Cc person's shows in the portal when the
+// couple was on it; a second photographer's stays the owner's. Nothing goes to
+// the client. Files the message carried follow to the owner in one email, and
+// the line names any that couldn't. The button shows only while `active`
+// (canConfirm), and the route checks again; it stays mounted on its row, so
+// that line outlasts the refresh.
 export default function ConfirmHeldMessage({
   projectId,
   messageId,
@@ -21,8 +22,8 @@ export default function ConfirmHeldMessage({
 }: {
   projectId: string;
   messageId: string;
-  // Who the message names: the client's first name, or the photographer's
-  // name or address.
+  // Who the message names: the client's or the partner's first name, a
+  // second photographer's name or address, or a Cc person's address.
   who: string;
   active: boolean;
 }) {

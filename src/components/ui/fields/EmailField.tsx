@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import Field, { controlClass, errorId } from "./Field";
+import Field, { controlClass, describedBy } from "./Field";
 import { isValidEmail, suggestEmailFix } from "@/lib/field-format";
 
 // Email input that, on blur, flags an invalid address and offers a one-click
@@ -50,7 +50,7 @@ export default function EmailField({
         placeholder={placeholder}
         autoComplete={autoComplete}
         aria-invalid={shownError ? true : undefined}
-        aria-describedby={shownError ? errorId(id) : undefined}
+        aria-describedby={describedBy(id, { error: shownError, help })}
         className={controlClass(!!shownError)}
       />
       {suggestion && (

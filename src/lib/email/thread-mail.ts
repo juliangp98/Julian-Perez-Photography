@@ -1,18 +1,34 @@
-// One conversation per project, in the client's mailbox and in Julian's
+// One conversation per project, in the couple's mailboxes and in Julian's
 // Gmail: which Message-IDs each mailbox holds, the In-Reply-To and References
 // a thread email carries, the subject the conversation goes under, the send
 // that still waits for its Message-ID, and how an alert that carries
 // someone's message names them. Pure: the rows and people come from
 // listThreadRows (src/lib/messages.ts), read once per send or alert.
 //
-// What travels in headers: mail to the client names the client's ids and
-// Julian's (his Bcc copies, his own originals behind relays and filings, the
-// site's alerts about the client's messages), never another sender's.
+// What travels in headers: mail to the couple names the ids the couple can
+// see (the client's and the partner's own, a Cc person's mail the couple was
+// on, what the site and Julian sent them) and Julian's (his Bcc copies, his
+// own originals behind relays and filings, the site's alerts about the
+// people's messages), never another sender's. In-Reply-To is the newest id
+// the client holds. A send with anyone in Cc carries only the ids the site or
+// Julian made, so the couple's and a Cc person's own Message-IDs never reach
+// a Cc mailbox, except on a first send that has no other id.
 
 import type { ClientMessage } from "../messages";
-import { fromClient, visibleToClient, WENT_OUT } from "../message-visibility";
+import { addressesIn, fromClient, reachedCouple, visibleToClient, WENT_OUT } from "../message-visibility";
 import { firstName } from "../project-name";
-import { addressOf, answersAlert, bracketIds, cleanMessageId, stripSubjectPrefixes, SUBJECT_PREFIX } from "./inbound";
+import { isCouple, personFor } from "../project-people";
+import { listOf } from "./send-effects";
+import {
+  addressOf,
+  answersAlert,
+  bracketIds,
+  cleanMessageId,
+  PARTNER_INVITE_SUBJECT,
+  stripSubjectPrefixes,
+  SUBJECT_PREFIX,
+  subjectKey,
+} from "./inbound";
 
 // A thread message as the light read returns it.
 export type ThreadRow = Pick<
@@ -34,17 +50,26 @@ export type ThreadRow = Pick<
   | "sentAt"
 > & { createdAt?: string };
 
-// The people on a project, as its record has them: the client (the record's
-// email and client name) and the second photographers (its collaborators).
+// The people on a project, as its record has them (projectPeople in
+// src/lib/project-people.ts): the client (the record's email and client
+// name), the partner when an address is saved (with the partner name), the
+// Cc list (addresses only) and the second photographers (its
+// collaborators). A missing partner or Cc list reads as none.
 export type ThreadPerson = { email: string; name?: string };
-export type ThreadPeople = { client: ThreadPerson; photographers: ThreadPerson[] };
+export type ThreadPeople = {
+  client: ThreadPerson;
+  partner?: ThreadPerson;
+  cc?: string[];
+  photographers: ThreadPerson[];
+};
 
-// Who the email being built goes to: the client; Julian, in an alert that
-// joins the client conversation (a client's reply, held or not, or a portal
-// post), with the id of the message it carries; or Julian, in a second
-// photographer's own conversation with him.
+// Who the email being built goes to: the couple (`cc` when it also goes to
+// anyone in Cc); Julian, in an alert that joins the client conversation (a
+// reply from the client, the partner or someone on the Cc list, held or not,
+// or a portal post), with the id of the message it carries; or Julian, in a
+// second photographer's own conversation with him.
 export type ThreadReader =
-  | { to: "client" }
+  | { to: "client"; cc?: boolean }
   | { to: "owner"; senderId?: string | null }
   | { to: "photographer"; email: string; senderId?: string | null };
 
@@ -64,7 +89,22 @@ const byCreated = (rows: ThreadRow[]) =>
   [...rows].sort((a, b) => time(a.createdAt ?? a.sentAt) - time(b.createdAt ?? b.sentAt));
 const unique = (ids: string[]) => [...new Set(ids)];
 
-type IdEntry = { id: string; at: number; sure: boolean };
+// An id a mailbox holds. `sure` marks the ids Julian's Gmail always holds;
+// `held` the ids the client's own mailbox holds (heldByClient); `theirs` the
+// ids the couple or a Cc person made, which a send with a Cc leaves out.
+type IdEntry = { id: string; at: number; sure: boolean; held?: boolean; theirs?: boolean };
+
+// Whether the client's own mailbox holds a row's email: it came from the
+// client's address, or its To or Cc names it. The partner's reply to reply+
+// alone, a confirmation sent to the partner, and a relay that reached only
+// the partner and the Cc list are the couple's, but not in the client's
+// mailbox.
+function heldByClient(r: ThreadRow, people: ThreadPeople): boolean {
+  const client = addressOf(people.client.email);
+  if (!client.includes("@")) return false;
+  if (r.fromAddr && addressOf(r.fromAddr) === client) return true;
+  return [...addressesIn(r.toAddr), ...addressesIn(r.ccAddr)].includes(client);
+}
 
 // The id a row holds in Julian's Gmail, matched top to bottom, the first
 // match winning. `sure` marks the ids his Gmail always holds; his own
@@ -74,9 +114,10 @@ type IdEntry = { id: string; at: number; sure: boolean };
 //   out relay, went out          → owner_message_id (his original)
 //   out imported, sent           → message_id (his own email; only a reply
 //                                  filed from reply+ stores one)
-//   in reply or portal from the client, received or held
-//                                → owner_message_id (the site's alert)
-//   in direct from the client, received
+//   in reply or portal from the client, the partner or someone on the Cc
+//   list, received or held       → owner_message_id (the site's alert)
+//   in direct from the client or the partner, received, or from someone on
+//   the Cc list with the client or the partner in its To or Cc
 //                                → message_id (the Worker forwarded it)
 //   anything else (confirmations, inquiries, log+ filings, strangers, second
 //   photographers, other senders' mail, held relays and filings, held mail to
@@ -84,30 +125,36 @@ type IdEntry = { id: string; at: number; sure: boolean };
 function ownerEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
   const out = r.direction === "out";
   const went = WENT_OUT.includes(r.status);
-  const client = people.client.email;
+  const who = out ? undefined : personFor(r.fromAddr, people);
+  const known = who === "client" || who === "partner" || who === "cc";
   let id: string | undefined;
   let sure = true;
+  let theirs = false;
   if (out && r.kind === "compose" && went) id = r.messageId;
   else if (out && r.kind === "relay" && went) [id, sure] = [r.ownerMessageId, false];
   else if (out && r.kind === "imported" && r.status === "sent") [id, sure] = [r.messageId, false];
+  else if (!out && (r.kind === "reply" || r.kind === "portal") && (r.status === "received" || r.status === "unverified") && known)
+    id = r.ownerMessageId;
   else if (
     !out &&
-    (r.kind === "reply" || r.kind === "portal") &&
-    (r.status === "received" || r.status === "unverified") &&
-    fromClient(r, client)
+    r.kind === "direct" &&
+    r.status === "received" &&
+    (isCouple(r.fromAddr, people) || (who === "cc" && reachedCouple(r, people)))
   )
-    id = r.ownerMessageId;
-  else if (!out && r.kind === "direct" && r.status === "received" && fromClient(r, client)) id = r.messageId;
+    [id, theirs] = [r.messageId, true];
   const clean = cleanMessageId(id);
-  return clean ? { id: clean, at: time(r.sentAt), sure } : undefined;
+  return clean ? { id: clean, at: time(r.sentAt), sure, theirs } : undefined;
 }
 
-// The id a row holds in the client's mailbox: the Message-ID of each message
-// they can see, which the site, Julian or they themselves made.
+// The id a row holds in the couple's mailboxes: the Message-ID of each
+// message they can see, which the site, Julian, they themselves or a Cc
+// person writing to them made.
 function clientEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
-  if (!visibleToClient(r, people.client.email)) return undefined;
+  if (!visibleToClient(r, people)) return undefined;
   const clean = cleanMessageId(r.messageId);
-  return clean ? { id: clean, at: time(r.sentAt), sure: true } : undefined;
+  return clean
+    ? { id: clean, at: time(r.sentAt), sure: true, held: heldByClient(r, people), theirs: r.direction === "in" }
+    : undefined;
 }
 
 // A second photographer's earlier alerts on this project: the alert id on
@@ -134,7 +181,7 @@ const ownerEntries = (rows: ThreadRow[], people: ThreadPeople) => entries(rows, 
 const photographerEntries = (rows: ThreadRow[], email: string) => entries(rows, (r) => photographerEntry(r, email));
 
 // The Message-IDs a reader's mailbox holds of this thread, oldest first,
-// each once: the client's (every message they can see), Julian's (the table
+// each once: the couple's (every message they can see), Julian's (the table
 // above), or a second photographer's earlier alerts on this project.
 export function threadIds(rows: ThreadRow[], reader: ThreadReader, people: ThreadPeople): string[] {
   const list =
@@ -163,12 +210,30 @@ function fit(head: (string | undefined)[], others: string[], tail: (string | und
   return [...first, ...middle.slice(Math.max(0, middle.length - room)), ...last];
 }
 
+// Mail to the couple from the couple's ids and Julian's: In-Reply-To is the
+// newest id the client holds, else the newest of the couple's, else (only
+// with `ownerFallback`, for a send with a Cc) Julian's newest. References are
+// the first of the same, Julian's first id, the newest other ids of either
+// list (oldest first), then In-Reply-To last.
+function toCouple(client: IdEntry[], owner: IdEntry[], ownerFallback: boolean): ThreadRefs {
+  const held = client.filter((e) => e.held);
+  const inReplyTo = (held.at(-1) ?? client.at(-1) ?? (ownerFallback ? owner.at(-1) : undefined))?.id;
+  const head = (held[0] ?? client[0] ?? (ownerFallback ? owner[0] : undefined))?.id;
+  const others = [...client, ...owner].sort((a, b) => a.at - b.at).map((e) => e.id);
+  return { inReplyTo, references: fit([head, owner[0]?.id], others, [inReplyTo]) };
+}
+
 // In-Reply-To and References for an email on the thread.
-//   To the client: In-Reply-To is the newest id the client holds. References
-//   are the client's first id, Julian's first id, the newest other ids of
-//   either list (oldest first), then the In-Reply-To id last, so the client's
-//   mailbox and Julian's Bcc copy each find a match and the last entry is a
-//   parent the client has.
+//   To the couple: In-Reply-To is the newest id the client holds (an email
+//   from the client's address, or one whose To or Cc names it), else the
+//   newest id the couple can see. References are the first of those, Julian's
+//   first id, the newest other ids of either list (oldest first), then the
+//   In-Reply-To id last, so the client's mailbox and Julian's Bcc copy each
+//   find a match and the last entry is a parent the client has. With anyone
+//   in Cc (`cc`), the ids the couple or a Cc person made (their replies and
+//   mail to julian@) are left out of both, and only the site's and Julian's
+//   remain; a thread with none of those uses the ids above, so a project
+//   that began as mail to julian@ still threads its first send.
 //   An alert in the client conversation: In-Reply-To is the newest of
 //   Julian's ids that his Gmail always holds, else his newest, else the
 //   carried message's own. References are Julian's first id, his newest
@@ -181,9 +246,12 @@ export function threadReferences(rows: ThreadRow[], reader: ThreadReader, people
   if (reader.to === "client") {
     const client = clientEntries(rows, people);
     const owner = ownerEntries(rows, people);
-    const inReplyTo = client.at(-1)?.id;
-    const others = [...client, ...owner].sort((a, b) => a.at - b.at).map((e) => e.id);
-    return { inReplyTo, references: fit([client[0]?.id, owner[0]?.id], others, [inReplyTo]) };
+    if (reader.cc) {
+      const siteClient = client.filter((e) => !e.theirs);
+      const siteOwner = owner.filter((e) => !e.theirs);
+      if (siteClient.length || siteOwner.length) return toCouple(siteClient, siteOwner, true);
+    }
+    return toCouple(client, owner, false);
   }
   const sender = cleanMessageId(reader.senderId);
   if (reader.to === "owner") {
@@ -213,51 +281,56 @@ export function threadHeaders(refs: ThreadRefs): Record<string, string> {
 // writes for mail to the client.
 export const SITE_SENDS: ClientMessage["kind"][] = ["compose", "relay", "confirmation", "update"];
 
-// The row whose Message-ID a send to the client should ask Resend for first:
-// the newest message the client can see, when it's a site send that went out
-// (compose, relay, confirmation or a legacy update, at sent, delivered or
-// delayed) with a Resend id and no Message-ID yet. Undefined otherwise, as
-// when the newest is the client's own message.
+// The row whose Message-ID a send to the couple should ask Resend for first:
+// the newest message the client holds (heldByClient) of those the couple can
+// see, else the newest they can see, when it's a site send that went out
+// (compose, relay, confirmation or update, at sent, delivered or delayed)
+// with a Resend id and no Message-ID yet. Undefined otherwise, as when that
+// newest is the client's own message.
 export function lateIdRow(rows: ThreadRow[], people: ThreadPeople): ThreadRow | undefined {
-  const newest = bySent(rows.filter((r) => visibleToClient(r, people.client.email))).at(-1);
+  const seen = bySent(rows.filter((r) => visibleToClient(r, people)));
+  const newest = seen.filter((r) => heldByClient(r, people)).at(-1) ?? seen.at(-1);
   if (!newest || newest.direction !== "out" || !SITE_SENDS.includes(newest.kind)) return undefined;
   if (!WENT_OUT.includes(newest.status) || !newest.resendId || newest.messageId?.trim()) return undefined;
   return newest;
 }
 
-// A subject as two are compared: prefixes stripped, spaces collapsed, in
-// lower case.
-const subjectKey = (subject?: string | null) => stripSubjectPrefixes(subject).replace(/\s+/g, " ").toLowerCase();
-
 const CLIENT_WRITING: ClientMessage["kind"][] = ["reply", "direct", "portal"];
 const SITE_WRITING: ClientMessage["kind"][] = ["compose", "relay", "portal"];
+// The kinds of site send a reply to which never sets the subject: the form
+// confirmations and the people notices.
+const OWN_SUBJECT_SENDS: ClientMessage["kind"][] = ["confirmation", "update"];
+const INVITE_KEY = subjectKey(PARTNER_INVITE_SUBJECT);
 
 // The subject the current conversation goes under, without prefixes, or
 // undefined when there's none yet. It walks, in the order the rows were made,
-// the messages the client can see that are either their own writing that was
-// received (a reply, mail to julian@ or a portal post) or Julian's writing
-// that went out (Compose, a relay, a portal post). Blank subjects, answers to
-// the site's alerts (answersAlert) and replies to a confirmation (the subject
-// a confirmation went out under, when it had its own) are skipped. The first
+// the messages the couple can see that are either the couple's own writing
+// that was received (a reply, mail to julian@ or a portal post, from the
+// client or the partner) or Julian's writing that went out (Compose, a relay,
+// a portal post). Blank subjects, answers to the site's alerts
+// (answersAlert), replies to a confirmation or a people notice (the subject
+// one went out under, when it had its own), and anything under the partner
+// invite's subject (which records no row to match by) are skipped. The first
 // left sets the subject; after that only a Compose send under a different
 // subject moves it, so a "New subject" email starts a new conversation and
-// nothing the client, a relay or a filing does changes it.
+// nothing the couple, a relay or a filing does changes it.
 export function threadSubject(rows: ThreadRow[], people: ThreadPeople): string | undefined {
-  const email = people.client.email;
-  const confirmations = new Set(
+  const ownSubjects = new Set(
     rows
-      .filter((r) => r.direction === "out" && r.kind === "confirmation" && r.subject && !SUBJECT_PREFIX.test(r.subject))
+      .filter(
+        (r) => r.direction === "out" && OWN_SUBJECT_SENDS.includes(r.kind) && r.subject && !SUBJECT_PREFIX.test(r.subject),
+      )
       .map((r) => subjectKey(r.subject)),
   );
   let current: string | undefined;
   for (const r of byCreated(rows)) {
-    if (!visibleToClient(r, email)) continue;
-    const theirs = r.status === "received" && CLIENT_WRITING.includes(r.kind) && fromClient(r, email);
+    if (!visibleToClient(r, people)) continue;
+    const theirs = r.status === "received" && CLIENT_WRITING.includes(r.kind) && fromClient(r, people);
     const his = r.direction === "out" && SITE_WRITING.includes(r.kind) && WENT_OUT.includes(r.status);
     if (!theirs && !his) continue;
     const subject = stripSubjectPrefixes(r.subject).replace(/\s+/g, " ");
     const key = subjectKey(subject);
-    if (!subject || answersAlert(subject) || confirmations.has(key)) continue;
+    if (!subject || answersAlert(subject) || ownSubjects.has(key) || key.startsWith(`${INVITE_KEY} `)) continue;
     if (current === undefined) current = subject;
     else if (his && r.kind === "compose" && key !== subjectKey(current)) current = subject;
   }
@@ -265,18 +338,48 @@ export function threadSubject(rows: ThreadRow[], people: ThreadPeople): string |
 }
 
 // The name an alert's From carries for someone on the project, taken from
-// the record, never from the email: the client's name, else their address
-// before "@"; a second photographer's stored name, else their stored address.
-export function alertSenderName(person: ThreadPerson, role: "client" | "photographer"): string {
-  const name = person.name?.trim();
+// the record, never from the email: the client's or the partner's name, else
+// their address before "@"; a Cc person's address before "@" (the list holds
+// addresses only); a second photographer's stored name, else their stored
+// address.
+export function alertSenderName(person: ThreadPerson, role: "client" | "partner" | "cc" | "photographer"): string {
+  const name = role === "cc" ? "" : person.name?.trim();
   if (name) return name;
-  return role === "client" ? addressOf(person.email).split("@")[0] : addressOf(person.email);
+  return role === "photographer" ? addressOf(person.email) : addressOf(person.email).split("@")[0];
 }
 
 // How the alerts and notices name the client: their first name, else their
 // address before "@". Never blank.
 export function clientFirst(client: ThreadPerson): string {
   return firstName(client.name) ?? (addressOf(client.email).split("@")[0] || "the client");
+}
+
+// How Julian's own views and alerts name the partner: their first name from
+// the record, else their address before "@". Never in mail to the client,
+// since the partner's name can be written by a form.
+export function partnerFirst(partner: ThreadPerson): string {
+  return firstName(partner.name) ?? (addressOf(partner.email).split("@")[0] || "the partner");
+}
+
+// Who an email reaches, named as the alerts, notices and the Release button
+// name them: the client and the partner among `to` by first name, then "the
+// Cc list" when `cc` isn't empty ("Avery", "Avery and Sam", "Avery, Sam and
+// the Cc list").
+export function peopleNames(
+  people: Pick<ThreadPeople, "client" | "partner">,
+  to: readonly string[],
+  cc: readonly string[] = [],
+): string {
+  const reached = new Set(to.map(addressOf));
+  const client = addressOf(people.client.email);
+  const partner = people.partner ? addressOf(people.partner.email) : "";
+  const names: string[] = [];
+  if (client.includes("@") && reached.has(client)) names.push(clientFirst(people.client));
+  if (people.partner && partner.includes("@") && partner !== client && reached.has(partner)) {
+    names.push(partnerFirst(people.partner));
+  }
+  if (cc.length) names.push("the Cc list");
+  return listOf(names);
 }
 
 // The From name of an alert that carries someone's message: "<name> via the

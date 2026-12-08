@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { addMessage, newProject, patchProject, testStore } from "./support/test-store";
+import { addMessage, newProject, patchProject, stampedAddress, testStore } from "./support/test-store";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
@@ -17,8 +17,14 @@ import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data
 // questionnaire or its link, the conversation as the client sees it, an open
 // invoice, and the portfolio. These specs read what the stand-in AI provider
 // was sent. A reply goes under the conversation's subject, and while the
-// client's newest email is held it waits for the owner to check it, unless a
-// template or a steer says what to write.
+// couple's newest email is held it waits for the owner to check it (the
+// answer naming whoever sent it), unless a template or a steer says what to
+// write. The conversation is the couple's: the partner's lines are labelled
+// as theirs from the record, never by their address, and a reply to the
+// partner's message says so. A partner taken off is no longer one of the
+// couple, so their writing leaves the draft. With someone in Cc (`cc: true`),
+// the form links carry no key and the questionnaire lines don't promise a
+// filled-in form.
 //
 // No project has the id "p1", so a well-formed signed-in request is accepted
 // but no-ops (`drafted: false`) without calling a provider.
@@ -37,6 +43,20 @@ const draft = (request: APIRequestContext, data: Record<string, unknown>) =>
   request.post("/api/admin/draft-email", { data });
 
 const REPLY = "Subject: A note\n\nHi,\n\nThanks for the details.\n\nJulian";
+
+// The rule a reply to the partner's message carries.
+const PARTNER_RULE =
+  "This email goes to the client and the partner both; answer the partner's points as theirs, not the client's.";
+
+// Every request body sent to the AI provider since `since` calls, as one text.
+const sentSince = async (fakes: { calls: (p: "ai") => Promise<FakeCall[]> }, since: number) =>
+  JSON.stringify((await fakes.calls("ai")).slice(since).map((c) => c.body));
+
+// A prompt without its voice samples: Julian's mail to other clients may
+// carry any template's wording, so a check that a phrase is absent reads the
+// rest.
+const withoutSamples = (prompt: string) =>
+  prompt.replace(/Emails Julian actually sent other clients recently[\s\S]*?(?=\nRules for this draft:)/, "");
 
 test("draft-email: rejects an unauthenticated request", async ({ request }) => {
   const res = await request.post("/api/admin/draft-email", {
@@ -460,8 +480,14 @@ test.describe("with the test store", () => {
       sentAt: at(2),
     });
     const since = (await fakes.calls("ai")).length;
-    // A plain reply waits for the owner to check it, and the AI is asked nothing.
-    expect(await (await draft(request, { projectId: p.id })).json()).toEqual({ ok: true, drafted: false, reason: "held" });
+    // A plain reply waits for the owner to check it, and the AI is asked
+    // nothing. The answer names whoever sent it: the client, by first name.
+    expect(await (await draft(request, { projectId: p.id })).json()).toEqual({
+      ok: true,
+      drafted: false,
+      reason: "held",
+      who: "E2E",
+    });
     expect(await promptsSince(fakes, since)).toEqual([]);
 
     // A steer or a template says what to write: drafted, never from the held text.
@@ -496,6 +522,296 @@ test.describe("with the test store", () => {
     await addMessage(q.id, { direction: "in", status: "unverified", singleSender: true, body: "HELD-SENTINEL again", sentAt: at(2) });
     await addMessage(q.id, { direction: "out", body: "It is. Shall we talk?", sentAt: at(3) });
     expect(await (await draft(request, { projectId: q.id })).json()).toEqual({ ok: true, drafted: false, reason: "answered" });
+  });
+
+  test("mail from someone on the Cc list after the couple's held email doesn't overtake it: the reply still waits", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const planner = stampedAddress("planner");
+    const p = await newProject(request, "Draft held cc after", { cc: [planner] });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "out", subject: "Your proposal", body: "Here's the proposal.", sentAt: at(1) });
+    await addMessage(p.id, {
+      direction: "in",
+      status: "unverified",
+      singleSender: true,
+      subject: "Re: Your proposal",
+      body: "HELD-SENTINEL We'd like the Silver package.",
+      sentAt: at(2),
+    });
+    // The planner answers all, the client copied: the couple sees it, but it
+    // is neither them writing nor Julian answering, as Today counts it.
+    await addMessage(p.id, {
+      direction: "in",
+      fromAddr: planner,
+      ccAddr: p.email,
+      subject: "Re: Your proposal",
+      body: "CC-SENTINEL The venue opens at noon.",
+      sentAt: at(3),
+    });
+    const since = (await fakes.calls("ai")).length;
+    expect(await (await draft(request, { projectId: p.id })).json()).toEqual({
+      ok: true,
+      drafted: false,
+      reason: "held",
+      who: "E2E",
+    });
+    expect(await promptsSince(fakes, since)).toEqual([]);
+  });
+
+  test("the partner's held email waits under the partner's name, and once confirmed the reply answers them", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const p = await newProject(request, "Draft partner held", { partner: { email: partner, name: "Sam Lane" } });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "out", subject: "Your proposal", body: "Here's the proposal.", sentAt: at(1) });
+    // From the partner's address (with their name, in capitals), but Resend
+    // couldn't verify it.
+    const held = await addMessage(p.id, {
+      direction: "in",
+      status: "unverified",
+      singleSender: true,
+      fromAddr: `Sam Lane <${partner.toUpperCase()}>`,
+      subject: "Re: Your proposal",
+      body: "HELD-PARTNER-SENTINEL Could we add a second shooter?",
+      sentAt: at(2),
+    });
+    const since = (await fakes.calls("ai")).length;
+    // A plain reply waits, and the answer names the partner, not the client.
+    expect(await (await draft(request, { projectId: p.id })).json()).toEqual({
+      ok: true,
+      drafted: false,
+      reason: "held",
+      who: "Sam",
+    });
+    // With no name saved, the partner's address before "@".
+    await patchProject(p.id, { partner_name: null });
+    expect(await (await draft(request, { projectId: p.id })).json()).toEqual({
+      ok: true,
+      drafted: false,
+      reason: "held",
+      who: partner.split("@")[0],
+    });
+    await patchProject(p.id, { partner_name: "Sam Lane" });
+    expect(await promptsSince(fakes, since)).toEqual([]);
+
+    // Confirmed as the partner's, it joins the conversation, and a plain
+    // reply answers the partner, in an email that goes to both.
+    const confirmed = await request.post("/api/admin/messages", {
+      data: { action: "confirm", projectId: p.id, messageId: held },
+      timeout: 60_000,
+    });
+    expect(confirmed.status(), await confirmed.text()).toBe(200);
+    await fakes.script({ replies: [REPLY] });
+    expect(await (await draft(request, { projectId: p.id })).json()).toMatchObject({
+      drafted: true,
+      subject: "Re: Your proposal",
+    });
+    const [answer] = await promptsSince(fakes, since);
+    expect(answer).toMatch(
+      /The partner's message being answered \(Sam\):\n"""\nHELD-PARTNER-SENTINEL Could we add a second shooter\?\n"""/,
+    );
+    expect(answer).not.toContain("The client's message being answered");
+    expect(answer).toContain(PARTNER_RULE);
+  });
+
+  test("the partner's lines are labelled as theirs from the record, never by their address, and a Cc person's mail stays out", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const p = await newProject(request, "Draft partner lines", {
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner],
+    });
+    const at = (n: number) => new Date(Date.now() - (20 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "in", body: "CLIENT-1 our first question", sentAt: at(1) });
+    await addMessage(p.id, { direction: "out", subject: "Your wedding", body: "JULIAN-2 an answer", sentAt: at(2) });
+    await addMessage(p.id, { direction: "in", fromAddr: `Sam Lane <${partner}>`, body: "PARTNER-3 a note of mine", sentAt: at(3) });
+    // Someone on the Cc list, with the client copied: the couple sees it, but
+    // it isn't the couple writing.
+    await addMessage(p.id, {
+      direction: "in",
+      fromAddr: planner,
+      ccAddr: p.email,
+      body: "CC-SENTINEL the planner's note",
+      sentAt: at(4),
+    });
+    await addMessage(p.id, { direction: "out", body: "JULIAN-5 another answer", sentAt: at(5) });
+    await addMessage(p.id, { direction: "in", fromAddr: partner.toUpperCase(), body: "PARTNER-6 the newest question", sentAt: at(6) });
+    // A Cc person's held email after it isn't the couple's, so it doesn't
+    // hold the reply back.
+    await addMessage(p.id, {
+      direction: "in",
+      status: "unverified",
+      singleSender: true,
+      fromAddr: planner,
+      body: "CC-HELD-SENTINEL",
+      sentAt: at(7),
+    });
+    const localPart = partner.split("@")[0];
+
+    // The partner's newest message is the one being answered.
+    let since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: p.id })).json()).drafted).toBe(true);
+    let [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("Client: CLIENT-1");
+    expect(prompt).toContain("Julian: JULIAN-2");
+    expect(prompt).toContain("Partner (Sam): PARTNER-3");
+    expect(prompt).toContain("Julian: JULIAN-5");
+    expect(prompt).toMatch(/The partner's message being answered \(Sam\):\n"""\nPARTNER-6 the newest question\n"""/);
+    expect(prompt).not.toContain("The client's message being answered");
+    expect(prompt).toContain(PARTNER_RULE);
+    for (const s of ["CC-SENTINEL", "CC-HELD-SENTINEL"]) expect(prompt).not.toContain(s);
+    // No part of the partner's address goes to the provider.
+    let sent = await sentSince(fakes, since);
+    expect(sent).not.toContain(partner);
+    expect(sent).not.toContain(localPart);
+
+    // With no name saved, the label is "Partner", never built from the address.
+    await patchProject(p.id, { partner_name: null });
+    since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: p.id })).json()).drafted).toBe(true);
+    [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("Partner: PARTNER-3");
+    expect(prompt).toMatch(/The partner's message being answered:\n"""\nPARTNER-6 the newest question\n"""/);
+    expect(prompt).toContain("Client: CLIENT-1");
+    sent = await sentSince(fakes, since);
+    expect(sent).not.toContain(partner);
+    expect(sent).not.toContain(localPart);
+
+    // The client writes last: their message is the one answered, as before,
+    // and the partner's newest is a line of the conversation.
+    await addMessage(p.id, { direction: "in", body: "CLIENT-8 one more from me", sentAt: at(8) });
+    since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: p.id })).json()).drafted).toBe(true);
+    [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toMatch(/The client's message being answered:\n"""\nCLIENT-8 one more from me\n"""/);
+    expect(prompt).toContain("Partner: PARTNER-6 the newest question");
+    expect(prompt).not.toContain("The partner's message being answered");
+    expect(prompt).not.toContain(PARTNER_RULE);
+  });
+
+  test("a partner taken off leaves the draft: their portal post and inquiry stop being the couple's, and the client's message is the one answered", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const p = await newProject(request, "Draft partner removed", { partner: { email: partner, name: "Sam Lane" } });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "in", subject: "Our date", body: "CLIENT-1 Is June 12 still open?", sentAt: at(1) });
+    // The partner posts in the portal, then sends an inquiry from their own
+    // address, as the inquiry form files one.
+    await addMessage(p.id, {
+      direction: "in",
+      channel: "portal",
+      kind: "portal",
+      fromAddr: partner,
+      body: "REMOVED-POST-SENTINEL The playlist is in.",
+      sentAt: at(2),
+    });
+    await addMessage(p.id, {
+      direction: "in",
+      kind: "inquiry",
+      fromAddr: partner,
+      subject: "New inquiry: Weddings",
+      body: "REMOVED-INQUIRY-SENTINEL Could we add an engagement session?",
+      sentAt: at(3),
+    });
+    const localPart = partner.split("@")[0];
+
+    // While the partner is on the project, both are the couple's: the post is
+    // a line of the conversation, and the inquiry, the newest, is answered as
+    // the partner's.
+    let since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: p.id })).json()).drafted).toBe(true);
+    let [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("Partner (Sam): REMOVED-POST-SENTINEL");
+    expect(prompt).toMatch(
+      /The partner's message being answered \(Sam\):\n"""\nREMOVED-INQUIRY-SENTINEL Could we add an engagement session\?\n"""/,
+    );
+
+    // Taken off: neither is the couple's writing now, so neither reaches the
+    // model, no line of the conversation is the partner's, and the client's
+    // message is the one answered, in an email that isn't to the partner.
+    await patchProject(p.id, { partner_email: null });
+    since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: p.id })).json()).drafted).toBe(true);
+    [prompt] = await promptsSince(fakes, since);
+    for (const s of ["REMOVED-POST-SENTINEL", "REMOVED-INQUIRY-SENTINEL"]) expect(prompt).not.toContain(s);
+    expect(withoutSamples(prompt)).not.toMatch(/^Partner\b/m);
+    expect(prompt).not.toContain("The partner's message being answered");
+    expect(prompt).not.toContain(PARTNER_RULE);
+    expect(prompt).toMatch(/The client's message being answered:\n"""\nCLIENT-1 Is June 12 still open\?\n"""/);
+    // The owner's thread names those rows by address; the model never sees it.
+    const sent = await sentSince(fakes, since);
+    expect(sent).not.toContain(partner);
+    expect(sent).not.toContain(localPart);
+  });
+
+  test("with someone in Cc, the questionnaire link goes to the model and comes back without its key, and no line promises a filled-in form", async ({
+    adminRequest: request,
+    fakes,
+    baseURL,
+  }) => {
+    const p = await newProject(request, "Draft cc kickoff");
+    const key = formKeyFor(p.id);
+    const bare = `${baseURL}/questionnaire/weddings?project=${p.id}`;
+    const keyed = `${bare}&key=${key}`;
+    const reply = `Subject: The form\n\nHi,\n\nHere it is: ${bare}\n\nJulian`;
+
+    // No Cc: the Planning kickoff reads as before, its link keyed on the way back.
+    let since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [reply] });
+    let drafted = await (await draft(request, { projectId: p.id, templateId: "planning-kickoff" })).json();
+    let [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain(`It's already filled in with what I have: ${bare}`);
+    expect(await sentSince(fakes, since)).not.toContain("key=");
+    expect(drafted.body).toContain(`Here it is: ${keyed}\n`);
+
+    // With a Cc: the template's lead is the unkeyed set's, nothing promises a
+    // filled-in form, and the link comes back bare.
+    since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [reply] });
+    drafted = await (await draft(request, { projectId: p.id, templateId: "planning-kickoff", cc: true })).json();
+    expect(drafted.drafted).toBe(true);
+    [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain(`Here it is: ${bare}`);
+    expect(withoutSamples(prompt)).not.toContain("already filled in");
+    expect(await sentSince(fakes, since)).not.toContain("key=");
+    expect(drafted.body).toContain(`Here it is: ${bare}\n`);
+    expect(drafted.body).not.toContain("key=");
+
+    // A keyed link pasted into the steer goes to the model bare, and the draft
+    // keeps it bare.
+    since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [reply] });
+    drafted = await (
+      await draft(request, { projectId: p.id, templateId: "planning-kickoff", cc: true, instructions: `Send them ${keyed} please` })
+    ).json();
+    const sent = await sentSince(fakes, since);
+    expect(sent).toContain(`Send them ${bare} please`);
+    expect(sent).not.toContain("key=");
+    expect(drafted.body).toContain(`Here it is: ${bare}\n`);
+    expect(drafted.body).not.toContain("key=");
+
+    // Any template's questionnaire nudge reads without the promise.
+    since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    await draft(request, { projectId: p.id, templateId: "inquiry-reply", cc: true });
+    [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain(`the planning questionnaire helps me prepare: ${bare}`);
+    expect(withoutSamples(prompt)).not.toContain("already filled in");
+    expect(await sentSince(fakes, since)).not.toContain("key=");
   });
 
   test("a questionnaire link pasted into the steer loses its key on the way, and comes back keyed once", async ({

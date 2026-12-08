@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Field, { errorId } from "./Field";
+import Field, { describedBy } from "./Field";
 import Select from "./Select";
 
 export type SelectOption = { value: string; label: string };
@@ -52,7 +52,7 @@ export default function SelectField({
         disabled={disabled}
         invalid={!!error}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId(id) : undefined}
+        aria-describedby={describedBy(id, { error, help })}
       >
         {placeholder !== undefined && (
           <option value="" disabled={!clearable}>

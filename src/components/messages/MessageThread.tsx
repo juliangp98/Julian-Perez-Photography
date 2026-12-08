@@ -5,24 +5,41 @@ import {
   canConfirm,
   canRelease,
   fromClient,
+  recipientLabels,
+  releaseTarget,
   senderLabel,
   visibleToClient,
   WENT_OUT,
 } from "@/lib/message-visibility";
 import { addressOf } from "@/lib/email/inbound";
-import { alertSenderName, clientFirst, type ThreadPeople } from "@/lib/email/thread-mail";
+import { firstName } from "@/lib/project-name";
+import { personFor } from "@/lib/project-people";
+import { alertSenderName, clientFirst, partnerFirst, peopleNames, type ThreadPeople } from "@/lib/email/thread-mail";
 import ConfirmHeldMessage from "./ConfirmHeldMessage";
 import ReleaseHeldReply from "./ReleaseHeldReply";
 
 // A project's messages, oldest first. The owner sees everything, including
-// what was held or not forwarded, with why in each row's detail. Mail from
-// anyone other than the client, and his own mail that went out but that the
-// client can't see (a Gmail reply filed when it reached only a venue), is
-// marked as not shown to the client. On a held reply of his he can release it
-// to the client (canRelease), and on a held message from the client or a
-// second photographer he can confirm it's theirs (canConfirm). The client
-// sees only what passed between them (the server already filters that for
-// the client view). Web addresses in a message are links.
+// what was held or not forwarded, with why in each row's detail and any
+// delivery note under its status. Each row names who wrote it, read from its
+// sender's address against the project as it is now: for the owner the
+// client by name, "Sam (partner)", "planner@x.com (Cc)", a second
+// photographer by the name their mail gave, and anyone else (a stranger, a
+// person taken off the project) by their bare address rather than a header's
+// display name (a From line with no address in it reads as written). A row the couple can't see is marked "Not shown to the
+// client": mail from anyone but the couple that their portal doesn't show (a
+// Cc person's mail the couple wasn't on, a second photographer's, a
+// stranger's), and his own mail that went out but that they can't see (a
+// Gmail reply filed when it reached only a venue). The couple's own held
+// mail shows only as held. Under the header, each row's
+// "To: … · Cc: …" line (recipientLabels; `studio` is the studio's own
+// addresses, never the settings). On a held reply of his the owner can
+// release it to the people it was held for who are still on the project,
+// with anyone it won't reach named under the button (releaseTarget), and on
+// a held message from one of the project's people he can confirm it's
+// theirs (canConfirm). The couple see only what passed between them (the
+// server already filters that): "You" on the reader's own rows, the other of
+// the couple by first name, a Cc person by address, Julian as "Julian". Web
+// addresses in a message are links.
 
 const STATUS: Record<MessageStatus, { label: string; tone: "muted" | "good" | "bad" }> = {
   sent: { label: "Sent", tone: "muted" },
@@ -54,12 +71,50 @@ const TONE = {
   bad: "text-danger",
 };
 
-// Who a held message's confirm button names: the client's first name, or the
-// second photographer's name or address.
+// The people the thread reads: the client, and when known the partner, the
+// Cc list and the second photographers.
+type People = Pick<ThreadPeople, "client" | "partner" | "cc"> & Partial<Pick<ThreadPeople, "photographers">>;
+
+// Who a held message's confirm button names: the client's or the partner's
+// first name, a second photographer's name or address, a Cc person's
+// address.
 function heldSender(m: ClientMessage, people: ThreadPeople): string {
   const from = addressOf(m.fromAddr ?? "");
+  const role = personFor(from, people);
+  if (role === "partner" && people.partner) return partnerFirst(people.partner);
+  if (role === "cc") return from;
   const photographer = people.photographers.find((p) => addressOf(p.email) === from);
   return photographer ? alertSenderName(photographer, "photographer") : clientFirst(people.client);
+}
+
+// Who wrote an incoming row, as the owner reads it: the client by the
+// project's label, the partner as "Sam (partner)", a Cc person by address
+// with "(Cc)", a second photographer by the name their mail gave, and anyone
+// with no role on the project by their bare address, so a stranger's or a
+// removed person's own display name never names them. A row with no sender
+// reads "Someone else", and a From line that holds no address at all (a
+// forwarded block's "From: Riverside Venue") reads as written (senderLabel).
+function ownerSender(m: ClientMessage, people: People, clientLabel: string): string {
+  const role = personFor(m.fromAddr, people);
+  if (role === "client") return clientLabel;
+  if (role === "partner" && people.partner) return `${partnerFirst(people.partner)} (partner)`;
+  if (role === "photographer") return senderLabel(m.fromAddr);
+  const from = addressOf(m.fromAddr ?? "");
+  if (role === "cc") return `${from} (Cc)`;
+  return from.includes("@") ? from : senderLabel(m.fromAddr);
+}
+
+// Who wrote an incoming row, as one of the couple reads it: "You" for their
+// own, the other of the couple by first name, anyone else by address. With
+// no reader named, every row of theirs reads "You".
+function coupleSender(m: ClientMessage, people: People, reader?: string): string {
+  if (!reader) return "You";
+  const from = addressOf(m.fromAddr ?? "");
+  if (from && from === addressOf(reader)) return "You";
+  const role = personFor(from, people);
+  if (role === "client") return firstName(people.client.name) ?? from;
+  if (role === "partner" && people.partner) return firstName(people.partner.name) ?? from;
+  return from || "Someone else";
 }
 
 export default function MessageThread({
@@ -67,19 +122,33 @@ export default function MessageThread({
   viewer,
   clientLabel,
   clientEmail,
+  people: peopleProp,
+  viewerEmail,
+  studio = [],
   owner,
 }: {
   messages: ClientMessage[];
   viewer: "owner" | "client";
   clientLabel: string;
-  // The address on the project, so the owner's view can tell the client's
-  // mail from someone else's.
+  // The address on the project, when the people aren't given, so the
+  // owner's view can tell the client's mail from someone else's.
   clientEmail?: string;
-  // For the owner's view: the project, its people (the client and the second
-  // photographers) and the time the page was drawn, for the release and
-  // confirm buttons.
+  // The project's people (projectPeople), for the couple's view: who wrote
+  // each row and who it went to. The couple's view draws the To and Cc line
+  // only when they're given.
+  people?: People;
+  // The couple's view: the address the reader signed in with, whose own rows
+  // read "You".
+  viewerEmail?: string;
+  // The studio's own addresses (studioAddresses), which the To and Cc line
+  // reads as "You" for the owner and "Julian" for the couple.
+  studio?: string[];
+  // For the owner's view: the project, its people (the client, the partner,
+  // the Cc list and the second photographers) and the time the page was
+  // drawn, for the release and confirm buttons.
   owner?: { projectId: string; people: ThreadPeople; now: number };
 }) {
+  const people: People = owner?.people ?? peopleProp ?? { client: { email: clientEmail ?? "" } };
   if (!messages.length) {
     return (
       <p className="text-sm text-muted">
@@ -94,19 +163,27 @@ export default function MessageThread({
     <ol className="space-y-3" aria-label="Messages">
       {messages.map((m) => {
         const fromStudio = m.direction === "out";
-        const someoneElse = viewer === "owner" && !fromStudio && !fromClient(m, clientEmail);
-        // His own mail that went out but that the client can't see.
+        // Incoming mail the couple's portal doesn't show, and his own mail
+        // that went out but that they can't see.
         const notToClient =
-          viewer === "owner" && fromStudio && WENT_OUT.includes(m.status) && !visibleToClient(m, clientEmail);
+          viewer === "owner" &&
+          (fromStudio
+            ? WENT_OUT.includes(m.status) && !visibleToClient(m, people)
+            : !fromClient(m, people) && !visibleToClient(m, people));
         const who = fromStudio
           ? viewer === "owner"
             ? "You"
             : "Julian"
           : viewer === "client"
-            ? "You"
-            : someoneElse
-              ? senderLabel(m.fromAddr)
-              : clientLabel;
+            ? coupleSender(m, people, viewerEmail)
+            : ownerSender(m, people, clientLabel);
+        // The couple's view draws the line once it's given the project's
+        // people, so a name is never read from a client-only stand-in.
+        const recipients =
+          viewer === "owner" || peopleProp
+            ? recipientLabels(m.toAddr, m.ccAddr, people, viewer === "owner" ? "owner" : { email: viewerEmail ?? "" }, studio)
+            : undefined;
+        const target = owner && fromStudio && m.kind === "relay" ? releaseTarget(m, owner.people, studio) : undefined;
         const status = STATUS[m.status];
         return (
           <li
@@ -117,7 +194,7 @@ export default function MessageThread({
               <span>
                 <span className="font-medium text-foreground">{who}</span>
                 {viewer === "owner" && <span className="text-muted"> · {KIND[m.kind]}</span>}
-                {(someoneElse || notToClient) && <span className="text-muted"> · Not shown to the client</span>}
+                {notToClient && <span className="text-muted"> · Not shown to the client</span>}
               </span>
               <span className="text-muted">
                 {formatDateTime(m.sentAt)}
@@ -130,7 +207,7 @@ export default function MessageThread({
               </span>
             </div>
             {m.subject && <p className="mt-2 text-sm font-medium">{m.subject}</p>}
-            {viewer === "owner" && m.ccAddr && <p className="mt-1 text-xs text-muted">Cc: {m.ccAddr}</p>}
+            {recipients && <p className="mt-1 text-xs text-muted">{recipients}</p>}
             {m.bodyText && (
               <p className="mt-1 text-sm whitespace-pre-line leading-relaxed break-words">
                 {linkParts(m.bodyText).map((part, i) =>
@@ -161,12 +238,13 @@ export default function MessageThread({
             {/* On every row of a kind that can be held, so the line saying it
                 went stays after the refresh; the button shows only while
                 the row can be released or confirmed. */}
-            {viewer === "owner" && owner && fromStudio && m.kind === "relay" && (
+            {viewer === "owner" && owner && target && (
               <ReleaseHeldReply
                 projectId={owner.projectId}
                 messageId={m.id}
-                who={clientFirst(owner.people.client)}
-                active={canRelease(m, owner.now, owner.projectId)}
+                who={peopleNames(owner.people, target.to, target.cc)}
+                notTo={target.notTo}
+                active={canRelease(m, owner.now, owner.people, owner.projectId)}
               />
             )}
             {viewer === "owner" && owner && !fromStudio && (m.kind === "reply" || m.kind === "direct") && (

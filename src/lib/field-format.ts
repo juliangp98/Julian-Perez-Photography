@@ -1,6 +1,7 @@
 // Formatting + validation helpers for the form-field primitives in
-// `src/components/ui/fields`, plus the human-readable date formatters used in
-// UI and emails. Pure functions, safe on client and server.
+// `src/components/ui/fields`, the form an address is stored in, plus the
+// human-readable date formatters used in UI and emails. Pure functions, safe
+// on client and server.
 
 // ── Phone ──
 
@@ -30,6 +31,11 @@ export function isCompletePhone(raw: string): boolean {
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function isValidEmail(email: string): boolean {
   return EMAIL_RE.test(email.trim());
+}
+
+// An address as the store keeps it: trimmed, in lower case.
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
 // Common provider domain + TLD typos → the intended value. Returns a corrected

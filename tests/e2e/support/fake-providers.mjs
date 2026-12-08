@@ -29,6 +29,14 @@
 // Sends with an idempotency key are kept by a hash of their body: the same key
 // with the same body answers the first id, with another body 409
 // invalid_idempotent_request, as Resend does.
+//
+// Resend's sends: each POST /emails is recorded with its whole body (to, cc,
+// bcc, reply_to, headers, the text and the files), so specs read who a send
+// named from GET /__calls. A send naming an @fail.test address in To, Cc or
+// Bcc is refused 422, as a rejected recipient is, and so is one carrying a
+// file whose name ends ".fail". GET /emails/:id answers a send as Resend's
+// retrieve does, its last_event "delivered" unless script.lastEvents names
+// another for that id ({ [emailId]: "bounced" }), as the daily check reads it.
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
@@ -69,10 +77,14 @@ function fresh() {
     // before Resend has it; true, one made from the email's id; an object,
     // the id given for each email id (none for the rest).
     // emailGetDelayMs: how long each GET /emails/:id is held first.
+    // lastEvents: the last_event GET /emails/:id answers for each email id,
+    // in place of "delivered" (the rest answer "delivered"). Like every knob,
+    // a script call that names it replaces the whole map.
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
       receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
+      lastEvents: {},
     },
     // The Blob store's files, keyed by address, as a lookup answers them.
     blobs: new Map(),
@@ -267,8 +279,9 @@ const routes = [
       state.script.emailFailures--;
       return resendUnavailable();
     }
-    const to = [].concat(body?.to ?? []);
-    if (to.some((a) => String(a).endsWith("@fail.test"))) {
+    // Every recipient, To, Cc and Bcc alike.
+    const recipients = [].concat(body?.to ?? [], body?.cc ?? [], body?.bcc ?? []);
+    if (recipients.some((a) => String(a).trim().toLowerCase().endsWith("@fail.test"))) {
       return [422, { statusCode: 422, name: "validation_error", message: "The recipient was rejected." }];
     }
     const refused = [].concat(body?.attachments ?? []).find((f) => String(f?.filename ?? "").endsWith(".fail"));
@@ -335,13 +348,16 @@ const routes = [
     const text = typeof email.rawText === "string" ? email.rawText : madeRaw(email);
     return ranged(Buffer.from(text, "utf8"), headers.range, "message/rfc822");
   }],
-  // A sent email. The state is taken before the hold, so a read held past a
-  // reset only ever reads the state of the test that sent it.
+  // A sent email, its last_event as script.lastEvents names it. The state is
+  // taken before the hold, so a read held past a reset only ever reads the
+  // state of the test that sent it.
   ["GET", /^\/emails\/([^/]+)$/, "resend", async (_, __, [id]) => {
     const s = state;
     if (s.script.emailGetDelayMs > 0) await sleep(s.script.emailGetDelayMs);
     if (!s.emails.has(id)) return notFound;
-    return [200, { object: "email", ...s.emails.get(id), message_id: scriptedMessageId(s, id) }];
+    const email = s.emails.get(id);
+    const lastEvent = s.script.lastEvents?.[id] ?? email.last_event;
+    return [200, { object: "email", ...email, last_event: lastEvent, message_id: scriptedMessageId(s, id) }];
   }],
   ["GET", /^\/domains$/, "resend", () =>
     [200, { object: "list", data: [{ id: "fake-domain", name: "example.test", status: "verified" }] }]],

@@ -1,6 +1,6 @@
-import { test, expect, hasTestStore } from "./support/fixtures";
-import { ALERTS, headersOf, sentTo } from "./support/inbound";
-import { newProject, readMessages } from "./support/test-store";
+import { test, expect, hasTestStore, magicLinkFor } from "./support/fixtures";
+import { ALERTS, bccOf, ccOf, ccTo, headersOf, sentTo, toOf } from "./support/inbound";
+import { newProject, patchProject, readMessages, stampedAddress } from "./support/test-store";
 
 // Auth-guard coverage for the client portal: the login page, the proxy gate,
 // invalid-token handling, and the anti-enumeration response, none of which
@@ -8,7 +8,10 @@ import { newProject, readMessages } from "./support/test-store";
 // session) runs against the test store in email-webhook.spec.ts, where a
 // client signs in and writes on their project's thread. With the test store,
 // a client's link is checked for who it comes from: the site's alerts
-// address, since it isn't a message on their thread.
+// address, since it isn't a message on their thread. The partner saved on a
+// project signs in the same way, by their own address or from the invite
+// the owner sends them, and lands on the couple's project; an address on a
+// project's Cc list gets the same answer as an unknown one, and no link.
 
 test("portal: login page renders the email form", async ({ page }) => {
   await page.goto("/portal");
@@ -82,6 +85,95 @@ test("portal: a client's sign-in link comes from the site's alerts address and l
   expect(link.body?.from).toBe(`Julian Perez Photography <${ALERTS}>`);
   expect(headersOf(link)["X-JPP-Sent-By"]).toBe("site");
   expect(await readMessages(p.id, "id")).toEqual([]);
+});
+
+test("portal: the partner's sign-in link goes to them alone and lands on the couple's project; taken off, they get none", async ({
+  adminRequest,
+  request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const partner = stampedAddress("auth partner");
+  const p = await newProject(adminRequest, "partner sign-in", { partner: { email: partner, name: "Sam Lane" } });
+  const res = await request.post("/api/portal/request-link", {
+    data: { email: partner, hp_company: "" },
+  });
+  expect(res.status()).toBe(200);
+  const calls = await fakes.calls("resend");
+  const [link] = sentTo(calls, partner);
+  expect(toOf(link)).toEqual([partner]);
+  expect(ccOf(link)).toEqual([]);
+  expect(bccOf(link)).toEqual([]);
+  expect(link.body?.from).toBe(`Julian Perez Photography <${ALERTS}>`);
+  // Nothing goes to the client, and nothing lands on the thread.
+  expect(sentTo(calls, p.email)).toEqual([]);
+  expect(await readMessages(p.id, "id")).toEqual([]);
+
+  // The couple's one project opens straight away.
+  const url = String(link.body?.text).match(/https?:\/\/\S+\/verify\?token=\S+/)?.[0];
+  expect(url, "no sign-in link in the email").toBeTruthy();
+  const landing = await request.get(url!, { maxRedirects: 0 });
+  expect(landing.status()).toBe(307);
+  expect(landing.headers()["set-cookie"]).toBeTruthy();
+  expect(new URL(landing.headers().location ?? "", "http://localhost").pathname).toBe(`/portal/projects/${p.id}`);
+
+  // Taken off the project, the same address gets the uniform answer and no
+  // link.
+  await patchProject(p.id, { partner_email: null });
+  const before = (await fakes.calls("resend")).length;
+  const again = await request.post("/api/portal/request-link", {
+    data: { email: partner, hp_company: "" },
+  });
+  expect(again.status()).toBe(200);
+  expect((await again.json()).message).toMatch(/if that email matches/i);
+  expect(await fakes.calls("resend")).toHaveLength(before);
+});
+
+test("portal: an address on a project's Cc list gets the same answer as an unknown one, and no link", async ({
+  adminRequest,
+  request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const planner = stampedAddress("auth planner");
+  const p = await newProject(adminRequest, "cc sign-in", { cc: [planner] });
+  expect(p.cc).toEqual([planner]);
+  const before = (await fakes.calls("resend")).length;
+  const unknown = await request.post("/api/portal/request-link", {
+    data: { email: stampedAddress("auth nobody"), hp_company: "" },
+  });
+  const cc = await request.post("/api/portal/request-link", {
+    data: { email: planner, hp_company: "" },
+  });
+  expect(cc.status()).toBe(200);
+  expect(unknown.status()).toBe(200);
+  expect(await cc.json()).toEqual(await unknown.json());
+  const calls = await fakes.calls("resend");
+  expect(calls).toHaveLength(before);
+  expect(sentTo(calls, planner)).toEqual([]);
+  expect(ccTo(calls, planner)).toEqual([]);
+});
+
+test("portal: the owner's invite signs the partner straight in to the couple's project, read as the partner", async ({
+  adminRequest,
+  page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const partner = stampedAddress("auth invite partner");
+  const p = await newProject(adminRequest, "partner invite", { partner: { email: partner, name: "Sam Lane" } });
+  const res = await adminRequest.post("/api/admin/people", {
+    data: { projectId: p.id, action: "invite-partner", email: partner, key: crypto.randomUUID() },
+  });
+  expect(res.status(), await res.text()).toBe(200);
+  expect(await res.json()).toEqual({ ok: true, invited: true });
+
+  await page.goto(await magicLinkFor(partner));
+  await expect(page).toHaveURL(new RegExp(`/portal/projects/${p.id}$`));
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(p.name);
+  // The client's view of the project, with the partner's own details form.
+  await expect(page.getByRole("region", { name: "Your next step" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Update the project’s details" })).toBeVisible();
+  await expect(page.getByText("Shared with you")).toHaveCount(0);
 });
 
 test("portal: update rejects an unauthenticated request", async ({

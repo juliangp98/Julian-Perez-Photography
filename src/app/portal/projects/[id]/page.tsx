@@ -9,8 +9,10 @@ import PortalProjectView from "@/components/portal/PortalProjectView";
 
 // One project view: the client-safe projection (or a second photographer's
 // narrower one), plus the stage facts listStageFacts lets out, gated to the
-// signed-in person's email (getProjectForViewer), so a client can never open a
-// project id that isn't theirs.
+// signed-in person's email (getProjectForViewer), so nobody can open a project
+// id that isn't theirs. The client and the partner each read it in their own
+// role on this project (the same address can be the client on one project and
+// the partner on another).
 export const metadata: Metadata = {
   title: "Your project",
   robots: { index: false, follow: false },
@@ -36,7 +38,7 @@ export default async function PortalProjectPage({
         ← Your projects
       </Link>
       {viewer ? (
-        <PortalProjectView {...await clientViewProps(viewer.record, viewer.viewerRole)} />
+        <PortalProjectView {...await clientViewProps(viewer.record, viewer.viewerRole, viewer.viewer)} />
       ) : (
         <>
           <h1 className="mt-4 font-serif text-3xl">Project not found</h1>

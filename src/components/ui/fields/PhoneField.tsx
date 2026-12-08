@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import Field, { controlClass, errorId } from "./Field";
+import Field, { controlClass, describedBy } from "./Field";
 import { formatPhone, isCompletePhone } from "@/lib/field-format";
 
 // Phone input that masks to "(703) 555-1234" as the user types. The stored
@@ -49,7 +49,7 @@ export default function PhoneField({
         placeholder={placeholder}
         autoComplete={autoComplete}
         aria-invalid={shownError ? true : undefined}
-        aria-describedby={shownError ? errorId(id) : undefined}
+        aria-describedby={describedBy(id, { error: shownError, help })}
         className={controlClass(!!shownError)}
       />
     </Field>

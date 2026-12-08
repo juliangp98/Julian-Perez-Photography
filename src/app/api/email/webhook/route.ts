@@ -1,14 +1,18 @@
 // POST /api/email/webhook: Resend's events for this site. Sending events
-// update the matching thread message (delivered, bounced, ...) and fill in
-// the Message-ID of a send or an alert (email.sent included); received mail
-// is filed on its project's thread, and relayed or alerted from there (see
+// fill in the Message-ID of a send or an alert (email.sent included) and
+// update the matching thread message, one event per recipient: an event
+// about the owner's own copy changes nothing, a send with several recipients
+// never loses a delivery to one recipient's failure, and a bounce, complaint
+// or suppression alerts the owner once per address. Received mail is filed
+// on its project's thread, and relayed or alerted from there (see
 // src/lib/email/relay.ts).
 //
 // Signed by Resend (svix headers) with RESEND_WEBHOOK_SECRET. Without the
 // secret the route refuses everything; an unsigned or tampered request is a
 // 401. A processing failure answers 500 so Resend retries, and every write is
-// idempotent (keyed by the message's Message-ID and Resend's ids), so a retry
-// never doubles a message, a relay or an alert.
+// idempotent (keyed by the message's Message-ID, Resend's ids and the address
+// an event is about), so a retry never doubles a message, a note, a relay or
+// an alert, and an alert Resend already took reads as sent.
 //
 // A received email's files are read from Resend and sent on within the
 // request. The project runs on fluid compute, whose 300 s default covers

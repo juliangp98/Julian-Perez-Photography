@@ -9,7 +9,9 @@ import type { ClientDocumentEntry, ClientRecordSafe } from "@/lib/clients";
 // (proposal, contract, invoice, highlights, gallery). The admin page, the
 // portal page and the email tokens all read from here, so a link is built the
 // same way wherever it shows up. A stored file among the typed links opens
-// through the file route (fileHref), never at its private address.
+// through the file route (fileHref), never at its private address. Also the
+// rule that takes a project's form key off its links (withoutFormKey), for
+// an email that goes to anyone beside the couple.
 
 // The link of one kind to hand a client: the newest entry of that kind. For
 // invoices, the newest one that isn't paid yet. A kind only Julian adds never
@@ -77,6 +79,20 @@ export function thankYouCalls<C extends { label: string; url: string }>(
   return service === "weddings"
     ? [calls.weddingTimelineCall, calls.planningCall, calls.venueWalkthrough]
     : [calls.weddingTimelineCall, calls.planningCall];
+}
+
+// Text with this project's form key taken off every link that carries it
+// (`key=<key>`, wherever it stands among the link's parameters), so the
+// forms open empty for whoever follows them. Links with another key, or with
+// none, are left as they are. Without a key, the text is unchanged.
+export function withoutFormKey(text: string, key: string | undefined): string {
+  if (!key) return text;
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // "?key=K&a=b" → "?a=b"; "?a=b&key=K&c=d" → "?a=b&c=d"; "?a=b&key=K" →
+  // "?a=b"; "?key=K" → "".
+  return text.replace(new RegExp(`([?&])key=${escaped}(?![\\w-])(&)?`, "g"), (_, sep: string, next?: string) =>
+    next ? sep : "",
+  );
 }
 
 export type ProjectLinks = {

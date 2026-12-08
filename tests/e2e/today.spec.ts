@@ -1,7 +1,15 @@
 import type { APIRequestContext } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { addMessage, newProject as createProject, patchProject, readProject, testStore } from "./support/test-store";
+import {
+  addMessage,
+  newProject as createProject,
+  patchProject,
+  readProject,
+  stampedAddress,
+  testStore,
+  type NewProjectOptions,
+} from "./support/test-store";
 import { morningEmail, todayRows, type TodayProject, type TodayServiceTerms } from "../../src/lib/today";
 import {
   dayAgo,
@@ -329,7 +337,21 @@ test("one row reads in the singular, and a day with none sends nothing", () => {
   expect(formatHumanDate("2026-11-25")).toBe("November 25, 2026");
 });
 
-const newProject = async (request: APIRequestContext, tag: string) => (await createProject(request, `Today ${tag}`)).id;
+const newTodayProject = (request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) =>
+  createProject(request, `Today ${tag}`, opts);
+const newProject = async (request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) =>
+  (await newTodayProject(request, tag, opts)).id;
+
+// When each side last wrote, and the couple's newest held email, as the
+// client_last_contact view has them for one project.
+const contactOf = async (id: string) => {
+  const { data } = await testStore()!
+    .from("client_last_contact")
+    .select("last_in_at, last_out_at, last_held_at")
+    .eq("project_id", id)
+    .maybeSingle();
+  return (data ?? {}) as { last_in_at?: string | null; last_out_at?: string | null; last_held_at?: string | null };
+};
 
 test("the board shows each rule's row, and a reply can be marked handled", async ({
   adminRequest,
@@ -519,14 +541,20 @@ test("Today's actions: a follow-up changed since the page loaded is left alone, 
   expect(await readProject(id, "follow_up_at")).toEqual({ follow_up_at: null });
 });
 
-// Only the client's own writing counts as them writing: mail Julian files from
+// Only the couple's own writing counts as them writing: mail Julian files from
 // a venue, or a second photographer's reply, leaves Today and the project
-// page as they were.
+// page as they were. Julian's own mail filed from Gmail counts as him writing
+// only when it named the client or the partner in To or Cc.
 test("a vendor's or a second photographer's mail isn't the client writing", async ({ adminRequest, adminPage: page }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const today = studioToday();
   const stamp = Date.now();
-  const id = await newProject(adminRequest, `vendor-${stamp}`);
+  const partner = stampedAddress("partner");
+  const planner = stampedAddress("planner");
+  const id = await newProject(adminRequest, `vendor-${stamp}`, {
+    partner: { email: partner, name: "Sam Lane" },
+    cc: [planner],
+  });
   await patchProject(id, { status: "proposal-sent" });
   await addMessage(id, { direction: "out", sentAt: `${shiftDay(today, { days: -3 })}T17:00:00Z` });
   await addMessage(id, { direction: "in", fromAddr: "Riverside Venue <events@venue.test>", kind: "imported" });
@@ -546,18 +574,188 @@ test("a vendor's or a second photographer's mail isn't the client writing", asyn
     "wrote today, not answered yet",
   );
 
-  // Julian's own mail filed from Gmail, even to the venue, counts as him
-  // writing, the same way on the board and on the project page.
+  // Julian's own mail filed from Gmail to the venue alone, or with only
+  // someone on the Cc list copied, isn't him writing to the couple: the
+  // client's message still waits, the same way on the board and on the
+  // project page.
+  const venue = "Riverside Venue <events@venue.test>";
+  await addMessage(id, { direction: "out", kind: "imported", toAddr: venue, sentAt: new Date(Date.now() + 1000).toISOString() });
   await addMessage(id, {
     direction: "out",
     kind: "imported",
-    toAddr: "Riverside Venue <events@venue.test>",
-    sentAt: new Date(Date.now() + 1000).toISOString(),
+    toAddr: venue,
+    ccAddr: planner,
+    sentAt: new Date(Date.now() + 2000).toISOString(),
   });
   await page.goto("/admin/projects");
+  await expect(list.getByRole("listitem").filter({ hasText: `E2E Today vendor-${stamp}` })).toContainText(
+    "wrote today, not answered yet",
+  );
+  await page.goto(`/admin/projects/${id}`);
+  await expect(page.getByText(/Client wrote today, you 3 days ago/)).toBeVisible();
+
+  // One that copied the partner does count, on the board and on the page.
+  await addMessage(id, {
+    direction: "out",
+    kind: "imported",
+    toAddr: venue,
+    ccAddr: `Sam Lane <${partner}>`,
+    sentAt: new Date(Date.now() + 3000).toISOString(),
+  });
+  await page.goto("/admin/projects");
+  await expect(list).toBeVisible();
   await expect(list.getByRole("listitem").filter({ hasText: `E2E Today vendor-${stamp}` })).toHaveCount(0);
   await page.goto(`/admin/projects/${id}`);
   await expect(page.getByText(/Client wrote today, you today/)).toBeVisible();
+});
+
+// Filed mail names the client only by a whole address in its To or Cc, read
+// the same way by client_last_contact (the board) and its twin on the project
+// page (wentOutWritten): a display name with a comma in it, capitals and a
+// list split by semicolons still name them; an address that only ends in
+// theirs doesn't.
+test("filed mail counts as Julian writing only when a whole address in it is the client's", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const today = studioToday();
+  const stamp = Date.now();
+  const p = await newTodayProject(adminRequest, `filed-${stamp}`);
+  await patchProject(p.id, { status: "proposal-sent" });
+  const proposal = `${shiftDay(today, { days: -3 })}T17:00:00Z`;
+  await addMessage(p.id, { direction: "out", sentAt: proposal });
+  await addMessage(p.id, { direction: "in" });
+  const list = page.getByRole("region", { name: "Today" });
+  const row = list.getByRole("listitem").filter({ hasText: `E2E Today filed-${stamp}` });
+
+  // To an address that only ends in the client's: not them.
+  await addMessage(p.id, {
+    direction: "out",
+    kind: "imported",
+    toAddr: `jo${p.email}`,
+    sentAt: new Date(Date.now() + 1000).toISOString(),
+  });
+  expect(Date.parse(String((await contactOf(p.id)).last_out_at))).toBe(Date.parse(proposal));
+  await page.goto("/admin/projects");
+  await expect(row).toContainText("wrote today, not answered yet");
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.getByText(/Client wrote today, you 3 days ago/)).toBeVisible();
+
+  // To the client under a name with a comma in it, in capitals, beside a
+  // venue after a semicolon: them.
+  const filedAt = new Date(Date.now() + 2000).toISOString();
+  await addMessage(p.id, {
+    direction: "out",
+    kind: "imported",
+    toAddr: `"Smith, E2E" <${p.email.toUpperCase()}>; events@venue.test`,
+    sentAt: filedAt,
+  });
+  expect(Date.parse(String((await contactOf(p.id)).last_out_at))).toBe(Date.parse(filedAt));
+  await page.goto("/admin/projects");
+  await expect(list).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.getByText(/Client wrote today, you today/)).toBeVisible();
+});
+
+// The partner's writing is the couple's (client_last_contact reads the
+// sender's address against the client's and the partner's): their reply,
+// portal post and repeat inquiry count as the client writing, and their held
+// email is the held-reply row, every row naming the client. Mail from someone
+// on the Cc list never counts. Once the partner is taken off, what they wrote
+// stops counting, on the board and the page alike.
+test("the partner's writing counts as the client's, under the client's first name, until they're taken off", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const stamp = Date.now();
+  const tag = `partner-${stamp}`;
+  const partner = stampedAddress("partner");
+  const planner = stampedAddress("planner");
+  const p = await newTodayProject(adminRequest, tag, { partner: { email: partner, name: "Sam Lane" }, cc: [planner] });
+  await patchProject(p.id, { status: "proposal-sent" });
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const day = (iso: string) => dayAgo(studioDayOf(iso), studioToday());
+  const list = page.getByRole("region", { name: "Today" });
+  const row = list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` });
+
+  const proposal = ago(60);
+  await addMessage(p.id, { direction: "out", subject: "Your proposal", sentAt: proposal });
+  // Someone on the Cc list writes with the client copied, then again in mail
+  // that couldn't be verified: neither is the couple.
+  await addMessage(p.id, { direction: "in", fromAddr: planner, ccAddr: p.email, sentAt: ago(55) });
+  await addMessage(p.id, { direction: "in", status: "unverified", singleSender: true, fromAddr: planner, sentAt: ago(54) });
+  let contact = await contactOf(p.id);
+  expect(contact.last_in_at ?? null).toBeNull();
+  expect(contact.last_held_at ?? null).toBeNull();
+  await page.goto("/admin/projects");
+  await expect(list).toBeVisible();
+  await expect(row).toHaveCount(0);
+
+  // The partner's email that couldn't be verified (their name, in capitals):
+  // the held-reply row, naming the client.
+  const heldAt = ago(40);
+  await addMessage(p.id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    fromAddr: `Sam Lane <${partner.toUpperCase()}>`,
+    body: "Is the date still free?",
+    sentAt: heldAt,
+  });
+  contact = await contactOf(p.id);
+  expect(Date.parse(String(contact.last_held_at))).toBe(Date.parse(heldAt));
+  expect(contact.last_in_at ?? null).toBeNull();
+  await page.goto("/admin/projects");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(`E2E's reply is held, check it's theirs (${day(heldAt)})`);
+  await expect(row).not.toContainText("Sam");
+
+  // The partner's verified reply, their portal post and a repeat inquiry
+  // from their address: the client writing, under the client's name.
+  await addMessage(p.id, { direction: "in", fromAddr: partner, body: "We'd like the Silver package.", sentAt: ago(30) });
+  await addMessage(p.id, {
+    direction: "in",
+    channel: "portal",
+    kind: "portal",
+    fromAddr: partner,
+    body: "Posted in the portal.",
+    sentAt: ago(20),
+  });
+  const inquiryAt = ago(10);
+  await addMessage(p.id, {
+    direction: "in",
+    kind: "inquiry",
+    fromAddr: partner,
+    subject: "New inquiry: weddings",
+    body: "Could we add an engagement session?",
+    sentAt: inquiryAt,
+  });
+  contact = await contactOf(p.id);
+  expect(Date.parse(String(contact.last_in_at))).toBe(Date.parse(inquiryAt));
+  await page.goto("/admin/projects");
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText(`E2E wrote ${day(inquiryAt)}, not answered yet`);
+  await expect(row).not.toContainText("reply is held");
+  await expect(row).not.toContainText("Sam");
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.getByText(`Client wrote ${day(inquiryAt)}, you ${day(proposal)}`)).toBeVisible();
+
+  // Taken off the project: their reply, post, inquiry and held email stop
+  // counting. Only Julian's own email is left.
+  await patchProject(p.id, { partner_email: null });
+  contact = await contactOf(p.id);
+  expect(contact.last_in_at ?? null).toBeNull();
+  expect(contact.last_held_at ?? null).toBeNull();
+  expect(Date.parse(String(contact.last_out_at))).toBe(Date.parse(proposal));
+  await page.goto("/admin/projects");
+  await expect(list).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.getByText(`You wrote ${day(proposal)}`)).toBeVisible();
+  await expect(page.getByText(/Client wrote/)).toHaveCount(0);
 });
 
 // A held email from the client's address, against the store: only the

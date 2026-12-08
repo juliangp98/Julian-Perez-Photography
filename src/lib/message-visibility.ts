@@ -1,92 +1,205 @@
 // Who sees which message on a project's thread, who it's from, what counts as
-// the conversation, and which held messages the owner can act on. The client
-// sees what passed between them and Julian: their own portal posts, inquiries
-// and mail from their own address, and what Julian sent them. Mail Julian
-// files from others (a venue, a second photographer) stays his alone, and only
-// the client's own writing counts as them writing. Pure, so the views, the
-// last-contact rules, the thread mail and the specs share it.
+// the conversation, and which held messages the owner can act on. The couple
+// (the client and the partner) see what passed between them and Julian:
+// their own portal posts, inquiries and mail from their own addresses, mail
+// from someone on the Cc list that one of them was on, and what Julian sent
+// them. Who wrote is read from the row's sender against the project as it is
+// now, so a person taken off the project stops counting. Mail Julian files
+// from Gmail shows, and counts as him writing, only when it named the client
+// or the partner. Mail from anyone else (a venue, a second photographer, a
+// stranger) stays his alone, and only the couple's own writing counts as
+// them writing. Also how each row's To and Cc line reads, and where a held
+// reply of his can still be released. Pure, so the views, the last-contact
+// rules, the thread mail and the specs share it.
 
-import { addressOf } from "./email/inbound";
+import { addressOf, ALERT_FRAGMENTS, cleanMessageId, inboundDomain, messageIds, subjectKey } from "./email/inbound";
 import type { ThreadPeople } from "./email/thread-mail";
 import type { ClientMessage, MessageKind, MessageStatus } from "./messages";
+import { firstName } from "./project-name";
+import { isCouple, personFor } from "./project-people";
 
 // What the client may see of their own thread: nothing held back for review.
 export const CLIENT_VISIBLE: MessageStatus[] = ["sent", "delivered", "delayed", "received"];
 
+// Julian's mail filed on the thread from outside the site. Such a row shows
+// to the couple, and counts as Julian writing, only when it named the client
+// or the partner in To or Cc (reachedCouple). The client_last_contact view's
+// last_out_at names the same list.
+export const FILED_OUT_KINDS: MessageKind[] = ["imported"];
+
+// The detail on a message held because its sender isn't on the project. It
+// is never confirmed, even after that address joins the project: its From
+// fields were never counted.
+export const STRANGER_DETAIL = "From an address that isn't on this project, so it's only shown to you.";
+
+// The people the visibility rules read: the client, the partner and the Cc
+// list (projectPeople in src/lib/project-people.ts).
+export type VisibilityPeople = Pick<ThreadPeople, "client" | "partner" | "cc">;
+
 type Sender = Pick<ClientMessage, "direction" | "channel" | "kind" | "fromAddr">;
+type Recipients = Pick<ClientMessage, "toAddr" | "ccAddr">;
 
 // The addresses in a To or Cc value ("Avery <a@x.com>, b@y.com").
 export function addressesIn(value?: string): string[] {
   return (value?.match(/[^\s<>,;"]+@[^\s<>,;"]+/g) ?? []).map((a) => addressOf(a));
 }
 
-// Whether an incoming message is the client's own: a portal post, an inquiry,
-// or mail from the address on the project.
-export function fromClient(m: Sender, clientEmail?: string): boolean {
-  if (m.direction !== "in") return false;
-  if (m.channel === "portal" || m.kind === "inquiry") return true;
-  return !!clientEmail && !!m.fromAddr && addressOf(m.fromAddr) === addressOf(clientEmail);
+// Whether an incoming message is the couple's own: a portal post, a repeat
+// inquiry or mail whose sender (its fromAddr: a portal post's poster, a
+// repeat inquiry's form email) is the client's or the partner's address.
+export function fromClient(m: Sender, people: VisibilityPeople): boolean {
+  return m.direction === "in" && isCouple(m.fromAddr, people);
 }
 
-// Whether the client sees a message in their portal. Mail Julian filed from
-// Gmail shows only when it was to them, in To or Cc; an old filed message
-// with no recipient recorded stays hidden rather than guessed.
+// Whether a message's To or Cc names the client or the partner.
+export function reachedCouple(m: Recipients, people: VisibilityPeople): boolean {
+  return [...addressesIn(m.toAddr), ...addressesIn(m.ccAddr)].some((a) => isCouple(a, people));
+}
+
+// The client's answers to the people notices (the project's `update` rows),
+// so the partner's portal can leave them out: each notice's Message-ID and
+// its subject as two are compared (subjectKey). Built once per read.
+export type PeopleNotices = { ids: string[]; subjects: string[] };
+export function peopleNotices(
+  rows: readonly Pick<ClientMessage, "direction" | "kind" | "messageId" | "subject">[],
+): PeopleNotices {
+  const notices = rows.filter((r) => r.direction === "out" && r.kind === "update");
+  return {
+    ids: [...new Set(notices.map((r) => cleanMessageId(r.messageId)).filter((id): id is string => !!id))],
+    subjects: [...new Set(notices.map((r) => subjectKey(r.subject)).filter(Boolean))],
+  };
+}
+
+// Who reads the portal when it isn't the client: the partner, with the
+// project's people notices.
+export type PortalReader = { as: "partner"; notices: PeopleNotices };
+
+// Whether the couple sees a message in the portal. A status the client may
+// see, and then: incoming, the couple's own (fromClient), or mail from
+// someone on the Cc list that named the client or the partner; outgoing,
+// Julian's mail filed from outside the site (FILED_OUT_KINDS) only when it
+// named the client or the partner, and anything else he or the site sent.
+// For the partner (`reader`), the client's own answer to a people notice (by
+// In-Reply-To, or by its subject as a confirmation's is matched) stays out:
+// it's the client's to the studio. An old filed message with no recipient
+// recorded stays hidden rather than guessed.
 export function visibleToClient(
-  m: Sender & Pick<ClientMessage, "status" | "toAddr" | "ccAddr">,
-  clientEmail?: string,
+  m: Sender & Pick<ClientMessage, "status"> & Recipients & Partial<Pick<ClientMessage, "inReplyTo" | "subject">>,
+  people: VisibilityPeople,
+  reader?: PortalReader,
 ): boolean {
   if (!CLIENT_VISIBLE.includes(m.status)) return false;
-  if (m.direction === "in") return fromClient(m, clientEmail);
-  if (m.kind !== "imported") return true;
-  return !!clientEmail && [...addressesIn(m.toAddr), ...addressesIn(m.ccAddr)].includes(addressOf(clientEmail));
+  if (m.direction === "out") return !FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, people);
+  const who = personFor(m.fromAddr, people);
+  const shown = who === "client" || who === "partner" || (who === "cc" && reachedCouple(m, people));
+  if (!shown || reader?.as !== "partner" || who !== "client") return shown;
+  const answersNotice =
+    messageIds(m.inReplyTo).some((id) => reader.notices.ids.includes(id)) ||
+    (!!subjectKey(m.subject) && reader.notices.subjects.includes(subjectKey(m.subject)));
+  return !answersNotice;
 }
 
-// Whether a message is mail from the client's own address that couldn't
-// be verified, held until the owner checks it's theirs: a reply, or mail
-// to julian@. The Today list's held-reply row, the project's next step and
-// the drafter read it. Matches last_held_at in the client_last_contact view.
+// Whether a message is mail from the client's or the partner's address that
+// couldn't be verified, held until the owner checks it's theirs: a reply, or
+// mail to julian@. The Today list's held-reply row, the project's next step
+// and the drafter read it. Matches last_held_at in the client_last_contact
+// view.
 export function heldFromClient(
   m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr">,
-  clientEmail?: string,
+  people: VisibilityPeople,
 ): boolean {
   if (m.direction !== "in" || m.status !== "unverified") return false;
   if (m.kind !== "reply" && m.kind !== "direct") return false;
-  return !!clientEmail && !!m.fromAddr && addressOf(m.fromAddr) === addressOf(clientEmail);
+  return isCouple(m.fromAddr, people);
 }
 
-// Whether a message is part of the conversation with the client: the
-// client's own writing that was received (a reply from their address, a portal
-// post, a repeat inquiry; see fromClient), or something Julian wrote that went
-// out, by email or in the portal. Leaves out mail from anyone else on the
-// thread, bounces, out-of-office replies held back, relays never sent, and the
-// site's automatic emails. Matches the client_last_contact view.
+// What Julian writes and the site sends that can count as him writing, and
+// the statuses of mail that went.
 export const WRITTEN_KINDS: MessageKind[] = ["compose", "relay", "imported", "portal"];
 export const WENT_OUT: MessageStatus[] = ["sent", "delivered", "delayed"];
-export function wentOutWritten(m: Pick<ClientMessage, "direction" | "kind" | "status">): boolean {
+
+// Whether Julian's written mail went out (Compose, a relay, a filing, a
+// portal post), whoever it named. Template detection reads it: a template
+// counts as sent once it went.
+export function wentOut(m: Pick<ClientMessage, "direction" | "kind" | "status">): boolean {
   return m.direction === "out" && WRITTEN_KINDS.includes(m.kind) && WENT_OUT.includes(m.status);
 }
-export function isConversation(
-  m: Pick<ClientMessage, "direction" | "channel" | "kind" | "status" | "fromAddr">,
-  clientEmail?: string,
+
+// Whether Julian's written mail went out to the couple: wentOut, and a
+// filing from outside the site only when it named the client or the partner.
+export function wentOutWritten(
+  m: Pick<ClientMessage, "direction" | "kind" | "status"> & Recipients,
+  people: VisibilityPeople,
 ): boolean {
-  return m.direction === "in" ? m.status === "received" && fromClient(m, clientEmail) : wentOutWritten(m);
+  return wentOut(m) && (!FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, people));
+}
+
+// Whether a message is part of the conversation with the couple: their own
+// writing that was received (a reply from the client's or the partner's
+// address, a portal post, a repeat inquiry; see fromClient), or something
+// Julian wrote that went out to them (wentOutWritten), by email or in the
+// portal. Leaves out mail from anyone else on the thread (a Cc person
+// included), bounces, out-of-office replies held back, relays never sent,
+// filings that named neither of the couple, and the site's automatic emails.
+// Matches the client_last_contact view.
+export function isConversation(
+  m: Pick<ClientMessage, "direction" | "channel" | "kind" | "status" | "fromAddr"> & Recipients,
+  people: VisibilityPeople,
+): boolean {
+  return m.direction === "in" ? m.status === "received" && fromClient(m, people) : wentOutWritten(m, people);
 }
 
 // How long Resend keeps a received email's files, counted from when it
 // arrived.
 export const RECEIVED_FILES_DAYS = 30;
 
-// Whether the owner can release a held reply of his to the client (the
-// Release button and the release route share it): his reply from Gmail, held
-// (out, `unverified`, kind relay), on the given project when one is named,
-// and, when it carries files, received within the days Resend keeps them.
+// Where a held reply of Julian's can still go, as bare addresses. A row held
+// from Gmail records where its relay would go: To the addresses in its To
+// that are still the client or the partner, Cc those in its Cc still on the
+// Cc list. An address that is nobody's on the project now (taken off, or an
+// address changed since) is left out and named in `notTo`; Release never
+// guesses whose it was. With none of its To left, nothing goes, whoever is
+// still in its Cc. A row with no To recorded (the client had no address when
+// it was held) goes to the client. A hold for others from before the people
+// rule (its detail promised "Release sends it to <first> only.") goes to the
+// client's current address alone. `studio` (studioAddresses) and the thread
+// addresses are never named in `notTo`.
+export type ReleaseTarget = { to: string[]; cc: string[]; notTo: string[] };
+export function releaseTarget(
+  m: Recipients & Pick<ClientMessage, "statusDetail">,
+  people: VisibilityPeople,
+  studio: readonly string[] = [],
+): ReleaseTarget {
+  const client = addressOf(people.client.email);
+  const toClient = client.includes("@") ? [client] : [];
+  if (m.statusDetail?.includes(ALERT_FRAGMENTS.releaseSends)) return { to: toClient, cc: [], notTo: [] };
+  const recordedTo = [...new Set(addressesIn(m.toAddr))];
+  const recordedCc = [...new Set(addressesIn(m.ccAddr))];
+  const to = recordedTo.length ? recordedTo.filter((a) => isCouple(a, people)) : toClient;
+  const cc = to.length ? recordedCc.filter((a) => !to.includes(a) && personFor(a, people) === "cc") : [];
+  const inbound = inboundDomain()?.toLowerCase();
+  const own = new Set(studio.map(addressOf));
+  const notTo = [...new Set([...recordedTo, ...recordedCc])].filter(
+    (a) => personFor(a, people) === undefined && !own.has(a) && !(inbound && a.split("@").pop() === inbound),
+  );
+  return { to, cc, notTo };
+}
+
+// Whether the owner can release a held reply of his (the Release button and
+// the release route share it): his reply from Gmail, held (out, `unverified`,
+// kind relay), on the given project when one is named, with someone it was
+// held for still on the project (releaseTarget), and, when it carries files,
+// received within the days Resend keeps them.
 export function canRelease(
-  m: Pick<ClientMessage, "direction" | "status" | "kind" | "projectId" | "attachments" | "sentAt">,
+  m: Pick<ClientMessage, "direction" | "status" | "kind" | "projectId" | "attachments" | "sentAt" | "statusDetail"> &
+    Recipients,
   now: Date | number,
+  people: VisibilityPeople,
   projectId?: string,
 ): boolean {
   if (m.direction !== "out" || m.status !== "unverified" || m.kind !== "relay") return false;
   if (projectId !== undefined && m.projectId !== projectId) return false;
+  if (!releaseTarget(m, people).to.length) return false;
   if (!m.attachments?.length) return true;
   return new Date(now).getTime() - Date.parse(m.sentAt) <= RECEIVED_FILES_DAYS * 86_400_000;
 }
@@ -95,24 +208,84 @@ export function canRelease(
 // ("It's from …"; the button and the confirm route share it): incoming mail
 // held as `unverified`, a reply or mail to julian@, whose From line named one
 // sender when it arrived (a reply's stored `singleSender`; the Worker never
-// files mail to julian@ whose line names more than one), from the client's
-// address or a second photographer's. The stored From is never re-checked.
+// files mail to julian@ whose line names more than one), from the client's,
+// the partner's, a second photographer's or a Cc address. A row held as a
+// stranger's (STRANGER_DETAIL) is never confirmed, whatever its
+// `singleSender` says, since a stranger's From fields were never counted;
+// so mail from before an address joined the project stays held. The stored
+// From is never re-checked.
 export function canConfirm(
-  m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr" | "singleSender">,
+  m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr" | "singleSender" | "statusDetail">,
   people: ThreadPeople,
 ): boolean {
   if (m.direction !== "in" || m.status !== "unverified") return false;
   if (m.kind !== "reply" && m.kind !== "direct") return false;
+  if (m.statusDetail?.includes(STRANGER_DETAIL)) return false;
   if (m.kind === "reply" && m.singleSender !== true) return false;
-  const from = addressOf(m.fromAddr ?? "");
-  if (!from.includes("@")) return false;
-  return from === addressOf(people.client.email) || people.photographers.some((p) => addressOf(p.email) === from);
+  return personFor(m.fromAddr, people) !== undefined;
 }
 
-// A sender as the owner's thread names them: the display name, else the
-// address ("Riverside Venue <events@x.com>" → "Riverside Venue").
+// A second photographer as the owner's thread names them: the display name
+// their mail gave, else the address ("Sam Second <second@x.com>" → "Sam
+// Second"), and "Someone else" for a row with no sender. Anyone with no role
+// on the project reads by bare address instead (MessageThread).
 export function senderLabel(fromAddr?: string): string {
   if (!fromAddr) return "Someone else";
   const name = fromAddr.replace(/<[^>]*>/, "").replace(/"/g, "").trim();
   return name || addressOf(fromAddr);
+}
+
+// Who reads a row's To and Cc line: the owner, or one of the couple by the
+// address they signed in with.
+export type LabelViewer = "owner" | { email: string };
+
+// The most names a To or Cc list shows before "and N more".
+const MAX_LABELS = 5;
+
+// A row's "To: … · Cc: …" line, in the owner's view and the couple's:
+// thread addresses (the inbound domain) left out; the studio's own addresses
+// (`studio`, studioAddresses) read "You" for the owner and "Julian" for the
+// couple; the viewer's own address reads "You"; the client and the partner
+// read by first name from the record, else their address; anyone else by
+// their bare address, never a header's display name. Past five names a list
+// ends "and N more". Undefined when nothing is left (a portal post, an old
+// row with no recipients recorded).
+export function recipientLabels(
+  toAddr: string | undefined,
+  ccAddr: string | undefined,
+  people: VisibilityPeople,
+  viewer: LabelViewer,
+  studio: readonly string[],
+): string | undefined {
+  const inbound = inboundDomain()?.toLowerCase();
+  const own = new Set(studio.map(addressOf));
+  const me = viewer === "owner" ? "" : addressOf(viewer.email);
+  const client = addressOf(people.client.email);
+  const partner = people.partner ? addressOf(people.partner.email) : "";
+  const label = (a: string): string => {
+    if (own.has(a)) return viewer === "owner" ? "You" : "Julian";
+    if (me && a === me) return "You";
+    if (client.includes("@") && a === client) return firstName(people.client.name) ?? a;
+    if (people.partner && partner.includes("@") && a === partner) return firstName(people.partner.name) ?? a;
+    return a;
+  };
+  const list = (title: string, value: string | undefined): string | undefined => {
+    const addresses = [...new Set(addressesIn(value))].filter((a) => !(inbound && a.split("@").pop() === inbound));
+    const labels: string[] = [];
+    let studioNamed = false;
+    for (const a of addresses) {
+      // Two of the studio's addresses are one "You" or "Julian".
+      if (own.has(a)) {
+        if (studioNamed) continue;
+        studioNamed = true;
+      }
+      labels.push(label(a));
+    }
+    if (!labels.length) return undefined;
+    const shown = labels.slice(0, MAX_LABELS).join(", ");
+    const more = labels.length - MAX_LABELS;
+    return `${title}: ${more > 0 ? `${shown} and ${more} more` : shown}`;
+  };
+  const line = [list("To", toAddr), list("Cc", ccAddr)].filter(Boolean).join(" · ");
+  return line || undefined;
 }

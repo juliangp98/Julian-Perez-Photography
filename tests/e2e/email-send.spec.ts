@@ -1,6 +1,18 @@
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { newProject, readMessages, readProject } from "./support/test-store";
-import { ALERTS, JULIAN, sendsUnder } from "./support/inbound";
+import {
+  ALERTS,
+  bccOf,
+  ccOf,
+  ccTo,
+  JULIAN,
+  recipientsOf,
+  responseId,
+  sendsUnder,
+  stampedAddress,
+  toOf,
+} from "./support/inbound";
+import { mailHash } from "../../src/lib/email/inbound";
 
 // Every email the site sends goes through sendEmail(); these follow real sends
 // into the fake Resend and check what actually left: recipients, reply-to, a
@@ -9,6 +21,12 @@ import { ALERTS, JULIAN, sendsUnder } from "./support/inbound";
 // uses Resend's snake_case keys (reply_to). The client's confirmation joins
 // the project's conversation, under its subject once it has one; the owner's
 // alert keeps its own subject, with Reply-To the client.
+//
+// Who a send names: one recipient goes as a string with no Cc at all; mail to
+// the couple goes To the client and the partner as a list, Cc the project's
+// list, and the row records both. A form's confirmation goes to whoever
+// submitted it, and the client's notice about someone kept on the project to
+// the client, each alone. A Cc address Resend refuses stops the whole send.
 
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 
@@ -236,5 +254,200 @@ test.describe("send-email against the test store", () => {
       ["compose", "Your wedding date"],
       ["confirmation", "Re: Your wedding date"],
     ]);
+  });
+});
+
+// A form post's own address, so the forms' per-address limit isn't reached
+// when the spec is run again on a server that's still up.
+const freshIp = () => `10.254.${Math.floor(Math.random() * 250)}.${2 + Math.floor(Math.random() * 250)}`;
+
+// A complete portraiture questionnaire (the shortest one) for this project.
+const portraiture = (email: string, project: string) => ({
+  service: "portraiture",
+  project,
+  hp_company: "",
+  answers: {
+    fullName: "E2E Questionnaire",
+    email,
+    phone: "(703) 555-0177",
+    bookingStatus: "I'm strongly considering and want an accurate quote",
+    package: "Still deciding",
+    eventDate: "2027-05-02",
+    vibe: "Soft / outdoor / golden hour",
+    wardrobeHelp: "No",
+    locationPreference: "Outdoor only",
+  },
+});
+
+test.describe("who a send names", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("one recipient goes as a string with no Cc; the couple go To as a list with the Cc list, and the rows record them", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const alone = await newProject(adminRequest, "Send alone");
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const parent = stampedAddress("parent");
+    const couple = await newProject(adminRequest, "Send couple", {
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner, parent],
+    });
+
+    const ids: Record<string, string> = {};
+    for (const p of [alone, couple]) {
+      const res = await adminRequest.post("/api/admin/send-email", {
+        data: { projectId: p.id, subject: "Hello", body: "Hello." },
+      });
+      expect(res.status()).toBe(200);
+      ids[p.id] = (await res.json()).id;
+    }
+    const calls = await fakes.calls("resend");
+    const sent = (id: string) => calls.find((c) => c.method === "POST" && c.path === "/emails" && responseId(c) === id);
+
+    const one = sent(ids[alone.id]);
+    expect(one?.body?.to).toBe(alone.email);
+    expect(one?.body).not.toHaveProperty("cc");
+    expect(one?.body?.bcc).toBe(OWNER);
+
+    const both = sent(ids[couple.id]);
+    expect(both?.body?.to).toEqual([couple.email, partner]);
+    expect(both?.body?.cc).toEqual([planner, parent]);
+    expect(both?.body?.bcc).toBe(OWNER);
+
+    const [aloneRow] = await readMessages(alone.id, "to_addr, cc_addr");
+    expect(aloneRow).toEqual({ to_addr: alone.email, cc_addr: null });
+    const [coupleRow] = await readMessages(couple.id, "to_addr, cc_addr");
+    expect(recipientsOf(coupleRow.to_addr)).toEqual([couple.email, partner]);
+    expect(recipientsOf(coupleRow.cc_addr)).toEqual([planner, parent]);
+  });
+
+  test("a Cc address Resend refuses stops the whole send, which is reported with Resend's reason and recorded as failed", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const refused = stampedAddress("planner", "fail.test");
+    const p = await newProject(adminRequest, "Send refused cc", { cc: [refused] });
+    const res = await adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, subject: "Hi", body: "Hello." },
+    });
+    expect(res.status()).toBe(502);
+    expect((await res.json()).error).toMatch(/Not sent: Resend refused it/);
+
+    // Asked once, refused (not retried), with the client in To.
+    const tried = ccTo(await fakes.calls("resend"), refused);
+    expect(tried.map((c) => c.status)).toEqual([422]);
+    expect(toOf(tried[0])).toEqual([p.email]);
+    const rows = await readMessages(p.id, "direction, kind, status, to_addr, cc_addr");
+    expect(rows).toEqual([
+      { direction: "out", kind: "compose", status: "failed", to_addr: p.email, cc_addr: refused },
+    ]);
+  });
+
+  test("a form's confirmation goes to whoever submitted it, alone, with a partner and a Cc list saved", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const p = await newProject(adminRequest, "Confirm alone", {
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner],
+    });
+    for (const [name, email] of [
+      [p.name, p.email],
+      ["Sam Lane", partner],
+    ]) {
+      const res = await request.post("/api/inquire", {
+        headers: { "x-forwarded-for": freshIp() },
+        data: inquiry({ name, email, project: p.id, message: "Could we add an engagement session?" }),
+      });
+      expect(res.status(), email).toBe(200);
+    }
+
+    const calls = await fakes.calls("resend");
+    for (const email of [p.email, partner]) {
+      const confirmations = sentTo(calls, email);
+      expect(confirmations, email).toHaveLength(1);
+      expect(toOf(confirmations[0])).toEqual([email]);
+      expect(ccOf(confirmations[0])).toEqual([]);
+      expect(bccOf(confirmations[0])).toEqual([]);
+    }
+    // Nobody on the Cc list hears about it.
+    expect(sentTo(calls, planner)).toEqual([]);
+    expect(ccTo(calls, planner)).toEqual([]);
+  });
+
+  test("a questionnaire's confirmation goes to the submitter alone, with a partner and a Cc list saved", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const p = await newProject(adminRequest, "Questionnaire alone", {
+      serviceType: "portraiture",
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner],
+    });
+    const res = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshIp() },
+      data: portraiture(p.email, p.id),
+    });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).attachedToProject).toBe(true);
+
+    const calls = await fakes.calls("resend");
+    const confirmations = sentTo(calls, p.email);
+    expect(confirmations).toHaveLength(1);
+    expect(confirmations[0].body?.to).toBe(p.email);
+    expect(confirmations[0].body).not.toHaveProperty("cc");
+    expect(bccOf(confirmations[0])).toEqual([]);
+    for (const other of [partner, planner]) {
+      expect(sentTo(calls, other), other).toEqual([]);
+      expect(ccTo(calls, other), other).toEqual([]);
+    }
+  });
+
+  test("the client's notice about an address kept from Compose goes To the client alone, from Julian on the thread", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const kept = stampedAddress("photo booth");
+    const p = await newProject(adminRequest, "Notice alone", {
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner],
+    });
+    const key = crypto.randomUUID();
+    const res = await adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, subject: "Hello", body: "Hello.", cc: [planner, kept], keep: [kept], idempotencyKey: key },
+    });
+    expect(res.status()).toBe(200);
+
+    const calls = await fakes.calls("resend");
+    const [send] = sendsUnder(calls, key);
+    expect(toOf(send)).toEqual([p.email, partner]);
+    expect(ccOf(send)).toEqual([planner, kept]);
+    const notices = sendsUnder(calls, `people-${key}-${mailHash(kept) ?? kept}`);
+    expect(notices).toHaveLength(1);
+    const [notice] = notices;
+    expect(notice.body?.to).toBe(p.email);
+    expect(notice.body).not.toHaveProperty("cc");
+    expect(notice.body).not.toHaveProperty("bcc");
+    expect(notice.body?.from).toBe(`Julian Perez <${JULIAN}>`);
+    expect(notice.body?.reply_to).toBe(send.body?.reply_to);
+    // The partner and the Cc list get the email itself and nothing more.
+    expect(sentTo(calls, partner)).toEqual([send]);
+    for (const other of [planner, kept]) {
+      expect(sentTo(calls, other), other).toEqual([]);
+      expect(ccTo(calls, other), other).toEqual([send]);
+    }
+
+    const rows = (await readMessages(p.id, "kind, status, to_addr, cc_addr")).filter((r) => r.kind === "update");
+    expect(rows).toEqual([{ kind: "update", status: "sent", to_addr: p.email, cc_addr: null }]);
   });
 });

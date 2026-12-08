@@ -1,19 +1,26 @@
 // POST /api/admin/messages: owner-only. Acts on a held message on a project's
 // thread, by `action`:
-//   - release: sends a held reply of the owner's to the client
-//     (releaseHeldReply in src/lib/email/relay.ts). A reply from the owner's
-//     address is held when it couldn't be verified, when it also went to
-//     someone not on the project, or when Resend refused its files; this
-//     sends it once the owner has checked it. Pressed twice, it answers 200
-//     with the row that went and sends nothing. A reply still quoting an alert
-//     is refused (409), as is one whose files Resend no longer has or still
-//     won't send (422).
+//   - release: sends a held reply of the owner's (releaseHeldReply in
+//     src/lib/email/relay.ts) to the people it was held for who are still on
+//     the project at that address: the client and the partner in To, the Cc
+//     list in Cc, with the project's form links unkeyed when anyone is in Cc.
+//     A reply from the owner's address is held when it couldn't be verified
+//     or when Resend refused its files (and, before the people rule, when it
+//     also went to someone not on the project, which releases to the client
+//     alone); this sends it once the owner has checked it. Pressed twice, it
+//     answers 200 with the row that went and sends nothing. One with nobody
+//     it was held for left in its To is refused (409, "write it in
+//     Compose"), as is a reply still quoting an alert; one whose files
+//     Resend no longer has or still won't send is refused (422).
 //   - confirm: marks a held message as really from who it names ("It's from
 //     …"; confirmMessage in src/lib/messages.ts, which checks canConfirm and
-//     updates only a matching held row). A client's message then joins the
-//     conversation; a second photographer's stays the owner's. Nothing goes
-//     to the client. When the message carried files, they follow to the
-//     owner in one alert (sendConfirmedFiles), and the answer names any that
+//     updates only a matching held row): the client, the partner, someone on
+//     the Cc list or a second photographer, never a stranger. The client's or
+//     the partner's message then joins the conversation, and a Cc person's
+//     shows to the couple when one of them was on it; a second
+//     photographer's stays the owner's. Nothing goes to the client. When the
+//     message carried files, they follow to the owner in one alert naming
+//     whoever wrote (sendConfirmedFiles), and the answer names any that
 //     couldn't go; the message stays confirmed either way.
 
 export const runtime = "nodejs";

@@ -1,7 +1,15 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { newProject as createProject, patchProject, readProject, type NewProjectOptions } from "./support/test-store";
+import {
+  addMessage,
+  newProject as createProject,
+  patchProject,
+  readProject,
+  seedPeople,
+  stampedAddress,
+  type NewProjectOptions,
+} from "./support/test-store";
 import { services } from "../../src/lib/services-data";
 import {
   SERVICE_FAMILY,
@@ -285,6 +293,65 @@ test("the guide fitted to the client is saved, and its questions take answers", 
   await expect(page.getByLabel("Who is officiating?")).toHaveValue("");
   await expect(page.getByText("Answered under another guide")).toBeVisible();
   await expect(page.getByLabel("What would make the day feel relaxed to you?")).toHaveValue("No rushing between photos");
+});
+
+// The tailoring reads the conversation with the couple as the drafter does:
+// the partner's lines labelled as theirs from the record, never by their
+// address, and mail from someone on the Cc list left out. The partner
+// writing again puts the saved tailoring out of date; a Cc person writing
+// doesn't.
+test("the guide's tailoring reads the partner's lines as theirs, and their newer message puts it out of date", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const partner = stampedAddress("partner");
+  const planner = stampedAddress("planner");
+  const p = await newProject(adminRequest, "partner guide", { partner: { email: partner, name: "Sam Lane" }, cc: [planner] });
+  const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+  await addMessage(p.id, { direction: "in", body: "CLIENT-GUIDE We'd love candid photos.", sentAt: at(1) });
+  await addMessage(p.id, { direction: "out", body: "JULIAN-GUIDE Happy to help.", sentAt: at(2) });
+  await addMessage(p.id, { direction: "in", fromAddr: `Sam Lane <${partner}>`, body: "PARTNER-GUIDE Can we add a drone?", sentAt: at(3) });
+  await addMessage(p.id, {
+    direction: "in",
+    fromAddr: planner,
+    ccAddr: p.email,
+    body: "CC-GUIDE-SENTINEL The timeline is attached.",
+    sentAt: at(4),
+  });
+
+  const since = (await fakes.calls("ai")).length;
+  await fakes.script({ replies: [tailoring] });
+  const res = await adminRequest.post("/api/admin/ai", { data: { projectId: p.id, kind: "call-guide" } });
+  expect(res.status()).toBe(200);
+  expect((await res.json()).generated).toBe(true);
+  const calls = (await fakes.calls("ai")).slice(since).filter((c) => c.path === "/chat/completions");
+  const user = String(
+    ((calls.at(-1)?.body?.messages ?? []) as { role: string; content: string }[]).find((m) => m.role === "user")?.content,
+  );
+  expect(user).toContain("Client: CLIENT-GUIDE");
+  expect(user).toContain("Julian: JULIAN-GUIDE");
+  expect(user).toContain("Partner (Sam): PARTNER-GUIDE");
+  expect(user).not.toContain("CC-GUIDE-SENTINEL");
+  const sent = JSON.stringify(calls.map((c) => c.body));
+  expect(sent).not.toContain(partner);
+  expect(sent).not.toContain(partner.split("@")[0]);
+
+  const glance = page.getByText("A garden wedding for about 150, planned around a relaxed day.");
+  const stale = page.getByText("New messages or answers have come in since this was made.");
+  await callTab(page, p.id);
+  await expect(glance).toBeVisible();
+  await expect(stale).toHaveCount(0);
+  // A Cc person's newer mail isn't the conversation: still current.
+  await addMessage(p.id, { direction: "in", fromAddr: planner, ccAddr: p.email, body: "One more from the planner.", sentAt: at(5) });
+  await callTab(page, p.id);
+  await expect(glance).toBeVisible();
+  await expect(stale).toHaveCount(0);
+  // The partner writing again is.
+  await addMessage(p.id, { direction: "in", fromAddr: partner, body: "PARTNER-GUIDE-2 And a second shooter?", sentAt: at(6) });
+  await callTab(page, p.id);
+  await expect(stale).toBeVisible();
 });
 
 test("the summary is drafted from the notes, updates apply when accepted, and saving holds the call", async ({
@@ -589,6 +656,42 @@ test("the date check names a project already booked on the date", async ({
   await callTab(page, lead.id);
   await expect(page.getByText(/Also theirs on this date: E2E Their Film/)).toBeVisible();
   await expect(page.getByText(/^This date:/)).not.toContainText("E2E Their Film");
+
+  // Named per run, so a project from an earlier run on the same day can't
+  // stand in for one of these.
+  const stamp = Date.now();
+  const names = {
+    couple: `E2E Couple Photos ${stamp}`,
+    partnerFilm: `E2E Partner Film ${stamp}`,
+    plannerOwn: `E2E Planner Own ${stamp}`,
+  };
+
+  // The partner's own film project (its client email the partner's) is the
+  // couple's too, seen from either project. A project whose client is on the
+  // lead's Cc list is someone else's day: a planner works other couples'.
+  const partner = stampedAddress("partner");
+  const planner = stampedAddress("planner");
+  await seedPeople(lead.id, { partner: { email: partner, name: "Sam Lane" }, cc: [planner] });
+  await patchProject(lead.id, { project_name: names.couple });
+  const partnerFilm = await createProject(adminRequest, "Call partner film", { serviceType: "wedding-films", email: partner });
+  await patchProject(partnerFilm.id, { status: "contract-signed", event_date: day, project_name: names.partnerFilm });
+  const plannerOwn = await createProject(adminRequest, "Call planner own", { email: planner });
+  await patchProject(plannerOwn.id, { status: "contract-signed", event_date: day, project_name: names.plannerOwn });
+
+  await callTab(page, lead.id);
+  const theirs = page.getByText(/^Also theirs on this date:/);
+  const taken = page.getByText(/^This date:/);
+  await expect(theirs).toContainText(names.partnerFilm);
+  await expect(theirs).toContainText("E2E Their Film");
+  await expect(taken).toContainText(`Booked: ${names.plannerOwn}`);
+  await expect(taken).toContainText("Booked: E2E Booked Wedding");
+  await expect(taken).not.toContainText(names.partnerFilm);
+
+  // From the partner's film: the couple's photo lead is theirs, never a clash.
+  await callTab(page, partnerFilm.id);
+  await expect(theirs).toContainText(names.couple);
+  await expect(taken).toContainText("Booked: E2E Booked Wedding");
+  await expect(taken).not.toContainText(names.couple);
 });
 
 test("the owner's inquiry email links to the call guide", async ({ request, fakes }) => {

@@ -13,7 +13,9 @@ export type Collaborator = { email: string; name?: string; addedAt?: string };
 
 // Second-photographer access for one project: lists collaborators (read-only
 // portal access), adds one by email with an optional name and invite, and
-// removes one. Posts to /api/admin/collaborators and refreshes the page.
+// removes one. Posts to /api/admin/collaborators and refreshes the page. An
+// address the route refuses (already the client's, the partner's or on the
+// Cc list) shows its reason under Grant access.
 export default function AdminCollaborators({
   projectId,
   collaborators,
@@ -39,6 +41,13 @@ export default function AdminCollaborators({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (res.status === 422) {
+        const json = await res.json().catch(() => null);
+        if (typeof json?.error === "string") {
+          setError(json.error);
+          return false;
+        }
+      }
       if (!res.ok) throw new Error("request failed");
       setDone(doneText);
       router.refresh();

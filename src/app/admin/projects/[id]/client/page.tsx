@@ -8,7 +8,8 @@ import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import PortalProjectView from "@/components/portal/PortalProjectView";
 
 // "View as client": the project as its client sees it in the portal, from the
-// same projection and the same view, read-only, with a banner. Owner-only.
+// same projection and the same view, read-only, with a banner. Owner-only. It
+// reads as the client: their own rows say "You", the partner's name them.
 export const metadata: Metadata = {
   title: "View as client · Admin",
   robots: { index: false, follow: false },
@@ -18,8 +19,10 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
   if (!(await getAdminSession())) redirect("/admin");
   const { id } = await params;
   const full = await getClientFull(id);
-  // The client's own read of the project, as the portal makes it.
-  const record = full?.email ? await getProjectForEmail(id, full.email) : null;
+  // The client's own read of the project, as the portal makes it, read as
+  // the client.
+  const viewer = full?.email ? { email: full.email, as: "client" as const } : undefined;
+  const record = viewer ? await getProjectForEmail(id, viewer.email) : null;
 
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
@@ -31,7 +34,7 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
         ← Back to the project
       </Link>
       {record ? (
-        <PortalProjectView {...await clientViewProps(record, "owner")} preview />
+        <PortalProjectView {...await clientViewProps(record, "owner", viewer)} preview />
       ) : (
         <p className="mt-8 rounded-lg border border-dashed border-border p-8 text-muted">
           {full ? "This project has no client email, so there is no client page to show." : "That project couldn’t be found."}

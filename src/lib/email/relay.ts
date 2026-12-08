@@ -1,24 +1,37 @@
 // What happens to Resend webhook events. Delivery events update the thread
 // message they belong to, and fill in the Message-ID of a site send, or of
-// the alert about a client's message, so later mail threads under it.
+// the alert about someone's message, so later mail threads under it. Resend
+// sends one event per recipient, naming that recipient alone in `to`. An
+// event about Julian's own copy (his Bcc, or an alert) changes no row. A send
+// with one recipient takes the event's status; a send with several never
+// hides a delivery: delivered always wins, a failure sets the status only
+// while nothing better is known, and each failure adds a note naming who it
+// didn't reach (note_delivery). Julian is alerted once per address about a
+// bounce or a complaint, and once per project and address when Resend won't
+// send to someone on the project.
 //
 // Mail received at a project's address (reply+<token>@ or log+<token>@ on the
 // inbound domain, in To or Cc, or only in Bcc or the envelope: "hidden") is
 // read once from Resend, with its From line, its From fields counted from the
-// raw copy for anyone the site knows, and Resend's own DKIM and DMARC result
-// (senderVerdict). Then, by who wrote it:
+// raw copy for anyone the site knows, Resend's own DKIM and DMARC result
+// (senderVerdict), and the token of any sign-in link it quotes removed. Then,
+// by who wrote it (personFor in src/lib/project-people.ts):
 //   - the site's own mail (its marker header, its senders, or a Message-ID
 //     the site sent under) and automatic replies are kept and go nowhere;
 //   - Julian's mail (one of ownerAddresses) is verified when Resend passed it
-//     and its From line names one sender. It is filed when it already reached
-//     the client or reply+ was hidden, held for Release when it also went to
-//     someone not on the project, and otherwise relayed to the client with
-//     its files. Mail that can't be relayed (unverified, still quoting an
-//     alert, files that can't go, Resend refusing them) is held or failed on
-//     the thread, and he gets one notice saying why;
-//   - the client's and a second photographer's mail is received when
-//     verified and held for him otherwise, and he gets an alert that joins
-//     the client conversation in his Gmail (a photographer's gets its own);
+//     and its From line names one sender. The people rule decides where it
+//     goes: it is filed when reply+ was hidden, when it also went to someone
+//     not on the project (he is told when that left out the client or the
+//     partner), or when it reached the client and the partner already;
+//     otherwise it is relayed, with its files, to the people it didn't reach
+//     (the client and the partner in To, the Cc list in Cc). Mail that can't
+//     be relayed (unverified, still quoting an alert, files that can't go,
+//     Resend refusing them) is held or failed on the thread, recording where
+//     the relay would go, and he gets one notice saying why;
+//   - the client's, the partner's, a Cc person's and a second photographer's
+//     mail is received when verified and held for him otherwise, and he gets
+//     an alert that joins the couple's conversation in his Gmail (a
+//     photographer's gets its own);
 //   - anyone else's is held, and he gets a "[Held for review]" alert with
 //     no Reply-To, naming any files rather than carrying them.
 // Every row is keyed by the message's Message-ID (mailKey), so a webhook
@@ -27,14 +40,25 @@
 // is filed by the Email Worker's path (src/lib/email/direct.ts); a log+ copy
 // of a client's reply-all is left to it.
 
+import { createHash } from "node:crypto";
 import { Resend, type WebhookEventPayload } from "resend";
 import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
 import { getSiteSettings } from "@/lib/content";
+import { addNote, getClientFull } from "@/lib/clients";
+import { formKey } from "@/lib/form-key";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import { isTransient, TransientError, withRetry } from "@/lib/retry";
 import { threadLabel } from "@/lib/project-name";
-import { canRelease, RECEIVED_FILES_DAYS } from "@/lib/message-visibility";
+import { withoutFormKey } from "@/lib/project-links";
+import { personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
+import {
+  addressesIn,
+  canRelease,
+  RECEIVED_FILES_DAYS,
+  releaseTarget,
+  STRANGER_DETAIL,
+} from "@/lib/message-visibility";
 import {
   ensureReplyToken,
   findMessageByKey,
@@ -44,9 +68,11 @@ import {
   listMissingOwnerIds,
   listThreadRows,
   listUnsettledSends,
+  noteDelivery,
   noteMessageId,
   noteOwnerMessageId,
   recordMessage,
+  sendRecipients,
   sentBySite,
   setMessageStatus,
   setOwnerResendId,
@@ -56,20 +82,25 @@ import {
   type KeyedMessage,
   type MessageStatus,
   type NewMessage,
+  type SendRecipients,
   type ThreadProject,
 } from "@/lib/messages";
 import { describeEmailFailure, EmailError, sendEmail, type OutgoingEmail } from "./send";
 import { emailOwner, ownerAddress } from "./notify";
 import { alertsAddress, ownerAddresses, resendFrom, studioAddresses, type OwnerSettings } from "./email-helpers";
 import { BrandedEmailLayout, PipelineEmailTemplate } from "./email-templates";
+import { listOf } from "./send-effects";
 import {
   alertFromName,
   alertSenderName,
   clientFirst,
+  partnerFirst,
+  peopleNames,
   threadHeaders,
   threadReferences,
   threadSubject,
   type ThreadPerson,
+  type ThreadRow,
 } from "./thread-mail";
 import {
   addressOf,
@@ -101,8 +132,10 @@ import {
   storedFrom,
   stripQuoted,
   stripSubjectPrefixes,
+  subjectKey,
   TEXT_MAX,
   withoutImagePlaceholders,
+  withoutSignInTokens,
   type SenderVerdict,
 } from "./inbound";
 import {
@@ -118,14 +151,17 @@ import {
 
 type ReceivedData = Extract<WebhookEventPayload, { type: "email.received" }>["data"];
 
-const DELIVERY_STATUS: Partial<Record<WebhookEventPayload["type"], MessageStatus>> = {
+// The delivery events, and the status each sets on a send.
+const DELIVERY_STATUS = {
   "email.delivered": "delivered",
   "email.delivery_delayed": "delayed",
   "email.bounced": "bounced",
   "email.complained": "complained",
   "email.failed": "failed",
   "email.suppressed": "failed",
-};
+} as const satisfies Partial<Record<WebhookEventPayload["type"], MessageStatus>>;
+type DeliveryEvent = Extract<WebhookEventPayload, { type: keyof typeof DELIVERY_STATUS }>;
+const isDeliveryEvent = (event: WebhookEventPayload): event is DeliveryEvent => event.type in DELIVERY_STATUS;
 
 // Records the Message-ID Resend reports for a send, so the next email on the
 // thread names it: on the site send itself (resend_id), and, for an event's
@@ -152,33 +188,276 @@ export async function handleWebhookEvent(event: WebhookEventPayload, origin: str
   if ("email_id" in event.data && "message_id" in event.data) {
     await recordMessageId(event.data.email_id, event.data.message_id, true);
   }
-  const status = DELIVERY_STATUS[event.type];
-  if (!status || !("email_id" in event.data)) return;
+  if (isDeliveryEvent(event)) await deliveryEvent(event, origin);
+}
 
-  const detail =
-    event.type === "email.bounced"
-      ? event.data.bounce.message
-      : event.type === "email.suppressed"
-        ? "Resend suppressed it (this address bounced or complained before)"
-        : undefined;
-  const updated = await updateMessageStatus(event.data.email_id, status, detail);
-  if (updated && (status === "bounced" || status === "complained")) {
-    // Keyed by the event, so a retried webhook never sends a second alert.
-    await alertOwner({
-      idempotencyKey: `${status}-${event.data.email_id}`,
-      subject: `An email to ${updated.toAddr ?? "a client"} ${status === "bounced" ? "bounced" : "was marked as spam"}`,
-      text: [
-        status === "bounced"
-          ? `Your email to ${updated.toAddr} didn't arrive: ${detail ?? "it bounced"}.`
-          : `${updated.toAddr} marked your email as spam, so Resend won't send to them again.`,
-        "",
-        `${ALERT_FRAGMENTS.openThread}${origin}/admin/projects/${updated.projectId}?tab=messages`,
-      ].join("\n"),
-    });
+// ── Delivery events ──
+
+// The hashes an alert's key ends with, so one address, or one reason when
+// the address isn't known, keys one alert: an address as mailHash hashes it,
+// and a reason's whole text (mailHash would read an address inside it as the
+// id it hashes).
+const textHash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 32);
+const addressHash = (address: string) => mailHash(address) ?? textHash(address);
+
+// A provider's message as the middle of a sentence: trimmed, without its own
+// closing full stop.
+const clause = (text: string | undefined, fallback: string) => text?.trim().replace(/[.\s]+$/, "") || fallback;
+
+// The message a bounce or a suppression event carries.
+function eventMessage(event: DeliveryEvent): string | undefined {
+  if (event.type === "email.bounced") return event.data.bounce?.message;
+  if (event.type === "email.suppressed") return event.data.suppressed?.message;
+  return undefined;
+}
+
+// Who a delivery event is about, among the send's recipients (bare): the one
+// its `to` names, when it names exactly one (Resend sends one event per
+// recipient, with that recipient alone in `to`); else the first recipient
+// the bounce's or suppression's message names as a whole address (so
+// ann@x.com is never found inside joann@x.com); else nobody.
+function eventAddress(recipients: string[], to: string[], message: string | undefined): string | undefined {
+  const named = recipients.filter((r) => to.includes(r));
+  if (named.length === 1) return named[0];
+  const said = new Set(addressesIn(message).map((a) => a.replace(/^[(['`]+|[)\].,:;'`]+$/g, "")));
+  return recipients.find((r) => said.has(r));
+}
+
+// The detail a send with one recipient keeps from an event: a bounce's
+// message, a suppression's reason, a whole-send failure's reason. Undefined
+// keeps the detail the row has.
+function singleDetail(event: DeliveryEvent): string | undefined {
+  if (event.type === "email.bounced") return event.data.bounce?.message;
+  if (event.type === "email.suppressed") return "Resend suppressed it (this address bounced or complained before)";
+  if (event.type === "email.failed") return event.data.failed?.reason;
+  return undefined;
+}
+
+// The note an event adds to a send with several recipients, naming the
+// address it is about when that is known, with the key note_delivery
+// matches earlier notes by: "Didn't reach <address>:" makes one note per
+// address, and "Resend couldn't send it:" one per send. A note with no key
+// is compared whole, so two unnamed bounces with different messages each
+// add one. The key is never read from the text, since a provider's bounce
+// message can hold ': ' itself. Null when the event adds none.
+type DeliveryNote = { text: string; key?: string };
+
+function deliveryNote(event: DeliveryEvent, about: string | undefined): DeliveryNote | null {
+  if (event.type === "email.bounced") {
+    const message = clause(event.data.bounce?.message, "it bounced");
+    return about
+      ? { text: `Didn't reach ${about}: ${message}.`, key: `Didn't reach ${about}:` }
+      : { text: `Didn't reach one of its recipients (${message}).` };
+  }
+  if (event.type === "email.suppressed") {
+    return about
+      ? {
+          text: `Didn't reach ${about}: Resend suppressed it (this address bounced or complained before).`,
+          key: `Didn't reach ${about}:`,
+        }
+      : { text: "Resend suppressed one of its recipients (they bounced or complained before)." };
+  }
+  if (event.type === "email.complained") {
+    return { text: about ? `${about} marked it as spam.` : "One of its recipients marked it as spam." };
+  }
+  if (event.type === "email.failed") {
+    return {
+      text: `Resend couldn't send it: ${clause(event.data.failed?.reason, "no reason given")}.`,
+      key: "Resend couldn't send it:",
+    };
+  }
+  return null;
+}
+
+// A delivery event on one of the site's sends. Julian's own copy changes
+// nothing (a bounce or a suppression there goes to Sentry, since his alerts
+// would stop). The send's recipients are read before anything changes; with
+// no row, nothing happens. One recipient (or none recorded): the event's
+// status, as updateMessageStatus sets it. Several: note_delivery, so a
+// failure for one never hides that it reached the others (before that
+// function exists, the one-recipient update). Then Julian's alert, when the
+// event calls for one.
+async function deliveryEvent(event: DeliveryEvent, origin: string) {
+  const data = event.data;
+  const status: MessageStatus = DELIVERY_STATUS[event.type];
+  const settings = await getSiteSettings();
+  const own = new Set([...ownerAddresses(settings), addressOf(ownerAddress(settings))]);
+  const to = [...new Set((data.to ?? []).map((a) => addressOf(a)).filter((a) => a.includes("@")))];
+  if (to.length && to.every((a) => own.has(a))) {
+    if (event.type === "email.bounced" || event.type === "email.complained" || event.type === "email.suppressed") {
+      Sentry.captureMessage("Resend reported a bounce or suppression on Julian's own address", {
+        level: "error",
+        tags: { route: "email/webhook", stage: "owner-bounce", status: event.type.slice("email.".length) },
+      });
+    }
+    return;
+  }
+  const send = await sendRecipients(data.email_id);
+  if (!send) return;
+  const about = eventAddress(send.recipients, to, eventMessage(event));
+  let changed: { projectId: string } | null;
+  if (send.recipients.length > 1) {
+    const note = deliveryNote(event, about);
+    const noted = await noteDelivery(data.email_id, status, note?.text ?? null, note?.key);
+    changed = noted === "missing" ? await updateMessageStatus(data.email_id, status, singleDetail(event)) : noted;
+  } else {
+    changed = await updateMessageStatus(data.email_id, status, singleDetail(event));
+  }
+  if (!changed) return;
+  if (event.type === "email.bounced" || event.type === "email.complained") {
+    await failureAlert(event, send, about, origin);
+  } else if (event.type === "email.suppressed") {
+    await suppressionAlert(data.email_id, send, about, origin);
   }
 }
 
-// Resend's last_event for a sent email → the thread status it implies.
+// Julian's alert about a bounce or a complaint, once per address (keyed by
+// the email and the address), or, when the address isn't known, once per
+// email and reason. A Cc person's alert says they're on the list and can be
+// taken off.
+async function failureAlert(
+  event: Extract<DeliveryEvent, { type: "email.bounced" | "email.complained" }>,
+  send: SendRecipients,
+  about: string | undefined,
+  origin: string,
+) {
+  const project = await getThreadProject(send.projectId);
+  const label = project ? threadLabel(project) : "your project";
+  const people = project ? threadPeople(project) : undefined;
+  const id = event.data.email_id;
+  const bounced = event.type === "email.bounced";
+  const status = bounced ? "bounced" : "complained";
+  const message = bounced ? clause(event.data.bounce?.message, "it bounced") : "";
+  const reason = bounced ? message : (deliveryNote(event, undefined)?.text ?? status);
+  const onList = !!about && !!people && personFor(about, people) === "cc";
+  await alertOwner({
+    idempotencyKey: about ? `${status}-${id}-${addressHash(about)}` : `${status}-${id}-any-${textHash(reason)}`,
+    subject: about
+      ? bounced
+        ? `An email to ${about} bounced`
+        : `${about} marked your email as spam`
+      : bounced
+        ? `An email on ${label} didn't reach one of its recipients`
+        : `Someone on ${label} marked your email as spam`,
+    text: [
+      about
+        ? bounced
+          ? `Your email to ${about} didn't arrive: ${message}.`
+          : `${about} marked your email as spam, so Resend won't send to them again.`
+        : bounced
+          ? `Your email on ${label} didn't reach one of its recipients: ${message}.`
+          : `One of the recipients of your email on ${label} marked it as spam, so Resend won't send to them again.`,
+      ...(onList ? [`They're on the Cc list for ${label}. Take them off if the address is wrong.`] : []),
+      "",
+      `${ALERT_FRAGMENTS.openThread}${origin}/admin/projects/${send.projectId}?tab=messages`,
+    ].join("\n"),
+  });
+}
+
+// Julian's alert when Resend won't send to someone (its suppression list).
+// The client, the partner or someone on the Cc list: once per project and
+// address, through the project's activity (a "Resend won't send to <address>."
+// note newer than the note that put the address on the project means he was
+// told), then that note. Its key names the project and the address, and,
+// when a note put the address on the project, that note's place in the
+// activity: Resend replays a key's first answer for a day and sends nothing,
+// so an address taken off, added back and suppressed again within the day
+// still alerts, while two events at once read the same activity and share a
+// key. Anyone else: once per email and address, with no note. An address that
+// can't be told: once per email.
+async function suppressionAlert(id: string, send: SendRecipients, about: string | undefined, origin: string) {
+  const project = await getThreadProject(send.projectId);
+  const label = project ? threadLabel(project) : "your project";
+  const link = `${ALERT_FRAGMENTS.openThread}${origin}/admin/projects/${send.projectId}?tab=messages`;
+  if (!about) {
+    await alertOwner({
+      idempotencyKey: `suppressed-${id}-any`,
+      subject: `An email on ${label} didn't reach one of its recipients`,
+      text: [
+        `Resend didn't send your email on ${label} to one of its recipients, because they're on its suppression list (they bounced or complained before).`,
+        "",
+        link,
+      ].join("\n"),
+    });
+    return;
+  }
+  const people = project ? threadPeople(project) : undefined;
+  const role = people ? personFor(about, people) : undefined;
+  if (!project || !people || (role !== "client" && role !== "partner" && role !== "cc")) {
+    await alertOwner({
+      idempotencyKey: `failed-${id}-${addressHash(about)}`,
+      subject: `Resend won't send to ${about}`,
+      text: [
+        `Resend didn't send your email on ${label} to ${about}, because it's on its suppression list (it bounced or complained before).`,
+        "",
+        link,
+      ].join("\n"),
+    });
+    return;
+  }
+  const record = await getClientFull(project.id);
+  const { told, added } = suppressionHistory(record?.statusHistory ?? [], about);
+  if (told) return;
+  const lead = `Resend won't send to ${about} (it bounced or complained before), so`;
+  const text =
+    role === "client"
+      ? `${lead} ${clientFirst(people.client)} isn't getting your emails on ${label}. If the address is wrong, fix it in Details. If it's right, reach ${clientFirst(people.client)} another way and remove it from Resend's suppression list.`
+      : role === "partner" && people.partner
+        ? `${lead} ${partnerFirst(people.partner)} isn't getting your emails on ${label}. Change or remove the partner's address in Details, or remove it from Resend's suppression list if it's right.`
+        : `${lead} they aren't getting your emails on ${label}. Take them off the Cc list or fix the address.`;
+  await alertOwner({
+    idempotencyKey: `suppressed-${project.id}-${addressHash(about)}${added < 0 ? "" : `-${added}`}`,
+    subject: `Resend won't send to ${about}`,
+    text: [text, "", link].join("\n"),
+  });
+  try {
+    await addNote(project.id, `${SUPPRESSED_NOTE}${about}.`);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "email/webhook", stage: "suppressed-note" }, level: "warning" });
+  }
+}
+
+// The activity note that says Julian was told Resend won't send to an
+// address: "Resend won't send to <address>."
+const SUPPRESSED_NOTE = "Resend won't send to ";
+
+// The partner change note's new address ("Partner email changed from <old>
+// to <new>.", the client's notice part possibly after it).
+const PARTNER_CHANGED = /^Partner email changed from \S+ to (\S+)\.(?: |$)/;
+
+// What a project's activity says about an address and Resend's suppression
+// list: `added`, the place of the last note that put the address on the
+// project (added to the Cc list, or saved as the partner), -1 when there is
+// none; `told`, whether a suppression note for it is newer than that, so
+// Julian was told already. Taking it off and adding it again means a new
+// suppression is told again. Addresses are compared whole, so a note about
+// x@a.co.uk never stands for x@a.co: the suppression note is matched exactly,
+// and a note that put an address on the project only when that note's
+// sentence ends with the address's full stop (the client's notice part can
+// follow it after a space).
+function suppressionHistory(
+  history: readonly { note?: string }[],
+  address: string,
+): { told: boolean; added: number } {
+  let told = -1;
+  let added = -1;
+  history.forEach((entry, i) => {
+    const note = entry.note ?? "";
+    const opens = (sentence: string) => note === sentence || note.startsWith(`${sentence} `);
+    if (note === `${SUPPRESSED_NOTE}${address}.`) told = i;
+    if (
+      opens(`Cc added: ${address}.`) ||
+      opens(`Partner email set to ${address}.`) ||
+      PARTNER_CHANGED.exec(note)?.[1] === address
+    ) {
+      added = i;
+    }
+  });
+  return { told: told > added, added };
+}
+
+// Resend's last_event for a sent email → the status it implies on a send
+// with one recipient.
 const LAST_EVENT_STATUS: Record<string, MessageStatus> = {
   delivered: "delivered",
   opened: "delivered",
@@ -190,17 +469,50 @@ const LAST_EVENT_STATUS: Record<string, MessageStatus> = {
   suppressed: "failed",
 };
 
+// The same on a send with several recipients, where last_event stands for
+// the whole email, not its newest event (it can read "suppressed" after
+// later deliveries): a delivery sets delivered; a complaint, which comes only
+// after a delivery, sets delivered with a note; a bounce or a suppression
+// leaves the row at sent (it went) with a note; only a failed send sets
+// failed. A note is added once.
+const SEVERAL_LAST_EVENT: Record<string, { status: MessageStatus; note?: string }> = {
+  delivered: { status: "delivered" },
+  opened: { status: "delivered" },
+  clicked: { status: "delivered" },
+  complained: { status: "delivered", note: "One of its recipients marked it as spam." },
+  bounced: { status: "sent", note: "Didn't reach one of its recipients." },
+  suppressed: { status: "sent", note: "Didn't reach one of its recipients." },
+  failed: { status: "failed" },
+  delivery_delayed: { status: "delayed" },
+};
+
 // The daily check: ask Resend about thread messages still at "sent" after two
-// days, in case their webhook never arrived. Returns how many were settled.
+// days (and within the 30 days it keeps them), in case their webhook never
+// arrived. A Compose send (Julian's Bcc copy makes two recipients) or a send
+// with several recipients follows SEVERAL_LAST_EVENT, through note_delivery
+// (before that function exists, only the status, and never a failure that
+// would hide a delivery). Returns how many were settled; a row that only got
+// a note isn't counted.
 export async function reconcileUnsettledSends(): Promise<number> {
-  const ids = await listUnsettledSends(48);
-  if (!ids.length || !process.env.RESEND_API_KEY) return 0;
+  const sends = await listUnsettledSends(48);
+  if (!sends.length || !process.env.RESEND_API_KEY) return 0;
   const resend = new Resend(process.env.RESEND_API_KEY);
   let settled = 0;
-  for (const id of ids) {
+  for (const send of sends) {
+    const id = send.resendId;
     const { data } = await resend.emails.get(id);
-    if (data) await recordMessageId(id, data.message_id);
-    const status = data && LAST_EVENT_STATUS[data.last_event];
+    if (!data) continue;
+    await recordMessageId(id, data.message_id);
+    if (send.kind === "compose" || send.recipients.length > 1) {
+      const step = SEVERAL_LAST_EVENT[data.last_event];
+      if (!step) continue;
+      const noted = await noteDelivery(id, step.status, step.note ?? null);
+      const done =
+        noted === "missing" ? step.status !== "sent" && (await updateMessageStatus(id, step.status)) : noted;
+      if (done && step.status !== "sent") settled++;
+      continue;
+    }
+    const status = LAST_EVENT_STATUS[data.last_event];
     if (status && (await updateMessageStatus(id, status))) settled++;
   }
   return settled;
@@ -236,10 +548,10 @@ export async function fillOwnerMessageIds(): Promise<number> {
 
 type ReceivedFull = Awaited<ReturnType<typeof fetchReceived>>;
 
-// Who wrote a received email, by its address: Julian (ownerAddresses), the
-// client (the project's email), a second photographer (a collaborator's
-// stored address), or anyone else.
-type Role = "owner" | "client" | "photographer" | "stranger";
+// Who wrote a received email, by its address: Julian (ownerAddresses), then
+// whoever the address is on the project now (personFor: the client, the
+// partner, a second photographer or someone on the Cc list), or anyone else.
+type Role = "owner" | PersonRole | "stranger";
 
 type ReceivedMail = {
   emailId: string;
@@ -305,7 +617,9 @@ async function handleReceived(data: ReceivedData, origin: string) {
   const isOwner = ownerAddresses(settings).includes(from);
   const hash = mailHash(full.message_id);
   const key = hash ? mailKey(project.id, hash) : `reply-${data.email_id}`;
-  const text = (full.text?.trim() ? full.text : full.html ? htmlText(full.html) : "").slice(0, TEXT_MAX);
+  // A quoted sign-in link (the partner's invite) never keeps a working token
+  // on any row, alert or relay made from this text.
+  const text = withoutSignInTokens((full.text?.trim() ? full.text : full.html ? htmlText(full.html) : "").slice(0, TEXT_MAX));
   const to = data.to ?? [];
   const cc = data.cc ?? [];
 
@@ -342,14 +656,9 @@ async function handleReceived(data: ReceivedData, origin: string) {
   }
 
   const people = threadPeople(project);
-  const photographer = people.photographers.find((p) => addressOf(p.email) === from);
-  const role: Role = isOwner
-    ? "owner"
-    : from === addressOf(people.client.email)
-      ? "client"
-      : photographer
-        ? "photographer"
-        : "stranger";
+  const role: Role = isOwner ? "owner" : (personFor(from, people) ?? "stranger");
+  const photographer =
+    role === "photographer" ? people.photographers.find((p) => addressOf(p.email) === from) : undefined;
   const log = found.address.mode === "log";
 
   if (log) {
@@ -487,8 +796,9 @@ function receivedRow(project: { id: string }, mail: ReceivedMail) {
 }
 
 // Mail from someone the site knows that it doesn't believe: counted in
-// Sentry, tags only, so a rise in held client replies shows. Called once a
-// row for it is new, so a retry or Resend's second copy isn't counted again.
+// Sentry, tags only (the sender's role: owner, client, partner, photographer
+// or cc), so a rise in held replies shows. Called once a row for it is new,
+// so a retry or Resend's second copy isn't counted again.
 function reportHeld(sender: Exclude<Role, "stranger">, mail: ReceivedMail) {
   Sentry.captureMessage("A known sender's mail was held", {
     level: "warning",
@@ -515,19 +825,30 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ── Julian's mail on reply+ ──
 
-// Julian's reply on a project's thread. `named` is who it went to beside the
-// studio and this thread's own addresses; the client is the only person on
-// the project here. It is filed when reply+ was hidden or the client got it
-// directly, held for Release when it also went to someone else and not to the
-// client, and relayed to the client otherwise. One notice tells him about
-// anything that wasn't sent or that went out with an alert's text. His text
-// is what stands above the quote, without the lines that only stand for an
-// image in the body (Gmail's "[image: …]"). With none, the files he attached
-// are the message ("Attached: …"). What would go to the client can't when
-// it is only a photo pasted in the body (his relays leave those out) or
-// when he wrote inside or below the quote, whatever stands above it (the
-// relay would carry none of those words), so he is told; with nothing at
-// all there is nothing to record.
+// Julian's reply on a project's thread, by the people rule. The people are
+// the client, the partner and the Cc list. `named` is who it went to beside
+// the studio's addresses, this thread's own addresses and the project's
+// second photographers (who had his original and get no relay copy);
+// `reached` are the people among them, `others` everyone else. In order:
+//   1. reply+ was only a hidden copy: filed, since everyone named has it;
+//   2. it also went to someone not on the project: filed, and when it left
+//      out the client (or the partner, when there is one) he is told to
+//      write it in Compose, which sends to both. With nothing to file (an
+//      answer inside or below the quote, or only a pasted image), nothing is
+//      recorded and he is told it wasn't sent;
+//   3. it reached the client and the partner: filed, and nobody on the Cc
+//      list gets a copy addressed only to them;
+//   4. otherwise it is relayed to the people it didn't reach (the client and
+//      the partner in To, the Cc list in Cc), once the relay checks pass.
+// One notice tells him about anything that wasn't sent or that went out with
+// an alert's text. His text is what stands above the quote, without the
+// lines that only stand for an image in the body (Gmail's "[image: …]").
+// With none, the files he attached are the message ("Attached: …"). What
+// would be relayed can't be when it is only a photo pasted in the body (his
+// relays leave those out) or when he wrote inside or below the quote,
+// whatever stands above it (the relay would carry none of those words), so
+// he is told; with nothing at all there is nothing to record. Held and
+// failed rows record where the relay would have gone.
 async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: OwnerSettings, origin: string) {
   const alerts = alertsAddress();
   const own = withoutImagePlaceholders(stripQuoted(mail.text, alerts));
@@ -535,14 +856,19 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   const inQuote = answeredInQuote(mail.text, alerts);
   if (!body && !mail.skippedImage && !inQuote) return;
   const people = threadPeople(project);
-  const first = clientFirst(people.client);
-  const client = addressOf(people.client.email);
   const studio = new Set(studioAddresses(settings));
   const named = [...new Set([...mail.to, ...mail.cc].map((r) => addressOf(r)))].filter(
-    (a) => a.includes("@") && !studio.has(a) && findThreadAddress([a])?.token !== mail.token,
+    (a) =>
+      a.includes("@") &&
+      !studio.has(a) &&
+      findThreadAddress([a])?.token !== mail.token &&
+      personFor(a, people) !== "photographer",
   );
-  const reached = !!client && named.includes(client);
-  const others = named.filter((a) => a !== client);
+  const reached = named.filter((a) => personFor(a, people) !== undefined);
+  const others = named.filter((a) => personFor(a, people) === undefined);
+  // The couple (the client, then the partner) and those of them it missed.
+  const couple = threadRecipients(people).to;
+  const missed = couple.filter((a) => !named.includes(a));
   const doubt = ownerDoubt(mail);
   // A new row for a reply he isn't believed to have sent is counted.
   const counted = (recorded: boolean) => {
@@ -565,12 +891,16 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     noticeOwner(project, mail.key, [reasons.held, reasons.others, reasons.alertWent, reasons.notSent, reasons.refused], origin);
   const row = { ...receivedRow(project, mail), direction: "out" as const, bodyText: body };
 
-  // Filed: it reached the client already, or reply+ was only a hidden copy,
-  // so the client has all of it. With nothing above the quote and no files
-  // there is nothing to file, but the notice still says when the alert's
-  // text went straight to someone.
-  if (mail.hidden || reached) {
-    if (!body) return reasons.alertWent ? notice() : undefined;
+  // Filed (1-3). The row keeps the To and Cc it went to.
+  if (mail.hidden || others.length || !missed.length) {
+    if (!mail.hidden && others.length && missed.length) {
+      const list = listOf(others);
+      reasons.others = `${body ? "It was filed, not sent" : "It wasn't sent"}: it also went to ${list}, ${ALERT_FRAGMENTS.othersNotOnProject} ${peopleNames(people, missed)} ${ALERT_FRAGMENTS.writeToCouple} ${peopleNames(people, couple)}. To copy ${list} ${ALERT_FRAGMENTS.copyFromNowOn}.`;
+    }
+    // Nothing above the quote and no files: nothing to file, but the notice
+    // still says what didn't go and when the alert's text went straight to
+    // someone.
+    if (!body) return reasons.others || reasons.alertWent ? notice() : undefined;
     const filed = await recordMessage({
       ...row,
       kind: "imported",
@@ -582,10 +912,18 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     return notice();
   }
 
-  // From here it would go to the client: held or failed rows stand for it,
-  // under the received email's id. A held row says when an image in the body
-  // was left out, and Release carries that on to the row that goes.
-  const relayRow = { ...row, kind: "relay" as const, toAddr: people.client.email || undefined, resendId: mail.emailId };
+  // From here it would be relayed (4): held or failed rows stand for it,
+  // under the received email's id, with the relay's To and Cc. A held row
+  // says when an image in the body was left out, and Release carries that on
+  // to the row that goes.
+  const target = threadRecipients(people, { reached });
+  const relayRow = {
+    ...row,
+    kind: "relay" as const,
+    toAddr: target.to.join(", ") || undefined,
+    ccAddr: target.cc.join(", ") || undefined,
+    resendId: mail.emailId,
+  };
   const hold = async (detail: string) =>
     counted(
       !!(await recordMessage({
@@ -607,20 +945,6 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   if (quotesAlert(body, alerts)) {
     if (!(await fail(`Not sent: ${ALERT_FRAGMENTS.alertTextKept} Write the reply in Compose.`))) return;
     reasons.notSent = `It wasn't sent: ${ALERT_FRAGMENTS.alertTextKept} Write the reply in Compose.`;
-    return notice();
-  }
-
-  if (others.length) {
-    const list = others.join(", ");
-    const detail = [
-      `It also went to ${list}, so it wasn't sent to ${first}. ${ALERT_FRAGMENTS.releaseSends}${first} only.`,
-      doubt ? `Sent from your address, but ${doubt.detail}, so it's waiting for you to send it.` : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-    if (!(await hold(detail))) return;
-    if (doubt) reasons.held = `It's waiting for you: ${doubt.notice}.`;
-    reasons.others = `It wasn't sent to ${first}, because it also went to ${list}. ${ALERT_FRAGMENTS.releaseOnThread}${first}, or write to ${first} in Compose.`;
     return notice();
   }
 
@@ -655,6 +979,9 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     }
     files = load;
   }
+  // The relay row says who had it from his Gmail already.
+  const hadIt = reached.length ? `${reachedNames(reached, people)} had it from your Gmail.` : "";
+  const note = [mail.skippedImage ? ALERT_FRAGMENTS.imageSkipped : "", hadIt].filter(Boolean).join(" ");
   try {
     await relayToClient(project, {
       ownerSubject: mail.subject,
@@ -662,7 +989,8 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
       key: `relay-${mail.key}`,
       ownerMessageId: mail.messageId,
       files,
-      note: mail.skippedImage ? ALERT_FRAGMENTS.imageSkipped : undefined,
+      note: note || undefined,
+      reached,
     });
   } catch (err) {
     // A network failure is thrown, so Resend retries the webhook. A refusal
@@ -671,6 +999,19 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     Sentry.captureException(err, { tags: { route: "email/webhook", stage: "relay-files", reason: "send" } });
     return refused(describeEmailFailure(err));
   }
+}
+
+// The people an answer of Julian's reached directly, as his views name them:
+// the client and the partner by first name, someone on the Cc list by
+// address ("Avery", "Avery and Sam", "Avery and planner@x.com").
+function reachedNames(reached: string[], people: ProjectPeople): string {
+  const role = (a: string) => personFor(a, people);
+  const names = [
+    ...(reached.some((a) => role(a) === "client") ? [clientFirst(people.client)] : []),
+    ...(people.partner && reached.some((a) => role(a) === "partner") ? [partnerFirst(people.partner)] : []),
+    ...reached.filter((a) => role(a) === "cc"),
+  ];
+  return listOf(names);
 }
 
 // The one notice about a reply of Julian's that wasn't sent as he wrote it,
@@ -699,17 +1040,19 @@ async function noticeOwner(
   }
 }
 
-// ── The client's, a second photographer's and a stranger's mail ──
-
-const STRANGER_DETAIL = "From an address that isn't on this project, so it's only shown to you.";
+// ── The people's, a second photographer's and a stranger's mail ──
 
 // A message on reply+ from anyone but Julian: recorded (received when the
 // sender is known, verified and named alone, held otherwise), then Julian is
-// alerted. On the first delivery a failed alert is thrown, so the webhook
-// answers 500 and Resend retries. A retry finds the row by its key and alerts
-// again, under the same key, when no alert id was saved; a network failure is
-// thrown again, and a permanent refusal is reported and given up. A
-// stranger's row is never alerted twice.
+// alerted. The client's and the partner's alerts read alike and join the
+// couple's conversation in his Gmail; so does a Cc person's, naming their
+// address; a second photographer's gets its own. A stranger's row keeps no
+// single-sender answer (its From fields were never counted), so it can never
+// be confirmed. On the first delivery a failed alert is thrown, so the
+// webhook answers 500 and Resend retries. A retry finds the row by its key
+// and alerts again, under the same key, when no alert id was saved; a network
+// failure is thrown again, and a permanent refusal is reported and given up.
+// A stranger's row is never alerted twice.
 async function theirReply(
   project: ThreadProject,
   mail: ReceivedMail,
@@ -720,17 +1063,26 @@ async function theirReply(
   const people = threadPeople(project);
   const known = role !== "stranger";
   const verified = known && mail.single && mail.verdict.kind === "pass";
-  const who = photographer ? alertSenderName(photographer, "photographer") : clientFirst(people.client);
+  // Whose address a held row names.
+  const whose =
+    role === "photographer" && photographer
+      ? `${alertSenderName(photographer, "photographer")}'s address`
+      : role === "partner" && people.partner
+        ? `${partnerFirst(people.partner)}'s address`
+        : role === "cc"
+          ? mail.from
+          : `${clientFirst(people.client)}'s address`;
   const detail = !known
     ? STRANGER_DETAIL
     : verified
       ? undefined
       : !mail.single || mail.verdict.kind === "pass"
         ? `Its ${ALERT_FRAGMENTS.manyAddresses}, so it's only shown to you.`
-        : `From ${who}'s address, but ${ALERT_FRAGMENTS.couldNotVerify} (DKIM ${mail.verdict.dkim}, DMARC ${mail.verdict.dmarc}), so it's only shown to you. If it's theirs, confirm it.`;
+        : `From ${whose}, but ${ALERT_FRAGMENTS.couldNotVerify} (DKIM ${mail.verdict.dkim}, DMARC ${mail.verdict.dmarc}), so it's only shown to you. If it's theirs, confirm it.`;
   const body = stripQuoted(mail.text) || mail.text;
   const rowId = await recordMessage({
     ...receivedRow(project, mail),
+    ...(known ? {} : { singleSender: undefined }),
     direction: "in",
     kind: "reply",
     bodyText: body,
@@ -738,20 +1090,23 @@ async function theirReply(
     status: verified ? "received" : "unverified",
     statusDetail: detail,
   });
-  if (rowId && known && !verified) reportHeld(role, mail);
+  if (rowId && role !== "stranger" && !verified) reportHeld(role, mail);
 
   // Whether the message is held and whether its From line named one sender
   // come from its row: this delivery's on the first, the stored row's on
   // Resend's retry of the same delivery, whose own checks may read
   // differently.
+  const audience = (held: boolean): AlertAudience =>
+    role === "stranger"
+      ? { to: "stranger" }
+      : role === "photographer" && photographer
+        ? { to: held ? "photographer-held" : "photographer", photographer }
+        : role === "cc"
+          ? { to: held ? "person-held" : "person", email: mail.from }
+          : { to: held ? "client-held" : "client", who: role === "partner" ? "partner" : "client" };
   const alert = (id: string, held: boolean, single: boolean) =>
     forwardToOwner(project, {
-      audience:
-        role === "stranger"
-          ? { to: "stranger" }
-          : photographer
-            ? { to: held ? "photographer-held" : "photographer", photographer }
-            : { to: held ? "client-held" : "client" },
+      audience: audience(held),
       single,
       // A stranger's alert id isn't saved: their row is never alerted again.
       ...(role === "stranger" ? { key: `alert-${id}` } : { rowId: id }),
@@ -759,6 +1114,7 @@ async function theirReply(
       subject: mail.subject,
       body,
       messageId: mail.messageId,
+      inReplyTo: mail.inReplyTo,
       files: mail.files.length ? { emailId: mail.emailId, files: mail.files } : undefined,
       origin,
     });
@@ -863,41 +1219,56 @@ async function fileFromGmail(
 
 export type RelayFiles = LoadedFiles;
 
-// Sends Julian's words to the project's client on the thread, in the same
+// Sends Julian's words to the project's people on the thread, in the same
 // branded layout as a composed email: his replies from Gmail, and held ones
-// he releases. `key` is the send's idempotency key (relay-<mail key>, or
-// release-<held id>): a row already holding it means it went, so nothing is
-// sent or recorded again. It goes as "Re: <thread subject>"; with none yet,
-// under Julian's own subject, unless that answers one of the site's alerts,
-// when it is "Re: <project label>". The row is out / relay / sent, with
+// he releases. It goes To the client and the partner and Cc the Cc list
+// (threadRecipients), less those in `reached` (who had his email directly),
+// or to the To and Cc a release names (`recipients`); with nobody left in To,
+// nothing is sent or recorded (null). With anyone in Cc, the project's form
+// links lose their key (withoutFormKey), in the email and on its row. `key`
+// is the send's idempotency key (relay-<mail key>, or release-<held id>): a
+// row already holding it means it went, so nothing is sent or recorded again.
+// It goes as "Re: <thread subject>"; with none yet, under Julian's own
+// subject, unless that answers one of the site's alerts, when it is
+// "Re: <project label>". The row is out / relay / sent, with its To and Cc,
 // `ownerMessageId` (his original) and the files it carried; Resend answering
 // that the key went already with another body counts as sent, recorded with
-// no Resend id. No failed row is written here (the caller keeps its own) and
-// no Bcc goes. Throws EmailError when the send fails.
+// the same To and Cc and no Resend id. No failed row is written here (the
+// caller keeps its own) and no Bcc goes. Throws EmailError when the send
+// fails.
 export async function relayToClient(
-  project: { id: string; email?: string; projectName?: string; clientName?: string },
+  project: ThreadProject,
   relay: {
     ownerSubject?: string;
     body: string;
     key: string;
     ownerMessageId?: string;
     files?: RelayFiles;
-    // A note the sent row carries (an embedded image left out).
+    // A note the sent row carries (an embedded image left out, who had it
+    // from Gmail).
     note?: string;
+    // The people who had Julian's email directly, left out.
+    reached?: string[];
+    // Exactly who it goes to, for a release (releaseTarget).
+    recipients?: { to: string[]; cc: string[] };
   },
-): Promise<{ resendId: string | null; repeated: boolean }> {
-  if (!project.email) throw new Error("No client email on file");
-  if (await findMessageByKey(project.id, relay.key)) return { resendId: null, repeated: true };
+): Promise<{ resendId: string | null; repeated: boolean; to: string[]; cc: string[] } | null> {
+  const { to, cc } = relay.recipients ?? threadRecipients(threadPeople(project), { reached: relay.reached });
+  if (!to.length) return null;
+  if (await findMessageByKey(project.id, relay.key)) return { resendId: null, repeated: true, to, cc };
   const rows = await listThreadRows(project.id);
   const current = threadSubject(rows.rows, rows.people);
   const subject = current ? `Re: ${current}` : clientSubject(relay.ownerSubject, undefined, threadLabel(project));
-  const html = await render(BrandedEmailLayout({ preview: subject, children: PipelineEmailTemplate({ body: relay.body }) }));
+  // The form key stays with the couple: links sent to a Cc open empty.
+  const body = cc.length ? withoutFormKey(relay.body, formKey(project.id)) : relay.body;
+  const html = await render(BrandedEmailLayout({ preview: subject, children: PipelineEmailTemplate({ body }) }));
   const files = relay.files?.files.length ? relay.files : undefined;
   try {
     const sent = await sendEmail({
-      to: project.email,
+      to,
+      cc,
       subject,
-      text: relay.body,
+      text: body,
       html,
       idempotencyKey: relay.key,
       recordFailure: false,
@@ -911,7 +1282,7 @@ export async function relayToClient(
         detail: relay.note,
       },
     });
-    return { resendId: sent.id, repeated: !!sent.repeated };
+    return { resendId: sent.id, repeated: !!sent.repeated, to, cc };
   } catch (err) {
     if (!(err instanceof EmailError) || err.reason !== "already-sent") throw err;
     // It went under this key before, with another body: recorded as sent, so
@@ -921,16 +1292,17 @@ export async function relayToClient(
       direction: "out",
       kind: "relay",
       fromAddr: resendFrom(),
-      toAddr: project.email,
+      toAddr: to.join(", "),
+      ccAddr: cc.join(", ") || undefined,
       subject,
-      bodyText: relay.body,
+      bodyText: body,
       idempotencyKey: relay.key,
       ownerMessageId: relay.ownerMessageId,
       attachments: files?.files,
       status: "sent",
       statusDetail: relay.note,
     });
-    return { resendId: null, repeated: true };
+    return { resendId: null, repeated: true, to, cc };
   }
 }
 
@@ -942,17 +1314,22 @@ export type ReleaseOutcome =
   | { kind: "released"; row: KeyedMessage | null; repeated: boolean }
   | { kind: "refused"; status: 409 | 422; error: string };
 
-// Sends a held reply of Julian's to the client (the Release button): his
-// reply held as unverified, for someone else in Cc, or for files Resend
-// refused. A reply already released answers as released, sending nothing.
-// One still quoting an alert is refused (409). Its files are listed again
-// (their links last an hour); past Resend's 30 days, or when one still can't
-// go, it is refused (422). It is relayed to the client only, with the held
-// copy's Message-ID as Julian's (and the held copy's note about an image left
-// out of the body), and the held copy then reads "Sent after review.", also
-// when an earlier press sent it but couldn't mark it. A failure to list,
-// download or send is thrown; one that may clear on its own as a network
-// failure, so the answer says to try again.
+// Sends a held reply of Julian's (the Release button): his reply held as
+// unverified, or for files Resend refused. A reply already released answers
+// as released, sending nothing. It goes only to the people it was held for
+// who are still on the project at that address (releaseTarget): To those in
+// its To still the client or the partner, Cc those in its Cc still on the Cc
+// list. A row with no To recorded goes to the client, and a hold for others
+// from before the people rule to the client's current address alone, as its
+// detail promised. With none of its To left, or one still quoting an alert,
+// it is refused (409). Its files are listed again (their links last an
+// hour); past Resend's 30 days, or when one still can't go, it is refused
+// (422). It is relayed with the held copy's Message-ID as Julian's (and the
+// held copy's note about an image left out of the body), and the held copy
+// then reads "Sent after review.", also when an earlier press sent it but
+// couldn't mark it. A failure to list, download or send is thrown; one that
+// may clear on its own as a network failure, so the answer says to try
+// again.
 export async function releaseHeldReply(messageId: string, projectId?: string): Promise<ReleaseOutcome> {
   const held = await getMessage(messageId);
   if (!held || held.direction !== "out" || held.kind !== "relay") return { kind: "not-found" };
@@ -964,7 +1341,18 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
     return { kind: "released", row: before, repeated: true };
   }
   if (held.status !== "unverified") return { kind: "not-found" };
-  if (!canRelease(held, Date.now(), held.projectId)) {
+  const project = await getThreadProject(held.projectId);
+  if (!project) return { kind: "not-found" };
+  const people = threadPeople(project);
+  const target = releaseTarget(held, people);
+  if (!target.to.length) {
+    return {
+      kind: "refused",
+      status: 409,
+      error: "Nobody it was held for is on the project at that address now. Write it in Compose.",
+    };
+  }
+  if (!canRelease(held, Date.now(), people, held.projectId)) {
     return {
       kind: "refused",
       status: 422,
@@ -975,8 +1363,6 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
   if (quotesAlert(body, alertsAddress())) {
     return { kind: "refused", status: 409, error: "This reply still has the alert's text in it. Write it in Compose instead." };
   }
-  const project = await getThreadProject(held.projectId);
-  if (!project) return { kind: "not-found" };
 
   let files: LoadedFiles | undefined;
   const list = storedFiles(held.attachments);
@@ -1006,6 +1392,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
     ownerMessageId: held.messageId,
     files,
     note: held.statusDetail?.includes(ALERT_FRAGMENTS.imageSkipped) ? ALERT_FRAGMENTS.imageSkipped : undefined,
+    recipients: { to: target.to, cc: target.cc },
   });
   await setMessageStatus(held.id, "dropped", "Sent after review.");
   return { kind: "released", row: await findMessageByKey(held.projectId, key), repeated: false };
@@ -1014,12 +1401,15 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
 // ── Alerts to Julian ──
 
 // Who an alert carries a message from, which decides its conversation in
-// Julian's Gmail: the client's reply (verified or held) and a portal post
-// join the client conversation; a second photographer's message (verified or
-// held, with their stored record) gets its own; a stranger's keeps the
-// "[Held for review]" subject.
+// Julian's Gmail: the client's or the partner's reply (`who`, verified or
+// held), a Cc person's (their address, verified or held) and a portal post
+// (named by its poster) join the couple's conversation; a second
+// photographer's message (verified or held, with their stored record) gets
+// its own; a stranger's keeps the "[Held for review]" subject.
 export type AlertAudience =
-  | { to: "client" | "client-held" | "stranger" | "portal" }
+  | { to: "client" | "client-held"; who?: "client" | "partner" }
+  | { to: "stranger" | "portal" }
+  | { to: "person" | "person-held"; email: string }
   | { to: "photographer" | "photographer-held"; photographer: ThreadPerson };
 
 export type AlertMessage = {
@@ -1033,15 +1423,18 @@ export type AlertMessage = {
   // A key of its own, in place of alert-<row id> (nothing is then saved
   // unless rowId is given too).
   key?: string;
-  // The sender's address, named only in a stranger's alert.
+  // The sender's address: named in a stranger's alert, and read for who
+  // posted in the portal (the client or the partner).
   from?: string;
   // The sender's own subject, read only when the thread has none.
   subject?: string;
   body: string;
-  // The carried message's own Message-ID.
+  // The carried message's own Message-ID, and the one it answers (read to
+  // tell the client's answer to a people notice).
   messageId?: string;
-  // The received email's files: attached for a verified client or
-  // photographer, named for the rest. `loaded` are files read already.
+  inReplyTo?: string;
+  // The received email's files: attached for a verified sender, named for
+  // the rest. `loaded` are files read already.
   files?: { emailId: string; files: ReceivedFile[] };
   loaded?: LoadedFiles;
   // A first line in place of the audience's own.
@@ -1051,23 +1444,43 @@ export type AlertMessage = {
   route?: string;
 };
 
+// The address a people notice named, when a message answers one: its
+// In-Reply-To is the notice's Message-ID, or its subject (prefixes
+// stripped) is the notice's, as the partner's portal reads these
+// (peopleNotices in src/lib/message-visibility.ts). Undefined otherwise.
+function noticeAnswered(rows: ThreadRow[], m: Pick<AlertMessage, "inReplyTo" | "subject">): string | undefined {
+  const ids = messageIds(m.inReplyTo);
+  const key = subjectKey(m.subject);
+  const notice = rows.find((r) => {
+    if (r.direction !== "out" || r.kind !== "update") return false;
+    const id = cleanMessageId(r.messageId);
+    return (!!id && ids.includes(id)) || (!!key && subjectKey(r.subject) === key);
+  });
+  return notice ? addressesIn(notice.subject)[0] : undefined;
+}
+
 // Tells Julian about a message on a project's thread. It reads the thread
 // once, for the subject, his ids and the people's names:
-//   - the client, held client and portal alerts go as "Re: <thread subject>"
-//     (with none: the sender's own subject, or "Re: <project label>"), with
-//     In-Reply-To and References from his ids (threadReferences), Reply-To
-//     the project's reply address, and From "<name> via the site";
+//   - the couple's conversation (the client's or the partner's reply, a Cc
+//     person's, held or not, and a portal post) goes as "Re: <thread
+//     subject>" (with none: the sender's own subject, or "Re: <project
+//     label>"), with In-Reply-To and References from his ids
+//     (threadReferences), Reply-To the project's reply address, From "<name>
+//     via the site", and a last line naming who an answer reaches (the
+//     client, the partner and the Cc list). The client's answer to a people
+//     notice says which address it was about, and to take them off first if
+//     they shouldn't get the answer;
 //   - a second photographer's goes as "<name> (second photographer) on
 //     <project label>: <their subject>", threaded under their earlier alerts
 //     only, with Reply-To their stored address;
 //   - a stranger's goes as "[Held for review] <their subject>", with no
 //     Reply-To and no thread headers.
-// Names come from the record, never the email (alertFromName). Files: a
-// verified sender's are attached; when they can't be read or sent, the alert
-// goes without them and names them, and Sentry gets a warning. Returns
-// Resend's id, saved on the row when given. A key Resend already took with
-// another body means the alert went: nothing more is sent or saved. Throws
-// EmailError when the alert doesn't go.
+// Names come from the record, never the email (alertFromName); a Cc person
+// is named by their address. Files: a verified sender's are attached; when
+// they can't be read or sent, the alert goes without them and names them,
+// and Sentry gets a warning. Returns Resend's id, saved on the row when
+// given. A key Resend already took with another body means the alert went:
+// nothing more is sent or saved. Throws EmailError when the alert doesn't go.
 export async function forwardToOwner(
   project: Pick<ThreadProject, "id" | "clientName" | "projectName">,
   m: AlertMessage,
@@ -1078,17 +1491,33 @@ export async function forwardToOwner(
   const label = threadLabel(project);
   const first = clientFirst(people.client);
   const audience = m.audience;
-  const held = audience.to === "client-held" || audience.to === "photographer-held";
+  const held = audience.to === "client-held" || audience.to === "photographer-held" || audience.to === "person-held";
   // Why a held message is held: its From line named more than one address
   // (nothing to confirm), or Resend couldn't verify the address.
   const why = m.single === false ? `its ${ALERT_FRAGMENTS.manyAddresses}` : ALERT_FRAGMENTS.couldNotVerify;
   const photographer = "photographer" in audience ? audience.photographer : undefined;
-  const name = photographer ? alertSenderName(photographer, "photographer") : alertSenderName(people.client, "client");
-  const whose = photographer ? name : first;
+  const ccPerson = "email" in audience ? addressOf(audience.email) : undefined;
+  // Which of the couple wrote: the partner when the audience says so, or a
+  // portal post's poster is the partner's address.
+  const partner =
+    (audience.to === "client" || audience.to === "client-held"
+      ? audience.who === "partner"
+      : audience.to === "portal" && personFor(m.from, people) === "partner") && people.partner
+      ? people.partner
+      : undefined;
+  const name = photographer
+    ? alertSenderName(photographer, "photographer")
+    : ccPerson
+      ? alertSenderName({ email: ccPerson }, "cc")
+      : partner
+        ? alertSenderName(partner, "partner")
+        : alertSenderName(people.client, "client");
+  // How the files line and the confirm button name the sender.
+  const whose = photographer ? name : ccPerson ? ccPerson : partner ? partnerFirst(partner) : first;
 
   // The files: attached for a verified sender when they can be read.
   const names = (m.loaded?.files ?? m.files?.files ?? []).map((f) => f.filename);
-  const attachable = audience.to === "client" || audience.to === "photographer";
+  const attachable = audience.to === "client" || audience.to === "person" || audience.to === "photographer";
   const loaded = m.loaded ?? (attachable && m.files?.files.length ? await alertFiles(m.files, route) : null);
   const list = names.join(", ");
   // A held message's files go to Julian on "It's from" only when they could
@@ -1108,6 +1537,7 @@ export async function forwardToOwner(
 
   let subject: string;
   let firstLine: string;
+  let aboveLast: string | undefined;
   let lastLine: string | undefined;
   let replyTo: string | undefined;
   let headers: Record<string, string> | undefined;
@@ -1132,13 +1562,28 @@ export async function forwardToOwner(
     const own = stripSubjectPrefixes(m.subject);
     const emailed = audience.to !== "portal" && !!own && !answersAlert(m.subject);
     subject = `Re: ${current ?? (emailed ? own : label)}`;
+    // Who an answer reaches (a relay with nobody reached): the couple in To,
+    // the Cc list in Cc.
+    const reaches = threadRecipients(people);
+    const couple = peopleNames(people, reaches.to) || first;
+    const everyone = peopleNames(people, reaches.to, reaches.cc) || first;
+    // The client's answer to a people notice.
+    const about =
+      (audience.to === "client" || audience.to === "client-held") && !partner ? noticeAnswered(read.rows, m) : undefined;
     firstLine =
       audience.to === "client-held"
-        ? `${ALERT_FRAGMENTS.unverified} ${name}'s address sent this, but ${why}. Replying still goes to ${first} at their saved address.`
-        : audience.to === "portal"
-          ? `${name} wrote in the portal on ${label}:`
-          : `${name} replied on ${label}:`;
-    lastLine = `${ALERT_FRAGMENTS.replyGoesTo}${first} from the studio address, on the thread.`;
+        ? `${ALERT_FRAGMENTS.unverified} ${name}'s address sent this, but ${why}. Replying still goes to ${couple} at their saved address.`
+        : audience.to === "person-held"
+          ? `${ALERT_FRAGMENTS.unverified} ${ccPerson} sent this, but ${why}.`
+          : audience.to === "person"
+            ? `${ccPerson}${ALERT_FRAGMENTS.onCcList}${label}:`
+            : audience.to === "portal"
+              ? `${name} wrote in the portal on ${label}:`
+              : about
+                ? `${first}${ALERT_FRAGMENTS.answeredNote}${about}:`
+                : `${name} replied on ${label}:`;
+    if (about) aboveLast = `Take ${about}${ALERT_FRAGMENTS.takeOffFirst}`;
+    lastLine = `${ALERT_FRAGMENTS.replyGoesTo}${everyone} from the studio address, on the thread.`;
     const token = await ensureReplyToken(project.id);
     replyTo = token ? replyAddress(token) : undefined;
     headers = threadHeaders(threadReferences(read.rows, { to: "owner", senderId: m.messageId }, people));
@@ -1152,6 +1597,7 @@ export async function forwardToOwner(
       ...(filesLine ? ["", filesLine] : []),
       "",
       `${ALERT_FRAGMENTS.openThread}${m.origin}/admin/projects/${project.id}?tab=messages`,
+      ...(aboveLast ? [aboveLast] : []),
       ...(lastLine ? [lastLine] : []),
     ].join("\n");
   const key = m.key ?? (m.rowId ? `alert-${m.rowId}` : undefined);
@@ -1218,9 +1664,12 @@ async function alertFiles(files: { emailId: string; files: ReceivedFile[] }, rou
 }
 
 // After Julian confirms a held message is from who it names ("It's from …"),
-// its files go to him in one follow-up that joins the conversation (key
-// alert-files-<row id>). Past Resend's 30 days, over OWNER_FILES_MAX_BYTES,
-// or when a file can't be read or sent (a busy Resend is asked again first),
+// its files go to him in one follow-up (key alert-files-<row id>) that names
+// whoever wrote, read from the project as it is now: the client's or the
+// partner's joins the couple's conversation, as does a Cc person's (named by
+// address); a second photographer's joins theirs. Past Resend's 30 days, over
+// OWNER_FILES_MAX_BYTES, when a file can't be read or sent (a busy Resend is
+// asked again first), or when the sender is no longer on the project,
 // nothing goes, the answer names the files not sent, and Sentry gets a
 // warning; the message stays confirmed either way. Mail to julian@ (kind
 // direct) reached his Gmail with its files, so it gets none.
@@ -1247,7 +1696,13 @@ export async function sendConfirmedFiles(
     if (!project) return notSent(() => Sentry.captureMessage("A confirmed message's project is gone", { level: "warning", tags }));
     const people = threadPeople(project);
     const from = addressOf(message.fromAddr ?? "");
-    const photographer = people.photographers.find((p) => addressOf(p.email) === from);
+    const role = personFor(from, people);
+    const photographer = role === "photographer" ? people.photographers.find((p) => addressOf(p.email) === from) : undefined;
+    if (!role || (role === "photographer" && !photographer)) {
+      return notSent(() =>
+        Sentry.captureMessage("A confirmed message's sender isn't on the project now", { level: "warning", tags }),
+      );
+    }
     const emailId = message.resendId;
     const load = await withRetry(() => loadReceivedFiles(emailId, files, OWNER_FILES_MAX_BYTES));
     if (load.kind === "refused") {
@@ -1256,9 +1711,20 @@ export async function sendConfirmedFiles(
     if (load.kind === "never") {
       return notSent(() => Sentry.captureMessage("A confirmed message's files can't go by email", { level: "warning", tags }));
     }
-    const name = photographer ? alertSenderName(photographer, "photographer") : alertSenderName(people.client, "client");
+    const audience: AlertAudience = photographer
+      ? { to: "photographer", photographer }
+      : role === "cc"
+        ? { to: "person", email: from }
+        : { to: "client", who: role === "partner" ? "partner" : "client" };
+    const name = photographer
+      ? alertSenderName(photographer, "photographer")
+      : role === "cc"
+        ? from
+        : role === "partner" && people.partner
+          ? alertSenderName(people.partner, "partner")
+          : alertSenderName(people.client, "client");
     await forwardToOwner(project, {
-      audience: photographer ? { to: "photographer", photographer } : { to: "client" },
+      audience,
       key: `alert-files-${message.id}`,
       subject: message.subject,
       body: "",
@@ -1274,6 +1740,9 @@ export async function sendConfirmedFiles(
   }
 }
 
+// An alert to Julian from the site (a bounce, a complaint, a suppression).
+// Its key keeps it to once: Resend answering that the key went already, with
+// another body, means it went, so a repeated event never fails the webhook.
 async function alertOwner(email: {
   subject: string;
   text: string;
@@ -1282,7 +1751,12 @@ async function alertOwner(email: {
   idempotencyKey?: string;
 }) {
   const settings = await getSiteSettings();
-  await sendEmail({ to: ownerAddress(settings), ...email, sender: "site" });
+  try {
+    await sendEmail({ to: ownerAddress(settings), ...email, sender: "site" });
+  } catch (err) {
+    if (err instanceof EmailError && err.reason === "already-sent") return;
+    throw err;
+  }
 }
 
 // A received email as Resend's retrieve endpoint gives it, with its HTML

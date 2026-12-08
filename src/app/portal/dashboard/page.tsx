@@ -15,8 +15,11 @@ import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 
 // The portal home: a menu of the signed-in person's projects, grouped by
 // photographic category (umbrella) in the same card style as the services /
-// galleries pages. Bundled projects are pulled into their own accent group so
-// the linked relationship is obvious.
+// galleries pages. Their own projects come first, then the ones they're the
+// partner on (listPortalProjects); each opens in the role the person has on
+// it. Bundled projects are pulled into their own accent group so the linked
+// relationship is obvious; a partner sees a bundle with only the projects
+// they're on, and can link or unlink only those.
 export const metadata: Metadata = {
   title: "Your projects",
   robots: { index: false, follow: false },
@@ -79,9 +82,9 @@ export default async function PortalProjectsMenuPage() {
   if (!session) redirect("/portal");
   const all = await listPortalProjects(session.email);
   const facts = await portalStageFacts(all);
-  // Owner projects drive the existing bundle/category grouping + owner actions;
-  // projects shared with this viewer (as a second photographer) render in their
-  // own read-only group.
+  // Projects the viewer owns, as the client or the partner, drive the
+  // bundle/category grouping and the owner actions; projects shared with this
+  // viewer (as a second photographer) render in their own read-only group.
   const projects = all.filter((p) => p.viewerRole === "owner");
   const shared = all.filter((p) => p.viewerRole === "collaborator");
 

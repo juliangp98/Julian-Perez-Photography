@@ -2,7 +2,11 @@
 
 // Links two or more of one person's projects into a bundle (e.g. "Wedding +
 // Engagement") or unlinks one. Used by the portal and the admin project page
-// via `endpoint`; both routes keep a bundle within a single person.
+// via `endpoint`; both routes keep a bundle within a single client. A refusal
+// shows the route's own reason (projects under two clients, or a project
+// that isn't the person's any more); a server failure, or an answer with no
+// reason, shows the general line. "Linked." and "Unlinked." show only when
+// the route saved it.
 
 import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
@@ -11,6 +15,8 @@ import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 
 type Project = { id: string; title: string; bundleLabel?: string };
+
+const FAILED = "Couldn’t update. Try again.";
 
 const SUGGESTED = [
   "Wedding + Engagement",
@@ -30,7 +36,7 @@ export default function PortalBundles({
   const [selected, setSelected] = useState<string[]>([]);
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   const [done, setDone] = useState("");
 
   // Existing bundles among these projects, grouped by label — surfaced in the
@@ -53,7 +59,7 @@ export default function PortalBundles({
 
   async function post(body: unknown, doneText: string) {
     setBusy(true);
-    setError(false);
+    setError("");
     setDone("");
     try {
       const res = await fetch(endpoint, {
@@ -61,13 +67,18 @@ export default function PortalBundles({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        // A refusal's reason; a server failure reads as the general line.
+        const data = res.status < 500 ? await res.json().catch(() => null) : null;
+        setError(typeof data?.error === "string" && data.error ? data.error : FAILED);
+        return;
+      }
       setSelected([]);
       setLabel("");
       setDone(doneText);
       router.refresh();
     } catch {
-      setError(true);
+      setError(FAILED);
     } finally {
       setBusy(false);
     }
@@ -182,7 +193,7 @@ export default function PortalBundles({
           <FormStatus
             state={error ? "error" : done ? "ok" : "idle"}
             ok={done}
-            error="Couldn’t update. Try again."
+            error={error}
             className="mt-3 block"
           />
         </div>

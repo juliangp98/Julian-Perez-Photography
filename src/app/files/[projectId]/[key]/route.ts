@@ -5,9 +5,9 @@
 //
 // Who may open what follows the portal's own read rules: the owner, signed in
 // to the admin, opens any of a project's files; a portal session opens what
-// getProjectForViewer gives that email (the project's client its links and
-// files, a second photographer the kinds meant for them plus the questionnaire
-// uploads they shoot from). Anyone else, an unknown key and a file storage no
+// getProjectForViewer gives that email (the project's client or partner its
+// links and files, a second photographer the kinds meant for them plus the
+// questionnaire uploads they shoot from). Anyone else, an unknown key and a file storage no
 // longer has all get the same 404. A visitor with no session is sent to sign
 // in, and comes back here.
 //
@@ -65,7 +65,7 @@ async function viewerOf(): Promise<Viewer | null> {
 
 // The project as the viewer may see it, and whether its questionnaire answers'
 // files are theirs to open: the owner's and a second photographer's are, the
-// client's own aren't, since anyone can submit answers matched to a client's
+// couple's own aren't, since anyone can submit answers matched to a client's
 // email. Throws when the store can't be read.
 async function projectFor(
   viewer: Viewer,

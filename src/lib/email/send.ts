@@ -5,11 +5,18 @@
 // to clients on a project's thread comes from Julian (resendFrom); the site's
 // alerts to him from noreply@ (alertsFrom), or under the name of whoever's
 // message an alert carries (siteFrom). Mail with no thread row (a sign-in
-// link, an invite) comes from noreply@ too: a site send from Julian's address
-// is told from his own writing only by the Message-ID its row keeps, so one
-// with no row would pass as his if re-sent to a thread address. Every send
-// carries the site's marker header, so one that comes back in is never sent
-// on, and none goes to the site's own reply addresses.
+// link, an invite, the partner's portal invite) comes from noreply@ too: a
+// site send from Julian's address is told from his own writing only by the
+// Message-ID its row keeps, so one with no row would pass as his if re-sent
+// to a thread address. Every send carries the site's marker header, so one
+// that comes back in is never sent on, and none goes to the site's own reply
+// addresses in To, Cc or Bcc.
+//
+// To and Cc carry bare addresses only (addressed in
+// src/lib/email/addressing.ts): one To goes as a string, and a send with no Cc
+// carries no Cc at all, so its payload is the same as before Cc existed.
+// Under the safety redirect the send goes to the redirect address alone,
+// without its Cc and Bcc.
 //
 // A send with an idempotency key goes once: a row already holding the key
 // means it went, so it isn't sent again, and Resend's answer to a key reused
@@ -18,12 +25,15 @@
 // A send on a project's thread gets the project's reply address, the
 // In-Reply-To and References that keep the conversation together in the
 // client's mailbox and in Julian's Gmail (src/lib/email/thread-mail.ts), and,
-// when asked, the conversation's subject ("Re: <thread subject>"). It is
-// recorded in client_messages, failures included unless the caller keeps its
-// own record of them.
+// when asked, the conversation's subject ("Re: <thread subject>"). A send that
+// carries a Cc names only the ids the site and Julian made, so the couple's
+// own Message-IDs never reach a Cc mailbox. It is recorded in
+// client_messages with the To and Cc it was meant for, failures included
+// unless the caller keeps its own record of them.
 
 import { Resend, type CreateEmailOptions } from "resend";
 import * as Sentry from "@sentry/nextjs";
+import { addressed } from "./addressing";
 import { alertsFrom, resendFrom, siteFrom } from "./email-helpers";
 import { addressOf, inboundDomain, replyAddress, SITE_MAIL_HEADER } from "./inbound";
 import { lateIdRow, threadHeaders, threadReferences, threadSubject, type ThreadRow } from "./thread-mail";
@@ -62,7 +72,9 @@ export function describeEmailFailure(err: unknown): string {
 }
 
 export type OutgoingEmail = {
+  // Bare addresses only, never with a name.
   to: string | string[];
+  cc?: string | string[];
   subject: string;
   text: string;
   html?: string;
@@ -160,6 +172,7 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
     }
     console.log("[email] Resend not configured; would have sent:", {
       to: email.to,
+      ...(email.cc ? { cc: email.cc } : {}),
       subject,
       text: email.text,
     });
@@ -173,11 +186,15 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
   }
 
   const resend = new Resend(apiKey);
-  const envelope = email.thread ? await threadEnvelope(resend, email.thread) : {};
+  const redirect = safetyRecipient();
+  // Whether the send goes out with a Cc (never under the redirect), which
+  // decides the ids its thread headers may name.
+  const withCc = !!addressed({ to: email.to, cc: email.cc, subject }, redirect).cc;
+  const envelope = email.thread ? await threadEnvelope(resend, email.thread, withCc) : {};
   if (email.thread?.subject === "thread" && envelope.subject) subject = oneLine(`Re: ${envelope.subject}`);
   const replyTo = envelope.replyTo ?? email.replyTo;
   const headers: Record<string, string> = { ...email.headers, ...envelope.headers, [SITE_MAIL_HEADER]: "site" };
-  const redirect = safetyRecipient();
+  const recipients = addressed({ to: email.to, cc: email.cc, bcc: email.bcc, subject }, redirect);
   const payload: CreateEmailOptions = {
     from:
       email.sender === "site" || !email.thread
@@ -185,15 +202,19 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
           ? siteFrom(email.fromName)
           : alertsFrom()
         : resendFrom(),
-    to: redirect ?? email.to,
-    subject: redirect ? `[preview → ${[email.to].flat().join(", ")}] ${subject}` : subject,
+    to: recipients.to,
+    subject: recipients.subject,
     text: email.text,
+    ...(recipients.cc ? { cc: recipients.cc } : {}),
     ...(email.html ? { html: email.html } : {}),
     ...(replyTo ? { replyTo } : {}),
-    ...(email.bcc && !redirect ? { bcc: email.bcc } : {}),
+    ...(recipients.bcc ? { bcc: recipients.bcc } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
     ...(email.attachments ? { attachments: email.attachments } : {}),
   };
+  // The To and Cc it was meant for, as the row records them.
+  const listed = (value: string | string[] | undefined) =>
+    [value ?? []].flat().map((a) => a.trim()).filter(Boolean).join(", ") || undefined;
 
   const record = (fields: { resendId?: string; status: "sent" | "failed"; statusDetail?: string }) =>
     email.thread &&
@@ -205,7 +226,8 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
       aiDrafted: email.thread.aiDrafted,
       ownerMessageId: email.thread.ownerMessageId,
       fromAddr: payload.from,
-      toAddr: [email.to].flat().join(", "),
+      toAddr: listed(email.to),
+      ccAddr: listed(email.cc),
       subject,
       bodyText: email.text,
       inReplyTo: headers["In-Reply-To"],
@@ -224,7 +246,7 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
 
   try {
     // A send to the site's own reply address would come straight back in.
-    if (toOwnAddress([email.to, email.bcc ?? []].flat())) {
+    if (toOwnAddress([email.to, email.cc ?? [], email.bcc ?? []].flat())) {
       throw new EmailError("own-address", "addressed to the site's own reply address");
     }
     const sent = await deliver(resend, payload, email.idempotencyKey);
@@ -270,9 +292,17 @@ type Envelope = { replyTo?: string; headers?: Record<string, string>; subject?: 
 // next email, in three independent parts: the reply token, the thread's rows
 // and ids, and the late Message-ID of its newest send. Best effort: a failure
 // in one never drops the others, and the email goes without what failed
-// rather than not at all, so reply+ is always kept when it can be.
-async function threadEnvelope(resend: Resend, thread: NonNullable<OutgoingEmail["thread"]>): Promise<Envelope> {
-  const [replyTo, conversation] = await Promise.all([threadReplyTo(thread.projectId), threadConversation(resend, thread)]);
+// rather than not at all, so reply+ is always kept when it can be. `withCc`
+// says the email goes out with a Cc.
+async function threadEnvelope(
+  resend: Resend,
+  thread: NonNullable<OutgoingEmail["thread"]>,
+  withCc: boolean,
+): Promise<Envelope> {
+  const [replyTo, conversation] = await Promise.all([
+    threadReplyTo(thread.projectId),
+    threadConversation(resend, thread, withCc),
+  ]);
   return { replyTo, ...conversation };
 }
 
@@ -289,11 +319,13 @@ async function threadReplyTo(projectId: string): Promise<string | undefined> {
   }
 }
 
-// In-Reply-To and References for mail to the client, and the thread subject,
-// from the caller's read of the thread or a fresh one.
+// In-Reply-To and References for mail to the couple (with only the site's
+// and Julian's ids when it carries a Cc), and the thread subject, from the
+// caller's read of the thread or a fresh one.
 async function threadConversation(
   resend: Resend,
   thread: NonNullable<OutgoingEmail["thread"]>,
+  withCc: boolean,
 ): Promise<Pick<Envelope, "headers" | "subject">> {
   let read: ThreadRead;
   try {
@@ -305,7 +337,7 @@ async function threadConversation(
   const rows = await withLateId(resend, read);
   try {
     return {
-      headers: threadHeaders(threadReferences(rows, { to: "client" }, read.people)),
+      headers: threadHeaders(threadReferences(rows, { to: "client", cc: withCc }, read.people)),
       subject: threadSubject(rows, read.people),
     };
   } catch (err) {

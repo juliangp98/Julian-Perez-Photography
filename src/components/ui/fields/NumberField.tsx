@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Field, { controlClass, errorId } from "./Field";
+import Field, { controlClass, describedBy } from "./Field";
 
 // Numeric input. Defaults to a non-negative integer (guest counts etc.) —
 // strips anything but digits so a stray "-" or "e" can't slip through.
@@ -45,7 +45,7 @@ export default function NumberField({
         }
         placeholder={placeholder}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId(id) : undefined}
+        aria-describedby={describedBy(id, { error, help })}
         className={controlClass(!!error)}
       />
     </Field>

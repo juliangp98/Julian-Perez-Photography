@@ -77,7 +77,17 @@ export type Fakes = {
     messageIds?: boolean | Record<string, string | null>;
     // How long each GET /emails/:id is held before it answers.
     emailGetDelayMs?: number;
+    // The last_event GET /emails/:id answers per email id, in place of
+    // "delivered" (the daily check reads it). Naming it replaces the whole
+    // map.
+    lastEvents?: Record<string, string>;
   }): Promise<void>;
+  // Clears everything the stand-ins hold (DELETE /__calls): the record of
+  // calls, the sends and the idempotency keys Resend's stand-in remembers,
+  // received mail, the script and the Blob files, as a day later when
+  // Resend's keys have expired. Earlier sends then answer GET /emails/:id
+  // with 404.
+  reset(): Promise<void>;
   // Seeds a received email as GET /emails/receiving/:id answers it. Besides
   // Resend's own fields it may carry `listing` (its files, each with
   // `content` as base64 and an optional `downloadStatus`), `rawText` (the raw
@@ -177,6 +187,10 @@ export const test = base.extend<{
       blobs: async () => (await ctx.get("/__blobs")).json(),
       seedBlob: async (record) => {
         const res = await ctx.post("/__blobs", { data: record });
+        expect(res.ok(), await res.text()).toBe(true);
+      },
+      reset: async () => {
+        const res = await ctx.delete("/__calls");
         expect(res.ok(), await res.text()).toBe(true);
       },
     });

@@ -1,7 +1,10 @@
 // The one next step on a project, for the owner: worked out from where the
 // project stands with rules, not AI, and shown at the top of the project page
 // with one button. A step that waits on the client says so, and its button is
-// the thing to do meanwhile (or none). Pure, so the page and the specs share it.
+// the thing to do meanwhile (or none). The couple's writing counts whoever of
+// them wrote (the client or the partner), and the steps name the client by
+// their first name, as the Today list does; only a held email's detail names
+// whoever of them sent it. Pure, so the page and the specs share it.
 
 import {
   CLIENT_STATUS_TERMINAL,
@@ -60,12 +63,18 @@ export type NextStepProject = {
   questionnaireSnapshot?: string;
   documents?: { type?: string; uploadedBy?: string; dueAt?: string; paidAt?: string }[];
   calls?: { discovery?: { heldAt?: string; notes?: string; answers?: Record<string, string> } };
-  // When each side last wrote (the conversation only, as the board counts it).
+  // When each side last wrote (the conversation only, as the board counts it:
+  // the couple's own writing, the client's or the partner's, and Julian's to
+  // them).
   lastInAt?: string;
   lastOutAt?: string;
-  // When the client's newest email that couldn't be verified came, held
-  // for the owner to check (heldFromClient).
+  // When the newest email from the client's or the partner's address that
+  // couldn't be verified came, held for the owner to check (heldFromClient).
   lastHeldAt?: string;
+  // Who of the couple sent that email, by first name, when it wasn't the
+  // client (the partner's). The step's detail names them; its title and key
+  // stay the client's, as Today's row.
+  heldFrom?: string;
   // The Today rows marked handled or snoozed (src/lib/today.ts): a client's
   // message marked handled there needs no answer here either.
   todayDismissed?: Record<string, string>;
@@ -189,8 +198,8 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       : undefined;
   const overdue = !!nextDue?.dueAt && DAY.test(nextDue.dueAt) && nextDue.dueAt < today;
 
-  // The client wrote last and hasn't had an answer, unless their message was
-  // marked handled (or snoozed) on the Today list.
+  // The client (or the partner) wrote last and hasn't had an answer, unless
+  // that message was marked handled (or snoozed) on the Today list.
   const unanswered =
     !!p.lastInAt &&
     (!p.lastOutAt || p.lastInAt > p.lastOutAt) &&
@@ -201,15 +210,15 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     action: { label: "Write a reply", href: `${page}?tab=messages#compose` },
     handled: replyKey(p.lastInAt ?? ""),
   });
-  // An email from the client's address that couldn't be verified, newer
-  // than anything since (heldWaiting in today.ts, as the Today list's
-  // held-reply row, which it shares): the owner checks it's theirs before
-  // answering.
+  // An email from the client's or the partner's address that couldn't be
+  // verified, newer than anything since (heldWaiting in today.ts, as the
+  // Today list's held-reply row, which it shares): the owner checks it's
+  // theirs before answering.
   const held = (closedAt?: string) =>
     heldWaiting(p, closedAt) && !hiddenByMark(p.todayDismissed?.[heldKey(p.lastHeldAt ?? "")], today);
   const check = (): NextStep => ({
     title: `Check ${first}'s held reply`,
-    detail: `It came from ${first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but it couldn't be verified. Check on the thread that it's theirs.`,
+    detail: `It came from ${p.heldFrom ?? first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but it couldn't be verified. Check on the thread that it's theirs.`,
     action: { label: "Open the thread", href: tab("messages") },
     handled: heldKey(p.lastHeldAt ?? ""),
   });

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import Field, { controlClass, errorId } from "./Field";
+import Field, { controlClass, describedBy } from "./Field";
 
 // Plain text/url input on the shared chrome. Smart variants (phone, email,
 // budget, date, location) live in their own files.
@@ -47,7 +47,7 @@ export default function TextField({
         autoComplete={autoComplete}
         maxLength={maxLength}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId(id) : undefined}
+        aria-describedby={describedBy(id, { error, help })}
         className={controlClass(!!error)}
       />
     </Field>

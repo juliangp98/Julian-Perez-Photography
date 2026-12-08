@@ -1,10 +1,24 @@
 // POST /api/admin/send-email: the owner sends an edited pipeline email to a
-// project's client. The recipient comes from the record, never the body; the
+// project's client. To comes from the record, never the body: the client and
+// the partner (threadRecipients), even when the thread can't be read. Cc is
+// the project's saved list, or the send's own list from the body, each
+// address checked first (peopleRefusal: not the client's, the partner's or
+// the studio's own; a second photographer may be copied once, never kept);
+// a refusal names the address and nothing is sent. With anyone in Cc the
+// body's form links lose the project's key (withoutFormKey), so the forms
+// open empty for everyone on it, and the answer says so (`unkeyed`). The
 // owner gets a copy where his alerts go (ownerAddress), and the response says
 // whether it left and why not. Once it has gone, the template it started from
 // moves the project on: its status, its next follow-up, the date hold
 // (applySendEffects in src/lib/email/apply-send.ts). The response says what
 // moved.
+//
+// `keep` names Cc addresses to save on the project once the email has gone,
+// each through savePeople (src/lib/email/people-change.ts) under its own key
+// (<idempotencyKey>-<hash of the address>), so a retried send saves and tells
+// the client once. A refusal (the list filled since the page was drawn, the
+// people SQL not run yet) or a failed save is reported per address in
+// `kept`, and never undoes the send.
 //
 // One conversation per project: when the thread has a subject (threadSubject
 // in src/lib/email/thread-mail.ts), the email goes as "Re: <thread subject>"
@@ -24,12 +38,20 @@ import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { getClientFull } from "@/lib/clients";
 import { getSiteSettings } from "@/lib/content";
+import { normalizeEmail } from "@/lib/field-format";
+import { formKey } from "@/lib/form-key";
 import { listThreadRows, type ThreadRead } from "@/lib/messages";
+import { CC_MAX } from "@/lib/people-limits";
+import { peopleRefusal, projectPeople, threadRecipients } from "@/lib/project-people";
+import { withoutFormKey } from "@/lib/project-links";
 import { EMAIL_TEMPLATES, unfilledParts } from "@/lib/email/email-pipeline";
 import { applySendEffects } from "@/lib/email/apply-send";
 import { ownerAddress } from "@/lib/email/notify";
 import { sendEmail, EmailError, describeEmailFailure, type SendResult } from "@/lib/email/send";
-import { threadSubject } from "@/lib/email/thread-mail";
+import { peopleNames, threadSubject } from "@/lib/email/thread-mail";
+import { studioMatch } from "@/lib/email/email-helpers";
+import { mailHash } from "@/lib/email/inbound";
+import { savePeople } from "@/lib/email/people-change";
 import {
   BrandedEmailLayout,
   PipelineEmailTemplate,
@@ -37,34 +59,65 @@ import {
 
 const TEMPLATE_IDS = EMAIL_TEMPLATES.map((t) => t.id) as [string, ...string[]];
 
-const schema = z.object({
-  projectId: z.string().min(1),
-  // The template the email started from, when there was one. Sending applies
-  // what that template does to the project.
-  templateId: z.enum(TEMPLATE_IDS).optional(),
-  // The subject typed in Compose. Used only with `newSubject`, or when the
-  // thread has no subject yet.
-  subject: z.string().max(300).optional(),
-  // Start a new conversation under the typed subject instead of answering
-  // under the thread's.
-  newSubject: z.boolean().optional(),
-  body: z.string().min(1).max(20000),
-  // One per composed message, so a retried or double-clicked send goes once.
-  idempotencyKey: z.string().uuid().optional(),
-  // It began as an AI draft, so it's never taken as a sample of Julian's
-  // own writing.
-  aiDrafted: z.boolean().optional(),
-});
+// An address as Compose posts it: any text, since whether it's one plain
+// address is a refusal with its reason.
+const address = z.string().trim().min(1).max(320);
+const same = (a: string) => normalizeEmail(a);
+
+const schema = z
+  .object({
+    projectId: z.string().min(1),
+    // The template the email started from, when there was one. Sending applies
+    // what that template does to the project.
+    templateId: z.enum(TEMPLATE_IDS).optional(),
+    // The subject typed in Compose. Used only with `newSubject`, or when the
+    // thread has no subject yet.
+    subject: z.string().max(300).optional(),
+    // Start a new conversation under the typed subject instead of answering
+    // under the thread's.
+    newSubject: z.boolean().optional(),
+    body: z.string().min(1).max(20000),
+    // One per composed message, so a retried or double-clicked send goes once.
+    idempotencyKey: z.string().uuid().optional(),
+    // It began as an AI draft, so it's never taken as a sample of Julian's
+    // own writing.
+    aiDrafted: z.boolean().optional(),
+    // This send's Cc. Absent: the project's saved list.
+    cc: z.array(address).max(CC_MAX).optional(),
+    // Addresses in `cc` to save on the project's Cc list once it has gone.
+    keep: z.array(address).max(CC_MAX).optional(),
+  })
+  // Keeping an address saves it and emails the client, once per send: that
+  // needs the send's key, and the address in its Cc.
+  .refine((d) => !d.keep?.length || !!d.idempotencyKey)
+  .refine((d) => !d.keep?.length || d.keep.every((k) => d.cc?.some((c) => same(c) === same(k))));
+
+// What happened to one kept address.
+type Kept = { email: string; saved: boolean; notice: "sent" | "failed" | "none"; reason?: string };
 
 export const POST = defineRoute({
   route: "admin/send-email",
   auth: "admin",
   schema,
   rateLimit: { max: 20, windowMs: 10 * 60 * 1000 },
-  run: async ({ projectId, templateId, subject: typed, newSubject = false, body, idempotencyKey, aiDrafted }) => {
+  run: async ({ projectId, templateId, subject: typed, newSubject = false, body, idempotencyKey, aiDrafted, cc, keep }) => {
     const record = await getClientFull(projectId);
     if (!record) return apiError(404, "That project wasn't found.");
     if (!record.email) return apiError(409, "No email on file for this client.");
+    const settings = await getSiteSettings();
+
+    // Who it goes to, from the record: To the client and the partner, Cc this
+    // send's list or the saved one. Each Cc address is checked before
+    // anything goes; the list's count is savePeople's, after the send.
+    const people = projectPeople(record);
+    const kept = new Set((keep ?? []).map(same));
+    const copied = [...new Set((cc ?? people.cc).map(same))];
+    const studio = studioMatch(settings);
+    for (const a of copied) {
+      const reason = peopleRefusal(a, "cc", record, studio, { count: false, photographer: kept.has(a) });
+      if (reason) return apiError(422, `${a}: ${reason}`);
+    }
+    const recipients = threadRecipients(people, { cc: copied });
 
     // The thread, read once: its subject decides what this email goes under,
     // and sendEmail builds the reply headers from the same read. Without it
@@ -90,23 +143,26 @@ export const POST = defineRoute({
     const unfilled = unfilledParts(onThread ? body : `${own}\n${body}`);
     if (unfilled.length) return apiError(422, `Fill these in first: ${unfilled.join(", ")}.`);
     let subject = onThread ? `Re: ${current}` : own;
+    // With anyone in Cc, the project's form links go without their key.
+    const text = recipients.cc.length ? withoutFormKey(body, formKey(projectId)) : body;
+    const unkeyed = text !== body;
 
     let sent: SendResult;
     try {
-      const settings = await getSiteSettings();
       const html = await render(
         BrandedEmailLayout({
           preview: subject,
-          children: PipelineEmailTemplate({ body }),
+          children: PipelineEmailTemplate({ body: text }),
         }),
       );
       sent = await sendEmail({
-        to: record.email,
+        to: recipients.to,
+        cc: recipients.cc,
         replyTo: settings.contactEmail,
         bcc: ownerAddress(settings),
         subject,
         html,
-        text: body,
+        text,
         idempotencyKey,
         thread: {
           projectId,
@@ -147,14 +203,45 @@ export const POST = defineRoute({
       };
     }
 
+    // The addresses to keep, one at a time, each under its own key. Nothing
+    // here undoes the send.
+    const keptOut: Kept[] = [];
+    // The project as each save left it, so the next one checks against it.
+    let latest = record;
+    for (const a of copied.filter((c) => kept.has(c))) {
+      try {
+        const out = await savePeople(
+          latest,
+          { action: "add-cc", email: a },
+          { route: "admin/send-email", key: `${idempotencyKey}-${mailHash(a) ?? a}` },
+        );
+        if (out.ok) {
+          latest = { ...latest, partnerEmail: out.partnerEmail ?? undefined, ccEmails: out.ccEmails };
+          keptOut.push({ email: a, saved: true, notice: out.notice, ...(out.reason ? { reason: out.reason } : {}) });
+        } else {
+          keptOut.push({ email: a, saved: false, notice: "none", reason: out.error });
+        }
+      } catch (err) {
+        Sentry.captureException(err, { tags: { route: "admin/send-email", stage: "keep" }, level: "warning" });
+        keptOut.push({ email: a, saved: false, notice: "none", reason: "Couldn't save it. Add it on the Details tab" });
+      }
+    }
+    const sentTo = {
+      to: recipients.to,
+      cc: recipients.cc,
+      names: peopleNames(people, recipients.to),
+      unkeyed,
+      kept: keptOut,
+    };
+
     // The email has gone either way; a project that couldn't be updated is
     // reported, not surfaced as a failed send.
     const template = EMAIL_TEMPLATES.find((t) => t.id === templateId);
-    if (!template) return { ok: true, sent: true, id, subject };
+    if (!template) return { ok: true, sent: true, id, subject, ...sentTo };
     const { moved, notMoved } = await applySendEffects(record, template, {
       note: `${template.name} sent`,
       route: "admin/send-email",
     });
-    return { ok: true, sent: true, id, subject, moved, ...(notMoved.length ? { notMoved } : {}) };
+    return { ok: true, sent: true, id, subject, ...sentTo, moved, ...(notMoved.length ? { notMoved } : {}) };
   },
 });

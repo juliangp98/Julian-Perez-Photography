@@ -13,6 +13,7 @@ import {
   isEmbeddedImage,
   isMessageId,
   messageIds,
+  PARTNER_INVITE_SUBJECT,
   quotesAlert,
   senderVerdict,
   singleSender,
@@ -27,6 +28,8 @@ import {
   alertSenderName,
   clientFirst,
   lateIdRow,
+  partnerFirst,
+  peopleNames,
   threadHeaders,
   threadIds,
   threadReferences,
@@ -34,28 +37,48 @@ import {
   type ThreadPeople,
   type ThreadRow,
 } from "../../src/lib/email/thread-mail";
-import { canConfirm, canRelease, visibleToClient } from "../../src/lib/message-visibility";
+import {
+  canConfirm,
+  canRelease,
+  FILED_OUT_KINDS,
+  isConversation,
+  peopleNotices,
+  reachedCouple,
+  releaseTarget,
+  STRANGER_DETAIL,
+  visibleToClient,
+  wentOut,
+  wentOutWritten,
+} from "../../src/lib/message-visibility";
 import { firstName, threadLabel } from "../../src/lib/project-name";
 
-// The pure rules behind one conversation per project, in the client's mailbox
-// and the owner's Gmail (src/lib/email/thread-mail.ts and the helpers it
-// reads): who a From line names, which ids each mailbox holds, the headers and
-// subject a thread email carries, how an alert names its sender, and which
-// held messages can be released or confirmed. No browser, no server.
+// The pure rules behind one conversation per project, in the couple's
+// mailboxes and the owner's Gmail (src/lib/email/thread-mail.ts and the
+// helpers it reads): who a From line names, which ids each mailbox holds, the
+// headers and subject a thread email carries, what the couple sees and what
+// counts as the conversation, how an alert names its sender, and which held
+// messages can be released or confirmed. No browser, no server.
 
 const ALERTS = "noreply@studio.example.com";
 const CLIENT = "avery@example.com";
+const PARTNER = "jordan@example.com";
+const PLANNER = "planner@plans.example.test";
+const JULIAN = "julian@studio.example.com";
+const REPLY = "reply+abc123@in.example.test";
 const PEOPLE: ThreadPeople = {
   client: { email: CLIENT, name: "Avery Example" },
+  partner: { email: PARTNER, name: "Jordan Lane" },
+  cc: [PLANNER],
   photographers: [{ email: "sam@shooters.example.com", name: "Sam Lee" }, { email: "riley@shooters.example.com" }],
 };
 
 const saved: Record<string, string | undefined> = {};
 test.beforeAll(() => {
-  for (const key of ["RESEND_FROM", "ADMIN_EMAIL", "INQUIRY_TO"]) saved[key] = process.env[key];
-  process.env.RESEND_FROM = "Julian Perez <julian@studio.example.com>";
+  for (const key of ["RESEND_FROM", "ADMIN_EMAIL", "INQUIRY_TO", "RESEND_INBOUND_DOMAIN"]) saved[key] = process.env[key];
+  process.env.RESEND_FROM = `Julian Perez <${JULIAN}>`;
   process.env.ADMIN_EMAIL = "Admin@Example.com, julian@personal.example.com";
   process.env.INQUIRY_TO = "owner@example.com";
+  process.env.RESEND_INBOUND_DOMAIN = "in.example.test";
 });
 test.afterAll(() => {
   for (const [key, value] of Object.entries(saved)) {
@@ -64,11 +87,12 @@ test.afterAll(() => {
   }
 });
 
-// A thread row, oldest first by the minute given.
+// A thread row, oldest first by the minute given. A send records who it went
+// to, so an outgoing row is To the client unless the case says otherwise.
 let seq = 0;
 function row(minute: number, m: Partial<ThreadRow>): ThreadRow {
   const at = new Date(Date.UTC(2026, 10, 1, 12, minute)).toISOString();
-  return {
+  const r: ThreadRow = {
     id: `row-${++seq}`,
     direction: "out",
     channel: "email",
@@ -78,6 +102,8 @@ function row(minute: number, m: Partial<ThreadRow>): ThreadRow {
     createdAt: at,
     ...m,
   };
+  if (r.direction === "out" && !("toAddr" in m)) r.toAddr = CLIENT;
+  return r;
 }
 const fromAvery = { direction: "in" as const, kind: "reply" as const, fromAddr: `Avery Example <${CLIENT}>` };
 
@@ -411,6 +437,119 @@ test.describe("References", () => {
   });
 });
 
+test.describe("the partner and the Cc list", () => {
+  const jordan = `Jordan Lane <${PARTNER}>`;
+  const rows: ThreadRow[] = [
+    row(1, { kind: "compose", toAddr: `${CLIENT}, ${PARTNER}`, ccAddr: PLANNER, messageId: "c1@site.test" }),
+    // The partner's reply to reply+ alone.
+    row(2, { direction: "in", kind: "reply", status: "received", fromAddr: jordan, toAddr: REPLY, messageId: "p1@partner.test", ownerMessageId: "pa1@site.test" }),
+    // A Cc person's reply with the client in Cc, and one to reply+ alone.
+    row(3, { direction: "in", kind: "reply", status: "received", fromAddr: PLANNER, toAddr: REPLY, ccAddr: CLIENT, messageId: "cc1@plans.test", ownerMessageId: "ca1@site.test" }),
+    row(4, { direction: "in", kind: "reply", status: "received", fromAddr: PLANNER, toAddr: REPLY, messageId: "cc2@plans.test", ownerMessageId: "ca2@site.test" }),
+    // A Cc person's mail to julian@ with the partner on it, and without the couple.
+    row(5, { direction: "in", kind: "direct", status: "received", fromAddr: PLANNER, toAddr: JULIAN, ccAddr: PARTNER, messageId: "cd1@plans.test" }),
+    row(6, { direction: "in", kind: "direct", status: "received", fromAddr: PLANNER, toAddr: JULIAN, messageId: "cd2@plans.test" }),
+    // A Cc person's held reply: its alert is Julian's.
+    row(7, { direction: "in", kind: "reply", status: "unverified", fromAddr: PLANNER, toAddr: REPLY, messageId: "cc3@plans.test", ownerMessageId: "ca3@site.test" }),
+    // The partner's mail to julian@.
+    row(8, { direction: "in", kind: "direct", status: "received", fromAddr: PARTNER, toAddr: JULIAN, messageId: "pd1@partner.test" }),
+    // Mail from someone not on the list, with the client copied: never the couple's.
+    row(9, { direction: "in", kind: "direct", status: "received", fromAddr: "vendor@vendors.test", toAddr: JULIAN, ccAddr: CLIENT, messageId: "v1@vendors.test" }),
+  ];
+
+  test("the couple's ids hold the partner's mail and a Cc person's mail the couple was on", () => {
+    expect(threadIds(rows, { to: "client" }, PEOPLE)).toEqual([
+      "c1@site.test",
+      "p1@partner.test",
+      "cc1@plans.test",
+      "cd1@plans.test",
+      "pd1@partner.test",
+    ]);
+  });
+
+  test("Julian's ids hold every alert of the people's, and a Cc person's mail to julian@ only when the couple was on it", () => {
+    expect(threadIds(rows, { to: "owner" }, PEOPLE)).toEqual([
+      "c1@site.test",
+      "pa1@site.test",
+      "ca1@site.test",
+      "ca2@site.test",
+      "cd1@plans.test",
+      "ca3@site.test",
+      "pd1@partner.test",
+    ]);
+    const toCouple = threadReferences(rows, { to: "client" }, PEOPLE);
+    for (const id of ["cc2@plans.test", "cd2@plans.test", "cc3@plans.test", "v1@vendors.test"]) {
+      expect(toCouple.references, id).not.toContain(id);
+      expect(toCouple.inReplyTo, id).not.toBe(id);
+    }
+  });
+
+  test("the partner's reply to reply+ alone joins References; In-Reply-To is the newest id the client holds", () => {
+    const thread = [rows[0], rows[1]];
+    const refs = threadReferences(thread, { to: "client" }, PEOPLE);
+    expect(refs.inReplyTo).toBe("c1@site.test");
+    expect(refs.references).toContain("p1@partner.test");
+    expect(refs.references.at(-1)).toBe("c1@site.test");
+  });
+
+  test("a relay that reached only the partner and the Cc list isn't In-Reply-To", () => {
+    const thread = [
+      row(1, { kind: "compose", toAddr: `${CLIENT}, ${PARTNER}`, messageId: "c1@site.test" }),
+      row(2, { ...fromAvery, status: "received", toAddr: REPLY, messageId: "r1@client.test", ownerMessageId: "a1@site.test" }),
+      row(3, { kind: "relay", toAddr: PARTNER, ccAddr: PLANNER, messageId: "rel@site.test", ownerMessageId: "orig@gmail.test" }),
+    ];
+    const refs = threadReferences(thread, { to: "client" }, PEOPLE);
+    expect(refs.inReplyTo).toBe("r1@client.test");
+    expect(refs.references).toContain("rel@site.test");
+  });
+
+  test("a confirmation to the partner as the only send: its id, with no held id", () => {
+    const thread = [row(1, { kind: "confirmation", toAddr: PARTNER, messageId: "conf@site.test" })];
+    const refs = threadReferences(thread, { to: "client" }, PEOPLE);
+    expect(refs.inReplyTo).toBe("conf@site.test");
+    expect(refs.references[0]).toBe("conf@site.test");
+  });
+
+  test("with a Cc, only the ids the site or Julian made travel", () => {
+    const thread = [
+      row(1, { direction: "in", kind: "direct", status: "received", fromAddr: CLIENT, toAddr: JULIAN, messageId: "d1@client.test" }),
+      row(2, { kind: "compose", messageId: "c1@site.test" }),
+      row(3, { ...fromAvery, status: "received", messageId: "r1@client.test", ownerMessageId: "a1@site.test" }),
+    ];
+    const withCc = threadReferences(thread, { to: "client", cc: true }, PEOPLE);
+    expect(withCc.inReplyTo).toBe("c1@site.test");
+    expect(withCc.references).not.toContain("r1@client.test");
+    expect(withCc.references).not.toContain("d1@client.test");
+    expect(withCc.references).toEqual(["a1@site.test", "c1@site.test"]);
+    // Without a Cc, as before.
+    expect(threadReferences(thread, { to: "client" }, PEOPLE)).toEqual({
+      inReplyTo: "r1@client.test",
+      references: ["d1@client.test", "c1@site.test", "a1@site.test", "r1@client.test"],
+    });
+    expect(threadReferences(thread, { to: "client", cc: false }, PEOPLE)).toEqual(threadReferences(thread, { to: "client" }, PEOPLE));
+    // A project that began as mail to julian@, with no send yet: its id, so
+    // the first answer still threads.
+    expect(threadReferences([thread[0]], { to: "client", cc: true }, PEOPLE)).toEqual({
+      inReplyTo: "d1@client.test",
+      references: ["d1@client.test"],
+    });
+    // A Cc person's own reply never travels on a send with a Cc.
+    const ccd = [thread[1], rows[2]];
+    const refs = threadReferences(ccd, { to: "client", cc: true }, PEOPLE);
+    expect(refs.references).not.toContain("cc1@plans.test");
+    expect(refs.references).toContain("ca1@site.test");
+  });
+
+  test("the late id is the newest send the client holds", () => {
+    const toClient = row(1, { kind: "compose", resendId: "re_1" });
+    const toPartner = row(2, { kind: "relay", toAddr: PARTNER, resendId: "re_2" });
+    expect(lateIdRow([toClient, toPartner], PEOPLE)).toBe(toClient);
+    // With nothing the client holds, the newest the couple can see.
+    const confirmation = row(1, { kind: "confirmation", toAddr: PARTNER, resendId: "re_3" });
+    expect(lateIdRow([confirmation], PEOPLE)).toBe(confirmation);
+  });
+});
+
 test.describe("the late id", () => {
   test("only the newest client-visible row, when it's a site send that went out without its id", () => {
     const late = row(3, { kind: "relay", resendId: "re_1" });
@@ -502,6 +641,32 @@ test.describe("the thread subject", () => {
     ];
     expect(threadSubject(rows, PEOPLE)).toBe("Your wedding inquiry");
   });
+
+  test("an answer to a people notice or to the partner's invite never sets it", () => {
+    const notice = row(1, { kind: "update", subject: `I added ${PARTNER} to your wedding` });
+    const answer = row(2, { ...fromAvery, status: "received", subject: `Re: I added ${PARTNER} to your wedding` });
+    const relayed = row(3, { kind: "relay", subject: `Re: I added ${PARTNER} to your wedding` });
+    expect(threadSubject([notice, answer, relayed], PEOPLE)).toBeUndefined();
+    // The invite records no row: its subject is matched by its start.
+    const invite = row(1, {
+      direction: "in",
+      kind: "reply",
+      status: "received",
+      fromAddr: `Jordan Lane <${PARTNER}>`,
+      subject: `Re: ${PARTNER_INVITE_SUBJECT}your wedding`,
+    });
+    const underIt = row(2, { kind: "relay", subject: `RE: ${PARTNER_INVITE_SUBJECT}your wedding` });
+    expect(threadSubject([invite, underIt], PEOPLE)).toBeUndefined();
+    // A later Compose under its own subject sets it.
+    expect(threadSubject([invite, underIt, row(3, { subject: "Your timeline" })], PEOPLE)).toBe("Your timeline");
+  });
+
+  test("the partner's own writing sets it as the client's does; a Cc person's doesn't", () => {
+    const partner = row(1, { direction: "in", kind: "reply", status: "received", fromAddr: PARTNER, subject: "Our date" });
+    expect(threadSubject([partner], PEOPLE)).toBe("Our date");
+    const planner = row(1, { direction: "in", kind: "reply", status: "received", fromAddr: PLANNER, ccAddr: CLIENT, subject: "Load-in" });
+    expect(threadSubject([planner], PEOPLE)).toBeUndefined();
+  });
 });
 
 test.describe("subjects", () => {
@@ -549,6 +714,12 @@ test.describe("quoted alerts", () => {
     "It also went to events@venue.test, so it wasn't sent to Avery. Release sends it to Avery only.",
     "Its From line names more than one address, so it's only shown to you.",
     "An image in the body wasn't sent; attach it instead.",
+    "It was filed, not sent: it also went to events@venue.test, who aren't on the project, so Avery didn't get it. Write it in Compose to send it to Avery and Jordan. To copy events@venue.test from now on, add them to the Cc list.",
+    "It wasn't sent: it also went to events@venue.test, who aren't on the project, so Avery and Jordan didn't get it. Write it in Compose to send it to Avery and Jordan. To copy events@venue.test from now on, add them to the Cc list.",
+    `${PLANNER} (on the Cc list) wrote on Avery's Wedding:`,
+    `Avery answered the note about ${PARTNER}:`,
+    `Take ${PARTNER} off first if they shouldn't get your answer.`,
+    "Reply to this email and it goes to Avery, Jordan and the Cc list from the studio address, on the thread.",
   ];
 
   test("each alert and notice line is recognised, quoted or re-wrapped", () => {
@@ -568,6 +739,9 @@ test.describe("quoted alerts", () => {
       "Sam (second photographer) arrives at 2.",
       "I'll share the gallery as a link this week.",
       "Reply to this one whenever you can.",
+      "To copy the venue, I'll add them on Friday.",
+      "Jordan answered the questions about the venue.",
+      "The planner wrote on Monday; I'll take them through it.",
     ]) {
       expect(quotesAlert(text, ALERTS), text).toBe(false);
     }
@@ -690,6 +864,26 @@ test.describe("how alerts name people", () => {
     expect(clientFirst({ email: "avery.j@example.com", name: "   " })).toBe("avery.j");
   });
 
+  test("the partner and a Cc person are named from the record", () => {
+    expect(alertSenderName({ email: PARTNER, name: " Jordan Lane " }, "partner")).toBe("Jordan Lane");
+    expect(alertSenderName({ email: "Jordan.L@Example.com" }, "partner")).toBe("jordan.l");
+    // The Cc list holds addresses only: the address before "@".
+    expect(alertSenderName({ email: PLANNER }, "cc")).toBe("planner");
+    expect(alertSenderName({ email: PLANNER, name: "Pat Planner" }, "cc")).toBe("planner");
+    expect(partnerFirst({ email: PARTNER, name: "Jordan Lane" })).toBe("Jordan");
+    expect(partnerFirst({ email: "jordan.l@example.com" })).toBe("jordan.l");
+  });
+
+  test("who an email reaches, by name", () => {
+    expect(peopleNames(PEOPLE, [CLIENT])).toBe("Avery");
+    expect(peopleNames(PEOPLE, [PARTNER])).toBe("Jordan");
+    expect(peopleNames(PEOPLE, [CLIENT, PARTNER])).toBe("Avery and Jordan");
+    expect(peopleNames(PEOPLE, ["AVERY@example.com", PARTNER], [PLANNER])).toBe("Avery, Jordan and the Cc list");
+    // Anyone not the couple in To isn't named; a partner saved as the client's own address is one name.
+    expect(peopleNames(PEOPLE, [CLIENT, "events@venue.test"])).toBe("Avery");
+    expect(peopleNames({ client: PEOPLE.client, partner: { email: CLIENT } }, [CLIENT])).toBe("Avery");
+  });
+
   test("first names and thread labels", () => {
     expect(firstName("  Avery   Example ")).toBe("Avery");
     expect(firstName("Avery")).toBe("Avery");
@@ -714,17 +908,54 @@ test.describe("held messages the owner can act on", () => {
   };
 
   test("Release: a held relay of his, files only within Resend's 30 days", () => {
-    expect(canRelease(held, now)).toBe(true);
-    expect(canRelease(held, now, "p1")).toBe(true);
-    expect(canRelease(held, now, "p2")).toBe(false);
+    expect(canRelease(held, now, PEOPLE)).toBe(true);
+    expect(canRelease(held, now, PEOPLE, "p1")).toBe(true);
+    expect(canRelease(held, now, PEOPLE, "p2")).toBe(false);
     const files = { ...held, attachments: [{ filename: "a.pdf" }] };
-    expect(canRelease({ ...files, sentAt: "2026-11-07T12:00:00Z" }, now)).toBe(true);
-    expect(canRelease({ ...files, sentAt: "2026-11-05T12:00:00Z" }, now)).toBe(false);
+    expect(canRelease({ ...files, sentAt: "2026-11-07T12:00:00Z" }, now, PEOPLE)).toBe(true);
+    expect(canRelease({ ...files, sentAt: "2026-11-05T12:00:00Z" }, now, PEOPLE)).toBe(false);
     // Old held relays with no files stay releasable.
-    expect(canRelease({ ...held, sentAt: "2026-01-01T12:00:00Z" }, now)).toBe(true);
-    expect(canRelease({ ...held, status: "failed" }, now)).toBe(false);
-    expect(canRelease({ ...held, kind: "imported" }, now)).toBe(false);
-    expect(canRelease({ ...held, direction: "in" }, now)).toBe(false);
+    expect(canRelease({ ...held, sentAt: "2026-01-01T12:00:00Z" }, now, PEOPLE)).toBe(true);
+    expect(canRelease({ ...held, status: "failed" }, now, PEOPLE)).toBe(false);
+    expect(canRelease({ ...held, kind: "imported" }, now, PEOPLE)).toBe(false);
+    expect(canRelease({ ...held, direction: "in" }, now, PEOPLE)).toBe(false);
+  });
+
+  test("Release goes only to the people it was held for who are still on the project at that address", () => {
+    const venue = "events@venue.test";
+    // Held To the client and the partner, Cc the list: all still there.
+    const both = { ...held, toAddr: `${CLIENT}, ${PARTNER}`, ccAddr: PLANNER };
+    expect(releaseTarget(both, PEOPLE)).toEqual({ to: [CLIENT, PARTNER], cc: [PLANNER], notTo: [] });
+    // The partner taken off since: the client alone, and the old address named.
+    const noPartner = { client: PEOPLE.client, cc: [PLANNER] };
+    expect(releaseTarget(both, noPartner)).toEqual({ to: [CLIENT], cc: [PLANNER], notTo: [PARTNER] });
+    // Held To the partner, Cc the list, after the partner was taken off: nothing goes, the list included.
+    const toPartner = { ...held, toAddr: PARTNER, ccAddr: PLANNER };
+    expect(releaseTarget(toPartner, noPartner)).toEqual({ to: [], cc: [], notTo: [PARTNER] });
+    expect(canRelease(toPartner, now, noPartner)).toBe(false);
+    // A client email changed since: the old one is nobody's.
+    const moved = { client: { email: "avery.new@example.com", name: "Avery Example" }, partner: PEOPLE.partner, cc: [PLANNER] };
+    expect(releaseTarget(both, moved)).toEqual({ to: [PARTNER], cc: [PLANNER], notTo: [CLIENT] });
+    const clientOnly = { ...held, toAddr: CLIENT };
+    expect(releaseTarget(clientOnly, moved).to).toEqual([]);
+    expect(canRelease(clientOnly, now, moved)).toBe(false);
+    // No To recorded (the client had no address when it was held): the client.
+    const noTo = { ...held, toAddr: undefined };
+    expect(releaseTarget(noTo, PEOPLE)).toEqual({ to: [CLIENT], cc: [], notTo: [] });
+    expect(releaseTarget(noTo, { client: { email: "" } }).to).toEqual([]);
+    // A hold for others from before: the client's current address only, as its detail promised.
+    const legacy = {
+      ...held,
+      toAddr: CLIENT,
+      ccAddr: venue,
+      statusDetail: `It also went to ${venue}, so it wasn't sent to Avery. ${ALERT_FRAGMENTS.releaseSends}Avery only.`,
+    };
+    expect(releaseTarget(legacy, PEOPLE)).toEqual({ to: [CLIENT], cc: [], notTo: [] });
+    expect(releaseTarget(legacy, moved)).toEqual({ to: ["avery.new@example.com"], cc: [], notTo: [] });
+    expect(canRelease(legacy, now, { client: { email: "" } })).toBe(false);
+    // Thread addresses and the studio's own are never named.
+    const copied = { ...held, toAddr: CLIENT, ccAddr: `${REPLY}, ${JULIAN}, ${venue}` };
+    expect(releaseTarget(copied, PEOPLE, [JULIAN]).notTo).toEqual([venue]);
   });
 
   test("Confirm: a held reply or julian@ mail from the client or a photographer that named one sender", () => {
@@ -747,10 +978,89 @@ test.describe("held messages the owner can act on", () => {
     expect(canConfirm({ ...reply, fromAddr: " " }, { client: { email: "" }, photographers: [] })).toBe(false);
   });
 
+  test("Confirm: the partner and a Cc person too, never a row held as a stranger's", () => {
+    const reply = { direction: "in" as const, kind: "reply" as const, status: "unverified" as const, singleSender: true };
+    expect(canConfirm({ ...reply, fromAddr: `Jordan <${PARTNER}>` }, PEOPLE)).toBe(true);
+    expect(canConfirm({ ...reply, fromAddr: PLANNER.toUpperCase() }, PEOPLE)).toBe(true);
+    // A stranger's row whose address later joined the project: its From
+    // fields were never counted, whatever single_sender says.
+    expect(canConfirm({ ...reply, fromAddr: PARTNER, statusDetail: STRANGER_DETAIL }, PEOPLE)).toBe(false);
+    expect(canConfirm({ ...reply, kind: "direct", fromAddr: PLANNER, statusDetail: STRANGER_DETAIL }, PEOPLE)).toBe(false);
+    // Taken off since: nobody's.
+    expect(canConfirm({ ...reply, fromAddr: PARTNER }, { ...PEOPLE, partner: undefined })).toBe(false);
+  });
+
   test("filed mail the client was copied on is theirs to see", () => {
     const filed = { direction: "out" as const, channel: "email" as const, kind: "imported" as const, status: "sent" as const };
-    expect(visibleToClient({ ...filed, toAddr: "events@venue.test", ccAddr: `Avery <${CLIENT}>` }, CLIENT)).toBe(true);
-    expect(visibleToClient({ ...filed, toAddr: "events@venue.test", ccAddr: "planner@events.test" }, CLIENT)).toBe(false);
-    expect(visibleToClient({ ...filed, toAddr: "events@venue.test" }, CLIENT)).toBe(false);
+    expect(visibleToClient({ ...filed, toAddr: "events@venue.test", ccAddr: `Avery <${CLIENT}>` }, PEOPLE)).toBe(true);
+    expect(visibleToClient({ ...filed, toAddr: "events@venue.test", ccAddr: "planner@events.test" }, PEOPLE)).toBe(false);
+    expect(visibleToClient({ ...filed, toAddr: "events@venue.test" }, PEOPLE)).toBe(false);
+  });
+});
+
+test.describe("what the couple sees and what counts as the conversation", () => {
+  const received = { direction: "in" as const, channel: "email" as const, kind: "reply" as const, status: "received" as const };
+  const filed = { direction: "out" as const, channel: "email" as const, kind: "imported" as const, status: "sent" as const };
+
+  test("the partner's writing is the couple's; a Cc person's shows only when the couple was on it", () => {
+    expect(visibleToClient({ ...received, fromAddr: `Jordan Lane <${PARTNER}>`, toAddr: REPLY }, PEOPLE)).toBe(true);
+    expect(visibleToClient({ ...received, fromAddr: PLANNER, toAddr: REPLY, ccAddr: CLIENT }, PEOPLE)).toBe(true);
+    expect(visibleToClient({ ...received, fromAddr: PLANNER, toAddr: REPLY, ccAddr: PARTNER }, PEOPLE)).toBe(true);
+    expect(visibleToClient({ ...received, fromAddr: PLANNER, toAddr: REPLY }, PEOPLE)).toBe(false);
+    // Anyone not on the list stays hidden, even with the couple copied.
+    expect(visibleToClient({ ...received, fromAddr: "vendor@vendors.test", ccAddr: CLIENT }, PEOPLE)).toBe(false);
+    // A second photographer's mail stays the owner's.
+    expect(visibleToClient({ ...received, fromAddr: "sam@shooters.example.com", ccAddr: CLIENT }, PEOPLE)).toBe(false);
+    // A portal post is read by its poster: a partner taken off is nobody's.
+    const post = { ...received, channel: "portal" as const, kind: "portal" as const, fromAddr: PARTNER };
+    expect(visibleToClient(post, PEOPLE)).toBe(true);
+    expect(visibleToClient(post, { client: PEOPLE.client, cc: [PLANNER] })).toBe(false);
+    // The conversation: the partner's reply counts, a Cc person's never does.
+    expect(isConversation({ ...received, fromAddr: PARTNER }, PEOPLE)).toBe(true);
+    expect(isConversation({ ...received, fromAddr: PLANNER, ccAddr: CLIENT }, PEOPLE)).toBe(false);
+  });
+
+  test("the client's answer to a people notice stays out of the partner's portal", () => {
+    const notice = { direction: "out" as const, kind: "update" as const, messageId: "<notice@site.test>", subject: `I added ${PARTNER} to your wedding` };
+    const other = { direction: "out" as const, kind: "compose" as const, messageId: "c@site.test", subject: "Your proposal" };
+    const notices = peopleNotices([notice, other]);
+    expect(notices).toEqual({ ids: ["notice@site.test"], subjects: [`i added ${PARTNER} to your wedding`] });
+    const partner = { as: "partner" as const, notices };
+    const answer = { ...received, fromAddr: CLIENT, inReplyTo: "<notice@site.test>", subject: `Re: I added ${PARTNER} to your wedding` };
+    // The client's own portal, the thread and the conversation keep it.
+    expect(visibleToClient(answer, PEOPLE)).toBe(true);
+    expect(isConversation(answer, PEOPLE)).toBe(true);
+    // The partner's portal doesn't, matched by In-Reply-To or by subject.
+    expect(visibleToClient(answer, PEOPLE, partner)).toBe(false);
+    expect(visibleToClient({ ...answer, inReplyTo: undefined }, PEOPLE, partner)).toBe(false);
+    expect(visibleToClient({ ...answer, subject: "Quick question" }, PEOPLE, partner)).toBe(false);
+    // The client's other mail, and the partner's own answer, stay.
+    expect(visibleToClient({ ...answer, inReplyTo: "<c@site.test>", subject: "Re: Your proposal" }, PEOPLE, partner)).toBe(true);
+    expect(visibleToClient({ ...answer, fromAddr: PARTNER }, PEOPLE, partner)).toBe(true);
+  });
+
+  test("Julian's mail filed from Gmail shows and counts only when it named the client or the partner", () => {
+    expect(FILED_OUT_KINDS).toEqual(["imported"]);
+    const toVenue = { ...filed, toAddr: "events@venue.test" };
+    expect(visibleToClient({ ...toVenue, ccAddr: `Jordan <${PARTNER}>` }, PEOPLE)).toBe(true);
+    expect(wentOutWritten({ ...toVenue, ccAddr: PARTNER }, PEOPLE)).toBe(true);
+    expect(isConversation({ ...toVenue, ccAddr: PARTNER }, PEOPLE)).toBe(true);
+    expect(wentOutWritten(toVenue, PEOPLE)).toBe(false);
+    expect(isConversation(toVenue, PEOPLE)).toBe(false);
+    // With no recipient recorded it doesn't count.
+    expect(wentOutWritten(filed, PEOPLE)).toBe(false);
+    // Template detection only asks whether it went.
+    expect(wentOut(toVenue)).toBe(true);
+    expect(wentOut({ ...toVenue, status: "failed" })).toBe(false);
+    // Every other written kind counts once it went.
+    expect(wentOutWritten({ ...filed, kind: "compose" }, PEOPLE)).toBe(true);
+    expect(wentOutWritten({ ...filed, kind: "relay", toAddr: PARTNER }, PEOPLE)).toBe(true);
+  });
+
+  test("an address is matched whole, in any case, among the named", () => {
+    const ann = { client: { email: "ann@x.com" } };
+    expect(reachedCouple({ toAddr: '"Smith, Ann" <ANN@x.com>; b@y.com' }, ann)).toBe(true);
+    expect(reachedCouple({ toAddr: "joann@x.com" }, ann)).toBe(false);
+    expect(reachedCouple({ toAddr: "Riverside Venue <events@venue.test>" }, ann)).toBe(false);
   });
 });

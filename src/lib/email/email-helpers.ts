@@ -1,13 +1,13 @@
 // Small helpers shared by the email paths: the subject date of the inquiry
 // and questionnaire alerts, the site's sending addresses, and which addresses
-// are the owner's and the studio's. Kept separate from email-templates.tsx
-// (which is React) so non-JSX callers don't pay the renderer import cost.
-// Pure.
+// and domains are the owner's and the studio's. Kept separate from
+// email-templates.tsx (which is React) so non-JSX callers don't pay the
+// renderer import cost. Pure.
 
 import { adminEmails } from "@/lib/auth";
 import { formatHumanDate } from "@/lib/field-format";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
-import { addressOf } from "./inbound";
+import { addressOf, inboundDomain } from "./inbound";
 
 /**
  * Renders the ` — Aug 15, 2026` trailing clause for an email subject
@@ -97,4 +97,19 @@ export function ownerAddresses(settings: OwnerSettings): string[] {
 // inbound domain.
 export function studioAddresses(settings: OwnerSettings): string[] {
   return [...new Set([...ownerAddresses(settings), addressOf(resendFrom()), alertsAddress()])];
+}
+
+// What counts as the studio's own when an address is checked: its addresses
+// (studioAddresses) and its domains, those of the site's two senders, the
+// studio address (CONTACT_EMAIL) and the contact email, with the inbound
+// domain the thread addresses live on. Mail from one of these domains is
+// never a client's, and none of these can be a project's partner or Cc.
+export type StudioMatch = { addresses: string[]; domains: string[] };
+export function studioMatch(settings: OwnerSettings): StudioMatch {
+  const domainOf = (a: string) => addressOf(a).split("@").pop() ?? "";
+  const domains = [resendFrom(), alertsFrom(), CONTACT_EMAIL, settings.contactEmail]
+    .map(domainOf)
+    .concat(inboundDomain()?.toLowerCase() ?? [])
+    .filter(Boolean);
+  return { addresses: studioAddresses(settings), domains: [...new Set(domains)] };
 }

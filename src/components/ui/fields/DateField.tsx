@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DayPicker } from "react-day-picker";
 import "react-day-picker/style.css";
-import Field, { controlClass, errorId } from "./Field";
+import Field, { controlClass, describedBy } from "./Field";
 import { maskDate, displayToIso, isoToDisplay, isoFromDate } from "@/lib/field-format";
 
 // Date entry that types as `MM/DD/YYYY` (auto-slashes, auto-advances) and opens
@@ -115,7 +115,7 @@ export default function DateField({
           placeholder={placeholder}
           autoComplete="off"
           aria-invalid={shownError ? true : undefined}
-          aria-describedby={shownError ? errorId(id) : undefined}
+          aria-describedby={describedBy(id, { error: shownError, help })}
           className={controlClass(!!shownError, "pr-11")}
         />
         <button

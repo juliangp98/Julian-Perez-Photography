@@ -30,7 +30,59 @@ export async function readProject(id: string, columns: string): Promise<Record<s
   return data as unknown as Record<string, unknown>;
 }
 
-export type NewProjectOptions = {
+// A tag as it goes into a stamped address: lower case, runs of anything but
+// letters and digits as one dash.
+const slugOf = (tag: string) => tag.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+let stampSeq = 0;
+
+// An address no other test or run uses, for a partner or a Cc address:
+// e2e-<slug>-<time>-<n>@<domain> (example.com unless named, so "fail.test"
+// makes one the fake Resend refuses). The store is shared by every run, so a
+// partner or Cc address is never a fixed one.
+export function stampedAddress(tag: string, domain = "example.com"): string {
+  return `e2e-${slugOf(tag) || "person"}-${Date.now()}-${++stampSeq}@${domain}`;
+}
+
+// The people beside the client that a spec puts on a project: the partner
+// (their address and, when given, their name) and the Cc list.
+export type PeopleSeed = {
+  partner?: { email: string; name?: string };
+  cc?: string[];
+};
+
+// What seedPeople wrote: the addresses as the site stores them (trimmed, lower
+// case), and the Cc list ([] when none was given).
+export type SeededPeople = {
+  partner?: { email: string; name?: string };
+  cc: string[];
+};
+
+// Writes the partner (partner_email, and partner_name when a name is given)
+// and the Cc list (cc_emails) straight onto a project with patchProject, the
+// addresses stored as normalizeEmail writes them. Nothing goes to the client:
+// a save through POST /api/admin/people or Compose's Keep sends the client a
+// notice, which this skips. Only what is given is written, so a spec that
+// names neither runs against a store without the people columns. The Cc list
+// is written as given (no dedupe, no checks), so a spec can seed an older row
+// that disagrees with the one-role rule; the check constraint still holds it
+// to five.
+export async function seedPeople(id: string, people: PeopleSeed): Promise<SeededPeople> {
+  const plain = (address: string) => address.trim().toLowerCase();
+  const partner = people.partner
+    ? { email: plain(people.partner.email), ...(people.partner.name !== undefined ? { name: people.partner.name } : {}) }
+    : undefined;
+  const cc = people.cc?.map(plain);
+  const columns = {
+    ...(partner ? { partner_email: partner.email } : {}),
+    ...(partner?.name !== undefined ? { partner_name: partner.name } : {}),
+    ...(cc ? { cc_emails: cc } : {}),
+  };
+  if (Object.keys(columns).length) await patchProject(id, columns);
+  return { ...(partner ? { partner } : {}), cc: cc ?? [] };
+}
+
+export type NewProjectOptions = PeopleSeed & {
   // A service slug; null leaves the service unset. Weddings by default.
   serviceType?: string | null;
   eventDate?: string;
@@ -41,9 +93,12 @@ export type NewProjectOptions = {
 // Create a project through the site's own route, as the owner (`request` is
 // the signed-in adminRequest): a new inquiry from "E2E <tag>". A spec's own
 // wrapper may set its defaults or add to the result, but never makes a create
-// call of its own.
+// call of its own. A `partner` or `cc` is written with seedPeople right after
+// the create, before anything is sent, so the site's first send to the
+// project already goes To the client and partner with the Cc list, and no
+// notice goes to the client.
 export async function newProject(request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) {
-  const slug = tag.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const slug = slugOf(tag);
   const email = opts.email ?? `e2e-${slug}-${Date.now()}@example.com`;
   const name = `E2E ${tag}`;
   const serviceType = opts.serviceType === undefined ? "weddings" : opts.serviceType;
@@ -59,7 +114,8 @@ export async function newProject(request: APIRequestContext, tag: string, opts: 
   });
   const { id } = (await res.json()) as { id?: string };
   if (!id) throw new Error(`Creating the test project failed (${res.status()}).`);
-  return { id, email, name, eventDate };
+  const people = await seedPeople(id, { partner: opts.partner, cc: opts.cc });
+  return { id, email, name, eventDate, ...people };
 }
 
 // Read, write and clear one of the site's own app_settings values directly.
@@ -87,8 +143,9 @@ export async function clearSetting(key: string) {
 
 // Add a message to a project's thread directly: a client's reply ("in") or
 // the owner's ("out"), sent at a given time. An incoming message comes from
-// the project's own email unless `fromAddr` names someone else (a vendor, a
-// second photographer), as only the client's writing counts as them writing.
+// the project's own email (the client's) unless `fromAddr` names someone else
+// (the partner, a Cc address, a vendor, a second photographer), since who
+// wrote is read from that address.
 // The thread columns (ccAddr, ownerMessageId, ownerResendId, singleSender) are
 // written only when given, so a spec that doesn't name them runs against a
 // store whose SQL hasn't added them yet. Returns the new row's id.

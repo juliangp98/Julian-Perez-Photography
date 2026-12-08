@@ -13,10 +13,17 @@
 // A reply goes under the conversation's subject ("Re: <thread subject>",
 // threadSubject in src/lib/email/thread-mail.ts) when the thread has one; a
 // template draft keeps the template's subject, which Compose holds for its
-// New subject switch. When the client's newest email is held (Resend couldn't
-// verify it, and nothing the client can see came after it), a reply isn't
-// drafted without a template or a steer (reason "held"): the owner checks it
-// first. A held message's text never goes into the prompt.
+// New subject switch. When the couple's newest email is held (Resend couldn't
+// verify it, and nothing in the conversation came after it, as Today reads
+// it), a reply isn't drafted without a template or a steer (reason "held",
+// with `who` naming whoever sent it): the owner checks it first. A held message's text never
+// goes into the prompt.
+//
+// The conversation is the couple's: the client's and the partner's writing,
+// each labelled as theirs (conversationLines), and a reply to the partner's
+// message says so. With `cc` (Compose has someone in Cc), the tokens are the
+// unkeyed set (emailTokens with keyed: false), so the draft's form links
+// carry no key and its questionnaire lines don't promise a filled-in form.
 
 export const runtime = "nodejs";
 
@@ -24,9 +31,10 @@ import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getClientFull } from "@/lib/clients";
+import { formKey } from "@/lib/form-key";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
 import { emailTokens } from "@/lib/email/email-tokens";
-import { openInvoice, projectLinks, thankYouCalls } from "@/lib/project-links";
+import { openInvoice, projectLinks, thankYouCalls, withoutFormKey } from "@/lib/project-links";
 import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { heldUntil, holdUntilFor } from "@/lib/email/send-effects";
 import { formatHumanDate, studioToday } from "@/lib/field-format";
@@ -34,11 +42,13 @@ import { generateText, aiEnabled, aiModel } from "@/lib/ai/ai";
 import { buildVoiceSystemPrompt } from "@/lib/ai/ai-voice";
 import { pickVoiceSamples, voiceSection } from "@/lib/ai/voice-samples";
 import { listOwnerWriting, listProjectMessages, listThreadRows, type ThreadRead } from "@/lib/messages";
-import { fromClient, heldFromClient, visibleToClient } from "@/lib/message-visibility";
-import { threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
+import { fromClient, heldFromClient, isConversation, type VisibilityPeople } from "@/lib/message-visibility";
+import { clientFirst, partnerFirst, threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
+import { personFor, projectPeople } from "@/lib/project-people";
 import {
   conversation,
   conversationLines,
+  fromPartner,
   projectAnswers,
   projectFacts,
   withoutContacts,
@@ -50,13 +60,15 @@ import { clientSubject } from "@/lib/email/inbound";
 import { linkParts, neutraliseLinks } from "@/lib/linkify";
 import { parseDraft } from "@/lib/ai/draft-reply";
 import { portfolioLines, turnaroundLine } from "@/lib/services-data";
-import { projectDisplayName } from "@/lib/project-name";
+import { firstName, projectDisplayName } from "@/lib/project-name";
 
 const schema = z.object({
   projectId: z.string().min(1),
   // None: a reply in the ongoing conversation.
   templateId: z.string().min(1).optional(),
   instructions: z.string().max(STEER_MAX).optional(),
+  // Compose has someone in Cc: the draft's form links carry no key.
+  cc: z.boolean().optional(),
 });
 
 // The most of each part the prompt carries. The whole request, the voice
@@ -102,14 +114,25 @@ async function readThread(projectId: string): Promise<ThreadRead | null> {
   }
 }
 
-// Whether the client's newest message is an email from their address that's
-// held (heldFromClient), with nothing the client can see after it. The rows
-// are oldest first.
-function heldNewest(rows: ThreadRow[], clientEmail?: string): boolean {
-  const newest = rows.filter((r) => fromClient(r, clientEmail)).at(-1);
-  if (!newest || !heldFromClient(newest, clientEmail)) return false;
-  const seen = rows.filter((r) => visibleToClient(r, clientEmail)).at(-1);
-  return !seen || Date.parse(newest.sentAt) > Date.parse(seen.sentAt);
+// The couple's newest message, when it's an email from the client's or the
+// partner's address that's held (heldFromClient), with nothing in the
+// conversation after it: neither the couple writing nor Julian's mail that
+// went (isConversation, the rows the client_last_contact view's last_in_at
+// and last_out_at count), so the drafter agrees with Today and the next step.
+// A Cc person's mail the couple was copied on and a people notice don't end
+// the wait. The rows are oldest first.
+function heldNewest(rows: ThreadRow[], people: VisibilityPeople): ThreadRow | undefined {
+  const newest = rows.filter((r) => fromClient(r, people)).at(-1);
+  if (!newest || !heldFromClient(newest, people)) return undefined;
+  const seen = rows.filter((r) => isConversation(r, people)).at(-1);
+  return !seen || Date.parse(newest.sentAt) > Date.parse(seen.sentAt) ? newest : undefined;
+}
+
+// The first name of whoever sent a held row: the partner's, or the client's.
+function heldBy(row: ThreadRow, people: VisibilityPeople): string {
+  return personFor(row.fromAddr, people) === "partner" && people.partner
+    ? partnerFirst(people.partner)
+    : clientFirst(people.client);
 }
 
 export const POST = defineRoute({
@@ -130,20 +153,20 @@ export const POST = defineRoute({
     const record = await getClientFull(data.projectId);
     if (!record) return { ok: true, drafted: false };
     const steer = data.instructions?.trim();
+    const people = projectPeople(record);
 
-    // The conversation as the client sees it: their own writing and what
-    // Julian sent them, never mail filed from anyone else or held back. And
-    // the thread's light read, for its subject and for a held reply.
+    // The conversation as the client sees it: the couple's own writing and
+    // what Julian sent them, never mail filed from anyone else or held back.
+    // And the thread's light read, for its subject and for a held reply.
     const [messages, read] = await Promise.all([
-      listProjectMessages(record.id, { clientView: { email: record.email } }),
+      listProjectMessages(record.id, { clientView: { people, viewer: "client" } }),
       readThread(record.id),
     ]);
-    // The client's newest email is held: a reply waits until the owner has
+    // The couple's newest email is held: a reply waits until the owner has
     // checked it, unless a template or a steer says what to write.
-    if (!template && !steer && read && heldNewest(read.rows, record.email)) {
-      return { ok: true, drafted: false, reason: "held" };
-    }
-    const talk = conversation(messages, record.email, { clientView: true });
+    const held = !template && !steer && read ? heldNewest(read.rows, people) : undefined;
+    if (held) return { ok: true, drafted: false, reason: "held", who: heldBy(held, people) };
+    const talk = conversation(messages, people, { clientView: true });
     // The client's message is the one being answered while nothing of
     // Julian's has come after it.
     const answering = talk.at(-1)?.direction === "in" ? talk.at(-1) : undefined;
@@ -166,7 +189,7 @@ export const POST = defineRoute({
     const origin = originOf(req);
     const today = studioToday();
     const [filled, settings, service, portfolios] = await Promise.all([
-      emailTokens(record, origin),
+      emailTokens(record, origin, { keyed: !data.cc }),
       getSiteSettings(),
       record.serviceType ? getAnyService(record.serviceType) : undefined,
       getVisiblePortfolios(),
@@ -176,17 +199,24 @@ export const POST = defineRoute({
     // client's details filled in, so the prompt carries the same form's
     // address without it (in every token that holds the link, the
     // questionnaire line included), and the real link is put back into the
-    // draft.
+    // draft. With a Cc, no link anywhere in the draft carries the key.
+    const key = data.cc ? formKey(record.id) : undefined;
     const realQuestionnaireUrl = filled.questionnaireUrl;
     const bareQuestionnaireUrl = projectLinks(record, origin).questionnaireBareUrl;
     const keyless = (v?: string) =>
-      v && realQuestionnaireUrl && bareQuestionnaireUrl ? v.replaceAll(realQuestionnaireUrl, bareQuestionnaireUrl) : v;
+      v && data.cc
+        ? withoutFormKey(v, key)
+        : v && realQuestionnaireUrl && bareQuestionnaireUrl
+          ? v.replaceAll(realQuestionnaireUrl, bareQuestionnaireUrl)
+          : v;
     // Back to the keyed link, once: a keyed link already in the text is
     // first made bare, so it never gains a second key.
     const withRealLinks = (text: string) =>
-      bareQuestionnaireUrl && realQuestionnaireUrl
-        ? text.replaceAll(realQuestionnaireUrl, bareQuestionnaireUrl).replaceAll(bareQuestionnaireUrl, realQuestionnaireUrl)
-        : text;
+      data.cc
+        ? withoutFormKey(text, key)
+        : bareQuestionnaireUrl && realQuestionnaireUrl
+          ? text.replaceAll(realQuestionnaireUrl, bareQuestionnaireUrl).replaceAll(bareQuestionnaireUrl, realQuestionnaireUrl)
+          : text;
     // The steer too: Julian may paste the keyed link into it.
     const steerForPrompt = keyless(steer);
     // The hold this email names: the running one, or for a template the one
@@ -276,9 +306,15 @@ export const POST = defineRoute({
 
     const thread = conversationLines(
       messages.filter((m) => m !== answering),
-      record.email,
+      people,
       { count: 6, each: CAP.message, clientView: true },
     );
+    // A reply to the partner's message answers them, in an email to both.
+    const toPartner = !!answering && fromPartner(answering, people);
+    const partnerName = firstName(people.partner?.name);
+    const answeringHeading = toPartner
+      ? `The partner's message being answered${partnerName ? ` (${partnerName})` : ""}:`
+      : "The client's message being answered:";
     // A reply keeps the conversation's subject, so it stays one conversation
     // in the client's inbox and in Julian's Gmail: "Re: <thread subject>".
     // With none yet, the answered message's (or the newest one's), without
@@ -348,7 +384,7 @@ export const POST = defineRoute({
       "The conversation so far, oldest first:",
       quoted(thread),
       ...(answering?.bodyText?.trim()
-        ? ["", "The client's message being answered:", quoted(cut(withoutContacts(answering.bodyText), CAP.answering))]
+        ? ["", answeringHeading, quoted(cut(withoutContacts(answering.bodyText), CAP.answering))]
         : []),
       ...(steerForPrompt ? ["", `Julian's steer for this draft: ${steerForPrompt}`] : []),
       ...voiceSection(samples),
@@ -358,6 +394,9 @@ export const POST = defineRoute({
       "- Never mention a budget, or any price but the package price in the facts.",
       "- Copy links exactly as listed. Use no other web address.",
       "- Leave a short bracketed placeholder like [venue] for anything the email needs that isn't here.",
+      ...(toPartner
+        ? ["- This email goes to the client and the partner both; answer the partner's points as theirs, not the client's."]
+        : []),
       "",
       "Now write the email in the required Subject/body format.",
     ].join("\n");
