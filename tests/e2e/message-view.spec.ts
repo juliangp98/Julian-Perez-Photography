@@ -23,9 +23,10 @@ import { threadSubject, type ThreadPeople, type ThreadRow } from "../../src/lib/
 // the owner's view of a thread, View as client and the partner's portal:
 // each row's To and Cc line, who wrote each row as the project stands now,
 // the "Not shown to the client" marker, the confirm button naming the
-// sender, and Release naming the people a held reply still reaches, with
-// anyone it won't under it. Every partner and Cc address is stamped per
-// run.
+// sender, Release naming the people a held reply still reaches, with
+// anyone it won't under it, and Julian's mail from Gmail as julian@, read as
+// one "Sent to" list and shown to him alone. Every partner and Cc address is
+// stamped per run.
 
 const CLIENT = "Avery <Avery@Example.com>";
 
@@ -642,4 +643,44 @@ test("Julian's mail filed from Gmail counts as him writing, and shows to the cli
   await expect(nextStepOf(page)).not.toContainText("Answer E2E");
   await page.goto(clientView(p.id));
   await expect(rowIn(page, "FILED-TO-PARTNER")).toBeVisible();
+});
+
+test("Julian's mail from Gmail as julian@ reads as Sent from Gmail with one Sent to line, and only he sees it: never in View as client or the portal, and the couple get no Move", async ({
+  adminRequest: request,
+  adminPage,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const venue = stampedAddress("venue");
+  const p = await newProject(request, "Gmail send");
+  await addMessage(p.id, { direction: "in", body: "CLIENT-ASKS When is load-in?", sentAt: minute(1) });
+  await addMessage(p.id, {
+    direction: "out",
+    kind: "gmail",
+    status: "delivered",
+    fromAddr: `Julian Perez <${JULIAN}>`,
+    toAddr: `${p.email}, ${venue}`,
+    subject: "Load-in",
+    body: "GMAIL-SEND To you and the venue both.",
+    sentAt: minute(2),
+  });
+
+  await adminPage.goto(ownerView(p.id));
+  await expect(rowIn(adminPage, "GMAIL-SEND")).toContainText("You · Sent from Gmail · Not shown to the client");
+  // To, Cc and Bcc can't be told apart: one list, the client by first name.
+  await expect(rowIn(adminPage, "GMAIL-SEND").getByText(`Sent to: E2E, ${venue}`, { exact: true })).toBeVisible();
+  await expect(rowIn(adminPage, "GMAIL-SEND")).not.toContainText("To:");
+  await expect(rowIn(adminPage, "GMAIL-SEND")).not.toContainText("Cc:");
+
+  await adminPage.goto(clientView(p.id));
+  await expect(rowIn(adminPage, "CLIENT-ASKS")).toBeVisible();
+  await expect(rowIn(adminPage, "GMAIL-SEND")).toHaveCount(0);
+  await expect(adminPage.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
+
+  const portal = await portalPage(p.email);
+  await portal.goto(`/portal/projects/${p.id}`);
+  await expect(rowIn(portal, "CLIENT-ASKS")).toBeVisible();
+  await expect(rowIn(portal, "GMAIL-SEND")).toHaveCount(0);
+  await expect(portal.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
+  await expect(portal.getByRole("button", { name: "New project from this message" })).toHaveCount(0);
 });

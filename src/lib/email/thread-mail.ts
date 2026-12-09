@@ -1,21 +1,30 @@
 // One conversation per project, in the couple's mailboxes and in Julian's
 // Gmail: which Message-IDs each mailbox holds, the In-Reply-To and References
-// a thread email carries, the subject the conversation goes under, the send
-// that still waits for its Message-ID, and how an alert that carries
-// someone's message names them. Pure: the rows and people come from
-// listThreadRows (src/lib/messages.ts), read once per send or alert.
+// a thread email carries, the subject the conversation goes under, and how
+// an alert that carries someone's message names them. Pure: the rows and
+// people come from listThreadRows (src/lib/messages.ts), read once per send
+// or alert.
 //
 // What travels in headers: mail to the couple names the ids the couple can
 // see (the client's and the partner's own, a Cc person's mail the couple was
 // on, what the site and Julian sent them) and Julian's (his Bcc copies, his
-// own originals behind relays and filings, the site's alerts about the
-// people's messages), never another sender's. In-Reply-To is the newest id
-// the client holds. A send with anyone in Cc carries only the ids the site or
-// Julian made, so the couple's and a Cc person's own Message-IDs never reach
-// a Cc mailbox, except on a first send that has no other id.
+// own originals behind relays and filings, his mail from Gmail, the site's
+// alerts about the people's messages), never another sender's. In-Reply-To
+// is the newest id the client holds. A send with anyone in Cc carries only
+// the ids the site or Julian made, so the couple's and a Cc person's own
+// Message-IDs never reach a Cc mailbox, except on a first send that has no
+// other id.
 
 import type { ClientMessage } from "../messages";
-import { addressesIn, fromClient, reachedCouple, visibleToClient, WENT_OUT } from "../message-visibility";
+import {
+  addressesIn,
+  fromClient,
+  OWNER_ONLY_KINDS,
+  reachedCouple,
+  visibleToClient,
+  WENT_OUT,
+  wentOutWritten,
+} from "../message-visibility";
 import { firstName } from "../project-name";
 import { isCouple, personFor } from "../project-people";
 import { listOf } from "./send-effects";
@@ -109,11 +118,15 @@ function heldByClient(r: ThreadRow, people: ThreadPeople): boolean {
 // The id a row holds in Julian's Gmail, matched top to bottom, the first
 // match winning. `sure` marks the ids his Gmail always holds; his own
 // originals (behind a relay, or filed from reply+) may arrive under another
-// id when he sends through Resend's SMTP.
+// id when he sends through Resend's SMTP. His Sent copy of mail from Gmail
+// keeps Gmail's own id (X-Gmail-Original-Message-ID), which a gmail row and
+// a filing that read it keep as owner_message_id, so that one is sure.
 //   out compose, went out        → message_id (his Bcc copy)
 //   out relay, went out          → owner_message_id (his original)
-//   out imported, sent           → message_id (his own email; only a reply
-//                                  filed from reply+ stores one)
+//   out gmail, went out          → owner_message_id (his Sent copy)
+//   out imported, sent           → owner_message_id when it holds Gmail's id
+//                                  (sure), else message_id (his own email;
+//                                  only a reply filed from reply+ stores one)
 //   in reply or portal from the client, the partner or someone on the Cc
 //   list, received or held       → owner_message_id (the site's alert)
 //   in direct from the client or the partner, received, or from someone on
@@ -132,6 +145,8 @@ function ownerEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
   let theirs = false;
   if (out && r.kind === "compose" && went) id = r.messageId;
   else if (out && r.kind === "relay" && went) [id, sure] = [r.ownerMessageId, false];
+  else if (out && r.kind === "gmail" && went) id = r.ownerMessageId;
+  else if (out && r.kind === "imported" && r.status === "sent" && cleanMessageId(r.ownerMessageId)) id = r.ownerMessageId;
   else if (out && r.kind === "imported" && r.status === "sent") [id, sure] = [r.messageId, false];
   else if (!out && (r.kind === "reply" || r.kind === "portal") && (r.status === "received" || r.status === "unverified") && known)
     id = r.ownerMessageId;
@@ -148,7 +163,7 @@ function ownerEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
 
 // The id a row holds in the couple's mailboxes: the Message-ID of each
 // message they can see, which the site, Julian, they themselves or a Cc
-// person writing to them made.
+// person writing to them made. A gmail row gives none: only Julian sees it.
 function clientEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
   if (!visibleToClient(r, people)) return undefined;
   const clean = cleanMessageId(r.messageId);
@@ -278,25 +293,12 @@ export function threadHeaders(refs: ThreadRefs): Record<string, string> {
 }
 
 // The site sends a client receives on the thread: the kinds of row sendEmail
-// writes for mail to the client.
+// writes for mail to the client. Julian's mail from Gmail isn't one, so it is
+// never taken for the site's own mail coming back.
 export const SITE_SENDS: ClientMessage["kind"][] = ["compose", "relay", "confirmation", "update"];
 
-// The row whose Message-ID a send to the couple should ask Resend for first:
-// the newest message the client holds (heldByClient) of those the couple can
-// see, else the newest they can see, when it's a site send that went out
-// (compose, relay, confirmation or update, at sent, delivered or delayed)
-// with a Resend id and no Message-ID yet. Undefined otherwise, as when that
-// newest is the client's own message.
-export function lateIdRow(rows: ThreadRow[], people: ThreadPeople): ThreadRow | undefined {
-  const seen = bySent(rows.filter((r) => visibleToClient(r, people)));
-  const newest = seen.filter((r) => heldByClient(r, people)).at(-1) ?? seen.at(-1);
-  if (!newest || newest.direction !== "out" || !SITE_SENDS.includes(newest.kind)) return undefined;
-  if (!WENT_OUT.includes(newest.status) || !newest.resendId || newest.messageId?.trim()) return undefined;
-  return newest;
-}
-
 const CLIENT_WRITING: ClientMessage["kind"][] = ["reply", "direct", "portal"];
-const SITE_WRITING: ClientMessage["kind"][] = ["compose", "relay", "portal"];
+const SITE_WRITING: ClientMessage["kind"][] = ["compose", "relay", "gmail", "portal"];
 // The kinds of site send a reply to which never sets the subject: the form
 // confirmations and the people notices.
 const OWN_SUBJECT_SENDS: ClientMessage["kind"][] = ["confirmation", "update"];
@@ -307,13 +309,15 @@ const INVITE_KEY = subjectKey(PARTNER_INVITE_SUBJECT);
 // the messages the couple can see that are either the couple's own writing
 // that was received (a reply, mail to julian@ or a portal post, from the
 // client or the partner) or Julian's writing that went out (Compose, a relay,
-// a portal post). Blank subjects, answers to the site's alerts
-// (answersAlert), replies to a confirmation or a people notice (the subject
-// one went out under, when it had its own), and anything under the partner
-// invite's subject (which records no row to match by) are skipped. The first
-// left sets the subject; after that only a Compose send under a different
-// subject moves it, so a "New subject" email starts a new conversation and
-// nothing the couple, a relay or a filing does changes it.
+// a portal post), and his mail from Gmail that reached the client or the
+// partner (wentOutWritten), which only he sees but they received. Blank
+// subjects, answers to the site's alerts (answersAlert), replies to a
+// confirmation or a people notice (the subject one went out under, when it
+// had its own), and anything under the partner invite's subject (which
+// records no row to match by) are skipped. The first left sets the subject;
+// after that only a Compose send under a different subject moves it, so a
+// "New subject" email starts a new conversation and nothing the couple, a
+// relay, a filing or a Gmail send does changes it.
 export function threadSubject(rows: ThreadRow[], people: ThreadPeople): string | undefined {
   const ownSubjects = new Set(
     rows
@@ -324,7 +328,8 @@ export function threadSubject(rows: ThreadRow[], people: ThreadPeople): string |
   );
   let current: string | undefined;
   for (const r of byCreated(rows)) {
-    if (!visibleToClient(r, people)) continue;
+    const seen = OWNER_ONLY_KINDS.includes(r.kind) ? wentOutWritten(r, people) : visibleToClient(r, people);
+    if (!seen) continue;
     const theirs = r.status === "received" && CLIENT_WRITING.includes(r.kind) && fromClient(r, people);
     const his = r.direction === "out" && SITE_WRITING.includes(r.kind) && WENT_OUT.includes(r.status);
     if (!theirs && !his) continue;

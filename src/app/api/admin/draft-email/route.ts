@@ -21,7 +21,9 @@
 //
 // The conversation is the couple's: the client's and the partner's writing,
 // each labelled as theirs (conversationLines), and a reply to the partner's
-// message says so. With `cc` (Compose has someone in Cc), the tokens are the
+// message says so. Julian's side is what went to them, his emails from Gmail
+// as julian@ included: only he sees those on the thread, but the couple
+// received their words. With `cc` (Compose has someone in Cc), the tokens are the
 // unkeyed set (emailTokens with keyed: false), so the draft's form links
 // carry no key and its questionnaire lines don't promise a filled-in form.
 
@@ -155,20 +157,20 @@ export const POST = defineRoute({
     const steer = data.instructions?.trim();
     const people = projectPeople(record);
 
-    // The conversation as the client sees it: the couple's own writing and
-    // what Julian sent them, never mail filed from anyone else or held back.
-    // And the thread's light read, for its subject and for a held reply.
-    const [messages, read] = await Promise.all([
-      listProjectMessages(record.id, { clientView: { people, viewer: "client" } }),
-      readThread(record.id),
-    ]);
+    // The thread, which the prompt reads only through the couple's side of the
+    // conversation (conversation with clientView): their own writing and what
+    // Julian sent them, his emails from Gmail that reached them included,
+    // never mail filed from anyone else or held back. And the thread's light
+    // read, for its subject and for a held reply.
+    const [messages, read] = await Promise.all([listProjectMessages(record.id), readThread(record.id)]);
     // The couple's newest email is held: a reply waits until the owner has
     // checked it, unless a template or a steer says what to write.
     const held = !template && !steer && read ? heldNewest(read.rows, people) : undefined;
     if (held) return { ok: true, drafted: false, reason: "held", who: heldBy(held, people) };
     const talk = conversation(messages, people, { clientView: true });
     // The client's message is the one being answered while nothing of
-    // Julian's has come after it.
+    // Julian's that went to the couple has come after it, his emails from
+    // Gmail included, as Today reads it (isConversation).
     const answering = talk.at(-1)?.direction === "in" ? talk.at(-1) : undefined;
     // A reply with no template, nothing to answer and no steer has nothing to
     // say: a first inquiry still waiting has its own template (which moves

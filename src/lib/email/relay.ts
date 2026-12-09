@@ -3,12 +3,20 @@
 // the alert about someone's message, so later mail threads under it. Resend
 // sends one event per recipient, naming that recipient alone in `to`. An
 // event about Julian's own copy (his Bcc, or an alert) changes no row. A send
-// with one recipient takes the event's status; a send with several never
-// hides a delivery: delivered always wins, a failure sets the status only
-// while nothing better is known, and each failure adds a note naming who it
-// didn't reach (note_delivery). Julian is alerted once per address about a
-// bounce or a complaint, and once per project and address when Resend won't
-// send to someone on the project.
+// with one recipient takes the event's status; a send with several, and
+// Julian's mail from Gmail (a gmail row, one Resend email per recipient),
+// never hides a delivery: delivered always wins, a failure sets the status
+// only while nothing better is known, and each failure adds a note naming
+// who it didn't reach (note_delivery). Julian is alerted once per address
+// about a bounce or a complaint, and once per project and address when
+// Resend won't send to someone on the project.
+//
+// Julian's mail from Gmail as julian@ goes out through Resend's SMTP, one
+// Resend email (a copy) per recipient, each with a Message-ID of its own and
+// all carrying Gmail's own id (X-Gmail-Original-Message-ID). Each copy's
+// email.sent event files it on one owner-only gmail row
+// (src/lib/email/gmail-filing.ts); a copy that bounces, is complained about
+// or is suppressed before any row holds it is filed first, then noted.
 //
 // Mail received at a project's address (reply+<token>@ or log+<token>@ on the
 // inbound domain, in To or Cc, or only in Bcc or the envelope: "hidden") is
@@ -39,6 +47,17 @@
 // Julian forwards there, one row per forwarded block. Mail to julian@ itself
 // is filed by the Email Worker's path (src/lib/email/direct.ts); a log+ copy
 // of a client's reply-all is left to it.
+//
+// The copy of a Gmail email that reached a thread address is this path's,
+// and the gmail path leaves it alone. When Julian's answer is filed rather
+// than relayed (on reply+, or written to log+), its row takes the key the
+// Gmail email's gmail row is kept under (gmailKey, from Gmail's id) in place
+// of its mail key, so the two meet whichever comes first: a gmail row there
+// already becomes the filed one, and later copies are never added to it.
+// Every row about received mail keeps its cleaned HTML (cleanMailHtml), and
+// so does the relay of Julian's answer. His answer to the alert of a message
+// that has moved to another project since is never relayed to this
+// project's people.
 
 import { createHash } from "node:crypto";
 import { Resend, type WebhookEventPayload } from "resend";
@@ -49,7 +68,7 @@ import { addNote, getClientFull } from "@/lib/clients";
 import { formKey } from "@/lib/form-key";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import { isTransient, TransientError, withRetry } from "@/lib/retry";
-import { threadLabel } from "@/lib/project-name";
+import { projectDisplayName, threadLabel } from "@/lib/project-name";
 import { withoutFormKey } from "@/lib/project-links";
 import { personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
 import {
@@ -60,8 +79,11 @@ import {
   STRANGER_DETAIL,
 } from "@/lib/message-visibility";
 import {
+  copyColumnsPresent,
   ensureReplyToken,
+  fileOverGmail,
   findMessageByKey,
+  findProjectByMessageIds,
   findProjectByReplyToken,
   getMessage,
   getThreadProject,
@@ -84,12 +106,16 @@ import {
   type NewMessage,
   type SendRecipients,
   type ThreadProject,
+  type UnsettledSend,
 } from "@/lib/messages";
 import { describeEmailFailure, EmailError, sendEmail, type OutgoingEmail } from "./send";
 import { emailOwner, ownerAddress } from "./notify";
 import { alertsAddress, ownerAddresses, resendFrom, studioAddresses, type OwnerSettings } from "./email-helpers";
 import { BrandedEmailLayout, PipelineEmailTemplate } from "./email-templates";
 import { listOf } from "./send-effects";
+import { fileGmailSend } from "./gmail-filing";
+import { gmailIdOf, gmailKey, sentHeaders } from "./gmail-match";
+import { cleanMailHtml } from "./mail-html";
 import {
   alertFromName,
   alertSenderName,
@@ -183,12 +209,17 @@ async function recordMessageId(resendId: string, messageId: unknown, alert = fal
   }
 }
 
+// One webhook event: received mail goes to its thread; every sending event
+// records the send's Message-ID (email.sent included); email.sent then files
+// a copy of Julian's mail from Gmail (fileGmailSend, which leaves the site's
+// own sends alone by their tag); a delivery event updates its row. A failure
+// is thrown, so the route answers 500 and Resend retries.
 export async function handleWebhookEvent(event: WebhookEventPayload, origin: string) {
   if (event.type === "email.received") return handleReceived(event.data, origin);
-  // Every sending event carries the send's Message-ID, email.sent included.
   if ("email_id" in event.data && "message_id" in event.data) {
     await recordMessageId(event.data.email_id, event.data.message_id, true);
   }
+  if (event.type === "email.sent") await fileGmailSend(event.data);
   if (isDeliveryEvent(event)) await deliveryEvent(event, origin);
 }
 
@@ -270,12 +301,24 @@ function deliveryNote(event: DeliveryEvent, about: string | undefined): Delivery
   return null;
 }
 
-// A delivery event on one of the site's sends. Julian's own copy changes
-// nothing (a bounce or a suppression there goes to Sentry, since his alerts
-// would stop). The send's recipients are read before anything changes; with
-// no row, nothing happens. One recipient (or none recorded): the event's
-// status, as updateMessageStatus sets it. Several: note_delivery, so a
-// failure for one never hides that it reached the others (before that
+// The events that can reach a copy of Julian's Gmail mail before its
+// email.sent filed it, and so file it first.
+const FAILURE_EVENTS: ReadonlySet<string> = new Set(["email.bounced", "email.complained", "email.suppressed"]);
+
+// A delivery event on one of the site's sends, or on a copy of Julian's mail
+// from Gmail. Julian's own copy changes nothing (a bounce or a suppression
+// there goes to Sentry, since his alerts would stop). The send's recipients
+// are read before anything changes. With no row, a bounce, complaint or
+// suppression of a copy of Julian's Gmail mail files it first
+// (fileGmailSend, which reads its get, and does nothing for anyone else's
+// send), and the recipients are read again whenever a row may hold the copy
+// now: one filed or added it, or one held it already or meanwhile (the
+// copy's own email.sent can write it while this runs, which fileGmailSend
+// answers as held or taken); otherwise nothing happens. A gmail row's copy
+// sent to a studio address (not one of its recipients) changes nothing.
+// One recipient (or none recorded): the event's status, as
+// updateMessageStatus sets it. Several, and every gmail row: note_delivery,
+// so a failure for one never hides that it reached the others (before that
 // function exists, the one-recipient update). Then Julian's alert, when the
 // event calls for one.
 async function deliveryEvent(event: DeliveryEvent, origin: string) {
@@ -293,11 +336,18 @@ async function deliveryEvent(event: DeliveryEvent, origin: string) {
     }
     return;
   }
-  const send = await sendRecipients(data.email_id);
+  let send = await sendRecipients(data.email_id);
+  if (!send && FAILURE_EVENTS.has(event.type)) {
+    const filed = await fileGmailSend(data, { failure: true });
+    if (filed.kind !== "skipped" || filed.reason === "held" || filed.reason === "taken") {
+      send = await sendRecipients(data.email_id);
+    }
+  }
   if (!send) return;
+  if (send.kind === "gmail" && to.length && !send.recipients.some((r) => to.includes(r))) return;
   const about = eventAddress(send.recipients, to, eventMessage(event));
   let changed: { projectId: string } | null;
-  if (send.recipients.length > 1) {
+  if (send.kind === "gmail" || send.recipients.length > 1) {
     const note = deliveryNote(event, about);
     const noted = await noteDelivery(data.email_id, status, note?.text ?? null, note?.key);
     changed = noted === "missing" ? await updateMessageStatus(data.email_id, status, singleDetail(event)) : noted;
@@ -310,6 +360,56 @@ async function deliveryEvent(event: DeliveryEvent, origin: string) {
   } else if (event.type === "email.suppressed") {
     await suppressionAlert(data.email_id, send, about, origin);
   }
+}
+
+// The delivery event a sent email's last_event stands for: opened and
+// clicked read as delivered; sent, queued, scheduled and canceled as none.
+const LAST_EVENT_TYPE: Record<string, DeliveryEvent["type"]> = {
+  delivered: "email.delivered",
+  opened: "email.delivered",
+  clicked: "email.delivered",
+  delivery_delayed: "email.delivery_delayed",
+  bounced: "email.bounced",
+  complained: "email.complained",
+  failed: "email.failed",
+  suppressed: "email.suppressed",
+};
+
+// A copy of Julian's Gmail mail that the daily Gmail check filed or added,
+// its last_event (from its get) applied as the event it stands for would be
+// (deliveryEvent): the row's status and note, and Julian's alert, keyed by
+// the copy and its address as the event's is, so a later run sends none.
+// The event carries no provider message, so a bounce's note reads "it
+// bounced". A last_event that stands for no delivery event changes nothing.
+export async function applyLastEvent(
+  copy: {
+    id: string;
+    from?: string | null;
+    to: readonly string[];
+    subject?: string | null;
+    messageId?: string | null;
+    lastEvent?: string | null;
+  },
+  origin: string,
+): Promise<void> {
+  const type = LAST_EVENT_TYPE[copy.lastEvent ?? ""];
+  if (!type) return;
+  const at = new Date().toISOString();
+  // Shaped as Resend's own event, less the provider's details (a bounce's
+  // message, a failure's reason), which deliveryEvent reads as optional.
+  const event = {
+    type,
+    created_at: at,
+    data: {
+      created_at: at,
+      email_id: copy.id,
+      from: copy.from ?? "",
+      to: [...copy.to],
+      subject: copy.subject ?? "",
+      message_id: copy.messageId ?? "",
+    },
+  } as unknown as DeliveryEvent;
+  await deliveryEvent(event, origin);
 }
 
 // Julian's alert about a bounce or a complaint, once per address (keyed by
@@ -458,8 +558,9 @@ function suppressionHistory(
 }
 
 // Resend's last_event for a sent email → the status it implies on a send
-// with one recipient.
-const LAST_EVENT_STATUS: Record<string, MessageStatus> = {
+// with one recipient, as each copy of Julian's Gmail mail is (a gmail row
+// starts at its first copy's).
+export const LAST_EVENT_STATUS: Record<string, MessageStatus> = {
   delivered: "delivered",
   opened: "delivered",
   clicked: "delivered",
@@ -492,18 +593,23 @@ const SEVERAL_LAST_EVENT: Record<string, { status: MessageStatus; note?: string 
 // arrived. A Compose send (Julian's Bcc copy makes two recipients) or a send
 // with several recipients follows SEVERAL_LAST_EVENT, through note_delivery
 // (before that function exists, only the status, and never a failure that
-// would hide a delivery). Returns how many were settled; a row that only got
-// a note isn't counted.
+// would hide a delivery). A gmail row is asked about copy by copy
+// (settleGmailRow). Resend's get carries no Message-ID, so none is read here
+// (the daily Gmail check's list fills them: fillMessageIds). Returns how many
+// were settled; a row that only got a note isn't counted.
 export async function reconcileUnsettledSends(): Promise<number> {
   const sends = await listUnsettledSends(48);
   if (!sends.length || !process.env.RESEND_API_KEY) return 0;
   const resend = new Resend(process.env.RESEND_API_KEY);
   let settled = 0;
   for (const send of sends) {
+    if (send.kind === "gmail") {
+      if (await settleGmailRow(resend, send)) settled++;
+      continue;
+    }
     const id = send.resendId;
     const { data } = await resend.emails.get(id);
     if (!data) continue;
-    await recordMessageId(id, data.message_id);
     if (send.kind === "compose" || send.recipients.length > 1) {
       const step = SEVERAL_LAST_EVENT[data.last_event];
       if (!step) continue;
@@ -519,22 +625,64 @@ export async function reconcileUnsettledSends(): Promise<number> {
   return settled;
 }
 
-// The daily check's other half: alerts whose Message-ID never arrived by
-// webhook (listMissingOwnerIds). Resend is asked for each; a found id is
-// written on the message the alert was about. A 404, an id Resend doesn't
-// have yet, or an error on one row skips it until the next day; the first
-// error is reported once. Returns how many rows were filled.
-export async function fillOwnerMessageIds(): Promise<number> {
-  const rows = await listMissingOwnerIds();
-  if (!rows.length || !process.env.RESEND_API_KEY) return 0;
-  const resend = new Resend(process.env.RESEND_API_KEY);
-  let filled = 0;
+// A gmail row still at sent, settled by its copies (at most 10, as
+// listUnsettledSends reads them): each copy's last_event as SEVERAL_LAST_EVENT
+// reads it, through note_delivery, which finds the row by any copy's id, so
+// one delivered copy settles the row, and a copy that didn't arrive adds the
+// note once. A copy whose `to` names none of the row's recipients (Julian's
+// own copy, the studio's) changes nothing, as its event wouldn't. A copy
+// Resend can't give is asked about again the next day. Whether the row was
+// settled.
+async function settleGmailRow(resend: Resend, send: UnsettledSend): Promise<boolean> {
+  let settled = false;
+  for (const copyId of send.copyResendIds) {
+    const { data } = await resend.emails.get(copyId);
+    if (!data) continue;
+    const to = [data.to ?? []].flat().map((a) => addressOf(String(a)));
+    if (!to.some((a) => send.recipients.includes(a))) continue;
+    const step = SEVERAL_LAST_EVENT[data.last_event];
+    if (!step) continue;
+    const noted = await noteDelivery(copyId, step.status, step.note ?? null);
+    if (noted && noted !== "missing" && step.status !== "sent") settled = true;
+  }
+  return settled;
+}
+
+// The Message-IDs no delivery event brought, from the daily Gmail check's
+// walk of Resend's list (fileMissedGmailSends in
+// src/lib/email/gmail-filing.ts), whose rows carry them where Resend's get
+// never does: each site send from Julian's address (resendFrom) whose row
+// still has none takes its row's (noteMessageId, by Resend id, never
+// replacing one), and each alert from the last 30 days whose Message-ID
+// never arrived (listMissingOwnerIds) has its id written on the message it
+// was about. An error on one row skips it until the next day; the first is
+// reported once. Returns how many alerts' ids were filled.
+export async function fillMessageIds(
+  listed: readonly { id: string; from?: string | null; message_id?: string | null }[],
+): Promise<number> {
+  const ids = new Map<string, string>();
+  for (const row of listed) {
+    const messageId = typeof row.message_id === "string" ? row.message_id.trim() : "";
+    if (row.id && messageId) ids.set(row.id, messageId);
+  }
+  if (!ids.size) return 0;
+  const site = addressOf(resendFrom());
   let failure: unknown;
-  for (const row of rows) {
+  for (const row of listed) {
+    const messageId = ids.get(row.id);
+    if (!messageId || addressOf(row.from ?? "") !== site) continue;
     try {
-      const { data } = await resend.emails.get(row.ownerResendId);
-      const id = typeof data?.message_id === "string" ? data.message_id.trim() : "";
-      if (id && (await noteOwnerMessageId(row.ownerResendId, id))) filled++;
+      await noteMessageId(row.id, messageId);
+    } catch (err) {
+      failure ??= err;
+    }
+  }
+  let filled = 0;
+  for (const row of await listMissingOwnerIds()) {
+    const messageId = ids.get(row.ownerResendId);
+    if (!messageId) continue;
+    try {
+      if (await noteOwnerMessageId(row.ownerResendId, messageId)) filled++;
     } catch (err) {
       failure ??= err;
     }
@@ -570,9 +718,14 @@ type ReceivedMail = {
   cc: string[];
   subject: string;
   text: string;
+  // Its HTML as kept (cleanMailHtml), when it has any worth keeping.
+  html?: string;
   // Checked and in angle brackets.
   messageId?: string;
   inReplyTo?: string;
+  // Gmail's own id for mail Julian sent from Gmail through Resend
+  // (X-Gmail-Original-Message-ID), bare: the id every copy of it shares.
+  gmailId?: string;
   // Its files. In mail from anyone but Julian these include the photos in
   // its body (receivedFiles' `inline`); his own are left off his relays.
   files: ReceivedFile[];
@@ -706,8 +859,10 @@ async function handleReceived(data: ReceivedData, origin: string) {
     cc,
     subject: data.subject,
     text,
+    html: cleanMailHtml(full.html),
     messageId: messageId ? bracketIds([messageId]) : undefined,
     inReplyTo: inReplyTo ? bracketIds([inReplyTo]) : undefined,
+    gmailId: gmailIdOf(sentHeaders(full.headers)),
     files: owner ? received.files : [...received.files, ...received.inline],
     skippedImage: owner && received.inline.length > 0,
     key,
@@ -788,7 +943,8 @@ async function firstBytes(res: Response, max: number): Promise<Uint8Array> {
   return out;
 }
 
-// The fields every row about a received email shares.
+// The fields every row about a received email shares, its cleaned HTML
+// among them.
 function receivedRow(project: { id: string }, mail: ReceivedMail) {
   return {
     projectId: project.id,
@@ -796,6 +952,7 @@ function receivedRow(project: { id: string }, mail: ReceivedMail) {
     toAddr: mail.to.join(", ") || undefined,
     ccAddr: mail.cc.join(", ") || undefined,
     subject: mail.subject,
+    bodyHtml: mail.html,
     messageId: mail.messageId,
     inReplyTo: mail.inReplyTo,
     attachments: mail.files,
@@ -849,7 +1006,13 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 //   3. it reached the client and the partner: filed, and nobody on the Cc
 //      list gets a copy addressed only to them;
 //   4. otherwise it is relayed to the people it didn't reach (the client and
-//      the partner in To, the Cc list in Cc), once the relay checks pass.
+//      the partner in To, the Cc list in Cc), once the relay checks pass,
+//      unless it answers the alert of a message that has moved to another
+//      project since (its In-Reply-To names a row there): that alert's
+//      Reply-To was this project's, so it is failed here, never relayed, and
+//      he is told to write it there in Compose.
+// A filed answer he sent from Gmail through Resend takes its Gmail email's
+// key (fileOwnerMail), so the gmail row for its other copies becomes it.
 // One notice tells him about anything that wasn't sent or that went out with
 // an alert's text. His text is what stands above the quote, without the
 // lines that only stand for an image in the body (Gmail's "[image: …]").
@@ -911,12 +1074,16 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     // still says what didn't go and when the alert's text went straight to
     // someone.
     if (!body) return reasons.others || reasons.alertWent ? notice() : undefined;
-    const filed = await recordMessage({
-      ...row,
-      kind: "imported",
-      status: doubt ? "unverified" : "sent",
-      statusDetail: doubt ? `Sent from your address, but ${doubt.detail}, so it was filed for you only.` : undefined,
-    });
+    const filed = await fileOwnerMail(
+      {
+        ...row,
+        kind: "imported",
+        status: doubt ? "unverified" : "sent",
+        statusDetail: doubt ? `Sent from your address, but ${doubt.detail}, so it was filed for you only.` : undefined,
+      },
+      mail,
+      !doubt,
+    );
     if (!counted(!!filed)) return;
     if (doubt) reasons.held = `${capitalized(doubt.notice)}, so it was filed for you only.`;
     return notice();
@@ -944,6 +1111,15 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     );
   const fail = async (detail: string) =>
     counted(!!(await recordMessage({ ...relayRow, status: "failed", statusDetail: detail })));
+
+  // The message it answers moved to another project after its alert went:
+  // the people here aren't the ones it was for.
+  const moved = await movedTo(project.id, mail.inReplyTo);
+  if (moved) {
+    if (!(await fail(`Not sent: ${movedAnswer(moved)}`))) return;
+    reasons.notSent = `It wasn't sent: ${movedAnswer(moved)}`;
+    return notice();
+  }
 
   if (inQuote || !body) {
     const why = inQuote ? ALERT_FRAGMENTS.answeredInQuote : ALERT_FRAGMENTS.onlyImage;
@@ -996,6 +1172,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     await relayToClient(project, {
       ownerSubject: mail.subject,
       body,
+      bodyHtml: mail.html,
       key: `relay-${mail.key}`,
       ownerMessageId: mail.messageId,
       files,
@@ -1010,6 +1187,39 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     return refused(describeEmailFailure(err));
   }
 }
+
+// Files a message of Julian's that the thread keeps rather than relays. One
+// he sent from Gmail through Resend (Gmail's id in its headers) and that is
+// believed to be his takes the key its Gmail email's row is kept under
+// (gmailKey) in place of its mail key, with Gmail's id as its owner id, once
+// the copy columns exist: a gmail row there already (its copies that went
+// straight to people, filed first) becomes this row (fileOverGmail), and
+// later copies find the key taken. Mail that isn't believed keeps its mail
+// key, so it never takes a gmail row's place. Answers the row's id when it is
+// new or turned, null when the message was filed already.
+async function fileOwnerMail(row: NewMessage, mail: ReceivedMail, believed: boolean): Promise<string | null> {
+  const gmailId = believed && copyColumnsPresent() ? mail.gmailId : undefined;
+  const key = gmailId ? gmailKey(gmailId) : undefined;
+  if (!gmailId || !key) return recordMessage(row);
+  const filed: NewMessage = { ...row, idempotencyKey: key, ownerMessageId: bracketIds([gmailId]) };
+  return (await recordMessage(filed)) ?? (await fileOverGmail(key, filed));
+}
+
+// The project the message an answer names (its In-Reply-To: an alert's
+// Message-ID, which the row it was about keeps) is on now, when that isn't
+// the project the answer reached; undefined otherwise. A reply follows a
+// moved row (findProjectByMessageIds reads where it is now).
+async function movedTo(projectId: string, inReplyTo: string | undefined): Promise<ThreadProject | undefined> {
+  const ids = messageIds(inReplyTo);
+  if (!ids.length) return undefined;
+  const found = await findProjectByMessageIds(ids);
+  return found && found.id !== projectId ? found : undefined;
+}
+
+// Why an answer to a moved message didn't go, after "Not sent: " or "It
+// wasn't sent: ", naming the project it moved to as Move names it.
+const movedAnswer = (to: ThreadProject) =>
+  `the message it answers moved to ${projectDisplayName(to)}. Write it there in Compose.`;
 
 // The people an answer of Julian's reached directly, as his views name them:
 // the client and the partner by first name, someone on the Cc list by
@@ -1161,9 +1371,11 @@ async function theirReply(
 // each forwarded message is filed on the thread with its own sender, To, Cc
 // and date (log+ believes each block, since Julian chooses what he forwards
 // there), one row per block; mail written to it directly is one row with its
-// To and Cc beside the site's own addresses. Nothing is sent, and no row
-// keeps a Message-ID (a block's would be the forward's). Mail there that
-// isn't verifiably Julian's is kept whole, for him only.
+// To and Cc beside the site's own addresses and its cleaned HTML, under its
+// Gmail email's key when it carries Gmail's id (fileOwnerMail), so the
+// copies of it that went straight to people meet it there. Nothing is sent,
+// and no row keeps a Message-ID (a block's would be the forward's). Mail
+// there that isn't verifiably Julian's is kept whole, for him only.
 async function fileFromGmail(
   project: ThreadProject,
   mail: ReceivedMail,
@@ -1192,19 +1404,24 @@ async function fileFromGmail(
     list.filter((r) => !domain || !addressOf(r).endsWith(`@${domain}`)).join(", ") || undefined;
   const forwarded = parseForwarded(mail.text);
   if (!forwarded.length) {
-    await recordMessage({
-      projectId: project.id,
-      direction: "out",
-      kind: "imported",
-      fromAddr: mail.storedFrom,
-      toAddr: beside(mail.to),
-      ccAddr: beside(mail.cc),
-      subject: mail.subject,
-      bodyText: stripQuoted(mail.text) || mail.text,
-      idempotencyKey: mail.key,
-      status: "sent",
-      sentAt: mail.sentAt,
-    });
+    await fileOwnerMail(
+      {
+        projectId: project.id,
+        direction: "out",
+        kind: "imported",
+        fromAddr: mail.storedFrom,
+        toAddr: beside(mail.to),
+        ccAddr: beside(mail.cc),
+        subject: mail.subject,
+        bodyText: stripQuoted(mail.text) || mail.text,
+        bodyHtml: mail.html,
+        idempotencyKey: mail.key,
+        status: "sent",
+        sentAt: mail.sentAt,
+      },
+      mail,
+      true,
+    );
     return;
   }
   for (const [i, m] of forwarded.entries()) {
@@ -1235,13 +1452,15 @@ export type RelayFiles = LoadedFiles;
 // (threadRecipients), less those in `reached` (who had his email directly),
 // or to the To and Cc a release names (`recipients`); with nobody left in To,
 // nothing is sent or recorded (null). With anyone in Cc, the project's form
-// links lose their key (withoutFormKey), in the email and on its row. `key`
-// is the send's idempotency key (relay-<mail key>, or release-<held id>): a
-// row already holding it means it went, so nothing is sent or recorded again.
+// links lose their key (withoutFormKey), in the email and on its row, its
+// text and HTML alike. `key` is the send's idempotency key (relay-<mail
+// key>, or release-<held id>): a row already holding it means it went, so
+// nothing is sent or recorded again.
 // It goes as "Re: <thread subject>"; with none yet, under Julian's own
 // subject, unless that answers one of the site's alerts, when it is
 // "Re: <project label>". The row is out / relay / sent, with its To and Cc,
-// `ownerMessageId` (his original) and the files it carried; Resend answering
+// `ownerMessageId` (his original), `bodyHtml` (his own email's, cleaned,
+// never the template's) and the files it carried; Resend answering
 // that the key went already with another body counts as sent, recorded with
 // the same To and Cc and no Resend id. No failed row is written here (the
 // caller keeps its own) and no Bcc goes. Throws EmailError when the send
@@ -1251,6 +1470,8 @@ export async function relayToClient(
   relay: {
     ownerSubject?: string;
     body: string;
+    // The HTML of Julian's own email, as kept (cleanMailHtml).
+    bodyHtml?: string;
     key: string;
     ownerMessageId?: string;
     files?: RelayFiles;
@@ -1269,8 +1490,11 @@ export async function relayToClient(
   const rows = await listThreadRows(project.id);
   const current = threadSubject(rows.rows, rows.people);
   const subject = current ? `Re: ${current}` : clientSubject(relay.ownerSubject, undefined, threadLabel(project));
-  // The form key stays with the couple: links sent to a Cc open empty.
-  const body = cc.length ? withoutFormKey(relay.body, formKey(project.id)) : relay.body;
+  // The form key stays with the couple: links sent to a Cc open empty, and
+  // the row's text and HTML keep none either.
+  const hiddenKey = cc.length ? formKey(project.id) : undefined;
+  const body = withoutFormKey(relay.body, hiddenKey);
+  const bodyHtml = relay.bodyHtml === undefined ? undefined : withoutFormKey(relay.bodyHtml, hiddenKey);
   const html = await render(BrandedEmailLayout({ preview: subject, children: PipelineEmailTemplate({ body }) }));
   const files = relay.files?.files.length ? relay.files : undefined;
   try {
@@ -1290,6 +1514,7 @@ export async function relayToClient(
         rows,
         files: files?.files,
         detail: relay.note,
+        bodyHtml,
       },
     });
     return { resendId: sent.id, repeated: !!sent.repeated, to, cc };
@@ -1306,6 +1531,7 @@ export async function relayToClient(
       ccAddr: cc.join(", ") || undefined,
       subject,
       bodyText: body,
+      bodyHtml,
       idempotencyKey: relay.key,
       ownerMessageId: relay.ownerMessageId,
       attachments: files?.files,
@@ -1331,8 +1557,9 @@ export type ReleaseOutcome =
 // its To still the client or the partner, Cc those in its Cc still on the Cc
 // list. A row with no To recorded goes to the client, and a hold for others
 // from before the people rule to the client's current address alone, as its
-// detail promised. With none of its To left, or one still quoting an alert,
-// it is refused (409). Its files are listed again (their links last an
+// detail promised. One answering the alert of a message that has moved to
+// another project since, with none of its To left, or one still quoting an
+// alert, is refused (409). Its files are listed again (their links last an
 // hour); past Resend's 30 days, or when one still can't go, it is refused
 // (422). It is relayed with the held copy's Message-ID as Julian's (and the
 // held copy's note about an image left out of the body), and the held copy
@@ -1353,6 +1580,8 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
   if (held.status !== "unverified") return { kind: "not-found" };
   const project = await getThreadProject(held.projectId);
   if (!project) return { kind: "not-found" };
+  const moved = await movedTo(held.projectId, held.inReplyTo);
+  if (moved) return { kind: "refused", status: 409, error: `Not sent: ${movedAnswer(moved)}` };
   const people = threadPeople(project);
   const target = releaseTarget(held, people);
   if (!target.to.length) {

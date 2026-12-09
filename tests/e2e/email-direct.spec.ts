@@ -1,8 +1,17 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { addMessage, newProject, patchProject, readMessage, stampedAddress, testStore } from "./support/test-store";
+import {
+  addMessage,
+  newProject,
+  patchMessage,
+  patchProject,
+  readMessage,
+  stampedAddress,
+  testStore,
+} from "./support/test-store";
 import { cloudflareAuth, rawEmail } from "./support/mime";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
+import { SITE_URL } from "../../src/lib/site-settings-data";
 
 // Mail to julian@ (/api/email/direct): the Cloudflare Email Worker hands each
 // message over, raw, once it has gone on to Gmail. A client's email is filed
@@ -408,6 +417,85 @@ test.describe("with the test store", () => {
     await expect(portal.getByText("Copying the couple in.")).toHaveCount(0);
   });
 
+  // Julian's mail from Gmail is one row for all its copies (Resend makes one
+  // per recipient, each with its own Message-ID; the row's own is the first
+  // copy's, and every copy's is in copy_message_ids). A reply to julian@
+  // naming any copy files where that row is: ahead of the sender's other open
+  // project, and for someone on no project at all.
+  test("a reply naming any copy of Julian's mail from Gmail files on that email's project", async ({
+    request,
+    adminRequest,
+  }) => {
+    const older = await newProject(adminRequest, "Direct gmail older");
+    const newer = await newProject(adminRequest, "Direct gmail newer", { email: older.email, serviceType: "portraiture" });
+    await patchProject(newer.id, { updated_at: new Date(Date.now() + 60_000).toISOString() });
+    // Naming nothing, the client's mail goes to their open project updated last.
+    const fresh = await (await deliver(request, rawEmail({ from: older.email, to: JULIAN, text: "A fresh note." }))).json();
+    expect(fresh).toMatchObject({ filed: true, projectId: newer.id });
+
+    const stamp = Date.now();
+    const florist = stranger("florist");
+    // The venue's copy went first; the florist's id is kept bare, the others
+    // bracketed, as either may be stored.
+    const copies = {
+      venue: `<e2e-venue-copy-${stamp}@email.amazonses.example>`,
+      client: `<e2e-client-copy-${stamp}@email.amazonses.example>`,
+      florist: `e2e-florist-copy-${stamp}@email.amazonses.example`,
+    };
+    const gmailRow = await addMessage(older.id, {
+      direction: "out",
+      kind: "gmail",
+      status: "delivered",
+      fromAddr: `Julian Perez <${JULIAN}>`,
+      toAddr: `events@venue.test, ${older.email}, ${florist}`,
+      subject: "The flowers for the 14th",
+      body: "Peonies or garden roses for the arch?",
+      messageId: copies.venue,
+      ownerMessageId: `e2e-gmail-${stamp}@mail.gmail.example`,
+      idempotencyKey: `gmail-e2e-direct-${stamp}`,
+    });
+    await patchMessage(gmailRow, {
+      copy_resend_ids: [`e2e-venue-${stamp}`, `e2e-client-${stamp}`, `e2e-florist-${stamp}`],
+      copy_message_ids: [copies.venue, copies.client, copies.florist],
+    });
+
+    // The client's answer names their own copy, which only the copies list
+    // holds: the older project, not the one updated last.
+    const answer = await (
+      await deliver(
+        request,
+        rawEmail({
+          from: older.email,
+          to: JULIAN,
+          subject: "Re: The flowers for the 14th",
+          inReplyTo: copies.client,
+          text: "Peonies, please.",
+        }),
+      )
+    ).json();
+    expect(answer).toMatchObject({ filed: true, reason: "filed", projectId: older.id });
+
+    // The florist, on no project, answers naming their copy in References
+    // alone: filed there too, never a new inquiry.
+    const fromFlorist = await (
+      await deliver(
+        request,
+        rawEmail({
+          from: `Florist <${florist}>`,
+          to: JULIAN,
+          subject: "Re: The flowers for the 14th",
+          references: `<e2e-earlier-${stamp}@mail.example.test> <${copies.florist}>`,
+          text: "We can do peonies.",
+        }),
+      )
+    ).json();
+    expect(fromFlorist).toMatchObject({ filed: true, reason: "filed", projectId: older.id });
+
+    expect((await directRows(older.id)).map((r) => r.body_text)).toEqual(["Peonies, please.", "We can do peonies."]);
+    expect((await directRows(newer.id)).map((r) => r.body_text)).toEqual(["A fresh note."]);
+    expect(await projectsFor(florist)).toEqual([]);
+  });
+
   // Mail filed here keeps its own Message-ID, but only ids the client
   // already holds (their own mail, the site's, Julian's) ever travel in an
   // email to them: the next email answers the client's newest, and a venue's
@@ -574,6 +662,105 @@ test.describe("with the test store", () => {
     expect(rows[2].status_detail).toContain("Over 4 MB, so only its text is kept here.");
     expect(rows[3].body_text).toBe("A photo from the walk-through.");
     expect(rows[3].attachments.map((a) => a.filename)).toEqual(["walkthrough.png"]);
+  });
+
+  // The HTML of mail written in a mail client is kept beside its text,
+  // cleaned (cleanMailHtml): the formatting and web links stay; scripts,
+  // images, styles, event handlers, unsafe links, Gmail's quoted history and
+  // a sign-in link's token go. Mail with no HTML, and a message cut off at the
+  // Worker's limit, keep their text alone.
+  test("an HTML email keeps its cleaned HTML beside its text; text-only or cut-off mail keeps none", async ({
+    request,
+    adminRequest,
+  }) => {
+    const p = await newProject(adminRequest, "Direct html");
+    const html = [
+      '<div dir="ltr">',
+      "<div>Hi Julian,</div>",
+      '<div>The <b>venue</b> moved the <i>first look</i> to <a href="https://venue.example/map" onclick="steal()" style="color:red">the garden</a>.</div>',
+      `<div>The portal link you sent: <a href="${SITE_URL}/portal/verify?token=HTMLTOKENSENTINEL">sign in</a></div>`,
+      '<img src="https://tracker.example/pixel.gif">',
+      "<script>SCRIPTSENTINEL()</script>",
+      '<a href="javascript:alert(1)">this one</a>',
+      "</div>",
+      '<div class="gmail_quote gmail_quote_container">',
+      '<div dir="ltr" class="gmail_attr">On Mon, Dec 7, 2026 at 3:04 PM Julian Perez &lt;julian@example.com&gt; wrote:<br></div>',
+      '<blockquote class="gmail_quote">QUOTEDSENTINEL, the first look is at 3.</blockquote>',
+      "</div>",
+    ].join("");
+    await deliver(request, rawEmail({ from: p.email, to: JULIAN, subject: "First look", html }));
+    await deliver(request, rawEmail({ from: p.email, to: JULIAN, text: "Plain text only." }));
+    await deliver(request, rawEmail({ from: p.email, to: JULIAN, html: "<p>A <b>big</b> one, with photos.</p>" }), {
+      truncated: true,
+    });
+
+    const { data } = await testStore()!
+      .from("client_messages")
+      .select("body_text, body_html")
+      .eq("project_id", p.id)
+      .eq("kind", "direct")
+      .order("sent_at", { ascending: true });
+    const rows = (data ?? []) as { body_text: string; body_html: string | null }[];
+    expect(rows).toHaveLength(3);
+
+    const [formatted, plain, cut] = rows;
+    // The text, read from the HTML, without the quote.
+    expect(formatted.body_text).toContain("The venue moved the first look to the garden");
+    expect(formatted.body_text).not.toContain("QUOTEDSENTINEL");
+    // The HTML: what a person formatted, and nothing else.
+    const kept = formatted.body_html ?? "";
+    expect(kept).toContain("<strong>venue</strong>");
+    expect(kept).toContain("<em>first look</em>");
+    expect(kept).toContain('<a href="https://venue.example/map">the garden</a>');
+    expect(kept).toContain(`<a href="${SITE_URL}/portal/verify?token=removed">sign in</a>`);
+    expect(kept).toContain("<a>this one</a>");
+    for (const gone of [
+      "HTMLTOKENSENTINEL",
+      "SCRIPTSENTINEL",
+      "QUOTEDSENTINEL",
+      "gmail_quote",
+      "<div",
+      "<b>",
+      "<i>",
+      "<img",
+      "<script",
+      "onclick",
+      "style=",
+      "dir=",
+      "javascript:",
+      "tracker.example",
+    ]) {
+      expect(kept, gone).not.toContain(gone);
+    }
+
+    expect(plain).toMatchObject({ body_text: "Plain text only.", body_html: null });
+    expect(cut).toMatchObject({ body_text: "A big one, with photos.", body_html: null });
+  });
+
+  // Cleaning runs only on mail that's filed, so the slow-to-read shapes are
+  // sent from a client: each is filed at once, and none leaves any HTML.
+  test("a client's HTML built to be slow to clean is filed quickly, with no HTML kept", async ({
+    request,
+    adminRequest,
+  }) => {
+    const p = await newProject(adminRequest, "Direct slow html");
+    for (const html of [
+      `</body>${"<style ".repeat(25_000)}`,
+      `</body>${"<".repeat(150_000)}`,
+      `</body>${"<script></script>".repeat(11_000)}`,
+    ]) {
+      const started = Date.now();
+      const res = await deliver(request, rawEmail({ from: p.email, to: JULIAN, html }));
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toMatchObject({ filed: true, projectId: p.id });
+      expect(Date.now() - started).toBeLessThan(5_000);
+    }
+    const { data } = await testStore()!
+      .from("client_messages")
+      .select("body_html")
+      .eq("project_id", p.id)
+      .eq("kind", "direct");
+    expect(data).toEqual([{ body_html: null }, { body_html: null }, { body_html: null }]);
   });
 
   test("mail that isn't someone writing is left alone", async ({ request, adminRequest }) => {

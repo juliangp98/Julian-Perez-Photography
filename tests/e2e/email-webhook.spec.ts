@@ -1,10 +1,20 @@
 import type { APIRequestContext, Page } from "@playwright/test";
-import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
+import {
+  test,
+  expect,
+  gmailSend,
+  gmailSentEvent,
+  hasTestStore,
+  type FakeCall,
+  type Fakes,
+  type GmailMail,
+} from "./support/fixtures";
 import { signedWebhook } from "./support/webhook-sign";
 import { formKeyFor } from "./support/auth-secret";
 import {
   addMessage,
   clearOwnerResendId,
+  newProject,
   patchMessage,
   patchProject,
   readMessage,
@@ -50,6 +60,8 @@ import {
   type Thread,
 } from "./support/inbound";
 import { mailHash } from "../../src/lib/email/inbound";
+import { gmailKey } from "../../src/lib/email/gmail-match";
+import { projectDisplayName } from "../../src/lib/project-name";
 
 // The thread end to end: a send from the admin, Resend's delivery events (one
 // per recipient, naming that recipient alone in `to`), mail arriving at the
@@ -57,7 +69,9 @@ import { mailHash } from "../../src/lib/email/inbound";
 // partner's, a Cc person's, a second photographer's, a stranger's), the
 // alerts to the owner and their place in his Gmail conversation, files
 // carried on relays and alerts, the held messages he releases or confirms,
-// filing from Gmail through log+, and the portal side of the same thread.
+// filing from Gmail through log+, Julian's mail from Gmail as julian@ (one
+// Resend email per recipient) meeting the thread's own paths, and the portal
+// side of the same thread.
 // Julian's answers follow the people rule: relayed to the people they didn't
 // reach (the client and the partner in To, the Cc list in Cc), filed when
 // they also went to someone not on the project. Provider calls go to the
@@ -3938,19 +3952,26 @@ test.describe("Julian's answers by the people rule", () => {
     expect(attachmentsOf(relay)).toEqual([{ filename: "a.pdf", content: b64(PDF.text), content_type: "application/pdf" }]);
 
     // The project's keyed questionnaire link: with a Cc on the relay, it goes
-    // without its key, in the email and on the row.
+    // without its key, in the email and on the row, its HTML too.
     const key = formKeyFor(p.id);
     const form = `http://localhost:3100/questionnaire/weddings?project=${p.id}`;
     const linked = await receive(adminRequest, fakes, p, {
       from: ADMIN,
       text: `The questionnaire: ${form}&key=${key}`,
+      html: `<div>The <a href="${form}&amp;key=${key}">questionnaire</a></div>`,
       authentication: VERIFIED,
     });
     relay = sentTo(await fakes.calls("resend"), p.email).at(-1);
     expect(relay?.body?.text).toBe(`The questionnaire: ${form}`);
     expect(ccOf(relay)).toEqual([planner]);
     expect(JSON.stringify(relay?.body)).not.toContain(key);
-    expect(await keyed(p, linked, "relay-")).toMatchObject({ status: "sent", body_text: `The questionnaire: ${form}` });
+    const linkedRow = await keyed(p, linked, "relay-");
+    expect(linkedRow).toMatchObject({
+      status: "sent",
+      body_text: `The questionnaire: ${form}`,
+      body_html: `<p>The <a href="${form}">questionnaire</a></p>`,
+    });
+    expect(String(linkedRow?.body_html)).not.toContain(key);
     expect(noticesTo(await fakes.calls("resend"))).toHaveLength(0);
   });
 });
@@ -4777,5 +4798,287 @@ test.describe("delivery events on a send with several recipients", () => {
     await noteSent(adminRequest, nextAlertId, freshMessageId("alert"), OWNER);
     expect((await readMessage(String(next!.id), "owner_message_id"))?.owner_message_id).toBe(delivered);
     expect((await readMessage(String(row!.id), "owner_message_id"))?.owner_message_id).toBe(kept);
+  });
+});
+
+test.describe("Julian's mail from Gmail on the thread", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const FROM = `Julian Perez <${JULIAN}>`;
+
+  // Julian's mail from Gmail to these recipients, one Resend email per
+  // recipient, each copy's email.sent posted in order at last_event "sent",
+  // so the events that follow set the status. Its row is read by the key
+  // its Gmail id makes.
+  async function fromGmail(
+    request: APIRequestContext,
+    fakes: Fakes,
+    subject: string,
+    recipients: string[],
+    more: Partial<GmailMail> = {},
+  ) {
+    const mail: GmailMail = { from: FROM, gmailId: freshMessageId("gmail"), subject, text: `${subject}.`, ...more };
+    const copies = await gmailSend(fakes, mail, recipients);
+    await fakes.script({ lastEvents: Object.fromEntries(copies.map((c) => [c.id, "sent"])) });
+    for (const copy of copies) await postWebhook(request, gmailSentEvent(copy));
+    return { mail, copies, row: () => readMessageByKey(gmailKey(mail.gmailId)!) };
+  }
+
+  // The copy of a Gmail email the thread's address received, as Resend hands
+  // it over: `to` the thread's address, To and Cc from its headers, Gmail's
+  // id among them.
+  const threadCopy = (
+    p: Thread,
+    gmail: { mail: GmailMail; copies: { messageId: string }[] },
+    at: number,
+    headers: Record<string, string>,
+    more: Partial<Incoming> = {},
+  ): Incoming => ({
+    from: FROM,
+    to: [p.replyAddress],
+    headers: { ...headers, "X-Gmail-Original-Message-ID": gmail.mail.gmailId },
+    messageId: gmail.copies[at].messageId,
+    subject: gmail.mail.subject,
+    text: gmail.mail.text ?? "",
+    authentication: VERIFIED,
+    ...more,
+  });
+
+  test("a reply-all from Gmail is filed under its Gmail email's key, the gmail row there first becoming it, and the couple sees it; an unverified one keeps its own key", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const partner = stampedAddress("gmail thread partner");
+    const p = await startThread(adminRequest, fakes, { partner: { email: partner, name: "Sam Lane" } });
+    const to = { to: p.replyAddress, cc: `${p.email}, ${partner}` };
+
+    // The client's and the partner's copies file first; then the thread's.
+    const replyAll = await fromGmail(adminRequest, fakes, "Re: Opening note", [p.replyAddress, p.email, partner], {
+      text: "See you both Saturday.",
+    });
+    expect((await replyAll.row())?.kind).toBe("gmail");
+    await receive(adminRequest, fakes, p, threadCopy(p, replyAll, 0, to));
+    expect(await replyAll.row()).toMatchObject({
+      project_id: p.id,
+      direction: "out",
+      kind: "imported",
+      status: "sent",
+      to_addr: p.replyAddress,
+      cc_addr: `${p.email}, ${partner}`,
+      owner_message_id: replyAll.mail.gmailId,
+      copy_resend_ids: [],
+    });
+    // Only Julian's own copy reached the client: nothing was relayed.
+    expect(sentTo(await fakes.calls("resend"), p.email).filter((c) => c.body?.text === "See you both Saturday.")).toHaveLength(1);
+
+    // An unverified reply-all is filed for Julian under its own mail key, and
+    // never takes the gmail row's place.
+    const unverified = await fromGmail(adminRequest, fakes, "Re: Opening note", [p.replyAddress, p.email, partner], {
+      text: "An unverified reply-all.",
+    });
+    const held = await receive(adminRequest, fakes, p, threadCopy(p, unverified, 0, to, { authentication: GRAY }));
+    expect(await keyed(p, held)).toMatchObject({ kind: "imported", status: "unverified" });
+    expect((await unverified.row())?.kind).toBe("gmail");
+
+    const portal = await portalPage(p.email);
+    await portal.goto(`/portal/projects/${p.id}`);
+    const messages = portal.getByRole("list", { name: "Messages" });
+    await expect(messages.getByText("See you both Saturday.")).toBeVisible();
+    await expect(messages.getByText("An unverified reply-all.")).toHaveCount(0);
+  });
+
+  test("an answer To the client with the thread in Cc and the partner left out is relayed to the partner, a gmail row for the client's copy beside it", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("gmail relay partner");
+    const p = await startThread(adminRequest, fakes, { partner: { email: partner, name: "Sam Lane" } });
+    const answer = await fromGmail(adminRequest, fakes, "Re: Opening note", [p.email, p.replyAddress], {
+      text: "Just to you, Avery.",
+    });
+    const received = await receive(adminRequest, fakes, p, threadCopy(p, answer, 1, { to: p.email, cc: p.replyAddress }));
+    const [relay] = sentTo(await fakes.calls("resend"), partner).slice(-1);
+    expect(relay.body?.text).toBe("Just to you, Avery.");
+    expect(toOf(relay)).toEqual([partner]);
+    expect(await keyed(p, received, "relay-")).toMatchObject({ kind: "relay", status: "sent" });
+    expect(await answer.row()).toMatchObject({
+      project_id: p.id,
+      kind: "gmail",
+      to_addr: p.email,
+      copy_resend_ids: [answer.copies[0].id],
+    });
+  });
+
+  test("each copy reports its own recipient: a lone copy's bounce marks the row, and with several a delivery always wins, each failure noted and alerted once", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const venue = stampedAddress("gmail venue", "venue.test");
+    const alertKeys = async () => deliveryAlerts(await fakes.calls("resend")).map(keyOf);
+
+    // To Avery alone: bounced, noted, alerted once however often it comes.
+    const alone = await fromGmail(adminRequest, fakes, "To Avery alone", [p.email]);
+    const [own] = alone.copies;
+    await postWebhook(adminRequest, bouncedEvent(own.id, p.email));
+    await postWebhook(adminRequest, bouncedEvent(own.id, p.email));
+    expect(await alone.row()).toMatchObject({ status: "bounced", status_detail: `Didn't reach ${p.email}: ${NO_MAILBOX}.` });
+    const lone = deliveryAlerts(await fakes.calls("resend")).filter(
+      (c) => keyOf(c) === `bounced-${own.id}-${mailHash(p.email)}`,
+    );
+    expect(lone.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(lone.map(responseId)).size).toBe(1);
+    expect(lone[0].body?.subject).toBe(`An email to ${p.email} bounced`);
+
+    // Avery's copy delivered, then the venue's bounces: still delivered, the
+    // venue noted and alerted, and it still counts as Julian writing.
+    const both = await fromGmail(adminRequest, fakes, "To Avery and the venue", [p.email, venue]);
+    const [avery, toVenue] = both.copies;
+    await postWebhook(adminRequest, deliveredEvent(avery.id, p.email));
+    await postWebhook(adminRequest, bouncedEvent(toVenue.id, venue));
+    const row = await both.row();
+    expect(row).toMatchObject({ status: "delivered", status_detail: `Didn't reach ${venue}: ${NO_MAILBOX}.` });
+    expect(await countsAsJulian(p.id, row)).toBe(true);
+    expect(await alertKeys()).toContain(`bounced-${toVenue.id}-${mailHash(venue)}`);
+
+    // Suppressed: noted, delivered kept, one alert naming the venue.
+    const suppressed = await fromGmail(adminRequest, fakes, "The venue suppressed", [p.email, venue]);
+    await postWebhook(adminRequest, deliveredEvent(suppressed.copies[0].id, p.email));
+    await postWebhook(adminRequest, suppressedEvent(suppressed.copies[1].id, venue));
+    expect(await suppressed.row()).toMatchObject({
+      status: "delivered",
+      status_detail: `Didn't reach ${venue}: ${SUPPRESSED_DETAIL}`,
+    });
+    const suppressedAlert = deliveryAlerts(await fakes.calls("resend")).find(
+      (c) => keyOf(c) === `failed-${suppressed.copies[1].id}-${mailHash(venue)}`,
+    );
+    expect(suppressedAlert?.body?.subject).toBe(`Resend won't send to ${venue}`);
+
+    // Avery's copy bounces and the venue's is delivered, in either order:
+    // delivered, Avery's note, one alert naming Avery.
+    for (const order of ["bounce first", "delivery first"] as const) {
+      const sent = await fromGmail(adminRequest, fakes, `Avery bounced, ${order}`, [p.email, venue]);
+      const [mine, theirs] = sent.copies;
+      const bounce = () => postWebhook(adminRequest, bouncedEvent(mine.id, p.email));
+      const delivery = () => postWebhook(adminRequest, deliveredEvent(theirs.id, venue));
+      if (order === "bounce first") {
+        await bounce();
+        await delivery();
+      } else {
+        await delivery();
+        await bounce();
+      }
+      expect(await sent.row(), order).toMatchObject({
+        status: "delivered",
+        status_detail: `Didn't reach ${p.email}: ${NO_MAILBOX}.`,
+      });
+      const keys = (await alertKeys()).filter((k) => k.includes(mine.id) || k.includes(theirs.id));
+      expect(keys, order).toEqual([`bounced-${mine.id}-${mailHash(p.email)}`]);
+    }
+  });
+
+  test("mail on reply+ keeps its HTML cleaned, Julian's relayed answer keeps his own, and text-only mail keeps none", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    const reply = await receive(adminRequest, fakes, p, {
+      from: p.email,
+      text: "We love it.",
+      html: '<div>We <b>love</b> it.<script>alert(1)</script><img src="https://x.test/a.png" onerror="x()"></div>',
+      authentication: VERIFIED,
+    });
+    expect((await keyed(p, reply))?.body_html).toBe("<p>We <strong>love</strong> it.</p>");
+
+    const answer = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: "Thank you both.",
+      html: '<div dir="ltr">Thank you <i>both</i>.</div>',
+      authentication: VERIFIED,
+    });
+    const [relay] = sentTo(await fakes.calls("resend"), p.email).slice(-1);
+    expect(relay.body?.text).toBe("Thank you both.");
+    expect(await keyed(p, answer, "relay-")).toMatchObject({ kind: "relay", body_html: "<p>Thank you <em>both</em>.</p>" });
+
+    const plain = await receive(adminRequest, fakes, p, { from: p.email, text: "Text only.", authentication: VERIFIED });
+    const plainRow = await keyed(p, plain);
+    expect(plainRow).toMatchObject({ body_text: "Text only." });
+    expect(plainRow?.body_html).toBeNull();
+  });
+
+  test("Julian's answer to the alert of a message moved to another project fails with a notice, a later unmoved one is relayed, and a held one can't be released", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const q = await newProject(adminRequest, "moved message target");
+    const target = await readProject(q.id, "client_name, project_name, service_type, event_date");
+    const label = projectDisplayName({
+      clientName: (target.client_name as string | null) ?? undefined,
+      projectName: (target.project_name as string | null) ?? undefined,
+      serviceType: (target.service_type as string | null) ?? undefined,
+      eventDate: (target.event_date as string | null) ?? undefined,
+    });
+    const why = `the message it answers moved to ${label}. Write it there in Compose.`;
+
+    // The client writes; its alert's Message-ID arrives; the message moves to Q.
+    const alerted = async (text: string) => {
+      const email = await receive(adminRequest, fakes, p, { from: `Avery Lane <${p.email}>`, text, authentication: VERIFIED });
+      const row = await keyed(p, email);
+      const alertId = freshMessageId("alert");
+      await noteSent(adminRequest, String(row?.owner_resend_id), alertId);
+      expect((await readMessage(String(row!.id), "owner_message_id"))?.owner_message_id).toBe(alertId);
+      return { row: row!, alertId };
+    };
+    const moved = await alerted("This was meant for my other booking.");
+    await patchMessage(String(moved.row.id), { project_id: q.id });
+
+    const sendsBefore = sentTo(await fakes.calls("resend"), p.email).length;
+    const answer = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: "Thanks, I'll answer it there.",
+      headers: { "in-reply-to": moved.alertId },
+      authentication: VERIFIED,
+    });
+    expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(sendsBefore);
+    expect(await keyed(p, answer)).toMatchObject({
+      project_id: p.id,
+      direction: "out",
+      kind: "relay",
+      status: "failed",
+      status_detail: `Not sent: ${why}`,
+    });
+    const notices = noticesTo(await fakes.calls("resend"));
+    expect(notices).toHaveLength(1);
+    expect(textOf(notices[0])).toContain(`It wasn't sent: ${why}`);
+
+    // A later message that stayed: its answer is relayed as before.
+    const stayed = await alerted("A question that stays here.");
+    await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: "An answer that goes.",
+      headers: { "in-reply-to": stayed.alertId },
+      authentication: VERIFIED,
+    });
+    expect(sentTo(await fakes.calls("resend"), p.email).at(-1)?.body?.text).toBe("An answer that goes.");
+
+    // An answer held before its message moved can't be released.
+    const later = await alerted("One more for the other booking.");
+    const held = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: "A held answer.",
+      headers: { "in-reply-to": later.alertId },
+      authentication: GRAY,
+    });
+    const heldRow = await keyed(p, held);
+    expect(heldRow).toMatchObject({ kind: "relay", status: "unverified" });
+    await patchMessage(String(later.row.id), { project_id: q.id });
+    const release = await act(adminRequest, "release", p.id, String(heldRow!.id));
+    expect(release.status()).toBe(409);
+    expect(await release.json()).toEqual({ error: `Not sent: ${why}` });
+    expect(sentTo(await fakes.calls("resend"), p.email).at(-1)?.body?.text).toBe("An answer that goes.");
   });
 });

@@ -22,6 +22,7 @@ import {
   studioToday,
 } from "../../src/lib/field-format";
 import { autoProjectName } from "../../src/lib/project-name";
+import { GMAIL_AUTOMATIC_DETAIL } from "../../src/lib/email/gmail-match";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 
 // The Today list on the projects board (src/lib/today.ts): what needs the
@@ -652,6 +653,78 @@ test("filed mail counts as Julian writing only when a whole address in it is the
     sentAt: filedAt,
   });
   expect(Date.parse(String((await contactOf(p.id)).last_out_at))).toBe(Date.parse(filedAt));
+  await page.goto("/admin/projects");
+  await expect(list).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.getByText(/Client wrote today, you today/)).toBeVisible();
+});
+
+// Julian's mail from Gmail as julian@ is one gmail row for all its copies,
+// every recipient in its to_addr. It counts as him writing only when a copy
+// went to the client or the partner, on the board (client_last_contact) and
+// the project page (isConversation) alike, although only he sees the row.
+// Mail to someone on the Cc list alone leaves the client's message waiting,
+// as does an automatic reply from his Gmail, which is kept dropped.
+test("Julian's mail from Gmail counts as him writing only when it reached the client or the partner", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const today = studioToday();
+  const stamp = Date.now();
+  const tag = `gmail-${stamp}`;
+  const partner = stampedAddress("partner");
+  const planner = stampedAddress("planner");
+  const p = await newTodayProject(adminRequest, tag, { partner: { email: partner, name: "Sam Lane" }, cc: [planner] });
+  await patchProject(p.id, { status: "proposal-sent" });
+  const proposal = `${shiftDay(today, { days: -3 })}T17:00:00Z`;
+  await addMessage(p.id, { direction: "out", sentAt: proposal });
+  await addMessage(p.id, { direction: "in" });
+  const list = page.getByRole("region", { name: "Today" });
+  const row = list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` });
+  const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+  const fromGmail = (toAddr: string, sentAt: string, o: { status?: string; statusDetail?: string } = {}) =>
+    addMessage(p.id, {
+      direction: "out",
+      kind: "gmail",
+      status: o.status ?? "delivered",
+      statusDetail: o.statusDetail,
+      fromAddr: "Julian Perez <julian@julianperezphotography.com>",
+      toAddr,
+      subject: "Re: Your proposal",
+      sentAt,
+    });
+  const lastOut = async () => Date.parse(String((await contactOf(p.id)).last_out_at));
+
+  // To the planner on the Cc list alone, and an automatic reply to the
+  // client: the client's message still waits, on the board and the page.
+  await fromGmail(planner, later(1000));
+  await fromGmail(p.email, later(2000), { status: "dropped", statusDetail: GMAIL_AUTOMATIC_DETAIL });
+  expect(await lastOut()).toBe(Date.parse(proposal));
+  await page.goto("/admin/projects");
+  await expect(row).toContainText("wrote today, not answered yet");
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.getByText(/Client wrote today, you 3 days ago/)).toBeVisible();
+
+  // To a venue and the partner: answered.
+  const toPartner = later(3000);
+  await fromGmail(`events@venue.test, ${partner}`, toPartner, { status: "sent" });
+  expect(await lastOut()).toBe(Date.parse(toPartner));
+  await page.goto("/admin/projects");
+  await expect(list).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await page.goto(`/admin/projects/${p.id}`);
+  await expect(page.getByText(/Client wrote today, you today/)).toBeVisible();
+
+  // The client writes again, and Julian's answer from Gmail to the client
+  // alone clears it.
+  await addMessage(p.id, { direction: "in", sentAt: later(4000) });
+  await page.goto("/admin/projects");
+  await expect(row).toContainText("wrote today, not answered yet");
+  const toClient = later(5000);
+  await fromGmail(p.email, toClient);
+  expect(await lastOut()).toBe(Date.parse(toClient));
   await page.goto("/admin/projects");
   await expect(list).toBeVisible();
   await expect(row).toHaveCount(0);

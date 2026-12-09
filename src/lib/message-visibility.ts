@@ -6,11 +6,14 @@
 // them. Who wrote is read from the row's sender against the project as it is
 // now, so a person taken off the project stops counting. Mail Julian files
 // from Gmail shows, and counts as him writing, only when it named the client
-// or the partner. Mail from anyone else (a venue, a second photographer, a
-// stranger) stays his alone, and only the couple's own writing counts as
-// them writing. Also how each row's To and Cc line reads, and where a held
-// reply of his can still be released. Pure, so the views, the last-contact
-// rules, the thread mail and the specs share it.
+// or the partner. Mail he sends from Gmail as julian@ (a gmail row) is his
+// alone, since its recipients can't be told apart from its Bcc, and counts
+// as him writing when it reached the client or the partner. Mail from anyone
+// else (a venue, a second photographer, a stranger) stays his alone, and
+// only the couple's own writing counts as them writing. Also how each row's
+// To and Cc line reads, where a held reply of his can still be released,
+// and which rows can move to another project. Pure, so the views, the
+// last-contact rules, the thread mail and the specs share it.
 
 import { addressOf, ALERT_FRAGMENTS, cleanMessageId, inboundDomain, messageIds, subjectKey } from "./email/inbound";
 import type { ThreadPeople } from "./email/thread-mail";
@@ -21,11 +24,17 @@ import { isCouple, personFor } from "./project-people";
 // What the client may see of their own thread: nothing held back for review.
 export const CLIENT_VISIBLE: MessageStatus[] = ["sent", "delivered", "delayed", "received"];
 
-// Julian's mail filed on the thread from outside the site. Such a row shows
-// to the couple, and counts as Julian writing, only when it named the client
-// or the partner in To or Cc (reachedCouple). The client_last_contact view's
-// last_out_at names the same list.
-export const FILED_OUT_KINDS: MessageKind[] = ["imported"];
+// Julian's mail filed on the thread from outside the site, or sent from
+// Gmail. Such a row counts as Julian writing only when it named the client or
+// the partner in To or Cc (reachedCouple; a gmail row keeps all its
+// recipients in To), and a filed one shows to the couple only then. The
+// client_last_contact view's last_out_at names the same list.
+export const FILED_OUT_KINDS: MessageKind[] = ["imported", "gmail"];
+
+// Rows only Julian ever sees, whoever they reached: his mail from Gmail as
+// julian@, whose copies Resend reports one recipient at a time, so a Bcc
+// can't be told from a To. Never in the portal or View as client.
+export const OWNER_ONLY_KINDS: MessageKind[] = ["gmail"];
 
 // The detail on a message held because its sender isn't on the project. It
 // is never confirmed, even after that address joins the project: its From
@@ -74,11 +83,12 @@ export function peopleNotices(
 // project's people notices.
 export type PortalReader = { as: "partner"; notices: PeopleNotices };
 
-// Whether the couple sees a message in the portal. A status the client may
-// see, and then: incoming, the couple's own (fromClient), or mail from
-// someone on the Cc list that named the client or the partner; outgoing,
-// Julian's mail filed from outside the site (FILED_OUT_KINDS) only when it
-// named the client or the partner, and anything else he or the site sent.
+// Whether the couple sees a message in the portal. Never an owner-only row
+// (OWNER_ONLY_KINDS). Otherwise a status the client may see, and then:
+// incoming, the couple's own (fromClient), or mail from someone on the Cc
+// list that named the client or the partner; outgoing, Julian's mail filed
+// from outside the site (FILED_OUT_KINDS) only when it named the client or
+// the partner, and anything else he or the site sent.
 // For the partner (`reader`), the client's own answer to a people notice (by
 // In-Reply-To, or by its subject as a confirmation's is matched) stays out:
 // it's the client's to the studio. An old filed message with no recipient
@@ -88,7 +98,7 @@ export function visibleToClient(
   people: VisibilityPeople,
   reader?: PortalReader,
 ): boolean {
-  if (!CLIENT_VISIBLE.includes(m.status)) return false;
+  if (!CLIENT_VISIBLE.includes(m.status) || OWNER_ONLY_KINDS.includes(m.kind)) return false;
   if (m.direction === "out") return !FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, people);
   const who = personFor(m.fromAddr, people);
   const shown = who === "client" || who === "partner" || (who === "cc" && reachedCouple(m, people));
@@ -115,18 +125,20 @@ export function heldFromClient(
 
 // What Julian writes and the site sends that can count as him writing, and
 // the statuses of mail that went.
-export const WRITTEN_KINDS: MessageKind[] = ["compose", "relay", "imported", "portal"];
+export const WRITTEN_KINDS: MessageKind[] = ["compose", "relay", "imported", "gmail", "portal"];
 export const WENT_OUT: MessageStatus[] = ["sent", "delivered", "delayed"];
 
 // Whether Julian's written mail went out (Compose, a relay, a filing, a
-// portal post), whoever it named. Template detection reads it: a template
+// Gmail send, a portal post), whoever it named. Template detection reads it: a template
 // counts as sent once it went.
 export function wentOut(m: Pick<ClientMessage, "direction" | "kind" | "status">): boolean {
   return m.direction === "out" && WRITTEN_KINDS.includes(m.kind) && WENT_OUT.includes(m.status);
 }
 
 // Whether Julian's written mail went out to the couple: wentOut, and a
-// filing from outside the site only when it named the client or the partner.
+// filing from outside the site or a Gmail send only when it named the client
+// or the partner. A Gmail send counts although only Julian sees it: they
+// received it.
 export function wentOutWritten(
   m: Pick<ClientMessage, "direction" | "kind" | "status"> & Recipients,
   people: VisibilityPeople,
@@ -248,14 +260,16 @@ const MAX_LABELS = 5;
 // couple; the viewer's own address reads "You"; the client and the partner
 // read by first name from the record, else their address; anyone else by
 // their bare address, never a header's display name. Past five names a list
-// ends "and N more". Undefined when nothing is left (a portal post, an old
-// row with no recipients recorded).
+// ends "and N more". `toTitle` names the first list (recipientTitle: "Sent
+// to" on a gmail row, whose recipients are all in To). Undefined when nothing
+// is left (a portal post, an old row with no recipients recorded).
 export function recipientLabels(
   toAddr: string | undefined,
   ccAddr: string | undefined,
   people: VisibilityPeople,
   viewer: LabelViewer,
   studio: readonly string[],
+  toTitle: string = "To",
 ): string | undefined {
   const inbound = inboundDomain()?.toLowerCase();
   const own = new Set(studio.map(addressOf));
@@ -286,6 +300,61 @@ export function recipientLabels(
     const more = labels.length - MAX_LABELS;
     return `${title}: ${more > 0 ? `${shown} and ${more} more` : shown}`;
   };
-  const line = [list("To", toAddr), list("Cc", ccAddr)].filter(Boolean).join(" · ");
+  const line = [list(toTitle, toAddr), list("Cc", ccAddr)].filter(Boolean).join(" · ");
   return line || undefined;
+}
+
+// The title of a row's first recipient list: "Sent to" for Julian's mail
+// from Gmail, whose To, Cc and Bcc can't be told apart, else "To".
+export function recipientTitle(kind: MessageKind): string {
+  return kind === "gmail" ? "Sent to" : "To";
+}
+
+// ── Moving a message to another project ──
+
+// Mail that moves to any project: mail in (a reply, mail to julian@) and
+// Julian's own mail filed or sent from Gmail.
+export const MOVABLE_MAIL_KINDS: MessageKind[] = ["reply", "direct", "imported", "gmail"];
+// Writing that moves only between its writer's projects: a portal post or a
+// repeat inquiry, in. Julian's own portal posts never move.
+export const MOVABLE_POST_KINDS: MessageKind[] = ["portal", "inquiry"];
+
+type Movable = Pick<ClientMessage, "direction" | "kind">;
+
+// Whether a row can move off its project at all: MOVABLE_MAIL_KINDS, or
+// MOVABLE_POST_KINDS coming in. The site's sends (Compose, relays,
+// confirmations, people notices) and Julian's portal posts went from their
+// project, under its reply address, and stay. Its status never matters.
+export function canMove(m: Movable): boolean {
+  return MOVABLE_MAIL_KINDS.includes(m.kind) || (MOVABLE_POST_KINDS.includes(m.kind) && m.direction === "in");
+}
+
+// A project a row could move to, as the Move list reads it: its client's and
+// partner's addresses.
+export type MoveTargetPeople = { email?: string | null; partnerEmail?: string | null };
+
+// Whether a row can move to this project: it can move (canMove), and a
+// portal post or a repeat inquiry only to a project whose client or partner
+// is its writer (its fromAddr), so it still shows there and counts as the
+// couple writing. The move route's refusal and each row's Move list share it.
+export function movesTo(m: Movable & Pick<ClientMessage, "fromAddr">, target: MoveTargetPeople): boolean {
+  if (!canMove(m)) return false;
+  if (!MOVABLE_POST_KINDS.includes(m.kind)) return true;
+  const people = {
+    client: { email: target.email ?? "" },
+    partner: target.partnerEmail ? { email: target.partnerEmail } : undefined,
+  };
+  return isCouple(m.fromAddr, people);
+}
+
+// Whether a row can start a new project ("New project from this message"):
+// mail someone sent here (a reply, mail to julian@), not dropped.
+export function canStartProject(m: Movable & Pick<ClientMessage, "status">): boolean {
+  return m.direction === "in" && (m.kind === "reply" || m.kind === "direct") && m.status !== "dropped";
+}
+
+// What a moved row is called in the notes, the confirm and the success
+// line: a portal post, a repeat inquiry, or any other mail.
+export function moveNoun(kind: MessageKind): "Email" | "Portal message" | "Inquiry" {
+  return kind === "portal" ? "Portal message" : kind === "inquiry" ? "Inquiry" : "Email";
 }

@@ -20,7 +20,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { ClientRecordFull } from "@/lib/clients";
 import { isConversation, type ClientMessage } from "@/lib/messages";
-import { visibleToClient, type VisibilityPeople } from "@/lib/message-visibility";
+import { OWNER_ONLY_KINDS, visibleToClient, wentOutWritten, type VisibilityPeople } from "@/lib/message-visibility";
 import { daysUntil, formatEventDate } from "@/lib/field-format";
 import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
 import { personFor, projectPeople } from "@/lib/project-people";
@@ -114,17 +114,25 @@ export function withoutContacts(text: string): string {
     .replace(/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, "[phone]");
 }
 
+// Whether words written back to the couple may read a message: what they can
+// see of the thread (visibleToClient), and Julian's mail from Gmail as
+// julian@ that reached the client or the partner (an owner-only row that
+// went to them, wentOutWritten). They received its words, though the row
+// stays his alone on the thread.
+function readBackToCouple(m: ClientMessage, people: VisibilityPeople): boolean {
+  return visibleToClient(m, people) || (OWNER_ONLY_KINDS.includes(m.kind) && wentOutWritten(m, people));
+}
+
 // The conversation with the couple (isConversation) that has words in it,
-// oldest first. `clientView` keeps only what the client can see of it
-// (visibleToClient), for words written back to them: Julian's mail filed
-// from Gmail to a venue counts as him writing, but isn't theirs to read.
+// oldest first. `clientView` keeps only what words written back to them may
+// read (readBackToCouple): what they can see, and his Gmail sends to them.
 export function conversation(
   messages: ClientMessage[],
   people: VisibilityPeople,
   { clientView = false }: { clientView?: boolean } = {},
 ): ClientMessage[] {
   return messages.filter(
-    (m) => isConversation(m, people) && m.bodyText?.trim() && (!clientView || visibleToClient(m, people)),
+    (m) => isConversation(m, people) && m.bodyText?.trim() && (!clientView || readBackToCouple(m, people)),
   );
 }
 

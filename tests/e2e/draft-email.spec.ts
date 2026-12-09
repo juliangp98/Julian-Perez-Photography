@@ -8,14 +8,16 @@ import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
 import { portfolioLines, turnaroundLine } from "../../src/lib/services-data";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
+import { GMAIL_AUTOMATIC_DETAIL } from "../../src/lib/email/gmail-match";
 
 // AI email drafting (/api/admin/draft-email). On a project the owner asks for
 // a draft from a pipeline template, or with none, a reply in the
 // conversation; the route returns it for him to review (it never sends). The
 // draft reads the whole project at the client tier: the facts and links, the
 // client's side of the discovery call with his action items as guidance, the
-// questionnaire or its link, the conversation as the client sees it, an open
-// invoice, and the portfolio. These specs read what the stand-in AI provider
+// questionnaire or its link, the conversation as the client sees it (with
+// Julian's emails from Gmail that reached them), an open invoice, and the
+// portfolio. These specs read what the stand-in AI provider
 // was sent. A reply goes under the conversation's subject, and while the
 // couple's newest email is held it waits for the owner to check it (the
 // answer naming whoever sent it), unless a template or a steer says what to
@@ -988,5 +990,102 @@ test.describe("with the test store", () => {
     const [prompt] = await promptsSince(fakes, since);
     expect(prompt).toContain("OWN-WORDS-SENTINEL");
     expect(prompt).not.toContain("AI-WORDS-SENTINEL");
+  });
+
+  // Julian's mail from Gmail as julian@ (a gmail row) is his own writing
+  // whoever it went to, so it teaches the drafter his voice on other
+  // projects even when it reached only a venue. An automatic reply from his
+  // Gmail, kept dropped, never went as his writing and never does.
+  test("Julian's mail from Gmail is a voice sample on another project, whoever it went to; an automatic one isn't", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const source = await newProject(request, "Draft Gmail source");
+    const julian = "Julian Perez <julian@julianperezphotography.com>";
+    await addMessage(source.id, {
+      direction: "out",
+      kind: "gmail",
+      status: "delivered",
+      fromAddr: julian,
+      toAddr: "events@venue.example",
+      subject: "Load-in on the 14th",
+      body: "GMAILVOICESENTINEL Thanks for walking me through the space yesterday. I'll be there an hour before the ceremony to scout the light, and I'll keep out of your team's way.",
+    });
+    await addMessage(source.id, {
+      direction: "out",
+      kind: "gmail",
+      status: "dropped",
+      statusDetail: GMAIL_AUTOMATIC_DETAIL,
+      fromAddr: julian,
+      toAddr: source.email,
+      subject: "Out of the office",
+      body: "GMAILAUTOSENTINEL I'm away from my desk until Monday with limited access to email. I'll reply to every message as soon as I'm back in the studio next week.",
+    });
+
+    const other = await newProject(request, "Draft Gmail samples");
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    await draft(request, { projectId: other.id, templateId: "inquiry-reply" });
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("GMAILVOICESENTINEL");
+    expect(prompt).not.toContain("GMAILAUTOSENTINEL");
+  });
+
+  // Julian's answer from Gmail as julian@ that reached the client is his side
+  // of the conversation the drafter reads, as Today counts it: the client's
+  // message is answered, and his words are among his lines, although only he
+  // sees the row on the thread. One that went only to a venue is neither.
+  test("Julian's answer from Gmail to the client is in the conversation and answers the client's message; one to a venue isn't", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft Gmail answer");
+    const julian = "Julian Perez <julian@julianperezphotography.com>";
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "in", body: "CLIENT-ASKS-SENTINEL Do you cover the rehearsal dinner?", sentAt: at(1) });
+    await addMessage(p.id, {
+      direction: "out",
+      kind: "gmail",
+      status: "delivered",
+      fromAddr: julian,
+      toAddr: "events@venue.example",
+      subject: "Rehearsal dinner",
+      body: "VENUE-GMAIL-SENTINEL Could I see the room before the rehearsal dinner?",
+      sentAt: at(2),
+    });
+
+    // Sent only to the venue: the client's message still waits for an answer.
+    let since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: p.id })).json()).drafted).toBe(true);
+    let [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toMatch(/The client's message being answered:\n"""\nCLIENT-ASKS-SENTINEL/);
+    expect(prompt).not.toContain("VENUE-GMAIL-SENTINEL");
+
+    // Sent to the client (a venue beside them): the client's message is answered.
+    await addMessage(p.id, {
+      direction: "out",
+      kind: "gmail",
+      status: "delivered",
+      fromAddr: julian,
+      toAddr: `${p.email}, events@venue.example`,
+      subject: "Re: Rehearsal dinner",
+      body: "GMAIL-ANSWER-SENTINEL Yes, I can cover the rehearsal dinner too.",
+      sentAt: at(3),
+    });
+    since = (await fakes.calls("ai")).length;
+    expect(await (await draft(request, { projectId: p.id })).json()).toEqual({ ok: true, drafted: false, reason: "answered" });
+    expect(await promptsSince(fakes, since)).toEqual([]);
+
+    // With a steer, a follow-up whose conversation carries his Gmail words as his.
+    await fakes.script({ replies: [REPLY] });
+    const steered = await (await draft(request, { projectId: p.id, instructions: "Mention the timeline" })).json();
+    expect(steered.drafted).toBe(true);
+    [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("Client: CLIENT-ASKS-SENTINEL");
+    expect(prompt).toContain("Julian: GMAIL-ANSWER-SENTINEL");
+    expect(prompt).toContain("There's no message of theirs to answer.");
+    expect(prompt).not.toContain("The client's message being answered");
+    expect(prompt).not.toContain("VENUE-GMAIL-SENTINEL");
   });
 });

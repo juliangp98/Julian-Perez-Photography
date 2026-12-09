@@ -14,6 +14,7 @@ import {
   type PeopleSeed,
 } from "./support/test-store";
 import {
+  ADMIN,
   ALERTS,
   bccOf,
   ccOf,
@@ -51,8 +52,8 @@ import { fileKey } from "../../src/lib/uploads";
 //
 // One conversation per project: once the thread has a subject, Compose goes
 // as "Re: <thread subject>" unless New subject is on, threads under the
-// newest message the client holds (asking Resend once for a Message-ID that
-// hasn't arrived), names the owner's ids too in References, keeps a send
+// newest message the client holds whose Message-ID has arrived (never asking
+// Resend for one), names the owner's ids too in References, keeps a send
 // repeated under its key to one, and copies the owner where his alerts go.
 //
 // The people on the email: To the client and the partner, Cc the project's
@@ -61,6 +62,9 @@ import { fileKey } from "../../src/lib/uploads";
 // thread headers carry only the ids the site and the owner made. Keep saves a
 // Cc address on the project once the email has gone and sends the client one
 // notice naming it.
+//
+// Every send the site makes carries the sent_by=site tag, which is how
+// Resend's sent side tells it from Julian's own mail from Gmail.
 //
 // Real sends, retries and failures are in email-send.spec.ts.
 
@@ -299,8 +303,9 @@ const NOTE = "Hi,\n\nA quick note.\n\nJulian";
 const compose = (request: APIRequestContext, projectId: string, data: Record<string, unknown> = {}) =>
   request.post("/api/admin/send-email", { data: { projectId, body: NOTE, ...data } });
 
-// Each time Resend was asked for a sent email (GET /emails/<id>), as a send
-// asks for the Message-ID of the thread's newest send when it hasn't arrived.
+// Each time Resend was asked for a sent email (GET /emails/<id>). A send
+// never asks: Resend's get carries no Message-ID, so one that hasn't arrived
+// is passed over for the newest one that has.
 const emailReads = (calls: FakeCall[]) => calls.filter((c) => c.method === "GET" && /^\/emails\/[^/]+$/.test(c.path));
 
 // The thread row a send was recorded under, by its Resend id.
@@ -443,8 +448,8 @@ test.describe("one conversation per project", () => {
     const res = await compose(request, p.id, { subject: "Ignored" });
     expect(await res.json()).toMatchObject({ sent: true, subject: "Re: Your wedding inquiry" });
     const calls = (await fakes.calls("resend")).slice(before);
-    // The newest message the client holds is theirs, so Resend isn't asked,
-    // though the note before it has no Message-ID yet.
+    // The newest message the client holds is theirs; Resend isn't asked
+    // about the note before it, which has no Message-ID yet.
     expect(emailReads(calls)).toEqual([]);
     const headers = headersOf(sentTo(calls, p.email).at(-1));
     // The relay's and the alerts' ids ride in References; In-Reply-To is the
@@ -460,7 +465,7 @@ test.describe("one conversation per project", () => {
     expect(sent.in_reply_to).toBe(id.lastReply);
   });
 
-  test("after a relay whose Message-ID hasn't arrived, Resend is asked once, and the id is used and saved", async ({
+  test("after a relay whose Message-ID hasn't arrived, Resend isn't asked: the email goes under the opening, and the relay keeps no id", async ({
     adminRequest: request,
     fakes,
   }) => {
@@ -481,26 +486,24 @@ test.describe("one conversation per project", () => {
       "id, kind, status, resend_id, message_id, owner_message_id",
     );
     expect(relay).toMatchObject({ kind: "relay", status: "sent", message_id: null, owner_message_id: original });
-    const relayResendId = String(relay!.resend_id);
-    const late = `<late-${relayResendId}@resend.example.com>`;
-    await fakes.script({ messageIds: { [relayResendId]: late } });
 
     const before = (await fakes.calls("resend")).length;
     const res = await compose(request, p.id);
     expect(await res.json()).toMatchObject({ sent: true, subject: "Re: Opening note" });
     const calls = (await fakes.calls("resend")).slice(before);
-    expect(emailReads(calls).map((c) => c.path)).toEqual([`/emails/${relayResendId}`]);
+    expect(emailReads(calls)).toEqual([]);
     const sent = sentTo(calls, p.email).at(-1);
     expect(sent?.body?.reply_to).toBe(p.replyAddress);
-    // Under the relay the client holds; Julian's original rides in
-    // References, never in In-Reply-To.
-    expect(headersOf(sent)["In-Reply-To"]).toBe(late);
-    expect(headersOf(sent).References).toBe([opening, original, late].join(" "));
-    // The id is saved on the relay.
-    expect((await readMessage(String(relay!.id), "message_id"))?.message_id).toBe(late);
+    // Under the opening, the newest email the client holds with a known id;
+    // Julian's original rides in References, never in In-Reply-To.
+    expect(headersOf(sent)["In-Reply-To"]).toBe(opening);
+    expect(headersOf(sent).References).toBe([original, opening].join(" "));
+    // Nothing is saved on the relay: its id arrives with its own email.sent
+    // event, or the daily check's pass over Resend's list.
+    expect((await readMessage(String(relay!.id), "message_id"))?.message_id).toBeNull();
   });
 
-  test("a late id Resend has none for, doesn't know, or is slow to give falls back to the older id, keeping reply+", async ({
+  test("a send after one whose Message-ID hasn't arrived falls back to the older id without asking Resend, keeping reply+", async ({
     adminRequest: request,
     fakes,
   }) => {
@@ -512,16 +515,16 @@ test.describe("one conversation per project", () => {
     const replyAddress = `reply+${token}@in.example.test`;
 
     // Sends once more, the newest send before it still waiting for its
-    // Message-ID: Resend is asked for that one (`asked`) once, and the email
-    // goes under the opening's id, with reply+ kept. Returns the new send's id.
-    const sendAfter = async (asked: string) => {
+    // Message-ID: Resend isn't asked, and the email goes under the opening's
+    // id, with reply+ kept. Returns the new send's id.
+    const sendAfter = async () => {
       const before = (await fakes.calls("resend")).length;
       const res = await compose(request, p.id);
       expect(res.status()).toBe(200);
       const json = await res.json();
       expect(json.subject).toBe("Re: Opening note");
       const calls = (await fakes.calls("resend")).slice(before);
-      expect(emailReads(calls).map((c) => c.path)).toEqual([`/emails/${asked}`]);
+      expect(emailReads(calls)).toEqual([]);
       const sent = sentTo(calls, p.email).at(-1);
       expect(sent?.body?.reply_to).toBe(replyAddress);
       expect(headersOf(sent)["In-Reply-To"]).toBe(opening);
@@ -529,20 +532,15 @@ test.describe("one conversation per project", () => {
       return json.id as string;
     };
 
-    // The opening's id is known, so the second send asks for nothing.
+    // The opening's id is known when the second send goes.
     const second = (await (await compose(request, p.id)).json()).id as string;
-    // Resend has no Message-ID for the second yet.
-    const third = await sendAfter(second);
+    // The second's Message-ID hasn't arrived.
+    const third = await sendAfter();
     expect((await rowSentAs(p.id, second)).message_id).toBeNull();
-    // Resend doesn't know the third (its row names an email Resend never had).
+    // Nor has the third's, whose row names an email Resend never had.
     const unknown = `fake-email-unknown-${Date.now().toString(36)}`;
     await patchMessage((await rowSentAs(p.id, third)).id, { resend_id: unknown });
-    const fourth = await sendAfter(unknown);
-    // Resend takes longer than two seconds over the fourth, though it has an id.
-    await fakes.script({ messageIds: true, emailGetDelayMs: 2500 });
-    await sendAfter(fourth);
-    await fakes.script({ emailGetDelayMs: 0 });
-    expect((await rowSentAs(p.id, fourth)).message_id).toBeNull();
+    await sendAfter();
   });
 
   test("a send repeated under its key goes once, on a fresh thread and after its late id was filled", async ({
@@ -561,20 +559,20 @@ test.describe("one conversation per project", () => {
     // Pressed again: the thread has a subject now and the first send's id is
     // late, so the same email would come out different, but nothing is sent
     // or asked of Resend.
-    await fakes.script({ messageIds: true });
     const readsBefore = await reads();
     const again = await compose(request, p.id, once);
     expect(again.status()).toBe(200);
     expect(await again.json()).toMatchObject({ sent: true, id: went.id, subject: "Once" });
     expect(await reads()).toBe(readsBefore);
-    // Another email fills in the first one's late id...
-    expect((await compose(request, p.id, { body: "Another note." })).status()).toBe(200);
-    expect(await reads()).toBe(readsBefore + 1);
-    expect((await readMessageByKey(key, "message_id"))?.message_id).toBe(`<${went.id}@fake-resend.test>`);
+    // The first one's late id arrives with its email.sent event...
+    const lateId = freshMessageId("once");
+    await noteSent(request, went.id, lateId);
+    expect((await readMessageByKey(key, "message_id"))?.message_id).toBe(lateId);
     // ...and the first, sent again after that, still goes once.
     const late = await compose(request, p.id, once);
     expect(late.status()).toBe(200);
     expect(await late.json()).toMatchObject({ sent: true, id: went.id, subject: "Once" });
+    expect(await reads()).toBe(readsBefore);
 
     expect(sendsUnder(await fakes.calls("resend"), key)).toHaveLength(1);
     const rows = await readMessages(p.id, "status, idempotency_key");
@@ -914,18 +912,20 @@ test.describe("the people on the email", () => {
       (await readMessages(p.id, "kind, status, to_addr, resend_id")).filter((r) => r.kind === "update"),
     ).toEqual([{ kind: "update", status: "sent", to_addr: p.email, resend_id: noticeId }]);
 
-    // The notice is now the newest message the client holds, so the next send
-    // asks Resend for its Message-ID first and answers under it.
-    await fakes.script({ messageIds: true });
+    // The notice's Message-ID arrives with its email.sent event, and the
+    // notice is now the newest message the client holds, so the next send
+    // answers under it without asking Resend.
+    const noticeMessageId = freshMessageId("notice");
+    await noteSent(request, noticeId, noticeMessageId);
     const before = (await fakes.calls("resend")).length;
     const next = await compose(request, p.id);
     expect(await next.json()).toMatchObject({ sent: true, subject: "Re: Your wedding", cc: [planner], kept: [] });
     const after = (await fakes.calls("resend")).slice(before);
-    expect(emailReads(after).map((c) => c.path)).toEqual([`/emails/${noticeId}`]);
+    expect(emailReads(after)).toEqual([]);
     const followUp = sentTo(after, p.email);
     expect(followUp).toHaveLength(1);
     expect(ccOf(followUp[0])).toEqual([planner]);
-    expect(headersOf(followUp[0])["In-Reply-To"]).toBe(`<${noticeId}@fake-resend.test>`);
+    expect(headersOf(followUp[0])["In-Reply-To"]).toBe(noticeMessageId);
   });
 
   test("Keep on two addresses saves both and sends two notices, one naming each, each under its own key", async ({
@@ -1152,5 +1152,36 @@ test.describe("the people on the email", () => {
     const res = await compose(request, p.id);
     expect(res.status()).toBe(422);
     expect((await res.json()).error).toBe("Write a subject first.");
+  });
+});
+
+test.describe("the site's tag", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("every send the site makes carries sent_by=site: Compose, an alert, a relay and the sign-in links", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await startThread(request, fakes);
+    // An alert about the client's reply, and Julian's answer relayed.
+    await receive(request, fakes, p, { from: p.email, text: "Thursday works.", authentication: VERIFIED });
+    await receive(request, fakes, p, { from: ADMIN, text: "See you Thursday.", authentication: VERIFIED });
+    // The client's sign-in link.
+    const asked = await request.post("/api/portal/request-link", { data: { email: p.email, hp_company: "" } });
+    expect(asked.status(), await asked.text()).toBe(200);
+
+    const calls = await fakes.calls("resend");
+    const toClient = sentTo(calls, p.email);
+    const sends = {
+      compose: toClient[0],
+      alert: sentTo(calls, OWNER).find((c) => String(c.body?.text).includes("Thursday works.")),
+      relay: toClient.find((c) => c.body?.text === "See you Thursday."),
+      portalLink: toClient.find((c) => /\/verify\?token=/.test(String(c.body?.text))),
+      adminLink: sentTo(calls, ADMIN).find((c) => /\/verify\?token=/.test(String(c.body?.text))),
+    };
+    for (const [name, send] of Object.entries(sends)) {
+      expect(send, name).toBeTruthy();
+      expect(send?.body?.tags, name).toEqual([{ name: "sent_by", value: "site" }]);
+    }
   });
 });

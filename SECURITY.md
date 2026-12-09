@@ -414,6 +414,24 @@ suspected of being exposed, and as part of a quarterly audit.
       they read (their From, To and Cc), since the owner chooses what he
       forwards there, and a block that claims the client's address is filed
       as theirs.
+- [ ] The owner's mail from Gmail as julian@ is filed from Resend's own
+      record of what it sent (the `email.sent` event and its get, and the
+      daily check's walk of its list), through the API key alone: nothing
+      gets access to his Google account. Only a copy from one of his
+      addresses, carrying Gmail's own id (`X-Gmail-Original-Message-ID`) and
+      no `sent_by` tag, is his; every site send carries the tag
+      (`sent_by=site`, and `sent_by=check` on `npm run email:check -- --send`)
+      and never that header. Resend reports each recipient's copy alone, so
+      To, Cc and Bcc can't be told apart: every gmail row, with its
+      recipients, is shown to the owner only, never in the portal or View as
+      client. The HTML kept beside a message's text (`body_html`) is cleaned
+      to an allowlist (`cleanMailHtml`: a few formatting tags, absolute
+      http, https, mailto and tel links, no other attribute), its quoted
+      history and sign-in tokens removed, and never rendered as raw HTML.
+      Move and New project from this message are the owner's alone and send
+      nothing, and his answer on a project's reply+ address to the alert of
+      a message that has moved since is never relayed to that project's
+      people.
 - [ ] Mail to julian@ handed over by the Email Worker (`/api/email/direct`)
       is trusted only as far as Cloudflare's own sender check goes: the
       Worker passes the Authentication-Results value Cloudflare's receiving
@@ -501,8 +519,10 @@ suspected of being exposed, and as part of a quarterly audit.
       org-wide keys. Revoke any key that leaves a laptop or an agent
       transcript.
 - [ ] Resend dashboard → **Webhooks**: one webhook, pointed at
-      `https://julianperezphotography.com/api/email/webhook`, sending delivery
-      and received events. Its signing secret matches `RESEND_WEBHOOK_SECRET`.
+      `https://julianperezphotography.com/api/email/webhook`, sending the
+      delivery, sent and received events (`email.sent` is required: it files
+      the owner's mail from Gmail, and `npm run email:check` fails without
+      it). Its signing secret matches `RESEND_WEBHOOK_SECRET`.
 - [ ] Run `npm run email:check` after any DNS or Resend change. It reports
       SPF, DMARC, the sending domain and its DKIM records, the receiving MX,
       and the webhook, with a fix for each failure.

@@ -143,10 +143,15 @@ export function countFromFields(headerBlock: string): number {
   return count;
 }
 
+// The first project thread address (reply+<token>@ or log+<token>@ on the
+// inbound domain) among `recipients`, with its mode and token. `inbound` is
+// the inbound domain, RESEND_INBOUND_DOMAIN unless a pure caller passes its
+// own.
 export function findThreadAddress(
-  recipients: string[],
+  recipients: readonly string[],
+  inbound: string | undefined = inboundDomain(),
 ): { mode: "reply" | "log"; token: string } | null {
-  const domain = inboundDomain()?.toLowerCase();
+  const domain = inbound?.trim().toLowerCase();
   if (!domain) return null;
   for (const r of recipients) {
     const m = addressOf(r).match(/^(reply|log)\+([a-z0-9]+)@(.+)$/);
@@ -173,6 +178,13 @@ export function isSiteMail(headers: Record<string, string> | null | undefined): 
   const name = SITE_MAIL_HEADER.toLowerCase();
   return Object.keys(headers).some((k) => k.trim().toLowerCase() === name);
 }
+
+// The Resend tag on every email the site sends. The header above stays on
+// the email itself, but Resend's sent side (the email.sent event, the get)
+// never shows it, so the tag is how a send through the API is told apart
+// from Julian's own mail from Gmail through Resend's SMTP, which carries none.
+// The email check's test send tags itself `sent_by=check`.
+export const SITE_SEND_TAG = { name: "sent_by", value: "site" } as const;
 
 // The prefixes mail apps put before a subject on a reply or a forward, in
 // the languages the studio's clients write in: Re, Fw and Fwd, AW (German),
@@ -606,17 +618,32 @@ export function bracketIds(ids: string[]): string {
     .join(" ");
 }
 
+// How many hex characters of its SHA-256 a mail hash keeps.
+const MAIL_HASH_LENGTH = 32;
+
 // A message's identity for filing it once: a hash of its Message-ID (the
 // first one the header names, without brackets), so the same email handed
 // over twice is one row. Undefined when it names none.
 export function mailHash(messageId: string | null | undefined): string | undefined {
   const id = cleanMessageId(messageId);
-  return id ? createHash("sha256").update(id).digest("hex").slice(0, 32) : undefined;
+  return id ? createHash("sha256").update(id).digest("hex").slice(0, MAIL_HASH_LENGTH) : undefined;
 }
 
 // The idempotency key of a mail filed on a project's thread.
 export function mailKey(projectId: string, hash: string): string {
   return `mail-${projectId}-${hash}`;
+}
+
+// A mail key as mailKey writes it: the project's id (a UUID), then the hash.
+const MAIL_KEY = new RegExp(
+  `^mail-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-([0-9a-f]{${MAIL_HASH_LENGTH}})$`,
+  "i",
+);
+
+// The hash a mail key ends with (the email it was filed from), or undefined
+// for any other key.
+export function mailKeyHash(key: string | null | undefined): string | undefined {
+  return key?.match(MAIL_KEY)?.[1];
 }
 
 // Mail from a list: a newsletter, a group, a marketing send. Never a client
