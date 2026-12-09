@@ -12,7 +12,9 @@ import {
 //   arrive signed in;
 // - `fakes` reads and steers the stand-in providers (tests/e2e/support/
 //   fake-providers.mjs), the Blob store's files among them; it resets before
-//   every test.
+//   every test;
+// - `gmailSend` and `gmailSentEvent` stand for Julian's mail from Gmail as
+//   Resend's SMTP hands it over: one Resend email per recipient.
 
 export const ADMIN_EMAIL = "admin@example.com";
 // playwright.config.ts runs a production build exactly when CI is set; some
@@ -72,8 +74,9 @@ export type Fakes = {
     // The most entries one attachments listing page answers, whatever its
     // limit asks (0, the default, for no cap).
     receivingAttachmentPageSize?: number;
-    // The message_id GET /emails/:id names: none (false, the default), one
-    // made from each email's id (true), or the id given per email id.
+    // The message_id each row of GET /emails (the list) carries: none (false,
+    // the default), one made from each email's id (true), or the id given per
+    // email id. Resend's get of a sent email has none.
     messageIds?: boolean | Record<string, string | null>;
     // How long each GET /emails/:id is held before it answers.
     emailGetDelayMs?: number;
@@ -81,6 +84,14 @@ export type Fakes = {
     // "delivered" (the daily check reads it). Naming it replaces the whole
     // map.
     lastEvents?: Record<string, string>;
+    // The created_at GET /emails/:id and the list answer per email id, in
+    // place of when it was sent. Naming it replaces the whole map.
+    createdAt?: Record<string, string>;
+    // How many upcoming GET /emails/:id answer 500.
+    emailGetFailures?: number;
+    // The status and error name the next GET /emails/:id answers, once (a 429
+    // rate_limit_exceeded, a 404 not_found), before any emailGetFailures.
+    emailGetStatus?: { status: number; name?: string } | null;
   }): Promise<void>;
   // Clears everything the stand-ins hold (DELETE /__calls): the record of
   // calls, the sends and the idempotency keys Resend's stand-in remembers,
@@ -95,6 +106,10 @@ export type Fakes = {
   // out), `raw: null` (no raw copy) and `rawStatus` (the raw download's
   // answer). See tests/e2e/support/fake-providers.mjs.
   inbound(email: Record<string, unknown>): Promise<void>;
+  // Keeps a sent email in the fake Resend as POST /emails does (it is
+  // recorded as a call like any send), so its get answers it; returns its
+  // Resend id. For mail the site didn't send, as Julian's from Gmail.
+  sent(email: Record<string, unknown>): Promise<string>;
   blobs(): Promise<FakeBlob[]>;
   // Puts a file in the stand-in store at `url`. Fields left out get defaults;
   // `pathname` defaults to the address's decoded path, and may be set to
@@ -184,6 +199,11 @@ export const test = base.extend<{
       inbound: async (email) => {
         await ctx.post("/__inbound", { data: email });
       },
+      sent: async (email) => {
+        const res = await ctx.post("/emails", { data: email });
+        expect(res.ok(), await res.text()).toBe(true);
+        return String(((await res.json()) as { id?: string }).id);
+      },
       blobs: async () => (await ctx.get("/__blobs")).json(),
       seedBlob: async (record) => {
         const res = await ctx.post("/__blobs", { data: record });
@@ -199,3 +219,70 @@ export const test = base.extend<{
 });
 
 export { expect };
+
+// Julian's mail from Gmail as julian@, as Resend's SMTP makes it: one Resend
+// email per recipient (a "copy"), each with its own Resend id and SES
+// Message-ID, To that one address (as the header named it, with its display
+// name or bare), no Cc, no Bcc and no tags, all carrying Gmail's own id in
+// X-Gmail-Original-Message-ID. `gmailId` is that id as the header carries it
+// (in angle brackets); `headers` are any more (In-Reply-To, References,
+// Auto-Submitted).
+export type GmailMail = {
+  from: string;
+  gmailId: string;
+  subject: string;
+  text?: string | null;
+  html?: string | null;
+  headers?: Record<string, string>;
+};
+export type GmailCopy = {
+  id: string;
+  to: string;
+  from: string;
+  subject: string;
+  messageId: string;
+  headers: Record<string, string>;
+};
+
+// Keeps one copy per recipient in the fake Resend (fakes.sent), in order, so
+// each one's get answers it, and returns them.
+export async function gmailSend(
+  fakes: Pick<Fakes, "sent">,
+  mail: GmailMail,
+  recipients: readonly string[],
+): Promise<GmailCopy[]> {
+  const headers = { "X-Gmail-Original-Message-ID": mail.gmailId, ...mail.headers };
+  const copies: GmailCopy[] = [];
+  for (const to of recipients) {
+    const id = await fakes.sent({
+      from: mail.from,
+      to: [to],
+      subject: mail.subject,
+      text: mail.text ?? null,
+      html: mail.html ?? null,
+      headers,
+    });
+    copies.push({ id, to, from: mail.from, subject: mail.subject, messageId: `<${id}@email.amazonses.com>`, headers });
+  }
+  return copies;
+}
+
+// The email.sent event Resend sends for a copy: the whole From line, `to`
+// naming its one recipient, its SES Message-ID, and its headers as a list of
+// { name, value }, with no body and no tags.
+export function gmailSentEvent(copy: GmailCopy) {
+  const at = new Date().toISOString();
+  return {
+    type: "email.sent",
+    created_at: at,
+    data: {
+      email_id: copy.id,
+      created_at: at,
+      from: copy.from,
+      to: [copy.to],
+      subject: copy.subject,
+      message_id: copy.messageId,
+      headers: Object.entries(copy.headers).map(([name, value]) => ({ name, value })),
+    },
+  };
+}

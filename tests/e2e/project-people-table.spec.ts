@@ -376,6 +376,12 @@ test.describe("what leaves the site", () => {
     const longer = `${base}?project=p1&key=${KEY}00`;
     expect(withoutFormKey(longer, KEY)).toBe(longer);
     expect(withoutFormKey(`${base}?project=p1&key=${KEY}`, undefined)).toBe(`${base}?project=p1&key=${KEY}`);
+    // In stored HTML, where a link's parameters stand apart with &amp;.
+    expect(withoutFormKey(`<a href="${base}?project=p1&amp;key=${KEY}">q</a>`, KEY)).toBe(`<a href="${base}?project=p1">q</a>`);
+    expect(withoutFormKey(`<a href="${base}?key=${KEY}&amp;project=p1">q</a>`, KEY)).toBe(`<a href="${base}?project=p1">q</a>`);
+    expect(withoutFormKey(`<a href="${base}?project=p1&amp;key=${KEY}&amp;x=1">q</a>`, KEY)).toBe(
+      `<a href="${base}?project=p1&amp;x=1">q</a>`,
+    );
   });
 
   test("a sign-in link's token is removed, plain or wrapped", () => {

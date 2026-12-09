@@ -36,7 +36,22 @@
 // Bcc is refused 422, as a rejected recipient is, and so is one carrying a
 // file whose name ends ".fail". GET /emails/:id answers a send as Resend's
 // retrieve does, its last_event "delivered" unless script.lastEvents names
-// another for that id ({ [emailId]: "bounced" }), as the daily check reads it.
+// another for that id ({ [emailId]: "bounced" }), as the daily check reads it,
+// and its headers as one object (a send may give them as an object or as a
+// list of { name, value }), but never its message_id, which Resend's get
+// doesn't have. GET /emails lists the sends as Resend's list does: newest
+// first, `limit` (20 unless given, at most 100) after the email `after`, with
+// has_more, each row carrying its message_id (script.messageIds) and none of
+// its html, text, headers or tags. script.createdAt ({ [emailId]: <ISO
+// time> }) backdates an email in the get and the list (which keeps its order
+// by it); script.emailGetFailures makes that many upcoming gets answer 500,
+// script.emailGetStatus ({ status, name }) makes the next one answer that
+// status and error name once (a 429 rate_limit_exceeded, a 404 not_found),
+// script.failingGets names emails whose every get answers 500, and
+// script.emailListFailures makes that many upcoming lists answer 500. A spec
+// seeds Julian's mail from Gmail, which Resend's SMTP makes one email per
+// recipient, by posting each copy to /emails itself (From julian@, no tags,
+// Gmail's id in its headers).
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
@@ -73,18 +88,27 @@ function fresh() {
     // received email answer 503. receivingAttachmentPageSize: the most
     // entries one listing page answers, whatever its limit asks (0, no cap),
     // so a few files take several pages.
-    // messageIds: the message_id GET /emails/:id names. Off (false), none, as
-    // before Resend has it; true, one made from the email's id; an object,
-    // the id given for each email id (none for the rest).
+    // messageIds: the message_id each row of GET /emails names. Off (false),
+    // none, as before Resend has it; true, one made from the email's id; an
+    // object, the id given for each email id (none for the rest).
     // emailGetDelayMs: how long each GET /emails/:id is held first.
     // lastEvents: the last_event GET /emails/:id answers for each email id,
     // in place of "delivered" (the rest answer "delivered"). Like every knob,
     // a script call that names it replaces the whole map.
+    // createdAt: the created_at the get and the list answer for each email
+    // id, in place of when it was sent.
+    // emailGetFailures: how many upcoming GET /emails/:id answer 500.
+    // emailGetStatus: { status, name } the next GET /emails/:id answers,
+    // once, before any of emailGetFailures.
+    // failingGets: email ids whose every GET /emails/:id answers 500, as an
+    // email that keeps failing does.
+    // emailListFailures: how many upcoming lists (GET /emails) answer 500.
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
       receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
-      lastEvents: {},
+      lastEvents: {}, createdAt: {}, emailGetFailures: 0, emailGetStatus: null, failingGets: [],
+      emailListFailures: 0,
     },
     // The Blob store's files, keyed by address, as a lookup answers them.
     blobs: new Map(),
@@ -183,7 +207,50 @@ function receivedEmail(origin, email, htmlFormat) {
   return { object: "email", ...answer };
 }
 
-// The message_id GET /emails/:id names, as script.messageIds says.
+// A send's headers as Resend's get answers them: one object, whether the
+// send gave an object or a list of { name, value }.
+function headerObject(headers) {
+  if (Array.isArray(headers)) {
+    return Object.fromEntries(
+      headers.filter((h) => h && typeof h.name === "string").map((h) => [h.name, String(h.value ?? "")]),
+    );
+  }
+  return headers && typeof headers === "object" ? headers : undefined;
+}
+
+// A kept send as the get and the list read it: its headers as one object,
+// and its created_at as script.createdAt backdates it.
+function sentEmail(s, email) {
+  const headers = headerObject(email.headers);
+  return {
+    ...email,
+    ...(headers ? { headers } : {}),
+    created_at: s.script.createdAt?.[email.id] ?? email.created_at,
+  };
+}
+
+// A kept send as a row of the list: the fields Resend's list rows carry
+// (recipients as lists), its message_id as script.messageIds says, and its
+// last_event as the get reads it, never its html, text, headers or tags.
+function listRow(s, email) {
+  const { id, from, subject, created_at } = sentEmail(s, email);
+  const list = (value) => (value === undefined || value === null ? null : [].concat(value));
+  return {
+    id,
+    from,
+    to: [].concat(email.to ?? []),
+    cc: list(email.cc),
+    bcc: list(email.bcc),
+    reply_to: list(email.reply_to),
+    subject,
+    message_id: scriptedMessageId(s, id),
+    created_at,
+    last_event: s.script.lastEvents?.[id] ?? email.last_event,
+    scheduled_at: null,
+  };
+}
+
+// The message_id a row of the list names, as script.messageIds says.
 function scriptedMessageId(s, id) {
   const ids = s.script.messageIds;
   if (ids === true) return `<${id}@fake-resend.test>`;
@@ -304,7 +371,24 @@ const routes = [
     if (key) state.idempotency.set(key, { id, hash });
     return [200, { id }];
   }],
-  ["GET", /^\/emails$/, "resend", () => [200, { object: "list", has_more: false, data: [...state.emails.values()] }]],
+  // The list of sends: newest first by created_at (the later send first
+  // when two share it), `limit` (20 unless given, at most 100) after the
+  // email `after` (none after an email it doesn't have), and whether more
+  // follow, unless script.emailListFailures says to fail first.
+  ["GET", /^\/emails$/, "resend", (_, __, ___, query) => {
+    if (state.script.emailListFailures > 0) {
+      state.script.emailListFailures--;
+      return [500, { statusCode: 500, name: "internal_server_error", message: "Internal server error" }];
+    }
+    const all = [...state.emails.values()]
+      .map((email, i) => ({ row: listRow(state, email), i }))
+      .sort((a, b) => Date.parse(b.row.created_at) - Date.parse(a.row.created_at) || b.i - a.i)
+      .map(({ row }) => row);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const start = query.after ? all.findIndex((e) => e.id === query.after) + 1 : 0;
+    if (query.after && start === 0) return [200, { object: "list", has_more: false, data: [] }];
+    return [200, { object: "list", has_more: start + limit < all.length, data: all.slice(start, start + limit) }];
+  }],
   ["GET", /^\/emails\/receiving\/([^/]+)$/, "resend", (_, headers, [id], query) =>
     state.inbound.has(id)
       ? [200, receivedEmail(originOf(headers), state.inbound.get(id), query.html_format)]
@@ -348,16 +432,28 @@ const routes = [
     const text = typeof email.rawText === "string" ? email.rawText : madeRaw(email);
     return ranged(Buffer.from(text, "utf8"), headers.range, "message/rfc822");
   }],
-  // A sent email, its last_event as script.lastEvents names it. The state is
-  // taken before the hold, so a read held past a reset only ever reads the
-  // state of the test that sent it.
+  // A sent email, its last_event as script.lastEvents names it, unless
+  // script.emailGetStatus, emailGetFailures or failingGets says to fail
+  // first. Like Resend's, it has no message_id. The state is taken before
+  // the hold, so a read held past a reset only ever reads and counts down
+  // the state of the test that sent it.
   ["GET", /^\/emails\/([^/]+)$/, "resend", async (_, __, [id]) => {
     const s = state;
     if (s.script.emailGetDelayMs > 0) await sleep(s.script.emailGetDelayMs);
+    if (s.script.emailGetStatus) {
+      const { status, name } = s.script.emailGetStatus;
+      s.script.emailGetStatus = null;
+      return [status, { statusCode: status, name: name ?? "application_error", message: `Answered ${status}` }];
+    }
+    const failing = Array.isArray(s.script.failingGets) && s.script.failingGets.includes(id);
+    if (s.script.emailGetFailures > 0 || failing) {
+      if (!failing) s.script.emailGetFailures--;
+      return [500, { statusCode: 500, name: "internal_server_error", message: "Internal server error" }];
+    }
     if (!s.emails.has(id)) return notFound;
-    const email = s.emails.get(id);
+    const email = sentEmail(s, s.emails.get(id));
     const lastEvent = s.script.lastEvents?.[id] ?? email.last_event;
-    return [200, { object: "email", ...email, last_event: lastEvent, message_id: scriptedMessageId(s, id) }];
+    return [200, { object: "email", ...email, last_event: lastEvent }];
   }],
   ["GET", /^\/domains$/, "resend", () =>
     [200, { object: "list", data: [{ id: "fake-domain", name: "example.test", status: "verified" }] }]],

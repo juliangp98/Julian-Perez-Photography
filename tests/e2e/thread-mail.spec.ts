@@ -27,7 +27,6 @@ import {
   alertFromName,
   alertSenderName,
   clientFirst,
-  lateIdRow,
   partnerFirst,
   peopleNames,
   threadHeaders,
@@ -539,29 +538,6 @@ test.describe("the partner and the Cc list", () => {
     expect(refs.references).not.toContain("cc1@plans.test");
     expect(refs.references).toContain("ca1@site.test");
   });
-
-  test("the late id is the newest send the client holds", () => {
-    const toClient = row(1, { kind: "compose", resendId: "re_1" });
-    const toPartner = row(2, { kind: "relay", toAddr: PARTNER, resendId: "re_2" });
-    expect(lateIdRow([toClient, toPartner], PEOPLE)).toBe(toClient);
-    // With nothing the client holds, the newest the couple can see.
-    const confirmation = row(1, { kind: "confirmation", toAddr: PARTNER, resendId: "re_3" });
-    expect(lateIdRow([confirmation], PEOPLE)).toBe(confirmation);
-  });
-});
-
-test.describe("the late id", () => {
-  test("only the newest client-visible row, when it's a site send that went out without its id", () => {
-    const late = row(3, { kind: "relay", resendId: "re_1" });
-    expect(lateIdRow([row(1, { messageId: "c1@site.test" }), late], PEOPLE)).toBe(late);
-    expect(lateIdRow([late, row(4, { ...fromAvery, status: "received", messageId: "r@client.test" })], PEOPLE)).toBeUndefined();
-    expect(lateIdRow([row(1, { kind: "compose", resendId: "re_2", messageId: "c@site.test" })], PEOPLE)).toBeUndefined();
-    expect(lateIdRow([row(1, { kind: "compose" })], PEOPLE)).toBeUndefined();
-    // A held relay isn't the client's: the row before it is the newest they see.
-    const confirmation = row(1, { kind: "confirmation", resendId: "re_3" });
-    expect(lateIdRow([confirmation, row(2, { kind: "relay", status: "unverified", resendId: "in_1" })], PEOPLE)).toBe(confirmation);
-    expect(lateIdRow([row(1, { kind: "compose", status: "bounced", resendId: "re_4" })], PEOPLE)).toBeUndefined();
-  });
 });
 
 test.describe("the thread subject", () => {
@@ -666,6 +642,76 @@ test.describe("the thread subject", () => {
     expect(threadSubject([partner], PEOPLE)).toBe("Our date");
     const planner = row(1, { direction: "in", kind: "reply", status: "received", fromAddr: PLANNER, ccAddr: CLIENT, subject: "Load-in" });
     expect(threadSubject([planner], PEOPLE)).toBeUndefined();
+  });
+});
+
+test.describe("Julian's mail from Gmail", () => {
+  const X = "CAgmailX+1@mail.gmail.com";
+  const VENUE = "events@venue.test";
+  const gmail = (minute: number, m: Partial<ThreadRow>) => row(minute, { kind: "gmail", status: "delivered", ...m });
+
+  test("a gmail row that went holds Gmail's own id in Julian's mailbox, sure; the couple's hold nothing of it", () => {
+    const rows = [
+      row(1, { kind: "compose", messageId: "c1@site.test" }),
+      gmail(2, { toAddr: `${CLIENT}, ${VENUE}`, messageId: "ses1@ses.test", ownerMessageId: X }),
+      // Automatic, bounced or with no Gmail id: none.
+      gmail(3, { status: "dropped", ownerMessageId: "auto@mail.gmail.com" }),
+      gmail(4, { status: "bounced", ownerMessageId: "bounced@mail.gmail.com" }),
+      gmail(5, { messageId: "ses5@ses.test" }),
+    ];
+    expect(threadIds(rows, { to: "owner" }, PEOPLE)).toEqual(["c1@site.test", X]);
+    expect(threadIds(rows, { to: "client" }, PEOPLE)).toEqual(["c1@site.test"]);
+    // An alert answers it, as an id Julian's Gmail always holds.
+    expect(threadReferences(rows, { to: "owner", senderId: "new@client.test" }, PEOPLE).inReplyTo).toBe(X);
+  });
+
+  test("a later Compose's References name it, with or without a Cc", () => {
+    const rows = [
+      gmail(1, { toAddr: CLIENT, messageId: "ses1@ses.test", ownerMessageId: X }),
+      row(2, { ...fromAvery, status: "received", messageId: "r1@client.test", ownerMessageId: "a1@site.test" }),
+    ];
+    const toClient = threadReferences(rows, { to: "client" }, PEOPLE);
+    expect(toClient.references).toContain(X);
+    expect(toClient.inReplyTo).toBe("r1@client.test");
+    // The SES id of a copy is never named: no mailbox of the couple's is known to hold it.
+    expect(toClient.references).not.toContain("ses1@ses.test");
+    const withCc = threadReferences(rows, { to: "client", cc: true }, PEOPLE);
+    expect(withCc.references).toContain(X);
+    expect(withCc.references).not.toContain("r1@client.test");
+  });
+
+  test("a reply filed from a thread address that holds Gmail's id gives that id, sure", () => {
+    const rows = [
+      row(1, { kind: "imported", toAddr: CLIENT, messageId: "recv@ses.test", ownerMessageId: X }),
+      row(2, { kind: "imported", toAddr: CLIENT, messageId: "imp2@gmail.test" }),
+    ];
+    expect(threadIds(rows, { to: "owner" }, PEOPLE)).toEqual([X, "imp2@gmail.test"]);
+    // The newer filing's own id isn't sure, so the alert answers Gmail's.
+    expect(threadReferences(rows, { to: "owner", senderId: "new@client.test" }, PEOPLE).inReplyTo).toBe(X);
+    // The couple still hold the filed row's own id.
+    expect(threadIds(rows, { to: "client" }, PEOPLE)).toEqual(["recv@ses.test", "imp2@gmail.test"]);
+  });
+
+  test("the thread's first message, a Gmail send to the couple, sets the subject; nothing but Compose moves it", () => {
+    const first = gmail(1, { toAddr: CLIENT, subject: "Your engagement session" });
+    const reply = row(2, { ...fromAvery, status: "received", subject: "Another thing" });
+    expect(threadSubject([first, reply], PEOPLE)).toBe("Your engagement session");
+    // A later Gmail send under its own subject, even to the partner, doesn't move it.
+    const later = gmail(3, { toAddr: PARTNER, subject: "Something new" });
+    expect(threadSubject([first, reply, later], PEOPLE)).toBe("Your engagement session");
+    // A Compose send under another subject does.
+    expect(threadSubject([first, reply, later, row(4, { subject: "Your gallery" })], PEOPLE)).toBe("Your gallery");
+    // The partner alone counts; a Cc person, a venue, a dropped or failed send don't.
+    expect(threadSubject([gmail(1, { toAddr: PARTNER, subject: "Our date" })], PEOPLE)).toBe("Our date");
+    for (const m of [
+      gmail(1, { toAddr: PLANNER, subject: "Load-in" }),
+      gmail(1, { toAddr: VENUE, subject: "Load-in" }),
+      gmail(1, { toAddr: CLIENT, status: "dropped", subject: "Out of office" }),
+      gmail(1, { toAddr: CLIENT, status: "bounced", subject: "Never arrived" }),
+      gmail(1, { toAddr: CLIENT, subject: "Re: New message on Avery's Wedding" }),
+    ]) {
+      expect(threadSubject([m], PEOPLE), m.subject).toBeUndefined();
+    }
   });
 });
 
@@ -1040,7 +1086,7 @@ test.describe("what the couple sees and what counts as the conversation", () => 
   });
 
   test("Julian's mail filed from Gmail shows and counts only when it named the client or the partner", () => {
-    expect(FILED_OUT_KINDS).toEqual(["imported"]);
+    expect(FILED_OUT_KINDS).toEqual(["imported", "gmail"]);
     const toVenue = { ...filed, toAddr: "events@venue.test" };
     expect(visibleToClient({ ...toVenue, ccAddr: `Jordan <${PARTNER}>` }, PEOPLE)).toBe(true);
     expect(wentOutWritten({ ...toVenue, ccAddr: PARTNER }, PEOPLE)).toBe(true);
@@ -1055,6 +1101,21 @@ test.describe("what the couple sees and what counts as the conversation", () => 
     // Every other written kind counts once it went.
     expect(wentOutWritten({ ...filed, kind: "compose" }, PEOPLE)).toBe(true);
     expect(wentOutWritten({ ...filed, kind: "relay", toAddr: PARTNER }, PEOPLE)).toBe(true);
+  });
+
+  test("Julian's mail sent from Gmail counts when it reached the client or the partner, and never shows to them", () => {
+    const gmail = { ...filed, kind: "gmail" as const, status: "delivered" as const };
+    // Its recipients are all in To, To, Cc and Bcc alike.
+    const toCouple = { ...gmail, toAddr: `events@venue.test, ${PARTNER}` };
+    expect(wentOutWritten(toCouple, PEOPLE)).toBe(true);
+    expect(isConversation(toCouple, PEOPLE)).toBe(true);
+    expect(visibleToClient(toCouple, PEOPLE)).toBe(false);
+    // To a Cc person or a venue alone, it went but doesn't count.
+    expect(wentOutWritten({ ...gmail, toAddr: PLANNER }, PEOPLE)).toBe(false);
+    expect(isConversation({ ...gmail, toAddr: "events@venue.test" }, PEOPLE)).toBe(false);
+    expect(wentOut(gmail)).toBe(true);
+    // An automatic one, kept dropped, never counts.
+    expect(wentOutWritten({ ...gmail, status: "dropped", toAddr: CLIENT }, PEOPLE)).toBe(false);
   });
 
   test("an address is matched whole, in any case, among the named", () => {

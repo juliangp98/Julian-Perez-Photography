@@ -146,9 +146,10 @@ export async function clearSetting(key: string) {
 // the project's own email (the client's) unless `fromAddr` names someone else
 // (the partner, a Cc address, a vendor, a second photographer), since who
 // wrote is read from that address.
-// The thread columns (ccAddr, ownerMessageId, ownerResendId, singleSender) are
-// written only when given, so a spec that doesn't name them runs against a
-// store whose SQL hasn't added them yet. Returns the new row's id.
+// The thread columns (ccAddr, ownerMessageId, ownerResendId, singleSender) and
+// a gmail row's copy ids (copyResendIds, copyMessageIds) are written only when
+// given, so a spec that doesn't name them runs against a store whose SQL
+// hasn't added them yet. Returns the new row's id.
 export async function addMessage(
   projectId: string,
   message: {
@@ -171,6 +172,8 @@ export async function addMessage(
     singleSender?: boolean;
     idempotencyKey?: string;
     attachments?: { id?: string; filename: string; contentType?: string; size?: number }[];
+    copyResendIds?: string[];
+    copyMessageIds?: string[];
   },
 ): Promise<string> {
   const db = testStore();
@@ -204,6 +207,8 @@ export async function addMessage(
       ...given("owner_message_id", message.ownerMessageId),
       ...given("owner_resend_id", message.ownerResendId),
       ...given("single_sender", message.singleSender),
+      ...given("copy_resend_ids", message.copyResendIds),
+      ...given("copy_message_ids", message.copyMessageIds),
     })
     .select("id")
     .single();

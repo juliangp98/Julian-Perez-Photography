@@ -1,5 +1,15 @@
 import type { APIRequestContext } from "@playwright/test";
-import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
+import {
+  test,
+  expect,
+  FAKE_PROVIDERS_URL,
+  gmailSend,
+  gmailSentEvent,
+  hasTestStore,
+  type FakeCall,
+  type Fakes,
+  type GmailMail,
+} from "./support/fixtures";
 import {
   addMessage,
   clearSetting,
@@ -15,18 +25,37 @@ import {
   testStore,
   type PeopleSeed,
 } from "./support/test-store";
-import { receive, receivedKey, recipientsOf, responseId, sentTo, startThread, VERIFIED } from "./support/inbound";
+import {
+  ALERTS,
+  freshMessageId,
+  JULIAN,
+  postWebhook,
+  receive,
+  receivedKey,
+  recipientsOf,
+  responseId,
+  sentTo,
+  startThread,
+  VERIFIED,
+} from "./support/inbound";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { SITE_URL } from "../../src/lib/site-settings-data";
+import { GMAIL_AUTOMATIC_DETAIL, gmailKey } from "../../src/lib/email/gmail-match";
+import { mailHash } from "../../src/lib/email/inbound";
 
 // The daily cron (/api/cron/keepalive): one query against the client store so
-// the Supabase free tier never pauses, a delivery check for thread messages,
-// the Message-IDs of alerts whose delivery event never came, the morning
-// email (the board's Today rows, once a studio day), and a fresh pick of AI
-// models from the provider's catalogue. Guarded by CRON_SECRET, which Vercel
-// sends as a bearer. The model checks run against the fake catalogue and need
-// the test store, where the choice is kept, as does the morning email, whose
-// day is claimed there, and the alerts' ids, which are kept on the thread.
+// the Supabase free tier never pauses, a delivery check for thread messages
+// (Julian's mail from Gmail copy by copy), the daily Gmail check, which files
+// his mail from Gmail that no webhook filed from a walk of Resend's list of
+// sent emails, the Message-IDs of site sends and alerts whose delivery event
+// never came (from the same list), the morning email (the board's Today rows,
+// once a studio day), and a fresh pick of AI models from the provider's
+// catalogue. Guarded by CRON_SECRET, which Vercel sends as a bearer. The
+// model checks run against the fake catalogue and need the test store, where
+// the choice is kept, as does the morning email, whose day is claimed there,
+// the alerts' ids, which are kept on the thread, and the Gmail check, whose
+// marker is kept there. The fake Resend is cleared before every test, so its
+// list holds only the test's own emails.
 
 const SECRET = "e2e-cron-secret";
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
@@ -43,6 +72,28 @@ const ownerNotices = (calls: FakeCall[], subject: RegExp) =>
   calls.filter(
     (c) => c.path === "/emails" && [c.body?.to].flat().includes(OWNER) && subject.test(String(c.body?.subject)),
   );
+
+// Julian's mail from Gmail as julian@, with a fresh Gmail id, seeded as its
+// copies with gmailSend (one Resend email per recipient).
+const GMAIL_FROM = `Julian Perez <${JULIAN}>`;
+const gmail = (subject: string, more: Partial<GmailMail> = {}): GmailMail => ({
+  from: GMAIL_FROM,
+  gmailId: freshMessageId("gmail"),
+  subject,
+  text: `${subject}, from Gmail.`,
+  ...more,
+});
+
+// The row a Gmail email files as, by the key its Gmail id makes.
+const gmailRow = (gmailId: string, columns = "*") => readMessageByKey(gmailKey(gmailId)!, columns);
+
+// The gets the fake Resend answered for these email ids, in order.
+const readsOf = (calls: FakeCall[], ids: readonly string[]) =>
+  calls.filter((c) => c.method === "GET" && ids.some((id) => c.path === `/emails/${id}`));
+
+// The bounce, complaint and suppression alerts the owner got, by key.
+const deliveryAlerts = (calls: FakeCall[]) =>
+  sentTo(calls, OWNER).filter((c) => /^(bounced|complained|failed|suppressed)-/.test(String(c.headers["idempotency-key"])));
 
 test("keepalive: rejects a request without the cron secret", async ({ request }) => {
   const res = await request.get("/api/cron/keepalive");
@@ -196,15 +247,17 @@ test.describe("the daily run against the test store", () => {
 });
 
 // An alert about a client's reply joins the conversation in the owner's
-// Gmail, and later mail threads under it by its Message-ID. Resend names that
-// id on the alert's delivery event; when no event brought it, the daily check
-// asks Resend for each such alert from the last 30 days (owner_resend_id
-// without owner_message_id) and fills it in, once. An alert Resend can't
-// find, or has no id for yet, is asked about again the next day.
-test.describe("the alerts' Message-IDs", () => {
+// Gmail, and later mail threads under it by its Message-ID; a site send's
+// own Message-ID does the same in the couple's mailboxes. Resend names those
+// ids on the delivery events, and its get never does; when no event brought
+// one, the daily check's walk of Resend's list, whose rows carry them, fills
+// it in, once: on a site send from Julian's address still without one, and
+// on the message an alert from the last 30 days was about. An id the list
+// doesn't name yet waits for the next day.
+test.describe("the Message-IDs no event brought", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
-  test("an alert's Message-ID that no event brought is filled in by the daily check, once", async ({
+  test("an alert's and a site send's Message-ID are filled in from Resend's list, once, and Resend's get is never asked for them", async ({
     adminRequest,
     request,
     fakes,
@@ -225,39 +278,44 @@ test.describe("the alerts' Message-IDs", () => {
       owner_resend_id: alertId,
       owner_message_id: null,
     });
-    // An alert Resend has no record of: it answers 404 for it.
+    // The opening send, whose email.sent never came.
+    const opening = (await readMessages(p.id, "id, resend_id, message_id")).find((r) => r.resend_id === p.resendId);
+    expect(opening?.message_id).toBeNull();
+    const openingId = async () => (await readMessage(String(opening!.id), "message_id"))?.message_id;
+    // An alert Resend has no record of: its list never names it.
     const goneId = `fake-email-gone-${Date.now()}`;
     const gone = await addMessage(p.id, { direction: "in", body: "An older reply.", ownerResendId: goneId });
-    const asked = async (id: string) =>
-      (await fakes.calls("resend")).filter((c) => c.method === "GET" && c.path === `/emails/${id}`).map((c) => c.status);
     const ownerId = async () => (await readMessageByKey(key, "owner_message_id"))?.owner_message_id;
 
-    // Resend has no Message-ID for it yet: nothing filled, asked again later.
+    // The list names no Message-ID for them yet: nothing filled.
     const first = await runCron(request);
     expect(first.ownerIds).toBe(0);
     expect(await ownerId()).toBeNull();
+    expect(await openingId()).toBeNull();
 
     await fakes.script({ messageIds: true });
     const second = await runCron(request);
     expect(second.ownerIds).toBe(1);
     expect(await ownerId()).toBe(`<${alertId}@fake-resend.test>`);
+    expect(await openingId()).toBe(`<${p.resendId}@fake-resend.test>`);
 
-    // The next run leaves it as it is and doesn't ask again.
+    // The next run leaves them as they are.
     const third = await runCron(request);
     expect(third.ownerIds).toBe(0);
     expect(await ownerId()).toBe(`<${alertId}@fake-resend.test>`);
-    expect(await asked(alertId)).toEqual([200, 200]);
+    expect(await openingId()).toBe(`<${p.resendId}@fake-resend.test>`);
 
-    // The alert Resend can't find stays empty, asked about on every run, and
-    // the runs still answered in full.
+    // The alert Resend can't find stays empty, and none of them was ever read
+    // with Resend's get; the runs still answered in full.
     expect(await readMessage(gone, "owner_resend_id, owner_message_id")).toEqual({
       owner_resend_id: goneId,
       owner_message_id: null,
     });
-    expect(await asked(goneId)).toEqual([404, 404, 404]);
+    expect(readsOf(await fakes.calls("resend"), [alertId, p.resendId, goneId])).toEqual([]);
     for (const run of [first, second, third]) {
       expect(run.ok).toBe(true);
       expect(typeof run.settled).toBe("number");
+      expect(run.gmail).toBe(0);
     }
   });
 });
@@ -456,6 +514,481 @@ test.describe("the daily delivery check", () => {
     // The one inside the window is asked about and settled on the same run.
     expect(await asked(fakes, recent.resendId)).toEqual([200]);
     expect((await settledAs(recent.row.id))?.status).toBe("delivered");
+  });
+
+  test("a gmail row still at sent is settled copy by copy: one delivered copy settles it, a copy that didn't arrive adds the note once, and Julian's own copy changes nothing", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail settle");
+    const venue = stampedAddress("daily settle venue", "venue.test");
+    // A gmail row as the webhook files one (its copies' ids, its recipients
+    // without Julian's own address), whose events never came, sent just
+    // past the check's line.
+    const filed = async (subject: string, recipients: string[]) => {
+      const sent = gmail(subject);
+      const copies = await gmailSend(fakes, sent, recipients);
+      const id = await addMessage(p.id, {
+        direction: "out",
+        kind: "gmail",
+        status: "sent",
+        fromAddr: GMAIL_FROM,
+        toAddr: recipients.filter((r) => r !== JULIAN).join(", "),
+        subject,
+        sentAt: pastTheLine(),
+        idempotencyKey: gmailKey(sent.gmailId),
+        ownerMessageId: sent.gmailId,
+        messageId: copies[0].messageId,
+      });
+      await patchMessage(id, { copy_resend_ids: copies.map((c) => c.id), copy_message_ids: copies.map((c) => c.messageId) });
+      return { id, copies: copies.map((c) => c.id) };
+    };
+    const mixed = await filed("Delivered and bounced", [p.email, venue]);
+    const late = await filed("Delivered late", [p.email]);
+    const own = await filed("Bounced, with Julian's copy delivered", [p.email, JULIAN]);
+    await fakes.script({
+      lastEvents: {
+        [mixed.copies[0]]: "delivered",
+        [mixed.copies[1]]: "bounced",
+        [late.copies[0]]: "delivered",
+        [own.copies[0]]: "bounced",
+        [own.copies[1]]: "delivered",
+      },
+    });
+
+    await runCron(request);
+    expect(await settledAs(mixed.id)).toEqual({ status: "delivered", status_detail: "Didn't reach one of its recipients." });
+    expect(await settledAs(late.id)).toEqual({ status: "delivered", status_detail: null });
+    expect(await settledAs(own.id)).toEqual({ status: "sent", status_detail: "Didn't reach one of its recipients." });
+    // Each copy was asked about once, and no alert went: the delivery check
+    // only settles.
+    const calls = await fakes.calls("resend");
+    for (const id of [...mixed.copies, ...late.copies, ...own.copies]) expect(await asked(fakes, id), id).toEqual([200]);
+    expect(deliveryAlerts(calls)).toEqual([]);
+
+    // The next run asks about the one still at sent again, and adds nothing.
+    await runCron(request);
+    expect(await settledAs(own.id)).toEqual({ status: "sent", status_detail: "Didn't reach one of its recipients." });
+    expect(await asked(fakes, mixed.copies[0])).toEqual([200]);
+  });
+});
+
+// The daily Gmail check: Julian's mail from Gmail as julian@ that no webhook
+// filed. Resend's list is walked newest first back to an hour before the last
+// complete pass (at least two days, at most 30), Julian's rows grouped into
+// their Gmail emails and the store read for the ones a row holds; a copy is
+// read (its get) only when its email isn't all held, didn't go to a reply+
+// or log+ address, and went to someone on a project. What it files or adds
+// has each copy's last_event applied as its event would be. Each test writes
+// the marker (app_settings "gmail-filing") first: one from an hour ago, so
+// the run looks back two days, unless the test says otherwise. Emails are
+// backdated with script.createdAt. The run's JSON counts the rows filed
+// (`gmail`).
+test.describe("the daily Gmail check", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const MARKER = "gmail-filing";
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+  test.beforeEach(async () => {
+    await putSetting(MARKER, { passStartedAt: ago(HOUR) });
+  });
+
+  // Steers what Fakes.script doesn't name: script.failingGets (emails whose
+  // every get answers 500) and script.emailListFailures (lists that do).
+  async function scriptFake(script: { failingGets?: string[]; emailListFailures?: number }) {
+    const res = await fetch(`${FAKE_PROVIDERS_URL}/__script`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(script),
+    });
+    expect(res.ok).toBe(true);
+  }
+
+  // The fake Resend's calls from `from` on (a count taken before a run).
+  const callsSince = async (fakes: Pick<Fakes, "calls">, from: number) => (await fakes.calls("resend")).slice(from);
+  const lists = (calls: FakeCall[]) => calls.filter((c) => c.method === "GET" && c.path === "/emails");
+  const marker = async () => (await readSetting(MARKER)) as { passStartedAt?: string } | null;
+
+  test("a Gmail send to the client and a venue from yesterday whose webhooks never came is one row with both copies", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail missed");
+    const venue = stampedAddress("daily gmail venue", "venue.test");
+    const sent = gmail("Your timeline");
+    const copies = await gmailSend(fakes, sent, [p.email, venue]);
+    const at = ago(DAY);
+    await fakes.script({ messageIds: true, createdAt: Object.fromEntries(copies.map((c) => [c.id, at])) });
+
+    const before = (await fakes.calls("resend")).length;
+    expect((await runCron(request)).gmail).toBe(1);
+    const row = await gmailRow(sent.gmailId);
+    expect(row).toMatchObject({
+      project_id: p.id,
+      direction: "out",
+      kind: "gmail",
+      status: "delivered",
+      resend_id: null,
+      owner_message_id: sent.gmailId,
+      from_addr: GMAIL_FROM,
+      subject: "Your timeline",
+      body_text: "Your timeline, from Gmail.",
+    });
+    expect(Date.parse(String(row?.sent_at))).toBe(Date.parse(at));
+    expect(recipientsOf(row?.to_addr).sort()).toEqual([p.email, venue].sort());
+    expect([...(row?.copy_resend_ids as string[])].sort()).toEqual(copies.map((c) => c.id).sort());
+    expect([...(row?.copy_message_ids as string[])].sort()).toEqual(copies.map((c) => `<${c.id}@fake-resend.test>`).sort());
+    expect(copies.map((c) => `<${c.id}@fake-resend.test>`)).toContain(row?.message_id);
+    // Each copy was read once, and a second run reads and files nothing.
+    expect(readsOf(await callsSince(fakes, before), copies.map((c) => c.id))).toHaveLength(2);
+    const again = (await fakes.calls("resend")).length;
+    expect((await runCron(request)).gmail).toBe(0);
+    expect(readsOf(await callsSince(fakes, again), copies.map((c) => c.id))).toEqual([]);
+  });
+
+  test("a copy to a venue that its webhook didn't file, beside the client's that it did, is added to the row", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail venue added");
+    const venue = stampedAddress("daily venue added", "venue.test");
+    const sent = gmail("Load-in times");
+    const [toVenue, toClient] = await gmailSend(fakes, sent, [venue, p.email]);
+    await postWebhook(adminRequest, gmailSentEvent(toVenue));
+    await postWebhook(adminRequest, gmailSentEvent(toClient));
+    expect(await gmailRow(sent.gmailId)).toMatchObject({ to_addr: p.email, copy_resend_ids: [toClient.id] });
+    await fakes.script({ messageIds: true });
+
+    const before = (await fakes.calls("resend")).length;
+    expect((await runCron(request)).gmail).toBe(0);
+    const row = await gmailRow(sent.gmailId);
+    expect(recipientsOf(row?.to_addr)).toEqual([p.email, venue]);
+    expect(row?.copy_resend_ids).toEqual([toClient.id, toVenue.id]);
+    expect(row?.copy_message_ids).toEqual([toClient.messageId, `<${toVenue.id}@fake-resend.test>`]);
+    // Only the venue's copy was read: the client's is held.
+    expect(readsOf(await callsSince(fakes, before), [toVenue.id, toClient.id]).map((c) => c.path)).toEqual([
+      `/emails/${toVenue.id}`,
+    ]);
+  });
+
+  test("a copy on the second page is found, and the walk stops at the first email older than its window", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    test.slow();
+    // A marker from yesterday: the window is the last two days.
+    await putSetting(MARKER, { passStartedAt: ago(DAY) });
+    const p = await newProject(adminRequest, "daily gmail second page");
+    const found = gmail("Found on the second page");
+    const [candidate] = await gmailSend(fakes, found, [p.email]);
+    // 120 newer emails from the alerts sender put it on the second page.
+    const notice = (subject: string) => fakes.sent({ from: `Studio <${ALERTS}>`, to: [OWNER], subject, text: "A notice." });
+    await Promise.all(Array.from({ length: 120 }, (_, i) => notice(`Newer notice ${i}`)));
+    // 100 emails from three days ago behind it, a Gmail copy to the client
+    // among them.
+    const old = gmail("Too old to read");
+    const [oldCopy] = await gmailSend(fakes, old, [p.email]);
+    const older = await Promise.all(Array.from({ length: 99 }, (_, i) => notice(`Older notice ${i}`)));
+    await fakes.script({ createdAt: Object.fromEntries([oldCopy.id, ...older].map((id) => [id, ago(3 * DAY)])) });
+
+    const before = (await fakes.calls("resend")).length;
+    expect((await runCron(request)).gmail).toBe(1);
+    expect(await gmailRow(found.gmailId, "project_id, copy_resend_ids")).toEqual({
+      project_id: p.id,
+      copy_resend_ids: [candidate.id],
+    });
+    expect(await gmailRow(old.gmailId)).toBeNull();
+    const calls = await callsSince(fakes, before);
+    // Two pages: the second, after the first's last email, has more behind
+    // it, but the walk stopped at the first older email on it.
+    const pages = lists(calls);
+    expect(pages.map((c) => c.query.limit)).toEqual(["100", "100"]);
+    const first = pages[0].response as { data: { id: string }[]; has_more: boolean };
+    expect(first.has_more).toBe(true);
+    expect(pages[1].query.after).toBe(first.data.at(-1)?.id);
+    expect((pages[1].response as { has_more: boolean }).has_more).toBe(true);
+    expect(readsOf(calls, [candidate.id, oldCopy.id]).map((c) => c.path)).toEqual([`/emails/${candidate.id}`]);
+    // A complete pass moves the marker.
+    expect(Date.parse(String((await marker())?.passStartedAt))).toBeGreaterThan(Date.now() - 10 * MINUTE);
+  });
+
+  test("a full page of julian@ copies none of which is filed is read in one pass, and only the ones to someone on a project are read and filed", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    test.slow();
+    const partner = stampedAddress("daily full page partner");
+    const planner = stampedAddress("daily full page planner");
+    const client = await newProject(adminRequest, "daily full page client");
+    const partnered = await newProject(adminRequest, "daily full page partnered", { partner: { email: partner } });
+    const listed = await newProject(adminRequest, "daily full page listed", { cc: [planner] });
+    const strangers = [
+      stampedAddress("daily florist", "florist.test"),
+      stampedAddress("daily caterer", "caterer.test"),
+      stampedAddress("daily friend", "friend.test"),
+    ];
+    // 97 Gmail emails to people on no project, each its own subject, then
+    // three to the client, a partner and someone on a Cc list.
+    const toStrangers = (
+      await Promise.all(Array.from({ length: 97 }, (_, i) => gmailSend(fakes, gmail(`Vendor note ${i}`), [strangers[i % 3]])))
+    ).flat();
+    const matched = [
+      { sent: gmail("For the client"), to: client.email, project: client.id },
+      { sent: gmail("For the partner"), to: partner, project: partnered.id },
+      { sent: gmail("For the planner"), to: planner, project: listed.id },
+    ];
+    const matchedCopies = [];
+    for (const m of matched) matchedCopies.push(...(await gmailSend(fakes, m.sent, [m.to])));
+
+    const before = (await fakes.calls("resend")).length;
+    expect((await runCron(request)).gmail).toBe(3);
+    for (const m of matched) expect((await gmailRow(m.sent.gmailId, "project_id"))?.project_id, m.to).toBe(m.project);
+    const calls = await callsSince(fakes, before);
+    expect(readsOf(calls, toStrangers.map((c) => c.id))).toEqual([]);
+    expect(readsOf(calls, matchedCopies.map((c) => c.id))).toHaveLength(3);
+  });
+
+  test("a tagged site send whose row never saved is read and not filed; a reply-all filed through reply+ is never read or filed again", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("daily reply-all partner");
+    const p = await startThread(adminRequest, fakes, { partner: { email: partner } });
+    // A Compose send whose row failed to save: tagged, no Gmail id.
+    const lost = await fakes.sent({
+      from: GMAIL_FROM,
+      to: [p.email],
+      subject: "Your gallery",
+      text: "A site send.",
+      tags: [{ name: "sent_by", value: "site" }],
+    });
+    // A reply-all from Gmail to reply+, the client and the partner, filed
+    // through reply+ before the daily check ran.
+    const replyAll = gmail("Re: Opening note");
+    const copies = await gmailSend(fakes, replyAll, [p.replyAddress, p.email, partner]);
+    await addMessage(p.id, {
+      direction: "out",
+      kind: "imported",
+      status: "sent",
+      fromAddr: GMAIL_FROM,
+      toAddr: p.replyAddress,
+      ccAddr: `${p.email}, ${partner}`,
+      subject: replyAll.subject,
+      idempotencyKey: receivedKey(p.id, freshMessageId("filed")),
+    });
+    const rowsBefore = await readMessages(p.id, "id");
+
+    const before = (await fakes.calls("resend")).length;
+    expect((await runCron(request)).gmail).toBe(0);
+    const calls = await callsSince(fakes, before);
+    expect(readsOf(calls, [lost])).toHaveLength(1);
+    expect(readsOf(calls, copies.map((c) => c.id))).toEqual([]);
+    expect(await gmailRow(replyAll.gmailId)).toBeNull();
+    expect(await readMessages(p.id, "id")).toHaveLength(rowsBefore.length);
+  });
+
+  test("a copy to the client alone that Resend reads as bounced is filed bounced, with one alert, and a second run sends none", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail bounced");
+    const sent = gmail("Did this reach you?");
+    const [copy] = await gmailSend(fakes, sent, [p.email]);
+    await fakes.script({ lastEvents: { [copy.id]: "bounced" } });
+
+    expect((await runCron(request)).gmail).toBe(1);
+    expect(await gmailRow(sent.gmailId, "project_id, status, status_detail, copy_resend_ids")).toEqual({
+      project_id: p.id,
+      status: "bounced",
+      status_detail: `Didn't reach ${p.email}: it bounced.`,
+      copy_resend_ids: [copy.id],
+    });
+    const alerts = deliveryAlerts(await fakes.calls("resend"));
+    expect(alerts.map((c) => c.headers["idempotency-key"])).toEqual([`bounced-${copy.id}-${mailHash(p.email)}`]);
+    expect(alerts.map((c) => c.body?.subject)).toEqual([`An email to ${p.email} bounced`]);
+
+    expect((await runCron(request)).gmail).toBe(0);
+    expect(deliveryAlerts(await fakes.calls("resend"))).toHaveLength(1);
+  });
+
+  test("Julian's own copy listed first never sets the row's status or Message-ID: the client's copy does", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail own first");
+    const sent = gmail("Did this reach you too?");
+    const [toClient, toOwn] = await gmailSend(fakes, sent, [p.email, OWNER]);
+    // Julian's own copy is the newer, so the list names it first. It was
+    // delivered; the client's bounced.
+    await fakes.script({
+      messageIds: true,
+      createdAt: { [toClient.id]: ago(DAY), [toOwn.id]: ago(DAY - MINUTE) },
+      lastEvents: { [toClient.id]: "bounced", [toOwn.id]: "delivered" },
+    });
+
+    expect((await runCron(request)).gmail).toBe(1);
+    expect(await gmailRow(sent.gmailId, "status, status_detail, message_id, to_addr, copy_resend_ids")).toEqual({
+      status: "bounced",
+      status_detail: `Didn't reach ${p.email}: it bounced.`,
+      message_id: `<${toClient.id}@fake-resend.test>`,
+      to_addr: p.email,
+      copy_resend_ids: [toClient.id, toOwn.id],
+    });
+    expect(deliveryAlerts(await fakes.calls("resend")).map((c) => c.headers["idempotency-key"])).toEqual([
+      `bounced-${toClient.id}-${mailHash(p.email)}`,
+    ]);
+  });
+
+  test("automatic mail whose webhook never came is one dropped row from its get's headers, and a later run files nothing", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail automatic");
+    const sent = gmail("Out of office", { headers: { "Auto-Submitted": "auto-replied" } });
+    const [copy] = await gmailSend(fakes, sent, [p.email]);
+    // Another, filed by its webhook already.
+    const filed = gmail("Away until Monday", { headers: { "Auto-Submitted": "auto-replied" } });
+    const [filedCopy] = await gmailSend(fakes, filed, [p.email]);
+    await postWebhook(adminRequest, gmailSentEvent(filedCopy));
+    const dropped = { project_id: p.id, kind: "gmail", status: "dropped", status_detail: GMAIL_AUTOMATIC_DETAIL, copy_resend_ids: [] };
+    const columns = "project_id, kind, status, status_detail, copy_resend_ids";
+    expect(await gmailRow(filed.gmailId, columns)).toEqual(dropped);
+
+    expect((await runCron(request)).gmail).toBe(1);
+    expect(await gmailRow(sent.gmailId, columns)).toEqual(dropped);
+    expect(await gmailRow(filed.gmailId, columns)).toEqual(dropped);
+    expect(readsOf(await fakes.calls("resend"), [copy.id])).toHaveLength(1);
+
+    expect((await runCron(request)).gmail).toBe(0);
+    expect(await gmailRow(sent.gmailId, columns)).toEqual(dropped);
+    expect(deliveryAlerts(await fakes.calls("resend"))).toEqual([]);
+  });
+
+  // How far back a run looks, by the marker: with none, the 30 days Resend
+  // keeps; from yesterday, two days; 10 days old, 10 days and an hour. An
+  // email just inside the window is filed, one just outside isn't, and the
+  // complete pass moves the marker to when it began.
+  for (const c of [
+    { name: "with no marker", startedAgo: null, inside: 29 * DAY, outside: 31 * DAY },
+    { name: "with a marker from yesterday", startedAgo: DAY, inside: 47 * HOUR, outside: 49 * HOUR },
+    { name: "with a marker 10 days old", startedAgo: 10 * DAY, inside: 10 * DAY + 30 * MINUTE, outside: 10 * DAY + 2 * HOUR },
+  ]) {
+    test(`${c.name}, a run looks back as far as the marker says, and moves it`, async ({ adminRequest, request, fakes }) => {
+      if (c.startedAgo === null) await clearSetting(MARKER);
+      else await putSetting(MARKER, { passStartedAt: ago(c.startedAgo) });
+      const p = await newProject(adminRequest, `daily gmail window ${c.name}`);
+      const inside = gmail("Just inside the window");
+      const outside = gmail("Just outside the window");
+      const [inCopy] = await gmailSend(fakes, inside, [p.email]);
+      const [outCopy] = await gmailSend(fakes, outside, [p.email]);
+      await fakes.script({ createdAt: { [inCopy.id]: ago(c.inside), [outCopy.id]: ago(c.outside) } });
+
+      const started = Date.now();
+      expect((await runCron(request)).gmail).toBe(1);
+      expect((await gmailRow(inside.gmailId, "project_id"))?.project_id).toBe(p.id);
+      expect(await gmailRow(outside.gmailId)).toBeNull();
+      expect(readsOf(await fakes.calls("resend"), [outCopy.id])).toEqual([]);
+      const moved = Date.parse(String((await marker())?.passStartedAt));
+      expect(moved).toBeGreaterThanOrEqual(started - 1000);
+      expect(moved).toBeLessThanOrEqual(Date.now());
+    });
+  }
+
+  test("when the list fails, the other stages still run and the marker stays; the next run files what it missed", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail list down");
+    const sent = gmail("While the list was down");
+    await gmailSend(fakes, sent, [p.email]);
+    const kept = await marker();
+    // The list answers 500 to the first try and both retries.
+    await scriptFake({ emailListFailures: 3 });
+
+    const before = (await fakes.calls("resend")).length;
+    const json = await runCron(request);
+    expect(json).toMatchObject({ ok: true, gmail: 0, ownerIds: 0 });
+    expect(typeof json.settled).toBe("number");
+    expect(typeof json.morning).toBe("string");
+    expect(lists(await callsSince(fakes, before)).map((c) => c.status)).toEqual([500, 500, 500]);
+    expect(await gmailRow(sent.gmailId)).toBeNull();
+    expect(await marker()).toEqual(kept);
+
+    expect((await runCron(request)).gmail).toBe(1);
+    expect((await gmailRow(sent.gmailId, "project_id"))?.project_id).toBe(p.id);
+  });
+
+  test("an email whose get keeps failing is skipped and holds the marker, the rest are filed, and a later run files it", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "daily gmail get down");
+    const failing = gmail("The one that can't be read");
+    const filing = gmail("The one that files");
+    const [failingCopy] = await gmailSend(fakes, failing, [p.email]);
+    await gmailSend(fakes, filing, [p.email]);
+    await scriptFake({ failingGets: [failingCopy.id] });
+    const kept = await marker();
+
+    const before = (await fakes.calls("resend")).length;
+    expect((await runCron(request)).gmail).toBe(1);
+    expect((await gmailRow(filing.gmailId, "project_id"))?.project_id).toBe(p.id);
+    expect(await gmailRow(failing.gmailId)).toBeNull();
+    // Its get was tried, and tried again twice.
+    expect(readsOf(await callsSince(fakes, before), [failingCopy.id]).map((c) => c.status)).toEqual([500, 500, 500]);
+    expect(await marker()).toEqual(kept);
+
+    await scriptFake({ failingGets: [] });
+    expect((await runCron(request)).gmail).toBe(1);
+    expect((await gmailRow(failing.gmailId, "project_id"))?.project_id).toBe(p.id);
+    expect(await marker()).not.toEqual(kept);
+  });
+
+  test("a copy whose alert fails on every try still leaves the email's other copies applied, and holds the marker", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("daily gmail alert partner");
+    const p = await newProject(adminRequest, "daily gmail alert down", { partner: { email: partner } });
+    const sent = gmail("Did this reach you both?");
+    // The partner's copy is the newer, so it is listed, and applied, first.
+    const [toClient, toPartner] = await gmailSend(fakes, sent, [p.email, partner]);
+    await fakes.script({
+      lastEvents: { [toClient.id]: "bounced", [toPartner.id]: "bounced" },
+      createdAt: { [toClient.id]: ago(DAY), [toPartner.id]: ago(DAY - MINUTE) },
+    });
+    const kept = await marker();
+
+    // The first alert's send fails on all three tries.
+    await fakes.script({ emailFailures: 3 });
+    expect((await runCron(request)).gmail).toBe(1);
+    const detail = String((await gmailRow(sent.gmailId, "status_detail"))?.status_detail);
+    expect(detail).toContain(`Didn't reach ${partner}: it bounced.`);
+    expect(detail).toContain(`Didn't reach ${p.email}: it bounced.`);
+    const alerts = deliveryAlerts(await fakes.calls("resend"));
+    expect(alerts.filter((c) => c.status === 200).map((c) => c.headers["idempotency-key"])).toEqual([
+      `bounced-${toClient.id}-${mailHash(p.email)}`,
+    ]);
+    expect(alerts.filter((c) => c.status !== 200).map((c) => c.headers["idempotency-key"])).toEqual(
+      Array(3).fill(`bounced-${toPartner.id}-${mailHash(partner)}`),
+    );
+    expect(await marker()).toEqual(kept);
   });
 });
 
