@@ -81,17 +81,19 @@ export function thankYouCalls<C extends { label: string; url: string }>(
     : [calls.weddingTimelineCall, calls.planningCall];
 }
 
-// Text with this project's form key taken off every link that carries it
-// (`key=<key>`, wherever it stands among the link's parameters), so the
-// forms open empty for whoever follows them. Links with another key, or with
-// none, are left as they are. Without a key, the text is unchanged.
+// Text or HTML with this project's form key taken off every link that
+// carries it (`key=<key>`, wherever it stands among the link's parameters,
+// `&` or HTML's `&amp;` between them), so the forms open empty for whoever
+// follows them. Links with another key, or with none, are left as they are.
+// Without a key, the text is unchanged.
 export function withoutFormKey(text: string, key: string | undefined): string {
   if (!key) return text;
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // "?key=K&a=b" → "?a=b"; "?a=b&key=K&c=d" → "?a=b&c=d"; "?a=b&key=K" →
-  // "?a=b"; "?key=K" → "".
-  return text.replace(new RegExp(`([?&])key=${escaped}(?![\\w-])(&)?`, "g"), (_, sep: string, next?: string) =>
-    next ? sep : "",
+  // "?a=b"; "?key=K" → ""; the same with "&amp;" for "&".
+  return text.replace(
+    new RegExp(`(\\?|&amp;|&)key=${escaped}(?![\\w-])(&amp;|&)?`, "g"),
+    (_, sep: string, next?: string) => (next ? sep : ""),
   );
 }
 

@@ -10,7 +10,10 @@
 // Message-ID its row keeps, so one with no row would pass as his if re-sent
 // to a thread address. Every send carries the site's marker header, so one
 // that comes back in is never sent on, and none goes to the site's own reply
-// addresses in To, Cc or Bcc.
+// addresses in To, Cc or Bcc. Every send also carries the sent_by=site tag
+// (SITE_SEND_TAG), the one marker Resend's sent side shows: it is how a send
+// of the site's is told from Julian's own mail from Gmail through Resend's
+// SMTP, which carries none (src/lib/email/gmail-filing.ts).
 //
 // To and Cc carry bare addresses only (addressed in
 // src/lib/email/addressing.ts): one To goes as a string, and a send with no Cc
@@ -35,14 +38,13 @@ import { Resend, type CreateEmailOptions } from "resend";
 import * as Sentry from "@sentry/nextjs";
 import { addressed } from "./addressing";
 import { alertsFrom, resendFrom, siteFrom } from "./email-helpers";
-import { addressOf, inboundDomain, replyAddress, SITE_MAIL_HEADER } from "./inbound";
-import { lateIdRow, threadHeaders, threadReferences, threadSubject, type ThreadRow } from "./thread-mail";
+import { addressOf, inboundDomain, replyAddress, SITE_MAIL_HEADER, SITE_SEND_TAG } from "./inbound";
+import { threadHeaders, threadReferences, threadSubject } from "./thread-mail";
 import { TransientError, withRetry } from "@/lib/retry";
 import {
   ensureReplyToken,
   findSendByKey,
   listThreadRows,
-  noteMessageId,
   recordMessage,
   type MessageAttachment,
   type MessageKind,
@@ -104,7 +106,9 @@ export type OutgoingEmail = {
   // original behind a relay). `rows` is the thread as listThreadRows read it,
   // from a caller that already read it, so one read serves the headers and
   // the subject. `files` are the files the row lists (a relay's), and
-  // `detail` the note a sent row carries.
+  // `detail` the note a sent row carries. `bodyHtml` is the HTML the row
+  // keeps when the words were written in a mail client (a relay keeps
+  // Julian's own, cleaned), never the email's template.
   thread?: {
     projectId: string;
     kind: MessageKind;
@@ -115,6 +119,7 @@ export type OutgoingEmail = {
     rows?: ThreadRead;
     files?: MessageAttachment[];
     detail?: string;
+    bodyHtml?: string;
   };
 };
 
@@ -126,10 +131,6 @@ export type SendResult = { id: string | null; repeated?: boolean };
 // Resend error names that mean "try again shortly" rather than "this send is
 // wrong". Quota errors are 429s too but won't clear within a retry.
 const TRANSIENT_NAMES = new Set(["rate_limit_exceeded", "concurrent_idempotent_requests"]);
-
-// How long a send waits for Resend to name the Message-ID of the thread's
-// newest send before going without it.
-const LATE_ID_MS = 2000;
 
 // A real deploy (Vercel production, or a self-hosted production server) sends
 // as addressed. Anything else (a preview deploy, or a local server with real
@@ -190,7 +191,7 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
   // Whether the send goes out with a Cc (never under the redirect), which
   // decides the ids its thread headers may name.
   const withCc = !!addressed({ to: email.to, cc: email.cc, subject }, redirect).cc;
-  const envelope = email.thread ? await threadEnvelope(resend, email.thread, withCc) : {};
+  const envelope = email.thread ? await threadEnvelope(email.thread, withCc) : {};
   if (email.thread?.subject === "thread" && envelope.subject) subject = oneLine(`Re: ${envelope.subject}`);
   const replyTo = envelope.replyTo ?? email.replyTo;
   const headers: Record<string, string> = { ...email.headers, ...envelope.headers, [SITE_MAIL_HEADER]: "site" };
@@ -211,6 +212,7 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
     ...(recipients.bcc ? { bcc: recipients.bcc } : {}),
     ...(Object.keys(headers).length ? { headers } : {}),
     ...(email.attachments ? { attachments: email.attachments } : {}),
+    tags: [{ ...SITE_SEND_TAG }],
   };
   // The To and Cc it was meant for, as the row records them.
   const listed = (value: string | string[] | undefined) =>
@@ -230,6 +232,7 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
       ccAddr: listed(email.cc),
       subject,
       bodyText: email.text,
+      bodyHtml: email.thread.bodyHtml,
       inReplyTo: headers["In-Reply-To"],
       attachments: email.thread.files,
       statusDetail: email.thread.detail,
@@ -289,19 +292,14 @@ async function sendUnderKey(key: string) {
 type Envelope = { replyTo?: string; headers?: Record<string, string>; subject?: string };
 
 // The reply address, reply headers and conversation subject for a project's
-// next email, in three independent parts: the reply token, the thread's rows
-// and ids, and the late Message-ID of its newest send. Best effort: a failure
-// in one never drops the others, and the email goes without what failed
-// rather than not at all, so reply+ is always kept when it can be. `withCc`
-// says the email goes out with a Cc.
-async function threadEnvelope(
-  resend: Resend,
-  thread: NonNullable<OutgoingEmail["thread"]>,
-  withCc: boolean,
-): Promise<Envelope> {
+// next email, in two independent parts: the reply token, and the thread's
+// rows and ids. Best effort: a failure in one never drops the other, and the
+// email goes without what failed rather than not at all, so reply+ is always
+// kept when it can be. `withCc` says the email goes out with a Cc.
+async function threadEnvelope(thread: NonNullable<OutgoingEmail["thread"]>, withCc: boolean): Promise<Envelope> {
   const [replyTo, conversation] = await Promise.all([
     threadReplyTo(thread.projectId),
-    threadConversation(resend, thread, withCc),
+    threadConversation(thread, withCc),
   ]);
   return { replyTo, ...conversation };
 }
@@ -321,9 +319,11 @@ async function threadReplyTo(projectId: string): Promise<string | undefined> {
 
 // In-Reply-To and References for mail to the couple (with only the site's
 // and Julian's ids when it carries a Cc), and the thread subject, from the
-// caller's read of the thread or a fresh one.
+// caller's read of the thread or a fresh one. A send whose Message-ID hasn't
+// arrived yet is passed over for the newest one that has: Resend's get never
+// carries a sent email's Message-ID, so it isn't asked, and the daily check's
+// walk of Resend's list fills in any that no event brought.
 async function threadConversation(
-  resend: Resend,
   thread: NonNullable<OutgoingEmail["thread"]>,
   withCc: boolean,
 ): Promise<Pick<Envelope, "headers" | "subject">> {
@@ -334,44 +334,15 @@ async function threadConversation(
     Sentry.captureException(err, { tags: { route: "email/send", stage: "thread-rows" }, level: "warning" });
     return {};
   }
-  const rows = await withLateId(resend, read);
   try {
     return {
-      headers: threadHeaders(threadReferences(rows, { to: "client", cc: withCc }, read.people)),
-      subject: threadSubject(rows, read.people),
+      headers: threadHeaders(threadReferences(read.rows, { to: "client", cc: withCc }, read.people)),
+      subject: threadSubject(read.rows, read.people),
     };
   } catch (err) {
     Sentry.captureException(err, { tags: { route: "email/send", stage: "thread-rows" }, level: "warning" });
     return {};
   }
-}
-
-// The thread's rows with the Message-ID of its newest send filled in, when
-// that send is what the client last received and its id hasn't arrived yet
-// (lateIdRow): Resend is asked once, for up to LATE_ID_MS, and an id it names
-// is used and saved. A 404, a network error or the wait running out is
-// reported, and the newest row that has an id is used instead; an id Resend
-// doesn't have yet falls back the same way, silently.
-async function withLateId(resend: Resend, read: ThreadRead): Promise<ThreadRow[]> {
-  const late = lateIdRow(read.rows, read.people);
-  const resendId = late?.resendId;
-  if (!late || !resendId) return read.rows;
-  let found: string;
-  try {
-    const { data, error } = await resend.emails.get(resendId, { signal: AbortSignal.timeout(LATE_ID_MS) });
-    if (error) throw new Error(`Resend didn't give the email (${error.statusCode ?? "no answer"}): ${error.message}`);
-    found = typeof data?.message_id === "string" ? data.message_id.trim() : "";
-  } catch (err) {
-    Sentry.captureException(err, { tags: { route: "email/send", stage: "late-id" }, level: "warning" });
-    return read.rows;
-  }
-  if (!found) return read.rows;
-  try {
-    await noteMessageId(resendId, found);
-  } catch (err) {
-    Sentry.captureException(err, { tags: { route: "email/send", stage: "late-id" }, level: "warning" });
-  }
-  return read.rows.map((r) => (r.id === late.id ? { ...r, messageId: found } : r));
 }
 
 async function deliver(

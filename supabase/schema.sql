@@ -75,7 +75,7 @@ create table if not exists client_messages (
   project_id uuid not null references client_records (id) on delete cascade,
   direction text not null check (direction in ('in', 'out')),
   channel text not null default 'email' check (channel in ('email', 'portal')),
-  -- compose | update | confirmation | relay | reply | portal | imported | inquiry | direct
+  -- compose | update | confirmation | relay | reply | portal | imported | inquiry | direct | gmail
   kind text not null,
   from_addr text,
   to_addr text,
@@ -411,6 +411,20 @@ alter table client_messages add column if not exists cc_addr text;
 -- arrived, so confirming a held message never re-reads a stored value.
 alter table client_messages add column if not exists single_sender boolean;
 
+-- The cleaned HTML of mail written in a mail client: Julian's from Gmail,
+-- replies on reply+ and mail to julian@. Allowlisted tags and links only
+-- (cleanMailHtml in src/lib/email/mail-html.ts), never shown as raw HTML.
+alter table client_messages add column if not exists body_html text;
+
+-- Gmail hands Resend one email per recipient. A gmail row keeps every copy's
+-- Resend id and Message-ID, so a delivery event or a reply finds it by any.
+alter table client_messages add column if not exists copy_resend_ids text[] not null default '{}';
+alter table client_messages add column if not exists copy_message_ids text[] not null default '{}';
+create index if not exists client_messages_copy_resend_ids_idx
+  on client_messages using gin (copy_resend_ids);
+create index if not exists client_messages_copy_message_ids_idx
+  on client_messages using gin (copy_message_ids);
+
 -- A released held reply's relay carries the held copy's id as Julian's.
 -- Runs once; later releases set it as they send.
 update client_messages r
@@ -495,11 +509,40 @@ language sql as $$
         or position(' ' || k.prefix in m.status_detail) > 0 then m.status_detail
       else m.status_detail || ' ' || p_note end
   from k
-  where m.resend_id = p_resend_id
+  where m.resend_id = p_resend_id or m.copy_resend_ids @> array[p_resend_id]
   returning m.project_id, m.status;
 $$;
 revoke execute on function note_delivery(text, text, text, text) from public, anon, authenticated;
 grant execute on function note_delivery(text, text, text, text) to service_role;
+
+-- One more copy of a Gmail email (Gmail hands Resend one per recipient) on its
+-- row, in one statement: its Resend id, its Message-ID and its recipient, each
+-- added once (the recipient compared as the view splits to_addr). A dropped
+-- row (automatic mail) takes no copies. Answers the row's project, or nothing
+-- when no live gmail row holds the key or the copy is already there.
+create or replace function add_gmail_copy(p_key text, p_resend_id text, p_message_id text, p_address text)
+returns table (project_id uuid)
+language sql as $$
+  update client_messages m set
+    copy_resend_ids = array_append(m.copy_resend_ids, p_resend_id),
+    copy_message_ids = case
+      when p_message_id is null or p_message_id = '' or m.copy_message_ids @> array[p_message_id]
+        then m.copy_message_ids
+      else array_append(m.copy_message_ids, p_message_id) end,
+    to_addr = case
+      when p_address is null or p_address = ''
+        or regexp_split_to_array(lower(coalesce(m.to_addr, '')), '[\s<>,;"]+') @> array[lower(p_address)]
+        then m.to_addr
+      when m.to_addr is null or m.to_addr = '' then p_address
+      else m.to_addr || ', ' || p_address end
+  where m.idempotency_key = p_key
+    and m.kind = 'gmail'
+    and m.status <> 'dropped'
+    and not (m.copy_resend_ids @> array[p_resend_id])
+  returning m.project_id;
+$$;
+revoke execute on function add_gmail_copy(text, text, text, text) from public, anon, authenticated;
+grant execute on function add_gmail_copy(text, text, text, text) to service_role;
 
 -- When each side last wrote, per project. last_in_at: the couple's newest
 -- received message (received, so not an out-of-office notice or held mail),
@@ -508,7 +551,8 @@ grant execute on function note_delivery(text, text, text, text) to service_role;
 -- photographer's, a removed partner's or a Cc'd person's never does.
 -- last_out_at: the owner's newest message out that actually went
 -- (composed here, answered from Gmail, a reply posted in the portal, or mail
--- filed from Gmail that named the client or the partner in To or Cc; filed mail
+-- filed or sent from Gmail that named the client or the partner in To or Cc
+-- (a gmail row's recipients are all in to_addr); filed mail
 -- with no recipient recorded doesn't count). Automatic emails don't count as
 -- the owner writing. last_held_at: the newest mail from the client's or the
 -- partner's address that couldn't be verified, so Today can point at it.
@@ -526,13 +570,13 @@ select
   ) as last_in_at,
   max(m.sent_at) filter (
     where m.direction = 'out'
-      and m.kind in ('compose', 'relay', 'imported', 'portal')
+      and m.kind in ('compose', 'relay', 'imported', 'gmail', 'portal')
       and m.status in ('sent', 'delivered', 'delayed')
       and (
         -- FILED_OUT_KINDS in src/lib/message-visibility.ts: Julian's mail filed
         -- from outside the site counts only when the client or partner was in
         -- To or Cc. A new filed kind joins both lists.
-        m.kind not in ('imported')
+        m.kind not in ('imported', 'gmail')
         or regexp_split_to_array(lower(concat_ws(',', m.to_addr, m.cc_addr)), '[\s<>,;"]+')
            && array[nullif(lower(trim(r.email)), ''), nullif(lower(trim(r.partner_email)), '')]
       )

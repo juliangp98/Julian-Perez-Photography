@@ -1,7 +1,9 @@
 // The per-project message thread (client_messages): every email the site sends
 // a client, its delivery status, replies that come back through the project's
-// reply address, mail to julian@ filed by the Email Worker, and messages
-// posted in the portal. Also the light read a thread email is built from
+// reply address, mail to julian@ filed by the Email Worker, Julian's mail from
+// Gmail as julian@ (one gmail row for all of an email's copies, which Resend
+// makes one per recipient), and messages posted in the portal. Also moving a
+// filed message to another project, the light read a thread email is built from
 // (listThreadRows: the rows' ids, subjects and senders, and the project's
 // people: the client, the partner, the Cc list and the second photographers),
 // the ids that tie a message to Julian's Gmail (the alert about it, or his
@@ -20,7 +22,9 @@ import {
   isRecordId,
   newestProjectFor,
   openProjectFor,
+  ownedProjectsFor,
   type ColumnFlag,
+  type Owned,
 } from "@/lib/clients";
 import type { SentEmail } from "@/lib/next-step";
 import {
@@ -28,13 +32,16 @@ import {
   canConfirm,
   CLIENT_VISIBLE,
   isConversation,
+  MOVABLE_MAIL_KINDS,
+  MOVABLE_POST_KINDS,
   peopleNotices,
   visibleToClient,
+  WENT_OUT,
   wentOut,
   type VisibilityPeople,
 } from "@/lib/message-visibility";
 import { missingColumn, missingFunction } from "@/lib/missing-column";
-import { projectPeople, type ProjectPeople } from "@/lib/project-people";
+import { pgTextArray, projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { cleanMessageId, plainAddress } from "@/lib/email/inbound";
 import { SITE_SENDS, type ThreadRow } from "@/lib/email/thread-mail";
 
@@ -52,7 +59,10 @@ export type MessageKind =
   // A repeat inquiry from the site's form, on a project that already existed.
   | "inquiry"
   // Mail to julian@, filed by the Email Worker (src/lib/email/direct.ts).
-  | "direct";
+  | "direct"
+  // Julian's mail from Gmail as julian@, which Resend sends one copy per
+  // recipient; only he sees it (src/lib/email/gmail-filing.ts).
+  | "gmail";
 export type MessageStatus =
   | "sent"
   | "delivered"
@@ -115,10 +125,17 @@ const SELECT_BASE =
 // it. The four thread columns arrive in one SQL block, so they are one entry
 // and one retry drops them all: until they exist, Cc, the owner's ids and the
 // sender check aren't saved or read, and a held reply can't be confirmed.
+// The cleaned HTML of mail from a mail client (body_html) is written, never
+// read, so until it exists a row keeps its text alone. The copy columns
+// (copy_resend_ids, copy_message_ids) are one entry: until they exist no
+// gmail row is written (copyColumnsPresent), and the lookups by a copy's ids
+// read the other columns alone.
 const laterColumns = {
   template: { present: true, match: /\btemplate\b/ },
   aiDrafted: { present: true, match: /\bai_drafted\b/ },
   threadColumns: { present: true, match: /\b(owner_message_id|owner_resend_id|cc_addr|single_sender)\b/ },
+  bodyHtml: { present: true, match: /\bbody_html\b/ },
+  copyIds: { present: true, match: /\bcopy_(resend|message)_ids\b/ },
 };
 const has = (column: keyof typeof laterColumns) => laterColumns[column].present;
 const THREAD_COLUMNS =
@@ -128,6 +145,13 @@ const select = () =>
   (has("template") ? ", template" : "") +
   (has("aiDrafted") ? ", aiDrafted:ai_drafted" : "") +
   (has("threadColumns") ? THREAD_COLUMNS : "");
+// Whether the copy columns are there, as far as this process has seen: off
+// once a read or write found them missing. Gmail filing waits while they're
+// off.
+export function copyColumnsPresent(): boolean {
+  return has("copyIds");
+}
+
 // Notes any later column the error names as missing, and says whether to try
 // again without it. A request built before another noticed retries too.
 function laterColumnMissing(error: { code?: string; message?: string } | null): boolean {
@@ -207,24 +231,42 @@ export type NewMessage = {
   ccAddr?: string;
   ownerMessageId?: string;
   singleSender?: boolean;
+  // The cleaned HTML of mail written in a mail client (cleanMailHtml).
+  bodyHtml?: string;
+  // A gmail row's copies: each one's Resend id and Message-ID.
+  copyResendIds?: string[];
+  copyMessageIds?: string[];
 };
 
 // Records a message and returns the new row's id. A repeat of the same Resend
 // id or idempotency key (a webhook retry, a double-submitted send) is ignored
 // rather than duplicated, and returns null, so a caller can test the answer
-// for "was it new".
+// for "was it new". A gmail row is never written without its copy columns:
+// before they exist it returns null and writes nothing.
 export async function recordMessage(m: NewMessage): Promise<string | null> {
   if (!isClientsStoreConfigured()) return null;
+  const gmailWaits = () => m.kind === "gmail" && !has("copyIds");
+  if (gmailWaits()) return null;
   let { data, error } = await insertMessage(m);
-  if (laterColumnMissing(error)) ({ data, error } = await insertMessage(m));
+  if (laterColumnMissing(error)) {
+    if (gmailWaits()) return null;
+    ({ data, error } = await insertMessage(m));
+  }
   if (error?.code === "23505") return null;
   if (error) throw error;
   return (data as { id?: string } | null)?.id ?? null;
 }
 
 function insertMessage(m: NewMessage) {
+  return db().from(TABLE).insert(messageColumns(m)).select("id").maybeSingle();
+}
+
+// A message's columns as a write names them, each later column only while
+// it is there.
+function messageColumns(m: NewMessage) {
   const thread = has("threadColumns");
-  return db().from(TABLE).insert({
+  const copies = has("copyIds");
+  return {
     project_id: m.projectId,
     direction: m.direction,
     channel: m.channel ?? "email",
@@ -246,9 +288,10 @@ function insertMessage(m: NewMessage) {
     ...(thread && m.ccAddr ? { cc_addr: m.ccAddr } : {}),
     ...(thread && m.ownerMessageId ? { owner_message_id: m.ownerMessageId } : {}),
     ...(thread && m.singleSender !== undefined ? { single_sender: m.singleSender } : {}),
-  })
-    .select("id")
-    .maybeSingle();
+    ...(m.bodyHtml && has("bodyHtml") ? { body_html: m.bodyHtml } : {}),
+    ...(copies && m.copyResendIds?.length ? { copy_resend_ids: m.copyResendIds } : {}),
+    ...(copies && m.copyMessageIds?.length ? { copy_message_ids: m.copyMessageIds } : {}),
+  };
 }
 
 // Who reads a project's thread in the portal: the project's people (the
@@ -281,9 +324,16 @@ export async function listProjectMessages(
   return messages.filter((m) => visibleToClient(m, view.people, reader));
 }
 
+// One message by its id, with the key it claimed (a filed email's mail key
+// names the email it came from, which a project made from it is keyed by).
 export async function getMessage(id: string): Promise<ClientMessage | null> {
   if (!isClientsStoreConfigured()) return null;
-  const read = () => db().from(TABLE).select(select()).eq("id", id).maybeSingle();
+  const read = () =>
+    db()
+      .from(TABLE)
+      .select(select() + ", idempotencyKey:idempotency_key")
+      .eq("id", id)
+      .maybeSingle();
   let { data, error } = await read();
   if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;
@@ -351,6 +401,36 @@ export async function confirmMessage(projectId: string, messageId: string): Prom
   return (data as unknown as ClientMessage | null) ?? null;
 }
 
+// ── Moving a message ──
+
+// The rows that can move (canMove in src/lib/message-visibility.ts), as one
+// PostgREST filter: mail of the movable kinds, or a post of the movable
+// kinds coming in.
+const MOVABLE_FILTER = `kind.in.(${MOVABLE_MAIL_KINDS.join(",")}),and(kind.in.(${MOVABLE_POST_KINDS.join(",")}),direction.eq.in)`;
+
+// Moves a message to another project in one guarded update: only the row
+// with this id, still on `from`, of a kind that can move (canMove). Its
+// status and every other column stay. Answers the moved row, or null when
+// nothing matched (gone, moved meanwhile, or a kind that stays); the caller
+// re-reads to say which. Whether a portal post or an inquiry may go to `to`
+// (movesTo) is the caller's to check first.
+export async function moveMessageRow(id: string, from: string, to: string): Promise<ClientMessage | null> {
+  if (!isClientsStoreConfigured() || !isRecordId(id) || !isRecordId(from) || !isRecordId(to)) return null;
+  const update = () =>
+    db()
+      .from(TABLE)
+      .update({ project_id: to })
+      .eq("id", id)
+      .eq("project_id", from)
+      .or(MOVABLE_FILTER)
+      .select(select())
+      .maybeSingle();
+  let { data, error } = await update();
+  if (laterColumnMissing(error)) ({ data, error } = await update());
+  if (error) throw error;
+  return (data as unknown as ClientMessage | null) ?? null;
+}
+
 // ── Delivery ──
 
 // Delivery events arrive out of order (a `delivered` can follow a
@@ -373,24 +453,63 @@ const recipientsOf = (m: { toAddr?: string | null; ccAddr?: string | null }) => 
 ];
 
 // The send behind a Resend id, read before an event changes it, or null when
-// no row holds that id. Before the thread columns exist, its Cc isn't read.
+// no row holds that id: a send's own (resend_id), else a gmail row holding it
+// as one of its copies (copy_resend_ids). Before the thread columns exist,
+// its Cc isn't read; before the copy columns do, only resend_id is.
 export async function sendRecipients(resendId: string): Promise<SendRecipients | null> {
   if (!isClientsStoreConfigured() || !resendId) return null;
-  const read = () =>
-    db()
+  const read = (by: "own" | "copy") => {
+    const q = db()
       .from(TABLE)
       .select(
         `id, projectId:project_id, kind, status, toAddr:to_addr${has("threadColumns") ? ", ccAddr:cc_addr" : ""}`,
-      )
-      .eq("resend_id", resendId)
-      .limit(1);
-  let { data, error } = await read();
-  if (laterColumnMissing(error)) ({ data, error } = await read());
-  if (error) throw error;
+      );
+    return (by === "own" ? q.eq("resend_id", resendId) : q.filter("copy_resend_ids", "cs", pgTextArray([resendId]))).limit(1);
+  };
   type Row = Omit<SendRecipients, "recipients"> & { toAddr?: string | null; ccAddr?: string | null };
-  const row = (data as unknown as Row[] | null)?.[0];
+  const first = async (by: "own" | "copy"): Promise<Row | undefined> => {
+    let { data, error } = await read(by);
+    if (laterColumnMissing(error)) {
+      if (by === "copy" && !has("copyIds")) return undefined;
+      ({ data, error } = await read(by));
+    }
+    if (error) throw error;
+    return (data as unknown as Row[] | null)?.[0];
+  };
+  const row = (await first("own")) ?? (has("copyIds") ? await first("copy") : undefined);
   if (!row) return null;
   return { id: row.id, projectId: row.projectId, kind: row.kind, status: row.status, recipients: recipientsOf(row) };
+}
+
+// How many Resend ids one read of heldResendIds asks about, and the shape
+// of one (Resend's ids are UUIDs); anything else is never looked up.
+const HELD_IDS_PER_READ = 20;
+const RESEND_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+// Which of these Resend ids a row already holds, as a send's own or as a
+// copy of a gmail row, read 20 at a time. The daily Gmail check skips them.
+// Before the copy columns exist, only resend_id is read.
+export async function heldResendIds(ids: readonly string[]): Promise<Set<string>> {
+  const held = new Set<string>();
+  const wanted = [...new Set(ids.filter((id) => typeof id === "string" && RESEND_ID.test(id)))];
+  if (!isClientsStoreConfigured() || !wanted.length) return held;
+  for (let i = 0; i < wanted.length; i += HELD_IDS_PER_READ) {
+    const chunk = wanted.slice(i, i + HELD_IDS_PER_READ);
+    const own = await db().from(TABLE).select("resendId:resend_id").in("resend_id", chunk);
+    if (own.error) throw own.error;
+    for (const r of (own.data as { resendId: string | null }[] | null) ?? []) if (r.resendId) held.add(r.resendId);
+    if (!has("copyIds")) continue;
+    const copies = await db()
+      .from(TABLE)
+      .select("copyResendIds:copy_resend_ids")
+      .filter("copy_resend_ids", "ov", pgTextArray(chunk));
+    if (laterColumnMissing(copies.error)) continue;
+    if (copies.error) throw copies.error;
+    for (const r of (copies.data as { copyResendIds: string[] | null }[] | null) ?? []) {
+      for (const id of r.copyResendIds ?? []) if (chunk.includes(id)) held.add(id);
+    }
+  }
+  return held;
 }
 
 // A delivery event on a send with one recipient (or none recorded). A final
@@ -477,43 +596,65 @@ export async function setMessageStatus(id: string, status: MessageStatus, detail
 // How long Resend keeps a sent email to be asked about.
 const RESEND_KEEPS_DAYS = 30;
 
-// A send the daily check asks Resend about: its Resend id, its kind (a
-// Compose send has Julian's Bcc copy beside its To) and its recipients (as
-// sendRecipients reads them).
-export type UnsettledSend = { resendId: string; kind: MessageKind; recipients: string[] };
+// The kinds the daily delivery check settles: the site's own sends to
+// clients, and Julian's mail from Gmail, asked about copy by copy.
+export const SETTLED_KINDS: MessageKind[] = [...SITE_SENDS, "gmail"];
 
-// The site's own sends to clients (compose, relay, confirmation or update)
-// still at "sent" after `olderThanHours` and sent within the days Resend
-// keeps them, newest first, at most 50: the daily check asks Resend what
-// became of them, in case a webhook never arrived. A row left at sent stops
-// being asked about once Resend no longer has it. Rows whose resend_id is a
-// received email's id (incoming mail, held or released relays) are never
-// asked about.
+// The most copies of one gmail row the daily check asks about.
+const MAX_COPIES_ASKED = 10;
+
+// A send the daily check asks Resend about: its Resend id (a gmail row's
+// first copy's), its kind (a Compose send has Julian's Bcc copy beside its
+// To; a gmail row is settled by its copies), its recipients (as
+// sendRecipients reads them) and, on a gmail row, the Resend ids of its
+// copies to ask about, at most 10 (none on a site send).
+export type UnsettledSend = { resendId: string; kind: MessageKind; recipients: string[]; copyResendIds: string[] };
+
+// The sends to clients the daily check settles (SETTLED_KINDS) still at
+// "sent" after `olderThanHours` and sent within the days Resend keeps them,
+// newest first, at most 50: the daily check asks Resend what became of them,
+// in case a webhook never arrived. A site send is asked about by its Resend
+// id, a gmail row by its copies' (it has no id of its own). A row left at
+// sent stops being asked about once Resend no longer has it. Rows whose
+// resend_id is a received email's id (incoming mail, held or released
+// relays) are never asked about. Before the copy columns exist, gmail rows
+// aren't read.
 export async function listUnsettledSends(olderThanHours: number): Promise<UnsettledSend[]> {
   if (!isClientsStoreConfigured()) return [];
   const before = new Date(Date.now() - olderThanHours * 3_600_000).toISOString();
   const since = new Date(Date.now() - RESEND_KEEPS_DAYS * 86_400_000).toISOString();
-  const read = () =>
-    db()
+  const read = () => {
+    const copies = has("copyIds");
+    return db()
       .from(TABLE)
-      .select(`resendId:resend_id, kind, toAddr:to_addr${has("threadColumns") ? ", ccAddr:cc_addr" : ""}`)
+      .select(
+        `resendId:resend_id, kind, toAddr:to_addr${has("threadColumns") ? ", ccAddr:cc_addr" : ""}${copies ? ", copyResendIds:copy_resend_ids" : ""}`,
+      )
       .eq("direction", "out")
-      .in("kind", SITE_SENDS)
+      .in("kind", copies ? SETTLED_KINDS : SITE_SENDS)
       .eq("status", "sent")
-      .not("resend_id", "is", null)
+      .or(copies ? "resend_id.not.is.null,kind.eq.gmail" : "resend_id.not.is.null")
       .lt("sent_at", before)
       .gte("sent_at", since)
       .order("sent_at", { ascending: false })
       .limit(50);
+  };
   let { data, error } = await read();
   if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;
-  type Row = { resendId: string; kind: MessageKind; toAddr?: string | null; ccAddr?: string | null };
-  return ((data as unknown as Row[] | null) ?? []).map((r) => ({
-    resendId: r.resendId,
-    kind: r.kind,
-    recipients: recipientsOf(r),
-  }));
+  type Row = {
+    resendId: string | null;
+    kind: MessageKind;
+    toAddr?: string | null;
+    ccAddr?: string | null;
+    copyResendIds?: string[] | null;
+  };
+  return ((data as unknown as Row[] | null) ?? []).flatMap((r) => {
+    const copies = r.kind === "gmail" ? (r.copyResendIds ?? []).slice(0, MAX_COPIES_ASKED) : [];
+    const resendId = r.resendId ?? copies[0];
+    if (!resendId) return [];
+    return [{ resendId, kind: r.kind, recipients: recipientsOf(r), copyResendIds: copies }];
+  });
 }
 
 // ── The owner's ids ──
@@ -742,31 +883,35 @@ export async function getThreadProject(id: string): Promise<ThreadProject | null
 
 // The project whose thread holds a message with one of these Message-IDs (the
 // ones a reply names in In-Reply-To and References), the newest first: a
-// message's own id, or the id that stands for it in Julian's Gmail (the alert
-// about it, his original behind a relay), so a reply naming either finds its
-// thread. Ids are kept as each provider gave them, with or without angle
-// brackets. Before the owner's ids exist (laterColumns), only message_id is
-// searched.
+// message's own id, the id that stands for it in Julian's Gmail (the alert
+// about it, his original behind a relay, a Gmail email's own id), or the id
+// of any copy of a gmail row (copy_message_ids), so a reply naming any of
+// them finds its thread. The row is read where it is now, so a reply to a
+// moved message follows it. Ids are kept as each provider gave them, with or
+// without angle brackets. Before the owner's ids or the copy columns exist
+// (laterColumns), those columns aren't searched.
 export async function findProjectByMessageIds(ids: string[]): Promise<ThreadProject | null> {
   if (!isClientsStoreConfigured() || !ids.length) return null;
   const variants = [...new Set(ids.flatMap((id) => [id, `<${id}>`]))];
   type Hit = { projectId: string; sentAt: string };
-  const newest = async (column: "message_id" | "owner_message_id"): Promise<Hit[]> => {
-    const { data, error } = await db()
-      .from(TABLE)
-      .select("projectId:project_id, sentAt:sent_at")
-      .in(column, variants)
+  const newest = async (column: "message_id" | "owner_message_id" | "copy_message_ids"): Promise<Hit[]> => {
+    const q = db().from(TABLE).select("projectId:project_id, sentAt:sent_at");
+    const { data, error } = await (column === "copy_message_ids"
+      ? q.filter(column, "ov", pgTextArray(variants))
+      : q.in(column, variants)
+    )
       .order("sent_at", { ascending: false })
       .limit(1);
-    if (error && column === "owner_message_id" && laterColumnMissing(error)) return [];
+    if (error && column !== "message_id" && laterColumnMissing(error)) return [];
     if (error) throw error;
     return (data as Hit[] | null) ?? [];
   };
-  const [own, owner] = await Promise.all([
+  const [own, owner, copies] = await Promise.all([
     newest("message_id"),
     has("threadColumns") ? newest("owner_message_id") : Promise.resolve([]),
+    has("copyIds") ? newest("copy_message_ids") : Promise.resolve([]),
   ]);
-  const hit = [...own, ...owner].sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt))[0];
+  const hit = [...own, ...owner, ...copies].sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt))[0];
   return hit ? getThreadProject(hit.projectId) : null;
 }
 
@@ -801,10 +946,100 @@ export async function threadProjectForSender(email: string): Promise<ThreadProje
   return (await openThreadProjectFor(email)) ?? (await newestThreadProjectFor(email));
 }
 
+// Every project this address is the client or the partner on, any status:
+// the newest 10 as the client, then the newest 10 as the partner, each
+// tagged by which (matchedBy), for Gmail filing to rank (rankForFiling and
+// closedForFiling in src/lib/email/gmail-match.ts). Nothing for an address
+// that isn't plain. Before the people columns exist, the client's alone.
+export async function ownedThreadProjects(address: string): Promise<Owned<ThreadProject>[]> {
+  if (!isClientsStoreConfigured() || !address || !plainAddress(address)) return [];
+  const rows = await ownedProjectsFor<ThreadProject>(address, { select: threadSelect, columns: peopleColumns });
+  return rows.flatMap((r) => {
+    const project = threadProject(r);
+    return project ? [{ ...project, matchedBy: r.matchedBy }] : [];
+  });
+}
+
+// ── Julian's mail from Gmail ──
+// A gmail row stands for every copy of one Gmail email (Resend makes one per
+// recipient) under the key gmailKey gives (src/lib/email/gmail-match.ts).
+
+// Adds one more copy of a Gmail email to its row, in one statement
+// (add_gmail_copy in supabase/schema.sql): its Resend id, its Message-ID and
+// its recipient (null for Julian's own address or the studio's), each once,
+// only while the row is a gmail row that wasn't dropped. Answers the row's
+// project when the copy was added; "taken" when a row holds the key but took
+// nothing (it was filed another way, it was dropped, or the copy is there
+// already); null when no row holds the key; "missing" before the copy
+// columns or the function exist (noted, so filing waits).
+export async function addGmailCopy(
+  key: string,
+  copy: { resendId: string; messageId?: string | null; address?: string | null },
+): Promise<{ projectId: string } | "taken" | "missing" | null> {
+  if (!isClientsStoreConfigured() || !key || !copy.resendId) return null;
+  if (!has("copyIds")) return "missing";
+  const { data, error } = await db().rpc("add_gmail_copy", {
+    p_key: key,
+    p_resend_id: copy.resendId,
+    p_message_id: copy.messageId?.trim() || null,
+    p_address: copy.address?.trim() || null,
+  });
+  if (missingFunction(error, /\badd_gmail_copy\b/) || missingColumn(error, laterColumns.copyIds.match)) {
+    laterColumns.copyIds.present = false;
+    return "missing";
+  }
+  if (error) throw error;
+  const row = (Array.isArray(data) ? data[0] : data) as { project_id?: string } | null | undefined;
+  if (row?.project_id) return { projectId: row.project_id };
+  return (await findSendByKey(key)) ? "taken" : null;
+}
+
+// Turns the gmail row under a key into the row a thread address filed (a
+// reply+ or log+ copy of the same Gmail email, which reads To and Cc from
+// the received headers): every column `row` names is written over the gmail
+// row's, kind and project included, in one update guarded by kind gmail.
+// The recipients, the Message-ID and the HTML are the thread path's alone,
+// cleared where it wrote none, so the gmail row's list of every copy's
+// recipient (Bcc'd people among them) never stays on a row the couple can
+// see. Its copies' Message-IDs stay, so a reply naming any copy still finds
+// it, and its Resend ids go, so their delivery events leave it alone. Answers
+// the row's id, or null when no gmail row holds the key (any other row there
+// means the email was filed already).
+export async function fileOverGmail(key: string, row: NewMessage): Promise<string | null> {
+  if (!isClientsStoreConfigured() || !key || !has("copyIds")) return null;
+  const update = () =>
+    db()
+      .from(TABLE)
+      .update({
+        ...messageColumns(row),
+        idempotency_key: key,
+        to_addr: row.toAddr ?? null,
+        message_id: row.messageId ?? null,
+        resend_id: row.resendId ?? null,
+        in_reply_to: row.inReplyTo ?? null,
+        status_detail: row.statusDetail ?? null,
+        ...(has("threadColumns") ? { cc_addr: row.ccAddr ?? null } : {}),
+        ...(has("bodyHtml") ? { body_html: row.bodyHtml ?? null } : {}),
+        copy_resend_ids: [],
+      })
+      .eq("idempotency_key", key)
+      .eq("kind", "gmail")
+      .select("id")
+      .maybeSingle();
+  let { data, error } = await update();
+  if (laterColumnMissing(error)) {
+    if (!has("copyIds")) return null;
+    ({ data, error } = await update());
+  }
+  if (error) throw error;
+  return (data as { id?: string } | null)?.id ?? null;
+}
+
 // The owner's own recent writing to clients (composed here, answered from
-// Gmail, or filed from Gmail), newest first, leaving out what began as an AI
-// draft so the drafter never learns from itself. The email drafter learns his
-// voice from it; src/lib/ai/voice-samples.ts redacts it first.
+// Gmail, filed from Gmail, or sent from Gmail as julian@, to whoever it
+// went), newest first, leaving out what began as an AI draft so the drafter
+// never learns from itself. The email drafter learns his voice from it;
+// src/lib/ai/voice-samples.ts redacts it first.
 export async function listOwnerWriting(
   excludeProjectId: string,
   limit = 12,
@@ -815,8 +1050,8 @@ export async function listOwnerWriting(
       .from(TABLE)
       .select("bodyText:body_text, client:client_records(client_name, partner_name)")
       .eq("direction", "out")
-      .in("kind", ["compose", "relay", "imported"])
-      .in("status", ["sent", "delivered", "delayed"])
+      .in("kind", ["compose", "relay", "imported", "gmail"])
+      .in("status", WENT_OUT)
       .neq("project_id", excludeProjectId)
       .not("body_text", "is", null);
     if (has("aiDrafted")) q = q.eq("ai_drafted", false);

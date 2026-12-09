@@ -1,11 +1,18 @@
 import { formatDateTime } from "@/lib/field-format";
 import type { ClientMessage, MessageKind, MessageStatus } from "@/lib/messages";
+import type { MoveTarget } from "@/lib/clients";
 import { linkParts } from "@/lib/linkify";
 import {
   canConfirm,
+  canMove,
   canRelease,
+  canStartProject,
   fromClient,
+  MOVABLE_POST_KINDS,
+  moveNoun,
+  movesTo,
   recipientLabels,
+  recipientTitle,
   releaseTarget,
   senderLabel,
   visibleToClient,
@@ -16,6 +23,7 @@ import { firstName } from "@/lib/project-name";
 import { personFor } from "@/lib/project-people";
 import { alertSenderName, clientFirst, partnerFirst, peopleNames, type ThreadPeople } from "@/lib/email/thread-mail";
 import ConfirmHeldMessage from "./ConfirmHeldMessage";
+import MoveMessage, { type MoveOption } from "./MoveMessage";
 import ReleaseHeldReply from "./ReleaseHeldReply";
 
 // A project's messages, oldest first. The owner sees everything, including
@@ -29,14 +37,19 @@ import ReleaseHeldReply from "./ReleaseHeldReply";
 // client": mail from anyone but the couple that their portal doesn't show (a
 // Cc person's mail the couple wasn't on, a second photographer's, a
 // stranger's), and his own mail that went out but that they can't see (a
-// Gmail reply filed when it reached only a venue). The couple's own held
+// Gmail reply filed when it reached only a venue, and every email he sent
+// from Gmail as julian@, which only he sees). The couple's own held
 // mail shows only as held. Under the header, each row's
 // "To: … · Cc: …" line (recipientLabels; `studio` is the studio's own
-// addresses, never the settings). On a held reply of his the owner can
-// release it to the people it was held for who are still on the project,
-// with anyone it won't reach named under the button (releaseTarget), and on
-// a held message from one of the project's people he can confirm it's
-// theirs (canConfirm). The couple see only what passed between them (the
+// addresses, never the settings), which reads "Sent to: …" on his mail from
+// Gmail, whose To, Cc and Bcc can't be told apart. On a held reply of his the
+// owner can release it to the people it was held for who are still on the
+// project, with anyone it won't reach named under the button
+// (releaseTarget), and on a held message from one of the project's people he
+// can confirm it's theirs (canConfirm). Every row that can move (canMove)
+// offers Move, to the projects it can go to (movesTo, from the owner's
+// `targets`), and mail someone sent here also New project (canStartProject).
+// The couple see only what passed between them (the
 // server already filters that): "You" on the reader's own rows, the other of
 // the couple by first name, a Cc person by address, Julian as "Julian". Web
 // addresses in a message are links.
@@ -63,7 +76,13 @@ const KIND: Record<MessageKind, string> = {
   imported: "Filed from Gmail",
   inquiry: "Inquiry form",
   direct: "Email to julian@",
+  gmail: "Sent from Gmail",
 };
+
+// The rows that had an alert in Julian's Gmail: an answer to that alert goes
+// to the project the alert was about, so Move warns that one sent after the
+// move won't go.
+const ALERTED: MessageKind[] = ["reply", "portal", "inquiry"];
 
 const TONE = {
   muted: "text-muted",
@@ -145,10 +164,19 @@ export default function MessageThread({
   studio?: string[];
   // For the owner's view: the project, its people (the client, the partner,
   // the Cc list and the second photographers) and the time the page was
-  // drawn, for the release and confirm buttons.
-  owner?: { projectId: string; people: ThreadPeople; now: number };
+  // drawn, for the release and confirm buttons, and the projects a message
+  // can move to (listMoveTargets; Move shows only when they were read).
+  owner?: { projectId: string; people: ThreadPeople; now: number; targets?: MoveTarget[] };
 }) {
   const people: People = owner?.people ?? peopleProp ?? { client: { email: clientEmail ?? "" } };
+  // Every target as the Move list shows it, once, for the rows that can go
+  // anywhere; a portal post or an inquiry gets its writer's alone.
+  const targets = owner?.targets;
+  const everywhere: MoveOption[] | undefined = targets?.map((t) => ({ id: t.id, label: t.label }));
+  const moveOptions = (m: ClientMessage): MoveOption[] => {
+    const fits = (targets ?? []).filter((t) => movesTo(m, t));
+    return everywhere && fits.length === everywhere.length ? everywhere : fits.map((t) => ({ id: t.id, label: t.label }));
+  };
   if (!messages.length) {
     return (
       <p className="text-sm text-muted">
@@ -181,7 +209,14 @@ export default function MessageThread({
         // people, so a name is never read from a client-only stand-in.
         const recipients =
           viewer === "owner" || peopleProp
-            ? recipientLabels(m.toAddr, m.ccAddr, people, viewer === "owner" ? "owner" : { email: viewerEmail ?? "" }, studio)
+            ? recipientLabels(
+                m.toAddr,
+                m.ccAddr,
+                people,
+                viewer === "owner" ? "owner" : { email: viewerEmail ?? "" },
+                studio,
+                recipientTitle(m.kind),
+              )
             : undefined;
         const target = owner && fromStudio && m.kind === "relay" ? releaseTarget(m, owner.people, studio) : undefined;
         const status = STATUS[m.status];
@@ -253,6 +288,17 @@ export default function MessageThread({
                 messageId={m.id}
                 who={heldSender(m, owner.people)}
                 active={canConfirm(m, owner.people)}
+              />
+            )}
+            {viewer === "owner" && owner && targets && canMove(m) && (
+              <MoveMessage
+                projectId={owner.projectId}
+                messageId={m.id}
+                noun={moveNoun(m.kind)}
+                targets={moveOptions(m)}
+                sender={canStartProject(m) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
+                writer={MOVABLE_POST_KINDS.includes(m.kind) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
+                alerted={ALERTED.includes(m.kind)}
               />
             )}
           </li>

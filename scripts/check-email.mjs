@@ -2,9 +2,11 @@
 // (SPF, DMARC), its status and DKIM records in Resend, the receiving domain's
 // MX records, and the webhook that feeds project threads: it must be enabled
 // and list the events the site needs (a webhook with no event list fails),
-// and the check says whether it also sends email.sent, which brings each
-// email's Message-ID as soon as it leaves rather than on delivery. Each
-// failure prints the fix. Read-only unless --send is given.
+// email.sent among them, which files Julian's mail from Gmail as julian@ on
+// its project and brings each email's Message-ID as soon as it leaves. Each
+// failure prints the fix. Read-only unless --send is given; the test email
+// carries the sent_by=check tag, so it is never taken for Julian's own mail
+// from Gmail.
 //
 //   npm run email:check
 //   npm run email:check -- --send you@example.com   also send a test email and
@@ -30,8 +32,6 @@ const bad = (msg, fix) => {
   console.log(`  ✗ ${msg}\n    → ${fix}`);
 };
 const check = (pass, okMsg, badMsg, fix) => (pass ? ok(okMsg) : bad(badMsg, fix));
-// A recommendation: printed with its fix, never counted as a failure.
-const note = (msg, fix) => console.log(`  ! ${msg}\n    → ${fix}`);
 const txt = (name) => resolveTxt(name).then((r) => r.map((parts) => parts.join("")), () => []);
 
 console.log(`Sending domain: ${sendingDomain}`);
@@ -76,30 +76,23 @@ if (listError) {
 const { data: hooks } = await resend.webhooks.list();
 const hook = hooks?.data.find((h) => h.endpoint.endsWith("/api/email/webhook"));
 if (!hook) {
-  bad("No webhook to /api/email/webhook", "Add it in Resend → Webhooks (events: email.* including email.received).");
+  bad("No webhook to /api/email/webhook", "Add it in Resend → Webhooks (events: email.* including email.sent and email.received).");
 } else {
-  // The events the site needs, and the one it recommends: email.sent and
-  // email.delivered each carry the Message-ID later mail threads under, and
-  // email.sent brings it as soon as an email leaves.
-  const needed = ["email.delivered", "email.bounced", "email.complained", "email.received"];
+  // The events the site needs. email.sent files Julian's mail from Gmail as
+  // julian@ and, like email.delivered, carries the Message-ID later mail
+  // threads under, as soon as an email leaves.
+  const needed = ["email.sent", "email.delivered", "email.bounced", "email.complained", "email.received"];
   const events = Array.isArray(hook.events) ? hook.events : null;
   if (hook.status !== "enabled") bad(`Webhook ${hook.endpoint} is ${hook.status}`, "Enable it in Resend → Webhooks.");
   if (!events) {
     bad(
       `Webhook ${hook.endpoint} has no event list`,
-      `Edit the webhook in Resend → Webhooks and tick its events: ${["email.sent", ...needed].join(", ")}.`,
+      `Edit the webhook in Resend → Webhooks and tick its events: ${needed.join(", ")}.`,
     );
   } else {
     const missing = needed.filter((e) => !events.includes(e));
     if (hook.status === "enabled") {
       check(!missing.length, `Webhook: ${hook.endpoint}`, `Webhook is missing ${missing.join(", ")}`, "Edit the webhook's events in Resend.");
-    }
-    if (events.includes("email.sent")) ok("Webhook sends email.sent, so Message-IDs arrive as soon as an email leaves");
-    else {
-      note(
-        "Webhook doesn't send email.sent (recommended)",
-        "Tick email.sent in Resend → Webhooks, so each email's Message-ID arrives when it leaves, not only on delivery.",
-      );
     }
   }
   if (!process.env.RESEND_WEBHOOK_SECRET) {
@@ -114,6 +107,10 @@ if (process.argv.includes("--send") && to) {
     to,
     subject: "Test from npm run email:check",
     text: "If you can read this, the site can send email.",
+    // The check's own sent_by tag, as every site send carries sent_by=site:
+    // a julian@ email with a sent_by tag is never filed as Julian's mail from
+    // Gmail.
+    tags: [{ name: "sent_by", value: "check" }],
   });
   if (error) {
     bad(`Test send refused: ${error.message}`, "Fix the problems above first; a refused send names the reason.");

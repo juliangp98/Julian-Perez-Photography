@@ -12,8 +12,9 @@ import { formatReferral } from "@/lib/referral";
 import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
+import * as Sentry from "@sentry/nextjs";
 import { getAdminSession } from "@/lib/auth-cookies";
-import { getClientFull, listClientProjectsByEmailFull } from "@/lib/clients";
+import { getClientFull, listClientProjectsByEmailFull, listMoveTargets, type MoveTarget } from "@/lib/clients";
 import { blobStoreHost } from "@/lib/blob";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import { PROJECT_TABS } from "@/lib/admin-tabs";
@@ -52,12 +53,12 @@ import { RailCard, Detail } from "@/components/ui/RailCard";
 import Panel from "@/components/ui/Panel";
 import MessageThread from "@/components/messages/MessageThread";
 import { listProjectMessages, listThreadRows, ensureReplyToken, sentEmail } from "@/lib/messages";
-import { heldFromClient, isConversation } from "@/lib/message-visibility";
+import { canMove, heldFromClient, isConversation, MOVABLE_POST_KINDS } from "@/lib/message-visibility";
 import { projectPeople } from "@/lib/project-people";
 import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
 import { fromPartner, isCurrent } from "@/lib/ai/project-context";
-import { logAddress } from "@/lib/email/inbound";
+import { addressOf, logAddress } from "@/lib/email/inbound";
 
 export const metadata: Metadata = {
   title: "Project · Admin",
@@ -136,6 +137,24 @@ export default async function AdminProjectDetailPage({
     : [[], null, null, null];
   const studio = settings ? studioAddresses(settings) : [];
   const filingAddress = replyToken ? logAddress(replyToken) : undefined;
+  // On the Messages tab, the projects a message can move to, read only when
+  // the thread has a row that can move: first those of this project's client
+  // and partner and of the thread's portal and inquiry writers, then the
+  // newest others. Move stays hidden when the read fails.
+  let moveTargets: MoveTarget[] | undefined;
+  if (record && tab === "messages" && messages.some(canMove)) {
+    const writers = messages
+      .filter((m) => m.direction === "in" && MOVABLE_POST_KINDS.includes(m.kind))
+      .map((m) => addressOf(m.fromAddr ?? ""));
+    try {
+      moveTargets = await listMoveTargets(
+        [record.email ?? "", record.partnerEmail ?? "", ...writers].filter(Boolean),
+        record.id,
+      );
+    } catch (err) {
+      Sentry.captureException(err, { tags: { route: "admin/projects/[id]", stage: "move-targets" }, level: "warning" });
+    }
+  }
   // The project's people (the client, the partner, the Cc list and the
   // second photographers), for the thread's names and buttons, Compose and
   // the people card. The conversation as the board counts it: when each side
@@ -288,8 +307,9 @@ export default async function AdminProjectDetailPage({
                 <h2 className="font-serif text-2xl">Messages</h2>
                 <p className="mt-2 mb-4 text-sm text-muted">
                   Every email to and from this client, with delivery status.
-                  Replies, and this client&rsquo;s mail to julian@, land here
-                  and in your inbox.
+                  Replies, this client&rsquo;s mail to julian@ and your emails
+                  from Gmail as julian@ land here. Only you see the ones from
+                  Gmail.
                 </p>
                 <MessageThread
                   messages={messages}
@@ -297,12 +317,12 @@ export default async function AdminProjectDetailPage({
                   clientLabel={record.clientName || record.email || "Client"}
                   clientEmail={record.email}
                   studio={studio}
-                  owner={{ projectId: record.id, people, now: drawnAt }}
+                  owner={{ projectId: record.id, people, now: drawnAt, targets: moveTargets }}
                 />
                 {filingAddress && (
                   <div className="mt-4">
                     <CopyField
-                      label="To file an email from Gmail here, forward it or CC it to"
+                      label="To file an email from your personal Gmail here, forward it or CC it to"
                       value={filingAddress}
                       what="filing address"
                     />

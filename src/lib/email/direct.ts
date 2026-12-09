@@ -1,12 +1,14 @@
 // Mail to julian@, handed over by the Cloudflare Email Worker
 // (workers/mail-filing) after it has gone on to Julian's Gmail. It's read
 // (with the token of any sign-in link it quotes removed), then filed on a
-// project's thread; or, from someone on no project whose email reads like an
-// inquiry, made a new-inquiry project; or left alone, since Gmail has it
-// either way. Nothing is ever sent in answer. Each outcome names its reason
-// for the Worker's log. Server-only.
+// project's thread, its text and its cleaned HTML (cleanMailHtml); or, from
+// someone on no project whose email reads like an inquiry, made a new-inquiry
+// project; or left alone, since Gmail has it either way. Nothing is ever sent
+// in answer. Each outcome names its reason for the Worker's log. Server-only.
 //
-// The project, after the filing address and the Message-IDs it answers: the
+// The project, after the filing address and the Message-IDs it answers (a
+// row's own, the id Julian's Gmail holds for it, or any copy of his mail from
+// Gmail, read where the row is now, so a reply follows a moved message): the
 // sender's open project, their own before one they're the partner on; then a
 // project whose client or partner is copied in (an open project whose Cc list
 // holds the sender before any other, and never by the sender's own address);
@@ -71,6 +73,7 @@ import {
   withoutSignInTokens,
 } from "./inbound";
 import { capReached, inquiryProblem, INQUIRY_CAP } from "./inquiry-filter";
+import { cleanMailHtml } from "./mail-html";
 import { studioMatch } from "./email-helpers";
 import { ownerAddress } from "./notify";
 import { isCouple, projectPeople } from "@/lib/project-people";
@@ -88,6 +91,9 @@ export type DirectMail = {
   subject: string;
   // The message's text (from its HTML when it has no text part).
   text: string;
+  // Its HTML as sent, uncleaned; none on a message cut off at the Worker's
+  // limit, whose HTML may stop mid-tag. Filing keeps it cleaned (keptHtml).
+  html?: string;
   messageId?: string;
   inReplyTo?: string;
   references?: string;
@@ -182,6 +188,7 @@ export async function readDirectMail(
     cc: bareAddresses(email.cc),
     subject: one(email.subject, 300),
     text,
+    html: meta.truncated ? undefined : email.html || undefined,
     messageId: one(email.messageId, 500) || undefined,
     inReplyTo: one(email.inReplyTo, 500) || undefined,
     references: email.references,
@@ -292,6 +299,7 @@ async function fileOn(project: ThreadProject, mail: DirectMail): Promise<DirectO
     singleSender: true,
     subject: mail.subject || undefined,
     bodyText: (stripQuoted(mail.text) || mail.text).slice(0, 20_000),
+    bodyHtml: keptHtml(mail),
     messageId: mail.messageId,
     inReplyTo: mail.inReplyTo,
     attachments: mail.attachments,
@@ -302,6 +310,19 @@ async function fileOn(project: ThreadProject, mail: DirectMail): Promise<DirectO
   return isNew
     ? { filed: true, reason: "filed", projectId: project.id }
     : { filed: false, reason: "duplicate", projectId: project.id };
+}
+
+// The email's HTML as a filed row keeps it (cleanMailHtml: the formatting a
+// person writes, without the quoted history or any sign-in token), or none.
+// HTML that can't be cleaned leaves the row its text alone rather than
+// failing the filing.
+function keptHtml(mail: DirectMail): string | undefined {
+  try {
+    return cleanMailHtml(mail.html);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "email/direct", stage: "html" }, level: "warning" });
+    return undefined;
+  }
 }
 
 // Someone on no project: a new inquiry when it reads like one.

@@ -2,13 +2,18 @@
 // Supabase free tier never pauses, settle thread messages whose delivery
 // event never arrived (a send with several recipients, or a Compose send with
 // the owner's copy beside it, is never marked bounced from Resend's one
-// answer for the whole email: it stays sent, with a note), fill in the
-// Message-IDs of alerts whose delivery event never arrived (so later mail
-// threads under them in the owner's Gmail), email the owner the day's Today
-// list (once a studio day, on days with something on it), and re-check the
-// AI models against the provider's catalogue. Each stage after the ping has
-// its own try, so one failing never stops the rest; the JSON reports what
-// each did.
+// answer for the whole email: it stays sent, with a note; Julian's mail from
+// Gmail is settled copy by copy), file Julian's mail from Gmail that no
+// webhook filed, from one walk of Resend's list of sent emails over the days
+// since the last complete pass (30 on the first run), fill in from that walk
+// the Message-IDs of site sends and alerts whose delivery event never
+// arrived (so later mail threads under them), email the owner the day's
+// Today list (once a studio day, on days with something on it), and re-check
+// the AI models against the provider's catalogue. Each stage after the ping
+// has its own try, so one failing never stops the rest; the JSON reports what
+// each did. The Gmail stage keeps to its own budget (120 seconds), well
+// inside the 300 seconds fluid compute gives a function, so no maxDuration is
+// set here.
 
 export const runtime = "nodejs";
 // Every run must reach Postgres to count as activity.
@@ -17,7 +22,9 @@ export const dynamic = "force-dynamic";
 import { NextResponse } from "next/server";
 import * as Sentry from "@sentry/nextjs";
 import { pingClientsStore, isClientsStoreConfigured } from "@/lib/clients";
-import { fillOwnerMessageIds, reconcileUnsettledSends } from "@/lib/email/relay";
+import { fillMessageIds, reconcileUnsettledSends } from "@/lib/email/relay";
+import { fileMissedGmailSends, type ListedEmail } from "@/lib/email/gmail-filing";
+import { SITE_URL } from "@/lib/site-settings-data";
 import { bearerMatches } from "@/lib/secret-match";
 import { sendMorningEmail } from "@/lib/morning-email";
 import { aiEnabled, refreshAiModels } from "@/lib/ai/ai";
@@ -59,10 +66,26 @@ export async function GET(req: Request) {
       level: "warning",
     });
   }
-  // The alerts' Message-IDs that no delivery event brought (the rows filled).
+  // Julian's mail from Gmail that no webhook filed (the rows filed), before
+  // the morning email, so a filing shows on that day's Today. Its walk of
+  // Resend's list is kept for the next stage.
+  let gmail = 0;
+  let listed: ListedEmail[] = [];
+  try {
+    const pass = await fileMissedGmailSends(SITE_URL);
+    gmail = pass.filed;
+    listed = pass.listed;
+  } catch (err) {
+    Sentry.captureException(err, {
+      tags: { route: "cron/keepalive", stage: "gmail-filing" },
+      level: "warning",
+    });
+  }
+  // The Message-IDs no delivery event brought, as the list names them: on
+  // site sends, and on the messages alerts were about (the alerts filled).
   let ownerIds = 0;
   try {
-    ownerIds = await fillOwnerMessageIds();
+    ownerIds = await fillMessageIds(listed);
   } catch (err) {
     Sentry.captureException(err, {
       tags: { route: "cron/keepalive", stage: "owner-ids" },
@@ -95,5 +118,5 @@ export async function GET(req: Request) {
       });
     }
   }
-  return NextResponse.json({ ok: true, count, settled, ownerIds, morning, models });
+  return NextResponse.json({ ok: true, count, settled, gmail, ownerIds, morning, models });
 }

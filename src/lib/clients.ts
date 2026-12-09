@@ -47,6 +47,7 @@ import { sentTemplates, shootPassed, stillReserving, type SentEmail } from "@/li
 import { pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
+import { projectDisplayName } from "@/lib/project-name";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
 const TABLE = "client_records";
@@ -730,6 +731,26 @@ export async function newestProjectFor<T extends { id: string }>(
   return rows[0] ? untagged(rows[0]) : undefined;
 }
 
+// Every project a person is on as its client or its partner, any status:
+// the newest `limit` (10) of each, newest updated first, the client's first
+// and each tagged by which (ownedRows). Gmail filing ranks them itself.
+export async function ownedProjectsFor<T extends { id: string }>(
+  email: string,
+  { select, columns, limit = 10 }: OwnedSelect & { limit?: number },
+): Promise<Owned<T>[]> {
+  const e = normalizeEmail(email);
+  const projection = projectionOf(select);
+  return ownedRows<T>(
+    (column) =>
+      readWithOptionalColumns(
+        projection,
+        (sel) => db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }).limit(limit),
+        columns ? [columns] : [],
+      ),
+    { partner: true },
+  );
+}
+
 // The projects whose Cc list holds this address, by how they stand, each list
 // newest first: `open` (not archived, declined, complete or lost), `lost`, and
 // `closed` (archived, declined or complete). The Email Worker files mail from
@@ -959,6 +980,113 @@ export async function createEmailInquiry(input: {
   if (error) throw error;
   if (data === "duplicate" || data === "inquiry-cap") return data;
   return { id: data as string };
+}
+
+// A new project for the sender of a message on another project ("New
+// project from this message"): one insert, at new-inquiry, source `email`
+// (so a later inquiry form fills its service, as for an emailed inquiry),
+// the sender's address and name, the message as its inquiry (at most 5,000
+// characters) and `sourceMailId`, the email it came from, so a second press
+// or a retry makes no second project. `note` is the first history entry.
+// Not create_email_inquiry: Julian starts it, so the day's cap isn't checked,
+// though it counts toward it. Answers the project and whether this call made
+// it (`made` false: the email had made it already).
+export async function createProjectFromMessage(input: {
+  email: string;
+  name: string | null;
+  message: string;
+  sourceMailId: string;
+  note: string;
+}): Promise<{ id: string; made: boolean } | null> {
+  if (!isClientsStoreConfigured()) return null;
+  try {
+    const id = await insertInquiry(
+      {
+        client_name: input.name || null,
+        email: normalizeEmail(input.email),
+        source: "email",
+        inquiry_message: input.message.slice(0, 5000) || null,
+        source_mail_id: input.sourceMailId,
+      },
+      input.note,
+    );
+    return { id, made: true };
+  } catch (err) {
+    if ((err as { code?: string } | null)?.code === "23505") {
+      const id = await projectMadeFromMail(input.sourceMailId);
+      if (id) return { id, made: false };
+    }
+    throw err;
+  }
+}
+
+// A project a message can move to, as the Move list shows it: its label
+// (projectDisplayName), its client's and partner's addresses (movesTo reads
+// them) and its status.
+export type MoveTarget = {
+  id: string;
+  label: string;
+  email?: string;
+  partnerEmail?: string;
+  status?: string;
+};
+
+// How many projects the Move list offers: those of the people the thread's
+// rows name, then the newest others.
+const MOVE_PEOPLE_MAX = 50;
+const MOVE_OTHERS_MAX = 200;
+
+// The projects a message on this thread can move to: first those where any
+// of `addresses` (the project's client and partner, the thread's portal and
+// inquiry writers) is the client or the partner, any status, newest updated
+// first, at most 50; then the newest 200 others. Each once, the project
+// itself (`exceptId`) left out. Addresses that aren't plain are skipped.
+export async function listMoveTargets(addresses: readonly string[], exceptId?: string): Promise<MoveTarget[]> {
+  if (!isClientsStoreConfigured()) return [];
+  const plain = [...new Set(addresses.filter((a) => plainAddress(a)).map(normalizeEmail))];
+  type Row = {
+    id: string;
+    email?: string | null;
+    partnerEmail?: string | null;
+    status?: string | null;
+    clientName?: string;
+    projectName?: string;
+    serviceType?: string;
+    eventDate?: string;
+    updatedAt?: string;
+  };
+  const projection = () =>
+    "id, email, status, clientName:client_name, serviceType:service_type, eventDate:event_date, updatedAt:updated_at" +
+    cols(optionalGroup) +
+    cols(peopleGroup);
+  const theirs = plain.length
+    ? await ownedRows<Row>(
+        (column) =>
+          readWithOptionalColumns(projection, (sel) =>
+            db().from(TABLE).select(sel).in(column, plain).order("updated_at", { ascending: false }).limit(MOVE_PEOPLE_MAX),
+          ),
+        { partner: true },
+      )
+    : [];
+  const first = theirs
+    .filter((r) => r.id !== exceptId)
+    .sort((a, b) => (Date.parse(b.updatedAt ?? "") || 0) - (Date.parse(a.updatedAt ?? "") || 0))
+    .slice(0, MOVE_PEOPLE_MAX);
+  const seen = new Set([...first.map((r) => r.id), ...(exceptId ? [exceptId] : [])]);
+  const { data, error } = await readWithOptionalColumns(projection, (sel) =>
+    db().from(TABLE).select(sel).order("updated_at", { ascending: false }).limit(MOVE_OTHERS_MAX + seen.size),
+  );
+  if (error) throw error;
+  const others = rowsOf<Row>(data)
+    .filter((r) => !seen.has(r.id))
+    .slice(0, MOVE_OTHERS_MAX);
+  return [...first, ...others].map((r) => ({
+    id: r.id,
+    label: projectDisplayName(r),
+    email: r.email || undefined,
+    partnerEmail: r.partnerEmail || undefined,
+    status: r.status || undefined,
+  }));
 }
 
 // Manually create a project stub (admin or client portal). No dedup here — the
