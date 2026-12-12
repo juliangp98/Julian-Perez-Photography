@@ -534,8 +534,16 @@ export type PortalProject = ClientRecordSafe & { viewerRole: PortalViewerRole; v
 // people columns exist, and to owners alone before the collaborator column.
 export async function emailHasPortalAccess(email: string): Promise<boolean> {
   if (!isClientsStoreConfigured()) return false;
+  if (await findClientIdByEmail(normalizeEmail(email))) return true;
+  return isCollaborator(email);
+}
+
+// Is any project shared with this email (collaborator_emails), whatever it
+// owns? False for an address that isn't plain, and before the collaborator
+// column exists.
+export async function isCollaborator(email: string): Promise<boolean> {
+  if (!isClientsStoreConfigured()) return false;
   const e = normalizeEmail(email);
-  if (await findClientIdByEmail(e)) return true;
   if (!collaboratorGroup.present || !plainAddress(e)) return false;
   const { data, error } = await arrayHas(db().from(TABLE).select("id"), "collaborator_emails", e).limit(1);
   if (isMissing(collaboratorGroup, error)) {
@@ -2377,18 +2385,20 @@ export type ClientRecordFull = ClientRecordSafe & {
 
 // Supabase answers one read with at most 1,000 rows (PostgREST's max rows)
 // and drops the rest without an error, so a read of a whole table or view goes
-// page by page, in an order that can't shift while it reads, until it has
-// every row counted at the start. A page that comes back empty ends it early
-// (rows deleted meanwhile). An error on any page is the answer.
+// page by page until it has every row counted at the start. Each page is the
+// rows after the last one read, in the order of a unique `key` column, so a
+// row added or deleted meanwhile never shifts another into a page already
+// read. A page that comes back empty ends it early (rows deleted meanwhile).
+// An error on any page is the answer.
 const PAGE_ROWS = 1000;
 type CountedResult = DbResult & { count?: number | null };
-async function readAll(page: (from: number, to: number) => PromiseLike<CountedResult>): Promise<DbResult> {
-  const rows: unknown[] = [];
+async function readAll(key: string, page: (after: string | null) => PromiseLike<CountedResult>): Promise<DbResult> {
+  const rows: Record<string, unknown>[] = [];
   let total: number | null | undefined;
   for (;;) {
-    const res = await page(rows.length, rows.length + PAGE_ROWS - 1);
+    const res = await page(rows.length ? String(rows[rows.length - 1][key]) : null);
     if (res.error) return res;
-    const got = (res.data as unknown[] | null) ?? [];
+    const got = (res.data as Record<string, unknown>[] | null) ?? [];
     total ??= res.count;
     rows.push(...got);
     if (!got.length || total == null || rows.length >= total) return { data: rows, error: null };
@@ -2401,7 +2411,10 @@ export async function listClients(): Promise<ClientRecordFull[]> {
   if (!isClientsStoreConfigured()) return [];
   const [{ data, error }, contact] = await Promise.all([
     readWithOptionalColumns(fullSelect, (sel) =>
-      readAll((from, to) => db().from(TABLE).select(sel, { count: "exact" }).order("id").range(from, to)),
+      readAll("id", (after) => {
+        const q = db().from(TABLE).select(sel, { count: "exact" });
+        return (after ? q.gt("id", after) : q).order("id").limit(PAGE_ROWS);
+      }),
     ),
     lastContactByProject(),
   ]);
@@ -2427,13 +2440,12 @@ async function lastContactByProject(): Promise<
   Map<string, { lastInAt?: string; lastOutAt?: string; lastHeldAt?: string }>
 > {
   const read = () =>
-    readAll((from, to) =>
-      db()
+    readAll("project_id", (after) => {
+      const q = db()
         .from("client_last_contact")
-        .select(`project_id, last_in_at, last_out_at${viewHasHeldAt ? ", last_held_at" : ""}`, { count: "exact" })
-        .order("project_id")
-        .range(from, to),
-    );
+        .select(`project_id, last_in_at, last_out_at${viewHasHeldAt ? ", last_held_at" : ""}`, { count: "exact" });
+      return (after ? q.gt("project_id", after) : q).order("project_id").limit(PAGE_ROWS);
+    });
   let { data, error } = await read();
   if (viewHasHeldAt && missingColumn(error, /\blast_held_at\b/)) {
     viewHasHeldAt = false;
