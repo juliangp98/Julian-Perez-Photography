@@ -1,14 +1,16 @@
 import { testStore } from "./test-store";
 
-// Runs once before the suite (globalSetup). With the test store configured, it
-// clears what earlier runs left behind:
+// Runs once before the suite (globalSetup), so once in each CI shard. With the
+// test store configured, it clears what earlier runs left behind:
 // - projects on reserved test domains (example.com, *.test), which covers every
 //   address the specs use; their messages go with them (on delete cascade).
 //   Reserved domains never belong to a real client, so a TEST_SUPABASE_URL
 //   pointed at the wrong project can't lose real projects. Only rows over an
-//   hour old go, so a run going on at the same time against the same store (CI
-//   and a local run, say) keeps its own;
-// - alt-text overrides saved for the e2e-only image path (/portfolio/e2e/).
+//   hour old go, so a run going on at the same time against the same store
+//   (another CI shard, or CI and a local run) keeps its own;
+// - alt-text overrides saved for the e2e-only image path (/portfolio/e2e/),
+//   whatever their age: no spec reads one back, so clearing one that another
+//   shard just saved changes nothing it checks.
 // Specs don't depend on an empty store: each creates the records it asserts on,
 // and the cron spec settles the stored AI model choice and clears the day's
 // morning-email claim itself.

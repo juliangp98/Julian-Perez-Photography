@@ -134,6 +134,19 @@ const projectsFor = async (email: string) => {
   }[];
 };
 
+// How many projects mail started in the last day, every project's: the cap
+// counts them.
+const emailInquiriesToday = async () => {
+  const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  const { count, error } = await testStore()!
+    .from("client_records")
+    .select("id", { count: "exact", head: true })
+    .eq("source", "email")
+    .gte("created_at", since);
+  if (error) throw new Error(error.message);
+  return count ?? 0;
+};
+
 test("refuses a missing or wrong secret, an empty body and one too large", async ({ request }) => {
   const raw = rawEmail({ from: "a@example.com", to: JULIAN, text: "Hello there." });
   expect((await deliver(request, raw, { secret: null })).status()).toBe(401);
@@ -1080,6 +1093,35 @@ test.describe("with the test store", () => {
     expect(await (await deliver(request, raw)).json()).toEqual({ ok: true, filed: false, reason: "duplicate", projectId });
     expect((await filedRows(projectId)).map((r) => r.id)).toEqual([row]);
     expect(await filedRows(p.id)).toEqual([]);
+  });
+
+  // New project from a message is Julian's own start, so the day's cap never
+  // holds it back. It's tested here rather than with the rest of New project
+  // (message-move.spec.ts) because filling the cap turns away every new
+  // inquiry in the shared store until the test clears it: in this file, the
+  // tests that expect one run before or after it, never at the same time in
+  // another CI shard.
+  test("with five email inquiries made today, New project still makes one", async ({ adminRequest }) => {
+    for (let i = 0; i < 5; i++) {
+      const lead = await newProject(adminRequest, `Direct cap ${i}`, { email: stranger(`cap-${i}`) });
+      await patchProject(lead.id, { source: "email" });
+    }
+    expect(await emailInquiriesToday()).toBeGreaterThanOrEqual(5);
+    const email = stranger("over-the-cap");
+    const p = await newProject(adminRequest, "Direct over the cap");
+    const row = await addMessage(p.id, {
+      direction: "in",
+      kind: "direct",
+      fromAddr: email,
+      toAddr: JULIAN,
+      messageId: freshMessageId("cap"),
+      body: "CAP Do you shoot elopements?",
+    });
+
+    const res = await adminRequest.post("/api/admin/messages/move", { data: { projectId: p.id, messageId: row, to: "new" } });
+    expect(res.status(), await res.text()).toBe(200);
+    const [project] = await projectsFor(email);
+    expect(project).toMatchObject({ id: (await res.json()).projectId, source: "email", status: "new-inquiry" });
   });
 
   test("the inquirer's next email, fresh or answering Julian's from Gmail, is them writing", async ({ request, adminPage }) => {

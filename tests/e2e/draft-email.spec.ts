@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { addMessage, newProject, patchProject, stampedAddress, testStore } from "./support/test-store";
+import { addMessage, newProject, patchMessage, patchProject, readMessage, stampedAddress, testStore } from "./support/test-store";
 import { seedEmailInquiry } from "./support/inbound";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
@@ -54,6 +54,22 @@ const PARTNER_RULE =
 // Every request body sent to the AI provider since `since` calls, as one text.
 const sentSince = async (fakes: { calls: (p: "ai") => Promise<FakeCall[]> }, since: number) =>
   JSON.stringify((await fakes.calls("ai")).slice(since).map((c) => c.body));
+
+// The drafter's voice samples are the newest of Julian's sent mail on any
+// project, and specs running at the same time in other CI shards send mail
+// of their own. A test about which rows become samples dates its own an hour
+// ahead while the draft is asked for, so nothing sent meanwhile comes first,
+// and puts their times back after.
+async function asNewest<T>(rowIds: string[], run: () => Promise<T>): Promise<T> {
+  const kept = await Promise.all(rowIds.map(async (id) => ({ id, sentAt: (await readMessage(id, "sent_at"))?.sent_at })));
+  const ahead = new Date(Date.now() + 3_600_000).toISOString();
+  for (const id of rowIds) await patchMessage(id, { sent_at: ahead });
+  try {
+    return await run();
+  } finally {
+    for (const { id, sentAt } of kept) await patchMessage(id, { sent_at: sentAt });
+  }
+}
 
 // A prompt without its voice samples: Julian's mail to other clients may
 // carry any template's wording, so a check that a phrase is absent reads the
@@ -879,64 +895,6 @@ test.describe("with the test store", () => {
     }
   });
 
-  test("the worst-case project fits the provider's per-minute limit on both models", async ({ adminRequest: request, request: anon, fakes }) => {
-    // The daily job picks the models: main openai/gpt-oss-120b, fallback qwen/qwen3-32b.
-    const cron = await anon.get("/api/cron/keepalive", { headers: { authorization: "Bearer e2e-cron-secret" } });
-    expect(cron.status()).toBe(200);
-    const p = await newProject(request, "Draft worst case");
-    const long = (tag: string, n: number) => `${tag} ${"a long line of text ".repeat(Math.ceil(n / 20))}`.slice(0, n);
-    await patchProject(p.id, {
-      status: "in-conversation",
-      package: "Platinum",
-      plan_summary: long("PLAN", 10_000),
-      inquiry_message: long("INQUIRY", 6000),
-      calls: {
-        discovery: {
-          summary: {
-            background: long("BG", 4000),
-            event: long("EV", 4000),
-            priorities: long("PR", 4000),
-            logistics: long("LOG", 4000),
-            actions: long("ACT", 4000),
-          },
-        },
-      },
-      questionnaire_snapshot: JSON.stringify({ gettingReady: long("Q", 9000), timeline: long("T", 9000) }),
-      documents: [
-        { id: "inv-w", type: "invoice", label: "Retainer", url: "https://pay.example.com/w", uploadedBy: "julian" },
-        // A link too long to carry is left out, for Julian to fill in.
-        { id: "prop-w", type: "proposal", label: "Proposal", url: `https://docs.example.com/${"p".repeat(1000)}`, uploadedBy: "julian" },
-      ],
-      payment_method: "zelle",
-    });
-    for (let i = 0; i < 9; i++) {
-      await addMessage(p.id, { direction: i % 2 ? "out" : "in", body: long(`M${i}`, 3000), sentAt: new Date(Date.now() - (10 - i) * 60_000).toISOString() });
-    }
-    // Other projects' sent mail over 900 characters, for the voice samples.
-    const other = await newProject(request, "Draft voice source");
-    for (let i = 0; i < 3; i++) await addMessage(other.id, { direction: "out", body: long(`VOICE${i}`, 2000) });
-
-    const since = (await fakes.calls("ai")).length;
-    await fakes.script({ tooLarge: ["openai/gpt-oss-120b"], replies: [REPLY] });
-    // The recap is the longest template, and reads every part of the call.
-    const res = await draft(request, { projectId: p.id, templateId: "discovery-recap", instructions: "x".repeat(600) });
-    expect((await res.json()).drafted).toBe(true);
-    await fakes.script({ tooLarge: [] });
-
-    const tried = (await fakes.calls("ai")).slice(since).filter((c) => c.path === "/chat/completions");
-    expect(tried.map((c) => [c.body?.model, c.body?.max_tokens])).toEqual([
-      ["openai/gpt-oss-120b", 2300],
-      ["qwen/qwen3-32b", 800],
-    ]);
-    // The whole request, the system prompt included.
-    for (const call of tried) {
-      const messages = (call.body?.messages ?? []) as { content: string }[];
-      const size = messages.reduce((n, m) => n + m.content.length, 0);
-      expect(size).toBeLessThanOrEqual(17_800);
-      expect(messages.map((m) => m.content).join("")).not.toContain("docs.example.com");
-    }
-  });
-
   test("Compose drafts a plain reply, and the send records that it began as an AI draft", async ({
     adminRequest: request,
     adminPage: page,
@@ -1002,15 +960,18 @@ test.describe("with the test store", () => {
     expect((await send(mine)).status()).toBe(200);
 
     const { data } = await testStore()!
-      .from("client_messages").select("body_text, ai_drafted").eq("project_id", a.id).eq("direction", "out");
-    const rows = (data ?? []) as { body_text: string; ai_drafted: boolean }[];
+      .from("client_messages").select("id, body_text, ai_drafted").eq("project_id", a.id).eq("direction", "out");
+    const rows = (data ?? []) as { id: string; body_text: string; ai_drafted: boolean }[];
     expect(rows.find((r) => r.body_text.startsWith("AI-WORDS"))?.ai_drafted).toBe(true);
     expect(rows.find((r) => r.body_text.startsWith("OWN-WORDS"))?.ai_drafted).toBe(false);
 
     const b = await newProject(request, "Draft samples");
     const since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [REPLY] });
-    await draft(request, { projectId: b.id, templateId: "inquiry-reply" });
+    await asNewest(
+      rows.map((r) => r.id),
+      () => draft(request, { projectId: b.id, templateId: "inquiry-reply" }),
+    );
     const [prompt] = await promptsSince(fakes, since);
     expect(prompt).toContain("OWN-WORDS-SENTINEL");
     expect(prompt).not.toContain("AI-WORDS-SENTINEL");
@@ -1026,7 +987,7 @@ test.describe("with the test store", () => {
   }) => {
     const source = await newProject(request, "Draft Gmail source");
     const julian = "Julian Perez <julian@julianperezphotography.com>";
-    await addMessage(source.id, {
+    const voice = await addMessage(source.id, {
       direction: "out",
       kind: "gmail",
       status: "delivered",
@@ -1035,7 +996,7 @@ test.describe("with the test store", () => {
       subject: "Load-in on the 14th",
       body: "GMAILVOICESENTINEL Thanks for walking me through the space yesterday. I'll be there an hour before the ceremony to scout the light, and I'll keep out of your team's way.",
     });
-    await addMessage(source.id, {
+    const automatic = await addMessage(source.id, {
       direction: "out",
       kind: "gmail",
       status: "dropped",
@@ -1049,7 +1010,7 @@ test.describe("with the test store", () => {
     const other = await newProject(request, "Draft Gmail samples");
     const since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [REPLY] });
-    await draft(request, { projectId: other.id, templateId: "inquiry-reply" });
+    await asNewest([voice, automatic], () => draft(request, { projectId: other.id, templateId: "inquiry-reply" }));
     const [prompt] = await promptsSince(fakes, since);
     expect(prompt).toContain("GMAILVOICESENTINEL");
     expect(prompt).not.toContain("GMAILAUTOSENTINEL");

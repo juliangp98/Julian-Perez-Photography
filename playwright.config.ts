@@ -41,7 +41,11 @@ export default defineConfig({
   // a compile in dev; the production build in CI is quick.
   expect: { timeout: CI ? 5_000 : 15_000 },
   // One worker: the fake providers keep one shared record of calls, and specs
-  // assert on it.
+  // assert on it. CI splits the suite across runners instead (--shard), each
+  // with its own app and fakes. fullyParallel stays off, so a spec file always
+  // runs whole, in order, in one shard: tests that move state every project
+  // shares in the test store live in the same file as the tests that depend
+  // on it.
   workers: 1,
   reporter: [["list"]],
   use: {
