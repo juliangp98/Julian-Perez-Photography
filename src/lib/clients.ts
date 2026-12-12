@@ -2375,19 +2375,44 @@ export type ClientRecordFull = ClientRecordSafe & {
   updatedAt?: string;
 };
 
+// Supabase answers one read with at most 1,000 rows (PostgREST's max rows)
+// and drops the rest without an error, so a read of a whole table or view goes
+// page by page, in an order that can't shift while it reads, until it has
+// every row counted at the start. A page that comes back empty ends it early
+// (rows deleted meanwhile). An error on any page is the answer.
+const PAGE_ROWS = 1000;
+type CountedResult = DbResult & { count?: number | null };
+async function readAll(page: (from: number, to: number) => PromiseLike<CountedResult>): Promise<DbResult> {
+  const rows: unknown[] = [];
+  let total: number | null | undefined;
+  for (;;) {
+    const res = await page(rows.length, rows.length + PAGE_ROWS - 1);
+    if (res.error) return res;
+    const got = (res.data as unknown[] | null) ?? [];
+    total ??= res.count;
+    rows.push(...got);
+    if (!got.length || total == null || rows.length >= total) return { data: rows, error: null };
+  }
+}
+
+// Every project, the most recently changed first, with when each side last
+// wrote. Read in full whatever the store's size (readAll).
 export async function listClients(): Promise<ClientRecordFull[]> {
   if (!isClientsStoreConfigured()) return [];
   const [{ data, error }, contact] = await Promise.all([
     readWithOptionalColumns(fullSelect, (sel) =>
-      db().from(TABLE).select(sel).order("updated_at", { ascending: false }),
+      readAll((from, to) => db().from(TABLE).select(sel, { count: "exact" }).order("id").range(from, to)),
     ),
     lastContactByProject(),
   ]);
   if (error) throw error;
-  return ((data as ClientRecordFull[] | null) ?? []).map((r) => ({
-    ...r,
-    ...contact.get(r.id),
-  }));
+  const changed = (r: ClientRecordFull) => Date.parse(r.updatedAt ?? "") || 0;
+  return ((data as ClientRecordFull[] | null) ?? [])
+    .sort((a, b) => changed(b) - changed(a))
+    .map((r) => ({
+      ...r,
+      ...contact.get(r.id),
+    }));
 }
 
 // Whether the view has last_held_at (the newest email from the client's
@@ -2396,15 +2421,19 @@ export async function listClients(): Promise<ClientRecordFull[]> {
 let viewHasHeldAt = true;
 
 // When each side last wrote, and the client's newest held email, by project
-// (the client_last_contact view). The board reads it in one extra query;
-// before the view exists it's empty.
+// (the client_last_contact view). The board reads it in full beside the
+// projects (readAll); before the view exists it's empty.
 async function lastContactByProject(): Promise<
   Map<string, { lastInAt?: string; lastOutAt?: string; lastHeldAt?: string }>
 > {
   const read = () =>
-    db()
-      .from("client_last_contact")
-      .select(`project_id, last_in_at, last_out_at${viewHasHeldAt ? ", last_held_at" : ""}`);
+    readAll((from, to) =>
+      db()
+        .from("client_last_contact")
+        .select(`project_id, last_in_at, last_out_at${viewHasHeldAt ? ", last_held_at" : ""}`, { count: "exact" })
+        .order("project_id")
+        .range(from, to),
+    );
   let { data, error } = await read();
   if (viewHasHeldAt && missingColumn(error, /\blast_held_at\b/)) {
     viewHasHeldAt = false;
