@@ -32,8 +32,8 @@ import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import {
   ccProjectsFor,
   createEmailInquiry,
-  emailHasPortalAccess,
   emailInquiriesSince,
+  isCollaborator,
   projectMadeFromMail,
 } from "@/lib/clients";
 import {
@@ -278,7 +278,11 @@ export async function fileDirectMail(mail: DirectMail): Promise<DirectOutcome> {
   // would never file to again.
   if (!plainAddress(mail.from)) return { filed: false, reason: "no-sender" };
   // A second photographer writing fresh: which project is anyone's guess.
-  if (await emailHasPortalAccess(mail.from)) return { filed: false, reason: "collaborator" };
+  // Only the collaborator lists are read here: the sender's own projects, as
+  // the client or the partner, were looked for above, so one found now was
+  // just made by the same email handed over at the same time, which
+  // newInquiry answers as a duplicate.
+  if (await isCollaborator(mail.from)) return { filed: false, reason: "collaborator" };
   return newInquiry(mail, settings.contactEmail);
 }
 

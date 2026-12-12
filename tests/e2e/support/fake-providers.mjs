@@ -52,7 +52,7 @@
 // seeds Julian's mail from Gmail, which Resend's SMTP makes one email per
 // recipient, by posting each copy to /emails itself (From julian@, no tags,
 // Gmail's id in its headers).
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_PROVIDERS_PORT || 4010);
@@ -118,9 +118,10 @@ function fresh() {
   };
 }
 let state = fresh();
-// Ids carry this process's start time: like a real provider's, they're never
-// reused, even by a later run against the same test store.
-const RUN = Date.now().toString(36);
+// Ids carry this process's start time and a random tag: like a real
+// provider's, they're never reused, by a later run against the same test
+// store or by another CI shard's stand-in started in the same millisecond.
+const RUN = `${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
 let seq = 0;
 
 const notFound = [404, { statusCode: 404, name: "not_found", message: "Not found" }];

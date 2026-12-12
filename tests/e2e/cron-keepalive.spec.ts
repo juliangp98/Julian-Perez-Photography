@@ -234,6 +234,73 @@ test.describe("the daily run against the test store", () => {
     expect(tried).toEqual(["openai/gpt-oss-120b", "qwen/qwen3-32b"]);
   });
 
+  // The email drafter's largest request (/api/admin/draft-email). It's tested
+  // here rather than with the drafter (draft-email.spec.ts) because it needs
+  // the daily run's choice of models, and the daily run moves state every
+  // project shares (the morning email's day, the Gmail check's marker, the
+  // models' notice) that this file's other tests assert on. Kept to this
+  // file, no run of it in another CI shard lands in the middle of theirs.
+  test("the email drafter's worst-case project fits the provider's per-minute limit on both models", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    await runCron(request); // main openai/gpt-oss-120b, fallback qwen/qwen3-32b
+    const p = await newProject(adminRequest, "Draft worst case");
+    const long = (tag: string, n: number) => `${tag} ${"a long line of text ".repeat(Math.ceil(n / 20))}`.slice(0, n);
+    await patchProject(p.id, {
+      status: "in-conversation",
+      package: "Platinum",
+      plan_summary: long("PLAN", 10_000),
+      inquiry_message: long("INQUIRY", 6000),
+      calls: {
+        discovery: {
+          summary: {
+            background: long("BG", 4000),
+            event: long("EV", 4000),
+            priorities: long("PR", 4000),
+            logistics: long("LOG", 4000),
+            actions: long("ACT", 4000),
+          },
+        },
+      },
+      questionnaire_snapshot: JSON.stringify({ gettingReady: long("Q", 9000), timeline: long("T", 9000) }),
+      documents: [
+        { id: "inv-w", type: "invoice", label: "Retainer", url: "https://pay.example.com/w", uploadedBy: "julian" },
+        // A link too long to carry is left out, for Julian to fill in.
+        { id: "prop-w", type: "proposal", label: "Proposal", url: `https://docs.example.com/${"p".repeat(1000)}`, uploadedBy: "julian" },
+      ],
+      payment_method: "zelle",
+    });
+    for (let i = 0; i < 9; i++) {
+      await addMessage(p.id, { direction: i % 2 ? "out" : "in", body: long(`M${i}`, 3000), sentAt: new Date(Date.now() - (10 - i) * 60_000).toISOString() });
+    }
+    // Other projects' sent mail over 900 characters, for the voice samples.
+    const other = await newProject(adminRequest, "Draft voice source");
+    for (let i = 0; i < 3; i++) await addMessage(other.id, { direction: "out", body: long(`VOICE${i}`, 2000) });
+
+    const probes = (await fakes.calls("ai")).length;
+    await fakes.script({ tooLarge: ["openai/gpt-oss-120b"], replies: ["Subject: A note\n\nHi,\n\nThanks for the details.\n\nJulian"] });
+    // The recap is the longest template, and reads every part of the call.
+    const res = await adminRequest.post("/api/admin/draft-email", {
+      data: { projectId: p.id, templateId: "discovery-recap", instructions: "x".repeat(600) },
+    });
+    expect((await res.json()).drafted).toBe(true);
+
+    const tried = (await fakes.calls("ai")).slice(probes).filter((c) => c.path === "/chat/completions");
+    expect(tried.map((c) => [c.body?.model, c.body?.max_tokens])).toEqual([
+      ["openai/gpt-oss-120b", 2300],
+      ["qwen/qwen3-32b", 800],
+    ]);
+    // The whole request, the system prompt included.
+    for (const call of tried) {
+      const messages = (call.body?.messages ?? []) as { content: string }[];
+      const size = messages.reduce((n, m) => n + m.content.length, 0);
+      expect(size).toBeLessThanOrEqual(17_800);
+      expect(messages.map((m) => m.content).join("")).not.toContain("docs.example.com");
+    }
+  });
+
   test("when every model is rate-limited the request says so rather than re-choosing", async ({
     adminRequest,
     request,
