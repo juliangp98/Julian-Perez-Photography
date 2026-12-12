@@ -33,7 +33,7 @@ jobs:
     # on that state in its own file (README, "Testing").
     name: e2e (${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
-    # The slowest shard takes about 13 minutes; the margin covers a slow runner.
+    # The slowest shard takes about 12 minutes; the margin covers a slow runner.
     timeout-minutes: 25
     strategy:
       # Every shard runs to the end, so one failing still reports the others.
