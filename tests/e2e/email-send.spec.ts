@@ -1,4 +1,5 @@
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
+import { formKeyFor } from "./support/auth-secret";
 import { newProject, patchProject, readMessages, readProject, seedPeople } from "./support/test-store";
 import {
   ALERTS,
@@ -12,8 +13,9 @@ import {
   stampedAddress,
   toOf,
 } from "./support/inbound";
-import { portraitureForm } from "./support/questionnaire";
+import { completeQuestionnaire, portraitureForm } from "./support/questionnaire";
 import { mailHash } from "../../src/lib/email/inbound";
+import { getQuestionnaire } from "../../src/lib/questionnaires";
 
 // Every email the site sends goes through sendEmail(); these follow real sends
 // into the fake Resend and check what actually left: recipients, reply-to, a
@@ -30,6 +32,11 @@ import { mailHash } from "../../src/lib/email/inbound";
 // list, and the row records both. A form's confirmation goes to whoever
 // submitted it, and the client's notice about someone kept on the project to
 // the client, each alone. A Cc address Resend refuses stops the whole send.
+
+// Answers without a questionnaire's link onto a project that has answers are
+// held for review: the alert says so before its subject and in its first
+// line, its reply+ footer adds that whoever sent them may not be who a reply
+// reaches, and the confirmation goes without the plan PDF and off the thread.
 
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 
@@ -61,7 +68,23 @@ const FOOTER = {
     ...(assessment ? ["Take the assessment out of the quote first."] : []),
   ],
   answersAlone: (name: string) => [`These answers aren't on a project, so replying goes straight to ${name}.`],
+  // Added to the reply+ footer of answers held for review, and of a repeat
+  // inquiry held for the owner.
+  held: "They came without the link, so whoever sent them may not be who a reply reaches.",
+  inquiryHeld: "It came without the link, so whoever sent it may not be who a reply reaches.",
 };
+
+// What a questionnaire's alert opens with for answers without the link.
+const HELD_LINE =
+  "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.";
+const FILLED_LINE =
+  "These came without the project's link, so they only filled empty fields and the status didn't move.";
+
+// A weddings questionnaire (it has a plan PDF) from the client, complete
+// (completeQuestionnaire), its link naming `project`.
+const WEDDINGS = getQuestionnaire("weddings")!;
+const weddingsForm = (project: string, who: { fullName: string; email: string }) =>
+  completeQuestionnaire("weddings", project, { ...who, partnerFullName: "Sam Lane" });
 
 // Whether an alert ends with these footer lines: the text part's last lines
 // (after a blank line), and the HTML's paragraphs in order, with the
@@ -282,7 +305,9 @@ test.describe("send-email against the test store", () => {
     const p = await newProject(adminRequest, "Confirm subject");
     const ask = async (message: string) => {
       const res = await request.post("/api/inquire", {
-        data: inquiry({ name: "Robin Example", email: p.email, project: p.id, message }),
+        // With the project's link, so a repeat is the couple's own and its
+        // confirmation joins the thread.
+        data: { ...inquiry({ name: "Robin Example", email: p.email, project: p.id, message }), key: formKeyFor(p.id) },
       });
       expect(res.status()).toBe(200);
       const calls = await fakes.calls("resend");
@@ -352,8 +377,10 @@ test.describe("send-email against the test store", () => {
     expect(String(first?.body?.text)).toContain("AI assessment: ");
     expectFooter(first, FOOTER.replyPlus("Avery"));
 
-    // A repeat, once a partner and two Cc addresses are saved, unassessed:
-    // the footer names the couple and the Cc list, as a relay alert does.
+    // A repeat, once a partner and two Cc addresses are saved, unassessed,
+    // and without the link (the studio's sign-in isn't the couple's), so
+    // it's held: the footer names the couple and the Cc list, as a relay
+    // alert does, and adds that a reply may not reach whoever sent it.
     const partner = stampedAddress("partner");
     await seedPeople(p.id, {
       partner: { email: partner, name: "Sam Lane" },
@@ -362,7 +389,7 @@ test.describe("send-email against the test store", () => {
     const second = await ask("Could we add an engagement session?");
     expect(second?.body?.reply_to).toBe(replyAddress);
     expect(String(second?.body?.text)).not.toContain("AI assessment");
-    expectFooter(second, FOOTER.replyPlus("Avery, Sam and the Cc list"));
+    expectFooter(second, [...FOOTER.replyPlus("Avery, Sam and the Cc list"), FOOTER.inquiryHeld]);
     // Nobody but Julian gets the alert.
     expect(toOf(second)).toEqual([OWNER]);
     expect(ccOf(second)).toEqual([]);
@@ -543,7 +570,7 @@ test.describe("who a send names", () => {
     });
     const res = await request.post("/api/questionnaire", {
       headers: { "x-forwarded-for": freshIp() },
-      data: portraitureForm(p.email, p.id),
+      data: { ...portraitureForm(p.email, p.id), key: formKeyFor(p.id) },
     });
     expect(res.status()).toBe(200);
     expect((await res.json()).attachedToProject).toBe(true);
@@ -567,24 +594,89 @@ test.describe("who a send names", () => {
 
   test("a questionnaire whose link named another project replies on the thread of the project that holds the answers", async ({
     adminRequest,
-    request,
+    keyless,
     fakes,
   }) => {
     const p = await newProject(adminRequest, "Questionnaire holder", { serviceType: "portraiture" });
     const other = await newProject(adminRequest, "Questionnaire named");
-    const res = await request.post("/api/questionnaire", {
+    const res = await keyless.post("/api/questionnaire", {
       headers: { "x-forwarded-for": freshIp() },
       data: portraitureForm(p.email, other.id),
     });
     expect(res.status()).toBe(200);
     expect((await res.json()).attachedToProject).toBe(false);
 
+    // Without the link, the answers only filled the project, which had none.
     const [alert] = formAlerts(await fakes.calls("resend"), "questionnaire");
+    expect(String(alert?.body?.text).split("\n")[0]).toBe(FILLED_LINE);
     expect(String(alert?.body?.text)).toContain("Its link named another project, so the answers were saved on this one.");
     expect(String(alert?.body?.text)).toContain(`/admin/projects/${p.id}`);
     expect(alert?.body?.reply_to).toBe(await replyAddressOf(p.id));
     expect((await readProject(other.id, "reply_token")).reply_token).toBeNull();
     expectFooter(alert, FOOTER.replyPlus("E2E"));
+  });
+
+  test("answers held for review: the alert says so before its subject and first, its footer adds who a reply may not reach, and the confirmation goes without the PDF, off the thread", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const p = await newProject(adminRequest, "Questionnaire held", {
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner],
+    });
+    await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name, vibe: "E2E earlier" }) });
+    // Julian's email gives the conversation its subject.
+    const opened = await adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, subject: "Planning your wedding day", body: "Hi,\n\nThe questionnaire is ready.\n\nJulian" },
+    });
+    expect(opened.status()).toBe(200);
+    const sendsBefore = (await fakes.calls("resend")).length;
+
+    const res = await keyless.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshIp() },
+      data: weddingsForm(p.id, { fullName: p.name, email: p.email }),
+    });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, attachedToProject: false, applied: false });
+
+    const calls = (await fakes.calls("resend")).slice(sendsBefore);
+    const alerts = sentTo(calls, OWNER);
+    expect(alerts).toHaveLength(1);
+    const [alert] = alerts;
+    expect(String(alert.body?.subject)).toMatch(new RegExp(`^\\[Held for review\\] New questionnaire: [^\\n]*${p.name}`));
+    expect(String(alert.body?.text).split("\n")[0]).toBe(HELD_LINE);
+    expect(String(alert.body?.html)).toContain(HELD_LINE.replaceAll("'", "&#x27;"));
+    expect(alert.body?.reply_to).toBe(await replyAddressOf(p.id));
+    expectFooter(alert, [...FOOTER.replyPlus("E2E, Sam and the Cc list"), FOOTER.held]);
+    // Julian's copy still carries the plan.
+    expect(((alert.body?.attachments ?? []) as { filename?: string }[]).map((a) => a.filename)).toEqual([
+      "Wedding-Day-Plan.pdf",
+    ]);
+
+    // The confirmation: to the address on the form alone, under its own
+    // subject, with no plan attached or offered, and no row on the thread.
+    const confirmations = sentTo(calls, p.email);
+    expect(confirmations).toHaveLength(1);
+    const [confirmation] = confirmations;
+    expect(confirmation.body?.to).toBe(p.email);
+    expect(confirmation.body).not.toHaveProperty("cc");
+    expect(bccOf(confirmation)).toEqual([]);
+    expect(confirmation.body?.subject).toBe(
+      `Thanks for your ${WEDDINGS.title.toLowerCase()} | Julian Perez Photography`,
+    );
+    expect(confirmation.body?.attachments ?? []).toEqual([]);
+    for (const part of [confirmation.body?.text, confirmation.body?.html]) {
+      expect(String(part)).not.toContain("PDF");
+    }
+    for (const other of [partner, planner]) {
+      expect(sentTo(calls, other), other).toEqual([]);
+      expect(ccTo(calls, other), other).toEqual([]);
+    }
+    expect((await readMessages(p.id, "kind")).map((r) => r.kind)).not.toContain("confirmation");
   });
 
   test("the client's notice about an address kept from Compose goes To the client alone, from Julian on the thread", async ({

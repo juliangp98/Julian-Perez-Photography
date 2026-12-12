@@ -100,13 +100,17 @@ test("a repeat inquiry keeps the project's first message and its assessment", as
   await request.post("/api/inquire", { data: inquiry(email) });
   const link = String((await ownerEmail(fakes))?.body?.text).match(/Draft a reply: (\S+)/)?.[1] ?? "";
 
-  // Same person, same service, a different message: the owner email assesses
-  // it, but the project keeps the first message and the first assessment.
+  // Same person, same service, a different message, without the project's
+  // link: it's held for the owner, and the owner email says so and still
+  // assesses it, but the project keeps the first message and the first
+  // assessment.
   await fakes.script({ replies: [assessment({ summary: "A question about adding an engagement session." })] });
   await request.post("/api/inquire", {
     data: { ...inquiry(email), message: "Could we add an engagement session too?" },
   });
-  expect(String((await ownerEmail(fakes))?.body?.text)).toContain("A question about adding an engagement session.");
+  const repeat = String((await ownerEmail(fakes))?.body?.text);
+  expect(repeat).toMatch(/^This inquiry came without the project's link, so it's held for you only\./);
+  expect(repeat).toContain("A question about adding an engagement session.");
 
   await adminPage.goto(new URL(link).pathname);
   await expect(adminPage.getByText("A fall wedding at a Leesburg vineyard for about 120 guests.")).toBeVisible();

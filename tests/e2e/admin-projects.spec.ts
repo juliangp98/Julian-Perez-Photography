@@ -12,8 +12,9 @@ import { newProject, patchProject, readProject, seedPeople, stampedAddress } fro
 // Cc address, a second photographer's) or the studio's own, writing nothing
 // from that save, while an unchanged email is never checked; the board's
 // search finds a project by the people beside the client; and the admin's
-// duplicate check reads the client's own projects only. The project page
-// itself is in project-page.spec.ts.
+// duplicate check reads the client's own projects only, the first in the
+// forms' order (not lost before lost, Booked or later before earlier, then the
+// newest). The project page itself is in project-page.spec.ts.
 
 // Why a new client email is refused, as the Details form shows it.
 const REFUSED = {
@@ -289,5 +290,30 @@ test.describe("the client's email and the people on the project", () => {
     expect(made.id).toBeTruthy();
     expect(made.id).not.toBe(p.id);
     expect(await readProject(made.id, "email, partner_email")).toEqual({ email: partner, partner_email: null });
+  });
+
+  test("admin create-project: with two matches the duplicate check takes the forms' order: not lost before lost, Booked or later before earlier, then the newest", async ({
+    adminRequest,
+  }) => {
+    const email = stampedAddress("duplicate order");
+    const booked = await newProject(adminRequest, "Duplicate booked", { email });
+    await patchProject(booked.id, { status: "booked" });
+    const newer = await newProject(adminRequest, "Duplicate newer", { email });
+    const duplicate = async () => {
+      const res = await adminRequest.post("/api/admin/create-project", { data: { email, serviceType: "weddings" } });
+      expect(res.status()).toBe(200);
+      return (await res.json()).duplicate;
+    };
+
+    // The Booked one, older as it is.
+    expect(await duplicate()).toMatchObject({ id: booked.id, as: "client" });
+    // Neither Booked: the newest.
+    await patchProject(booked.id, { status: "proposal-sent" });
+    expect(await duplicate()).toMatchObject({ id: newer.id, as: "client" });
+    // Lost goes last, however far it had come.
+    await patchProject(booked.id, { status: "contract-signed" });
+    expect(await duplicate()).toMatchObject({ id: booked.id });
+    await patchProject(booked.id, { status: "lost" });
+    expect(await duplicate()).toMatchObject({ id: newer.id });
   });
 });

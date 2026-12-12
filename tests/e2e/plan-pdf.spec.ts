@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { newProject, readProject } from "./support/test-store";
+import { formKeyFor } from "./support/auth-secret";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { BLOB_STORE_HOST } from "./support/blob";
 import { PLAN_PDFS, PLAN_PDF_PREFIX, PLAN_PDF_ROUTE, planPdfFor, planPdfKey } from "../../src/lib/plan-pdfs";
@@ -25,7 +26,9 @@ import {
 // under its subject once it has one; the owner's alert keeps its own, with
 // Reply-To the project's reply address when a project holds the answers (the
 // client's without one), and a footer saying where an answer goes. The
-// redirects from the old plan routes are checked in uploads.spec.ts.
+// redirects from the old plan routes are checked in uploads.spec.ts. The
+// weddings walk opens the project's keyed link, so its answers are trusted
+// there and applied as sent.
 
 test.describe("the plan table", () => {
   test("weddings and films have a plan; nothing else does", () => {
@@ -271,14 +274,16 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   ]) {
     expect((await adminRequest.post("/api/admin/send-email", { data: { projectId: p.id, ...data } })).status()).toBe(200);
   }
+  // The project's keyed link: what the project knows wins over the address,
+  // and a package is never carried, so the walk picks one on the form.
   const { reply, answers } = await submitQuestionnaire(page, "weddings", {
     project: p.id,
+    key: formKeyFor(p.id),
     fullName: p.name,
     email: p.email,
     phone: "(703) 555-0177",
     partnerFullName: "E2E Partner",
     bookingStatus: "I'm already booked, let's plan",
-    package: "Still deciding",
   });
   expect(reply).toEqual({ ok: true, attachedToProject: true, planEmailed: true });
   // The required checkbox group was answered by ticking one box.

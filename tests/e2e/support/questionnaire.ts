@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { getQuestionnaire, missingRequired, type Field } from "../../../src/lib/questionnaires";
 
 // Walking a questionnaire without coupling to the exact schema: the shared
 // details are prefilled through the address, and a generic filler satisfies
@@ -103,3 +104,33 @@ export const portraitureForm = (email: string, project: string) => ({
     locationPreference: "Outdoor only",
   } as Record<string, string>,
 });
+
+// A questionnaire as the form posts it to /api/questionnaire, with every
+// required question answered the way the form would, one at a time, so a
+// question an earlier answer reveals is answered too. `who` is the details
+// section as submitted, and any answer to set; `project` and `key` are the
+// link's, when it names a project.
+const answerFor = (f: Field): string | string[] => {
+  if (f.type === "checkbox") return [f.options?.[0] ?? "E2E"];
+  if (f.type === "date") return "2027-05-02";
+  if (f.type === "time") return "12:00";
+  if (f.type === "number") return "1";
+  if (f.type === "package") return "Still deciding";
+  return f.options?.[0] ?? "E2E test";
+};
+export function completeQuestionnaire(
+  slug: string,
+  project: string | undefined,
+  who: Record<string, string>,
+  key?: string,
+) {
+  const q = getQuestionnaire(slug)!;
+  const answers: Record<string, string | string[]> = { phone: "(703) 555-0177", eventDate: "2027-05-02", ...who };
+  for (let i = 0; i < 500; i++) {
+    const missing = missingRequired(q, answers);
+    if (!missing) break;
+    answers[missing.field.id] = answerFor(missing.field);
+  }
+  expect(missingRequired(q, answers)).toBeNull();
+  return { service: slug, hp_company: "", ...(project ? { project } : {}), ...(key ? { key } : {}), answers };
+}

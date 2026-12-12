@@ -294,6 +294,59 @@ test("a held reply from the client shows until it's checked, confirmed, answered
   ]);
 });
 
+// Questionnaire answers that came without the project's link onto a project
+// that already had answers are held for the owner (questionnaire_pending_at).
+// Their row shows on any project, a closed one's too, until they're accepted
+// or discarded, or the row is marked handled; a newer held set is a new row.
+test("answers held for review show on any project, closed or not, until handled, and a newer set shows again", () => {
+  const at = "2026-11-24T15:00:00.123+00:00";
+  const waiting = { status: "booked", questionnaireSnapshot: "{}", questionnairePendingAt: at };
+  expect(one(waiting)).toEqual([
+    {
+      projectId: "p",
+      projectName: "Test project",
+      rule: "questionnaire-review",
+      key: `questionnaire-review:${at}`,
+      reason: "Questionnaire answers came without the link, review them (yesterday)",
+      due: "2026-11-24",
+      action: { label: "Review", href: "/admin/projects/p#held-answers" },
+    },
+  ]);
+  // Held in the studio's evening: due on the day they came there.
+  expect(one({ ...waiting, questionnairePendingAt: "2026-11-25T02:30:00Z" })[0]).toMatchObject({
+    reason: "Questionnaire answers came without the link, review them (yesterday)",
+    due: "2026-11-24",
+  });
+  // A closed project keeps it, beside its follow-up, longest waiting first.
+  for (const status of ["archived", "lost", "declined"]) {
+    expect(one({ ...waiting, status, followUpAt: TODAY }).map((r) => r.rule), status).toEqual([
+      "questionnaire-review",
+      "follow-up",
+    ]);
+  }
+  // Nothing held, or a time that can't be read: no row.
+  expect(one({ status: "booked", questionnaireSnapshot: "{}" })).toEqual([]);
+  expect(one({ ...waiting, questionnairePendingAt: "not a time" })).toEqual([]);
+  // Marked handled stays gone; snoozed comes back on its day; a newer set is
+  // a new row.
+  const key = `questionnaire-review:${at}`;
+  expect(one({ ...waiting, todayDismissed: { [key]: "handled" } })).toEqual([]);
+  expect(one({ ...waiting, todayDismissed: { [key]: "2026-11-28" } })).toEqual([]);
+  expect(one({ ...waiting, todayDismissed: { [key]: TODAY } })).toHaveLength(1);
+  const newer = "2026-11-25T09:00:00.456+00:00";
+  expect(
+    one({ ...waiting, questionnairePendingAt: newer, todayDismissed: { [key]: "handled" } }),
+  ).toMatchObject([{ rule: "questionnaire-review", key: `questionnaire-review:${newer}`, due: TODAY }]);
+  // The morning email carries it, with its link on the site's address.
+  expect(morningEmail(one(waiting), TODAY)?.items).toEqual([
+    {
+      title: "Test project",
+      text: "Questionnaire answers came without the link, review them (yesterday)",
+      link: { label: "Review", href: `${SITE_URL}/admin/projects/p#held-answers` },
+    },
+  ]);
+});
+
 // The morning email lists the day's rows, in the board's order, on the
 // site's own address, with no names in the subject or preview.
 test("the morning email lists the day's rows in order, with links on the site's address", () => {
@@ -968,4 +1021,62 @@ test("a held reply from the client is on the board until it's checked, confirmed
   });
   await page.goto("/admin/projects");
   await expect(row).toHaveCount(0);
+});
+
+// Answers held for review are on the board from the read every project list
+// makes (listClients), on an open and on a closed project alike. Marking the
+// row handled hides it and leaves the answers held, for the project page's
+// Accept or Discard.
+test("answers held for review are on the board for an open and an archived project, and handling the row leaves them held", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const stamp = Date.now();
+  const open = await newProject(adminRequest, `review-${stamp}`);
+  const closed = await newProject(adminRequest, `review-shut-${stamp}`);
+  const at = new Date(Date.now() - 60_000).toISOString();
+  const held = {
+    questionnaire_pending: JSON.stringify({ fullName: "E2E Held", gettingReady: "Yes" }),
+    questionnaire_pending_service: "weddings",
+    questionnaire_pending_at: at,
+  };
+  await patchProject(open, { status: "booked", questionnaire_snapshot: JSON.stringify({ gettingReady: "No" }), ...held });
+  await patchProject(closed, { status: "archived", ...held });
+  // The time as the store gives it back, which the row's key carries.
+  const storedAt = async (id: string) => String((await readProject(id, "questionnaire_pending_at")).questionnaire_pending_at);
+  const openAt = await storedAt(open);
+  expect(Date.parse(openAt)).toBe(Date.parse(at));
+
+  await page.goto("/admin/projects");
+  const list = page.getByRole("region", { name: "Today" });
+  const task = (tag: string) =>
+    list
+      .getByRole("listitem")
+      .filter({ hasText: `E2E Today ${tag}` })
+      .getByRole("listitem")
+      .filter({ hasText: "Questionnaire answers came without the link" });
+  const reason = `Questionnaire answers came without the link, review them (${dayAgo(studioDayOf(at), studioToday())})`;
+  for (const [tag, id] of [
+    [`review-${stamp}`, open],
+    [`review-shut-${stamp}`, closed],
+  ]) {
+    await expect(task(tag)).toHaveCount(1);
+    await expect(task(tag)).toContainText(reason);
+    await expect(task(tag).getByRole("link", { name: "Review" })).toHaveAttribute("href", `/admin/projects/${id}#held-answers`);
+  }
+
+  // Marked handled under its own key: gone from the board, the answers still
+  // held. (Pressed again until the page is live, so the press reaches it.)
+  const row = task(`review-${stamp}`);
+  await expect(async () => {
+    if (await row.count()) await row.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    await expect(row).toHaveCount(0, { timeout: 3_000 });
+  }).toPass();
+  expect(await readProject(open, "today_dismissed, questionnaire_pending, questionnaire_pending_at")).toEqual({
+    today_dismissed: { [`questionnaire-review:${openAt}`]: "handled" },
+    questionnaire_pending: held.questionnaire_pending,
+    questionnaire_pending_at: openAt,
+  });
+  await expect(task(`review-shut-${stamp}`)).toHaveCount(1);
 });

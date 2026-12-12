@@ -47,6 +47,9 @@ test("inquiry form: a venue named as the source reaches the owner email", async 
   expect(String(email.body?.text)).toContain("Referral:  Venue: Foxchase Manor");
 });
 
+// Every case is from one address, so after the first each is a repeat on its
+// project without the link, held for the owner; its alert still names the
+// source.
 test("inquire: each detail-capable source carries its detail; a channel-only one drops it", async ({
   request,
   fakes,
