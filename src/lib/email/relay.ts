@@ -80,7 +80,6 @@ import {
 } from "@/lib/message-visibility";
 import {
   copyColumnsPresent,
-  ensureReplyToken,
   fileOverGmail,
   findMessageByKey,
   findProjectByMessageIds,
@@ -108,7 +107,7 @@ import {
   type ThreadProject,
   type UnsettledSend,
 } from "@/lib/messages";
-import { describeEmailFailure, EmailError, sendEmail, type OutgoingEmail } from "./send";
+import { describeEmailFailure, EmailError, projectReplyAddress, sendEmail, type OutgoingEmail } from "./send";
 import { emailOwner, ownerAddress } from "./notify";
 import { alertsAddress, ownerAddresses, resendFrom, studioAddresses, type OwnerSettings } from "./email-helpers";
 import { BrandedEmailLayout, PipelineEmailTemplate } from "./email-templates";
@@ -119,6 +118,7 @@ import { cleanMailHtml } from "./mail-html";
 import {
   alertFromName,
   alertSenderName,
+  answerReachesLine,
   clientFirst,
   partnerFirst,
   peopleNames,
@@ -153,7 +153,6 @@ import {
   messageIds,
   parseForwarded,
   quotesAlert,
-  replyAddress,
   senderVerdict,
   singleSender,
   storedFrom,
@@ -1802,10 +1801,8 @@ export async function forwardToOwner(
     const emailed = audience.to !== "portal" && !!own && !answersAlert(m.subject);
     subject = `Re: ${current ?? (emailed ? own : label)}`;
     // Who an answer reaches (a relay with nobody reached): the couple in To,
-    // the Cc list in Cc.
-    const reaches = threadRecipients(people);
-    const couple = peopleNames(people, reaches.to) || first;
-    const everyone = peopleNames(people, reaches.to, reaches.cc) || first;
+    // the Cc list in Cc (answerReachesLine names them all).
+    const couple = peopleNames(people, threadRecipients(people).to) || first;
     // The client's answer to a people notice.
     const about =
       (audience.to === "client" || audience.to === "client-held") && !partner ? noticeAnswered(read.rows, m) : undefined;
@@ -1822,9 +1819,12 @@ export async function forwardToOwner(
                 ? `${first}${ALERT_FRAGMENTS.answeredNote}${about}:`
                 : `${name} replied on ${label}:`;
     if (about) aboveLast = `Take ${about}${ALERT_FRAGMENTS.takeOffFirst}`;
-    lastLine = `${ALERT_FRAGMENTS.replyGoesTo}${everyone} from the studio address, on the thread.`;
-    const token = await ensureReplyToken(project.id);
-    replyTo = token ? replyAddress(token) : undefined;
+    lastLine = answerReachesLine(people);
+    // A failed token read fails the alert rather than send it without the
+    // reply address its last line names. The caller decides what follows:
+    // the webhook's retry sends it again; the portal and confirmed-files
+    // paths report it.
+    replyTo = await projectReplyAddress(project.id, route, { rethrow: true });
     headers = threadHeaders(threadReferences(read.rows, { to: "owner", senderId: m.messageId }, people));
     fromName = alertFromName(name, held);
   }

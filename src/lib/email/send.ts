@@ -298,21 +298,30 @@ type Envelope = { replyTo?: string; headers?: Record<string, string>; subject?: 
 // kept when it can be. `withCc` says the email goes out with a Cc.
 async function threadEnvelope(thread: NonNullable<OutgoingEmail["thread"]>, withCc: boolean): Promise<Envelope> {
   const [replyTo, conversation] = await Promise.all([
-    threadReplyTo(thread.projectId),
+    projectReplyAddress(thread.projectId, "email/send"),
     threadConversation(thread, withCc),
   ]);
   return { replyTo, ...conversation };
 }
 
-async function threadReplyTo(projectId: string): Promise<string | undefined> {
+// A project's reply address (reply+<token>@ on the inbound domain), its
+// token made on first use. Every email and alert that names it reads it here:
+// thread sends, the alerts in the couple's conversation and the form alerts.
+// Undefined with no inbound domain, store or project. A token read that fails
+// is reported at warning under `route` and answers undefined, or, with
+// `rethrow`, is thrown for the caller to fail on, so an alert that names the
+// reply address never goes without it.
+export async function projectReplyAddress(
+  projectId: string,
+  route: string,
+  { rethrow = false }: { rethrow?: boolean } = {},
+): Promise<string | undefined> {
   try {
     const token = await ensureReplyToken(projectId);
     return token ? replyAddress(token) : undefined;
   } catch (err) {
-    Sentry.captureException(err, {
-      tags: { route: "email/send", stage: "thread" },
-      level: "warning",
-    });
+    if (rethrow) throw err;
+    Sentry.captureException(err, { tags: { route, stage: "reply-token" }, level: "warning" });
     return undefined;
   }
 }

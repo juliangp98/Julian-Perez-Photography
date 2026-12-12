@@ -12,7 +12,7 @@
 // module reaches the mail parser.
 
 import { CC_FULL, CC_MAX } from "./people-limits";
-import { addressOf, plainAddress } from "./email/inbound";
+import { addressOf, mailKey, plainAddress } from "./email/inbound";
 import type { StudioMatch } from "./email/email-helpers";
 import type { ThreadPeople, ThreadPerson } from "./email/thread-mail";
 
@@ -21,8 +21,12 @@ export { CC_FULL, CC_MAX };
 // What the people are read from: a project record (the admin's full read,
 // the portal's projection or the thread's light read). Every field is
 // optional, so a read from before the people columns existed reads as the
-// client and the second photographers alone.
+// client and the second photographers alone. The project's id and the email
+// it was started from (sourceMailId, the admin's one-project read alone)
+// give the founding row's key.
 export type PeopleRecord = {
+  id?: string | null;
+  sourceMailId?: string | null;
   email?: string | null;
   clientName?: string | null;
   partnerEmail?: string | null;
@@ -32,8 +36,10 @@ export type PeopleRecord = {
   collaboratorEmails?: readonly unknown[] | null;
 };
 
-// The people as projectPeople gives them: the Cc list is always a list.
-export type ProjectPeople = ThreadPeople & { cc: string[] };
+// The people as projectPeople gives them: the Cc list is always a list, and
+// on a project an email to julian@ started, the key that email's own row
+// holds on its thread (isFoundingRow in src/lib/message-visibility.ts).
+export type ProjectPeople = ThreadPeople & { cc: string[]; foundingKey?: string };
 
 // Who an address is on a project.
 export type PersonRole = "client" | "partner" | "photographer" | "cc";
@@ -56,7 +62,9 @@ function person(email: string, name?: string | null): ThreadPerson {
 // name), the partner (its partner email and partner name, only when an
 // address is saved), the Cc list (its addresses, bare and once each) and the
 // second photographers (each collaborator, with the name the owner gave them
-// when there is one, then any address only the address list holds).
+// when there is one, then any address only the address list holds). With the
+// record's id and the email it was started from, the founding row's key
+// (mailKey: the project's own key for that email).
 export function projectPeople(record: PeopleRecord): ProjectPeople {
   const photographers = new Map<string, ThreadPerson>();
   for (const c of record.collaborators ?? []) {
@@ -77,6 +85,7 @@ export function projectPeople(record: PeopleRecord): ProjectPeople {
     ...(partnerEmail ? { partner: person(partnerEmail, record.partnerName) } : {}),
     cc,
     photographers: [...photographers.values()],
+    ...(record.id && record.sourceMailId ? { foundingKey: mailKey(record.id, record.sourceMailId) } : {}),
   };
 }
 

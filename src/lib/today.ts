@@ -303,6 +303,22 @@ export function todayRows(
     .sort((a, b) => a.due.localeCompare(b.due) || a.projectName.localeCompare(b.projectName));
 }
 
+// One project's rows on the board, under its name once.
+export type TodayGroup = { projectId: string; projectName: string; rows: TodayRow[] };
+
+// The rows grouped by project, for the board: each project where its most
+// urgent row falls in the list's order, its rows in that order. The morning
+// email keeps the flat list.
+export function groupTodayRows(rows: readonly TodayRow[]): TodayGroup[] {
+  const groups = new Map<string, TodayGroup>();
+  for (const row of rows) {
+    const group = groups.get(row.projectId);
+    if (group) group.rows.push(row);
+    else groups.set(row.projectId, { projectId: row.projectId, projectName: row.projectName, rows: [row] });
+  }
+  return [...groups.values()];
+}
+
 // The morning email: the day's rows, in the board's order, each with its one
 // thing to do. Links are on the site's own address, since the daily job may
 // reach the site at another. Only each row's project name, reason and action

@@ -856,9 +856,12 @@ export const ALERT_FRAGMENTS = {
   heldForReview: ALERT_SUBJECTS.held,
   // The line every alert and notice ends with, before its admin link.
   openThread: "Open the thread: ",
-  // Footers: "… it goes to <first> from the studio address, on the thread."
-  // and "… it goes to <name> only."
+  // Footers: "… it goes to <everyone> from the studio address, on the
+  // thread." (answerReachesLine) and "… it goes to <name> only."
   replyGoesTo: "Reply to this email and it goes to ",
+  // The form alerts' footer on reply+, after the line above: "… without Cc
+  // or Bcc. Gmail's Cc or Bcc would send them this whole email."
+  copyOnProject: "To copy someone in, add them under Who gets the emails on the project first, then reply without Cc or Bcc.",
   // A held sender's first line, the held details and the notice's reason.
   couldNotVerify: "Resend couldn't verify it",
   // A second photographer's first line.

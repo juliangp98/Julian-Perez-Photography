@@ -4,19 +4,22 @@
 // Julian's own alerts and the second photographer's invite: the note to the
 // client when a partner or a Cc address is saved on their project (on the
 // thread, to the client alone), and the partner's portal invite (from the
-// alerts sender, to the partner alone, never on the thread).
+// alerts sender, to the partner alone, never on the thread). Also where an
+// answer to a form's alert goes, and the footer that says so.
 
 import { render } from "@react-email/components";
+import * as Sentry from "@sentry/nextjs";
 import {
   BrandedEmailLayout,
   NotificationEmailTemplate,
   type NotificationItem,
 } from "./email-templates";
-import { sendEmail, type SendResult } from "./send";
+import { projectReplyAddress, sendEmail, type SendResult } from "./send";
 import type { OwnerSettings } from "./email-helpers";
-import { PARTNER_INVITE_SUBJECT } from "./inbound";
-import { clientFirst } from "./thread-mail";
+import { ALERT_FRAGMENTS, PARTNER_INVITE_SUBJECT } from "./inbound";
+import { answerReachesLine, clientFirst, type ThreadPeople } from "./thread-mail";
 import { getSiteSettings } from "@/lib/content";
+import { getThreadProject, threadPeople } from "@/lib/messages";
 import { clientProjectLabel } from "@/lib/project-name";
 
 // Where the owner's alerts go: INQUIRY_TO, else the studio address in Sanity.
@@ -65,6 +68,83 @@ export async function emailOwner(email: {
     text,
     ...(email.idempotencyKey ? { idempotencyKey: email.idempotencyKey } : {}),
   });
+}
+
+// Where Julian's answer to a form's alert (a new inquiry, a questionnaire)
+// goes, and who it reaches:
+//   - "thread": a project holds the submission and has a reply address
+//     (projectReplyAddress), so the answer goes to reply+ and the relay sends
+//     it on to the project's people;
+//   - "client": a project holds it, but there is no reply address, so the
+//     answer goes straight to the client;
+//   - "none": no project holds it (the store failed or isn't set up), so the
+//     answer goes straight to the client.
+// `people` are who an answer on reply+ reaches, else the client alone.
+export type FormAlertReply = {
+  // The alert's Reply-To.
+  replyTo: string;
+  via: "thread" | "client" | "none";
+  people: Pick<ThreadPeople, "client" | "partner" | "cc">;
+};
+
+// Reads a form alert's reply address and the project's people together, so a
+// route can start it right after its record write and let it overlap other
+// waits. A people read that throws is reported at warning, under `route`, and
+// leaves the client alone named; the reply address it found is kept. Never
+// throws.
+export async function formAlertReply(
+  projectId: string | null,
+  client: { name?: string; email: string },
+  route: string,
+): Promise<FormAlertReply> {
+  const name = client.name?.trim();
+  const alone = { client: name ? { email: client.email, name } : { email: client.email } };
+  if (!projectId) return { replyTo: client.email, via: "none", people: alone };
+  const [address, people] = await Promise.all([
+    projectReplyAddress(projectId, route),
+    getThreadProject(projectId)
+      .then((project) => (project ? threadPeople(project) : alone))
+      .catch((err: unknown) => {
+        Sentry.captureException(err, { tags: { route, stage: "reply-people" }, level: "warning" });
+        return alone;
+      }),
+  ]);
+  return address
+    ? { replyTo: address, via: "thread", people }
+    : { replyTo: client.email, via: "client", people: alone };
+}
+
+// The lines a form's alert ends with, in its HTML and at the end of its text,
+// naming only what the alert holds: `assessment` for the inquiry's (whether
+// an AI assessment is in it), `files` for the questionnaire's (whether it
+// lists uploaded files).
+export function formAlertFooter(
+  reply: FormAlertReply,
+  holds: { assessment: boolean } | { files: boolean },
+): string[] {
+  if (reply.via === "thread") {
+    return [
+      answerReachesLine(reply.people),
+      `${ALERT_FRAGMENTS.copyOnProject} Gmail's Cc or Bcc would send them this whole email.`,
+    ];
+  }
+  const name = clientFirst(reply.people.client);
+  if (reply.via === "client") {
+    const links =
+      "assessment" in holds
+        ? holds.assessment
+          ? "the assessment and the project links"
+          : "the project links"
+        : holds.files
+          ? "the project and file links"
+          : "the project links";
+    return [`Replying goes straight to ${name} with this email quoted.`, `Take ${links} out of the quote first.`];
+  }
+  if (!("assessment" in holds)) return [`These answers aren't on a project, so replying goes straight to ${name}.`];
+  return [
+    `This inquiry isn't on a project, so replying goes straight to ${name} with this email quoted.`,
+    ...(holds.assessment ? ["Take the assessment out of the quote first."] : []),
+  ];
 }
 
 // Whether Julian is emailed about what clients do in the portal (edit their

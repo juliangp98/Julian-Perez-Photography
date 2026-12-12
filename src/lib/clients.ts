@@ -235,6 +235,13 @@ const peopleGroup: ColumnGroup = {
   match: /\b(partner_email|cc_emails)\b/,
 };
 const CC_SELECT = ", ccEmails:cc_emails";
+// The email to julian@ a project was started from: read for one project's
+// page only, where it names the founding row (projectPeople's foundingKey).
+const sourceMailGroup: ColumnGroup = {
+  present: true,
+  select: ", sourceMailId:source_mail_id",
+  match: /\bsource_mail_id\b/,
+};
 const COLUMN_GROUPS = [
   optionalGroup,
   termsGroup,
@@ -244,6 +251,7 @@ const COLUMN_GROUPS = [
   aiGroup,
   callsGroup,
   peopleGroup,
+  sourceMailGroup,
 ];
 const cols = (group: ColumnGroup) => (group.present ? group.select : "");
 
@@ -282,9 +290,10 @@ function fullSelect(): string {
     (peopleGroup.present ? CC_SELECT : "")
   );
 }
-// One project's full read, with what the AI tools saved and the call notes.
+// One project's full read, with what the AI tools saved, the call notes and
+// the email it was started from.
 function detailSelect(): string {
-  return fullSelect() + cols(aiGroup) + cols(callsGroup);
+  return fullSelect() + cols(aiGroup) + cols(callsGroup) + cols(sourceMailGroup);
 }
 // The single-project owner read — the safe projection plus the questionnaire
 // snapshot, so a signed-in client can review (and resubmit) their own answers.
@@ -1735,6 +1744,9 @@ export type ClientRecordFull = ClientRecordSafe & {
   aiResults?: AiResults;
   // Notes from calls with the client (getClientFull only).
   calls?: ProjectCalls;
+  // The email to julian@ the project was started from, as its hash
+  // (getClientFull only; absent before the column exists).
+  sourceMailId?: string;
   source?: string;
   questionnaireSnapshot?: string;
   inquiryMessage?: string;

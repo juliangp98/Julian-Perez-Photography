@@ -2,9 +2,15 @@
 // inquiry with AI, and emails the owner (the only step that can fail the
 // submission); the owner text alert and the client's email and text
 // confirmations are best-effort side effects. The owner's alert keeps its own
-// subject, with Reply-To the client's address. The client's confirmation
-// joins the project's conversation: once the thread has a subject it goes as
-// "Re: <thread subject>"; a project's first keeps its own.
+// subject. Its Reply-To is the project's reply address when a project holds
+// the inquiry, so Julian's answer from Gmail goes on the thread to the
+// project's people, else the client's address; its footer says which
+// (formAlertReply, formAlertFooter). A repeat inquiry's row keeps its first
+// alert's Resend id, so an answer to that alert after the row has moved is
+// never sent to this project's people. A repeat sent again (a retry) alerts
+// again, and that second alert's id has no column to go in. The client's confirmation joins the project's
+// conversation: once the thread has a subject it goes as "Re: <thread
+// subject>"; a project's first keeps its own.
 
 export const runtime = "nodejs";
 
@@ -20,12 +26,12 @@ import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { formatSubjectDate } from "@/lib/email/email-helpers";
 import { ALERT_SUBJECTS } from "@/lib/email/inbound";
 import { sendEmail } from "@/lib/email/send";
-import { ownerAddress } from "@/lib/email/notify";
+import { formAlertFooter, formAlertReply, ownerAddress } from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import * as Sentry from "@sentry/nextjs";
 import { sendSms } from "@/lib/sms";
 import { saveAiResult, upsertClientFromInquiry } from "@/lib/clients";
-import { recordMessage } from "@/lib/messages";
+import { findMessageByKey, recordMessage, setOwnerResendId } from "@/lib/messages";
 import { aiBasis } from "@/lib/ai/project-context";
 import { assessInquiry, shouldAlertOwner } from "@/lib/ai/assess-inquiry";
 import { draftReplyHref, triageVerdict, type InquiryTriage } from "@/lib/triage";
@@ -139,29 +145,38 @@ export const POST = defineRoute({
       });
     }
 
+    // Where an answer to the alert goes, read while the repeat is recorded and
+    // the assessment settles. Never throws.
+    const replyPromise = formAlertReply(projectId, { name: data.name, email: data.email }, "inquire");
+
     // A repeat inquiry goes on the project's thread, as the client writing,
     // so it shows on the Today list and the drafts read it; the project keeps
-    // its first inquiry. Never fails the submission.
+    // its first inquiry. Never fails the submission. Its row's id is kept for
+    // the alert's Resend id below, the row kept before included.
+    let repeatRowId: string | null = null;
     if (projectId && repeat) {
+      // The same repeat sent again (a retry after an error, a double click) is
+      // the same message, kept once.
+      const key = `inquiry-${projectId}-${aiBasis(data.message)}`;
       try {
-        await recordMessage({
-          projectId,
-          direction: "in",
-          kind: "inquiry",
-          fromAddr: data.email,
-          subject: `${ALERT_SUBJECTS.inquiry}${serviceName}`,
-          bodyText: data.message,
-          status: "received",
-          // The same repeat sent again (a retry after an error, a double
-          // click) is the same message, kept once.
-          idempotencyKey: `inquiry-${projectId}-${aiBasis(data.message)}`,
-        });
+        repeatRowId =
+          (await recordMessage({
+            projectId,
+            direction: "in",
+            kind: "inquiry",
+            fromAddr: data.email,
+            subject: `${ALERT_SUBJECTS.inquiry}${serviceName}`,
+            bodyText: data.message,
+            status: "received",
+            idempotencyKey: key,
+          })) ?? (await findMessageByKey(projectId, key))?.id ?? null;
       } catch (err) {
         Sentry.captureException(err, { tags: { route: "inquire", stage: "thread-record" }, level: "warning" });
       }
     }
 
-    const triage = await triagePromise;
+    const [triage, reply] = await Promise.all([triagePromise, replyPromise]);
+    const footer = formAlertFooter(reply, { assessment: !!triage });
     // Saved on the project, so its page shows the assessment without asking
     // again and the draft link needs nothing but the project. Only when the
     // project holds this message: a repeat inquiry keeps the first message, and
@@ -213,6 +228,8 @@ export const POST = defineRoute({
         : []),
       ...(projectUrl ? [``, `Open the project: ${projectUrl}`, `Draft a reply: ${draftReplyUrl}`] : []),
       ...(callPrepUrl ? [`Prep for the call: ${callPrepUrl}`] : []),
+      ``,
+      ...footer,
     ].join("\n");
 
     // The branded template shows the friendly source ("Venue: Foxchase Manor")
@@ -231,12 +248,14 @@ export const POST = defineRoute({
           draftReplyUrl={draftReplyUrl}
           callPrepUrl={callPrepUrl}
           projectUrl={projectUrl}
+          footer={footer}
         />
       </BrandedEmailLayout>,
     );
 
+    let alertId: string | null;
     try {
-      await sendEmail({ to: toAddress, replyTo: data.email, subject, html, text, sender: "site" });
+      ({ id: alertId } = await sendEmail({ to: toAddress, replyTo: reply.replyTo, subject, html, text, sender: "site" }));
     } catch (err: unknown) {
       Sentry.captureException(err, {
         tags: { route: "inquire", stage: "owner-email" },
@@ -249,6 +268,17 @@ export const POST = defineRoute({
           ? "Too many submissions. Wait a moment and try again."
           : `Could not send right now. Email ${settings.contactEmail} directly.`;
       return apiError(500, userMessage);
+    }
+
+    // The repeat's row keeps the alert's Resend id (only while it has none);
+    // the email.sent event then records the alert's Message-ID on it, which
+    // is how an answer to the alert finds the row, wherever it has moved.
+    if (repeatRowId && alertId) {
+      try {
+        await setOwnerResendId(repeatRowId, alertId);
+      } catch (err) {
+        Sentry.captureException(err, { tags: { route: "inquire", stage: "alert-id" }, level: "warning" });
+      }
     }
 
     // Owner text alert, fire and forget. Opt-in via INQUIRY_SMS_TO, and only

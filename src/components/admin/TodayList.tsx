@@ -1,8 +1,9 @@
 "use client";
 
-// The Today list at the top of the projects board (rows from src/lib/today.ts):
-// each row says why it's there, offers one thing to do, and can be marked
-// handled or snoozed. A follow-up row's "Mark handled" clears the follow-up
+// The Today list at the top of the projects board (rows from src/lib/today.ts),
+// one block per project (groupTodayRows): the project's name once, then each
+// of its rows, which says why it's there, offers one thing to do, and can be
+// marked handled or snoozed. A follow-up row's "Mark handled" clears the follow-up
 // and its "Snooze" moves it, only while it's still the one shown; any other
 // row is marked on the project, so the same rule firing for something new
 // shows again. Posts to /api/admin/update and refreshes the board.
@@ -14,7 +15,7 @@ import Panel from "@/components/ui/Panel";
 import Button, { buttonClass } from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { shiftDay } from "@/lib/field-format";
-import type { TodayRow } from "@/lib/today";
+import { groupTodayRows, type TodayRow } from "@/lib/today";
 
 const SNOOZE_DAYS = 3;
 
@@ -64,42 +65,59 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
         {rows.length === 0 ? (
           <p className="text-sm text-muted">Nothing needs you right now.</p>
         ) : (
-          <ul className="divide-y divide-border">
-            {rows.map((row) => {
-              const id = `${row.projectId}|${row.key}`;
-              return (
-                <li key={id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-                  <div className="min-w-0">
-                    <Link
-                      href={`/admin/projects/${row.projectId}`}
-                      className="font-medium underline-offset-4 hover:underline"
-                    >
-                      {row.projectName}
-                    </Link>
-                    <p className="text-sm text-muted">{row.reason}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Link href={row.action.href} className={buttonClass("secondary", "sm")}>
-                      {row.action.label}
-                    </Link>
-                    <Button
-                      variant="text"
-                      disabled={busy === id}
-                      onClick={() => act(row, "handled")}
-                    >
-                      Mark handled
-                    </Button>
-                    <Button
-                      variant="text"
-                      disabled={busy === id}
-                      onClick={() => act(row, "snooze")}
-                    >
-                      Snooze
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
+          // role="list" keeps the nesting for screen readers that drop it from
+          // a list styled without bullets.
+          <ul role="list" className="divide-y divide-border">
+            {groupTodayRows(rows).map((group) => (
+              <li key={group.projectId} className="py-3">
+                <Link
+                  href={`/admin/projects/${group.projectId}`}
+                  className="font-medium underline-offset-4 hover:underline"
+                >
+                  {group.projectName}
+                </Link>
+                <ul role="list" className="mt-1 space-y-2">
+                  {group.rows.map((row) => {
+                    const id = `${row.projectId}|${row.key}`;
+                    // Each task's buttons are described by its reason, since a
+                    // project can hold several of the same buttons.
+                    const reasonId = `today-${id.replace(/[^\w-]/g, "-")}`;
+                    return (
+                      <li key={id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                        <p id={reasonId} className="min-w-0 text-sm text-muted">
+                          {row.reason}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <Link
+                            href={row.action.href}
+                            aria-describedby={reasonId}
+                            className={buttonClass("secondary", "sm")}
+                          >
+                            {row.action.label}
+                          </Link>
+                          <Button
+                            variant="text"
+                            aria-describedby={reasonId}
+                            disabled={busy === id}
+                            onClick={() => act(row, "handled")}
+                          >
+                            Mark handled
+                          </Button>
+                          <Button
+                            variant="text"
+                            aria-describedby={reasonId}
+                            disabled={busy === id}
+                            onClick={() => act(row, "snooze")}
+                          >
+                            Snooze
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            ))}
           </ul>
         )}
       </Panel>

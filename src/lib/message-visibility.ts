@@ -10,10 +10,11 @@
 // alone, since its recipients can't be told apart from its Bcc, and counts
 // as him writing when it reached the client or the partner. Mail from anyone
 // else (a venue, a second photographer, a stranger) stays his alone, and
-// only the couple's own writing counts as them writing. Also how each row's
-// To and Cc line reads, where a held reply of his can still be released,
-// and which rows can move to another project. Pure, so the views, the
-// last-contact rules, the thread mail and the specs share it.
+// only the couple's own writing counts as them writing, though never the
+// email to julian@ that started the project, which is the inquiry. Also how
+// each row's To and Cc line reads, where a held reply of his can still be
+// released, and which rows can move to another project. Pure, so the views,
+// the last-contact rules, the thread mail and the specs share it.
 
 import { addressOf, ALERT_FRAGMENTS, cleanMessageId, inboundDomain, messageIds, subjectKey } from "./email/inbound";
 import type { ThreadPeople } from "./email/thread-mail";
@@ -42,8 +43,9 @@ export const OWNER_ONLY_KINDS: MessageKind[] = ["gmail"];
 export const STRANGER_DETAIL = "From an address that isn't on this project, so it's only shown to you.";
 
 // The people the visibility rules read: the client, the partner and the Cc
-// list (projectPeople in src/lib/project-people.ts).
-export type VisibilityPeople = Pick<ThreadPeople, "client" | "partner" | "cc">;
+// list (projectPeople in src/lib/project-people.ts), and, on a project an
+// email to julian@ started, the key its founding row holds (foundingKey).
+export type VisibilityPeople = Pick<ThreadPeople, "client" | "partner" | "cc"> & { foundingKey?: string };
 
 type Sender = Pick<ClientMessage, "direction" | "channel" | "kind" | "fromAddr">;
 type Recipients = Pick<ClientMessage, "toAddr" | "ccAddr">;
@@ -146,19 +148,33 @@ export function wentOutWritten(
   return wentOut(m) && (!FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, people));
 }
 
+// Whether a row is an emailed inquiry's founding row: the email to julian@
+// that started the project, filed on its thread under the project's own mail
+// key for that email (foundingKey, from the record's source_mail_id). It is
+// the inquiry, not the client writing. With no foundingKey (a form inquiry, a
+// project from before the key was kept) no row is. A row moved here keeps
+// the key of the project it was filed on, so it never is.
+export function isFoundingRow(m: Partial<Pick<ClientMessage, "idempotencyKey">>, people: VisibilityPeople): boolean {
+  return !!people.foundingKey && m.idempotencyKey === people.foundingKey;
+}
+
 // Whether a message is part of the conversation with the couple: their own
 // writing that was received (a reply from the client's or the partner's
 // address, a portal post, a repeat inquiry; see fromClient), or something
 // Julian wrote that went out to them (wentOutWritten), by email or in the
 // portal. Leaves out mail from anyone else on the thread (a Cc person
-// included), bounces, out-of-office replies held back, relays never sent,
-// filings that named neither of the couple, and the site's automatic emails.
-// Matches the client_last_contact view.
+// included), an emailed inquiry's founding row (isFoundingRow), bounces,
+// out-of-office replies held back, relays never sent, filings that named
+// neither of the couple, and the site's automatic emails. Matches the
+// client_last_contact view.
 export function isConversation(
-  m: Pick<ClientMessage, "direction" | "channel" | "kind" | "status" | "fromAddr"> & Recipients,
+  m: Pick<ClientMessage, "direction" | "channel" | "kind" | "status" | "fromAddr"> &
+    Recipients &
+    Partial<Pick<ClientMessage, "idempotencyKey">>,
   people: VisibilityPeople,
 ): boolean {
-  return m.direction === "in" ? m.status === "received" && fromClient(m, people) : wentOutWritten(m, people);
+  if (m.direction !== "in") return wentOutWritten(m, people);
+  return m.status === "received" && fromClient(m, people) && !isFoundingRow(m, people);
 }
 
 // How long Resend keeps a received email's files, counted from when it

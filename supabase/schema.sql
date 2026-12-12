@@ -548,8 +548,9 @@ grant execute on function add_gmail_copy(text, text, text, text) to service_role
 -- received message (received, so not an out-of-office notice or held mail),
 -- read by its sender's address: a portal post, a repeat inquiry or mail from
 -- the client's or the partner's address counts; a vendor's, a second
--- photographer's, a removed partner's or a Cc'd person's never does.
--- last_out_at: the owner's newest message out that actually went
+-- photographer's, a removed partner's or a Cc'd person's never does, and
+-- neither does an emailed inquiry's own email (its founding row), which is
+-- the inquiry. last_out_at: the owner's newest message out that actually went
 -- (composed here, answered from Gmail, a reply posted in the portal, or mail
 -- filed or sent from Gmail that named the client or the partner in To or Cc
 -- (a gmail row's recipients are all in to_addr); filed mail
@@ -567,6 +568,13 @@ select
       and m.status = 'received'
       and lower(trim(coalesce(substring(m.from_addr from '<([^<>]+)>\s*$'), m.from_addr)))
           in (nullif(lower(trim(r.email)), ''), nullif(lower(trim(r.partner_email)), ''))
+      -- An emailed inquiry's own email, filed under the project's mail key
+      -- for the email it was made from, is the inquiry, not the client
+      -- writing. Matches isFoundingRow in src/lib/message-visibility.ts.
+      and not (
+        coalesce(r.source_mail_id, '') <> ''
+        and coalesce(m.idempotency_key, '') = 'mail-' || r.id || '-' || r.source_mail_id
+      )
   ) as last_in_at,
   max(m.sent_at) filter (
     where m.direction = 'out'
