@@ -1000,14 +1000,21 @@ test.describe("where answers without the link land", () => {
   }) => {
     const wedding = await newProject(adminRequest, "Fallback emailed wedding");
     await patchProject(wedding.id, { source: "email" });
-    const res = await submit(keyless, engagement(undefined, { fullName: wedding.name, email: wedding.email, partnerFullName: "Sam Lane" }));
-    expect(await res.json()).toEqual(NEUTRAL);
-    const own = await projectsOf(wedding.email);
-    expect(own).toHaveLength(2);
-    const made = own.find((r) => r.id !== wedding.id)!;
-    expect(made).toMatchObject({ source: "questionnaire", service_type: "engagements-couples" });
-    expect(String(made.questionnaire_snapshot)).toContain("Sam Lane");
-    expect(own.find((r) => r.id === wedding.id)).toMatchObject({ service_type: "weddings", questionnaire_snapshot: null });
+    // An emailed project counts toward the day's email-inquiry cap, which
+    // every project in the shared store shares (email-direct.spec.ts), so
+    // this address's projects are cleared after the test.
+    try {
+      const res = await submit(keyless, engagement(undefined, { fullName: wedding.name, email: wedding.email, partnerFullName: "Sam Lane" }));
+      expect(await res.json()).toEqual(NEUTRAL);
+      const own = await projectsOf(wedding.email);
+      expect(own).toHaveLength(2);
+      const made = own.find((r) => r.id !== wedding.id)!;
+      expect(made).toMatchObject({ source: "questionnaire", service_type: "engagements-couples" });
+      expect(String(made.questionnaire_snapshot)).toContain("Sam Lane");
+      expect(own.find((r) => r.id === wedding.id)).toMatchObject({ service_type: "weddings", questionnaire_snapshot: null });
+    } finally {
+      await testStore()!.from("client_records").delete().eq("email", wedding.email);
+    }
   });
 });
 

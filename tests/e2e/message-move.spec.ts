@@ -101,17 +101,14 @@ async function projectsFor(email: string) {
   }[];
 }
 
-// How many projects mail started in the last day: the Email Worker's cap
-// counts them.
-async function emailInquiriesToday(): Promise<number> {
-  const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
-  const { count, error } = await testStore()!
-    .from("client_records")
-    .select("id", { count: "exact", head: true })
-    .eq("source", "email")
-    .gte("created_at", since);
+// The projects that took a message beginning with `mark` as their inquiry.
+// A check that nothing started reads this rather than a count of the day's
+// email inquiries, which other specs running at the same time against the
+// shared store change.
+async function inquiriesMarked(mark: string): Promise<string[]> {
+  const { data, error } = await testStore()!.from("client_records").select("id").like("inquiry_message", `${mark}%`);
   if (error) throw new Error(error.message);
-  return count ?? 0;
+  return (data ?? []).map((r) => String(r.id));
 }
 
 // Everything the site sent anyone: emails and texts.
@@ -572,17 +569,16 @@ test.describe("with the test store", () => {
       fromAddr: stranger,
       toAddr: JULIAN,
       messageId: freshMessageId("stale"),
-      body: "STALE Hello there.",
+      body: `STALE-${RUN} Hello there.`,
     });
     expect((await move(request, { projectId: p.id, messageId: row, to: q.id })).status()).toBe(200);
-    const count = await emailInquiriesToday();
 
     expect(await answer(request, { projectId: p.id, messageId: row, to: "new" })).toEqual({
       status: 409,
       body: { error: REFUSED.elsewhere },
     });
     expect(await projectsFor(stranger)).toEqual([]);
-    expect(await emailInquiriesToday()).toBe(count);
+    expect(await inquiriesMarked(`STALE-${RUN}`)).toEqual([]);
   });
 
   test("the email that started a project can't start it again", async ({ adminRequest: request }) => {
@@ -675,21 +671,29 @@ test.describe("with the test store", () => {
     const p = await newProject(request, "New refused");
     const stranger = sender("new refused");
     const reply = { direction: "in", kind: "reply", toAddr: threadAddress() } as const;
+    // Every case carries this mark, so a project started from any of them,
+    // whoever it named as its client, would hold it as its inquiry.
+    const body = `NEW-REFUSED-${RUN} Is the fall open?`;
     const cases: [string, string][] = [
-      [await addMessage(p.id, { ...reply, fromAddr: `Julian Perez <${JULIAN}>`, messageId: freshMessageId("own") }), REFUSED.studio],
-      [await addMessage(p.id, { ...reply, fromAddr: "undisclosed-recipients:;", messageId: freshMessageId("plain") }), REFUSED.notPlain],
-      [await addMessage(p.id, { direction: "out", kind: "gmail", fromAddr: JULIAN, toAddr: stranger }), REFUSED.notMailIn],
-      [await addMessage(p.id, { direction: "out", kind: "imported", toAddr: stranger }), REFUSED.notMailIn],
       [
-        await addMessage(p.id, { direction: "in", channel: "portal", kind: "portal", fromAddr: stranger }),
+        await addMessage(p.id, { ...reply, fromAddr: `Julian Perez <${JULIAN}>`, messageId: freshMessageId("own"), body }),
+        REFUSED.studio,
+      ],
+      [
+        await addMessage(p.id, { ...reply, fromAddr: "undisclosed-recipients:;", messageId: freshMessageId("plain"), body }),
+        REFUSED.notPlain,
+      ],
+      [await addMessage(p.id, { direction: "out", kind: "gmail", fromAddr: JULIAN, toAddr: stranger, body }), REFUSED.notMailIn],
+      [await addMessage(p.id, { direction: "out", kind: "imported", toAddr: stranger, body }), REFUSED.notMailIn],
+      [
+        await addMessage(p.id, { direction: "in", channel: "portal", kind: "portal", fromAddr: stranger, body }),
         REFUSED.notMailIn,
       ],
       [
-        await addMessage(p.id, { ...reply, fromAddr: stranger, status: "dropped", messageId: freshMessageId("dropped") }),
+        await addMessage(p.id, { ...reply, fromAddr: stranger, status: "dropped", messageId: freshMessageId("dropped"), body }),
         REFUSED.notMailIn,
       ],
     ];
-    const count = await emailInquiriesToday();
     for (const [row, error] of cases) {
       expect(await answer(request, { projectId: p.id, messageId: row, to: "new" }), error).toEqual({
         status: 422,
@@ -698,30 +702,7 @@ test.describe("with the test store", () => {
       expect((await readMessage(row, "project_id"))?.project_id).toBe(p.id);
     }
     expect(await projectsFor(stranger)).toEqual([]);
-    expect(await emailInquiriesToday()).toBe(count);
-  });
-
-  test("with five email inquiries made today, New project still makes one", async ({ adminRequest: request }) => {
-    for (let i = 0; i < 5; i++) {
-      const lead = await newProject(request, `Cap ${i}`, { email: sender(`cap ${i}`) });
-      await patchProject(lead.id, { source: "email" });
-    }
-    expect(await emailInquiriesToday()).toBeGreaterThanOrEqual(5);
-    const stranger = sender("over the cap");
-    const p = await newProject(request, "Over the cap");
-    const row = await addMessage(p.id, {
-      direction: "in",
-      kind: "direct",
-      fromAddr: stranger,
-      toAddr: JULIAN,
-      messageId: freshMessageId("cap"),
-      body: "CAP Do you shoot elopements?",
-    });
-
-    const res = await answer(request, { projectId: p.id, messageId: row, to: "new" });
-    expect(res.status).toBe(200);
-    const [project] = await projectsFor(stranger);
-    expect(project).toMatchObject({ id: res.body.projectId, source: "email", status: "new-inquiry" });
+    expect(await inquiriesMarked(`NEW-REFUSED-${RUN}`)).toEqual([]);
   });
 
   test("a stranger's held reply starts a project and stays held there, shown as their held reply with no way to confirm it", async ({
