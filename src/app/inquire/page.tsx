@@ -27,7 +27,8 @@ export default async function InquirePage({
 }) {
   const [sp, settings] = await Promise.all([searchParams, getSiteSettings()]);
   // A project's link (?project=&key=) opens with what it knows about the
-  // client, read here; an older link's own fields still prefill.
+  // client, read here; an older link's own fields still prefill. The form
+  // posts the key beside the project, so the inquiry is trusted there.
   const known = await knownDetails(sp.project, sp.key, "inquire");
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
@@ -67,6 +68,7 @@ export default async function InquirePage({
             defaultService={sp.service}
             discoveryCall={settings.calls.discoveryCall}
             projectId={sp.project}
+            projectKey={sp.key}
             defaultName={sp.fullName ?? known.fullName}
             defaultEmail={sp.email ?? known.email}
             defaultPhone={sp.phone ?? known.phone}

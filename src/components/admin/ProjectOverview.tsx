@@ -2,10 +2,12 @@
 // in. A lead shows the inquiry with its assessment, the call summary, and the
 // proposal with its date hold. A booked project shows what's done toward the
 // shoot, then the questionnaire with its prep brief. After the shoot, what's
-// done toward delivery. What came earlier stays below, folded. Server-rendered.
+// done toward delivery. What came earlier stays below, folded. Answers held
+// for review head the questionnaire at any stage. Server-rendered.
 
 import Link from "next/link";
 import Panel from "@/components/ui/Panel";
+import HeldAnswers, { type HeldSet } from "@/components/admin/HeldAnswers";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
 import PrepBrief from "@/components/admin/ai/PrepBrief";
 import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
@@ -58,6 +60,7 @@ export default function ProjectOverview({
   triage,
   brief,
   answerGroups,
+  held,
 }: {
   record: ClientRecordFull;
   ai: boolean;
@@ -70,6 +73,8 @@ export default function ProjectOverview({
   triage: { saved?: AiResults["triage"]; current: boolean };
   brief: { saved?: AiResults["shoot-brief"]; current: boolean };
   answerGroups: AnswerGroup[] | null;
+  // Questionnaire answers held for review, when there are.
+  held?: HeldSet;
 }) {
   const page = `/admin/projects/${record.id}`;
   // A closed project shows the stage it stopped at.
@@ -130,11 +135,14 @@ export default function ProjectOverview({
     </Panel>
   );
 
-  const questionnaireSection = record.questionnaireSnapshot ? (
+  const questionnaireSection = record.questionnaireSnapshot || held ? (
     <section className="space-y-4">
       <h2 className="font-serif text-2xl">Questionnaire</h2>
-      <QuestionnaireCallout groups={answerGroups} rawSnapshot={record.questionnaireSnapshot} />
-      {(ai || brief.saved) && record.questionnaireSnapshot.trim() && (
+      <HeldAnswers projectId={record.id} held={held} />
+      {record.questionnaireSnapshot && (
+        <QuestionnaireCallout groups={answerGroups} rawSnapshot={record.questionnaireSnapshot} />
+      )}
+      {(ai || brief.saved) && record.questionnaireSnapshot?.trim() && (
         <Panel>
           <h3 className="font-serif text-lg">Shoot prep brief</h3>
           <p className="mt-1 mb-4 text-sm text-muted">

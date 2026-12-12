@@ -36,6 +36,9 @@ export type TodayProject = {
   // (heldFromClient).
   lastHeldAt?: string;
   todayDismissed?: Record<string, string>;
+  // When questionnaire answers that came without the project's link were
+  // held for the owner's review (Accept or Discard on the project's page).
+  questionnairePendingAt?: string;
   // When the project was created: an inquiry's arrival.
   createdAt?: string;
   // Its moves, for when a lost lead was closed.
@@ -46,6 +49,7 @@ export type TodayRule =
   | "follow-up"
   | "reply"
   | "held-reply"
+  | "questionnaire-review"
   | "inquiry"
   | "hold"
   | "invoice"
@@ -106,6 +110,19 @@ function rowsFor(
       `${p.followUpNote || "Follow up"} (${when})`,
       p.followUpAt,
       { label: "Open", href: page },
+    );
+  }
+  // Questionnaire answers held for review, on any project (a closed one's
+  // too): they wait for Accept or Discard whatever the project's status. A
+  // newer held set is a new row.
+  const heldDay = dayOf(p.questionnairePendingAt);
+  if (heldDay) {
+    add(
+      "questionnaire-review",
+      `questionnaire-review:${p.questionnairePendingAt}`,
+      `Questionnaire answers came without the link, review them (${dayAgo(heldDay, today)})`,
+      heldDay,
+      { label: "Review", href: `${page}#held-answers` },
     );
   }
   // A closed project has nothing more to do, except a lost lead writing back

@@ -4,7 +4,9 @@
 // lists its files here, and serves the one whose key matches. Pure, so the
 // specs check the same rules the route applies.
 
-import type { ClientRecordSafe } from "./clients";
+import type { ClientRecordFull, ClientRecordSafe } from "./clients";
+import { documentTypeLabel } from "./labels";
+import { PLAN_PDF_PREFIX, planPdfFor } from "./plan-pdfs";
 import { fileAnswers, getQuestionnaire } from "./questionnaires";
 import {
   QUESTIONNAIRE_UPLOAD_PREFIX,
@@ -18,10 +20,11 @@ import {
 // the name it downloads under.
 export type ProjectFile = { key: string; url: string; name: string };
 
-type FilesRecord = Pick<ClientRecordSafe, "serviceType" | "documents" | "questionnaireSnapshot">;
+type FilesRecord = Pick<ClientRecordSafe, "serviceType" | "documents" | "questionnaireSnapshot"> &
+  Partial<Pick<ClientRecordFull, "questionnairePending" | "questionnairePendingService" | "questionnairePendingPdf">>;
 
 // The answers in a stored snapshot, or none when it isn't a JSON object.
-function snapshotAnswers(snapshot: string | undefined): Record<string, unknown> {
+export function snapshotAnswers(snapshot: string | undefined): Record<string, unknown> {
   if (!snapshot) return {};
   try {
     const parsed: unknown = JSON.parse(snapshot);
@@ -33,31 +36,50 @@ function snapshotAnswers(snapshot: string | undefined): Record<string, unknown> 
   }
 }
 
+// The name answers held for review give their plan PDF, where the project
+// page links it and as it downloads: its plan's name, marked as held.
+export function heldPdfName(service?: string | null): string {
+  const plan = service ? planPdfFor(service)?.label : undefined;
+  return `${plan ?? documentTypeLabel("questionnaire-pdf")} (held)`;
+}
+
+// The files in a snapshot's answers under questionnaires/, read with the
+// questionnaire of `service`, each named by its own name.
+function answerFiles(service: string | null | undefined, snapshot: string | undefined, storeHost: string | null): ProjectFile[] {
+  const q = service ? getQuestionnaire(service) : undefined;
+  return fileAnswers(q, snapshotAnswers(snapshot)).flatMap((answer) =>
+    answer.files
+      .filter((file) => isProjectFile(file.url, storeHost, [QUESTIONNAIRE_UPLOAD_PREFIX]))
+      .map((file) => ({ key: fileKey(file.url), url: file.url, name: file.name })),
+  );
+}
+
 // The files a viewer of `record` may open, in the site's own store
 // (`storeHost`): each link or file under SERVED_PREFIXES, named by its label,
 // then, with `answers`, each file in the questionnaire answers under
 // questionnaires/, named by its own name. `answers` is for the owner and a
 // second photographer; the client's own read leaves the answer files out, since
-// anyone can submit answers matched to a client's email. A key listed twice
-// serves the first.
+// anyone can submit answers matched to a client's email. `pending` is the
+// studio's alone: the answers held for review, their plan PDF under
+// client-plans/ and their files read with the questionnaire they answer. A
+// key listed twice serves the first.
 export function projectFiles(
   record: FilesRecord,
   storeHost: string | null,
-  { answers }: { answers: boolean },
+  { answers, pending = false }: { answers: boolean; pending?: boolean },
 ): ProjectFile[] {
   const files: ProjectFile[] = [];
   for (const doc of record.documents ?? []) {
     if (typeof doc?.url !== "string" || !isProjectFile(doc.url, storeHost, SERVED_PREFIXES)) continue;
     files.push({ key: fileKey(doc.url), url: doc.url, name: doc.label ?? "" });
   }
-  if (!answers) return files;
-  const q = record.serviceType ? getQuestionnaire(record.serviceType) : undefined;
-  for (const answer of fileAnswers(q, snapshotAnswers(record.questionnaireSnapshot))) {
-    for (const file of answer.files) {
-      if (!isProjectFile(file.url, storeHost, [QUESTIONNAIRE_UPLOAD_PREFIX])) continue;
-      files.push({ key: fileKey(file.url), url: file.url, name: file.name });
-    }
+  if (answers) files.push(...answerFiles(record.serviceType, record.questionnaireSnapshot, storeHost));
+  if (!pending) return files;
+  const pdf = record.questionnairePendingPdf;
+  if (typeof pdf === "string" && isProjectFile(pdf, storeHost, [PLAN_PDF_PREFIX])) {
+    files.push({ key: fileKey(pdf), url: pdf, name: heldPdfName(record.questionnairePendingService) });
   }
+  files.push(...answerFiles(record.questionnairePendingService, record.questionnairePending, storeHost));
   return files;
 }
 

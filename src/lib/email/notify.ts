@@ -5,7 +5,8 @@
 // client when a partner or a Cc address is saved on their project (on the
 // thread, to the client alone), and the partner's portal invite (from the
 // alerts sender, to the partner alone, never on the thread). Also where an
-// answer to a form's alert goes, and the footer that says so.
+// answer to a form's alert goes, the footer that says so, and what a form's
+// alert says about a submit that came without the project's link.
 
 import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
@@ -114,18 +115,48 @@ export async function formAlertReply(
     : { replyTo: client.email, via: "client", people: alone };
 }
 
+// What a questionnaire's alert says about answers that came without the
+// project's link: `held` opens the alert on answers held for review, `filled`
+// on answers that only filled a project that had none, and `footer` joins the
+// reply+ footer of a held set, since whoever sent it may not be on the
+// project.
+export const KEYLESS_ANSWERS = {
+  held: "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.",
+  filled: "These came without the project's link, so they only filled empty fields and the status didn't move.",
+  footer: "They came without the link, so whoever sent them may not be who a reply reaches.",
+} as const;
+
+// What an inquiry's alert says about a repeat inquiry that came without the
+// project's link and is held on its thread for the owner alone: `held` opens
+// the alert, and `footer` joins the reply+ footer, since whoever sent it may
+// not be on the project.
+export const KEYLESS_INQUIRY = {
+  held: "This inquiry came without the project's link, so it's held for you only. If it's theirs, confirm it on the project's thread.",
+  footer: "It came without the link, so whoever sent it may not be who a reply reaches.",
+} as const;
+
+// The other open projects a form's address could have landed on, by their
+// labels, as a form's alert names them; none when there are none.
+export function alsoOpenLine(others: readonly { label: string }[]): string | undefined {
+  return others.length ? `Also open for this address: ${others.map((o) => o.label).join(", ")}` : undefined;
+}
+
 // The lines a form's alert ends with, in its HTML and at the end of its text,
 // naming only what the alert holds: `assessment` for the inquiry's (whether
 // an AI assessment is in it), `files` for the questionnaire's (whether it
-// lists uploaded files).
+// lists uploaded files), and `held` when it's about a submit held for the
+// owner (the inquiry's KEYLESS_INQUIRY.footer or the questionnaire's
+// KEYLESS_ANSWERS.footer, on reply+ only: replying anywhere else goes to the
+// address that sent it).
 export function formAlertFooter(
   reply: FormAlertReply,
-  holds: { assessment: boolean } | { files: boolean },
+  holds: ({ assessment: boolean } | { files: boolean }) & { held?: boolean },
 ): string[] {
   if (reply.via === "thread") {
     return [
       answerReachesLine(reply.people),
       `${ALERT_FRAGMENTS.copyOnProject} Gmail's Cc or Bcc would send them this whole email.`,
+      ...(holds.held ? ["assessment" in holds ? KEYLESS_INQUIRY.footer : KEYLESS_ANSWERS.footer] : []),
     ];
   }
   const name = clientFirst(reply.people.client);

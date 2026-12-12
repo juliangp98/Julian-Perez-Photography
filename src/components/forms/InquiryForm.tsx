@@ -31,6 +31,7 @@ export default function InquiryForm({
   defaultService,
   discoveryCall,
   projectId,
+  projectKey,
   defaultName,
   defaultEmail,
   defaultPhone,
@@ -39,6 +40,9 @@ export default function InquiryForm({
   defaultService?: string;
   discoveryCall: CallLink;
   projectId?: string;
+  // The project link's key, posted beside its id, so the inquiry is trusted
+  // on that project.
+  projectKey?: string;
   defaultName?: string;
   defaultEmail?: string;
   defaultPhone?: string;
@@ -146,6 +150,7 @@ export default function InquiryForm({
       message,
       hp_company: hp,
       project: projectId,
+      key: projectKey,
     };
     if (referralDetail && v.referralOther) {
       payload.referralOther = v.referralOther;

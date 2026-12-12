@@ -200,10 +200,16 @@ export function InquiryEmailTemplate({
   draftReplyUrl,
   callPrepUrl,
   projectUrl,
+  notes = [],
   footer,
 }: {
   data: InquiryData;
   serviceName: string;
+  // What it says first, in the order given: a repeat inquiry held for the
+  // owner (KEYLESS_INQUIRY) or one that couldn't be put on the project's
+  // thread, and the address's other open projects. The text part says the
+  // same lines.
+  notes?: string[];
   // The AI assessment, when one came back in time. Owner-only.
   triage?: InquiryTriage | null;
   // The project page, when the inquiry was filed.
@@ -238,6 +244,11 @@ export function InquiryEmailTemplate({
       >
         New inquiry
       </Text>
+      {notes.map((note, i) => (
+        <Text key={i} style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>
+          {note}
+        </Text>
+      ))}
 
       {triage ? (
         <Section style={{ border: `1px solid ${BORDER}`, padding: "12px 16px", margin: "0 0 24px 0" }}>
@@ -340,8 +351,7 @@ export function QuestionnaireEmailTemplate({
   sections,
   planLabel,
   projectUrl,
-  otherProject,
-  storageNote,
+  notes = [],
   footer,
 }: {
   questionnaireTitle: string;
@@ -350,13 +360,15 @@ export function QuestionnaireEmailTemplate({
   sections: SectionBlock[];
   // The plan whose PDF is attached ("Wedding Day Plan"), when one is.
   planLabel?: string;
-  // The project the answers were saved on, when they were.
+  // The project the answers were saved on or held on, when there is one.
   projectUrl?: string;
-  // The link named another project, but the answers were saved on this one.
-  otherProject?: boolean;
-  // Where the uploaded files are when the answers couldn't be linked to a project
-  // (the rows then list their names, with no links).
-  storageNote?: string;
+  // What it says first, about where the answers went, in the order given:
+  // held for review or only filling empty fields (KEYLESS_ANSWERS), a link
+  // that named another project, the address's other open projects, held
+  // answers these replaced, and where uploads are when no project holds them
+  // (the rows then list their names, with no links). The text part says the
+  // same lines.
+  notes?: string[];
   // The lines it ends with: where an answer goes.
   footer: string[];
 }) {
@@ -375,14 +387,11 @@ export function QuestionnaireEmailTemplate({
       <Text style={{ fontSize: "13px", color: MUTED, margin: "0 0 24px 0" }}>
         {serviceTitle} · {submittedAt}
       </Text>
-      {otherProject ? (
-        <Text style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>
-          Its link named another project, so the answers were saved on this one.
+      {notes.map((note, i) => (
+        <Text key={i} style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>
+          {note}
         </Text>
-      ) : null}
-      {storageNote ? (
-        <Text style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>{storageNote}</Text>
-      ) : null}
+      ))}
       {projectUrl ? <PillButton href={projectUrl} label="Open the project" /> : null}
 
       {planLabel && (
