@@ -1,6 +1,31 @@
-import { test, expect, hasTestStore } from "./support/fixtures";
+import type { APIRequestContext } from "@playwright/test";
+import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
+import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
-import { newProject, patchProject, readProject, stampedAddress, testStore } from "./support/test-store";
+import {
+  newProject,
+  patchProject,
+  readMessage,
+  readMessages,
+  readProject,
+  stampedAddress,
+  testStore,
+} from "./support/test-store";
+
+const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
+const OWNER_PHONE = "+15555550199"; // INQUIRY_SMS_TO in playwright.config.ts
+const ownerAlert = (calls: FakeCall[]) =>
+  calls.filter((c) => c.path === "/emails" && toOf(c).includes(OWNER)).at(-1);
+const ownerText = (calls: FakeCall[]) => calls.filter((c) => c.body?.To === OWNER_PHONE).at(-1);
+// When each side last wrote, as the Today list reads it.
+const lastContact = async (projectId: string) => {
+  const { data } = await testStore()!
+    .from("client_last_contact")
+    .select("last_in_at, last_held_at")
+    .eq("project_id", projectId)
+    .maybeSingle();
+  return { last_in_at: data?.last_in_at ?? null, last_held_at: data?.last_held_at ?? null };
+};
 
 // Submits the public inquiry form and asserts the success screen. The emails
 // it sends go to the fake Resend (see playwright.config.ts).
@@ -94,17 +119,18 @@ test("inquiry form: phone / budget / date auto-format and a bad email flags", as
 
 // A second inquiry from someone already on the books: on an open project it
 // goes on the thread as the client writing (the project keeps its first
-// message); after their project was archived or completed it starts a new
-// one; a lost lead's project still takes it.
+// message), when it comes with the project's link; after their project was
+// archived or completed it starts a new one; a lost lead's project still
+// takes it, held until the owner confirms it when it came without the link.
 test.describe("a repeat inquiry", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
   // Each from its own address, so a rerun on a server still up stays under
   // the inquiry limit.
   let sent = 0;
-  const inquire = (request: import("@playwright/test").APIRequestContext, email: string, message: string) =>
+  const inquire = (request: APIRequestContext, email: string, message: string, link: { project?: string; key?: string } = {}) =>
     request.post("/api/inquire", {
-      data: { name: "E2E Repeat", email, service: "newborn", message },
+      data: { name: "E2E Repeat", email, service: "newborn", message, ...link },
       headers: { "x-forwarded-for": `10.253.${Math.floor(Math.random() * 250)}.${++sent}` },
     });
   const projects = async (email: string) => {
@@ -124,12 +150,14 @@ test.describe("a repeat inquiry", () => {
     return data ?? [];
   };
 
-  test("lands on the open project's thread as the client writing", async ({ request }) => {
+  test("with the project's link it lands on the open project's thread as the client writing", async ({ keyless, fakes }) => {
     const email = `e2e-repeat-${Date.now()}@example.com`;
-    expect((await inquire(request, email, "First message.")).status()).toBe(200);
-    expect((await inquire(request, email, "Second message, with a question.")).status()).toBe(200);
+    expect((await inquire(keyless, email, "First message.")).status()).toBe(200);
     const [p, ...rest] = await projects(email);
     expect(rest).toEqual([]);
+    const link = { project: p.id, key: formKeyFor(p.id) };
+    expect((await inquire(keyless, email, "Second message, with a question.", link)).status()).toBe(200);
+    expect((await projects(email)).map((r) => r.id)).toEqual([p.id]);
     expect(p.inquiry_message).toBe("First message.");
     expect(await inquiries(p.id)).toEqual([
       {
@@ -142,55 +170,297 @@ test.describe("a repeat inquiry", () => {
       },
     ]);
     // It counts as the client writing last.
-    const { data: contact } = await testStore()!
-      .from("client_last_contact")
-      .select("last_in_at")
-      .eq("project_id", p.id)
-      .single();
-    expect(contact?.last_in_at).toBeTruthy();
+    expect((await lastContact(p.id)).last_in_at).toBeTruthy();
     // The first message again stores nothing new, and the repeat sent again
     // (a retry, a double click) is kept once.
-    expect((await inquire(request, email, "First message.")).status()).toBe(200);
-    expect((await inquire(request, email, "Second message, with a question.")).status()).toBe(200);
+    expect((await inquire(keyless, email, "First message.", link)).status()).toBe(200);
+    expect((await inquire(keyless, email, "Second message, with a question.", link)).status()).toBe(200);
     expect(await inquiries(p.id)).toHaveLength(1);
+    // Sent again without the link, it's the row already received, so its
+    // alert isn't held.
+    expect((await inquire(keyless, email, "Second message, with a question.")).status()).toBe(200);
+    expect((await inquiries(p.id)).map((m) => m.status)).toEqual(["received"]);
+    expect(String(ownerAlert(await fakes.calls("resend"))?.body?.text)).toMatch(/^New inquiry from /);
   });
 
-  test("after an archived project it starts a new one, and a lost lead's project takes it", async ({ request }) => {
+  test("after an archived project it starts a new one, and a lost lead's project takes it, held without the link", async ({
+    keyless,
+  }) => {
     const email = `e2e-repeat-closed-${Date.now()}@example.com`;
-    await inquire(request, email, "The first time.");
+    await inquire(keyless, email, "The first time.");
     const [first] = await projects(email);
     await patchProject(first.id, { status: "archived" });
 
-    await inquire(request, email, "Back again.");
+    await inquire(keyless, email, "Back again.");
     const after = await projects(email);
     expect(after).toHaveLength(2);
     expect(after[1]).toMatchObject({ status: "new-inquiry", inquiry_message: "Back again." });
     expect(await inquiries(first.id)).toEqual([]);
 
+    // Without the link the lead's "Still interested." is held, so the Today
+    // list stays quiet about it until the owner confirms it.
     await patchProject(after[1].id, { status: "lost" });
-    await inquire(request, email, "Still interested.");
+    await inquire(keyless, email, "Still interested.");
     expect(await projects(email)).toHaveLength(2);
-    expect((await inquiries(after[1].id)).map((m) => m.body_text)).toEqual(["Still interested."]);
+    expect((await inquiries(after[1].id)).map((m) => [m.body_text, m.status])).toEqual([
+      ["Still interested.", "unverified"],
+    ]);
+    expect(await lastContact(after[1].id)).toEqual({ last_in_at: null, last_held_at: null });
+  });
+});
+
+// A repeat inquiry with neither the project's link nor the couple's sign-in
+// is held for the owner alone: it's on the project's thread for him, marked
+// held, off the Today list and the drafts and out of the portal, until he
+// presses "It's from …". Its alert, the alert's preview and the owner's text
+// say it's held, the alert is still assessed, opens the project's messages
+// with no draft offered, and its footer warns that a reply may not reach
+// whoever sent it, and the client's confirmation goes off the thread. The same text sent again with the link, or while the
+// client is signed in, is received, and a held row with that text is promoted.
+test.describe("a repeat inquiry without the project's link", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const HELD =
+    "This inquiry came without the project's link, so it's held for you only. If it's theirs, confirm it on the project's thread.";
+  const KEYLESS = "It came without the project's link, so it's shown to you only.";
+  // The line a held repeat's reply+ footer ends with.
+  const REPLY_REACH = "It came without the link, so whoever sent it may not be who a reply reaches.";
+  const CONFIRMATION = "Thanks for your inquiry | Julian Perez Photography";
+
+  let sent = 0;
+  // `request` is `keyless` for a submit with no sign-in, or the portal page's
+  // own request for one signed in as the client.
+  const inquire = (request: APIRequestContext, data: Record<string, unknown>) =>
+    request.post("/api/inquire", {
+      headers: { "x-forwarded-for": `10.251.${Math.floor(Math.random() * 250)}.${1 + (++sent % 250)}` },
+      data: { name: "Avery Lane", service: "newborn", hp_company: "", ...data },
+    });
+  // The project a first inquiry from `email` made.
+  const firstInquiry = async (request: APIRequestContext, email: string) => {
+    expect((await inquire(request, { email, message: "Our first note to you." })).status()).toBe(200);
+    const { data } = await testStore()!.from("client_records").select("id, email").eq("email", email).single();
+    return data as { id: string; email: string };
+  };
+  type Row = { id: string; direction: string; kind: string; status: string; status_detail: string | null; body_text: string; from_addr: string };
+  const rowsOf = async (projectId: string, kind: string) =>
+    (await readMessages(projectId, "id, direction, kind, status, status_detail, body_text, from_addr")).filter(
+      (m) => m.kind === kind,
+    ) as unknown as Row[];
+  const confirmationsTo = (calls: FakeCall[], email: string) =>
+    calls.filter((c) => c.path === "/emails" && toOf(c).includes(email) && String(c.body?.subject).includes("Thanks for your inquiry"));
+  const assessment = (summary: string) =>
+    JSON.stringify({
+      summary,
+      fit: "good",
+      fitReason: "Newborn sessions are a core service.",
+      urgency: "high",
+      urgencyReason: "The baby is due next month.",
+      keyDetails: ["Due next month"],
+    });
+
+  test("is held for the owner: its alert, preview and text say so, the confirmation goes off the thread, and neither Today nor the portal shows it", async ({
+    keyless,
+    fakes,
+    portalPage,
+  }) => {
+    const email = stampedAddress("inquire held");
+    await fakes.script({ replies: [assessment("A newborn session next month."), assessment("Asking to add a sibling.")] });
+    const p = await firstInquiry(keyless, email);
+
+    const message = "Could we add a sibling to the session?";
+    expect((await inquire(keyless, { email, message })).status()).toBe(200);
+    expect(await rowsOf(p.id, "inquiry")).toEqual([
+      expect.objectContaining({ direction: "in", status: "unverified", status_detail: KEYLESS, body_text: message, from_addr: email }),
+    ]);
+
+    // The alert opens with the hold and is still assessed. It opens the
+    // project's messages, where the hold is confirmed, offers no draft, and
+    // its footer says a reply may not reach whoever sent it.
+    const calls = await fakes.calls();
+    const alert = ownerAlert(calls);
+    const text = String(alert?.body?.text);
+    expect(text.split("\n")[0]).toBe(HELD);
+    expect(text).toContain("AI assessment: Good fit, high urgency");
+    expect(text).toContain("Asking to add a sibling.");
+    const opens = text.split("\n").find((line) => line.startsWith("Open the project: "));
+    expect(opens).toMatch(new RegExp(`/admin/projects/${p.id}\\?tab=messages$`));
+    expect(text).not.toContain("Draft a reply");
+    expect(text.endsWith(`\n${REPLY_REACH}`)).toBe(true);
+    const html = String(alert?.body?.html);
+    expect(html).toContain("This inquiry came without the project");
+    expect(html).toContain("Held: Good fit, high urgency. Asking to add a sibling.");
+    expect(html).toContain(`/admin/projects/${p.id}?tab=messages`);
+    expect(html).not.toContain("Draft a reply");
+    expect(html).not.toContain("compose=inquiry-reply");
+    expect(html).toContain(REPLY_REACH);
+    const sms = String(ownerText(calls)?.body?.Body);
+    expect(sms).toMatch(/^Held: New inquiry: Avery Lane/);
+    expect(sms).toContain(`/admin/projects/${p.id}?tab=messages`);
+
+    // The confirmation goes to the address alone, off the thread: the thread
+    // keeps only the first inquiry's.
+    const confirmations = confirmationsTo(calls, email);
+    expect(confirmations).toHaveLength(2);
+    expect(toOf(confirmations[1])).toEqual([email]);
+    expect(confirmations[1].body?.subject).toBe(CONFIRMATION);
+    expect(await rowsOf(p.id, "confirmation")).toHaveLength(1);
+
+    // Off the Today list: nothing counts as the client writing, and it isn't
+    // mail Today points at as held.
+    expect(await lastContact(p.id)).toEqual({ last_in_at: null, last_held_at: null });
+
+    // Out of the portal.
+    const portal = await portalPage(email);
+    await portal.goto(`/portal/projects/${p.id}`);
+    const thread = portal.getByRole("list", { name: "Messages" });
+    await expect(thread).toBeVisible();
+    await expect(thread.getByText(message)).toHaveCount(0);
+  });
+
+  test("\"It's from Avery\" confirms it: received, on the Today list as the client writing, and in the portal", async ({
+    keyless,
+    adminPage,
+    portalPage,
+  }) => {
+    const email = stampedAddress("inquire confirm");
+    const p = await firstInquiry(keyless, email);
+    const message = "Is March 10 still open?";
+    await inquire(keyless, { email, message });
+    const [row] = await rowsOf(p.id, "inquiry");
+    expect(row.status).toBe("unverified");
+
+    await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+    const held = adminPage.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: message });
+    await expect(held).toContainText("Held for review");
+    const confirmed = adminPage.waitForResponse((r) => r.url().endsWith("/api/admin/messages"), { timeout: 60_000 });
+    await held.getByRole("button", { name: "It's from Avery" }).click();
+    expect((await confirmed).status()).toBe(200);
+    await expect(adminPage.getByRole("status").filter({ hasText: "Confirmed." })).toBeVisible();
+    expect(await readMessage(row.id, "status, status_detail")).toEqual({ status: "received", status_detail: "Confirmed by you." });
+    expect((await lastContact(p.id)).last_in_at).toBeTruthy();
+
+    const portal = await portalPage(email);
+    await portal.goto(`/portal/projects/${p.id}`);
+    await expect(portal.getByRole("list", { name: "Messages" }).getByText(message)).toBeVisible();
+  });
+
+  test("a repeat with the project's link, or from the client signed in, is received, its alert not held and its confirmation on the thread", async ({
+    keyless,
+    fakes,
+    portalPage,
+  }) => {
+    const email = stampedAddress("inquire trusted");
+    const p = await firstInquiry(keyless, email);
+
+    const keyed = await inquire(keyless, { email, message: "Sent with the link.", project: p.id, key: formKeyFor(p.id) });
+    expect(keyed.status()).toBe(200);
+    expect(String(ownerAlert(await fakes.calls("resend"))?.body?.text)).not.toContain(HELD);
+
+    const signedIn = (await portalPage(email)).request;
+    expect((await inquire(signedIn, { email, message: "Sent while signed in, with no link." })).status()).toBe(200);
+    const calls = await fakes.calls();
+    expect(String(ownerAlert(calls)?.body?.text)).not.toContain(HELD);
+    expect(String(ownerText(calls)?.body?.Body)).toMatch(/^New inquiry: Avery Lane/);
+
+    expect((await rowsOf(p.id, "inquiry")).map((m) => [m.body_text, m.status])).toEqual([
+      ["Sent with the link.", "received"],
+      ["Sent while signed in, with no link.", "received"],
+    ]);
+    // Each confirmation joined the thread.
+    expect(await rowsOf(p.id, "confirmation")).toHaveLength(3);
+    expect((await lastContact(p.id)).last_in_at).toBeTruthy();
+  });
+
+  test("the same text sent without the link and then with it: the held row is promoted, and the second alert isn't held", async ({
+    keyless,
+    fakes,
+  }) => {
+    const email = stampedAddress("inquire promote");
+    const p = await firstInquiry(keyless, email);
+    const message = "Can we add a second location?";
+
+    await inquire(keyless, { email, message });
+    expect(String(ownerAlert(await fakes.calls("resend"))?.body?.text).split("\n")[0]).toBe(HELD);
+
+    expect((await inquire(keyless, { email, message, project: p.id, key: formKeyFor(p.id) })).status()).toBe(200);
+    expect(await rowsOf(p.id, "inquiry")).toEqual([
+      expect.objectContaining({ status: "received", status_detail: "Confirmed by its link.", body_text: message }),
+    ]);
+    const calls = await fakes.calls();
+    expect(String(ownerAlert(calls)?.body?.text)).not.toContain(HELD);
+    expect(String(ownerText(calls)?.body?.Body)).not.toMatch(/^Held: /);
+    expect((await lastContact(p.id)).last_in_at).toBeTruthy();
+  });
+
+  test("a wrong, empty, cut-off or mangled key, or another project's, submits without the link, never a 400", async ({
+    keyless,
+  }) => {
+    const email = stampedAddress("inquire bad key");
+    const p = await firstInquiry(keyless, email);
+    const other = await firstInquiry(keyless, stampedAddress("inquire other key"));
+    const key = formKeyFor(p.id);
+    const cases = [
+      ["", "Sent with an empty key."],
+      [key.slice(0, 10), "Sent with a cut-off key."],
+      [`zz${key.slice(2)}`, "Sent with a mangled key."],
+      [key.toUpperCase(), "Sent with the key in capitals."],
+      [formKeyFor(other.id), "Sent with another project's key."],
+    ] as const;
+    for (const [bad, message] of cases) {
+      expect((await inquire(keyless, { email, message, project: p.id, key: bad })).status(), message).toBe(200);
+    }
+    expect((await rowsOf(p.id, "inquiry")).map((m) => [m.body_text, m.status, m.status_detail])).toEqual(
+      cases.map(([, message]) => [message, "unverified", KEYLESS]),
+    );
+    expect(await rowsOf(other.id, "inquiry")).toEqual([]);
+  });
+
+  test("project A's link typed with client B's email lands on B without the link, held", async ({ keyless }) => {
+    const a = await firstInquiry(keyless, stampedAddress("inquire link a"));
+    const b = await firstInquiry(keyless, stampedAddress("inquire link b"));
+    const message = "Typed into someone else's link.";
+    expect((await inquire(keyless, { email: b.email, message, project: a.id, key: formKeyFor(a.id) })).status()).toBe(200);
+    expect((await rowsOf(b.id, "inquiry")).map((m) => [m.body_text, m.status])).toEqual([[message, "unverified"]]);
+    expect(await rowsOf(a.id, "inquiry")).toEqual([]);
+  });
+
+  test("the alert names the address's other open projects", async ({ keyless, adminRequest, fakes }) => {
+    const email = stampedAddress("inquire two open");
+    const booked = await newProject(adminRequest, "Inquire two open booked", { email });
+    const other = await newProject(adminRequest, "Inquire two open other", { email });
+    await patchProject(booked.id, { status: "booked" });
+    const label = `E2E Their other wedding ${Date.now()}`;
+    await patchProject(other.id, { project_name: label });
+
+    const message = "Which of our dates works for you?";
+    expect((await inquire(keyless, { email, service: "weddings", message })).status()).toBe(200);
+    // The Booked one took it, and the alert names the other.
+    expect((await readProject(booked.id, "inquiry_message")).inquiry_message).toBe(message);
+    expect((await readProject(other.id, "inquiry_message")).inquiry_message).toBeNull();
+    const text = String(ownerAlert(await fakes.calls("resend"))?.body?.text);
+    expect(text.split("\n")[0]).toBe(`Also open for this address: ${label}`);
+    expect(String(ownerAlert(await fakes.calls("resend"))?.body?.html)).toContain(`Also open for this address: ${label}`);
   });
 });
 
 // A questionnaire sent without a project link lands on the open project for
-// that email and service, never on a completed one.
-test("a questionnaire without a project link goes to the open project, not last year's", async ({ request }) => {
+// that email and service, never on a completed one, and fills it, since it
+// has no answers yet.
+test("a questionnaire without a project link goes to the open project, not last year's", async ({ keyless }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const email = `e2e-repeat-q-${Date.now()}@example.com`;
   const ip = () => ({ "x-forwarded-for": `10.254.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });
-  await request.post("/api/inquire", {
+  await keyless.post("/api/inquire", {
     data: { name: "E2E Again", email, service: "portraiture", message: "Last year." },
     headers: ip(),
   });
   const { data: first } = await testStore()!.from("client_records").select("id").eq("email", email).single();
   await patchProject(first!.id, { status: "complete", questionnaire_snapshot: '{"old":"answers"}' });
-  await request.post("/api/inquire", {
+  await keyless.post("/api/inquire", {
     data: { name: "E2E Again", email, service: "portraiture", message: "This year." },
     headers: ip(),
   });
-  const res = await request.post("/api/questionnaire", {
+  const res = await keyless.post("/api/questionnaire", {
     headers: ip(),
     data: {
       service: "portraiture",
@@ -222,8 +492,9 @@ test("a questionnaire without a project link goes to the open project, not last 
 // The project's link (its id) takes the partner's inquiry too: it attaches to
 // the couple's project and is read from the partner's side, so the client's
 // own name, email and phone are never filled from it, and the confirmation
-// goes to the partner alone. With no link the form matches by the sender's
-// own address only, so the partner gets a project of their own.
+// goes to the partner alone. With no link the form finds the open projects
+// the sender is the client or the partner on, so the partner's inquiry lands
+// on the couple's project, read from their side the same way.
 test.describe("the partner's inquiry", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
@@ -242,7 +513,7 @@ test.describe("the partner's inquiry", () => {
   };
 
   test("posted with the project's id and the partner's email, it attaches there; the client's empty name and phone stay empty, and the partner's name is saved", async ({
-    request,
+    keyless,
     adminRequest,
     fakes,
   }) => {
@@ -252,7 +523,7 @@ test.describe("the partner's inquiry", () => {
     await patchProject(p.id, { client_name: null, phone: null, partner_name: null });
 
     const message = "Sam here, writing for the two of us about the wedding.";
-    const res = await request.post("/api/inquire", {
+    const res = await keyless.post("/api/inquire", {
       headers: ip(),
       data: {
         name: "Sam Lane",
@@ -290,13 +561,13 @@ test.describe("the partner's inquiry", () => {
   });
 
   test("the partner's inquiry never saves the client's name as the partner's, and never replaces a saved one", async ({
-    request,
+    keyless,
     adminRequest,
   }) => {
     const partner = stampedAddress("inquire partner name");
     const p = await newProject(adminRequest, "Inquire partner name", { partner: { email: partner } });
     const post = (name: string) =>
-      request.post("/api/inquire", {
+      keyless.post("/api/inquire", {
         headers: ip(),
         data: { name, email: partner, service: "weddings", message: "About our date.", project: p.id, hp_company: "" },
       });
@@ -310,25 +581,30 @@ test.describe("the partner's inquiry", () => {
     expect(await readProject(p.id, "partner_name")).toEqual({ partner_name: "Sam Lane" });
   });
 
-  test("posted with no project, the partner's email starts a project of their own", async ({
-    request,
+  test("posted with no project, the partner's email lands on the couple's open project; the client's empty name and phone stay empty", async ({
+    keyless,
     adminRequest,
   }) => {
     const partner = stampedAddress("inquire keyless partner");
     const p = await newProject(adminRequest, "Inquire keyless", { partner: { email: partner, name: "Sam Lane" } });
+    // A project that knows only the client's address, beside the partner.
+    await patchProject(p.id, { client_name: null, phone: null });
 
     const message = "Sam here, without the project's link.";
-    const res = await request.post("/api/inquire", {
+    const res = await keyless.post("/api/inquire", {
       headers: ip(),
-      data: { name: "Sam Lane", email: partner, service: "weddings", message, hp_company: "" },
+      data: { name: "Sam Lane", email: partner, phone: "(703) 555-0123", service: "weddings", message, hp_company: "" },
     });
     expect(res.status()).toBe(200);
 
-    const own = await ownProjects(partner);
-    expect(own).toHaveLength(1);
-    expect(own[0].id).not.toBe(p.id);
-    expect(own[0].inquiry_message).toBe(message);
-    // The couple's project gained nothing.
-    expect((await readProject(p.id, "inquiry_message")).inquiry_message).toBeNull();
+    expect(await ownProjects(partner)).toEqual([]);
+    expect(await readProject(p.id, "email, client_name, phone, partner_email, partner_name, inquiry_message")).toEqual({
+      email: p.email,
+      client_name: null,
+      phone: null,
+      partner_email: partner,
+      partner_name: "Sam Lane",
+      inquiry_message: message,
+    });
   });
 });

@@ -22,7 +22,9 @@ import {
   type NextStepContext,
   type NextStepProject,
 } from "../../src/lib/next-step";
-import { dayAgo, formatHumanDate, shiftDay, studioDayOf, studioToday } from "../../src/lib/field-format";
+import { dayAgo, formatHumanDate, shiftDay, STUDIO_TIME_ZONE, studioDayOf, studioToday } from "../../src/lib/field-format";
+import { fileHref } from "../../src/lib/uploads";
+import { uniqueFile } from "./support/blob";
 import { openInvoice } from "../../src/lib/project-links";
 import { signedWebhook } from "./support/webhook-sign";
 import { bccOf, ccOf, sentTo, toOf } from "./support/inbound";
@@ -1023,6 +1025,173 @@ test("overview: a checklist toward the shoot, then toward delivery, and a closed
   await page.reload();
   await expect(page.getByText("Closed at Reserving your date", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Toward the shoot" })).toBeVisible();
+});
+
+// Questionnaire answers that came without the project's link onto a project
+// that already had answers are held for review, in their own columns. A
+// panel heads the Overview's questionnaire, above the project's own answers:
+// when they came, their plan PDF and the answers' files through the file
+// route, and Accept and Discard, each asked first. Both claim the set by the
+// time the page read, so a newer set is never acted on by mistake.
+const HELD = "/api/admin/questionnaire/held";
+const STALE = "Newer answers came in. Reload the page.";
+const HANDLED = "These answers were already handled. Reload the page.";
+const heldColumns = (answers: Record<string, unknown>, pdf: string | null, at: string) => ({
+  questionnaire_pending: JSON.stringify(answers),
+  questionnaire_pending_service: "weddings",
+  questionnaire_pending_at: at,
+  questionnaire_pending_pdf: pdf,
+});
+const heldDay = (at: string) => formatHumanDate(at, { timeZone: STUDIO_TIME_ZONE });
+const notesOf = async (id: string) =>
+  ((await readProject(id, "status_history")).status_history as { note?: string }[]).map((h) => h.note);
+
+test("held answers: the route is the owner's, a bad body is refused, and nothing held is a 409", async ({
+  keyless,
+  adminRequest,
+}) => {
+  const body = { id: "00000000-0000-0000-0000-000000000000", action: "accept", at: new Date().toISOString() };
+  const signedOut = await keyless.post(HELD, { headers: { "x-forwarded-for": "10.99.22.1" }, data: body });
+  expect(signedOut.status()).toBe(401);
+  for (const bad of [{ ...body, action: "keep" }, { id: body.id, action: "discard" }, { ...body, at: "" }]) {
+    expect((await adminRequest.post(HELD, { data: bad })).status(), JSON.stringify(bad)).toBe(400);
+  }
+  // Nothing held there, or a time that isn't one: nothing to claim, so
+  // already handled.
+  for (const data of [body, { ...body, action: "discard" }, { ...body, at: "not a time" }]) {
+    const res = await adminRequest.post(HELD, { data });
+    expect(res.status(), JSON.stringify(data)).toBe(409);
+    expect(await res.json()).toEqual({ error: HANDLED });
+  }
+});
+
+test("held answers: a panel above the project's own answers, Discard and Accept each asked first, and a newer set never acted on", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "held answers");
+  const heldPdf = uniqueFile("client-plans/", "wedding-day-plan.pdf");
+  const heldPhoto = uniqueFile("questionnaires/weddings/", "held.png");
+  await fakes.seedBlob({ url: heldPdf });
+  const own = JSON.stringify({ fullName: "E2E Page held answers", gettingReady: "No" });
+  const answers = {
+    fullName: "E2E Page held answers",
+    email: p.email,
+    gettingReady: "Yes",
+    inspirationFiles: JSON.stringify([{ url: heldPhoto, name: "held.png", size: 1 }]),
+  };
+  const at = new Date(Date.now() - 60_000).toISOString();
+  await patchProject(p.id, { status: "booked", questionnaire_snapshot: own, ...heldColumns(answers, heldPdf, at) });
+  const storedAt = async () => (await readProject(p.id, "questionnaire_pending_at")).questionnaire_pending_at;
+  const firstAt = await storedAt();
+
+  await page.goto(p.page);
+  const panel = page.locator("#held-answers");
+  // The line after an action, below the panel.
+  const status = page.locator("#held-answers-status");
+  await expect(panel.getByRole("heading", { name: "Answers held for review" })).toBeVisible();
+  await expect(panel).toContainText(`These came on ${heldDay(at)} without the project's link`);
+  await expect(panel.getByRole("link", { name: "Wedding Day Plan (held)" })).toHaveAttribute("href", fileHref(p.id, heldPdf));
+  // It heads the questionnaire, above the project's own answers.
+  const heldTop = (await panel.boundingBox())?.y ?? Infinity;
+  const ownTop = (await page.getByText("Your answers", { exact: true }).boundingBox())?.y ?? -Infinity;
+  expect(heldTop).toBeLessThan(ownTop);
+  // The answers, read with their questionnaire, each file through the file route.
+  await panel.getByText("The held answers", { exact: true }).click();
+  await expect(panel.getByText("Would you like getting-ready coverage?")).toBeVisible();
+  await expect(panel.getByRole("link", { name: "held.png" })).toHaveAttribute("href", fileHref(p.id, heldPhoto));
+  const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze();
+  expect(scan.violations).toEqual([]);
+
+  // Discard asks first; saying no changes nothing.
+  const asked: string[] = [];
+  page.once("dialog", (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await panel.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(panel).toBeVisible();
+  expect(await storedAt()).toBe(firstAt);
+  expect(asked[0]).toBe("Discard these answers? They and their PDF are deleted. This can't be undone.");
+
+  // Said yes: cleared, the project's own answers kept, the PDF deleted, the
+  // log noting it, and the line, focused, outlasting the panel.
+  page.once("dialog", (d) => void d.accept());
+  await panel.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(status.getByRole("status")).toHaveText("Discarded. The project's answers are as they were.");
+  await expect(status).toBeFocused();
+  await expect(panel).toHaveCount(0);
+  await expect(status.getByRole("status")).toBeVisible();
+  expect(
+    await readProject(
+      p.id,
+      "status, questionnaire_snapshot, questionnaire_pending, questionnaire_pending_service, questionnaire_pending_at, questionnaire_pending_pdf",
+    ),
+  ).toEqual({
+    status: "booked",
+    questionnaire_snapshot: own,
+    questionnaire_pending: null,
+    questionnaire_pending_service: null,
+    questionnaire_pending_at: null,
+    questionnaire_pending_pdf: null,
+  });
+  expect((await fakes.blobs()).map((f) => f.url)).not.toContain(heldPdf);
+  expect(await notesOf(p.id)).toContain(`Answers held on ${heldDay(at)} discarded.`);
+
+  // A set held again; newer answers replace it after the page was drawn, so
+  // Accept is refused and nothing changes.
+  const acceptedPdf = uniqueFile("client-plans/", "wedding-day-plan.pdf");
+  await patchProject(p.id, heldColumns(answers, acceptedPdf, new Date(Date.now() - 30_000).toISOString()));
+  await page.reload();
+  await expect(panel).toBeVisible();
+  const newer = new Date().toISOString();
+  await patchProject(p.id, { questionnaire_pending_at: newer });
+  page.once("dialog", (d) => void d.accept());
+  await panel.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(status.getByRole("alert")).toHaveText(STALE);
+  expect(await readProject(p.id, "status, questionnaire_snapshot")).toEqual({ status: "booked", questionnaire_snapshot: own });
+  expect(Date.parse(String(await storedAt()))).toBe(Date.parse(newer));
+
+  // Reloaded, Accept asks first, then applies the set as a trusted submit
+  // would: the answers, a booked project moved to planning, the PDF listed
+  // under its plan's name, and a note in the log.
+  await page.reload();
+  page.once("dialog", (d) => {
+    asked.push(d.message());
+    void d.accept();
+  });
+  await panel.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(status.getByRole("status")).toHaveText("Accepted. These are the project's answers now.");
+  await expect(status).toBeFocused();
+  expect(asked.at(-1)).toBe(
+    "Accept these answers? They replace the project's current answers and details, and a booked project moves to planning.",
+  );
+  await expect(panel).toHaveCount(0);
+  const accepted = (await readProject(p.id, "status, questionnaire_snapshot, questionnaire_pending_at, documents")) as {
+    status: string;
+    questionnaire_snapshot: string;
+    questionnaire_pending_at: string | null;
+    documents: { type?: string; label?: string; url?: string }[];
+  };
+  expect(accepted).toMatchObject({ status: "planning", questionnaire_snapshot: JSON.stringify(answers), questionnaire_pending_at: null });
+  expect(accepted.documents.filter((d) => d.url === acceptedPdf)).toEqual([
+    expect.objectContaining({ type: "questionnaire-pdf", label: "Wedding Day Plan" }),
+  ]);
+  expect(await notesOf(p.id)).toContain(`Answers held on ${heldDay(newer)} accepted.`);
+
+  // A set with no plan PDF: Discard asks without naming one.
+  await patchProject(p.id, heldColumns(answers, null, new Date().toISOString()));
+  await page.reload();
+  page.once("dialog", (d) => {
+    asked.push(d.message());
+    void d.dismiss();
+  });
+  await panel.getByRole("button", { name: "Discard", exact: true }).click();
+  await expect.poll(() => asked.at(-1)).toBe("Discard these answers? They're deleted. This can't be undone.");
+  await expect(panel).toBeVisible();
 });
 
 test("Already sent moves the project on as the email would, and Mark handled settles a message", async ({

@@ -14,6 +14,7 @@
 import { SignJWT, errors, jwtVerify } from "jose";
 import { CONTENT_TABS, PROJECT_TABS } from "./admin-tabs";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
+import { RECORD_ID_PATTERN } from "./record-id";
 import { FILE_KEY_PATTERN } from "./uploads";
 
 export const SESSION_COOKIE = "jpp_portal_session";
@@ -30,7 +31,8 @@ export type SessionClaims = { email: string };
 // A magic link may also carry the portal page to open after signing in.
 export type MagicClaims = SessionClaims & { next?: string };
 
-const PROJECT_ID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+// A project's id in a path (record-id.ts).
+const PROJECT_ID = RECORD_ID_PATTERN;
 
 // The pages sign-in may return to: the projects list, one project's page by its
 // id, and one of a project's files (/files/<id>/<key>, the file route's own

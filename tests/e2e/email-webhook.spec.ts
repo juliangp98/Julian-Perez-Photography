@@ -279,15 +279,12 @@ test("webhook: mail to an address with no project token is ignored", async ({ re
 // The release and confirm route: owner-only, and only for a well-formed body.
 // What it does with one is in the tests below.
 test("held messages: release and confirm refuse a request without a session, or with a bad body", async ({
-  playwright,
-  baseURL,
+  keyless,
   adminRequest,
 }) => {
   const body = { action: "confirm", projectId: crypto.randomUUID(), messageId: crypto.randomUUID() };
-  const anonymous = await playwright.request.newContext({ baseURL });
   // The first request to the route; under the dev server it compiles first.
-  expect((await anonymous.post("/api/admin/messages", { data: body, timeout: 110_000 })).status()).toBe(401);
-  await anonymous.dispose();
+  expect((await keyless.post("/api/admin/messages", { data: body, timeout: 110_000 })).status()).toBe(401);
   for (const bad of [
     { ...body, action: "delete" },
     { ...body, messageId: "not-a-uuid" },
@@ -5278,6 +5275,7 @@ test.describe("Julian's answers to the form alerts on reply+", () => {
   test("an answer to a questionnaire alert on a booked project reaches the couple and the Cc list under the thread's subject", async ({
     adminRequest,
     fakes,
+    keyless,
   }) => {
     const partner = stampedAddress("partner");
     const planner = stampedAddress("planner");
@@ -5294,13 +5292,19 @@ test.describe("Julian's answers to the form alerts on reply+", () => {
       ...FIRST_BUILD,
     });
     expect(opened.status(), await opened.text()).toBe(200);
-    const res = await adminRequest.post("/api/questionnaire", {
+    // Posted without the link and with no cookies, as a visitor does, onto a
+    // project with no answers: they fill it, and the alert opens by saying
+    // so. Julian's answer still reaches the couple.
+    const res = await keyless.post("/api/questionnaire", {
       headers: { "x-forwarded-for": formIp() },
       data: portraitureForm(p.email, p.id),
       ...FIRST_BUILD,
     });
     expect(res.status(), await res.text()).toBe(200);
     const alert = await formAlert(fakes, "questionnaire");
+    expect(textOf(alert).split("\n")[0]).toBe(
+      "These came without the project's link, so they only filled empty fields and the status didn't move.",
+    );
     const thread = await replyAddressOf(p.id);
     expect(alert.body?.reply_to).toBe(thread.replyAddress);
     expect(textOf(alert)).toContain("Reply to this email and it goes to E2E, Sam and the Cc list from the studio address, on the thread.");

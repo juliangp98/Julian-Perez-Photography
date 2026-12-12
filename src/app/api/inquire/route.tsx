@@ -5,12 +5,26 @@
 // subject. Its Reply-To is the project's reply address when a project holds
 // the inquiry, so Julian's answer from Gmail goes on the thread to the
 // project's people, else the client's address; its footer says which
-// (formAlertReply, formAlertFooter). A repeat inquiry's row keeps its first
-// alert's Resend id, so an answer to that alert after the row has moved is
-// never sent to this project's people. A repeat sent again (a retry) alerts
-// again, and that second alert's id has no column to go in. The client's confirmation joins the project's
-// conversation: once the thread has a subject it goes as "Re: <thread
-// subject>"; a project's first keeps its own.
+// (formAlertReply, formAlertFooter). When the form's address had other open
+// projects it could have landed on, the alert names them.
+//
+// A submit is trusted on the project it lands on when it posts that
+// project's key beside its id, or the poster is signed in to the portal as
+// its client or partner (upsertClientFromInquiry decides, from keyFor and the
+// portal session). A repeat inquiry trusted there joins the thread as the
+// client writing, and promotes a held row with the same text. One without
+// the link is held for the owner alone (KEYLESS_INQUIRY_DETAIL) until he
+// confirms it: the alert, its preview and the owner text say it's held, the
+// alert opens the project's messages and offers no draft, its footer warns
+// that a reply may not reach whoever sent it, and the client's confirmation
+// goes off the thread. A repeat that couldn't be put on the project's thread
+// says so instead. A repeat's row keeps its
+// first alert's Resend id, so an answer to that alert after the row has moved
+// is never sent to this project's people. A repeat sent again (a retry)
+// alerts again, and that second alert's id has no column to go in. The
+// client's confirmation otherwise joins the project's conversation: once the
+// thread has a subject it goes as "Re: <thread subject>"; a project's first
+// keeps its own.
 
 export const runtime = "nodejs";
 
@@ -26,12 +40,16 @@ import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { formatSubjectDate } from "@/lib/email/email-helpers";
 import { ALERT_SUBJECTS } from "@/lib/email/inbound";
 import { sendEmail } from "@/lib/email/send";
-import { formAlertFooter, formAlertReply, ownerAddress } from "@/lib/email/notify";
+import { KEYLESS_INQUIRY, alsoOpenLine, formAlertFooter, formAlertReply, ownerAddress } from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import * as Sentry from "@sentry/nextjs";
 import { sendSms } from "@/lib/sms";
-import { saveAiResult, upsertClientFromInquiry } from "@/lib/clients";
-import { findMessageByKey, recordMessage, setOwnerResendId } from "@/lib/messages";
+import { saveAiResult, upsertClientFromInquiry, type OtherProject, type TrustedBy } from "@/lib/clients";
+import { findMessageByKey, promoteHeldInquiry, recordMessage, setOwnerResendId } from "@/lib/messages";
+import { INQUIRY_CONFIRMED, KEYLESS_INQUIRY_DETAIL } from "@/lib/message-visibility";
+import { getSession } from "@/lib/auth-cookies";
+import { keyFor } from "@/lib/form-key";
+import { formKeyField } from "@/lib/questionnaire-input";
 import { aiBasis } from "@/lib/ai/project-context";
 import { assessInquiry, shouldAlertOwner } from "@/lib/ai/assess-inquiry";
 import { draftReplyHref, triageVerdict, type InquiryTriage } from "@/lib/triage";
@@ -43,6 +61,10 @@ import { settleWithin } from "@/lib/settle-within";
 // How long a submission waits for the AI assessment. Past it the owner email
 // goes out without one (the project page's "Assess this inquiry" still works).
 const TRIAGE_WAIT_MS = 8_000;
+
+// The first line of the owner's alert on a repeat inquiry that couldn't be
+// put on the project's thread.
+const OFF_THREAD_LINE = "This inquiry couldn't be added to the project's thread, so it's only in this email.";
 
 const schema = z.object({
   name: z.string().min(1).max(200),
@@ -58,6 +80,9 @@ const schema = z.object({
   // Optional id of a manually-created project this inquiry should attach to
   // (from a completion link). Validated against the email server-side.
   project: z.string().max(100).optional().or(z.literal("")),
+  // That link's key (formKeyField): with it the submit is trusted on the
+  // project. An empty or mangled one submits keyless.
+  key: formKeyField,
   // Honeypot — should be empty (named hp_company to avoid collision with
   // legitimate "company" fields in questionnaires like corporate-headshots)
   hp_company: z.string().max(0).optional().or(z.literal("")),
@@ -118,9 +143,14 @@ export const POST = defineRoute({
     // inbox, even if the owner email then fails. It comes first so the owner
     // email can link to the project and the confirmation can start its thread.
     // A store failure (or an unconfigured store) never fails the submission.
+    // Trust is the posted key, when it's the posted project's, and the
+    // poster's portal sign-in.
+    const trust = { keyFor: keyFor(data.project || undefined, data.key), sessionEmail: (await getSession())?.email };
     let projectId: string | null = null;
     let messageStored = false;
     let repeat = false;
+    let trusted: TrustedBy | undefined;
+    let others: OtherProject[] = [];
     try {
       const filed = await upsertClientFromInquiry({
         name: data.name,
@@ -133,11 +163,14 @@ export const POST = defineRoute({
         referral: referral || undefined,
         message: data.message,
         projectId: data.project || undefined,
+        trust,
       });
       projectId = filed?.id ?? null;
       messageStored = !!filed?.messageStored;
       // A second inquiry on a project that already holds a first one.
       repeat = !!filed?.existed && !filed.messageStored && !!data.message.trim();
+      trusted = filed?.trusted;
+      others = filed?.others ?? [];
     } catch (err) {
       Sentry.captureException(err, {
         tags: { route: "inquire", stage: "client-record" },
@@ -149,34 +182,56 @@ export const POST = defineRoute({
     // the assessment settles. Never throws.
     const replyPromise = formAlertReply(projectId, { name: data.name, email: data.email }, "inquire");
 
-    // A repeat inquiry goes on the project's thread, as the client writing,
-    // so it shows on the Today list and the drafts read it; the project keeps
-    // its first inquiry. Never fails the submission. Its row's id is kept for
-    // the alert's Resend id below, the row kept before included.
+    // A repeat inquiry goes on the project's thread, as the client writing.
+    // Trusted, it's received, so it shows on the Today list and the drafts
+    // read it, and a held row with the same text is promoted. Without the
+    // link it's held for the owner alone until he confirms it. The project
+    // keeps its first inquiry. Never fails the submission. Its row's id is
+    // kept for the alert's Resend id below, the row kept before included.
+    // `held` follows the row: true only when a held row was written or read
+    // back on this project, so a keyless retry of a row already received
+    // isn't held. A repeat with no row on this project (`offThread`: the
+    // write or the read back failed) says so in the alert.
     let repeatRowId: string | null = null;
+    let held = false;
     if (projectId && repeat) {
       // The same repeat sent again (a retry after an error, a double click) is
       // the same message, kept once.
       const key = `inquiry-${projectId}-${aiBasis(data.message)}`;
       try {
-        repeatRowId =
-          (await recordMessage({
-            projectId,
-            direction: "in",
-            kind: "inquiry",
-            fromAddr: data.email,
-            subject: `${ALERT_SUBJECTS.inquiry}${serviceName}`,
-            bodyText: data.message,
-            status: "received",
-            idempotencyKey: key,
-          })) ?? (await findMessageByKey(projectId, key))?.id ?? null;
+        repeatRowId = await recordMessage({
+          projectId,
+          direction: "in",
+          kind: "inquiry",
+          fromAddr: data.email,
+          subject: `${ALERT_SUBJECTS.inquiry}${serviceName}`,
+          bodyText: data.message,
+          idempotencyKey: key,
+          ...(trusted ? { status: "received" as const } : { status: "unverified" as const, statusDetail: KEYLESS_INQUIRY_DETAIL }),
+        });
+        if (repeatRowId) held = !trusted;
+        else {
+          const kept = await findMessageByKey(projectId, key);
+          repeatRowId = kept?.id ?? null;
+          held = !!kept && kept.direction === "in" && kept.status === "unverified";
+          if (kept && held && trusted && kept.kind === "inquiry") {
+            // Promoted, or no longer held here (confirmed or moved meanwhile).
+            try {
+              await promoteHeldInquiry(projectId, kept.id, INQUIRY_CONFIRMED[trusted.by]);
+              held = false;
+            } catch (err) {
+              Sentry.captureException(err, { tags: { route: "inquire", stage: "promote" }, level: "warning" });
+            }
+          }
+        }
       } catch (err) {
         Sentry.captureException(err, { tags: { route: "inquire", stage: "thread-record" }, level: "warning" });
       }
     }
+    const offThread = !!projectId && repeat && !repeatRowId;
 
     const [triage, reply] = await Promise.all([triagePromise, replyPromise]);
-    const footer = formAlertFooter(reply, { assessment: !!triage });
+    const footer = formAlertFooter(reply, { assessment: !!triage, held });
     // Saved on the project, so its page shows the assessment without asking
     // again and the draft link needs nothing but the project. Only when the
     // project holds this message: a repeat inquiry keeps the first message, and
@@ -195,16 +250,26 @@ export const POST = defineRoute({
         });
       }
     }
-    const projectUrl = projectId ? `${originOf(req)}/admin/projects/${projectId}` : undefined;
-    const draftReplyUrl = projectUrl ? draftReplyHref(projectUrl) : undefined;
+    const projectPage = projectId ? `${originOf(req)}/admin/projects/${projectId}` : undefined;
+    // A held repeat opens on the project's messages, where it's confirmed,
+    // and offers no draft: it isn't the client's word yet.
+    const projectUrl = projectPage && held ? `${projectPage}?tab=messages` : projectPage;
+    const draftReplyUrl = projectPage && !held ? draftReplyHref(projectPage) : undefined;
     // The discovery-call guide for this project, for when a call is booked.
-    const callPrepUrl = projectUrl ? `${projectUrl}?tab=call` : undefined;
+    const callPrepUrl = projectPage ? `${projectPage}?tab=call` : undefined;
 
     // Include the event date in the subject when supplied — makes triage
     // easier when multiple inquiries for the same service land in a row.
     const subject = `${ALERT_SUBJECTS.inquiry}${serviceName}, ${data.name}${formatSubjectDate(data.eventDate)}${referralLabel ? ` [via: ${referralLabel}]` : ""}`;
+    // What the alert opens with, in its HTML and its text: that the repeat is
+    // held or couldn't be put on the thread, and the other open projects the
+    // form's address could have landed on.
+    const notes = [held ? KEYLESS_INQUIRY.held : offThread ? OFF_THREAD_LINE : undefined, alsoOpenLine(others)].filter(
+      (note): note is string => !!note,
+    );
     const empty = "—";
     const text = [
+      ...notes.flatMap((note) => [note, ``]),
       `New inquiry from ${settings.siteName}`,
       ``,
       `Name:      ${data.name}`,
@@ -226,7 +291,8 @@ export const POST = defineRoute({
             [triage.fitReason, triage.urgencyReason].filter(Boolean).join(" "),
           ]
         : []),
-      ...(projectUrl ? [``, `Open the project: ${projectUrl}`, `Draft a reply: ${draftReplyUrl}`] : []),
+      ...(projectUrl ? [``, `Open the project: ${projectUrl}`] : []),
+      ...(draftReplyUrl ? [`Draft a reply: ${draftReplyUrl}`] : []),
       ...(callPrepUrl ? [`Prep for the call: ${callPrepUrl}`] : []),
       ``,
       ...footer,
@@ -234,11 +300,12 @@ export const POST = defineRoute({
 
     // The branded template shows the friendly source ("Venue: Foxchase Manor")
     // rather than the internal slug. Its preheader, which an inbox or lock
-    // screen shows under the subject, leads with the verdict when there is one.
+    // screen shows under the subject, leads with the verdict when there is one,
+    // after "Held: " on a held repeat.
     const emailData = { ...data, referral: referral || undefined };
-    const preview = triage
-      ? `${triageVerdict(triage)}. ${triage.summary}`
-      : `New inquiry from ${data.name}: ${serviceName}`;
+    const preview = `${held ? "Held: " : ""}${
+      triage ? `${triageVerdict(triage)}. ${triage.summary}` : `New inquiry from ${data.name}: ${serviceName}`
+    }`;
     const html = await render(
       <BrandedEmailLayout preview={preview}>
         <InquiryEmailTemplate
@@ -248,6 +315,7 @@ export const POST = defineRoute({
           draftReplyUrl={draftReplyUrl}
           callPrepUrl={callPrepUrl}
           projectUrl={projectUrl}
+          notes={notes}
           footer={footer}
         />
       </BrandedEmailLayout>,
@@ -288,7 +356,7 @@ export const POST = defineRoute({
       try {
         await sendSms(
           ownerPhone,
-          ownerAlertText({ name: data.name, serviceName, eventDate: data.eventDate, referralLabel, triage, message: data.message, projectUrl }),
+          ownerAlertText({ held, name: data.name, serviceName, eventDate: data.eventDate, referralLabel, triage, message: data.message, projectUrl }),
         );
       } catch (err) {
         Sentry.captureException(err, {
@@ -299,6 +367,10 @@ export const POST = defineRoute({
     }
 
     // Client confirmation email — fire and forget; don't fail the submission.
+    // A held repeat's goes off the thread, so it never joins a conversation
+    // its sender may not be part of; so does a keyless repeat that couldn't
+    // be put on the thread.
+    const confirmOnThread = !!projectId && !held && !(offThread && !trusted);
     try {
       const confirmHtml = await render(
         <BrandedEmailLayout preview="Thanks for reaching out. I'll be in touch soon.">
@@ -308,7 +380,9 @@ export const POST = defineRoute({
       await sendEmail({
         replyTo: settings.contactEmail,
         to: data.email,
-        ...(projectId ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } } : {}),
+        ...(projectId && confirmOnThread
+          ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } }
+          : {}),
         subject: "Thanks for your inquiry | Julian Perez Photography",
         html: confirmHtml,
         text: `Thank you, ${data.name.split(" ")[0]}. Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.\n\nJulian Perez Photography\njulianperezphotography.com`,
@@ -344,8 +418,10 @@ export const POST = defineRoute({
 
 // The owner's text: who, what, when and the channel, the verdict, and a
 // one-line summary (or the opening of the message when there's no assessment),
-// trimmed to fit sendSms's 320-character cap with the sign-off intact.
+// trimmed to fit sendSms's 320-character cap with the sign-off intact. A held
+// repeat's begins "Held: ".
 function ownerAlertText(m: {
+  held: boolean;
   name: string;
   serviceName: string;
   eventDate?: string;
@@ -355,7 +431,7 @@ function ownerAlertText(m: {
   projectUrl?: string;
 }): string {
   const date = formatSubjectDate(m.eventDate).replace(/^ \((.*)\)$/, "$1");
-  const head = [`New inquiry: ${m.name}`, m.serviceName, date, m.referralLabel && `via ${m.referralLabel}`]
+  const head = [`${m.held ? "Held: " : ""}New inquiry: ${m.name}`, m.serviceName, date, m.referralLabel && `via ${m.referralLabel}`]
     .filter(Boolean)
     .join(" · ");
   const verdict = m.triage ? ` (${triageVerdict(m.triage)})` : "";

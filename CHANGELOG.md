@@ -56,12 +56,39 @@ Setting `INQUIRY_SMS_TO` (the owner's own number) adds an **owner text** for the
 
 Schema-driven planning forms at `/questionnaire/[service]`, defined by the `Questionnaire → Section → Field` tree in `src/lib/questionnaires.ts`. Field types: `text`, `textarea`, `email`, `tel`, `date`, `time`, `number`, `select`, `radio`, `checkbox`, and `package` (resolves at render-time from `services[slug].packages` so package lists never drift from pricing).
 
-- Drafts autosave to `localStorage` and clear on successful submit.
+- Drafts autosave to `localStorage` and clear on successful submit. A project's form saves under its own key (`questionnaire-draft-<slug>:<projectId>`), and takes the service's draft once, only when its email answer is the address the form opened with.
 - URL query-params prefill fields so clients can land on a partly-filled form from a post-booking email link.
 - The wedding form's **sunset session time auto-defaults** to the ideal golden-hour start. Once the event date and a venue are filled in, a client-side effect calls `/api/sun`, which geocodes the venue via Places Text Search (New) (`geocodeAddress` in `src/lib/places.ts`, reusing `GOOGLE_PLACES_API_KEY`), looks up its IANA timezone (`tz-lookup`), computes the real sunset there (`suncalc`), and returns a start time ~25 min before it in the venue's own local clock. It only fills an empty field while the question is shown, so a manual choice is never overwritten, and soft-fails to no prefill whenever the venue can't be resolved.
 - Conditional `showIf` branches hide/show follow-up fields; the server validates against the same schema so anything hidden on the client is also optional on the server. `showIf` matches against checkbox (array) values by membership, which lets a checked option reveal its own follow-up fields — the wedding questionnaire's "Vendors & coordination" section uses this so checking a vendor type opens a contact box for it.
 - The wedding questionnaire captures photography style preference (with an "Other" free-text branch), engagement-session preferences (shown only for packages that include one), a structured **ceremony type** (religious / civil / cultural / hybrid) and **cultural-traditions** prompt, expected ceremony length, an outdoor-ceremony weather-backup plan, vendor contacts by type, and photo-sharing consent (full / none / per-channel-and-type partial). The ceremony-type and cultural questions mirror the wedding-films questionnaire so a hybrid couple sees the same questions on both forms.
 - `/api/plan-pdf` renders a plan PDF of the wedding or wedding films questionnaire for editor / client review, and the submit stores and emails the same PDF (see "Plan PDFs").
+
+**Answers held for review.** The questionnaire and inquiry forms post the link's key, and the routes decide trust on the project the submission lands on:
+- **What trusts:** the key of that project (`keyFor` in `src/lib/form-key.ts`, which trusts only the project it was made for), or a portal session whose address is that project's client or partner.
+- **Trusted answers** apply as before: the snapshot, the synced fields, Booked moving to planning, and the plan PDF listed and attached. They also clear any held set.
+- **Keyless answers onto a project that already has answers are held.** They go in `questionnaire_pending`, with their service, time and stored PDF, written in one statement (`hold_answers`). The project changes in nothing but `updated_at`.
+- **Keyless answers onto a project with none** fill it in one write guarded on the snapshot still being blank: empty synced fields only, and no status move.
+
+Julian reviews held answers on the project's Overview (`HeldAnswers`, Accept or Discard through `POST /api/admin/questionnaire/held`), and Today shows a "questionnaire-review" row for them, closed projects included.
+- **Accept** claims the set first (`take_held_answers`, guarded by the time the page showed). It applies the set under its own service, and writes only while the project hasn't changed since it read it.
+- **Discard** deletes the held PDF.
+
+Held answers are the studio's alone:
+- They sit in their own column group, read only by the owner's detail read.
+- Their files open for Julian alone (`projectFiles`' `pending` flag).
+- Their PDF counts as linked, and is deleted with its project.
+
+What the sender sees:
+- Every keyless submission gets the same neutral answer and thank-you line ("I'll add these to your project."), so the response never says whether an address has a project or whether it had answers.
+- The confirmation of held answers carries no PDF and stays off the thread.
+- The alert of held answers is marked "[Held for review]", and its footer warns that whoever sent them may not be who a reply reaches.
+
+Without the link, the forms pick the address's open project, as client or partner (`landFormProject`, a form-only ranking that leaves julian@ mail's order alone):
+- **Order:** the service's projects first; not lost before lost; their own before ones they're the partner on; Booked or later first; then the newest. A project the address emailed in with no service yet comes last.
+- **The partner:** a partner's submit never fills the client's own fields.
+- **The alert** names the other open candidates. `findDuplicateProject` takes the same order.
+
+After a trusted submit, a bundle sibling the trusting address has a project for links to that project's keyed form. On a keyed link, what the project knows wins over the address's query, and a package is never carried.
 
 ## Journal (Sanity CMS)
 
@@ -387,6 +414,12 @@ The studio address is julian@julianperezphotography.com (`CONTACT_EMAIL`), route
 **Julian's Gmail mail files itself.** Mail Julian sends from Gmail as julian@ goes out through Resend, which reports each send to the webhook (`email.sent`); the site's own sends carry a `sent_by=site` tag, so an untagged send from his address is his. Gmail hands Resend one email per recipient, so the copies are grouped on Gmail's own id (`X-Gmail-Original-Message-ID`) into one `gmail` row that keeps every copy's Resend id and Message-ID (`copy_resend_ids`, `copy_message_ids`, each later copy added in one statement by `add_gmail_copy`), and a reply or a delivery event finds the row through any copy. It files on the project its reply ids name, else the couple's, a Cc list's or a past client's (`gmailProject` in `src/lib/email/gmail-filing.ts`). To, Cc and Bcc can't be told apart in Resend's copies, so every gmail row and its recipients are shown to Julian alone, never in the portal; it counts as him writing (Today, the drafter) when a copy went to the client or the partner. Each copy's bounce or complaint adds one note and one alert naming its address. Mail that also went to a thread address is that path's, and mail to no one on a project (a vendor alone, a vacation reply to Cloudflare's forwarding address) isn't filed. A daily stage pages Resend's list back to its last complete run (30 days the first time), files any send the webhook missed, and fills Message-IDs still missing on site sends and alerts. Mail written in a mail client also keeps a cleaned copy of its HTML (`body_html`: allowlisted tags and links only, quotes, form keys and sign-in tokens removed; nothing displays it yet).
 
 **Answers to the form alerts go through the thread.** The inquiry and questionnaire alerts set Reply-To to the project's reply address once a project holds the submission (`formAlertReply` and `formAlertFooter` in `src/lib/email/notify.ts`; one `projectReplyAddress` in `src/lib/email/send.ts` reads the token for every send and alert, and the relay's own alerts fail rather than go without it). So a Gmail answer passes `ownerReply`'s quote cut and `quotesAlert` before anything reaches the client, and the AI assessment, the admin links and a questionnaire's file links stay Julian's. Their footer, in the HTML and the text, comes in three states: with the reply address it names who an answer reaches (`answerReachesLine`, the sentence the relay's alerts end with) and asks that anyone else be added under Who gets the emails rather than copied in Gmail, whose Cc or Bcc would get the whole alert (the first sentence is one of `ALERT_FRAGMENTS`); on a project with no reply address it says replying goes straight to the client and names what to take out of the quote; with no project it says so. A repeat inquiry's row keeps its first alert's Resend id, so an answer to that alert after the row moved to another project isn't sent.
+
+**A repeat inquiry without the link is held.** A form inquiry onto a project that already holds one is recorded `unverified` when it came without the project's key or the couple's session ("It came without the project's link, so it's shown to you only."), so it stays off Today, out of the drafts and out of the portal:
+- **The alert:** it still carries the assessment, opens with a held line, links to the thread, and drops "Draft a reply". The owner's text begins "Held: ".
+- **The confirmation** goes off the thread.
+- **Confirming it:** "It's from <client>" confirms it (`canConfirm` and `confirmMessage` take kind `inquiry`).
+- **A later trusted send:** the same text sent with the link or while signed in promotes the held row ("Confirmed by its link." or "Confirmed by sign-in.").
 
 **An emailed inquiry starts its thread.** A stranger's email to julian@ that becomes a new inquiry is filed on the new project as its founding row, through the same `fileRow` the Worker's filing uses (`src/lib/email/direct.ts`): its subject, text, cleaned HTML, Message-ID and attachment names, under the project's mail key for that email. The first Compose send, relay or draft reads "Re: <their subject>" with their Message-ID as In-Reply-To, and Julian's Gmail answer finds the project by it. The row is the inquiry, not the client writing: `isFoundingRow` (the people's `foundingKey`, `mail-<project>-<source_mail_id>`) keeps it out of `isConversation`, and the `client_last_contact` view leaves it out of `last_in_at`, so Today, the next step and the drafter still read "New inquiry". A moved row keeps the key of the project it came from, so projects made by "New project from this message" read as before. A create call that failed after its insert carries on with the project its email made; a row write that fails answers 500 and the Worker's second try writes it through `fileOn`, which on the project the email made writes a missing row (`hasMailRow` looks for the email's mail key anywhere) and always answers "duplicate". Only the delivery whose row write is its own asks for the assessment (`assessLater`), so two deliveries at once assess once. The couple's reads carry no message keys.
 

@@ -40,9 +40,11 @@ import {
 import {
   canConfirm,
   canRelease,
+  CONFIRMABLE_KINDS,
   FILED_OUT_KINDS,
   isConversation,
   isFoundingRow,
+  KEYLESS_INQUIRY_DETAIL,
   peopleNotices,
   reachedCouple,
   releaseTarget,
@@ -1051,6 +1053,29 @@ test.describe("held messages the owner can act on", () => {
     expect(canConfirm({ ...reply, kind: "direct", fromAddr: PLANNER, statusDetail: STRANGER_DETAIL }, PEOPLE)).toBe(false);
     // Taken off since: nobody's.
     expect(canConfirm({ ...reply, fromAddr: PARTNER }, { ...PEOPLE, partner: undefined })).toBe(false);
+  });
+
+  test("Confirm: a repeat inquiry held for coming without the project's link, from the couple", () => {
+    const inquiry = {
+      direction: "in" as const,
+      kind: "inquiry" as const,
+      status: "unverified" as const,
+      fromAddr: CLIENT,
+      statusDetail: KEYLESS_INQUIRY_DETAIL,
+    };
+    expect(CONFIRMABLE_KINDS).toEqual(["reply", "direct", "inquiry"]);
+    // The form's one email: the single-sender rule is the reply's alone.
+    expect(canConfirm(inquiry, PEOPLE)).toBe(true);
+    expect(canConfirm({ ...inquiry, singleSender: false }, PEOPLE)).toBe(true);
+    expect(canConfirm({ ...inquiry, fromAddr: PARTNER.toUpperCase() }, PEOPLE)).toBe(true);
+    expect(canConfirm({ ...inquiry, kind: "reply" }, PEOPLE)).toBe(false);
+    // Received already (sent with the link, or confirmed), going out, a portal
+    // post, or from nobody on the project now.
+    expect(canConfirm({ ...inquiry, status: "received" }, PEOPLE)).toBe(false);
+    expect(canConfirm({ ...inquiry, direction: "out" }, PEOPLE)).toBe(false);
+    expect(canConfirm({ ...inquiry, kind: "portal" }, PEOPLE)).toBe(false);
+    expect(canConfirm({ ...inquiry, fromAddr: "stranger@evil.test" }, PEOPLE)).toBe(false);
+    expect(canConfirm({ ...inquiry, fromAddr: PARTNER }, { ...PEOPLE, partner: undefined })).toBe(false);
   });
 
   test("filed mail the client was copied on is theirs to see", () => {

@@ -1,6 +1,8 @@
 // POST /api/admin/delete-project: owner-only. Permanently deletes one project:
 // first the files the site stored for it (its uploads and plan PDFs in the
-// site's own Blob store, src/lib/uploads.ts), one after another, then its row.
+// site's own Blob store, src/lib/uploads.ts, the plan PDF of answers held for
+// review among them, as documentsOf lists it), one after another, then its
+// row.
 // A file another project still lists, or one storage knows by another address,
 // stays without holding the delete up. A file that couldn't be deleted keeps
 // the project (502), so deleting again picks up where this one stopped. With

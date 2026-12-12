@@ -4,11 +4,12 @@
 // token and streams it back.
 //
 // Who may open what follows the portal's own read rules: the owner, signed in
-// to the admin, opens any of a project's files; a portal session opens what
-// getProjectForViewer gives that email (the project's client or partner its
-// links and files, a second photographer the kinds meant for them plus the
-// questionnaire uploads they shoot from). Anyone else, an unknown key and a file storage no
-// longer has all get the same 404. A visitor with no session is sent to sign
+// to the admin, opens any of a project's files, those of answers held for
+// review included; a portal session opens what getProjectForViewer gives
+// that email (the project's client or partner its links and files, a second
+// photographer the kinds meant for them plus the questionnaire uploads they
+// shoot from), never a held answer's. Anyone else, an unknown key and a file
+// storage no longer has all get the same 404. A visitor with no session is sent to sign
 // in, and comes back here.
 //
 // A plain GET handler, like the verify routes: defineRoute is for JSON POSTs.
@@ -25,6 +26,7 @@ import {
   getClientFull,
   getProjectForViewer,
   isRecordId,
+  type ClientRecordFull,
   type ClientRecordSafe,
 } from "@/lib/clients";
 import { disposition, projectFiles, servedType } from "@/lib/project-files";
@@ -63,17 +65,18 @@ async function viewerOf(): Promise<Viewer | null> {
   return session ? { kind: "portal", email: session.email } : null;
 }
 
-// The project as the viewer may see it, and whether its questionnaire answers'
-// files are theirs to open: the owner's and a second photographer's are, the
-// couple's own aren't, since anyone can submit answers matched to a client's
-// email. Throws when the store can't be read.
-async function projectFor(
-  viewer: Viewer,
-  projectId: string,
-): Promise<{ record: ClientRecordSafe | null; answers: boolean }> {
-  if (viewer.kind === "studio") return { record: await getClientFull(projectId), answers: true };
+// What a viewer reads of a project to find its files (projectFiles).
+type Viewed = { record: ClientRecordFull | ClientRecordSafe | null; answers: boolean; pending: boolean };
+
+// The project as the viewer may see it, whether its questionnaire answers'
+// files are theirs to open, and whether the answers held for review are: the
+// owner's and a second photographer's answers are, the couple's own aren't,
+// since anyone can submit answers matched to a client's email; held answers
+// are the owner's alone. Throws when the store can't be read.
+async function projectFor(viewer: Viewer, projectId: string): Promise<Viewed> {
+  if (viewer.kind === "studio") return { record: await getClientFull(projectId), answers: true, pending: true };
   const viewed = await getProjectForViewer(projectId, viewer.email);
-  return { record: viewed?.record ?? null, answers: viewed?.viewerRole === "collaborator" };
+  return { record: viewed?.record ?? null, answers: viewed?.viewerRole === "collaborator", pending: false };
 }
 
 export async function GET(
@@ -98,17 +101,17 @@ export async function GET(
     return NextResponse.redirect(signIn);
   }
 
-  let project: { record: ClientRecordSafe | null; answers: boolean };
+  let project: Viewed;
   try {
     project = await projectFor(viewer, projectId);
   } catch (err) {
     Sentry.captureException(err, { tags: { route: "files", stage: "record" } });
     return refusal(502, FAILED);
   }
-  const { record, answers } = project;
+  const { record, answers, pending } = project;
   if (!record) return refusal(404, NOT_FOUND);
 
-  const file = projectFiles(record, storeHost, { answers }).find((f) => f.key === key);
+  const file = projectFiles(record, storeHost, { answers, pending }).find((f) => f.key === key);
   if (!file) return refusal(404, NOT_FOUND);
 
   let stored: StoredFile | null;

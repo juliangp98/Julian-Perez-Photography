@@ -2,14 +2,16 @@
 // inquiry form for a project with no service yet). With the right key, the
 // form opens with what the project already knows about the client, read here
 // on the server, so their email and phone never ride in the address, where
-// logs and analytics would keep them. The key is derived from the project id
-// and AUTH_SECRET; without the secret there's no key, and the form opens
-// empty but still attaches to the project by its id. Server-only.
+// logs and analytics would keep them. The forms post the key beside the
+// project's id, and a submit whose key is that project's is trusted there
+// (keyFor). The key is derived from the project id and AUTH_SECRET; without
+// the secret there's no key, the form opens empty, and every submit is
+// keyless. Server-only.
 
 import "server-only";
 import { createHmac } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
-import { getClientFull, isRecordId } from "@/lib/clients";
+import { getClientFull, isRecordId, openProjectsByService } from "@/lib/clients";
 import { secretMatches } from "@/lib/secret-match";
 
 export function formKey(projectId: string): string | undefined {
@@ -23,6 +25,39 @@ export function formKeyMatches(projectId: string, key: string | undefined): bool
   // Anything but 16 hex characters is no key.
   if (!expected || !key || !/^[0-9a-f]{16}$/.test(key)) return false;
   return secretMatches(key, expected);
+}
+
+// The project a posted key is good for: the posted project's id when the key
+// is that project's, else null. A key trusts only the project it was made
+// for, so a wrong, empty or mangled key, or another project's, is null.
+export function keyFor(projectId: string | undefined, key: string | undefined): string | null {
+  if (!projectId || !isRecordId(projectId)) return null;
+  return formKeyMatches(projectId, key) ? projectId : null;
+}
+
+// A keyed form link's project and key, for each of `services` the address has
+// an open project of, as its client or its partner (openProjectsByService):
+// what a trusted submit's bundle siblings link to. A service with no such
+// project, or no key (no AUTH_SECRET), is left out. Empty when the store
+// can't be read (reported at warning).
+export async function keyedOpenProjects(
+  email: string,
+  services: readonly string[],
+  route: string,
+): Promise<Record<string, { project: string; key: string }>> {
+  if (!services.length) return {};
+  try {
+    const found = await openProjectsByService(email, services);
+    const links: Record<string, { project: string; key: string }> = {};
+    for (const [service, project] of Object.entries(found)) {
+      const key = formKey(project);
+      if (key) links[service] = { project, key };
+    }
+    return links;
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "siblings" }, level: "warning" });
+    return {};
+  }
 }
 
 // What a form opens with for this project: the client's name, email, phone,

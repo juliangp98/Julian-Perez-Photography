@@ -7,14 +7,21 @@ import { z } from "zod";
 import { blobStoreHost } from "./blob";
 import { fileAnswerProblem, missingRequired, type Questionnaire } from "./questionnaires";
 
+// A form link's ?key= (formKey in src/lib/form-key.ts), posted beside its
+// project. Read leniently, as `project` is: an empty or mangled key submits
+// keyless rather than being refused. The inquiry form reads the same field.
+export const formKeyField = z.string().max(64).optional();
+
 // `project` is the completion link's ?project=. It isn't required to be an id,
 // so an empty or malformed one still submits; attaching ignores it unless it is
-// one. `hp_company` is the honeypot, left to defineRoute's silent success.
+// one. `key` is that link's key (formKeyField). `hp_company` is the honeypot,
+// left to defineRoute's silent success.
 export const questionnaireBody = z.object({
   service: z.string().min(1).max(100),
   hp_company: z.unknown().optional(),
   answers: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(),
   project: z.string().max(200).optional(),
+  key: formKeyField,
 });
 
 // Keeps the emails and the plan PDF a sensible size.

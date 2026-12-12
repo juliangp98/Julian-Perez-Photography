@@ -14,8 +14,9 @@ jobs:
     # Pinned: ubuntu-latest moved to 26.04, where Playwright 1.60 can't install
     # Chromium. Move this forward together with a Playwright upgrade.
     runs-on: ubuntu-24.04
-    # The full suite takes about 16 minutes; the margin covers a slow runner.
-    timeout-minutes: 30
+    # The full suite runs on one worker and takes about 30 minutes; the margin
+    # covers a slow runner and the suite's growth.
+    timeout-minutes: 45
     env:
       # Store-backed specs run when the test Supabase project's keys are set as
       # repository secrets; without them those specs skip.
