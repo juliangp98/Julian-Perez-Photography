@@ -59,9 +59,10 @@ import {
   type SeededEmail,
   type Thread,
 } from "./support/inbound";
+import { portraitureForm } from "./support/questionnaire";
 import { mailHash } from "../../src/lib/email/inbound";
 import { gmailKey } from "../../src/lib/email/gmail-match";
-import { projectDisplayName } from "../../src/lib/project-name";
+import { projectDisplayName, threadLabel } from "../../src/lib/project-name";
 
 // The thread end to end: a send from the admin, Resend's delivery events (one
 // per recipient, naming that recipient alone in `to`), mail arriving at the
@@ -71,7 +72,8 @@ import { projectDisplayName } from "../../src/lib/project-name";
 // carried on relays and alerts, the held messages he releases or confirms,
 // filing from Gmail through log+, Julian's mail from Gmail as julian@ (one
 // Resend email per recipient) meeting the thread's own paths, and the portal
-// side of the same thread.
+// side of the same thread, and Julian's answers from Gmail to the form alerts,
+// which reply to the project's reply address.
 // Julian's answers follow the people rule: relayed to the people they didn't
 // reach (the client and the partner in To, the Cc list in Cc), filed when
 // they also went to someone not on the project. Provider calls go to the
@@ -5080,5 +5082,297 @@ test.describe("Julian's mail from Gmail on the thread", () => {
     expect(release.status()).toBe(409);
     expect(await release.json()).toEqual({ error: `Not sent: ${why}` });
     expect(sentTo(await fakes.calls("resend"), p.email).at(-1)?.body?.text).toBe("An answer that goes.");
+  });
+});
+
+// ── Julian's answers to the form alerts ──
+
+// A form post's own address, so the forms' per-address limit isn't reached
+// when the spec is run again on a server that's still up.
+const formIp = () => `10.251.${Math.floor(Math.random() * 250)}.${2 + Math.floor(Math.random() * 250)}`;
+
+// The owner's newest alert for a form, by the subject it begins with.
+async function formAlert(fakes: Pick<Fakes, "calls">, form: "inquiry" | "questionnaire") {
+  const begins = form === "inquiry" ? "New inquiry: " : "New questionnaire: ";
+  const alert = sentTo(await fakes.calls("resend"), OWNER)
+    .filter((c) => String(c.body?.subject).startsWith(begins))
+    .at(-1);
+  expect(alert, `no ${form} alert`).toBeTruthy();
+  return alert!;
+}
+
+// A form inquiry from project `p`'s client, on `p`; its alert.
+async function inquireOn(request: APIRequestContext, fakes: Pick<Fakes, "calls">, p: { id: string; email: string }, message: string) {
+  const res = await request.post("/api/inquire", {
+    headers: { "x-forwarded-for": formIp() },
+    data: { name: "Avery Lane", email: p.email, service: "weddings", project: p.id, message },
+    ...FIRST_BUILD,
+  });
+  expect(res.status(), await res.text()).toBe(200);
+  return formAlert(fakes, "inquiry");
+}
+
+// Where a project's form alerts reply: its reply address.
+async function replyAddressOf(projectId: string) {
+  const { reply_token: token } = await readProject(projectId, "reply_token");
+  expect(token, "the project has no reply token").toBeTruthy();
+  return { replyAddress: `reply+${token}@in.example.test` };
+}
+
+// Julian's answer from Gmail to a form alert, as Gmail writes it: his words
+// above the quote, the alert's text part quoted line by line under "On …
+// wrote:" (Spanish Gmail: "El … escribió:"), and the alert's HTML inside
+// Gmail's quote block.
+function gmailAnswer(alert: FakeCall, answer: string, lang: "en" | "es" = "en") {
+  const name = String(alert.body?.from).replace(/\s*<[^<>]+>$/, "");
+  const linked = `&lt;<a href="mailto:${ALERTS}">${ALERTS}</a>&gt;`;
+  const header = (address: string) =>
+    lang === "en"
+      ? `On Mon, Dec 7, 2026 at 10:00 AM ${name} ${address} wrote:`
+      : `El lun, 7 dic 2026 a las 10:00, ${name} (${address}) escribió:`;
+  const html = String(alert.body?.html);
+  const inner = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? html;
+  return {
+    subject: `Re: ${alert.body?.subject}`,
+    text: [
+      answer,
+      "",
+      header(`<${ALERTS}>`),
+      ...String(alert.body?.text)
+        .split("\n")
+        .map((line) => (line ? `> ${line}` : ">")),
+    ].join("\n"),
+    html: [
+      `<div dir="ltr">${answer}</div><br>`,
+      '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">',
+      `${header(linked)}<br></div>`,
+      '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">',
+      inner,
+      "</blockquote></div>",
+    ].join(""),
+  };
+}
+
+// What a row must not hold once an alert's quote is cut: the alert's links,
+// its footer, and the inquiry's own words.
+function expectNoAlertText(row: Record<string, unknown> | null, inquiry: string) {
+  for (const part of [row?.body_text, row?.body_html]) {
+    const text = String(part ?? "");
+    expect(text).not.toContain("/admin/projects/");
+    expect(text).not.toContain("Reply to this email");
+    expect(text).not.toContain(inquiry);
+  }
+}
+
+test.describe("Julian's answers to the form alerts on reply+", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("an answer from Gmail to an inquiry alert, its text and HTML quoted, reaches the client as \"Re: <project>\" with only his words, in English or Spanish", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Form answer");
+    await patchProject(p.id, { client_name: "Avery Lane" });
+    const inquiry = "We're getting married next fall.";
+    const alert = await inquireOn(adminRequest, fakes, p, inquiry);
+    const thread = await replyAddressOf(p.id);
+    expect(alert.body?.reply_to).toBe(thread.replyAddress);
+
+    // The confirmation's Message-ID arrives, so the answer replies to it.
+    const confirmation = sentTo(await fakes.calls("resend"), p.email).at(-1);
+    const confirmationId = freshMessageId("confirmation");
+    await noteSent(adminRequest, String(responseId(confirmation)), confirmationId);
+    const record = await readProject(p.id, "project_name, client_name");
+    const subject = `Re: ${threadLabel({
+      projectName: (record.project_name as string | null) ?? undefined,
+      clientName: (record.client_name as string | null) ?? undefined,
+    })}`;
+
+    for (const [answer, lang] of [
+      ["Yes, that date is open. I'll send the details tomorrow.", "en"],
+      // Spanish Gmail's quote header.
+      ["Sí, la fecha está libre.", "es"],
+    ] as const) {
+      const quoted = gmailAnswer(alert, answer, lang);
+      const email = await receive(adminRequest, fakes, thread, {
+        from: ADMIN,
+        subject: quoted.subject,
+        text: quoted.text,
+        html: quoted.html,
+        authentication: VERIFIED,
+      });
+      const [relay] = sendsUnder(await fakes.calls("resend"), receivedKey(p.id, String(email.message_id), "relay-"));
+      expect(relay?.body?.text, lang).toBe(answer);
+      expect(relay?.body?.subject).toBe(subject);
+      expect(relay?.body?.to).toBe(p.email);
+      expect(headersOf(relay)["In-Reply-To"]).toBe(confirmationId);
+      const row = await readMessageByKey(receivedKey(p.id, String(email.message_id), "relay-"));
+      expect(row).toMatchObject({ direction: "out", kind: "relay", status: "sent", subject, body_text: answer });
+      expectNoAlertText(row, inquiry);
+    }
+    expect(noticesTo(await fakes.calls("resend"))).toHaveLength(0);
+  });
+
+  test("an answer that kept the alert's text fails with a notice; one copied to someone not on the project is filed, and the notice says the alert went straight to them", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Form answer kept");
+    await patchProject(p.id, { client_name: "Avery Lane" });
+    const alert = await inquireOn(adminRequest, fakes, p, "Is our date still open?");
+    const thread = await replyAddressOf(p.id);
+    const sendsBefore = sentTo(await fakes.calls("resend"), p.email).length;
+
+    // A quote header the cut doesn't know, with the alert below it unquoted.
+    const kept = await receive(adminRequest, fakes, thread, {
+      from: ADMIN,
+      subject: `Re: ${alert.body?.subject}`,
+      text: [
+        "It is.",
+        "",
+        "________________________________",
+        `De : ${alert.body?.from}`,
+        "Envoyé : lundi 7 décembre 2026 10:00",
+        `Objet : ${alert.body?.subject}`,
+        "",
+        String(alert.body?.text),
+      ].join("\n"),
+      authentication: VERIFIED,
+    });
+    expect(await readMessageByKey(receivedKey(p.id, String(kept.message_id)))).toMatchObject({
+      direction: "out",
+      kind: "relay",
+      status: "failed",
+      status_detail: "Not sent: it still had the alert's text. Write the reply in Compose.",
+    });
+    let notices = noticesTo(await fakes.calls("resend"));
+    expect(notices).toHaveLength(1);
+    expect(textOf(notices[0])).toContain("It wasn't sent: it still had the alert's text. Write the reply in Compose.");
+
+    // Gmail's quote, with a venue in Cc: it went to the venue from Gmail, so
+    // it is filed for Julian, and the notice says the alert went with it.
+    const quoted = gmailAnswer(alert, "Copying the venue on this.");
+    const copied = await receive(adminRequest, fakes, thread, {
+      from: ADMIN,
+      to: [thread.replyAddress],
+      cc: [`Riverside Venue <${VENUE}>`],
+      subject: quoted.subject,
+      text: quoted.text,
+      html: quoted.html,
+      authentication: VERIFIED,
+    });
+    expect(await readMessageByKey(receivedKey(p.id, String(copied.message_id)))).toMatchObject({
+      direction: "out",
+      kind: "imported",
+      status: "sent",
+      body_text: "Copying the venue on this.",
+    });
+    const calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email)).toHaveLength(sendsBefore);
+    expect(sentTo(calls, VENUE)).toHaveLength(0);
+    notices = noticesTo(calls);
+    expect(notices).toHaveLength(2);
+    expect(textOf(notices[1])).toContain(`It went straight to ${VENUE} with the site's alert text in it.`);
+  });
+
+  test("an answer to a questionnaire alert on a booked project reaches the couple and the Cc list under the thread's subject", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const planner = stampedAddress("planner");
+    const parent = stampedAddress("parent");
+    const p = await newProject(adminRequest, "Form answer booked", {
+      serviceType: "portraiture",
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [planner, parent],
+    });
+    await patchProject(p.id, { status: "booked" });
+    // Julian's email gives the conversation its subject.
+    const opened = await adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, subject: "Planning your session", body: "Hi,\n\nThe questionnaire is ready.\n\nJulian" },
+      ...FIRST_BUILD,
+    });
+    expect(opened.status(), await opened.text()).toBe(200);
+    const res = await adminRequest.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": formIp() },
+      data: portraitureForm(p.email, p.id),
+      ...FIRST_BUILD,
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    const alert = await formAlert(fakes, "questionnaire");
+    const thread = await replyAddressOf(p.id);
+    expect(alert.body?.reply_to).toBe(thread.replyAddress);
+    expect(textOf(alert)).toContain("Reply to this email and it goes to E2E, Sam and the Cc list from the studio address, on the thread.");
+
+    const answer = "Thanks, both of you. I'll plan around golden hour.";
+    const quoted = gmailAnswer(alert, answer);
+    const email = await receive(adminRequest, fakes, thread, {
+      from: ADMIN,
+      subject: quoted.subject,
+      text: quoted.text,
+      html: quoted.html,
+      authentication: VERIFIED,
+    });
+    const [relay] = sendsUnder(await fakes.calls("resend"), receivedKey(p.id, String(email.message_id), "relay-"));
+    expect(relay?.body?.text).toBe(answer);
+    expect(relay?.body?.subject).toBe("Re: Planning your session");
+    expect(toOf(relay)).toEqual([p.email, partner]);
+    expect(ccOf(relay)).toEqual([planner, parent]);
+    expectNoAlertText(await readMessageByKey(receivedKey(p.id, String(email.message_id), "relay-")), "Soft / outdoor / golden hour");
+    expect(noticesTo(await fakes.calls("resend"))).toHaveLength(0);
+  });
+
+  test("an answer to a repeat inquiry's alert after Julian moved its row fails on the old project, with a notice", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Form answer moved");
+    await patchProject(p.id, { client_name: "Avery Lane" });
+    const q = await newProject(adminRequest, "Form answer moved target");
+    const target = await readProject(q.id, "client_name, project_name, service_type, event_date");
+    const label = projectDisplayName({
+      clientName: (target.client_name as string | null) ?? undefined,
+      projectName: (target.project_name as string | null) ?? undefined,
+      serviceType: (target.service_type as string | null) ?? undefined,
+      eventDate: (target.event_date as string | null) ?? undefined,
+    });
+    const why = `the message it answers moved to ${label}. Write it there in Compose.`;
+
+    // The first inquiry, then a repeat: the repeat's row keeps its alert's
+    // Resend id, and the alert's Message-ID arrives on it.
+    await inquireOn(adminRequest, fakes, p, "We're getting married next fall.");
+    const alert = await inquireOn(adminRequest, fakes, p, "This one is for my sister's wedding.");
+    const repeats = (await readMessages(p.id, "id, kind, owner_resend_id")).filter((r) => r.kind === "inquiry");
+    expect(repeats.map((r) => r.owner_resend_id)).toEqual([responseId(alert)]);
+    const alertId = freshMessageId("alert");
+    await noteSent(adminRequest, String(responseId(alert)), alertId);
+    const repeatId = String(repeats[0].id);
+    expect((await readMessage(repeatId, "owner_message_id"))?.owner_message_id).toBe(alertId);
+
+    // Julian moves the repeat to Q, then answers the alert from Gmail.
+    await patchMessage(repeatId, { project_id: q.id });
+    const thread = await replyAddressOf(p.id);
+    const sendsBefore = sentTo(await fakes.calls("resend"), p.email).length;
+    const quoted = gmailAnswer(alert, "I'll answer this on your sister's project.");
+    const answer = await receive(adminRequest, fakes, thread, {
+      from: ADMIN,
+      subject: quoted.subject,
+      text: quoted.text,
+      html: quoted.html,
+      headers: { "in-reply-to": alertId },
+      authentication: VERIFIED,
+    });
+    expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(sendsBefore);
+    expect(await readMessageByKey(receivedKey(p.id, String(answer.message_id)))).toMatchObject({
+      project_id: p.id,
+      direction: "out",
+      kind: "relay",
+      status: "failed",
+      status_detail: `Not sent: ${why}`,
+    });
+    const notices = noticesTo(await fakes.calls("resend"));
+    expect(notices).toHaveLength(1);
+    expect(textOf(notices[0])).toContain(`It wasn't sent: ${why}`);
   });
 });

@@ -11,7 +11,9 @@ import {
 } from "./support/test-store";
 import { cloudflareAuth, rawEmail } from "./support/mime";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
+import { freshMessageId, seedEmailInquiry } from "./support/inbound";
 import { SITE_URL } from "../../src/lib/site-settings-data";
+import { mailHash, mailKey } from "../../src/lib/email/inbound";
 
 // Mail to julian@ (/api/email/direct): the Cloudflare Email Worker hands each
 // message over, raw, once it has gone on to Gmail. A client's email is filed
@@ -78,6 +80,43 @@ const directRows = async (projectId: string) => {
     sent_at: string;
   }[];
 };
+
+// A project's founding row and any other mail filed on it, with the columns
+// a filed email keeps.
+const filedRows = async (projectId: string) => {
+  const { data } = await testStore()!
+    .from("client_messages")
+    .select(
+      "id, kind, direction, status, status_detail, from_addr, to_addr, subject, body_text, body_html, message_id, idempotency_key, attachments, sent_at",
+    )
+    .eq("project_id", projectId)
+    .order("sent_at", { ascending: true });
+  return (data ?? []) as {
+    id: string;
+    kind: string;
+    direction: string;
+    status: string;
+    status_detail: string | null;
+    from_addr: string;
+    to_addr: string | null;
+    subject: string | null;
+    body_text: string;
+    body_html: string | null;
+    message_id: string | null;
+    idempotency_key: string | null;
+    attachments: { filename: string }[];
+    sent_at: string;
+  }[];
+};
+
+// A project's block in the board's Today list: its name, then each of its
+// rows.
+const todayOf = (page: Page, projectId: string) =>
+  page
+    .getByRole("region", { name: "Today" })
+    .getByRole("listitem")
+    .filter({ has: page.locator(`a[href="/admin/projects/${projectId}"]`) })
+    .first();
 
 const projectsFor = async (email: string) => {
   const { data } = await testStore()!
@@ -795,27 +834,28 @@ test.describe("with the test store", () => {
     expect(await directRows(p.id)).toEqual([]);
   });
 
-  test("a stranger's photography question starts a new inquiry, assessed after the answer; again, it's one project", async ({
+  // The email that starts the project is on its thread as the client's own
+  // (its founding row), though it's the inquiry, not the client writing:
+  // Today and the next step read a new inquiry, never "wrote".
+  test("a stranger's photography question starts a new inquiry with the email on its thread, assessed after the answer; again, it's one project", async ({
     request,
     fakes,
     adminPage,
   }) => {
     const sentBefore = (await fakes.calls("resend")).length + (await fakes.calls("twilio")).length;
     const email = stranger("lead");
-    await fakes.script({
-      replies: [
-        JSON.stringify({
-          summary: "A June wedding in Leesburg.",
-          fit: "good",
-          fitReason: "Weddings are the core service.",
-          urgency: "medium",
-          urgencyReason: "Seven months out.",
-          keyDetails: ["June 6, 2027"],
-        }),
-      ],
-    });
+    const triage = {
+      summary: "A June wedding in Leesburg.",
+      fit: "good",
+      fitReason: "Weddings are the core service.",
+      urgency: "medium",
+      urgencyReason: "Seven months out.",
+      keyDetails: ["June 6, 2027"],
+    };
+    await fakes.script({ replies: [JSON.stringify(triage)] });
     const text = "Hi Julian, are you available June 6, 2027 for our wedding in Leesburg? We'd love to see pricing.";
-    const raw = rawEmail({ from: `"Riley Stone" <${email}>`, to: JULIAN, subject: "Wedding photography", text });
+    const messageId = freshMessageId("lead");
+    const raw = rawEmail({ from: `"Riley Stone" <${email}>`, to: JULIAN, subject: "Wedding photography", text, messageId });
     const res = await (await deliver(request, raw)).json();
     expect(res).toMatchObject({ filed: true, reason: "new-inquiry" });
     const [project] = await projectsFor(email);
@@ -827,31 +867,292 @@ test.describe("with the test store", () => {
       inquiry_message: text,
       status: "new-inquiry",
     });
-    expect(await directRows(project.id)).toEqual([]);
+    // One row: the email itself, as a filed email to julian@ keeps it.
+    const rows = await filedRows(project.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "direct",
+      direction: "in",
+      status: "received",
+      status_detail: null,
+      from_addr: `Riley Stone <${email}>`,
+      to_addr: JULIAN,
+      subject: "Wedding photography",
+      body_text: text,
+      message_id: messageId,
+      idempotency_key: mailKey(project.id, mailHash(messageId)!),
+      attachments: [],
+    });
+    // It isn't the client writing: nothing to answer but the inquiry.
+    expect(await lastIn(project.id)).toBeNull();
     // On Today as a new inquiry, like one from the form.
     await adminPage.goto("/admin/projects");
-    const row = adminPage
-      .getByRole("region", { name: "Today" })
-      .getByRole("listitem")
-      .filter({ has: adminPage.locator(`a[href^="/admin/projects/${project.id}"]`) });
-    await expect(row).toContainText("New inquiry today, not answered yet");
+    await expect(todayOf(adminPage, project.id)).toContainText("New inquiry today, not answered yet");
+    await expect(todayOf(adminPage, project.id)).not.toContainText("wrote");
+    await adminPage.goto(`/admin/projects/${project.id}`);
+    await expect(adminPage.getByRole("region", { name: "Next step" })).toContainText("Reply to the inquiry");
     await expect
       .poll(async () => (await projectsFor(email))[0]?.ai_results?.triage?.result?.summary, { timeout: 15_000 })
       .toBe("A June wedding in Leesburg.");
 
+    // Handed over again: nothing more, on the project or off it.
     expect((await (await deliver(request, raw)).json()).reason).toBe("duplicate");
     expect(await projectsFor(email)).toHaveLength(1);
+    expect(await filedRows(project.id)).toHaveLength(1);
     // Nothing is sent in answer: no email, no text.
     expect((await fakes.calls("resend")).length + (await fakes.calls("twilio")).length).toBe(sentBefore);
 
-    // The same inquiry handed over twice at once is still one project.
+    // The same inquiry handed over twice at once is still one project, with
+    // one row and its assessment, whichever delivery writes the row.
+    await fakes.script({ replies: [JSON.stringify(triage)] });
+    const raceAsked = (await fakes.calls("ai")).length;
     const raceEmail = stranger("race");
     const race = rawEmail({ from: raceEmail, to: JULIAN, text: "Are you available for a family session in April?" });
     const reasons = await Promise.all([deliver(request, race), deliver(request, race)]).then((rs) =>
       Promise.all(rs.map(async (r) => (await r.json()).reason as string)),
     );
     expect(reasons.sort()).toEqual(["duplicate", "new-inquiry"]);
-    expect(await projectsFor(raceEmail)).toHaveLength(1);
+    const raced = await projectsFor(raceEmail);
+    expect(raced).toHaveLength(1);
+    expect((await filedRows(raced[0].id)).map((r) => [r.kind, r.body_text])).toEqual([
+      ["direct", "Are you available for a family session in April?"],
+    ]);
+    await expect
+      .poll(async () => (await projectsFor(raceEmail))[0]?.ai_results?.triage?.result?.summary, { timeout: 15_000 })
+      .toBe("A June wedding in Leesburg.");
+    // Assessed once: only the delivery that wrote the row asks the model.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect((await fakes.calls("ai")).length).toBe(raceAsked + 1);
+  });
+
+  test("an emailed inquiry's row keeps its cleaned HTML and its files; one over 4 MB keeps its text and says so; one whose body never came starts nothing", async ({
+    request,
+  }) => {
+    const html = '<p>Are you free <b>June 6, 2027</b> for our wedding? We\'d love to see pricing.</p><script>steal()</script>';
+    const withFiles = stranger("html");
+    const res = await (
+      await deliver(
+        request,
+        rawEmail({
+          from: withFiles,
+          to: JULIAN,
+          subject: "Our wedding",
+          html,
+          attachments: [{ filename: "venue.pdf", contentType: "application/pdf", content: "%PDF-1.4 e2e" }],
+        }),
+      )
+    ).json();
+    expect(res).toMatchObject({ filed: true, reason: "new-inquiry" });
+    const [row] = await filedRows(res.projectId);
+    expect(row).toMatchObject({ kind: "direct", status: "received", subject: "Our wedding" });
+    expect(row.body_text).toContain("June 6, 2027");
+    expect(row.body_html).toContain("<strong>June 6, 2027</strong>");
+    expect(row.body_html).not.toContain("script");
+    expect(row.attachments.map((a) => a.filename)).toEqual(["venue.pdf"]);
+
+    // Cut off at the Worker's limit: its text, the detail, no files.
+    const big = stranger("big");
+    const cut = await (
+      await deliver(
+        request,
+        rawEmail({
+          from: big,
+          to: JULIAN,
+          text: ASKING,
+          attachments: [{ filename: "photos.zip", contentType: "application/zip", content: "zip" }],
+        }),
+        { truncated: true },
+      )
+    ).json();
+    expect(cut).toMatchObject({ filed: true, reason: "new-inquiry" });
+    const [kept] = await filedRows(cut.projectId);
+    expect(kept).toMatchObject({ status: "received", body_text: ASKING, attachments: [] });
+    expect(kept.status_detail).toContain("Over 4 MB, so only its text is kept here.");
+
+    // Cut off before its body: nothing to read, so nothing starts.
+    const headersOnly = stranger("no-body");
+    const whole = rawEmail({ from: headersOnly, to: JULIAN, text: ASKING });
+    const none = await deliver(request, whole.slice(0, whole.indexOf("\r\n\r\n") + 4), { truncated: true });
+    expect(await none.json()).toEqual({ ok: true, filed: false, reason: "not-an-inquiry:no-text" });
+    expect(await projectsFor(headersOnly)).toEqual([]);
+  });
+
+  // The Worker's second try after a write that failed: the project its email
+  // made has no row yet, so the row is written and assessed, unless an
+  // assessment is saved. Either way the answer is "duplicate".
+  test("a project its email made with no row yet gets the row from the same email, assessed unless it was already", async ({
+    request,
+    fakes,
+  }) => {
+    // A project as create_email_inquiry makes one from an email, with no row.
+    const madeFrom = async (email: string, messageId: string) => {
+      const { data, error } = await testStore()!.rpc("create_email_inquiry", {
+        p_email: email,
+        p_name: "Sky Rivers",
+        p_message: ASKING,
+        p_source_mail_id: mailHash(messageId),
+        p_cap: 1000,
+      });
+      expect(error).toBeNull();
+      return String(data);
+    };
+    const summary = "A family session in May.";
+    await fakes.script({
+      replies: [JSON.stringify({ summary, fit: "good", fitReason: "Families.", urgency: "low", urgencyReason: "Spring.", keyDetails: [] })],
+    });
+
+    const email = stranger("heal");
+    const messageId = freshMessageId("heal");
+    const id = await madeFrom(email, messageId);
+    const raw = rawEmail({ from: `Sky Rivers <${email}>`, to: JULIAN, subject: "Family photos", text: ASKING, messageId });
+    expect(await (await deliver(request, raw)).json()).toEqual({ ok: true, filed: false, reason: "duplicate", projectId: id });
+    const rows = await filedRows(id);
+    expect(rows.map((r) => [r.kind, r.status, r.body_text, r.idempotency_key])).toEqual([
+      ["direct", "received", ASKING, mailKey(id, mailHash(messageId)!)],
+    ]);
+    await expect
+      .poll(async () => (await projectsFor(email))[0]?.ai_results?.triage?.result?.summary, { timeout: 15_000 })
+      .toBe(summary);
+    // A third time: the row is there, so nothing more.
+    expect((await (await deliver(request, raw)).json()).reason).toBe("duplicate");
+    expect(await filedRows(id)).toHaveLength(1);
+
+    // Assessed already: its own assessment stays, and the model isn't asked.
+    const assessed = stranger("heal-assessed");
+    const assessedId = freshMessageId("heal-assessed");
+    const other = await madeFrom(assessed, assessedId);
+    const own = { result: { summary: "Assessed when it came in." }, at: new Date().toISOString() };
+    await patchProject(other, { ai_results: { triage: own } });
+    const asked = (await fakes.calls("ai")).length;
+    const again = rawEmail({ from: assessed, to: JULIAN, subject: "Family photos", text: ASKING, messageId: assessedId });
+    expect((await (await deliver(request, again)).json()).reason).toBe("duplicate");
+    expect(await filedRows(other)).toHaveLength(1);
+    // The check that skips the assessment runs after the answer.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect((await fakes.calls("ai")).length).toBe(asked);
+    expect((await projectsFor(assessed))[0]?.ai_results?.triage?.result?.summary).toBe("Assessed when it came in.");
+  });
+
+  test("the email that made one project, handed over again while the sender has another open project first, is left alone", async ({
+    request,
+    adminRequest,
+  }) => {
+    const email = stranger("two-projects");
+    const raw = rawEmail({ from: email, to: JULIAN, text: ASKING, messageId: freshMessageId("two-projects") });
+    const first = await (await deliver(request, raw)).json();
+    expect(first.reason).toBe("new-inquiry");
+    // The first project closed as lost: the newer open one comes first.
+    await patchProject(first.projectId, { status: "lost" });
+    const b = await newProject(adminRequest, "Direct second project", { email });
+    const again = await (await deliver(request, raw)).json();
+    expect(again).toEqual({ ok: true, filed: false, reason: "duplicate", projectId: b.id });
+    expect(await filedRows(b.id)).toEqual([]);
+    expect(await filedRows(first.projectId)).toHaveLength(1);
+  });
+
+  test("an email that started a project from another project's thread, handed over again, isn't filed twice", async ({
+    request,
+    adminRequest,
+  }) => {
+    const p = await newProject(adminRequest, "Direct new from");
+    const email = stranger("moved");
+    const messageId = freshMessageId("moved");
+    const row = await addMessage(p.id, {
+      direction: "in",
+      kind: "direct",
+      fromAddr: email,
+      toAddr: JULIAN,
+      subject: "Our own wedding",
+      messageId,
+      idempotencyKey: mailKey(p.id, mailHash(messageId)!),
+      singleSender: true,
+      body: ASKING,
+    });
+    const started = await adminRequest.post("/api/admin/messages/move", {
+      data: { projectId: p.id, messageId: row, to: "new" },
+    });
+    expect(started.status(), await started.text()).toBe(200);
+    const { projectId } = (await started.json()) as { projectId: string };
+
+    // The Worker hands the same email over: it lands on the new project,
+    // which already holds it, under the key it was filed with.
+    const raw = rawEmail({ from: email, to: JULIAN, subject: "Our own wedding", text: ASKING, messageId });
+    expect(await (await deliver(request, raw)).json()).toEqual({ ok: true, filed: false, reason: "duplicate", projectId });
+    expect((await filedRows(projectId)).map((r) => r.id)).toEqual([row]);
+    expect(await filedRows(p.id)).toEqual([]);
+  });
+
+  test("the inquirer's next email, fresh or answering Julian's from Gmail, is them writing", async ({ request, adminPage }) => {
+    const email = stranger("second");
+    const first = await (
+      await deliver(request, rawEmail({ from: `Riley Stone <${email}>`, to: JULIAN, subject: "Wedding photography", text: ASKING }))
+    ).json();
+    expect(first.reason).toBe("new-inquiry");
+    expect(await lastIn(first.projectId)).toBeNull();
+
+    const fresh = await (
+      await deliver(request, rawEmail({ from: `Riley Stone <${email}>`, to: JULIAN, subject: "One more thing", text: "We also have a dog." }))
+    ).json();
+    expect(fresh).toMatchObject({ filed: true, reason: "filed", projectId: first.projectId });
+    const [, second] = await filedRows(first.projectId);
+    expect(Date.parse(String(await lastIn(first.projectId)))).toBe(Date.parse(second.sent_at));
+    await adminPage.goto("/admin/projects");
+    await expect(todayOf(adminPage, first.projectId)).toContainText("Riley wrote today, not answered yet");
+
+    // Julian answers from Gmail as julian@; their answer to it is them writing.
+    const gmailId = freshMessageId("gmail");
+    await addMessage(first.projectId, {
+      direction: "out",
+      kind: "gmail",
+      status: "delivered",
+      fromAddr: `Julian Perez <${JULIAN}>`,
+      toAddr: email,
+      subject: "Re: Wedding photography",
+      ownerMessageId: gmailId,
+      body: "June 6 is open.",
+      sentAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const answer = await (
+      await deliver(
+        request,
+        rawEmail({
+          from: `Riley Stone <${email}>`,
+          to: JULIAN,
+          subject: "Re: Wedding photography",
+          text: "Wonderful, what are the next steps?",
+          inReplyTo: gmailId,
+        }),
+      )
+    ).json();
+    expect(answer).toMatchObject({ filed: true, reason: "filed", projectId: first.projectId });
+    const newest = (await filedRows(first.projectId)).filter((r) => r.kind === "direct").at(-1)!;
+    expect(newest.body_text).toBe("Wonderful, what are the next steps?");
+    expect(Date.parse(String(await lastIn(first.projectId)))).toBe(Date.parse(newest.sent_at));
+    await adminPage.goto("/admin/projects");
+    await expect(todayOf(adminPage, first.projectId)).toContainText("Riley wrote today, not answered yet");
+  });
+
+  // What the board's Today list reads (the client_last_contact view): an
+  // emailed inquiry's own email is left out of last_in_at, by the project's
+  // own key for the email it came from, and nothing else is.
+  test("the view leaves out only the founding row: a later email counts, as does a row with no key or a project with no source email", async ({
+    adminRequest,
+  }) => {
+    const x = await seedEmailInquiry(adminRequest, "Direct view founding", { sentAt: new Date(Date.now() - 120_000).toISOString() });
+    expect(await lastIn(x.id)).toBeNull();
+    const later = new Date(Date.now() - 60_000).toISOString();
+    await addMessage(x.id, { direction: "in", kind: "direct", toAddr: JULIAN, body: "A later email.", sentAt: later });
+    expect(Date.parse(String(await lastIn(x.id)))).toBe(Date.parse(later));
+
+    // A received email from the client with no key counts.
+    const y = await seedEmailInquiry(adminRequest, "Direct view no key", { sentAt: later });
+    await patchMessage(y.rowId, { idempotency_key: null });
+    expect(Date.parse(String(await lastIn(y.id)))).toBe(Date.parse(later));
+
+    // With no source email, a row under that same key counts.
+    const z = await seedEmailInquiry(adminRequest, "Direct view no source", { sentAt: later });
+    await patchProject(z.id, { source_mail_id: null });
+    expect(Date.parse(String(await lastIn(z.id)))).toBe(Date.parse(later));
   });
 
   test("a stranger's HTML built to be slow to read is read quickly", async ({ request }) => {

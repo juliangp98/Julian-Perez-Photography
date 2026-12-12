@@ -12,7 +12,16 @@ import {
   stampedAddress,
   testStore,
 } from "./support/test-store";
-import { freshMessageId, INBOUND_DOMAIN, JULIAN, receive, sentTo, startThread, VERIFIED } from "./support/inbound";
+import {
+  freshMessageId,
+  INBOUND_DOMAIN,
+  JULIAN,
+  receive,
+  seedEmailInquiry,
+  sentTo,
+  startThread,
+  VERIFIED,
+} from "./support/inbound";
 import { cloudflareAuth, rawEmail } from "./support/mime";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 import { projectDisplayName } from "../../src/lib/project-name";
@@ -600,6 +609,64 @@ test.describe("with the test store", () => {
     expect((await readMessage(row, "project_id"))?.project_id).toBe(x.id);
     expect(await projectsFor(stranger)).toHaveLength(1);
     expect(await notesOn(x.id)).toEqual(notes);
+  });
+
+  // A project New project made is keyed by the email it came from, but the
+  // moved row keeps the key of the project it was filed on: it's never that
+  // project's founding row, so it counts as the sender writing.
+  test("mail to julian@ that starts a project counts there as its sender writing, as a reply does", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const stranger = sender("new direct");
+    const p = await newProject(request, "New from direct");
+    const messageId = freshMessageId("direct");
+    const sentAt = minute(1);
+    const row = await addMessage(p.id, {
+      direction: "in",
+      kind: "direct",
+      fromAddr: `E2E Sender <${stranger}>`,
+      toAddr: JULIAN,
+      subject: "Our own wedding",
+      messageId,
+      idempotencyKey: mailKey(p.id, mailHash(messageId)!),
+      singleSender: true,
+      body: "NEW-DIRECT Are you free next October?",
+      sentAt,
+    });
+
+    const res = await answer(request, { projectId: p.id, messageId: row, to: "new" });
+    expect(res.status).toBe(200);
+    const [project] = await projectsFor(stranger);
+    expect(project).toMatchObject({ id: res.body.projectId, source_mail_id: mailHash(messageId) });
+    sameTime((await contactOf(project.id)).last_in_at, sentAt);
+    await page.goto(`/admin/projects/${project.id}`);
+    await expect(page.getByRole("region", { name: "Next step" })).toContainText("Answer E2E");
+  });
+
+  // Moved off its project, an emailed inquiry's own email is mail like any
+  // other: the client writing on the project it went to, while the project
+  // it started reads as the new inquiry it is.
+  test("an emailed inquiry's own email moved to the client's other project counts there, and the inquiry still waits", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const sentAt = minute(1);
+    const x = await seedEmailInquiry(request, "Founding moved", { sentAt });
+    const y = await newProject(request, "Founding moved to", { email: x.email });
+    expect((await contactOf(x.id)).last_in_at ?? null).toBeNull();
+
+    expect(await answer(request, { projectId: x.id, messageId: x.rowId, to: y.id })).toEqual({
+      status: 200,
+      body: { ok: true, projectId: y.id, label: labelOf(y) },
+    });
+    expect(await readMessage(x.rowId, "project_id, idempotency_key")).toEqual({ project_id: y.id, idempotency_key: x.key });
+    sameTime((await contactOf(y.id)).last_in_at, sentAt);
+    expect((await contactOf(x.id)).last_in_at ?? null).toBeNull();
+    await page.goto(`/admin/projects/${y.id}`);
+    await expect(page.getByRole("region", { name: "Next step" })).toContainText("Answer E2E");
+    await page.goto(`/admin/projects/${x.id}`);
+    await expect(page.getByRole("region", { name: "Next step" })).toContainText("Reply to the inquiry");
   });
 
   test("New project is refused for the studio's own address, a sender that isn't one plain address, and anything but mail someone sent here", async ({

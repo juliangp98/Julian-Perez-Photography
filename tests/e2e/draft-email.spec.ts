@@ -3,6 +3,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { addMessage, newProject, patchProject, stampedAddress, testStore } from "./support/test-store";
+import { seedEmailInquiry } from "./support/inbound";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
@@ -338,6 +339,29 @@ test.describe("with the test store", () => {
     await fakes.script({ replies: [REPLY] });
     const replied = await (await draft(request, { projectId: p.id })).json();
     expect(replied).toMatchObject({ drafted: true, subject: `Re: ${p.name}'s Wedding` });
+  });
+
+  // The email that started an emailed inquiry is the inquiry, not a message
+  // of theirs to answer: a plain reply waits for the inquiry's own template,
+  // and a steered one goes under their email's subject.
+  test("on an emailed inquiry, a plain reply takes the inquiry's path, and a steered one answers nothing under their email's subject", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const x = await seedEmailInquiry(request, "Draft emailed inquiry");
+    const since = (await fakes.calls("ai")).length;
+    expect(await (await draft(request, { projectId: x.id })).json()).toEqual({ ok: true, drafted: false, reason: "inquiry" });
+    expect(await promptsSince(fakes, since)).toEqual([]);
+
+    await fakes.script({ replies: [REPLY] });
+    const steered = await (await draft(request, { projectId: x.id, instructions: "Offer a call this week" })).json();
+    expect(steered).toMatchObject({ drafted: true, subject: "Re: Wedding photography" });
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("There's no message of theirs to answer.");
+    expect(prompt).not.toContain("The client's message being answered");
+
+    await fakes.script({ replies: [REPLY] });
+    expect((await (await draft(request, { projectId: x.id, templateId: "inquiry-reply" })).json()).drafted).toBe(true);
   });
 
   test("a plain reply with nothing to answer isn't drafted, unless Julian steers it", async ({ adminRequest: request, fakes }) => {

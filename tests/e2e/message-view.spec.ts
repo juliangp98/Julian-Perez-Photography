@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { addMessage, newProject, patchProject, readMessage, stampedAddress, testStore } from "./support/test-store";
-import { INBOUND_DOMAIN, JULIAN } from "./support/inbound";
+import { INBOUND_DOMAIN, JULIAN, seedEmailInquiry } from "./support/inbound";
 import { linkParts } from "../../src/lib/linkify";
 import {
   addressesIn,
@@ -402,6 +402,45 @@ test("a Cc person's mail shows to the couple only when one of them was on it, is
   await page.goto(clientView(p.id));
   await expect(rowIn(page, "CC-WITH-CLIENT")).toContainText(planner);
   await expect(rowIn(page, "CC-ALONE")).toHaveCount(0);
+});
+
+// The email that started an emailed inquiry is on its thread as the
+// client's own, everywhere they and the owner read it, but it's the inquiry,
+// not the client writing: the step is the inquiry reply.
+test("an emailed inquiry's own email reads as the client's on the thread, in View as client and in their portal, and the next step is the inquiry reply", async ({
+  adminRequest: request,
+  adminPage,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const x = await seedEmailInquiry(request, "Founding view", {
+    text: "FOUNDING-ROW Are you free June 6, 2027 for our wedding? We'd love to see pricing.",
+  });
+
+  await adminPage.goto(ownerView(x.id));
+  await expect(rowIn(adminPage, "FOUNDING-ROW")).toContainText("Email to julian@");
+  await expect(rowIn(adminPage, "FOUNDING-ROW")).not.toContainText("Not shown to the client");
+  await expect(nextStepOf(adminPage)).toContainText("Reply to the inquiry");
+  await expect(nextStepOf(adminPage)).not.toContainText("Answer E2E");
+  expect((await contactOf(x.id)).last_in_at ?? null).toBeNull();
+
+  // The couple's reads carry none of the site's keys: not the row's mail key,
+  // and not the email the project was made from.
+  const keysOut = async (page: typeof adminPage) => {
+    const html = await page.content();
+    expect(html).not.toContain(`mail-${x.id}-`);
+    expect(html).not.toMatch(/idempotencyKey|foundingKey|sourceMailId/);
+  };
+
+  await adminPage.goto(clientView(x.id));
+  await expect(rowIn(adminPage, "FOUNDING-ROW").getByText("You", { exact: true })).toBeVisible();
+  await keysOut(adminPage);
+
+  const portal = await portalPage(x.email);
+  await portal.goto(`/portal/projects/${x.id}`);
+  await expect(rowIn(portal, "FOUNDING-ROW")).toBeVisible();
+  await expect(rowIn(portal, "FOUNDING-ROW").getByText("You", { exact: true })).toBeVisible();
+  await keysOut(portal);
 });
 
 test("a held message's confirm button names who sent it, and of the held mail only a Cc person's is marked as not shown", async ({

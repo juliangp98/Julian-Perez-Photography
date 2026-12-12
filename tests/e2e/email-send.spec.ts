@@ -1,5 +1,5 @@
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { newProject, readMessages, readProject } from "./support/test-store";
+import { newProject, patchProject, readMessages, readProject, seedPeople } from "./support/test-store";
 import {
   ALERTS,
   bccOf,
@@ -12,6 +12,7 @@ import {
   stampedAddress,
   toOf,
 } from "./support/inbound";
+import { portraitureForm } from "./support/questionnaire";
 import { mailHash } from "../../src/lib/email/inbound";
 
 // Every email the site sends goes through sendEmail(); these follow real sends
@@ -20,7 +21,9 @@ import { mailHash } from "../../src/lib/email/inbound";
 // honest answer when a send fails. The fake records the API payload, which
 // uses Resend's snake_case keys (reply_to). The client's confirmation joins
 // the project's conversation, under its subject once it has one; the owner's
-// alert keeps its own subject, with Reply-To the client.
+// alert keeps its own subject. A form's alert replies to the project's reply
+// address when a project holds the submission, and straight to the client
+// otherwise, and its footer (HTML and text) says where an answer goes.
 //
 // Who a send names: one recipient goes as a string with no Cc at all; mail to
 // the couple goes To the client and the partner as a list, Cc the project's
@@ -32,6 +35,65 @@ const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 
 const sentTo = (calls: FakeCall[], to: string) =>
   calls.filter((c) => c.path === "/emails" && [c.body?.to].flat().includes(to));
+
+// A form post's own address, so the forms' per-address limit isn't reached
+// when the spec is run again on a server that's still up.
+const freshIp = () => `10.254.${Math.floor(Math.random() * 250)}.${2 + Math.floor(Math.random() * 250)}`;
+
+// The owner's alerts for a form, by the subject each begins with.
+const formAlerts = (calls: FakeCall[], form: "inquiry" | "questionnaire") =>
+  sentTo(calls, OWNER).filter((c) =>
+    String(c.body?.subject).startsWith(form === "inquiry" ? "New inquiry: " : "New questionnaire: "),
+  );
+
+// A project's reply address, made by its first send.
+const replyAddressOf = async (projectId: string) =>
+  `reply+${(await readProject(projectId, "reply_token")).reply_token}@in.example.test`;
+
+// The footer lines a form's alert ends with, word for word.
+const FOOTER = {
+  replyPlus: (everyone: string) => [
+    `Reply to this email and it goes to ${everyone} from the studio address, on the thread.`,
+    "To copy someone in, add them under Who gets the emails on the project first, then reply without Cc or Bcc. Gmail's Cc or Bcc would send them this whole email.",
+  ],
+  inquiryAlone: (name: string, assessment: boolean) => [
+    `This inquiry isn't on a project, so replying goes straight to ${name} with this email quoted.`,
+    ...(assessment ? ["Take the assessment out of the quote first."] : []),
+  ],
+  answersAlone: (name: string) => [`These answers aren't on a project, so replying goes straight to ${name}.`],
+};
+
+// Whether an alert ends with these footer lines: the text part's last lines
+// (after a blank line), and the HTML's paragraphs in order, with the
+// apostrophes React escapes.
+function expectFooter(alert: FakeCall | undefined, lines: string[]) {
+  expect(String(alert?.body?.text).endsWith(`\n\n${lines.join("\n")}`), String(alert?.body?.text)).toBe(true);
+  const html = String(alert?.body?.html);
+  const paragraphs = lines.map((line) => `>${line.replaceAll("'", "&#x27;")}</p>`);
+  let from = 0;
+  for (const p of paragraphs) {
+    const at = html.indexOf(p, from);
+    expect(at, `${p} in the HTML`).toBeGreaterThan(-1);
+    from = at + p.length;
+  }
+  // The footer ends the alert's own content: every admin link and the
+  // assessment come before it (the branded layout's sign-off follows).
+  const footerAt = html.indexOf(paragraphs[0]);
+  expect(html.lastIndexOf("/admin/projects/"), "an admin link after the footer").toBeLessThan(footerAt);
+  expect(html.lastIndexOf("AI assessment"), "the assessment after the footer").toBeLessThan(footerAt);
+  // The old line about Gmail replies is gone.
+  expect(html).not.toContain("A reply from Gmail");
+}
+
+// An AI assessment the fake AI answers the inquiry route's request with.
+const ASSESSMENT = JSON.stringify({
+  summary: "A garden wedding for about 90 guests.",
+  fit: "good",
+  fitReason: "Weddings are the core service.",
+  urgency: "medium",
+  urgencyReason: "The date is a year out.",
+  keyDetails: ["About 90 guests"],
+});
 
 const inquiry = (over: Record<string, string> = {}) => ({
   name: "Avery Example",
@@ -52,7 +114,15 @@ test("inquiry: emails the owner and the client, each with a text part", async ({
 
   const calls = await fakes.calls("resend");
   const [owner] = sentTo(calls, OWNER);
-  expect(owner.body?.reply_to).toBe("avery@example.com");
+  // With the store the inquiry is on a project, and the alert replies to its
+  // reply address; without one it replies to the client and says so.
+  if (hasTestStore) {
+    expect(owner.body?.reply_to).toMatch(/^reply\+[a-z0-9]+@in\.example\.test$/);
+    expect(String(owner.body?.text)).toContain("Reply to this email and it goes to Avery");
+  } else {
+    expect(owner.body?.reply_to).toBe("avery@example.com");
+    expectFooter(owner, FOOTER.inquiryAlone("Avery", false));
+  }
   expect(owner.body?.subject).toContain("Avery Example");
   expect(owner.body?.subject).toContain("Aug 15, 2027");
   expect(owner.body?.subject).not.toMatch(/[\r\n]/);
@@ -216,7 +286,7 @@ test.describe("send-email against the test store", () => {
       });
       expect(res.status()).toBe(200);
       const calls = await fakes.calls("resend");
-      const alerts = sentTo(calls, OWNER).filter((c) => c.body?.reply_to === p.email);
+      const alerts = formAlerts(calls, "inquiry");
       return { confirmation: sentTo(calls, p.email).at(-1), alert: alerts.at(-1), alerts: alerts.length };
     };
 
@@ -230,6 +300,7 @@ test.describe("send-email against the test store", () => {
     // On the thread, it comes from Julian; the alert from the site.
     expect(first.confirmation?.body?.from).toBe(`Julian Perez <${JULIAN}>`);
     expect(first.alert?.body?.from).toBe(`Julian Perez Photography <${ALERTS}>`);
+    expect(first.alert?.body?.reply_to).toBe(replyAddress);
     expect(String(first.alert?.body?.subject)).toMatch(/^New inquiry: .*Robin Example/);
 
     // Julian writes, and the conversation has a subject.
@@ -239,14 +310,15 @@ test.describe("send-email against the test store", () => {
     expect(sent.status()).toBe(200);
 
     // A second inquiry: its confirmation goes under the conversation's
-    // subject; the alert keeps its own, with Reply-To the client.
+    // subject; the alert keeps its own, with Reply-To the project's reply
+    // address.
     const second = await ask("Could we add an engagement session?");
     expect(second.confirmation?.body?.subject).toBe("Re: Your wedding date");
     expect(second.confirmation?.body?.reply_to).toBe(replyAddress);
     expect(second.confirmation?.body?.from).toBe(`Julian Perez <${JULIAN}>`);
     expect([first.alerts, second.alerts]).toEqual([1, 2]);
     expect(String(second.alert?.body?.subject)).toMatch(/^New inquiry: .*Robin Example/);
-    expect(second.alert?.body?.reply_to).toBe(p.email);
+    expect(second.alert?.body?.reply_to).toBe(replyAddress);
 
     const rows = await readMessages(p.id, "direction, kind, subject");
     expect(rows.filter((r) => r.direction === "out").map((r) => [r.kind, r.subject])).toEqual([
@@ -255,28 +327,105 @@ test.describe("send-email against the test store", () => {
       ["confirmation", "Re: Your wedding date"],
     ]);
   });
+
+  test("an inquiry's alert replies on the project's thread, its footer naming who an answer reaches, and a repeat's row keeps the alert's id", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Alert footer");
+    await patchProject(p.id, { client_name: "Avery Lane" });
+    const ask = async (message: string) => {
+      const res = await request.post("/api/inquire", {
+        headers: { "x-forwarded-for": freshIp() },
+        data: inquiry({ name: "Avery Lane", email: p.email, project: p.id, message }),
+      });
+      expect(res.status()).toBe(200);
+      return formAlerts(await fakes.calls("resend"), "inquiry").at(-1);
+    };
+
+    // The first, assessed: on the thread, so the footer asks nothing taken out.
+    await fakes.script({ replies: [ASSESSMENT] });
+    const first = await ask("We're getting married next fall.");
+    const replyAddress = await replyAddressOf(p.id);
+    expect(first?.body?.reply_to).toBe(replyAddress);
+    expect(String(first?.body?.text)).toContain("AI assessment: ");
+    expectFooter(first, FOOTER.replyPlus("Avery"));
+
+    // A repeat, once a partner and two Cc addresses are saved, unassessed:
+    // the footer names the couple and the Cc list, as a relay alert does.
+    const partner = stampedAddress("partner");
+    await seedPeople(p.id, {
+      partner: { email: partner, name: "Sam Lane" },
+      cc: [stampedAddress("planner"), stampedAddress("parent")],
+    });
+    const second = await ask("Could we add an engagement session?");
+    expect(second?.body?.reply_to).toBe(replyAddress);
+    expect(String(second?.body?.text)).not.toContain("AI assessment");
+    expectFooter(second, FOOTER.replyPlus("Avery, Sam and the Cc list"));
+    // Nobody but Julian gets the alert.
+    expect(toOf(second)).toEqual([OWNER]);
+    expect(ccOf(second)).toEqual([]);
+
+    // The repeat's row holds the alert's Resend id, so the alert's
+    // Message-ID finds it once its email.sent event arrives.
+    const repeats = (await readMessages(p.id, "kind, owner_resend_id")).filter((r) => r.kind === "inquiry");
+    expect(repeats).toEqual([{ kind: "inquiry", owner_resend_id: responseId(second) }]);
+  });
 });
 
-// A form post's own address, so the forms' per-address limit isn't reached
-// when the spec is run again on a server that's still up.
-const freshIp = () => `10.254.${Math.floor(Math.random() * 250)}.${2 + Math.floor(Math.random() * 250)}`;
+test("inquiry: with no project holding it, the alert replies to the client, says so, and links no project", async ({
+  request,
+  fakes,
+}) => {
+  // A NUL in the message makes the store refuse the record (without the store
+  // there is none either).
+  const ask = async (email: string) => {
+    const res = await request.post("/api/inquire", {
+      headers: { "x-forwarded-for": freshIp() },
+      data: inquiry({ name: "Avery Lane", email, message: "We're getting married\u0000 next fall." }),
+    });
+    expect(res.status()).toBe(200);
+    return formAlerts(await fakes.calls("resend"), "inquiry").at(-1);
+  };
 
-// A complete portraiture questionnaire (the shortest one) for this project.
-const portraiture = (email: string, project: string) => ({
-  service: "portraiture",
-  project,
-  hp_company: "",
-  answers: {
-    fullName: "E2E Questionnaire",
-    email,
-    phone: "(703) 555-0177",
-    bookingStatus: "I'm strongly considering and want an accurate quote",
-    package: "Still deciding",
-    eventDate: "2027-05-02",
-    vibe: "Soft / outdoor / golden hour",
-    wardrobeHelp: "No",
-    locationPreference: "Outdoor only",
-  },
+  await fakes.script({ replies: [ASSESSMENT] });
+  const assessedTo = `e2e-unstored-${Date.now()}@example.com`;
+  const assessed = await ask(assessedTo);
+  expect(assessed?.body?.reply_to).toBe(assessedTo);
+  expect(String(assessed?.body?.text)).toContain("AI assessment: ");
+  expectFooter(assessed, FOOTER.inquiryAlone("Avery", true));
+
+  // Unassessed: no line about the assessment.
+  const plainTo = `e2e-unstored-plain-${Date.now()}@example.com`;
+  const plain = await ask(plainTo);
+  expect(plain?.body?.reply_to).toBe(plainTo);
+  expectFooter(plain, FOOTER.inquiryAlone("Avery", false));
+  for (const alert of [assessed, plain]) {
+    expect(String(alert?.body?.text)).not.toContain("/admin/projects/");
+    expect(String(alert?.body?.html)).not.toContain("/admin/projects/");
+  }
+});
+
+test("questionnaire: with no project holding the answers, the alert replies to the client and says so", async ({
+  request,
+  fakes,
+}) => {
+  // A NUL in the name makes the store refuse the record (without the store
+  // there is none either).
+  const email = `e2e-unstored-answers-${Date.now()}@example.com`;
+  const form = portraitureForm(email, "");
+  const res = await request.post("/api/questionnaire", {
+    headers: { "x-forwarded-for": freshIp() },
+    data: { ...form, answers: { ...form.answers, fullName: "Avery Lane\u0000" } },
+  });
+  expect(res.status()).toBe(200);
+  expect((await res.json()).attachedToProject).toBe(false);
+
+  const [alert] = formAlerts(await fakes.calls("resend"), "questionnaire");
+  expect(alert?.body?.reply_to).toBe(email);
+  expectFooter(alert, FOOTER.answersAlone("Avery"));
+  expect(String(alert?.body?.text)).not.toContain("/admin/projects/");
 });
 
 test.describe("who a send names", () => {
@@ -394,7 +543,7 @@ test.describe("who a send names", () => {
     });
     const res = await request.post("/api/questionnaire", {
       headers: { "x-forwarded-for": freshIp() },
-      data: portraiture(p.email, p.id),
+      data: portraitureForm(p.email, p.id),
     });
     expect(res.status()).toBe(200);
     expect((await res.json()).attachedToProject).toBe(true);
@@ -409,6 +558,33 @@ test.describe("who a send names", () => {
       expect(sentTo(calls, other), other).toEqual([]);
       expect(ccTo(calls, other), other).toEqual([]);
     }
+    // The alert replies on the project's thread, and its footer names everyone
+    // an answer reaches, as a relay alert does.
+    const [alert] = formAlerts(calls, "questionnaire");
+    expect(alert?.body?.reply_to).toBe(await replyAddressOf(p.id));
+    expectFooter(alert, FOOTER.replyPlus("E2E, Sam and the Cc list"));
+  });
+
+  test("a questionnaire whose link named another project replies on the thread of the project that holds the answers", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Questionnaire holder", { serviceType: "portraiture" });
+    const other = await newProject(adminRequest, "Questionnaire named");
+    const res = await request.post("/api/questionnaire", {
+      headers: { "x-forwarded-for": freshIp() },
+      data: portraitureForm(p.email, other.id),
+    });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).attachedToProject).toBe(false);
+
+    const [alert] = formAlerts(await fakes.calls("resend"), "questionnaire");
+    expect(String(alert?.body?.text)).toContain("Its link named another project, so the answers were saved on this one.");
+    expect(String(alert?.body?.text)).toContain(`/admin/projects/${p.id}`);
+    expect(alert?.body?.reply_to).toBe(await replyAddressOf(p.id));
+    expect((await readProject(other.id, "reply_token")).reply_token).toBeNull();
+    expectFooter(alert, FOOTER.replyPlus("E2E"));
   });
 
   test("the client's notice about an address kept from Compose goes To the client alone, from Julian on the thread", async ({

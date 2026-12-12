@@ -1,6 +1,15 @@
 import type { APIRequestContext } from "@playwright/test";
 import { expect, FAKE_PROVIDERS_URL, type FakeCall, type Fakes } from "./fixtures";
-import { patchProject, readProject, seedPeople, type PeopleSeed, type SeededPeople } from "./test-store";
+import {
+  addMessage,
+  newProject,
+  patchProject,
+  readProject,
+  seedPeople,
+  type NewProjectOptions,
+  type PeopleSeed,
+  type SeededPeople,
+} from "./test-store";
 import { signedWebhook } from "./webhook-sign";
 import { mailHash, mailKey } from "../../../src/lib/email/inbound";
 
@@ -361,6 +370,50 @@ export function receivedKey(projectId: string, messageId: string, prefix: "" | "
   const hash = mailHash(messageId);
   if (!hash) throw new Error(`No usable Message-ID in ${messageId}`);
   return `${prefix}${mailKey(projectId, hash)}`;
+}
+
+// An emailed inquiry as the Email Worker leaves one (newInquiry in
+// src/lib/email/direct.ts), on a project made as the owner (`request` is the
+// signed-in adminRequest): keyed by the email it came from (source_mail_id,
+// the hash of its Message-ID), that email's words as its inquiry, and the
+// email on the thread as its founding row (direct, in, received, from the
+// client to julian@, under the project's own mail key for it). Its source
+// stays the create route's, so it never counts toward the day's cap on
+// emailed inquiries in the shared store. A `subject` of null leaves the
+// email without one.
+export type EmailInquiry = Awaited<ReturnType<typeof newProject>> & {
+  messageId: string;
+  key: string;
+  rowId: string;
+  subject: string | null;
+  text: string;
+};
+export async function seedEmailInquiry(
+  request: APIRequestContext,
+  tag: string,
+  opts: NewProjectOptions & { subject?: string | null; text?: string; sentAt?: string } = {},
+): Promise<EmailInquiry> {
+  const { subject: given, text: words, sentAt, ...project } = opts;
+  const p = await newProject(request, tag, project);
+  const messageId = freshMessageId("inquiry");
+  const key = receivedKey(p.id, messageId);
+  const subject = given === undefined ? "Wedding photography" : given;
+  const text = words ?? "Are you free June 6, 2027 for our wedding? We'd love to see your pricing.";
+  await patchProject(p.id, { source_mail_id: mailHash(messageId), inquiry_message: text });
+  const rowId = await addMessage(p.id, {
+    direction: "in",
+    kind: "direct",
+    status: "received",
+    fromAddr: `${p.name} <${p.email}>`,
+    toAddr: JULIAN,
+    subject: subject ?? undefined,
+    messageId,
+    idempotencyKey: key,
+    singleSender: true,
+    body: text,
+    sentAt,
+  });
+  return { ...p, messageId, key, rowId, subject, text };
 }
 
 // Records the Message-ID Resend gave a send (email.sent), as its event does,

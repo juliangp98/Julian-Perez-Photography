@@ -336,7 +336,13 @@ suspected of being exposed, and as part of a quarterly audit.
       sends nothing to the client. A reply of the owner's that still quotes
       one of the site's alerts after the quoted history is cut (an admin
       project link, noreply@, or the alerts' fixed wording; `quotesAlert`) is
-      never sent, and Release refuses it too. Where his answer from Gmail
+      never sent, and Release refuses it too. The inquiry and questionnaire
+      alerts, which carry the AI assessment and admin links, set Reply-To to
+      the project's reply address, so a Gmail answer to one passes these
+      checks before anything reaches the client. Only an alert with no
+      project, or no reply address set up, replies straight to the client;
+      its footer names what to take out of the quote when the alert holds
+      it (the assessment, the project links, a questionnaire's file links). Where his answer from Gmail
       goes follows the people rule (`ownerReply` in `src/lib/email/relay.ts`):
       one that also went to someone not on the project is filed, never
       relayed, and he is told when that left out the client or the partner;
