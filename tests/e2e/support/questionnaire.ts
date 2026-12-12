@@ -83,3 +83,23 @@ export async function advanceToLastSection(page: Page) {
     await next.click();
   }
 }
+
+// A complete portraiture questionnaire (the shortest one), as the form posts
+// it to /api/questionnaire, from `email`, its link naming `project` ("" for
+// none).
+export const portraitureForm = (email: string, project: string) => ({
+  service: "portraiture",
+  project,
+  hp_company: "",
+  answers: {
+    fullName: "E2E Questionnaire",
+    email,
+    phone: "(703) 555-0177",
+    bookingStatus: "I'm strongly considering and want an accurate quote",
+    package: "Still deciding",
+    eventDate: "2027-05-02",
+    vibe: "Soft / outdoor / golden hour",
+    wardrobeHelp: "No",
+    locationPreference: "Outdoor only",
+  } as Record<string, string>,
+});

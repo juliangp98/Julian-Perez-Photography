@@ -63,7 +63,7 @@ const refuse = (status: 404 | 409 | 422 | 500, error: string): MoveAnswer => ({ 
 // The longest subject a note quotes, and the most of a message a new
 // project keeps as its inquiry (as an emailed inquiry keeps it).
 const SUBJECT_MAX = 80;
-const INQUIRY_MAX = 5000;
+export const INQUIRY_MAX = 5000;
 
 // A project as the notes, the confirm and the success line name it.
 const labelOf = (project: ThreadProject | null): string => (project ? projectDisplayName(project) : "another project");
@@ -198,12 +198,14 @@ export async function newProjectFromMessage(from: string, messageId: string): Pr
 // src/lib/email/direct.ts), once the answer has gone. A project an earlier
 // call made (whose own move never happened, or lost to this one) is assessed
 // only while it has no assessment yet (`unlessAssessed`), so one the Email
-// Worker made and assessed from the same email keeps its own.
-function assessLater(
+// Worker made and assessed from the same email keeps its own. The Email
+// Worker's own retry, writing an emailed inquiry's founding row, uses it the
+// same way (fileOn in src/lib/email/direct.ts).
+export function assessLater(
   projectId: string,
   name: string | null,
   message: string,
-  { unlessAssessed }: { unlessAssessed: boolean },
+  { unlessAssessed, route = ROUTE }: { unlessAssessed: boolean; route?: string },
 ): void {
   after(async () => {
     try {
@@ -211,7 +213,7 @@ function assessLater(
       const result = await assessInquiry({ clientName: name ?? undefined, message });
       if (result) await saveAiResult(projectId, "triage", { result, at: new Date().toISOString(), basis: aiBasis(message) });
     } catch (err) {
-      Sentry.captureException(err, { tags: { route: ROUTE, stage: "triage" }, level: "warning" });
+      Sentry.captureException(err, { tags: { route, stage: "triage" }, level: "warning" });
     }
   });
 }

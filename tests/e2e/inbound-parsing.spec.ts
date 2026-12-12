@@ -22,7 +22,9 @@ import {
   answeredInQuote,
   withoutImagePlaceholders,
   htmlText,
+  quotesAlert,
 } from "../../src/lib/email/inbound";
+import { answerReachesLine } from "../../src/lib/email/thread-mail";
 
 // The pure pieces of inbound mail handling, run without a browser or server.
 
@@ -494,4 +496,38 @@ test("filing mail to julian@ needs a secret of 32 characters or more", () => {
     if (saved === undefined) delete process.env.MAIL_FILING_SECRET;
     else process.env.MAIL_FILING_SECRET = saved;
   }
+});
+
+test("a reply still holding the form alerts' Cc sentence quotes an alert, on one line or re-wrapped", () => {
+  const alerts = "noreply@julianperezphotography.com";
+  const sentence = "To copy someone in, add them under Who gets the emails on the project first, then reply without Cc or Bcc.";
+  expect(quotesAlert(`Sounds good.\n\n> ${sentence} Gmail's Cc or Bcc would send them this whole email.`, alerts)).toBe(true);
+  expect(
+    quotesAlert(
+      "Sounds good.\n> To copy someone in, add them under Who gets the emails on the\n> project first, then reply without Cc or Bcc.",
+      alerts,
+    ),
+  ).toBe(true);
+  // Julian's own words about copying someone are his.
+  expect(quotesAlert("Sounds good. I'll copy the planner in on the next one.", alerts)).toBe(false);
+});
+
+test("who an answer on reply+ reaches: the couple by first name and the Cc list, else the client", () => {
+  const line = (everyone: string) =>
+    `Reply to this email and it goes to ${everyone} from the studio address, on the thread.`;
+  const client = { email: "avery@example.com", name: "Avery Lane" };
+  expect(answerReachesLine({ client })).toBe(line("Avery"));
+  expect(answerReachesLine({ client, partner: { email: "sam@example.com", name: "Sam Lane" } })).toBe(line("Avery and Sam"));
+  expect(
+    answerReachesLine({
+      client,
+      partner: { email: "sam@example.com", name: "Sam Lane" },
+      cc: ["planner@example.com", "parent@example.com"],
+    }),
+  ).toBe(line("Avery, Sam and the Cc list"));
+  // A Cc list holding only the client's own address adds nobody.
+  expect(answerReachesLine({ client, cc: ["Avery@Example.com"] })).toBe(line("Avery"));
+  // No name: the address before "@"; no address at all: still the client.
+  expect(answerReachesLine({ client: { email: "avery@example.com" } })).toBe(line("avery"));
+  expect(answerReachesLine({ client: { email: "", name: "Avery Lane" } })).toBe(line("Avery"));
 });

@@ -3,8 +3,9 @@
 // (with the token of any sign-in link it quotes removed), then filed on a
 // project's thread, its text and its cleaned HTML (cleanMailHtml); or, from
 // someone on no project whose email reads like an inquiry, made a new-inquiry
-// project; or left alone, since Gmail has it either way. Nothing is ever sent
-// in answer. Each outcome names its reason for the Worker's log. Server-only.
+// project with the email on its thread; or left alone, since Gmail has it
+// either way. Nothing is ever sent in answer. Each outcome names its reason
+// for the Worker's log. Server-only.
 //
 // The project, after the filing address and the Message-IDs it answers (a
 // row's own, the id Julian's Gmail holds for it, or any copy of his mail from
@@ -23,7 +24,6 @@
 
 import "server-only";
 import { createHash } from "node:crypto";
-import { after } from "next/server";
 import PostalMime, { addressParser } from "postal-mime";
 import * as Sentry from "@sentry/nextjs";
 import { isAdminEmail } from "@/lib/auth";
@@ -35,12 +35,12 @@ import {
   emailHasPortalAccess,
   emailInquiriesSince,
   projectMadeFromMail,
-  saveAiResult,
 } from "@/lib/clients";
 import {
   findProjectByMessageIds,
   findProjectByReplyToken,
   getThreadProject,
+  hasMailRow,
   newestThreadProjectFor,
   openThreadProjectFor,
   recordMessage,
@@ -48,6 +48,7 @@ import {
   type MessageAttachment,
   type ThreadProject,
 } from "@/lib/messages";
+import { assessLater, INQUIRY_MAX } from "@/lib/message-move";
 import {
   addressOf,
   cloudflareResults,
@@ -77,8 +78,6 @@ import { cleanMailHtml } from "./mail-html";
 import { studioMatch } from "./email-helpers";
 import { ownerAddress } from "./notify";
 import { isCouple, projectPeople } from "@/lib/project-people";
-import { assessInquiry } from "@/lib/ai/assess-inquiry";
-import { aiBasis } from "@/lib/ai/project-context";
 
 export type DirectMail = {
   // The sender's address, and their name as the site keeps it.
@@ -202,6 +201,9 @@ export async function readDirectMail(
   };
 }
 
+// What an email says, above any quoted history: an inquiry's words.
+const inquiryText = (mail: DirectMail) => (stripQuoted(mail.text) || mail.text).trim();
+
 const UNVERIFIED = "The sender couldn't be verified, so it's only shown to you.";
 const TOO_LARGE = "Over 4 MB, so only its text is kept here. The whole email, attachments included, is in your Gmail.";
 
@@ -282,9 +284,32 @@ export async function fileDirectMail(mail: DirectMail): Promise<DirectOutcome> {
 
 // On a project's thread: the client's own words when it's from them and
 // Cloudflare vouches for the sender, otherwise Julian's alone.
+//
+// Mail that started a project was handed over again. On another project it
+// is left there ("duplicate"). On the project it started, it is that
+// project's founding row: written when no row anywhere was filed from it
+// (hasMailRow: the first delivery's write failed, or two deliveries raced),
+// with the assessment unless one is saved; either way "duplicate", since the
+// Worker gave the same mail twice. A row filed from it before, on this
+// project or moved to another, is left as it is.
 async function fileOn(project: ThreadProject, mail: DirectMail): Promise<DirectOutcome> {
-  // The Worker ran twice and the first time started this project.
-  if (await projectMadeFromMail(mail.hash)) return { filed: false, reason: "duplicate", projectId: project.id };
+  const duplicate: DirectOutcome = { filed: false, reason: "duplicate", projectId: project.id };
+  const made = await projectMadeFromMail(mail.hash);
+  if (made && made !== project.id) return duplicate;
+  if (made === project.id) {
+    if (!(await hasMailRow(mail.hash)) && (await fileRow(project, mail))) {
+      const message = inquiryText(mail).slice(0, INQUIRY_MAX);
+      if (message) assessLater(project.id, mail.name, message, { unlessAssessed: true, route: "email/direct" });
+    }
+    return duplicate;
+  }
+  return (await fileRow(project, mail)) ? { filed: true, reason: "filed", projectId: project.id } : duplicate;
+}
+
+// The email as a row on a project's thread (direct, in), under the project's
+// mail key for it, so the same email is filed there once. Answers whether
+// this call wrote it.
+async function fileRow(project: Pick<ThreadProject, "id">, mail: DirectMail): Promise<boolean> {
   const details = [mail.verified ? "" : UNVERIFIED, mail.truncated ? TOO_LARGE : ""].filter(Boolean);
   const isNew = await recordMessage({
     projectId: project.id,
@@ -307,9 +332,7 @@ async function fileOn(project: ThreadProject, mail: DirectMail): Promise<DirectO
     status: mail.verified ? "received" : "unverified",
     statusDetail: details.join(" ") || undefined,
   });
-  return isNew
-    ? { filed: true, reason: "filed", projectId: project.id }
-    : { filed: false, reason: "duplicate", projectId: project.id };
+  return !!isNew;
 }
 
 // The email's HTML as a filed row keeps it (cleanMailHtml: the formatting a
@@ -325,9 +348,13 @@ function keptHtml(mail: DirectMail): string | undefined {
   }
 }
 
-// Someone on no project: a new inquiry when it reads like one.
+// Someone on no project: a new inquiry when it reads like one. The project,
+// then the assessment once the Worker has its answer, then the email itself
+// on the thread as its founding row (fileRow), which the conversation never
+// counts as the client writing (isFoundingRow). A write that fails answers
+// 500, and the Worker's second try writes the row through fileOn.
 async function newInquiry(mail: DirectMail, contactEmail: string): Promise<DirectOutcome> {
-  const text = (stripQuoted(mail.text) || mail.text).trim();
+  const text = inquiryText(mail);
   const problem = inquiryProblem({
     verified: mail.verified,
     inReplyTo: mail.inReplyTo,
@@ -342,27 +369,36 @@ async function newInquiry(mail: DirectMail, contactEmail: string): Promise<Direc
 
   const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
   if (capReached(await emailInquiriesSince(since))) return capped();
-  const message = text.slice(0, 5000);
-  const made = await createEmailInquiry({
-    email: mail.from,
-    name: mail.name,
-    message,
-    sourceMailId: mail.hash,
-    cap: INQUIRY_CAP,
-  });
+  const message = text.slice(0, INQUIRY_MAX);
+  let made: Awaited<ReturnType<typeof createEmailInquiry>>;
+  try {
+    made = await createEmailInquiry({
+      email: mail.from,
+      name: mail.name,
+      message,
+      sourceMailId: mail.hash,
+      cap: INQUIRY_CAP,
+    });
+  } catch (err) {
+    // An error can come after the insert committed: the project is then
+    // found by the email it came from, and the rest follows on this try.
+    const id = await projectMadeFromMail(mail.hash);
+    if (!id) throw err;
+    Sentry.captureException(err, { tags: { route: "email/direct", stage: "inquiry" }, level: "warning" });
+    made = { id };
+  }
   if (made === "duplicate") return { filed: false, reason: "duplicate" };
   if (made === "inquiry-cap") return capped();
+  const project = made;
 
-  // The assessment, as a form inquiry gets, once the Worker has its answer.
-  after(async () => {
-    try {
-      const result = await assessInquiry({ clientName: mail.name ?? undefined, message });
-      if (result) await saveAiResult(made.id, "triage", { result, at: new Date().toISOString(), basis: aiBasis(message) });
-    } catch (err) {
-      Sentry.captureException(err, { tags: { route: "email/direct", stage: "triage" }, level: "warning" });
-    }
-  });
-  return { filed: true, reason: "new-inquiry", projectId: made.id };
+  // The assessment, as a form inquiry gets, once the Worker has its answer:
+  // from whichever delivery of this email wrote its founding row (this one,
+  // or one at the same time through fileOn), so it runs once. A write that
+  // fails leaves both to the Worker's second try.
+  if (await fileRow(project, mail)) {
+    assessLater(project.id, mail.name, message, { unlessAssessed: false, route: "email/direct" });
+  }
+  return { filed: true, reason: "new-inquiry", projectId: project.id };
 }
 
 function capped(): DirectOutcome {

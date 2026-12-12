@@ -26,10 +26,11 @@ import {
   wentOutWritten,
 } from "../message-visibility";
 import { firstName } from "../project-name";
-import { isCouple, personFor } from "../project-people";
+import { isCouple, personFor, threadRecipients } from "../project-people";
 import { listOf } from "./send-effects";
 import {
   addressOf,
+  ALERT_FRAGMENTS,
   answersAlert,
   bracketIds,
   cleanMessageId,
@@ -385,6 +386,18 @@ export function peopleNames(
   }
   if (cc.length) names.push("the Cc list");
   return listOf(names);
+}
+
+// The line that tells Julian who an answer on the project's reply address
+// reaches: everyone a relay with nobody reached goes to (threadRecipients),
+// the couple by first name, then the Cc list, as peopleNames names them,
+// else the client ("Reply to this email and it goes to Avery, Sam and the Cc
+// list from the studio address, on the thread."). The alerts in the couple's
+// conversation and the form alerts on reply+ end with it.
+export function answerReachesLine(people: Pick<ThreadPeople, "client" | "partner" | "cc">): string {
+  const reaches = threadRecipients(people);
+  const everyone = peopleNames(people, reaches.to, reaches.cc) || clientFirst(people.client);
+  return `${ALERT_FRAGMENTS.replyGoesTo}${everyone} from the studio address, on the thread.`;
 }
 
 // The From name of an alert that carries someone's message: "<name> via the

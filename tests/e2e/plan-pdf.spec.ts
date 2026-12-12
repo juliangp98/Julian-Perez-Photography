@@ -23,8 +23,9 @@ import {
 // and downloaded, and the answers the form sent are posted back to
 // /api/plan-pdf. The client's confirmation joins the project's conversation,
 // under its subject once it has one; the owner's alert keeps its own, with
-// Reply-To the client. The redirects from the old plan routes are checked in
-// uploads.spec.ts.
+// Reply-To the project's reply address when a project holds the answers (the
+// client's without one), and a footer saying where an answer goes. The
+// redirects from the old plan routes are checked in uploads.spec.ts.
 
 test.describe("the plan table", () => {
   test("weddings and films have a plan; nothing else does", () => {
@@ -190,6 +191,13 @@ type Answers = Record<string, string | string[]>;
 type Attachment = { filename?: string; content?: unknown };
 
 const OWNER = "owner@example.com";
+// The form alert's footer on reply+, as its text part ends: who an answer
+// reaches, then how to copy someone in.
+const REPLY_PLUS_FOOTER =
+  /\n\nReply to this email and it goes to [^\n]+ from the studio address, on the thread\.\nTo copy someone in, add them under Who gets the emails on the project first, then reply without Cc or Bcc\. Gmail's Cc or Bcc would send them this whole email\.$/;
+// The same two lines in the HTML, one paragraph each.
+const REPLY_PLUS_HTML =
+  /<p[^>]*>Reply to this email and it goes to [^<]+ from the studio address, on the thread\.<\/p><p[^>]*>To copy someone in, add them under Who gets the emails on the project first, then reply without Cc or Bcc\. Gmail&#x27;s Cc or Bcc would send them this whole email\.<\/p>/;
 const fieldLabel = (slug: string, id: string) =>
   getQuestionnaire(slug)!.sections.flatMap((s) => s.fields).find((f) => f.id === id)!.label;
 
@@ -278,12 +286,16 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
 
   // Both emails carry the PDF under the plan's filename, and say so. The
   // confirmation goes under the conversation's newest subject; the alert
-  // keeps its own, with Reply-To the client.
+  // keeps its own, with Reply-To the project's reply address and the footer
+  // that says so, in its HTML and at the end of its text.
   const owner = await ownerAlert(fakes);
   const confirmation = (await emailsTo(fakes, p.email)).at(-1);
   expect(confirmation?.body?.subject).toBe("Re: Planning your wedding day");
   expect(String(owner?.body?.subject)).toMatch(new RegExp(`^New questionnaire: .*${p.name}`));
-  expect(owner?.body?.reply_to).toBe(p.email);
+  const { reply_token: token } = await readProject(p.id, "reply_token");
+  expect(owner?.body?.reply_to).toBe(`reply+${token}@in.example.test`);
+  expect(String(owner?.body?.text)).toMatch(REPLY_PLUS_FOOTER);
+  expect(String(owner?.body?.html)).toMatch(REPLY_PLUS_HTML);
   for (const sent of [owner, confirmation]) {
     const attached = attachmentsOf(sent);
     expect(attached.map((a) => a.filename)).toEqual(["Wedding-Day-Plan.pdf"]);
@@ -356,13 +368,24 @@ test("wedding films: a refused confirmation means no emailed line, and the plan 
   expect(reply.planEmailed).toBeUndefined();
 
   // Both emails were tried with the films plan attached; the client's was
-  // refused. A project's first confirmation keeps its own subject.
+  // refused. A project's first confirmation keeps its own subject. The alert
+  // replies to the reply address of the project the answers made (without
+  // the store there is none, and it replies to the client).
   const owner = await ownerAlert(fakes);
   const confirmation = (await emailsTo(fakes, email)).at(-1);
   expect(confirmation?.body?.subject).toBe(
     `Thanks for your ${getQuestionnaire("wedding-films")!.title.toLowerCase()} | Julian Perez Photography`,
   );
-  expect(owner?.body?.reply_to).toBe(email);
+  if (hasTestStore) {
+    const projectId = String(owner?.body?.text).match(/\/admin\/projects\/([0-9a-f-]{36})/)?.[1];
+    expect(projectId, "the alert links no project").toBeTruthy();
+    const { reply_token: token } = await readProject(projectId!, "reply_token");
+    expect(owner?.body?.reply_to).toBe(`reply+${token}@in.example.test`);
+    expect(String(owner?.body?.text)).toMatch(REPLY_PLUS_FOOTER);
+  } else {
+    expect(owner?.body?.reply_to).toBe(email);
+    expect(String(owner?.body?.text)).toContain("These answers aren't on a project, so replying goes straight to E2E.");
+  }
   for (const sent of [owner, confirmation]) {
     expect(attachmentsOf(sent).map((a) => a.filename)).toEqual(["Wedding-Films-Plan.pdf"]);
   }

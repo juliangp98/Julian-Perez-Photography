@@ -1,3 +1,12 @@
+// POST /api/questionnaire: a planning questionnaire. Files the answers (and
+// the plan PDF, for a questionnaire with one) on the client's project, emails
+// the owner (the only step that can fail the submission), and confirms to the
+// client by email and text. The owner's alert keeps its own subject. Its
+// Reply-To is the project's reply address when a project holds the answers,
+// so Julian's answer from Gmail goes on the thread to the project's people,
+// else the client's address; its footer says which (formAlertReply,
+// formAlertFooter).
+
 export const runtime = "nodejs";
 
 import { render } from "@react-email/components";
@@ -20,7 +29,7 @@ import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { formatSubjectDate } from "@/lib/email/email-helpers";
 import { ALERT_SUBJECTS } from "@/lib/email/inbound";
 import { sendEmail } from "@/lib/email/send";
-import { ownerAddress } from "@/lib/email/notify";
+import { formAlertFooter, formAlertReply, ownerAddress } from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import { sendSms } from "@/lib/sms";
 import { formatHumanDate } from "@/lib/field-format";
@@ -59,9 +68,10 @@ export const POST = defineRoute({
     // Async: the service catalog lives in Sanity.
     const svc = await getService(slug);
     const serviceTitle = svc?.title || slug;
-    const clientName =
-      (typeof answers["fullName"] === "string" && answers["fullName"]) ||
-      "Unknown client";
+    // The name the client gave, if any; the email names "Unknown client"
+    // without one.
+    const namedClient = typeof answers["fullName"] === "string" ? answers["fullName"].trim() || undefined : undefined;
+    const clientName = namedClient || "Unknown client";
     const clientEmail =
       typeof answers["email"] === "string" ? answers["email"] : undefined;
     const submittedAt = formatHumanDate(new Date(), { withTime: true });
@@ -150,6 +160,12 @@ export const POST = defineRoute({
     // confirmation starts the project's thread. Answers saved here stay saved
     // even if the owner email then fails.
     const projectId = await captureRecord(planPdfUrl);
+    // Where an answer to the alert goes, read while the alert is built. Every
+    // questionnaire asks for an email, so the answers always have one. Never
+    // throws.
+    const replyPromise = clientEmail
+      ? formAlertReply(projectId, { name: namedClient, email: clientEmail }, "questionnaire")
+      : null;
     // A capture that failed links the stored PDF nowhere, so it goes again.
     if (planPdfUrl && !projectId) await discardUnlinkedPlanPdf(planPdfUrl);
     const origin = originOf(req);
@@ -260,6 +276,8 @@ export const POST = defineRoute({
 
     // ── Send Julian's email ──
 
+    const reply = await replyPromise;
+    const footer = reply ? formAlertFooter(reply, { files: listsFiles }) : [];
     const html = await render(
       <BrandedEmailLayout
         preview={`New ${q.title.toLowerCase()} from ${clientName}`}
@@ -273,6 +291,7 @@ export const POST = defineRoute({
           projectUrl={projectUrl}
           otherProject={otherProject}
           storageNote={storageNote}
+          footer={footer}
         />
       </BrandedEmailLayout>,
     );
@@ -281,7 +300,7 @@ export const POST = defineRoute({
       await sendEmail({
         sender: "site",
         to: toAddress,
-        replyTo: clientEmail,
+        replyTo: reply?.replyTo,
         subject,
         html,
         text: [
@@ -289,7 +308,7 @@ export const POST = defineRoute({
           ...(projectUrl ? [`Open the project: ${projectUrl}`, ""] : []),
           ...(storageNote ? [storageNote, ""] : []),
           ...(planLabel ? [`${planLabel} PDF is attached to this email.`, ""] : []),
-          text,
+          ...(footer.length ? [text.trimEnd(), "", ...footer] : [text]),
         ].join("\n"),
         ...(attachments.length > 0 ? { attachments } : {}),
       });
@@ -311,7 +330,7 @@ export const POST = defineRoute({
     // ── Client confirmation email — fire and forget ──
     // It joins the project's conversation: "Re: <thread subject>" once the
     // thread has one, its own subject otherwise. The owner's alert above
-    // keeps its own subject and Reply-To the client.
+    // keeps its own subject.
 
     // Whether the confirmation went out with the plan PDF, so the thank-you can
     // say a copy was emailed.

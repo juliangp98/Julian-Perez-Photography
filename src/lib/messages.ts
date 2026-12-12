@@ -113,7 +113,7 @@ export type ClientMessage = {
 };
 
 const SELECT_BASE =
-  "id, projectId:project_id, direction, channel, kind, fromAddr:from_addr, toAddr:to_addr, subject, bodyText:body_text, resendId:resend_id, messageId:message_id, inReplyTo:in_reply_to, status, statusDetail:status_detail, attachments, sentAt:sent_at";
+  "id, projectId:project_id, direction, channel, kind, fromAddr:from_addr, toAddr:to_addr, subject, bodyText:body_text, resendId:resend_id, messageId:message_id, inReplyTo:in_reply_to, idempotencyKey:idempotency_key, status, statusDetail:status_detail, attachments, sentAt:sent_at";
 
 // Columns that came after the table: the template an email was sent from,
 // whether it started as an AI draft, and the thread columns (cc_addr,
@@ -321,19 +321,21 @@ export async function listProjectMessages(
   const view = opts.clientView;
   if (!view) return messages;
   const reader = view.viewer === "partner" ? { as: "partner" as const, notices: peopleNotices(messages) } : undefined;
-  return messages.filter((m) => visibleToClient(m, view.people, reader));
+  // The couple's read carries no idempotency keys: they're the site's own.
+  return messages
+    .filter((m) => visibleToClient(m, view.people, reader))
+    .map((m) => {
+      const shown = { ...m };
+      delete shown.idempotencyKey;
+      return shown;
+    });
 }
 
 // One message by its id, with the key it claimed (a filed email's mail key
 // names the email it came from, which a project made from it is keyed by).
 export async function getMessage(id: string): Promise<ClientMessage | null> {
   if (!isClientsStoreConfigured()) return null;
-  const read = () =>
-    db()
-      .from(TABLE)
-      .select(select() + ", idempotencyKey:idempotency_key")
-      .eq("id", id)
-      .maybeSingle();
+  const read = () => db().from(TABLE).select(select()).eq("id", id).maybeSingle();
   let { data, error } = await read();
   if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;
@@ -742,6 +744,21 @@ export async function findMessageByKey(projectId: string, key: string): Promise<
   if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;
   return (data as unknown as KeyedMessage | null) ?? null;
+}
+
+// Whether any row, on any project, was filed from this email (its hash, as
+// mailHash or the Email Worker makes it): a key `mail-<project>-<hash>`,
+// whichever project it was filed on, since a move keeps the key. Only a hash
+// of letters and digits is looked up; anything else holds none.
+export async function hasMailRow(hash: string): Promise<boolean> {
+  if (!isClientsStoreConfigured() || !/^[0-9a-z]{1,128}$/i.test(hash)) return false;
+  const { data, error } = await db()
+    .from(TABLE)
+    .select("id")
+    .like("idempotency_key", `mail-%-${hash}`)
+    .limit(1);
+  if (error) throw error;
+  return !!data?.length;
 }
 
 // The row that holds a send's idempotency key, on any project. Only a send

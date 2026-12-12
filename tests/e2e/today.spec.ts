@@ -10,7 +10,7 @@ import {
   testStore,
   type NewProjectOptions,
 } from "./support/test-store";
-import { morningEmail, todayRows, type TodayProject, type TodayServiceTerms } from "../../src/lib/today";
+import { groupTodayRows, morningEmail, todayRows, type TodayProject, type TodayServiceTerms } from "../../src/lib/today";
 import {
   dayAgo,
   eventDay,
@@ -338,6 +338,26 @@ test("one row reads in the singular, and a day with none sends nothing", () => {
   expect(formatHumanDate("2026-11-25")).toBe("November 25, 2026");
 });
 
+test("the board groups the rows by project, each where its most urgent row falls", () => {
+  // A lead with an ended hold and an overdue follow-up, and another project
+  // whose follow-up fell due between the two.
+  const rows = todayRows(
+    [
+      { id: "a", name: "Avery", status: "proposal-sent", holdUntil: "2026-11-20", followUpAt: "2026-11-24" },
+      { id: "b", name: "Blake", followUpAt: "2026-11-22", status: "booked" },
+    ],
+    TODAY,
+    terms(),
+  );
+  expect(rows.map((r) => `${r.projectId}:${r.rule}`)).toEqual(["a:hold", "b:follow-up", "a:follow-up"]);
+  const groups = groupTodayRows(rows);
+  expect(groups.map((g) => [g.projectId, g.projectName, g.rows.map((r) => r.rule)])).toEqual([
+    ["a", "Avery", ["hold", "follow-up"]],
+    ["b", "Blake", ["follow-up"]],
+  ]);
+  expect(groupTodayRows([])).toEqual([]);
+});
+
 const newTodayProject = (request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) =>
   createProject(request, `Today ${tag}`, opts);
 const newProject = async (request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) =>
@@ -369,7 +389,11 @@ test("the board shows each rule's row, and a reply can be marked handled", async
   const held = await newProject(adminRequest, `hold-${stamp}`);
   await patchProject(held, { status: "proposal-sent", hold_until: shiftDay(today, { days: -2 }) });
   const due = await newProject(adminRequest, `follow-${stamp}`);
-  await patchProject(due, { follow_up_at: today, follow_up_note: "Check the agreement came in" });
+  await patchProject(due, {
+    follow_up_at: today,
+    follow_up_note: "Check the agreement came in",
+    hold_until: shiftDay(today, { days: -1 }),
+  });
   const done = await newProject(adminRequest, `done-${stamp}`);
   await patchProject(done, { follow_up_at: today, follow_up_note: "Send the timeline" });
   const stale = await newProject(adminRequest, `stale-${stamp}`);
@@ -377,12 +401,21 @@ test("the board shows each rule's row, and a reply can be marked handled", async
 
   await page.goto(`/admin/projects`);
   const list = page.getByRole("region", { name: "Today" });
+  // Each project is one block, its name once, its rows under it.
   const row = (tag: string) => list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` });
+  const task = (tag: string, text: string) => row(tag).getByRole("listitem").filter({ hasText: text });
   await expect(row(`reply-${stamp}`)).toContainText("wrote today, not answered yet");
   await expect(row(`hold-${stamp}`)).toContainText("Date hold ended");
-  // A new project also shows as an unanswered inquiry; the follow-up is its own row.
-  const followUp = row(`follow-${stamp}`).filter({ hasText: "Check the agreement came in" });
+  // A new project also shows as an unanswered inquiry: its ended hold, its
+  // follow-up and the inquiry are three rows under one name, most urgent first.
+  const followUp = task(`follow-${stamp}`, "Check the agreement came in");
   await expect(followUp).toContainText("Check the agreement came in (due today)");
+  await expect(row(`follow-${stamp}`).getByRole("listitem")).toHaveText([
+    /Date hold ended/,
+    /Check the agreement came in \(due today\)/,
+    /New inquiry today, not answered yet/,
+  ]);
+  await expect(row(`follow-${stamp}`).getByRole("link", { name: `E2E Today follow-${stamp}` })).toHaveCount(1);
 
   const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast", "region"]).analyze();
   expect(scan.violations).toEqual([]);
@@ -395,13 +428,15 @@ test("the board shows each rule's row, and a reply can be marked handled", async
   await followUp.getByRole("button", { name: "Snooze" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Snoozed for 3 days." })).toBeVisible();
   await expect(followUp).toHaveCount(0);
+  // The project's other two rows stay.
+  await expect(row(`follow-${stamp}`).getByRole("listitem")).toHaveText([/Date hold ended/, /New inquiry today, not answered yet/]);
   expect(await readProject(due, "follow_up_at, follow_up_note")).toEqual({
     follow_up_at: shiftDay(today, { days: 3 }),
     follow_up_note: "Check the agreement came in",
   });
 
   // Mark handled on a follow-up clears it, note and all.
-  const doneRow = row(`done-${stamp}`).filter({ hasText: "Send the timeline" });
+  const doneRow = task(`done-${stamp}`, "Send the timeline");
   await doneRow.getByRole("button", { name: "Mark handled" }).click();
   await expect(doneRow).toHaveCount(0);
   expect(await readProject(done, "follow_up_at, follow_up_note")).toEqual({ follow_up_at: null, follow_up_note: null });
@@ -414,7 +449,7 @@ test("the board shows each rule's row, and a reply can be marked handled", async
   });
 
   // A follow-up changed since the page loaded is left alone, and the list reloads.
-  const staleRow = row(`stale-${stamp}`).filter({ hasText: "Check the stale follow-up" });
+  const staleRow = task(`stale-${stamp}`, "Check the stale follow-up");
   await expect(staleRow).toBeVisible();
   const later = shiftDay(today, { days: 7 });
   await patchProject(stale, { follow_up_at: later, follow_up_note: "Last check-in" });

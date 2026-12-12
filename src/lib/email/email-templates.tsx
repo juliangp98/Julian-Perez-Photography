@@ -178,6 +178,21 @@ type InquiryData = {
   message: string;
 };
 
+// The muted lines a form's alert ends with (formAlertFooter in
+// src/lib/email/notify.ts): where an answer goes and what to take out of it.
+function AlertFooter({ lines }: { lines: string[] }) {
+  if (!lines.length) return null;
+  return (
+    <Section style={{ margin: "16px 0 0 0" }}>
+      {lines.map((line, i) => (
+        <Text key={i} style={{ fontSize: "12px", color: MUTED, lineHeight: "18px", margin: "0 0 4px 0" }}>
+          {line}
+        </Text>
+      ))}
+    </Section>
+  );
+}
+
 export function InquiryEmailTemplate({
   data,
   serviceName,
@@ -185,6 +200,7 @@ export function InquiryEmailTemplate({
   draftReplyUrl,
   callPrepUrl,
   projectUrl,
+  footer,
 }: {
   data: InquiryData;
   serviceName: string;
@@ -196,6 +212,8 @@ export function InquiryEmailTemplate({
   draftReplyUrl?: string;
   // The project's discovery-call guide, when the inquiry was filed.
   callPrepUrl?: string;
+  // The lines it ends with: where an answer goes.
+  footer: string[];
 }) {
   const fields: [string, string | undefined][] = [
     ["Name", data.name],
@@ -291,10 +309,7 @@ export function InquiryEmailTemplate({
         </Text>
       ) : null}
 
-      <Text style={{ fontSize: "12px", color: MUTED, margin: "16px 0 0 0" }}>
-        A reply from Gmail isn&rsquo;t on the project&rsquo;s thread, though the client&rsquo;s answer to julian@ is.
-        Draft a reply keeps both there.
-      </Text>
+      <AlertFooter lines={footer} />
     </>
   );
 }
@@ -327,6 +342,7 @@ export function QuestionnaireEmailTemplate({
   projectUrl,
   otherProject,
   storageNote,
+  footer,
 }: {
   questionnaireTitle: string;
   serviceTitle: string;
@@ -341,6 +357,8 @@ export function QuestionnaireEmailTemplate({
   // Where the uploaded files are when the answers couldn't be linked to a project
   // (the rows then list their names, with no links).
   storageNote?: string;
+  // The lines it ends with: where an answer goes.
+  footer: string[];
 }) {
   return (
     <>
@@ -457,6 +475,7 @@ export function QuestionnaireEmailTemplate({
           ))}
         </Section>
       ))}
+      <AlertFooter lines={footer} />
     </>
   );
 }

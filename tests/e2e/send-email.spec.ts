@@ -29,6 +29,7 @@ import {
   receivedKey,
   recipientsOf,
   responseId,
+  seedEmailInquiry,
   sendsUnder,
   sentTo,
   stampedAddress,
@@ -595,6 +596,27 @@ test.describe("one conversation per project", () => {
     const tried = sendsUnder(await fakes.calls("resend"), key).filter((c) => [c.body?.to].flat().includes(p.email));
     expect(tried.map((c) => c.status)).toEqual([409]);
     expect(await readMessages(p.id, "id")).toEqual([]);
+  });
+
+  // An emailed inquiry's own email is on its thread as the client's: the
+  // first email back goes under its subject and answers its Message-ID,
+  // whatever the template's subject, as a reply would.
+  test("on an emailed inquiry, the first email goes as Re: their email's subject, In-Reply-To its Message-ID; with no subject, one has to be written", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const x = await seedEmailInquiry(request, "Send emailed inquiry", { eventDate: "2027-06-12" });
+    const res = await compose(request, x.id, { templateId: "inquiry-reply", subject: "Thanks for reaching out" });
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await res.json()).toMatchObject({ sent: true, subject: "Re: Wedding photography" });
+    const headers = headersOf(sentTo(await fakes.calls("resend"), x.email).at(-1));
+    expect(headers["In-Reply-To"]).toBe(x.messageId);
+    expect(String(headers.References).split(" ")).toContain(x.messageId);
+
+    const blank = await seedEmailInquiry(request, "Send emailed inquiry no subject", { subject: null });
+    const asked = await compose(request, blank.id);
+    expect(asked.status()).toBe(422);
+    expect((await asked.json()).error).toBe("Write a subject first.");
   });
 
   test("a thread subject holding brackets, or over 300 characters, goes out with New subject off", async ({

@@ -12,6 +12,7 @@ import {
   htmlText,
   isEmbeddedImage,
   isMessageId,
+  mailKey,
   messageIds,
   PARTNER_INVITE_SUBJECT,
   quotesAlert,
@@ -41,6 +42,7 @@ import {
   canRelease,
   FILED_OUT_KINDS,
   isConversation,
+  isFoundingRow,
   peopleNotices,
   reachedCouple,
   releaseTarget,
@@ -50,6 +52,7 @@ import {
   wentOutWritten,
 } from "../../src/lib/message-visibility";
 import { firstName, threadLabel } from "../../src/lib/project-name";
+import { projectPeople } from "../../src/lib/project-people";
 
 // The pure rules behind one conversation per project, in the couple's
 // mailboxes and the owner's Gmail (src/lib/email/thread-mail.ts and the
@@ -599,6 +602,20 @@ test.describe("the thread subject", () => {
     expect(threadSubject(rows, PEOPLE)).toBeUndefined();
   });
 
+  // An emailed inquiry's own email is the client's like any other email of
+  // theirs: the conversation goes on under its subject, and replies under
+  // its Message-ID, unless its subject reads as an answer to an alert.
+  test("an emailed inquiry's own email sets it and is In-Reply-To, unless its subject reads as an alert's", () => {
+    const key = mailKey("11111111-2222-4333-8444-555555555555", "0123456789abcdef0123456789abcdef");
+    const people = { ...PEOPLE, foundingKey: key };
+    const founding = (subject: string) =>
+      row(1, { ...fromAvery, kind: "direct", status: "received", subject, messageId: "<inquiry@mail.example.com>", idempotencyKey: key });
+    expect(threadSubject([founding("Wedding photography")], people)).toBe("Wedding photography");
+    expect(threadSubject([founding("New inquiry: wedding")], people)).toBeUndefined();
+    const refs = threadReferences([founding("Wedding photography")], { to: "client" }, people);
+    expect(refs).toEqual({ inReplyTo: "inquiry@mail.example.com", references: ["inquiry@mail.example.com"] });
+  });
+
   test("a portal post's answer from Gmail starts it under the project's label", () => {
     const label = threadLabel({ projectName: "Avery's Wedding" });
     const rows = [
@@ -1064,6 +1081,38 @@ test.describe("what the couple sees and what counts as the conversation", () => 
     // The conversation: the partner's reply counts, a Cc person's never does.
     expect(isConversation({ ...received, fromAddr: PARTNER }, PEOPLE)).toBe(true);
     expect(isConversation({ ...received, fromAddr: PLANNER, ccAddr: CLIENT }, PEOPLE)).toBe(false);
+  });
+
+  // An emailed inquiry's founding row: the email that started the project,
+  // under the project's own mail key for it. The couple sees it as theirs,
+  // but it's the inquiry, not them writing.
+  test("an emailed inquiry's founding row shows as the client's but isn't them writing; with no founding key no row is one", () => {
+    const project = "11111111-2222-4333-8444-555555555555";
+    const key = mailKey(project, "0123456789abcdef0123456789abcdef");
+    const withKey = { ...PEOPLE, foundingKey: key };
+    const founding = { ...received, kind: "direct" as const, fromAddr: `Avery Example <${CLIENT}>`, idempotencyKey: key };
+    expect(isFoundingRow(founding, withKey)).toBe(true);
+    expect(isConversation(founding, withKey)).toBe(false);
+    expect(visibleToClient(founding, withKey)).toBe(true);
+    // Their next email, under its own key or none, is them writing.
+    const next = { ...founding, idempotencyKey: mailKey(project, "fedcba9876543210fedcba9876543210") };
+    expect(isFoundingRow(next, withKey)).toBe(false);
+    expect(isConversation(next, withKey)).toBe(true);
+    expect(isConversation({ ...founding, idempotencyKey: undefined }, withKey)).toBe(true);
+    // With no founding key (a form inquiry, an older project) no row is one,
+    // and a portal post counts either way.
+    expect(isFoundingRow(founding, PEOPLE)).toBe(false);
+    expect(isFoundingRow({}, PEOPLE)).toBe(false);
+    expect(isFoundingRow({ idempotencyKey: "" }, { ...PEOPLE, foundingKey: "" })).toBe(false);
+    expect(isConversation(founding, PEOPLE)).toBe(true);
+    const post = { ...received, channel: "portal" as const, kind: "portal" as const, fromAddr: CLIENT };
+    expect(isConversation(post, PEOPLE)).toBe(true);
+    expect(isConversation(post, withKey)).toBe(true);
+    // The key comes from the record: its id and the email it was started from.
+    expect(projectPeople({ id: project, email: CLIENT, sourceMailId: "0123456789abcdef0123456789abcdef" }).foundingKey).toBe(key);
+    expect(projectPeople({ id: project, email: CLIENT })).not.toHaveProperty("foundingKey");
+    expect(projectPeople({ id: project, email: CLIENT, sourceMailId: "" })).not.toHaveProperty("foundingKey");
+    expect(projectPeople({ email: CLIENT, sourceMailId: "0123456789abcdef0123456789abcdef" })).not.toHaveProperty("foundingKey");
   });
 
   test("the client's answer to a people notice stays out of the partner's portal", () => {

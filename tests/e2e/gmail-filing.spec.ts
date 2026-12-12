@@ -16,6 +16,7 @@ import {
   readMessageByKey,
   readMessages,
   stampedAddress,
+  testStore,
 } from "./support/test-store";
 import {
   ALERTS,
@@ -29,6 +30,7 @@ import {
   postWebhook,
   receive,
   recipientsOf,
+  seedEmailInquiry,
   sentTo,
   startThread,
   VERIFIED,
@@ -553,6 +555,32 @@ test.describe("Julian's mail from Gmail", () => {
     const [again] = await gmailSend(fakes, answer, [p.email]);
     await fileCopy(adminRequest, again);
     expect((await rowOf(answer.gmailId))?.project_id).toBe(p.id);
+  });
+
+  // An emailed inquiry's own email is on its thread, so Julian's answer to
+  // it from Gmail finds the inquiry by its Message-ID, whichever of the
+  // sender's projects a copy with no ids would pick, and answers it.
+  test("his Gmail answer to an emailed inquiry's email files on the inquiry over the client's later project, and the inquiry is answered", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const x = await seedEmailInquiry(adminRequest, "gmail emailed inquiry", { sentAt: daysAgo(1) });
+    // The same client on a project made later, which a copy with no ids finds.
+    const later = await newProject(adminRequest, "gmail emailed inquiry later", { email: x.email });
+    const contact = async (id: string) =>
+      (await testStore()!.from("client_last_contact").select("last_in_at, last_out_at").eq("project_id", id).maybeSingle())
+        .data as { last_in_at: string | null; last_out_at: string | null } | null;
+    expect(await contact(x.id)).toMatchObject({ last_in_at: null, last_out_at: null });
+
+    // Under a subject that is no project's thread subject, so only the
+    // Message-ID can put it on the inquiry.
+    const answer = mail("Re: Our June date", { headers: { "In-Reply-To": x.messageId } });
+    const [copy] = await gmailSend(fakes, answer, [x.email]);
+    await fileCopy(adminRequest, copy);
+    expect(await rowOf(answer.gmailId, "project_id, kind, to_addr")).toEqual({ project_id: x.id, kind: "gmail", to_addr: x.email });
+    // It went to the client: the inquiry no longer waits on Today.
+    expect((await contact(x.id))?.last_out_at).toBeTruthy();
+    expect((await contact(later.id))?.last_out_at ?? null).toBeNull();
   });
 
   test("with no ids, the client's projects go by the thread subject, else the one updated last", async ({
