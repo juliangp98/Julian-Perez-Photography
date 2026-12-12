@@ -73,6 +73,7 @@ The site checks itself: missing settings that production needs are logged once w
 | `TWILIO_BASE_URL` | optional | Points Twilio at the e2e fake provider. Never set in production. | Nothing breaks. |
 | `VERCEL_BLOB_API_URL` | optional | Points Vercel Blob at the e2e fake provider, file reads too (test-only). Never set in production. | Nothing breaks. |
 | `NEXT_PUBLIC_SENTRY_OFF` | optional | Turns Sentry off for the e2e suite. Never set in production. | Nothing breaks. |
+| `APP_SETTINGS_PREFIX` | optional | Starts every key the site keeps in app_settings (the AI model choice, the morning email's day, the Gmail check's marker, the owner notices), so each e2e run against the shared test store keeps its own. Never set in production. | Nothing breaks. |
 
 ## Email relay setup
 

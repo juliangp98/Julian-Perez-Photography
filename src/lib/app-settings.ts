@@ -10,9 +10,14 @@ import { getSiteSettings } from "@/lib/content";
 import { sendEmail } from "@/lib/email/send";
 import { ownerAddress } from "@/lib/email/notify";
 
+// Every key is stored under APP_SETTINGS_PREFIX, which only the e2e suite
+// sets: each run against the shared test store keeps its own values, so one
+// run's daily job never moves another's. Unset, a key is stored as given.
+const keyOf = (key: string) => `${process.env.APP_SETTINGS_PREFIX ?? ""}${key}`;
+
 export async function getSetting<T>(key: string): Promise<T | null> {
   if (!isClientsStoreConfigured()) return null;
-  const { data, error } = await db().from("app_settings").select("value").eq("key", key).maybeSingle();
+  const { data, error } = await db().from("app_settings").select("value").eq("key", keyOf(key)).maybeSingle();
   if (error) throw error;
   return (data?.value as T | undefined) ?? null;
 }
@@ -21,7 +26,7 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
   if (!isClientsStoreConfigured()) return;
   const { error } = await db()
     .from("app_settings")
-    .upsert({ key, value, updated_at: new Date().toISOString() });
+    .upsert({ key: keyOf(key), value, updated_at: new Date().toISOString() });
   if (error) throw error;
 }
 
@@ -51,13 +56,13 @@ export async function noteOwnerOnChange(
 // two runs at once can't both win. Earlier days' claims are cleared after a
 // claim; a failure there is only reported. Throws when the store can't answer.
 export async function claimDay(name: string, day: string): Promise<boolean> {
-  const key = `${name}:${day}`;
+  const key = keyOf(`${name}:${day}`);
   const { error } = await db().from("app_settings").insert({ key, value: true });
   if (error) {
     if (error.code === "23505") return false;
     throw new Error(`Claiming ${key} failed: ${error.message}`);
   }
-  const pruned = await db().from("app_settings").delete().like("key", `${name}:%`).lt("key", key);
+  const pruned = await db().from("app_settings").delete().like("key", keyOf(`${name}:%`)).lt("key", key);
   if (pruned.error) {
     Sentry.captureException(new Error(`Clearing earlier ${name} claims failed: ${pruned.error.message}`), {
       tags: { route: "app-settings", stage: "prune" },
@@ -69,6 +74,6 @@ export async function claimDay(name: string, day: string): Promise<boolean> {
 
 // Gives a claimed day back, so a later run can try again.
 export async function releaseDay(name: string, day: string): Promise<void> {
-  const { error } = await db().from("app_settings").delete().eq("key", `${name}:${day}`);
+  const { error } = await db().from("app_settings").delete().eq("key", keyOf(`${name}:${day}`));
   if (error) throw new Error(`Releasing ${name}:${day} failed: ${error.message}`);
 }
