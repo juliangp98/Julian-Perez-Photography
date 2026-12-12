@@ -1275,6 +1275,8 @@ test.describe("with the test store", () => {
     expect(projects.map((p) => [p.id, p.service_type])).toEqual([[first.projectId, "portraiture"]]);
   });
 
+  // The form came without the project's link, so its message waits on the
+  // project's thread, held for the owner.
   test("a lead who emails first and then fills in the inquiry form keeps one project", async ({ request }) => {
     const email = stranger("form");
     const first = await (
@@ -1290,10 +1292,12 @@ test.describe("with the test store", () => {
     expect(projects.map((p) => [p.id, p.service_type])).toEqual([[first.projectId, "newborn"]]);
     const { data } = await testStore()!
       .from("client_messages")
-      .select("kind, body_text")
+      .select("kind, body_text, status")
       .eq("project_id", first.projectId)
       .eq("kind", "inquiry");
-    expect(data).toEqual([{ kind: "inquiry", body_text: "Following up on my email: March 10 works best." }]);
+    expect(data).toEqual([
+      { kind: "inquiry", body_text: "Following up on my email: March 10 works best.", status: "unverified" },
+    ]);
   });
 
   // The people beside the client. The partner writes as the client does: their

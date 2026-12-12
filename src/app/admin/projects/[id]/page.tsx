@@ -2,9 +2,11 @@ import { redirect } from "next/navigation";
 import {
   contactLine,
   formatEventDate,
+  formatHumanDate,
   formatOtherDates,
   formatStamp,
   guestCountLabel,
+  STUDIO_TIME_ZONE,
   studioToday,
 } from "@/lib/field-format";
 import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel } from "@/lib/labels";
@@ -34,6 +36,8 @@ import { getAnyService, getSiteSettings } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
 import { serviceTitle } from "@/lib/services-data";
 import { projectLink, projectLinks } from "@/lib/project-links";
+import { heldPdfName } from "@/lib/project-files";
+import { fileHref } from "@/lib/uploads";
 import { formKey } from "@/lib/form-key";
 import { ownerNextStep, sentTemplates } from "@/lib/next-step";
 import DeleteProjectButton from "@/components/admin/DeleteProjectButton";
@@ -45,6 +49,7 @@ import CallTab from "@/components/admin/CallTab";
 import FollowUpEditor from "@/components/admin/FollowUpEditor";
 import NextStepStrip from "@/components/admin/NextStepStrip";
 import ProjectOverview from "@/components/admin/ProjectOverview";
+import type { HeldSet } from "@/components/admin/HeldAnswers";
 import StatusControl from "@/components/admin/StatusControl";
 import StageTracker from "@/components/ui/StageTracker";
 import CopyField from "@/components/ui/CopyField";
@@ -190,6 +195,22 @@ export default async function AdminProjectDetailPage({
   const answerGroups = record?.questionnaireSnapshot
     ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot, { projectId: record.id })
     : null;
+  // Answers held for review, read the same way with the questionnaire they
+  // answer, and their plan PDF, both opened through the file route (the
+  // studio's alone). Their time goes back exactly as read, for Accept and
+  // Discard to claim the set by.
+  const heldService = record?.questionnairePendingService || undefined;
+  const heldPdf = record?.questionnairePendingPdf;
+  const heldAnswers: HeldSet | undefined = record?.questionnairePendingAt
+    ? {
+        at: record.questionnairePendingAt,
+        when: formatHumanDate(record.questionnairePendingAt, { timeZone: STUDIO_TIME_ZONE }),
+        groups: buildAnswerGroups(heldService, record.questionnairePending ?? "", { projectId: record.id }),
+        snapshot: record.questionnairePending ?? "",
+        ...(heldService && heldService !== record.serviceType ? { otherService: serviceTitle(heldService) } : {}),
+        ...(heldPdf ? { pdf: { name: heldPdfName(heldService), href: fileHref(record.id, heldPdf) } } : {}),
+      }
+    : undefined;
 
   // A link to send the client so their questionnaire/inquiry attaches to THIS
   // project, prefilled with what's known. Service known → its questionnaire;
@@ -296,6 +317,7 @@ export default async function AdminProjectDetailPage({
               triage={{ saved: savedTriage, current: triageCurrent }}
               brief={{ saved: savedBrief, current: briefCurrent }}
               answerGroups={answerGroups}
+              held={heldAnswers}
             />
           )}
 

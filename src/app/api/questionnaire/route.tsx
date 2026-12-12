@@ -6,6 +6,21 @@
 // so Julian's answer from Gmail goes on the thread to the project's people,
 // else the client's address; its footer says which (formAlertReply,
 // formAlertFooter).
+//
+// A submit is trusted on the project it lands on when it posts that
+// project's key beside its id, or the poster is signed in to the portal as
+// its client or partner (attachQuestionnaire decides, from keyFor and the
+// portal session). Trusted answers are applied as they always were, and
+// replace any held for review. Without the link they only fill a project
+// that has no answers, or are held for the owner's review on one that has.
+// The alert says which ("[Held for review]" before the subject of a held
+// set), and names the address's other open projects. A held set's
+// confirmation goes without the plan PDF and off the thread. The poster's
+// answer turns on trust alone: a submit without the link gets the same
+// neutral answer whether its answers were held, filled an empty project or
+// started a new one, so it never says whether the typed address has a
+// project or the project had answers. A trusted submit's answer carries the
+// keyed links of its bundle siblings the trusting address has open.
 
 export const runtime = "nodejs";
 
@@ -29,17 +44,31 @@ import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { formatSubjectDate } from "@/lib/email/email-helpers";
 import { ALERT_SUBJECTS } from "@/lib/email/inbound";
 import { sendEmail } from "@/lib/email/send";
-import { formAlertFooter, formAlertReply, ownerAddress } from "@/lib/email/notify";
+import {
+  KEYLESS_ANSWERS,
+  alsoOpenLine,
+  formAlertFooter,
+  formAlertReply,
+  ownerAddress,
+} from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import { sendSms } from "@/lib/sms";
 import { formatHumanDate } from "@/lib/field-format";
-import { attachQuestionnaire, isClientsStoreConfigured } from "@/lib/clients";
-import { discardUnlinkedPlanPdf, storePdf } from "@/lib/blob";
+import {
+  attachQuestionnaire,
+  heldReplacedLine,
+  isClientsStoreConfigured,
+  type QuestionnaireCapture,
+} from "@/lib/clients";
+import { discardStoredFile, discardUnlinkedPlanPdf, storePdf } from "@/lib/blob";
 import { planPdfFor, planPdfKey } from "@/lib/plan-pdfs";
 import { renderPlanPdf } from "@/lib/pdf/render";
 import * as Sentry from "@sentry/nextjs";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 import { serviceNoun } from "@/lib/project-name";
+import { getSession } from "@/lib/auth-cookies";
+import { keyFor, keyedOpenProjects } from "@/lib/form-key";
+import { bundleSiblings } from "@/lib/questionnaire-bundles";
 
 export const POST = defineRoute({
   route: "questionnaire",
@@ -77,10 +106,17 @@ export const POST = defineRoute({
     const submittedAt = formatHumanDate(new Date(), { withTime: true });
     const plan = planPdfFor(slug);
 
-    // Durable capture into the private client store: snapshots the answers and
-    // links the stored plan PDF when there is one. A no-op without the store; a
-    // failure is reported and never changes the submission's outcome.
-    const captureRecord = async (pdfUrl?: string): Promise<string | null> => {
+    // Who sent it, as far as the route can tell: the project the posted key
+    // is good for, and the poster's portal sign-in. attachQuestionnaire
+    // decides trust from these once it knows the project.
+    const trust = { keyFor: keyFor(body.project, body.key), sessionEmail: (await getSession())?.email };
+
+    // Durable capture into the private client store: applies, fills or holds
+    // the answers on their project and links or holds the stored plan PDF
+    // when there is one (QuestionnaireCapture). A no-op without the store; a
+    // failure, holding included, is reported and never changes the
+    // submission's outcome.
+    const captureRecord = async (pdfUrl?: string): Promise<QuestionnaireCapture | null> => {
       if (!clientEmail) return null;
       try {
         return await attachQuestionnaire({
@@ -90,6 +126,7 @@ export const POST = defineRoute({
           answersJson: JSON.stringify(answers),
           pdf: plan && pdfUrl ? { label: plan.label, url: pdfUrl } : undefined,
           projectId: body.project || undefined,
+          trust,
         });
       } catch (err) {
         console.error("[questionnaire] client-record capture error:", err);
@@ -159,17 +196,36 @@ export const POST = defineRoute({
     // Captured before both emails: the owner's links to the project, and the
     // confirmation starts the project's thread. Answers saved here stay saved
     // even if the owner email then fails.
-    const projectId = await captureRecord(planPdfUrl);
+    const capture = await captureRecord(planPdfUrl);
+    const projectId = capture?.id ?? null;
+    // Held for review: the project's answers are unchanged, and the stored
+    // plan PDF is the held set's.
+    const held = capture?.outcome === "held";
     // Where an answer to the alert goes, read while the alert is built. Every
     // questionnaire asks for an email, so the answers always have one. Never
     // throws.
     const replyPromise = clientEmail
       ? formAlertReply(projectId, { name: namedClient, email: clientEmail }, "questionnaire")
       : null;
+    // The keyed links of the bundle siblings the trusting address has open,
+    // for the thank-you, read while the emails go. Never throws.
+    const siblingsPromise: ReturnType<typeof keyedOpenProjects> = capture?.trusted
+      ? keyedOpenProjects(capture.trusted.email, bundleSiblings(slug), "questionnaire")
+      : Promise.resolve({});
     // A capture that failed links the stored PDF nowhere, so it goes again.
     if (planPdfUrl && !projectId) await discardUnlinkedPlanPdf(planPdfUrl);
+    // The plan PDF of a held set these answers cleared or replaced is listed
+    // nowhere now. discardStoredFile keeps a file something still lists,
+    // reports its own failures at warning and never throws.
+    const unlisted = [capture?.clearedHeld?.pdf, capture?.replacedPdf].filter((url): url is string => !!url);
+    const discards = Promise.all(
+      unlisted.map((url) => discardStoredFile(url, { route: "questionnaire", level: "warning" })),
+    );
     const origin = originOf(req);
-    const projectUrl = projectId ? `${origin}/admin/projects/${projectId}` : undefined;
+    // A held set is reviewed in its own panel on the project.
+    const projectUrl = projectId
+      ? `${origin}/admin/projects/${projectId}${held ? "#held-answers" : ""}`
+      : undefined;
     // The link named one project, but the answers landed on another (its email
     // didn't match, so they were matched by email and service instead).
     const otherProject = !!body.project && !!projectId && projectId !== body.project;
@@ -267,17 +323,30 @@ export const POST = defineRoute({
     }
 
     const text = lines.join("\n");
-    // Where the uploads are when no project holds the answers, so the owner
-    // can still find them.
-    const storageNote =
+    // What the alert says first, in its HTML and its text: what became of
+    // answers without the link (held or only filling empty fields), a link
+    // that named another project, the other open projects the address could
+    // have landed on, a held set these trusted answers replaced, and where
+    // the uploads are when no project holds the answers.
+    const notes = [
+      held ? KEYLESS_ANSWERS.held : capture?.outcome === "filled" ? KEYLESS_ANSWERS.filled : undefined,
+      otherProject
+        ? `Its link named another project, so the answers were ${held ? "held" : "saved"} on this one.`
+        : undefined,
+      alsoOpenLine(capture?.others ?? []),
+      capture?.clearedHeld && capture.trusted
+        ? heldReplacedLine(capture.clearedHeld.at, capture.trusted.by)
+        : undefined,
       listsFiles && !projectId
         ? `The uploaded files are in storage under ${QUESTIONNAIRE_UPLOAD_PREFIX}${slug}/, since the answers couldn't be linked to a project.`
-        : undefined;
+        : undefined,
+    ].filter((note): note is string => !!note);
 
     // ── Send Julian's email ──
 
     const reply = await replyPromise;
-    const footer = reply ? formAlertFooter(reply, { files: listsFiles }) : [];
+    await discards;
+    const footer = reply ? formAlertFooter(reply, { files: listsFiles, held }) : [];
     const html = await render(
       <BrandedEmailLayout
         preview={`New ${q.title.toLowerCase()} from ${clientName}`}
@@ -289,8 +358,7 @@ export const POST = defineRoute({
           sections={emailSections}
           planLabel={planLabel}
           projectUrl={projectUrl}
-          otherProject={otherProject}
-          storageNote={storageNote}
+          notes={notes}
           footer={footer}
         />
       </BrandedEmailLayout>,
@@ -301,12 +369,13 @@ export const POST = defineRoute({
         sender: "site",
         to: toAddress,
         replyTo: reply?.replyTo,
-        subject,
+        // A held set's alert says so before its subject, as a held relay's
+        // does.
+        subject: held ? `${ALERT_SUBJECTS.held} ${subject}` : subject,
         html,
         text: [
-          ...(otherProject ? ["Its link named another project, so the answers were saved on this one.", ""] : []),
+          ...notes.flatMap((note) => [note, ""]),
           ...(projectUrl ? [`Open the project: ${projectUrl}`, ""] : []),
-          ...(storageNote ? [storageNote, ""] : []),
           ...(planLabel ? [`${planLabel} PDF is attached to this email.`, ""] : []),
           ...(footer.length ? [text.trimEnd(), "", ...footer] : [text]),
         ].join("\n"),
@@ -330,12 +399,16 @@ export const POST = defineRoute({
     // ── Client confirmation email — fire and forget ──
     // It joins the project's conversation: "Re: <thread subject>" once the
     // thread has one, its own subject otherwise. The owner's alert above
-    // keeps its own subject.
+    // keeps its own subject. A held set's goes to the typed address without
+    // the plan PDF and off the thread: the answers aren't the project's yet,
+    // and whoever sent them may not be part of its conversation.
 
     // Whether the confirmation went out with the plan PDF, so the thank-you can
     // say a copy was emailed.
     let planEmailed = false;
     if (clientEmail) {
+      const confirmPlan = held ? undefined : planLabel;
+      const confirmFiles = held ? [] : attachments;
       try {
         const confirmHtml = await render(
           <BrandedEmailLayout
@@ -344,7 +417,7 @@ export const POST = defineRoute({
             <ClientConfirmationTemplate
               clientName={clientName}
               questionnaireTitle={q.title}
-              planLabel={planLabel}
+              planLabel={confirmPlan}
             />
           </BrandedEmailLayout>,
         );
@@ -352,13 +425,15 @@ export const POST = defineRoute({
         const sent = await sendEmail({
           replyTo: settings.contactEmail,
           to: clientEmail,
-          ...(projectId ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } } : {}),
+          ...(projectId && !held
+            ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } }
+            : {}),
           subject: `Thanks for your ${q.title.toLowerCase()} | Julian Perez Photography`,
           html: confirmHtml,
-          text: `Thank you, ${clientName.split(" ")[0]}. Your planning questionnaire is in my inbox. I'll review everything and reach out ${REPLY_WITHIN}.${planLabel ? ` A PDF copy of your ${planLabel} is attached to this email. Save or print it if you like.` : ""}\n\nJulian Perez Photography\njulianperezphotography.com`,
-          ...(attachments.length > 0 ? { attachments } : {}),
+          text: `Thank you, ${clientName.split(" ")[0]}. Your planning questionnaire is in my inbox. I'll review everything and reach out ${REPLY_WITHIN}.${confirmPlan ? ` A PDF copy of your ${confirmPlan} is attached to this email. Save or print it if you like.` : ""}\n\nJulian Perez Photography\njulianperezphotography.com`,
+          ...(confirmFiles.length > 0 ? { attachments: confirmFiles } : {}),
         });
-        planEmailed = attachments.length > 0 && !!sent.id;
+        planEmailed = confirmFiles.length > 0 && !!sent.id;
       } catch (err) {
         console.error("[questionnaire] Client confirmation error:", err);
         Sentry.captureException(err, {
@@ -389,13 +464,27 @@ export const POST = defineRoute({
       }
     }
 
+    // Captured without the link: what became of the answers stays the
+    // owner's to know.
+    const untrusted = !!capture && !capture.trusted;
+    const siblings = await siblingsPromise;
     return {
       ok: true,
-      // Whether the answers went to the project the link named (a different
-      // email lands them elsewhere), so the thank-you knows where to send them
-      // back. Only the answer leaves, never another project's id.
-      attachedToProject: !!body.project && projectId === body.project,
-      ...(planEmailed ? { planEmailed: true } : {}),
+      // Whether the answers were applied to the project the link named (a
+      // different email lands them elsewhere), so the thank-you knows where
+      // to send them back. Only the answer leaves, never the id of the
+      // project they landed on.
+      attachedToProject: capture?.outcome === "applied" && !!body.project && projectId === body.project,
+      // A submit without the link answers alike, held, filled or new, with
+      // no word of the plan PDF, so the poster never learns whether the
+      // address has a project or the project had answers; the thank-you
+      // then says Julian will add them.
+      ...(untrusted ? { applied: false } : {}),
+      ...(planEmailed && !untrusted ? { planEmailed: true } : {}),
+      // A trusted submit's bundle siblings the trusting address has open:
+      // the same projects the portal shows that address, by service, each
+      // with its keyed link's project and key.
+      ...(Object.keys(siblings).length ? { siblings } : {}),
     };
   },
 });

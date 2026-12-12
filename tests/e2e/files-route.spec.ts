@@ -14,6 +14,7 @@ import {
   FALLBACK_TYPE,
   disposition,
   downloadName,
+  heldPdfName,
   projectFiles,
   servedType,
 } from "../../src/lib/project-files";
@@ -198,6 +199,56 @@ test.describe("the file route's rules", () => {
     for (const questionnaireSnapshot of ["not json", "[]", "null", JSON.stringify(files(own)), undefined]) {
       expect(projectFiles({ ...record, questionnaireSnapshot }, host, { answers: true }), String(questionnaireSnapshot)).toEqual([]);
     }
+  });
+
+  test("answers held for review add their plan PDF and their files, for the studio's read alone", () => {
+    const plan = stored("client-plans/wedding-day-plan-abc.pdf");
+    const heldPlan = stored("client-plans/wedding-films-plan-held.pdf");
+    const own = stored("questionnaires/weddings/1700000000001-mood.png");
+    const heldPhoto = stored("questionnaires/wedding-films/1700000000002-held.png");
+    const record = {
+      serviceType: "weddings",
+      documents: [{ label: "Wedding Day Plan", type: "questionnaire-pdf", url: plan }],
+      questionnaireSnapshot: JSON.stringify({ inspirationFiles: files(own) }),
+      // Held answers to another questionnaire, with a file under a key it
+      // doesn't declare, and one outside questionnaires/.
+      questionnairePending: JSON.stringify({
+        inspirationFiles: files(heldPhoto),
+        extraFiles: files(stored("portal/seeded.pdf")),
+      }),
+      questionnairePendingService: "wedding-films",
+      questionnairePendingPdf: heldPlan,
+    };
+    const docs = [{ key: fileKey(plan), url: plan, name: "Wedding Day Plan" }];
+    const ownAnswer = { key: fileKey(own), url: own, name: "answer-0.png" };
+    // The client's and a second photographer's reads never carry them.
+    expect(projectFiles(record, host, { answers: false })).toEqual(docs);
+    expect(projectFiles(record, host, { answers: true })).toEqual([...docs, ownAnswer]);
+    // The studio's: the held plan PDF under its plan's name, marked held,
+    // then the held answers' files by their own names.
+    expect(projectFiles(record, host, { answers: true, pending: true })).toEqual([
+      ...docs,
+      ownAnswer,
+      { key: fileKey(heldPlan), url: heldPlan, name: "Wedding Films Plan (held)" },
+      { key: fileKey(heldPhoto), url: heldPhoto, name: "answer-0.png" },
+    ]);
+    // A held PDF outside client-plans/ or in another store isn't served, nor
+    // is anything with no store to pin.
+    for (const questionnairePendingPdf of [stored("portal/x.pdf"), stored("client-plans/x.pdf", OTHER_STORE), "not an address"]) {
+      expect(
+        projectFiles({ ...record, questionnairePendingPdf }, host, { answers: true, pending: true }).map((f) => f.url),
+        questionnairePendingPdf,
+      ).toEqual([plan, own, heldPhoto]);
+    }
+    expect(projectFiles(record, null, { answers: true, pending: true })).toEqual([]);
+    // Held answers that aren't a JSON object have no files.
+    expect(
+      projectFiles({ ...record, questionnairePending: "not json" }, host, { answers: false, pending: true }).map((f) => f.url),
+    ).toEqual([plan, heldPlan]);
+    // The held PDF's name follows its plan, or the questionnaire PDF's.
+    expect(heldPdfName("weddings")).toBe("Wedding Day Plan (held)");
+    expect(heldPdfName("portraiture")).toBe("Questionnaire PDF (held)");
+    expect(heldPdfName(null)).toBe("Questionnaire PDF (held)");
   });
 
   test("a key listed twice serves the first entry", () => {
@@ -573,6 +624,59 @@ test.describe("who opens a project's files", () => {
     expect(head.status()).toBe(200);
     expect(head.headers()["content-type"]).toBe("image/png");
     expect((await head.body()).length).toBe(0);
+  });
+
+  test("the files in answers held for review open for the studio, and 404 for the couple and a second photographer", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await weddingWithFiles(adminRequest, fakes, "held");
+    const heldPlan = await storeFile(fakes, "client-plans/", "wedding-day-plan-held.pdf");
+    const heldPhoto = await storeFile(fakes, "questionnaires/weddings/", "held.png", "image/png");
+    const partner = stampedAddress("files held partner");
+    await seedPeople(p.id, { partner: { email: partner, name: "Sam Lane" } });
+    const second = stampedAddress("files held second");
+    const grant = await adminRequest.post("/api/admin/collaborators", {
+      data: { action: "add", projectId: p.id, email: second, sendInvite: false },
+    });
+    expect(grant.status()).toBe(200);
+    await patchProject(p.id, {
+      questionnaire_pending: JSON.stringify({ inspirationFiles: answerFiles({ url: heldPhoto.url, name: "held.png" }) }),
+      questionnaire_pending_service: "weddings",
+      questionnaire_pending_at: new Date().toISOString(),
+      questionnaire_pending_pdf: heldPlan.url,
+    });
+
+    // The studio opens both, the PDF under its plan's name, marked held.
+    const pdf = await open(adminRequest, p.link(heldPlan));
+    await expectServed(pdf, heldPlan);
+    expect(pdf.headers()["content-disposition"]).toBe(
+      `inline; filename="Wedding Day Plan (held).pdf"; filename*=UTF-8''Wedding%20Day%20Plan%20%28held%29.pdf`,
+    );
+    await expectServed(await open(adminRequest, p.link(heldPhoto)), heldPhoto);
+
+    // The client, the partner and the second photographer each open a file
+    // of theirs, and get the same 404 for the held ones.
+    const viewers: [string, StoredFile][] = [
+      [p.email, p.contract],
+      [partner, p.contract],
+      [second, p.timeline],
+    ];
+    for (const [email, theirs] of viewers) {
+      const viewer = (await portalPage(email)).request;
+      await expectServed(await open(viewer, p.link(theirs)), theirs);
+      for (const file of [heldPlan, heldPhoto]) await expectRefused(await open(viewer, p.link(file)));
+    }
+
+    // Once nothing is held, they're no file for the studio either.
+    await patchProject(p.id, {
+      questionnaire_pending: null,
+      questionnaire_pending_service: null,
+      questionnaire_pending_at: null,
+      questionnaire_pending_pdf: null,
+    });
+    for (const file of [heldPlan, heldPhoto]) await expectRefused(await open(adminRequest, p.link(file)));
   });
 
   test("the owner opens every file on any project, and each link View as client shows", async ({

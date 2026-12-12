@@ -23,13 +23,16 @@
 // by its own equality query (ownedRows), never an `.or()` on an address. A
 // second photographer reads a narrower projection still
 // (`collaboratorSelect()`), and the admin dashboard sees the full row
-// (`fullSelect()`), the Cc list included. The Cc list never owns a project:
+// (`fullSelect()`), the Cc list included, and when answers held for review
+// came; the held answers themselves are read by the owner's one-project read
+// (`detailSelect()`) alone. The Cc list never owns a project:
 // it is read only by the admin, the thread and the Email Worker's lookup
 // (ccProjectsFor), and an array is only ever searched through arrayHas's
 // quoted filter.
 
 import "server-only";
 import { randomUUID } from "node:crypto";
+import * as Sentry from "@sentry/nextjs";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   CLIENT_STATUS_TERMINAL,
@@ -37,17 +40,20 @@ import {
   type ClientStatus,
   type StageProject,
 } from "@/lib/client-status";
-import { documentType } from "@/lib/labels";
+import { documentType, documentTypeLabel } from "@/lib/labels";
 import { missingColumn, missingFunction } from "@/lib/missing-column";
 import { shootAnswers } from "@/lib/questionnaire-digest";
 import type { AiResults, SavedAiKind, SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
-import { normalizeEmail, studioToday } from "@/lib/field-format";
+import { STUDIO_TIME_ZONE, formatHumanDate, normalizeEmail, studioToday } from "@/lib/field-format";
 import { sentTemplates, shootPassed, stillReserving, type SentEmail } from "@/lib/next-step";
 import { pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
+import { planPdfFor } from "@/lib/plan-pdfs";
+import { heldPdfName, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName } from "@/lib/project-name";
+import { isRecordId } from "@/lib/record-id";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
 const TABLE = "client_records";
@@ -242,6 +248,23 @@ const sourceMailGroup: ColumnGroup = {
   select: ", sourceMailId:source_mail_id",
   match: /\bsource_mail_id\b/,
 };
+// Questionnaire answers held for the owner's review (Accept or Discard), which
+// the studio alone reads: when they came, wherever the owner's projects are
+// listed (Today's review row), and the answers themselves, the questionnaire
+// they answer and their plan PDF, for one project's page only. The four
+// columns arrive in one SQL block, so any one missing turns both groups off.
+const PENDING_COLUMNS = /\bquestionnaire_pending/;
+const pendingAtGroup: ColumnGroup = {
+  present: true,
+  select: ", questionnairePendingAt:questionnaire_pending_at",
+  match: PENDING_COLUMNS,
+};
+const pendingGroup: ColumnGroup = {
+  present: true,
+  select:
+    ", questionnairePending:questionnaire_pending, questionnairePendingService:questionnaire_pending_service, questionnairePendingPdf:questionnaire_pending_pdf",
+  match: PENDING_COLUMNS,
+};
 const COLUMN_GROUPS = [
   optionalGroup,
   termsGroup,
@@ -252,6 +275,8 @@ const COLUMN_GROUPS = [
   callsGroup,
   peopleGroup,
   sourceMailGroup,
+  pendingAtGroup,
+  pendingGroup,
 ];
 const cols = (group: ColumnGroup) => (group.present ? group.select : "");
 
@@ -287,13 +312,14 @@ function fullSelect(): string {
     cols(collaboratorGroup) +
     cols(followUpGroup) +
     cols(todayGroup) +
-    (peopleGroup.present ? CC_SELECT : "")
+    (peopleGroup.present ? CC_SELECT : "") +
+    cols(pendingAtGroup)
   );
 }
-// One project's full read, with what the AI tools saved, the call notes and
-// the email it was started from.
+// One project's full read, with what the AI tools saved, the call notes, the
+// email it was started from and any answers held for review.
 function detailSelect(): string {
-  return fullSelect() + cols(aiGroup) + cols(callsGroup) + cols(sourceMailGroup);
+  return fullSelect() + cols(aiGroup) + cols(callsGroup) + cols(sourceMailGroup) + cols(pendingGroup);
 }
 // The single-project owner read — the safe projection plus the questionnaire
 // snapshot, so a signed-in client can review (and resubmit) their own answers.
@@ -413,14 +439,10 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
-// Project ids are UUIDs. Anything else (a mistyped or truncated URL) can't
-// match a row, and handing it to Postgres fails the uuid cast rather than
-// finding nothing, so the helpers treat it as a missing row up front: lookups
-// answer "not found" and writes do nothing.
-const RECORD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export function isRecordId(id: string): boolean {
-  return RECORD_ID.test(id);
-}
+// Project ids are UUIDs (record-id.ts). The helpers treat anything else as a
+// missing row up front: lookups answer "not found" and writes do nothing.
+// The rule is re-exported here for the store's callers.
+export { isRecordId };
 
 // ── Reads ──
 
@@ -677,8 +699,13 @@ export async function listStageFacts(
 type OwnedSelect = { select: string | (() => string); columns?: ColumnFlag };
 const projectionOf = (select: OwnedSelect["select"]) => (typeof select === "string" ? () => select : select);
 
-// The project mail or a form from this email belongs to: one still open, the
-// newest first, a lost lead's after any other (the check-in worked).
+// The projects an address counts as open, for its mail and its forms: lost
+// leads included, never archived, declined or complete.
+const OPEN_PROJECTS = "status.is.null,status.not.in.(archived,declined,complete)";
+
+// The project mail from this email belongs to: one still open, the newest
+// first, a lost lead's after any other (the check-in worked). The forms rank
+// their own way (formCandidates).
 // Archived, declined and completed projects are left out, so a client coming
 // back starts a new one rather than writing over the last. `service` narrows
 // it to that service, `null` to projects with none, and undefined leaves the
@@ -706,7 +733,7 @@ export async function openProjectFor<T extends { id: string; status?: string }>(
             .from(TABLE)
             .select(sel)
             .eq(column, e)
-            .or("status.is.null,status.not.in.(archived,declined,complete)");
+            .or(OPEN_PROJECTS);
           if (service) match = match.eq("service_type", service);
           else if (service === null) match = match.is("service_type", null);
           if (source) match = match.eq("source", source);
@@ -786,37 +813,211 @@ export async function ccProjectsFor(address: string): Promise<CcProjects> {
   return found;
 }
 
-// A form's by-id read, with the partner's columns (`people`) while the people
-// columns exist; a store without them is noted once and read again without.
-// Any other error reads as no project, so the form falls back to matching by
-// its email, as the read always has.
-async function readFormProject<T>(id: string, select: string, people: string): Promise<T | null> {
-  const read = () =>
-    db()
-      .from(TABLE)
-      .select(select + (peopleGroup.present ? people : ""))
-      .eq("id", id)
-      .maybeSingle();
-  let { data, error } = await read();
-  if (missingColumn(error, /\bpartner_(email|name)\b/)) {
-    peopleGroup.present = false;
-    ({ data, error } = await read());
-  }
-  return error ? null : ((data as T | null) ?? null);
+// ── The forms' captures ──
+//
+// The inquiry form and the planning questionnaire each land on one project:
+// by the id their link posted, when the form's email is that project's
+// client's or partner's (or it has no client yet), else by the form's own
+// address (formCandidates). Who sent a submit is then judged on the project
+// it landed on (trustOn): one trusted there is applied as it always was; a
+// keyless questionnaire onto a project with answers is held for the owner's
+// review, and one onto a project without fills only what's empty.
+
+// What a form route knows about who sent a submit: the project its posted
+// key is good for (keyFor in src/lib/form-key.ts), and the poster's portal
+// session email (getSession), when they're signed in.
+export type FormTrust = { keyFor?: string | null; sessionEmail?: string | null };
+
+// The form routes that capture into the store, as their failures are tagged.
+type FormRoute = "inquire" | "questionnaire";
+
+// How a submit was trusted on the project it landed on: by the project's own
+// key, posted with its id (`email` is the form's address), or by the
+// poster's sign-in as the project's client or partner (`email` is the
+// session's). That address finds a trusted questionnaire's bundle siblings.
+export type TrustedBy = { by: "key" | "session"; email: string };
+
+// Another open project a form's address could have landed on, as the owner's
+// alert names it (projectDisplayName).
+export type OtherProject = { id: string; label: string };
+
+// How many of a person's projects, in each role, a form reads to rank.
+const FORM_CANDIDATES_MAX = 50;
+
+// What a form's read of a project carries: who is on it (the partner's
+// address only while the people columns exist), its status and service,
+// and what the fallback ranks it by and an alert names it by.
+type FormRow = {
+  id: string;
+  email?: string | null;
+  client_name?: string | null;
+  partner_email?: string | null;
+  partner_name?: string | null;
+  status?: string | null;
+  service_type?: string | null;
+  event_date?: string | null;
+  source?: string | null;
+  created_at?: string | null;
+  project_name?: string | null;
+};
+const FORM_BASE = "id, email, client_name, partner_name, status, service_type, event_date, source, created_at";
+// A form's projection: FORM_BASE, the caller's own columns (`extra`), and the
+// optional columns while they exist.
+const formProjection = (extra: string) => () =>
+  FORM_BASE +
+  extra +
+  (optionalGroup.present ? ", project_name" : "") +
+  (peopleGroup.present ? ", partner_email" : "");
+
+// One project by its id, through a projection; null when there's none.
+// Throws when the store can't be read.
+async function readProjectRow<T>(id: string, projection: () => string): Promise<T | null> {
+  const { data, error } = await readWithOptionalColumns(projection, (sel) =>
+    db().from(TABLE).select(sel).eq("id", id).maybeSingle(),
+  );
+  if (error) throw error;
+  return (data as T | null) ?? null;
+}
+
+// A form's by-id read. Any error reads as no project, so the form falls back
+// to matching by its email, as the read always has; it's reported at warning
+// under the form's route.
+function readFormProject<T>(id: string, projection: () => string, route: FormRoute): Promise<T | null> {
+  return readProjectRow<T>(id, projection).catch((err: unknown) => {
+    Sentry.captureException(err, { tags: { route, stage: "by-id-read" }, level: "warning" });
+    return null;
+  });
 }
 
 // Whether a stored address is this (normalized) one.
 const sameAddress = (stored: string | null | undefined, email: string) =>
   !!stored && normalizeEmail(stored) === email;
 
-// Create or update a project from an inquiry. Matches by email + service, so a
-// new service for an existing person becomes a separate project while a repeat
-// inquiry for the same service updates the existing one. On a match we only
-// fill blank fields + bump the timestamp (never clobber a curated field or an
-// advanced status). New projects start at `new-inquiry`. Says which project,
-// and whether it now holds this message. Posted with a project's id (its
-// completion link), it attaches there when the form's email is the project's
-// client's or partner's, or the project has no client yet.
+// Whether a submit is the partner's: the project's partner's address and not
+// its client's. Its names are read from their side, and it never fills the
+// client's own name, email or phone.
+const partnerSubmitOf = (row: Pick<FormRow, "email" | "partner_email">, email: string) =>
+  sameAddress(row.partner_email, email) && !sameAddress(row.email, email);
+
+// How the forms rank a person's projects when a link didn't name one: not
+// lost before lost, their own (`matchedBy` client) before those they're the
+// partner on, Booked or later before earlier, then the newest created. The
+// julian@ mail lookups keep openProjectFor's order (rankOwned);
+// findDuplicateProject reads this one.
+function rankFormProjects<T extends { matchedBy: MatchedBy; status?: string | null; created_at?: string | null }>(
+  rows: readonly T[],
+): T[] {
+  const booked = statusRank("booked");
+  const rank = (r: T) =>
+    (r.status === "lost" ? 4 : 0) +
+    (r.matchedBy === "partner" ? 2 : 0) +
+    (statusRank(r.status ?? undefined) >= booked ? 0 : 1);
+  const created = (r: T) => Date.parse(r.created_at ?? "") || 0;
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((x, y) => rank(x.r) - rank(y.r) || created(y.r) - created(x.r) || x.i - y.i)
+    .map(({ r }) => r);
+}
+
+// The projects a form from this address may land on when its link didn't
+// take it, best first: the address's open projects of the form's service
+// (with no service, those with none), as its client or its partner, in the
+// forms' order (rankFormProjects); then, for a form with a service, its open
+// projects started by email with no service yet, in the same order.
+async function formCandidates<T extends FormRow>(
+  projection: () => string,
+  email: string,
+  service: string | null,
+): Promise<Owned<T>[]> {
+  const rows = await ownedRows<T>(
+    (column) =>
+      readWithOptionalColumns(projection, (sel) =>
+        db()
+          .from(TABLE)
+          .select(sel)
+          .eq(column, email)
+          .or(OPEN_PROJECTS)
+          .order("created_at", { ascending: false })
+          .limit(FORM_CANDIDATES_MAX),
+      ),
+    { partner: true },
+  );
+  const ranked = rankFormProjects(rows);
+  const ofService = ranked.filter((r) => (service ? r.service_type === service : !r.service_type));
+  const emailed = service ? ranked.filter((r) => !r.service_type && r.source === "email") : [];
+  return [...ofService, ...emailed];
+}
+
+const otherProject = (r: FormRow): OtherProject => ({
+  id: r.id,
+  label: projectDisplayName({
+    projectName: r.project_name ?? undefined,
+    clientName: r.client_name ?? undefined,
+    serviceType: r.service_type ?? undefined,
+    eventDate: r.event_date ?? undefined,
+  }),
+});
+
+// Where a form lands: by the posted id when the project is unclaimed or
+// already this address's, as its client or its partner, so a leaked link
+// can't write into someone else's record (`byId`); else the address's best
+// candidate (formCandidates), with the others it could have landed on. None
+// when the address has no candidate. `route` is the form's, as its failures
+// are tagged.
+async function landFormProject<T extends FormRow>(
+  projection: () => string,
+  email: string,
+  service: string | null,
+  projectId: string | undefined,
+  route: FormRoute,
+): Promise<{ row?: T; byId: boolean; others: OtherProject[] }> {
+  if (projectId && isRecordId(projectId)) {
+    const row = await readFormProject<T>(projectId, projection, route);
+    if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
+      return { row, byId: true, others: [] };
+    }
+  }
+  const [first, ...rest] = await formCandidates<T>(projection, email, service);
+  return { row: first ? untagged(first) : undefined, byId: false, others: rest.map(otherProject) };
+}
+
+// Whether a submit is trusted on the project it landed on: the posted key is
+// that project's and the form attached there by its id, or the poster is
+// signed in to the portal as that project's client or partner. Anything
+// else is keyless: no key, a wrong one, another project's, or a sign-in
+// that isn't the couple's on this project.
+function trustOn(
+  project: Pick<FormRow, "id" | "email" | "partner_email">,
+  byId: boolean,
+  email: string,
+  trust: FormTrust | undefined,
+): TrustedBy | undefined {
+  if (byId && !!trust?.keyFor && trust.keyFor === project.id) return { by: "key", email };
+  const session = trust?.sessionEmail?.trim() ? normalizeEmail(trust.sessionEmail) : "";
+  if (session && (sameAddress(project.email, session) || sameAddress(project.partner_email, session))) {
+    return { by: "session", email: session };
+  }
+  return undefined;
+}
+
+// What an inquiry's capture answers: which project, whether it now holds this
+// message, whether it existed, how the submit was trusted there (`trusted`;
+// a repeat inquiry without it is the caller's to hold for the owner) and the
+// other open projects it could have landed on.
+export type InquiryCapture = {
+  id: string;
+  messageStored: boolean;
+  existed: boolean;
+  trusted?: TrustedBy;
+  others: OtherProject[];
+};
+
+// Create or update a project from an inquiry. Lands where landFormProject
+// says, so a new service for an existing person becomes a separate project
+// while a repeat inquiry for the same service updates the existing one. On
+// a match it only fills blank fields and bumps the timestamp (never clobbers
+// a curated field or an advanced status), whether or not the submit is
+// trusted. New projects start at `new-inquiry`.
 export async function upsertClientFromInquiry(input: {
   name: string;
   email: string;
@@ -827,58 +1028,36 @@ export async function upsertClientFromInquiry(input: {
   budget?: string;
   referral?: string;
   message?: string;
-  // When set (a manually-created project's completion link), attach to that
-  // exact project rather than matching by email+service.
+  // The id the form's link posted (a created project's completion link):
+  // attached there when the email is the project's client's or partner's.
   projectId?: string;
-}): Promise<{ id: string; messageStored: boolean; existed: boolean } | null> {
+  trust?: FormTrust;
+}): Promise<InquiryCapture | null> {
   if (!isClientsStoreConfigured()) return null;
   const email = normalizeEmail(input.email);
   const ts = nowIso();
 
-  const FILL =
-    "id, email, client_name, phone, service_type, event_date, budget, referral, inquiry_message, status";
-  type FillRow = {
-    id: string;
-    status?: string;
-    email?: string;
-    client_name?: string;
-    phone?: string;
-    service_type?: string;
-    event_date?: string;
-    budget?: string;
-    referral?: string;
-    inquiry_message?: string;
-    partner_email?: string | null;
-    partner_name?: string | null;
+  type FillRow = FormRow & {
+    phone?: string | null;
+    budget?: string | null;
+    referral?: string | null;
+    inquiry_message?: string | null;
   };
-  let existing: FillRow | undefined;
-
-  // Attach-by-id: only when the project is unclaimed or already this email's,
-  // as its client or its partner, so a leaked completion link can't write
-  // into someone else's record.
-  if (input.projectId && isRecordId(input.projectId)) {
-    const row = await readFormProject<FillRow>(input.projectId, FILL, ", partner_email, partner_name");
-    if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
-      existing = row;
-    }
-  }
-
-  // Otherwise dedup by email + service, on a project still open; else a
-  // project this address started by email, with no service yet, takes the
-  // form's (their first word was to julian@).
-  if (!existing) existing = await openProjectFor<FillRow>(FILL, email, input.service ?? null);
-  if (!existing && input.service) {
-    existing = await openProjectFor<FillRow>(FILL, email, null, { source: "email" });
-  }
+  const { row: existing, byId, others } = await landFormProject<FillRow>(
+    formProjection(", phone, budget, referral, inquiry_message"),
+    email,
+    input.service || null,
+    input.projectId,
+    "inquire",
+  );
 
   if (existing?.id) {
     const patch: Record<string, unknown> = { updated_at: ts };
-    // The partner's submit (by id, with their own address) never fills the
-    // client's own name, email or phone. Its name is the partner's, saved
-    // when none is yet, as the questionnaire does, unless it's the client's
-    // (a keyed link prefills the client's name).
-    const partnerSubmit = sameAddress(existing.partner_email, email) && !sameAddress(existing.email, email);
-    if (!partnerSubmit) {
+    // The partner's submit never fills the client's own name, email or
+    // phone. Its name is the partner's, saved when none is yet, as the
+    // questionnaire does, unless it's the client's (a keyed link prefills
+    // the client's name).
+    if (!partnerSubmitOf(existing, email)) {
       if (!existing.email) patch.email = email;
       if (!existing.client_name && input.name) patch.client_name = input.name;
       if (!existing.phone && input.phone) patch.phone = input.phone;
@@ -901,7 +1080,8 @@ export async function upsertClientFromInquiry(input: {
         existing.inquiry_message.trim() === input.message.trim());
     const { error } = await db().from(TABLE).update(patch).eq("id", existing.id);
     if (error) throw error;
-    return { id: existing.id as string, messageStored, existed: true };
+    const trusted = trustOn(existing, byId, email, input.trust);
+    return { id: existing.id, messageStored, existed: true, ...(trusted ? { trusted } : {}), others };
   }
 
   const locations = input.location
@@ -922,7 +1102,8 @@ export async function upsertClientFromInquiry(input: {
     },
     "Inquiry received",
   );
-  return { id, messageStored: !!input.message, existed: false };
+  const trusted = trustOn({ id, email }, false, email, input.trust);
+  return { id, messageStored: !!input.message, existed: false, ...(trusted ? { trusted } : {}), others };
 }
 
 // A new inquiry's row: at new-inquiry, with its first history entry.
@@ -1137,8 +1318,10 @@ export async function createProjectManual(input: {
 // An existing project for this email + service — drives the "you already have a
 // … project" warning on manual creation (the user can still create a second).
 // With `partner` (the portal's create-project), a project this address is the
-// partner on counts too, after their own. `as` says which of the couple the
-// address is on it, and `clientFirst` names the project's client.
+// partner on counts too. Of several, the first in the forms' order
+// (rankFormProjects: not lost before lost, their own before the partner's,
+// Booked or later before earlier, the newest created). `as` says which of the
+// couple the address is on it, and `clientFirst` names the project's client.
 export type DuplicateProject = {
   id: string;
   clientName?: string;
@@ -1153,15 +1336,24 @@ export async function findDuplicateProject(
 ): Promise<DuplicateProject | null> {
   if (!isClientsStoreConfigured()) return null;
   const e = normalizeEmail(email);
-  type Row = { id: string; email?: string | null; client_name?: string | null; service_type?: string | null };
+  type Row = {
+    id: string;
+    email?: string | null;
+    client_name?: string | null;
+    service_type?: string | null;
+    status?: string | null;
+    created_at?: string | null;
+  };
   const rows = await ownedRows<Row>(
     (column) => {
-      const q = db().from(TABLE).select("id, email, client_name, service_type").eq(column, e);
-      return (serviceType ? q.eq("service_type", serviceType) : q.is("service_type", null)).limit(1);
+      const q = db().from(TABLE).select("id, email, client_name, service_type, status, created_at").eq(column, e);
+      return (serviceType ? q.eq("service_type", serviceType) : q.is("service_type", null))
+        .order("created_at", { ascending: false })
+        .limit(FORM_CANDIDATES_MAX);
     },
     { partner },
   );
-  const row = rows[0];
+  const row = rankFormProjects(rows)[0];
   if (!row) return null;
   return {
     id: row.id,
@@ -1172,143 +1364,529 @@ export async function findDuplicateProject(
   };
 }
 
-// Attach a questionnaire submission to the matching record (creating one if
-// none exists), snapshot the answers and link the generated PDF. A booked
-// project moves on to "planning"; a prospect (not booked yet, or a new record)
-// keeps its place, since filling in the questionnaire isn't booking. Posted
-// with a project's id, it attaches there when the form's email is the
-// project's client's or partner's (or the project has no client yet); the
-// partner's submit is read from their side.
+// What became of a questionnaire's answers on the project they landed on:
+// - applied: trusted there (or a new project made for them), as a submit
+//   always was: the snapshot replaced, the synced fields written, Booked or
+//   later moved to planning, the plan PDF listed;
+// - filled: keyless onto a project with no answers: the snapshot written,
+//   the synced fields only where they were empty, the status left, the plan
+//   PDF listed;
+// - held: keyless onto a project with answers: held for the owner's review,
+//   the project unchanged but for `updated_at`, the plan PDF stored with the
+//   held answers and not listed.
+export type FormOutcome = "applied" | "filled" | "held";
+
+// What a questionnaire's capture answers: the project and what became of the
+// answers there (FormOutcome), whether the project was made for them, how
+// the submit was trusted (`trusted`), and the other open projects it could
+// have landed on. Applied over held answers, the held set it cleared
+// (`clearedHeld`: when it came, as stored, and its plan PDF, for the caller
+// to delete; the activity log says so already). Held, the plan PDF of the
+// held set these replaced (`replacedPdf`, for the caller to delete).
+export type QuestionnaireCapture = {
+  id: string;
+  outcome: FormOutcome;
+  created: boolean;
+  trusted?: TrustedBy;
+  others: OtherProject[];
+  clearedHeld?: { at: string; pdf?: string };
+  replacedPdf?: string;
+};
+
+// A questionnaire's read of a project: the form's columns and the synced
+// fields and snapshot it writes.
+type QRow = FormRow & {
+  package?: string | null;
+  guest_count?: number | null;
+  questionnaire_snapshot?: string | null;
+};
+const questionnaireProjection = formProjection(", package, guest_count, questionnaire_snapshot");
+
+// Answers as a capture applies them: who sent them (the form's email and
+// full name), the questionnaire they answer, the snapshot, and the plan PDF
+// to list.
+type AnswersIn = {
+  email: string;
+  name?: string;
+  service?: string | null;
+  answersJson: string;
+  pdf?: { label: string; url: string };
+};
+
+// The structured answers synced onto the record so the portal and the admin
+// reflect them without re-entry, one canonical value per field (the bare
+// package name, etc.): the package, the date, the partner's name and the
+// guest count. A snapshot that isn't a JSON object syncs nothing.
+function syncedAnswers(answersJson: string, row: QRow | undefined, partnerSubmit: boolean): Record<string, unknown> {
+  const a = snapshotAnswers(answersJson);
+  const str = (k: string) => (typeof a[k] === "string" ? (a[k] as string).trim() : "");
+  const synced: Record<string, unknown> = {};
+  const pkg = str("package");
+  if (pkg && pkg !== "Still deciding") synced.package = pkg;
+  const ed = str("eventDate");
+  if (ed) synced.event_date = ed;
+  const pn = str("partnerFullName");
+  // A partner who kept the client's name (the keyed link prefilled it)
+  // filled the form in as the client, so its partner's name is theirs.
+  // Otherwise their own name is the form's full name, and the partner's name
+  // field names the client: the partner's name is filled from the full name,
+  // only when it's empty.
+  const fullName = str("fullName");
+  const keptClientName =
+    !!fullName && !!row?.client_name && fullName.toLowerCase() === row.client_name.trim().toLowerCase();
+  if (!partnerSubmit || keptClientName) {
+    if (pn) synced.partner_name = pn;
+  } else if (fullName && !row?.partner_name?.trim()) {
+    synced.partner_name = fullName;
+  }
+  const gc = str("guestCount");
+  if (gc && !Number.isNaN(Number(gc))) synced.guest_count = Number(gc);
+  return synced;
+}
+
+const isBlank = (v: unknown) => v === null || v === undefined || (typeof v === "string" && !v.trim());
+
+// The fields a project takes from answers only while it has none: its
+// service, and (not from the partner) the client's email and name.
+function blankFields(row: QRow, a: AnswersIn, partnerSubmit: boolean): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
+  if (!row.service_type && a.service) patch.service_type = a.service;
+  if (!partnerSubmit) {
+    if (!row.email && a.email) patch.email = a.email;
+    if (!row.client_name && a.name) patch.client_name = a.name;
+  }
+  return patch;
+}
+
+// Lists a questionnaire's plan PDF on its project.
+function listPlanPdf(id: string, pdf: AnswersIn["pdf"]): Promise<void> {
+  if (!pdf) return Promise.resolve();
+  return addDocument(id, { label: pdf.label, type: "questionnaire-pdf", url: pdf.url, uploadedBy: "julian" });
+}
+
+// The write that applies answers to a project, as a trusted submit does:
+// the snapshot replaced, the synced fields written whatever was there, and
+// the blank fields filled. The partner's submit is read from their side
+// (partnerSubmitOf). With `version` (the row's updated_at as read), it's made
+// only while the row still has that value. Says whether it wrote.
+async function writeAnswers(row: QRow, a: AnswersIn, version?: { updatedAt: string | null }): Promise<boolean> {
+  const partnerSubmit = partnerSubmitOf(row, a.email);
+  const patch: Record<string, unknown> = {
+    questionnaire_snapshot: a.answersJson,
+    ...syncedAnswers(a.answersJson, row, partnerSubmit),
+    ...blankFields(row, a, partnerSubmit),
+    updated_at: nowIso(),
+  };
+  let write = db().from(TABLE).update(patch).eq("id", row.id);
+  if (version) write = version.updatedAt ? write.eq("updated_at", version.updatedAt) : write.is("updated_at", null);
+  const { data, error } = await write.select("id");
+  if (error) throw error;
+  return !!data?.length;
+}
+
+// What follows applied answers, before their plan PDF is listed: Booked or
+// later moves to planning.
+async function moveToPlanning(row: QRow): Promise<void> {
+  if (statusRank(row.status ?? undefined) >= statusRank("booked")) {
+    await advanceStatus(row.id, "planning", "Questionnaire submitted");
+  }
+}
+
+// A project's snapshot is blank: the filter a fill is guarded by.
+const BLANK_SNAPSHOT = 'questionnaire_snapshot.is.null,questionnaire_snapshot.eq.""';
+
+// Fills a project that has no answers, in one write guarded on the snapshot
+// still being blank: the snapshot, each synced field only where it's empty,
+// and the blank fields. The status stays. The plan PDF is listed, since
+// these are its first answers. False, with nothing written, when answers
+// arrived meanwhile.
+async function fillAnswers(row: QRow, a: AnswersIn): Promise<boolean> {
+  const partnerSubmit = partnerSubmitOf(row, a.email);
+  const patch: Record<string, unknown> = { questionnaire_snapshot: a.answersJson, updated_at: nowIso() };
+  for (const [column, value] of Object.entries(syncedAnswers(a.answersJson, row, partnerSubmit))) {
+    if (isBlank(row[column as keyof QRow])) patch[column] = value;
+  }
+  Object.assign(patch, blankFields(row, a, partnerSubmit));
+  const { data, error } = await db().from(TABLE).update(patch).eq("id", row.id).or(BLANK_SNAPSHOT).select("id");
+  if (error) throw error;
+  if (!data?.length) return false;
+  await listPlanPdf(row.id, a.pdf);
+  return true;
+}
+
+// Attach a questionnaire submission to its project (creating one when the
+// address has none to land on), and say what became of the answers
+// (QuestionnaireCapture). Lands where landFormProject says. Trusted there
+// (trustOn), or on a new project, the answers are applied: written
+// (writeAnswers), Booked or later moved to planning (moveToPlanning) and the
+// plan PDF listed. On an existing project any set held there is claimed
+// first, then the answers written over it, with a note in its activity log,
+// or the set put back when the write fails. Keyless, they fill a project
+// with no answers (fillAnswers), or are held (holdAnswers) when it has some
+// or gained some meanwhile. Throws when the store fails, holding included.
 export async function attachQuestionnaire(input: {
   name?: string;
   email: string;
   service?: string;
   answersJson: string;
   pdf?: { label: string; url: string };
-  // When set (a created project's completion link), attach to that exact
-  // project rather than matching by email+service.
+  // The id the form's link posted (a created project's completion link):
+  // attached there when the email is the project's client's or partner's.
   projectId?: string;
-}): Promise<string | null> {
+  trust?: FormTrust;
+}): Promise<QuestionnaireCapture | null> {
   if (!isClientsStoreConfigured()) return null;
   const email = normalizeEmail(input.email);
-  const ts = nowIso();
+  const service = input.service || null;
+  const answers: AnswersIn = { email, name: input.name, service, answersJson: input.answersJson, pdf: input.pdf };
+  const { row: existing, byId, others } = await landFormProject<QRow>(
+    questionnaireProjection,
+    email,
+    service,
+    input.projectId,
+    "questionnaire",
+  );
 
-  type QRow = {
-    id: string;
-    email?: string;
-    service_type?: string;
-    client_name?: string;
-    status?: string;
-    partner_email?: string | null;
-    partner_name?: string | null;
-  };
-  const SEL = "id, email, service_type, client_name, status";
-  let existing: QRow | undefined;
-
-  // Attach-by-id when the project is unclaimed or already this email's, as
-  // its client or its partner.
-  if (input.projectId && isRecordId(input.projectId)) {
-    const row = await readFormProject<QRow>(input.projectId, SEL, ", partner_email, partner_name");
-    if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
-      existing = row;
-    }
-  }
-
-  // Otherwise match the open project for this service (so an engagement
-  // questionnaire attaches to the engagement project, not a wedding one),
-  // else a project this address started by email with no service yet.
-  if (!existing) existing = await openProjectFor<QRow>(SEL, email, input.service ?? null);
-  if (!existing && input.service) {
-    existing = await openProjectFor<QRow>(SEL, email, null, { source: "email" });
-  }
-
-  // The partner's submit (by id, with their own address): its names are read
-  // from their side, and it never fills the client's own name or email.
-  const partnerSubmit =
-    !!existing && sameAddress(existing.partner_email, email) && !sameAddress(existing.email, email);
-
-  // Sync the structured answers the client gave back onto the record so the
-  // portal + admin reflect them without re-entry — one canonical value per
-  // field (the bare package name, etc.). Parsed defensively; a non-JSON
-  // snapshot just skips the sync.
-  const synced: Record<string, unknown> = {};
-  try {
-    const a = JSON.parse(input.answersJson) as Record<string, unknown>;
-    const str = (k: string) =>
-      typeof a[k] === "string" ? (a[k] as string).trim() : "";
-    const pkg = str("package");
-    if (pkg && pkg !== "Still deciding") synced.package = pkg;
-    const ed = str("eventDate");
-    if (ed) synced.event_date = ed;
-    const pn = str("partnerFullName");
-    // A partner who kept the client's name (the keyed link prefilled it)
-    // filled the form in as the client, so its partner's name is theirs.
-    // Otherwise their own name is the form's full name, and the partner's
-    // name field names the client: the partner's name is filled from the
-    // full name, only when it's empty.
-    const fullName = str("fullName");
-    const keptClientName =
-      !!fullName && !!existing?.client_name && fullName.toLowerCase() === existing.client_name.trim().toLowerCase();
-    if (!partnerSubmit || keptClientName) {
-      if (pn) synced.partner_name = pn;
-    } else if (fullName && !existing?.partner_name?.trim()) {
-      synced.partner_name = fullName;
-    }
-    const gc = str("guestCount");
-    if (gc && !Number.isNaN(Number(gc))) synced.guest_count = Number(gc);
-  } catch {
-    /* snapshot isn't a JSON object — skip the structured sync */
-  }
-
-  let id = (existing?.id as string | undefined) ?? null;
-  if (!id) {
+  if (!existing) {
+    const ts = nowIso();
     const { data, error } = await db()
       .from(TABLE)
       .insert({
         client_name: input.name || null,
         email,
         status: "new-inquiry",
-        service_type: input.service || null,
+        service_type: service,
         source: "questionnaire",
         questionnaire_snapshot: input.answersJson,
-        ...synced,
-        status_history: [
-          { status: "new-inquiry", changedAt: ts, note: "Questionnaire submitted" },
-        ],
+        ...syncedAnswers(input.answersJson, undefined, false),
+        status_history: [{ status: "new-inquiry", changedAt: ts, note: "Questionnaire submitted" }],
         created_at: ts,
         updated_at: ts,
       })
       .select("id")
       .single();
     if (error) throw error;
-    id = data.id as string;
-  } else {
-    const patch: Record<string, unknown> = {
-      questionnaire_snapshot: input.answersJson,
-      ...synced,
-      updated_at: ts,
-    };
-    if (!existing?.service_type && input.service) patch.service_type = input.service;
-    if (!partnerSubmit) {
-      if (!existing?.email) patch.email = email;
-      if (!existing?.client_name && input.name) patch.client_name = input.name;
-    }
-    const { error } = await db().from(TABLE).update(patch).eq("id", id);
-    if (error) throw error;
-    if (statusRank(existing?.status) >= statusRank("booked")) {
-      await advanceStatus(id, "planning", "Questionnaire submitted");
-    }
+    const id = data.id as string;
+    await listPlanPdf(id, input.pdf);
+    const trusted = trustOn({ id, email }, false, email, input.trust);
+    return { id, outcome: "applied", created: true, ...(trusted ? { trusted } : {}), others };
   }
 
-  if (id && input.pdf) {
-    await addDocument(id, {
-      label: input.pdf.label,
-      type: "questionnaire-pdf",
-      url: input.pdf.url,
-      uploadedBy: "julian",
-    });
+  const id = existing.id;
+  const trusted = trustOn(existing, byId, email, input.trust);
+  if (trusted) {
+    // A set held there is claimed before these are written, so an Accept of
+    // it that hasn't written yet finds newer answers and stands down; one
+    // held after the claim is newer than these and stays.
+    const claimed = await claimHeldSet(id);
+    try {
+      await writeAnswers(existing, answers);
+    } catch (err) {
+      if (claimed) await restoreHeld(id, claimed.held, claimed.at, "questionnaire");
+      throw err;
+    }
+    if (claimed) await noteHeld(id, heldReplacedLine(claimed.at, trusted.by), "questionnaire");
+    await moveToPlanning(existing);
+    await listPlanPdf(id, answers.pdf);
+    const clearedHeld = claimed && (claimed.held.pdf ? { at: claimed.at, pdf: claimed.held.pdf } : { at: claimed.at });
+    return { id, outcome: "applied", created: false, trusted, others, ...(clearedHeld ? { clearedHeld } : {}) };
   }
-  return id;
+  if (isBlank(existing.questionnaire_snapshot) && (await fillAnswers(existing, answers))) {
+    return { id, outcome: "filled", created: false, others };
+  }
+  const { replacedPdf } = await holdAnswers(id, {
+    snapshot: input.answersJson,
+    service,
+    pdf: input.pdf?.url ?? null,
+  });
+  return { id, outcome: "held", created: false, others, ...(replacedPdf ? { replacedPdf } : {}) };
+}
+
+// ── Answers held for review ──
+//
+// Keyless questionnaire answers onto a project that has answers wait in the
+// four questionnaire_pending columns until the owner accepts or discards
+// them, or the couple's own trusted answers replace them. Held and claimed
+// through hold_answers and take_held_answers (supabase/schema.sql), one
+// statement each, so two submits, or a submit and the owner, can't cross.
+
+// A held set: the answers (JSON keyed by field id), the questionnaire they
+// answer and their stored plan PDF.
+export type HeldAnswers = { snapshot: string; service: string | null; pdf: string | null };
+
+// The route that accepts and discards held answers, as its failures are
+// tagged.
+const HELD_ROUTE = "admin/questionnaire/held";
+
+// The day held answers came, as the activity log and the alerts name it.
+function heldDay(at: string): string {
+  return formatHumanDate(at, { timeZone: STUDIO_TIME_ZONE }) || at;
+}
+
+// What the activity log and the owner's alert say when trusted answers
+// replace a held set: sent with the project's link (`key`) or by the couple
+// signed in (`session`).
+export function heldReplacedLine(at: string, by: TrustedBy["by"]): string {
+  return `Answers held on ${heldDay(at)} were replaced by these, sent ${by === "key" ? "with the link" : "while signed in"}.`;
+}
+
+// Adds a note about held answers to the activity log. A side effect: a
+// failure is reported at warning and never undoes what the note is about.
+async function noteHeld(id: string, note: string, route: string): Promise<void> {
+  try {
+    await addNote(id, note);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "held-note" }, level: "warning" });
+  }
+}
+
+// Holds a set on a project, replacing any set held there, in one statement,
+// and answers the replaced set's plan PDF for the caller to delete. Only
+// `updated_at` changes beside the four columns. Throws when there's no such
+// project or the store fails.
+export async function holdAnswers(id: string, held: HeldAnswers): Promise<{ replacedPdf?: string }> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) throw new Error("No project to hold the answers on.");
+  const { data, error } = await db().rpc("hold_answers", {
+    p_id: id,
+    p_snapshot: held.snapshot,
+    p_service: held.service,
+    p_pdf: held.pdf,
+  });
+  if (error) throw error;
+  const rows = rowsOf<{ replaced_pdf?: string | null }>(data);
+  if (!rows.length) throw new Error("No project to hold the answers on.");
+  return rows[0].replaced_pdf ? { replacedPdf: rows[0].replaced_pdf } : {};
+}
+
+// Claims the held set shown at `at` (questionnairePendingAt, exactly as read):
+// clears the four columns and answers what they held, in one statement. Null
+// when nothing is held, newer answers replaced the set since, or `at` isn't a
+// time.
+export async function takeHeldAnswers(id: string, at: string): Promise<HeldAnswers | null> {
+  if (!isClientsStoreConfigured() || !isRecordId(id) || Number.isNaN(Date.parse(at))) return null;
+  const { data, error } = await db().rpc("take_held_answers", { p_id: id, p_at: at });
+  if (error) throw error;
+  const row = rowsOf<{ snapshot?: string | null; service?: string | null; pdf?: string | null }>(data)[0];
+  if (!row) return null;
+  return { snapshot: row.snapshot ?? "", service: row.service ?? null, pdf: row.pdf ?? null };
+}
+
+// When the set held on a project came, or undefined when none is (or its
+// columns don't exist yet, or the id can't be a project's).
+async function heldAtOf(id: string): Promise<string | undefined> {
+  if (!isClientsStoreConfigured() || !isRecordId(id) || !pendingAtGroup.present) return undefined;
+  const { data, error } = await db().from(TABLE).select("questionnaire_pending_at").eq("id", id).maybeSingle();
+  if (missingColumn(error, PENDING_COLUMNS)) {
+    pendingAtGroup.present = false;
+    pendingGroup.present = false;
+    return undefined;
+  }
+  if (error) throw error;
+  return (data?.questionnaire_pending_at as string | null | undefined) || undefined;
+}
+
+// Claims the set held on a project before trusted answers are written over
+// it: the set and when it came. Undefined when none is held, it was claimed
+// or replaced meanwhile, or the read or the claim failed (reported at
+// warning: the answers are still applied, and the owner can still discard a
+// set left held).
+async function claimHeldSet(id: string): Promise<{ at: string; held: HeldAnswers } | undefined> {
+  try {
+    const at = await heldAtOf(id);
+    if (!at) return undefined;
+    const held = await takeHeldAnswers(id, at);
+    return held ? { at, held } : undefined;
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "questionnaire", stage: "claim-held" }, level: "warning" });
+    return undefined;
+  }
+}
+
+// Puts a claimed set back, as it was, only while nothing newer is held. Says
+// whether it went back.
+async function putBackHeld(id: string, held: HeldAnswers, at: string): Promise<boolean> {
+  const { data, error } = await db()
+    .from(TABLE)
+    .update({
+      questionnaire_pending: held.snapshot,
+      questionnaire_pending_service: held.service,
+      questionnaire_pending_at: at,
+      questionnaire_pending_pdf: held.pdf,
+      updated_at: nowIso(),
+    })
+    .eq("id", id)
+    .is("questionnaire_pending_at", null)
+    .select("id");
+  if (error) throw error;
+  return !!data?.length;
+}
+
+// putBackHeld after a failed write, its own failure reported under `route`.
+async function restoreHeld(id: string, held: HeldAnswers, at: string, route: string): Promise<boolean> {
+  try {
+    return await putBackHeld(id, held, at);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "put-back" } });
+    return false;
+  }
+}
+
+// Why a claim of the set shown at a time found nothing: a newer set is held
+// now (`stale`), or none is (`handled`: accepted, discarded or replaced by
+// the couple's own answers already). A failed read is reported at warning
+// and reads as stale; either way the owner reloads.
+async function unclaimedReason(id: string): Promise<"stale" | "handled"> {
+  try {
+    return (await heldAtOf(id)) ? "stale" : "handled";
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "held-read" }, level: "warning" });
+    return "stale";
+  }
+}
+
+// A project's answers as an Accept reads them before its write, with the
+// row's updated_at for the write to be made against.
+const acceptProjection = formProjection(", package, guest_count, questionnaire_snapshot, updated_at");
+type AcceptRow = QRow & { updated_at?: string | null };
+const ACCEPT_TRIES = 3;
+
+// A project's answers as they stand, null for none: what an Accept reads
+// before its claim, so answers written any time after the claim show as
+// different. Undefined when there's no such project. Throws when the store
+// can't be read.
+async function answersNow(id: string): Promise<string | null | undefined> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return undefined;
+  const { data, error } = await db().from(TABLE).select("questionnaire_snapshot").eq("id", id).maybeSingle();
+  if (error) throw error;
+  return data ? ((data.questionnaire_snapshot as string | null) ?? null) : undefined;
+}
+
+// Writes an accepted set's answers (writeAnswers) only while the project's
+// answers are still `before`, as read before the claim: the row is read,
+// then written while its updated_at is still the value read, a filter that
+// fits in the request where the answers themselves might not. When the row
+// changed meanwhile it's read again. Different answers (the couple's own
+// landed) answer null with nothing written; any other change is tried
+// again. Answers the row it wrote over. Throws when the store fails, the
+// project is gone, or the row keeps changing.
+async function writeAcceptedAnswers(id: string, a: AnswersIn, before: string | null): Promise<QRow | null> {
+  for (let attempt = 0; attempt < ACCEPT_TRIES; attempt++) {
+    const row = await readProjectRow<AcceptRow>(id, acceptProjection);
+    if (!row) throw new Error("The project with the held answers wasn't found.");
+    if ((row.questionnaire_snapshot ?? null) !== before) return null;
+    if (await writeAnswers(row, a, { updatedAt: row.updated_at ?? null })) return row;
+  }
+  throw new Error("The project kept changing while the held answers were accepted.");
+}
+
+// What Accept did: accepted; nothing to accept, with nothing changed
+// (`handled`: nothing is held; `stale`: a newer set is); newer answers came
+// in after the claim (`stale`, with the claimed set's plan PDF, `pdf`, the
+// caller's to delete if nothing lists it); or the write failed (`failed`),
+// with the set put back (`restored`) unless newer answers came in, when its
+// plan PDF (`pdf`) is the caller's to delete if nothing lists it.
+export type AcceptHeld =
+  | { ok: true }
+  | { ok: false; reason: "handled" }
+  | { ok: false; reason: "stale"; pdf?: string }
+  | { ok: false; reason: "failed"; restored: boolean; pdf?: string };
+
+// Accepts the set held at `at`: claims it (takeHeldAnswers), then applies
+// exactly what it claimed as a trusted submit of its questionnaire would:
+// the email and name from the held answers, the partner rule judged against
+// the project's people now, its plan PDF listed under its plan's label. The
+// answers are written only while the project's are still the ones read just
+// before the claim (writeAcceptedAnswers); when the couple's own answers
+// landed since, the set isn't applied and the log says so. A failed write is
+// reported and the set put back. Once written, the claim stands: moving a
+// booked project to planning, listing the PDF and the log's note are each
+// tried, a failure reported, and the answer is still ok. Throws only when
+// the project can't be read or the claim can't be made, with nothing
+// changed.
+export async function acceptHeldAnswers(id: string, at: string): Promise<AcceptHeld> {
+  const before = await answersNow(id);
+  const held = await takeHeldAnswers(id, at);
+  if (!held) return { ok: false, reason: await unclaimedReason(id) };
+  const answers = snapshotAnswers(held.snapshot);
+  const str = (k: string) => (typeof answers[k] === "string" ? (answers[k] as string).trim() : "");
+  const label = (held.service ? planPdfFor(held.service)?.label : undefined) ?? documentTypeLabel("questionnaire-pdf");
+  const accepted: AnswersIn = {
+    email: normalizeEmail(str("email")),
+    name: str("fullName") || undefined,
+    service: held.service,
+    answersJson: held.snapshot,
+    pdf: held.pdf ? { label, url: held.pdf } : undefined,
+  };
+  let row: QRow | null;
+  try {
+    row = await writeAcceptedAnswers(id, accepted, before ?? null);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "apply" } });
+    const restored = await restoreHeld(id, held, at, HELD_ROUTE);
+    return { ok: false, reason: "failed", restored, ...(!restored && held.pdf ? { pdf: held.pdf } : {}) };
+  }
+  if (!row) {
+    await noteHeld(id, `Answers held on ${heldDay(at)} were not accepted: newer answers came in.`, HELD_ROUTE);
+    return { ok: false, reason: "stale", ...(held.pdf ? { pdf: held.pdf } : {}) };
+  }
+  const written = row;
+  const step = async (stage: string, run: () => Promise<unknown>) => {
+    try {
+      await run();
+    } catch (err) {
+      Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage } });
+    }
+  };
+  await step("status", () => moveToPlanning(written));
+  await step("list-pdf", () => listPlanPdf(id, accepted.pdf));
+  await noteHeld(id, `Answers held on ${heldDay(at)} accepted.`, HELD_ROUTE);
+  return { ok: true };
+}
+
+// What Discard did: discarded, with the claimed plan PDF (`pdf`) for the
+// caller to delete; or nothing to discard, with nothing changed (`handled`:
+// nothing is held; `stale`: a newer set is).
+export type DiscardHeld = { ok: true; pdf?: string } | { ok: false; reason: "stale" | "handled" };
+
+// Discards the set held at `at`: claims it (takeHeldAnswers) and notes it in
+// the activity log. The project's own answers stay as they are.
+export async function discardHeldAnswers(id: string, at: string): Promise<DiscardHeld> {
+  const held = await takeHeldAnswers(id, at);
+  if (!held) return { ok: false, reason: await unclaimedReason(id) };
+  await noteHeld(id, `Answers held on ${heldDay(at)} discarded.`, HELD_ROUTE);
+  return held.pdf ? { ok: true, pdf: held.pdf } : { ok: true };
+}
+
+// The open project of each of `services` an address has, as its client or
+// its partner, the first in the forms' order (rankFormProjects): service to
+// project id, a service with none left out. A trusted questionnaire's bundle
+// siblings link to these (keyedOpenProjects in src/lib/form-key.ts), the same
+// projects the portal shows that address.
+export async function openProjectsByService(
+  email: string,
+  services: readonly string[],
+): Promise<Record<string, string>> {
+  const wanted = [...new Set(services.filter(Boolean))];
+  if (!isClientsStoreConfigured() || !wanted.length || !email.trim()) return {};
+  const e = normalizeEmail(email);
+  type Row = { id: string; status?: string | null; service_type?: string | null; created_at?: string | null };
+  const rows = await ownedRows<Row>(
+    (column) =>
+      db()
+        .from(TABLE)
+        .select("id, status, service_type, created_at")
+        .eq(column, e)
+        .or(OPEN_PROJECTS)
+        .in("service_type", wanted)
+        .order("created_at", { ascending: false })
+        .limit(FORM_CANDIDATES_MAX),
+    { partner: true },
+  );
+  const found = new Map<string, string>();
+  for (const r of rankFormProjects(rows)) {
+    if (r.service_type && wanted.includes(r.service_type) && !found.has(r.service_type)) found.set(r.service_type, r.id);
+  }
+  return Object.fromEntries(found);
 }
 
 // Move a record forward in the pipeline. No-op if the target is the same or
@@ -1478,30 +2056,58 @@ export async function removeDocument(
     : null;
 }
 
-// Whether any project's links and files list exactly this address, leaving out
+// Whether any project's links and files list exactly this address, or any
+// project holds it as its held answers' plan PDF, leaving out
 // `exceptProjectId` (a project about to go). Throws when the store can't be
 // asked, so a failed check is never read as "not listed".
 export async function fileListed(url: string, exceptProjectId?: string): Promise<boolean> {
   if (!isClientsStoreConfigured()) throw new Error("The client store isn't configured.");
+  const except = exceptProjectId && isRecordId(exceptProjectId) ? exceptProjectId : undefined;
   // A JSON string: an array value would be sent as a Postgres array literal.
-  let query = db()
+  let listed = db()
     .from(TABLE)
     .select("id")
     .contains("documents", JSON.stringify([{ url }]))
     .limit(1);
-  if (exceptProjectId && isRecordId(exceptProjectId)) query = query.neq("id", exceptProjectId);
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data ?? []).length > 0;
+  if (except) listed = listed.neq("id", except);
+  let held = pendingGroup.present
+    ? db().from(TABLE).select("id").eq("questionnaire_pending_pdf", url).limit(1)
+    : null;
+  if (held && except) held = held.neq("id", except);
+  const [docs, pending] = await Promise.all([listed, held]);
+  if (docs.error) throw docs.error;
+  if ((docs.data ?? []).length > 0) return true;
+  if (!pending) return false;
+  if (missingColumn(pending.error, PENDING_COLUMNS)) {
+    pendingAtGroup.present = false;
+    pendingGroup.present = false;
+    return false;
+  }
+  if (pending.error) throw pending.error;
+  return (pending.data ?? []).length > 0;
 }
 
-// One project's links and files, and nothing else from the row. Empty for an
-// id that can't be a project, or no such project.
+// One project's links and files, and nothing else from the row, then its
+// held answers' plan PDF as one more entry, named as the project page names
+// it (heldPdfName), so whatever removes the project's stored files removes
+// that one too. Empty for an id that can't be a project, or no such project.
 export async function documentsOf(id: string): Promise<ClientDocumentEntry[]> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return [];
-  const { data, error } = await db().from(TABLE).select("documents").eq("id", id).maybeSingle();
+  const { data, error } = await readWithOptionalColumns(
+    () => "documents" + (pendingGroup.present ? ", questionnaire_pending_pdf, questionnaire_pending_service" : ""),
+    (sel) => db().from(TABLE).select(sel).eq("id", id).maybeSingle(),
+  );
   if (error) throw error;
-  return Array.isArray(data?.documents) ? (data.documents as ClientDocumentEntry[]) : [];
+  const row = data as {
+    documents?: unknown;
+    questionnaire_pending_pdf?: string | null;
+    questionnaire_pending_service?: string | null;
+  } | null;
+  const docs = Array.isArray(row?.documents) ? (row.documents as ClientDocumentEntry[]) : [];
+  const heldPdf = row?.questionnaire_pending_pdf;
+  return heldPdf
+    ? [...docs, { label: heldPdfName(row?.questionnaire_pending_service), type: "questionnaire-pdf", url: heldPdf }]
+    : docs;
 }
 
 // Change one entry: its label, or an invoice's due and paid dates. A null
@@ -1756,6 +2362,15 @@ export type ClientRecordFull = ClientRecordSafe & {
   // The addresses copied on the project's mail (normalized, at most CC_MAX).
   // Admin and thread only; absent before the people columns exist.
   ccEmails?: string[];
+  // Questionnaire answers held for the owner's review, which only the studio
+  // reads (absent before their columns exist): when they came, exactly as
+  // stored, which Accept and Discard echo (listClients and getClientFull),
+  // and the answers (JSON keyed by field id), the questionnaire they answer
+  // and their plan PDF's address (getClientFull only).
+  questionnairePendingAt?: string;
+  questionnairePending?: string;
+  questionnairePendingService?: string;
+  questionnairePendingPdf?: string;
   createdAt?: string;
   updatedAt?: string;
 };

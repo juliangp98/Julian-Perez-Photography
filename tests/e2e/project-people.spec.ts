@@ -235,20 +235,22 @@ test.describe("the people route: saving the partner and the Cc list", () => {
   });
 
   test("the partner notice names the address and the project, never the client's name or the partner's stored name", async ({
-    request,
+    keyless,
     adminRequest,
     fakes,
   }) => {
     const p = await newProject(adminRequest, "People Unnamed");
-    // The questionnaire without the project's link saves the partner's name
-    // as typed, trimmed only: here a line break and a link.
+    // The questionnaire without the project's link, onto a project with no
+    // answers, fills its empty partner's name as typed, trimmed only: here a
+    // line break and a link. Posted with no cookies, as a visitor does.
     const typed = "Sam Lane\nhttps://phish.example.test/sign-in";
-    const submitted = await request.post("/api/questionnaire", {
+    const submitted = await keyless.post("/api/questionnaire", {
       headers: { "x-forwarded-for": freshAddress() },
       data: keylessWeddings({ fullName: p.name, email: p.email, partnerFullName: typed }),
     });
     expect(submitted.status()).toBe(200);
-    // It landed on this project, the line break and the link with it.
+    // It filled this project, the line break and the link with it.
+    expect(await submitted.json()).toEqual({ ok: true, attachedToProject: false, applied: false });
     const { partner_name: storedName } = await readProject(p.id, "partner_name");
     expect(storedName).toBe(typed);
     expect(String(storedName)).toContain("\n");

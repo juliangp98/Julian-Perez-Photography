@@ -31,6 +31,7 @@ import {
   addressesIn,
   canConfirm,
   CLIENT_VISIBLE,
+  CONFIRMABLE_KINDS,
   isConversation,
   MOVABLE_MAIL_KINDS,
   MOVABLE_POST_KINDS,
@@ -373,28 +374,58 @@ export async function listThreadRows(projectId: string): Promise<ThreadRead> {
 const CONFIRMED = "Confirmed by you.";
 
 // Confirms a held message is from who it names ("It's from …"): only incoming
-// mail on this project held as unverified, a reply or mail to julian@, that
-// canConfirm allows (one sender when it arrived, from the client's, the
-// partner's, a second photographer's or a Cc address on the project, never
-// one held as a stranger's). It becomes "received": the client's or the
-// partner's then joins the conversation, a Cc person's shows to the couple
-// when one of them was on it, and a photographer's stays the owner's. Returns
-// the updated row, or null when no held message matched.
+// mail on this project held as unverified, of a confirmable kind (a reply,
+// mail to julian@, a repeat inquiry), that canConfirm allows (a reply with one
+// sender when it arrived, from the client's, the partner's, a second
+// photographer's or a Cc address on the project, never one held as a
+// stranger's). It becomes "received": the client's or the partner's then
+// joins the conversation, a Cc person's shows to the couple when one of them
+// was on it, and a photographer's stays the owner's. Returns the updated row,
+// or null when no held message matched.
 export async function confirmMessage(projectId: string, messageId: string): Promise<ClientMessage | null> {
   if (!isClientsStoreConfigured() || !isRecordId(projectId) || !isRecordId(messageId)) return null;
   const [message, project] = await Promise.all([getMessage(messageId), getThreadProject(projectId)]);
   if (!message || !project || message.projectId !== projectId) return null;
   if (!canConfirm(message, projectPeople(project))) return null;
+  return receiveHeld(projectId, messageId, CONFIRMED, CONFIRMABLE_KINDS);
+}
+
+// Promotes a held repeat inquiry to "received" when the same text comes again
+// trusted (with the project's link or from the couple signed in), with
+// `detail` saying how (INQUIRY_CONFIRMED in src/lib/message-visibility.ts).
+// The same guarded update the confirm makes, for an inquiry row alone; the
+// sender was settled by the trusted submit, so the project's people aren't
+// read. Returns the updated row, or null when no held inquiry matched (it
+// was received already, confirmed meanwhile, or moved).
+export async function promoteHeldInquiry(
+  projectId: string,
+  messageId: string,
+  detail: string,
+): Promise<ClientMessage | null> {
+  if (!isClientsStoreConfigured() || !isRecordId(projectId) || !isRecordId(messageId)) return null;
+  return receiveHeld(projectId, messageId, detail, ["inquiry"]);
+}
+
+// The guarded update behind a confirm: the row with this id, on this
+// project, coming in, still `unverified`, of one of `kinds`, and for a reply
+// only one that named one sender, becomes "received" with `detail`. Answers
+// the updated row, or null when nothing matched.
+async function receiveHeld(
+  projectId: string,
+  messageId: string,
+  detail: string,
+  kinds: readonly MessageKind[],
+): Promise<ClientMessage | null> {
   const update = () => {
     let q = db()
       .from(TABLE)
-      .update({ status: "received", status_detail: CONFIRMED })
+      .update({ status: "received", status_detail: detail })
       .eq("id", messageId)
       .eq("project_id", projectId)
       .eq("direction", "in")
       .eq("status", "unverified")
-      .in("kind", ["reply", "direct"]);
-    if (has("threadColumns")) q = q.or("kind.eq.direct,single_sender.is.true");
+      .in("kind", [...kinds]);
+    if (has("threadColumns")) q = q.or("kind.neq.reply,single_sender.is.true");
     return q.select(select()).maybeSingle();
   };
   let { data, error } = await update();

@@ -7,6 +7,7 @@ import {
   canMove,
   canRelease,
   canStartProject,
+  CONFIRMABLE_KINDS,
   fromClient,
   MOVABLE_POST_KINDS,
   moveNoun,
@@ -45,8 +46,9 @@ import ReleaseHeldReply from "./ReleaseHeldReply";
 // Gmail, whose To, Cc and Bcc can't be told apart. On a held reply of his the
 // owner can release it to the people it was held for who are still on the
 // project, with anyone it won't reach named under the button
-// (releaseTarget), and on a held message from one of the project's people he
-// can confirm it's theirs (canConfirm). Every row that can move (canMove)
+// (releaseTarget), and on a held message from one of the project's people (a
+// reply, mail to julian@, or a repeat inquiry sent without the project's
+// link) he can confirm it's theirs (canConfirm). Every row that can move (canMove)
 // offers Move, to the projects it can go to (movesTo, from the owner's
 // `targets`), and mail someone sent here also New project (canStartProject).
 // The couple see only what passed between them (the
@@ -282,7 +284,7 @@ export default function MessageThread({
                 active={canRelease(m, owner.now, owner.people, owner.projectId)}
               />
             )}
-            {viewer === "owner" && owner && !fromStudio && (m.kind === "reply" || m.kind === "direct") && (
+            {viewer === "owner" && owner && !fromStudio && CONFIRMABLE_KINDS.includes(m.kind) && (
               <ConfirmHeldMessage
                 projectId={owner.projectId}
                 messageId={m.id}

@@ -9,7 +9,9 @@ import {
 // - every request from a test carries its own x-forwarded-for, so the
 //   in-memory rate-limit buckets never collide between tests;
 // - `adminRequest`, `adminPage`, `portalRequest(email)` and `portalPage(email)`
-//   arrive signed in;
+//   arrive signed in, and `keyless` never does: it has no cookies at all, as
+//   a visitor without a project's link or a sign-in posts a form (the
+//   fixtures' `request` shares adminRequest's jar);
 // - `fakes` reads and steers the stand-in providers (tests/e2e/support/
 //   fake-providers.mjs), the Blob store's files among them; it resets before
 //   every test;
@@ -153,6 +155,7 @@ export const test = base.extend<{
   adminPage: Page;
   portalRequest: (email: string) => Promise<APIRequestContext>;
   portalPage: (email: string) => Promise<Page>;
+  keyless: APIRequestContext;
   fakes: Fakes;
 }>({
   clientIp: async ({}, provide, testInfo) => {
@@ -184,6 +187,11 @@ export const test = base.extend<{
       await signIn(page.request, "/api/portal/request-link", email);
       return page;
     });
+  },
+  keyless: async ({ playwright, baseURL }, provide) => {
+    const ctx = await playwright.request.newContext({ baseURL });
+    await provide(ctx);
+    await ctx.dispose();
   },
   // Automatic, so every test starts with an empty record of provider calls
   // (and it resets before the sign-in fixtures read their email).

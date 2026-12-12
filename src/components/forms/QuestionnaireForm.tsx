@@ -20,6 +20,7 @@ import { serviceNoun } from "@/lib/project-name";
 import { PLAN_PDF_ROUTE, planPdfFor } from "@/lib/plan-pdfs";
 import { thankYouCalls } from "@/lib/project-links";
 import { referralDetailPrompt } from "@/lib/referral";
+import { isRecordId } from "@/lib/record-id";
 import type { SiteSettings } from "@/lib/types";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
@@ -35,6 +36,27 @@ type QuestionnaireCalls = Pick<
 
 type Status = "idle" | "submitting" | "success" | "error";
 type FormState = Record<string, Value>;
+// A bundle sibling's keyed link, by service, as the route answers a trusted
+// submit with it.
+type SiblingKeys = Record<string, { project: string; key: string }>;
+
+// Whether two email answers are the same address, as typed in any case.
+function sameEmail(a: unknown, b: unknown): boolean {
+  return typeof a === "string" && typeof b === "string" && !!a.trim() && a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+// The sibling links of a route's answer, keeping only well-formed entries.
+function siblingKeysOf(value: unknown): SiblingKeys {
+  if (!value || typeof value !== "object") return {};
+  const keys: SiblingKeys = {};
+  for (const [service, link] of Object.entries(value as Record<string, unknown>)) {
+    const { project, key } = (link ?? {}) as { project?: unknown; key?: unknown };
+    if (typeof project === "string" && isRecordId(project) && typeof key === "string" && key) {
+      keys[service] = { project, key };
+    }
+  }
+  return keys;
+}
 
 // A preview the plan PDF route refused, with its reason when it gave one.
 class PreviewProblem extends Error {
@@ -48,6 +70,7 @@ export default function QuestionnaireForm({
   prefill,
   calls,
   projectId,
+  formKey,
   aiEnabled = false,
 }: {
   questionnaire: Questionnaire;
@@ -59,15 +82,31 @@ export default function QuestionnaireForm({
   // Optional project id (from a completion link's `?project=`) so the
   // submission attaches to that exact project rather than matching by email.
   projectId?: string;
+  // That link's `?key=`, posted beside the project's id: with the project's
+  // own key the answers are trusted there (src/lib/form-key.ts).
+  formKey?: string;
   // Whether to offer the "Help me write this" assist on textarea fields.
   aiEnabled?: boolean;
 }) {
-  const draftKey = `questionnaire-draft-${questionnaire.slug}`;
+  // The project the form was opened for, when its link named one.
+  const project = projectId && isRecordId(projectId) ? projectId : undefined;
+  // Drafts are kept per project, so the forms of two projects of one service
+  // never share answers in a browser; a form with no project keeps the
+  // service's own draft.
+  const serviceDraftKey = `questionnaire-draft-${questionnaire.slug}`;
+  const draftKey = project ? `${serviceDraftKey}:${project}` : serviceDraftKey;
   const [state, setState] = useState<FormState>(() => ({ ...(prefill || {}) }));
   const [sectionIndex, setSectionIndex] = useState(0);
   const [status, setStatus] = useState<Status>("idle");
-  // Whether the answers went to the project the link named.
+  // Whether the answers were applied to the project the link named.
   const [attached, setAttached] = useState(false);
+  // Whether the answers came without the project's link (the route answers
+  // alike whatever became of them): the thank-you then says Julian will add
+  // them, rather than that they're saved.
+  const [withJulian, setWithJulian] = useState(false);
+  // The keyed links of the bundle siblings, by service, after a trusted
+  // submit.
+  const [siblingKeys, setSiblingKeys] = useState<SiblingKeys>({});
   // Whether the confirmation email went out with the plan PDF attached.
   const [planEmailed, setPlanEmailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -104,17 +143,31 @@ export default function QuestionnaireForm({
     return { details };
   }
 
-  // Restore draft on mount, then layer prefill on top so query params always win.
+  // Restore the draft on mount, then layer prefill on top so query params
+  // always win. A project's form with no draft of its own takes the
+  // service's draft (the one a form with no project keeps), once, and only
+  // when that draft's email answer is the address the form opened with; the
+  // service's draft is then removed, so no other project's form takes it
+  // too.
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(draftKey);
-      if (raw) {
-        const draft = JSON.parse(raw) as FormState;
+      let draft = raw ? (JSON.parse(raw) as FormState) : null;
+      if (!draft && draftKey !== serviceDraftKey) {
+        const older = window.localStorage.getItem(serviceDraftKey);
+        const parsed = older ? (JSON.parse(older) as FormState) : null;
+        if (parsed && sameEmail(parsed.email, prefill?.email)) {
+          draft = parsed;
+          window.localStorage.removeItem(serviceDraftKey);
+        }
+      }
+      if (draft) {
+        const restored = draft;
         // Mount-only localStorage hydration — state can't be seeded during SSR
         // without a hydration mismatch, so the one-time post-mount set is the
         // sanctioned pattern here.
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        setState((prev) => ({ ...draft, ...prev, ...(prefill || {}) }));
+        setState((prev) => ({ ...restored, ...prev, ...(prefill || {}) }));
       }
     } catch {
       // ignore
@@ -305,6 +358,7 @@ export default function QuestionnaireForm({
           hp_company: state["hp_company"] || "",
           answers: payload,
           project: projectId,
+          key: formKey,
         }),
       });
       if (!res.ok) {
@@ -313,9 +367,13 @@ export default function QuestionnaireForm({
       }
       const data = (await res.json().catch(() => ({}))) as {
         attachedToProject?: boolean;
+        applied?: boolean;
         planEmailed?: boolean;
+        siblings?: unknown;
       };
       setAttached(!!data.attachedToProject);
+      setWithJulian(data.applied === false);
+      setSiblingKeys(siblingKeysOf(data.siblings));
       setPlanEmailed(data.planEmailed === true);
       setSubmittedAnswers(payload);
       setStatus("success");
@@ -443,29 +501,37 @@ export default function QuestionnaireForm({
 
   if (status === "success") {
     const [firstCall, ...otherCalls] = thankYouCalls(questionnaire.slug, calls);
-    // The project the form was opened for, when the answers went to it (an
-    // email other than the project's lands them on another).
-    const projectPage =
-      attached && projectId && /^[0-9a-f-]{36}$/i.test(projectId) ? `/portal/projects/${projectId}` : undefined;
+    // The project the form was opened for, when the answers were applied to
+    // it (an email other than the project's lands them on another).
+    const projectPage = attached && project ? `/portal/projects/${project}` : undefined;
     // Cross-prefill into bundle siblings: each sibling button carries every
     // answer that sibling's form also asks for \u2014 the intersection of what was
     // answered and what the target asks, matched by canonical field id. No
     // per-pair field list; the harmonized IDs across questionnaires make it work
-    // (file uploads are excluded since they can't ride a query string).
+    // (file uploads are excluded since they can't ride a query string). After
+    // a trusted submit, a sibling the address has a project for links to that
+    // project's keyed form, which opens with what the project knows; its
+    // package, another service's, isn't carried.
     const answers = submittedAnswers;
     const siblingLinks = answers
       ? bundleSiblings(questionnaire.slug).map((sib) => {
           const fields = prefillableFieldIds(sib);
+          const keyed = siblingKeys[sib];
           const params = new URLSearchParams();
           for (const [id, value] of Object.entries(answers)) {
             // Contact details never ride in an address, where logs keep them.
             if (!fields.has(id) || /email|phone/i.test(id)) continue;
+            if (keyed && id === "package") continue;
             if (typeof value === "string" && value) {
               params.set(id, value);
             } else if (Array.isArray(value)) {
               // Multi-select answers ride along as repeated keys.
               for (const item of value) if (item) params.append(id, item);
             }
+          }
+          if (keyed) {
+            params.set("project", keyed.project);
+            params.set("key", keyed.key);
           }
           return {
             slug: sib,
@@ -510,9 +576,13 @@ export default function QuestionnaireForm({
         <Panel className="mt-6">
           <p className="text-sm font-medium">Track your project</p>
           <p className="mt-1 text-xs text-muted">
-            Everything you just shared is saved to your project. Sign in to your
-            client portal anytime to check your status, add more detail, and
-            find your documents. Same email, no password.
+            {/* Answers without the project's link read the same whatever
+                became of them. */}
+            {withJulian
+              ? "I'll add these to your project."
+              : "Everything you just shared is saved to your project."}{" "}
+            Sign in to your client portal anytime to check your status, add
+            more detail, and find your documents. Same email, no password.
           </p>
           {/* Opened from the project's own link: straight back to it (signing
               in first returns there too). */}

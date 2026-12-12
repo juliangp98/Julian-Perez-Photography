@@ -34,7 +34,7 @@ import {
   stagesFor,
 } from "../../src/lib/client-status";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
-import { AUTH_SECRET } from "./support/auth-secret";
+import { AUTH_SECRET, formKeyFor } from "./support/auth-secret";
 import { SignJWT } from "jose";
 
 // The client's path through the portal: one next step per stage
@@ -1460,5 +1460,58 @@ test.describe("the partner and the Cc list in the portal", () => {
     // Their own now comes first.
     const again = await page.request.post("/api/portal/create-project", { data: { serviceType: "weddings" } });
     expect((await again.json()).duplicate).toMatchObject({ id: own, as: "client" });
+  });
+});
+
+// Answers that came without the project's link onto a project with answers
+// are held for the owner's review: the client's portal and the owner's "View
+// as client" show the project's own answers and never the held ones.
+test.describe("answers held for review stay the studio's", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("neither the client's portal nor View as client shows held answers", async ({
+    adminRequest,
+    portalPage,
+    keyless,
+  }) => {
+    const p = await newProject(adminRequest, "held answers", { serviceType: "portraiture" });
+    const form = (vibe: string, key?: string) => ({
+      service: "portraiture",
+      project: p.id,
+      ...(key ? { key } : {}),
+      hp_company: "",
+      answers: {
+        fullName: p.name,
+        email: p.email,
+        phone: "(703) 555-0177",
+        bookingStatus: "I'm already booked, let's plan",
+        package: "Still deciding",
+        eventDate: "2027-05-02",
+        vibe,
+        wardrobeHelp: "No",
+        locationPreference: "Outdoor only",
+      },
+    });
+    // With no cookies, as a visitor posts the form.
+    const ip = () => ({ "x-forwarded-for": `10.248.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` });
+    // The couple's own, with the link; then a set without it, held.
+    const own = await keyless.post("/api/questionnaire", { headers: ip(), data: form("E2E own vibe", formKeyFor(p.id)) });
+    expect(await own.json()).toEqual({ ok: true, attachedToProject: true });
+    const held = await keyless.post("/api/questionnaire", { headers: ip(), data: form("E2E held vibe") });
+    expect(await held.json()).toEqual({ ok: true, attachedToProject: false, applied: false });
+    expect(String((await readProject(p.id, "questionnaire_pending")).questionnaire_pending)).toContain("E2E held vibe");
+
+    // The client's portal.
+    const page = await portalPage(p.email);
+    await page.goto(`/portal/projects/${p.id}`);
+    const portal = await page.content();
+    expect(portal).toContain("E2E own vibe");
+    expect(portal).not.toContain("E2E held vibe");
+    // The owner's View as client, from the studio's own session.
+    const asClient = await adminRequest.get(`/admin/projects/${p.id}/client`);
+    expect(asClient.status()).toBe(200);
+    const viewed = await asClient.text();
+    expect(viewed).toContain("E2E own vibe");
+    expect(viewed).not.toContain("E2E held vibe");
   });
 });

@@ -219,6 +219,43 @@ test("ai: the plan summary is a draft for the form, built without private detail
   expect(asked?.max_tokens).toBe(/gpt-oss/.test(String(asked?.model)) ? 2100 : 600);
 });
 
+// Answers that came without the project's link onto a project with answers
+// are held for the owner's review, in their own columns. Until accepted
+// they're not the project's answers, so no AI tool is told them.
+test("ai: answers held for review never reach a prompt", async ({ adminRequest: request, fakes }) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const id = await newProject(request, "held");
+  const heldPhoto = uniqueFile("questionnaires/weddings/", "held-sentinel.png");
+  const heldPdf = uniqueFile("client-plans/", "wedding-day-plan.pdf");
+  await patchProject(id, {
+    inquiry_message: "We're planning a spring garden wedding for about 90 guests.",
+    questionnaire_snapshot: JSON.stringify({ gettingReady: "Yes" }),
+    questionnaire_pending: JSON.stringify({
+      fullName: "HELD-NAME-SENTINEL",
+      gettingReady: "HELD-ANSWER-SENTINEL",
+      inspirationFiles: JSON.stringify([{ url: heldPhoto, name: "held-sentinel.png", size: 1 }]),
+    }),
+    questionnaire_pending_service: "weddings",
+    questionnaire_pending_at: new Date().toISOString(),
+    questionnaire_pending_pdf: heldPdf,
+  });
+  const kinds = ["triage", "shoot-brief", "plan-summary"];
+  await fakes.script({ replies: [assessment, brief, '"A relaxed spring day, planned around golden hour."'] });
+  for (const kind of kinds) {
+    const res = await request.post("/api/admin/ai", { data: { projectId: id, kind } });
+    expect(await res.json(), kind).toMatchObject({ generated: true });
+  }
+  const prompts = (await fakes.calls("ai")).slice(-kinds.length).map((c) => JSON.stringify(c.body));
+  // The project's own answers are there.
+  expect(prompts[1]).toContain("Would you like getting-ready coverage?: Yes");
+  expect(prompts[2]).toContain("Would you like getting-ready coverage?: Yes");
+  for (const [i, prompt] of prompts.entries()) {
+    for (const hidden of ["HELD-NAME-SENTINEL", "HELD-ANSWER-SENTINEL", "held-sentinel.png", new URL(heldPdf).pathname]) {
+      expect(prompt, `${kinds[i]}: ${hidden}`).not.toContain(hidden);
+    }
+  }
+});
+
 test("ai: an answer the model garbled says so, and saves nothing", async ({
   adminRequest: request,
   adminPage: page,

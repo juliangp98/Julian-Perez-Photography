@@ -42,6 +42,18 @@ export const OWNER_ONLY_KINDS: MessageKind[] = ["gmail"];
 // fields were never counted.
 export const STRANGER_DETAIL = "From an address that isn't on this project, so it's only shown to you.";
 
+// The detail on a repeat inquiry from the site's form that came without the
+// project's link or the couple's sign-in, held until the owner confirms it.
+export const KEYLESS_INQUIRY_DETAIL = "It came without the project's link, so it's shown to you only.";
+
+// What the detail on a held repeat inquiry becomes when the same text comes
+// again with the project's link (`key`) or from the couple signed in
+// (`session`), which confirms it.
+export const INQUIRY_CONFIRMED = {
+  key: "Confirmed by its link.",
+  session: "Confirmed by sign-in.",
+} as const;
+
 // The people the visibility rules read: the client, the partner and the Cc
 // list (projectPeople in src/lib/project-people.ts), and, on a project an
 // email to julian@ started, the key its founding row holds (foundingKey).
@@ -232,22 +244,29 @@ export function canRelease(
   return new Date(now).getTime() - Date.parse(m.sentAt) <= RECEIVED_FILES_DAYS * 86_400_000;
 }
 
+// The held kinds the owner can confirm: a reply, mail to julian@, and a
+// repeat inquiry from the site's form that came without the project's link
+// (KEYLESS_INQUIRY_DETAIL). The confirm button's place on a row, canConfirm
+// and the confirm's guarded update read it.
+export const CONFIRMABLE_KINDS: MessageKind[] = ["reply", "direct", "inquiry"];
+
 // Whether the owner can confirm a held message is really from who it names
 // ("It's from …"; the button and the confirm route share it): incoming mail
-// held as `unverified`, a reply or mail to julian@, whose From line named one
-// sender when it arrived (a reply's stored `singleSender`; the Worker never
-// files mail to julian@ whose line names more than one), from the client's,
-// the partner's, a second photographer's or a Cc address. A row held as a
-// stranger's (STRANGER_DETAIL) is never confirmed, whatever its
-// `singleSender` says, since a stranger's From fields were never counted;
-// so mail from before an address joined the project stays held. The stored
-// From is never re-checked.
+// held as `unverified` of a confirmable kind (CONFIRMABLE_KINDS), from the
+// client's, the partner's, a second photographer's or a Cc address. A reply
+// counts only when its From line named one sender when it arrived (its
+// stored `singleSender`); the Worker never files mail to julian@ whose line
+// names more than one, and a repeat inquiry's sender is the form's one
+// email. A row held as a stranger's (STRANGER_DETAIL) is never confirmed,
+// whatever its `singleSender` says, since a stranger's From fields were never
+// counted; so mail from before an address joined the project stays held. The
+// stored From is never re-checked.
 export function canConfirm(
   m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr" | "singleSender" | "statusDetail">,
   people: ThreadPeople,
 ): boolean {
   if (m.direction !== "in" || m.status !== "unverified") return false;
-  if (m.kind !== "reply" && m.kind !== "direct") return false;
+  if (!CONFIRMABLE_KINDS.includes(m.kind)) return false;
   if (m.statusDetail?.includes(STRANGER_DETAIL)) return false;
   if (m.kind === "reply" && m.singleSender !== true) return false;
   return personFor(m.fromAddr, people) !== undefined;

@@ -474,6 +474,59 @@ revoke execute on function remove_cc(uuid, text) from public, anon, authenticate
 grant execute on function add_cc(uuid, text) to service_role;
 grant execute on function remove_cc(uuid, text) to service_role;
 
+-- Questionnaire answers that came without the project's link onto a project
+-- that already had answers: held for the owner to accept or discard
+-- (src/lib/clients.ts). Read only by the owner's detail read, and the time
+-- by the board's read for Today; the plan PDF is stored, not listed.
+alter table client_records add column if not exists questionnaire_pending text;
+alter table client_records add column if not exists questionnaire_pending_service text;
+alter table client_records add column if not exists questionnaire_pending_at timestamptz;
+alter table client_records add column if not exists questionnaire_pending_pdf text;
+
+-- Holds a set in one statement and answers the PDF of the set it replaced,
+-- so the caller deletes it. No row back: no such project. The time is kept
+-- to the millisecond, so the page can hand it back exactly.
+create or replace function hold_answers(p_id uuid, p_snapshot text, p_service text, p_pdf text)
+returns table (replaced_pdf text)
+language sql as $$
+  with old as (
+    select questionnaire_pending_pdf as pdf from client_records where id = p_id for update
+  )
+  update client_records r set
+    questionnaire_pending = p_snapshot,
+    questionnaire_pending_service = p_service,
+    questionnaire_pending_at = date_trunc('milliseconds', now()),
+    questionnaire_pending_pdf = p_pdf,
+    updated_at = now()
+  from old
+  where r.id = p_id
+  returning old.pdf;
+$$;
+
+-- Claims the held set shown at p_at: clears it and answers what it held.
+-- No row back: newer answers came in, or nothing is held.
+create or replace function take_held_answers(p_id uuid, p_at timestamptz)
+returns table (snapshot text, service text, pdf text)
+language sql as $$
+  with old as (
+    select questionnaire_pending as s, questionnaire_pending_service as svc, questionnaire_pending_pdf as pdf
+    from client_records where id = p_id and questionnaire_pending_at = p_at for update
+  )
+  update client_records r set
+    questionnaire_pending = null,
+    questionnaire_pending_service = null,
+    questionnaire_pending_at = null,
+    questionnaire_pending_pdf = null,
+    updated_at = now()
+  from old
+  where r.id = p_id
+  returning old.s, old.svc, old.pdf;
+$$;
+revoke execute on function hold_answers(uuid, text, text, text) from public, anon, authenticated;
+grant execute on function hold_answers(uuid, text, text, text) to service_role;
+revoke execute on function take_held_answers(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function take_held_answers(uuid, timestamptz) to service_role;
+
 -- A stranger's From fields were never counted, so their rows can't be
 -- confirmed once that address joins the project. (canConfirm also refuses
 -- the stranger's detail, which covers rows written before the deploy.)

@@ -1,30 +1,88 @@
-import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
+import type { APIRequestContext } from "@playwright/test";
+import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
+import { advanceToLastSection, completeQuestionnaire, satisfyVisible } from "./support/questionnaire";
 import { newProject, patchProject, readProject, stampedAddress, testStore } from "./support/test-store";
-import {
-  fileAnswerProblem,
-  getQuestionnaire,
-  missingRequired,
-  type Field,
-  type Questionnaire,
-} from "../../src/lib/questionnaires";
+import { fileAnswerProblem, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
 import { fileKey } from "../../src/lib/uploads";
+import { projectDisplayName } from "../../src/lib/project-name";
 
 // Coverage for /api/questionnaire. The honeypot, a missing or unknown service,
 // missing required fields and a file answer that isn't one of the form's own
 // uploads all return before the route captures a client record, so none of
-// these writes to the store. With the test store, a valid submission attaches
-// to its project: a booked project moves on to Planning, a prospect keeps its
-// place, and the owner's email links each uploaded file through the file route.
-// The project's link takes the partner's answers too (their own email with the
-// project's id): those are read from the partner's side, so the client's own
-// name and email are never filled from them, and the confirmation goes to the
-// partner alone. Without the link, the partner's email still starts a project
-// of their own, since the keyless match reads the client's address only.
-// The check that submitted answers name only the form's own uploads
-// (fileAnswerProblem) is checked without a server at the end.
+// these writes to the store. With the test store, a valid submission lands on
+// a project, and what becomes of it there turns on trust: the project's key
+// posted with its id, or the poster signed in to the portal as the project's
+// client or partner. Trusted answers are applied: a booked project moves on
+// to Planning, a prospect keeps its place, and the owner's email links each
+// uploaded file through the file route. Without the link (no key, a wrong or
+// another project's key, a second photographer's or the studio's sign-in)
+// answers onto a project that has some are held for the owner's review
+// (Accept or Discard, at /api/admin/questionnaire/held), and onto one with
+// none they only fill what's empty; the poster gets the same neutral answer
+// whatever became of them, a new project included. `keyless` (the shared
+// fixture) posts with no cookies at all. The project's link takes the partner's answers too (their own
+// email with the project's id and key): those are read from the partner's
+// side, so the client's own name and email are never filled from them, and
+// the confirmation goes to the partner alone. Without the link, the address's
+// open projects are ranked the forms' way (the service's, not lost, their own
+// before the partner's, Booked or later, newest), so the partner's answers
+// reach the couple's project. The check that submitted answers name only the
+// form's own uploads (fileAnswerProblem) is checked without a server at the
+// end.
+
+const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
+const HELD_ROUTE = "/api/admin/questionnaire/held";
+// What the owner's alert opens with for answers without the link, word for
+// word.
+const HELD_LINE =
+  "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.";
+const FILLED_LINE =
+  "These came without the project's link, so they only filled empty fields and the status didn't move.";
+// What a held set's Accept or Discard answers once newer answers replaced it,
+// and once nothing is held.
+const STALE = "Newer answers came in. Reload the page.";
+const HANDLED = "These answers were already handled. Reload the page.";
+// The route's answer to a submit without the link, whether its answers were
+// held, filled an empty project or started a new one, so the poster never
+// learns whether the address has a project or the project had answers.
+const NEUTRAL = { ok: true, attachedToProject: false, applied: false };
+
+// From its own address, so a rerun on a server still up stays under the
+// submission limit.
+const freshAddress = () => `10.251.${Math.floor(Math.random() * 250)}.${2 + Math.floor(Math.random() * 250)}`;
+
+// Posts a form through `ctx`, from its own address.
+const submit = (ctx: APIRequestContext, data: object) =>
+  ctx.post("/api/questionnaire", { headers: { "x-forwarded-for": freshAddress() }, data });
+
+// Answers a project already has, as an earlier submit left them.
+const EARLIER = JSON.stringify({ fullName: "E2E Earlier", vibe: "E2E earlier vibe" });
+// What a project holds of its answers, and its held set.
+const ANSWERS = "questionnaire_snapshot, package, event_date, partner_name, guest_count, status, documents";
+const HELD = "questionnaire_pending, questionnaire_pending_service, questionnaire_pending_at, questionnaire_pending_pdf";
+const NOTHING_HELD = {
+  questionnaire_pending: null,
+  questionnaire_pending_service: null,
+  questionnaire_pending_at: null,
+  questionnaire_pending_pdf: null,
+};
+const heldSet = (id: string) => readProject(id, HELD);
+// The notes in a project's activity log, oldest first.
+async function notesOf(id: string): Promise<string[]> {
+  const { status_history: history } = (await readProject(id, "status_history")) as {
+    status_history: { kind?: string; note?: string }[] | null;
+  };
+  return (history ?? []).filter((e) => e.kind === "note").map((e) => String(e.note));
+}
+// The stored weddings plan PDFs, by address.
+const planPdfs = async (fakes: Fakes) =>
+  (await fakes.blobs()).filter((b) => b.pathname.startsWith("client-plans/wedding-day-plan-")).map((b) => b.url);
+// The owner's newest alert.
+const lastAlert = async (fakes: Fakes) =>
+  (await fakes.calls("resend")).filter((c) => c.path === "/emails" && toOf(c).includes(OWNER)).at(-1);
 
 test("questionnaire: honeypot (hp_company) triggers a silent success", async ({
   request,
@@ -88,10 +146,17 @@ test("questionnaire: missing required fields → 400 (not a 500)", async ({
   expect(text.toLowerCase()).toContain("missing required field");
 });
 
-// A complete portraiture questionnaire (the shortest one) for this project.
-const portraiture = (email: string, project: string) => ({
+// A complete portraiture questionnaire (the shortest one) for this project,
+// with the link's `key` when given (posted as given, an empty one included)
+// and any answers changed.
+const portraiture = (
+  email: string,
+  project: string,
+  { key, answers }: { key?: string; answers?: Record<string, string> } = {},
+) => ({
   service: "portraiture",
   project,
+  ...(key !== undefined ? { key } : {}),
   hp_company: "",
   answers: {
     fullName: "E2E Questionnaire",
@@ -103,13 +168,15 @@ const portraiture = (email: string, project: string) => ({
     vibe: "Soft / outdoor / golden hour",
     wardrobeHelp: "No",
     locationPreference: "Outdoor only",
+    ...answers,
   },
 });
 
-test("questionnaire: a prospect keeps their status; a booked project moves on to Planning", async ({
+test("questionnaire: sent with the project's key, a prospect keeps their status and a booked project moves on to Planning", async ({
   request,
   adminRequest,
   adminPage,
+  keyless,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const make = (tag: string) => newProject(adminRequest, `Questionnaire ${tag}`, { serviceType: "portraiture" });
@@ -119,24 +186,19 @@ test("questionnaire: a prospect keeps their status; a booked project moves on to
   await patchProject(booked.id, { status: "contract-signed" });
 
   for (const p of [prospect, booked]) {
-    const res = await request.post("/api/questionnaire", { data: portraiture(p.email, p.id) });
+    const res = await submit(request, portraiture(p.email, p.id, { key: formKeyFor(p.id) }));
     expect(res.status()).toBe(200);
-    const json = await res.json();
-    // The answers went to the project the link named.
-    expect(json.attachedToProject).toBe(true);
-    // Portraiture has no plan PDF, so the thank-you claims no emailed copy.
-    expect(json.planEmailed).toBeUndefined();
+    // Trusted: the answers were applied to the project the link named.
+    // Portraiture has no plan PDF, so the thank-you claims no emailed copy,
+    // and no bundle, so there are no sibling links.
+    expect(await res.json()).toEqual({ ok: true, attachedToProject: true });
   }
-  // Another email lands them elsewhere, and the reply says only that.
-  // From its own address, so a rerun on a server still up stays under the
-  // submission limit.
-  const other = await request.post("/api/questionnaire", {
-    data: portraiture(`e2e-q-other-${Date.now()}@example.com`, prospect.id),
-    headers: { "x-forwarded-for": `10.251.${Math.floor(Math.random() * 250)}.1` },
-  });
+  // Another email lands them elsewhere (a project of its own), and the reply
+  // is the neutral one.
+  const other = await submit(keyless, portraiture(`e2e-q-other-${Date.now()}@example.com`, prospect.id));
   expect(other.status()).toBe(200);
   const otherJson = await other.json();
-  expect(otherJson.attachedToProject).toBe(false);
+  expect(otherJson).toEqual(NEUTRAL);
   expect(JSON.stringify(otherJson)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
 
   await adminPage.goto(`/admin/projects/${prospect.id}`);
@@ -146,10 +208,11 @@ test("questionnaire: a prospect keeps their status; a booked project moves on to
 });
 
 // The answers are saved before the owner's alert goes, so the alert links to
-// the project, and they stay saved if the alert can't go out.
+// the project, and they stay saved if the alert can't go out. Without the
+// link, onto a project with no answers, they fill it.
 test("questionnaire: the alert links to the project the answers were saved on, and a failed alert loses nothing", async ({
-  request,
   adminRequest,
+  keyless,
   fakes,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
@@ -159,7 +222,7 @@ test("questionnaire: the alert links to the project the answers were saved on, a
   });
   const id = (await res.json()).id as string;
 
-  expect((await request.post("/api/questionnaire", { data: portraiture(email, id) })).status()).toBe(200);
+  expect((await submit(keyless, portraiture(email, id))).status()).toBe(200);
   const alert = (await fakes.calls("resend")).find(
     (c) => c.path === "/emails" && [c.body?.to].flat().includes("owner@example.com"),
   );
@@ -167,6 +230,7 @@ test("questionnaire: the alert links to the project the answers were saved on, a
   expect(String(alert?.body?.text)).toContain(`/admin/projects/${id}`);
   expect(String(alert?.body?.html)).toContain(`/admin/projects/${id}`);
   expect(String(alert?.body?.text)).not.toContain("named another project");
+  expect(String(alert?.body?.text).split("\n")[0]).toBe(FILLED_LINE);
   // The client's text is in Julian's voice.
   const sms = (await fakes.calls("twilio")).find((c) => c.body?.To === "+17035550177");
   expect(sms?.body?.Body).toBe(
@@ -176,14 +240,10 @@ test("questionnaire: the alert links to the project the answers were saved on, a
   // Every try of the alert fails: the visitor hears so, and the answers are kept.
   await patchProject(id, { questionnaire_snapshot: null });
   await fakes.script({ emailFailures: 3 });
-  const failed = await request.post("/api/questionnaire", { data: portraiture(email, id) });
+  const failed = await submit(keyless, portraiture(email, id));
   expect(failed.status()).toBe(500);
   expect((await readProject(id, "questionnaire_snapshot")).questionnaire_snapshot).toBeTruthy();
 });
-
-// From its own address, so a rerun on a server still up stays under the
-// submission limit.
-const freshAddress = () => `10.251.${Math.floor(Math.random() * 250)}.${2 + Math.floor(Math.random() * 250)}`;
 
 test("questionnaire: a file answer that isn't one of the form's own uploads → 400", async ({ request }) => {
   const answers = {
@@ -212,7 +272,7 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const p = await newProject(adminRequest, "Questionnaire files", { serviceType: "portraiture" });
   const url = uniqueFile("questionnaires/portraiture/", "mood board.png").replace(" ", "%20");
   await fakes.seedBlob({ url, body: Buffer.from("e2e mood board").toString("base64"), contentType: "image/png" });
-  const submission = portraiture(p.email, p.id);
+  const submission = portraiture(p.email, p.id, { key: formKeyFor(p.id) });
   const res = await request.post("/api/questionnaire", {
     headers: { "x-forwarded-for": freshAddress() },
     data: {
@@ -244,31 +304,16 @@ test("questionnaire: the owner's email links each uploaded file through the file
 });
 
 // The engagements-couples questionnaire, the shortest one that asks for the
-// partner's name, with every required question answered the way the form
-// would, one at a time, so a question an earlier answer reveals is answered
-// too. `who` is the details section as submitted.
-const engagements = getQuestionnaire("engagements-couples")!;
-const answerFor = (f: Field): string | string[] => {
-  if (f.type === "checkbox") return [f.options?.[0] ?? "E2E"];
-  if (f.type === "date") return "2027-05-02";
-  if (f.type === "time") return "12:00";
-  if (f.type === "number") return "1";
-  if (f.type === "package") return "Still deciding";
-  return f.options?.[0] ?? "E2E test";
-};
-function engagement(
+// partner's name, complete (completeQuestionnaire); `key` is the link's, when
+// it's posted.
+const engagement = (
   project: string | undefined,
   who: { fullName: string; email: string; partnerFullName: string },
-) {
-  const answers: Record<string, string | string[]> = { ...who, phone: "(703) 555-0177", eventDate: "2027-05-02" };
-  for (let i = 0; i < 100; i++) {
-    const missing = missingRequired(engagements, answers);
-    if (!missing) break;
-    answers[missing.field.id] = answerFor(missing.field);
-  }
-  expect(missingRequired(engagements, answers)).toBeNull();
-  return { service: "engagements-couples", hp_company: "", ...(project ? { project } : {}), answers };
-}
+  key?: string,
+) => completeQuestionnaire("engagements-couples", project, who, key);
+// The weddings questionnaire, which has a plan PDF.
+const weddings = (project: string | undefined, who: Record<string, string>, key?: string) =>
+  completeQuestionnaire("weddings", project, who, key);
 
 // The emails the fake Resend took with `address` in To.
 const sendsTo = (calls: FakeCall[], address: string) =>
@@ -278,10 +323,10 @@ const sendsTo = (calls: FakeCall[], address: string) =>
 async function projectsOf(email: string) {
   const { data, error } = await testStore()!
     .from("client_records")
-    .select("id, source, questionnaire_snapshot")
+    .select("id, source, service_type, questionnaire_snapshot")
     .eq("email", email);
   if (error) throw new Error(`Reading the test projects failed: ${error.message}`);
-  return (data ?? []) as { id: string; source: string; questionnaire_snapshot: string | null }[];
+  return (data ?? []) as { id: string; source: string; service_type: string | null; questionnaire_snapshot: string | null }[];
 }
 
 test.describe("the partner's answers", () => {
@@ -299,10 +344,10 @@ test.describe("the partner's answers", () => {
     });
     // Their own name in the form's full name, and the client's in the
     // partner's name.
-    const res = await request.post("/api/questionnaire", {
-      headers: { "x-forwarded-for": freshAddress() },
-      data: engagement(p.id, { fullName: "Samuel Lane", email: partner, partnerFullName: p.name }),
-    });
+    const res = await submit(
+      request,
+      engagement(p.id, { fullName: "Samuel Lane", email: partner, partnerFullName: p.name }, formKeyFor(p.id)),
+    );
     expect(res.status()).toBe(200);
     expect((await res.json()).attachedToProject).toBe(true);
 
@@ -335,10 +380,10 @@ test.describe("the partner's answers", () => {
       serviceType: "engagements-couples",
       partner: { email: unnamed },
     });
-    const first = await request.post("/api/questionnaire", {
-      headers: { "x-forwarded-for": freshAddress() },
-      data: engagement(p.id, { fullName: "Sam Lane", email: unnamed, partnerFullName: p.name }),
-    });
+    const first = await submit(
+      request,
+      engagement(p.id, { fullName: "Sam Lane", email: unnamed, partnerFullName: p.name }, formKeyFor(p.id)),
+    );
     expect(first.status()).toBe(200);
     expect((await first.json()).attachedToProject).toBe(true);
     expect(await readProject(p.id, "email, client_name, partner_name")).toEqual({
@@ -354,10 +399,10 @@ test.describe("the partner's answers", () => {
       partner: { email: partner },
     });
     await patchProject(q.id, { client_name: null });
-    const second = await request.post("/api/questionnaire", {
-      headers: { "x-forwarded-for": freshAddress() },
-      data: engagement(q.id, { fullName: "Sam Lane", email: partner, partnerFullName: "Avery Client" }),
-    });
+    const second = await submit(
+      request,
+      engagement(q.id, { fullName: "Sam Lane", email: partner, partnerFullName: "Avery Client" }, formKeyFor(q.id)),
+    );
     expect(second.status()).toBe(200);
     expect((await second.json()).attachedToProject).toBe(true);
     expect(await readProject(q.id, "email, client_name, partner_name")).toEqual({
@@ -367,9 +412,10 @@ test.describe("the partner's answers", () => {
     });
   });
 
-  test("questionnaire: the partner who keeps the keyed link's name and changes only the email attaches, and their partner's name saves as the client's would", async ({
+  test("questionnaire: the partner who keeps the keyed link's name and changes only the email attaches, and their partner's name saves as the client's would; the same overwrite without the key is held", async ({
     request,
     adminRequest,
+    keyless,
     page,
   }) => {
     const partner = stampedAddress("questionnaire keyed partner");
@@ -377,16 +423,14 @@ test.describe("the partner's answers", () => {
       serviceType: "engagements-couples",
       partner: { email: partner, name: "Sam Lane" },
     });
+    const key = formKeyFor(p.id);
     // The link opens with the client's details.
-    await page.goto(`/questionnaire/engagements-couples?project=${p.id}&key=${formKeyFor(p.id)}`);
+    await page.goto(`/questionnaire/engagements-couples?project=${p.id}&key=${key}`);
     await expect(page.getByLabel("Your full name")).toHaveValue(p.name);
     await expect(page.getByLabel("Email address")).toHaveValue(p.email);
 
     // Only the email changed: it attaches, and nothing about the client moves.
-    const kept = await request.post("/api/questionnaire", {
-      headers: { "x-forwarded-for": freshAddress() },
-      data: engagement(p.id, { fullName: p.name, email: partner, partnerFullName: "Sam Lane" }),
-    });
+    const kept = await submit(request, engagement(p.id, { fullName: p.name, email: partner, partnerFullName: "Sam Lane" }, key));
     expect(kept.status()).toBe(200);
     expect((await kept.json()).attachedToProject).toBe(true);
     expect(await readProject(p.id, "email, client_name, partner_name")).toEqual({
@@ -397,14 +441,10 @@ test.describe("the partner's answers", () => {
 
     // The form still reads as the client's (the name compared trimmed and in
     // any case), so the partner's name field is synced, as for the client.
-    const synced = await request.post("/api/questionnaire", {
-      headers: { "x-forwarded-for": freshAddress() },
-      data: engagement(p.id, {
-        fullName: `  ${p.name.toUpperCase()} `,
-        email: partner,
-        partnerFullName: "Samantha Lane",
-      }),
-    });
+    const synced = await submit(
+      request,
+      engagement(p.id, { fullName: `  ${p.name.toUpperCase()} `, email: partner, partnerFullName: "Samantha Lane" }, key),
+    );
     expect(synced.status()).toBe(200);
     expect((await synced.json()).attachedToProject).toBe(true);
     expect(await readProject(p.id, "email, client_name, partner_name")).toEqual({
@@ -412,32 +452,562 @@ test.describe("the partner's answers", () => {
       client_name: p.name,
       partner_name: "Samantha Lane",
     });
+
+    // The same overwrite without the key, onto answers already there, is held:
+    // the partner's name stays.
+    const overwrite = await submit(
+      keyless,
+      engagement(p.id, { fullName: p.name, email: partner, partnerFullName: "Someone Else" }),
+    );
+    expect(await overwrite.json()).toEqual(NEUTRAL);
+    expect((await readProject(p.id, "partner_name")).partner_name).toBe("Samantha Lane");
+    expect(String((await heldSet(p.id)).questionnaire_pending)).toContain("Someone Else");
     expect(await projectsOf(partner)).toEqual([]);
   });
+});
 
-  test("questionnaire: without the project's link, the partner's email still starts a project of their own", async ({
+test.describe("trust", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("questionnaire: a wrong, empty, truncated or another project's key submits keyless, never a 400: held on a project with answers", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const p = await newProject(adminRequest, "Trust keys", { serviceType: "portraiture" });
+    const other = await newProject(adminRequest, "Trust other key", { serviceType: "portraiture" });
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const right = formKeyFor(p.id);
+    const wrong = `${right.slice(0, 15)}${right.endsWith("0") ? "1" : "0"}`;
+    for (const key of ["", "not-a-key", right.slice(0, 15), wrong, formKeyFor(other.id)]) {
+      const res = await submit(keyless, portraiture(p.email, p.id, { key, answers: { vibe: `E2E keyless ${key}` } }));
+      expect(res.status(), key).toBe(200);
+      expect(await res.json(), key).toEqual(NEUTRAL);
+      expect(String((await heldSet(p.id)).questionnaire_pending), key).toContain(`E2E keyless ${key}`);
+    }
+    expect((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot).toBe(EARLIER);
+    expect(await readProject(other.id, `questionnaire_snapshot, ${HELD}`)).toEqual({
+      questionnaire_snapshot: null,
+      ...NOTHING_HELD,
+    });
+  });
+
+  test("questionnaire: project A's id and key typed with client B's email land on B without the link: held there, A untouched", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const a = await newProject(adminRequest, "Trust link A", { serviceType: "portraiture" });
+    const b = await newProject(adminRequest, "Trust link B", { serviceType: "portraiture" });
+    await patchProject(b.id, { questionnaire_snapshot: EARLIER });
+    const res = await submit(keyless, portraiture(b.email, a.id, { key: formKeyFor(a.id) }));
+    expect(await res.json()).toEqual(NEUTRAL);
+    expect((await readProject(b.id, "questionnaire_snapshot")).questionnaire_snapshot).toBe(EARLIER);
+    expect((await heldSet(b.id)).questionnaire_pending).toBeTruthy();
+    expect(await readProject(a.id, `questionnaire_snapshot, ${HELD}`)).toEqual({
+      questionnaire_snapshot: null,
+      ...NOTHING_HELD,
+    });
+  });
+
+  test("questionnaire: with no key, the client and the partner signed in to the portal are trusted; a second photographer and the studio aren't", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const partner = stampedAddress("trust partner");
+    const photographer = stampedAddress("trust photographer");
+    const p = await newProject(adminRequest, "Trust session", {
+      serviceType: "portraiture",
+      partner: { email: partner, name: "Sam Lane" },
+    });
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const snapshot = async () => String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot);
+    const vibe = (v: string) => ({ answers: { vibe: v } });
+
+    // The client on the bare link (no project, no key): their project is
+    // found by their address, and the answers are applied.
+    const client = (await portalPage(p.email)).request;
+    const asClient = await submit(client, portraiture(p.email, "", vibe("E2E client signed in")));
+    expect(await asClient.json()).toEqual({ ok: true, attachedToProject: false });
+    expect(await snapshot()).toContain("E2E client signed in");
+
+    // The partner on the project's link with no key, in their own address.
+    const asPartner = await submit(
+      (await portalPage(partner)).request,
+      portraiture(partner, p.id, vibe("E2E partner signed in")),
+    );
+    expect(await asPartner.json()).toEqual({ ok: true, attachedToProject: true });
+    expect(await snapshot()).toContain("E2E partner signed in");
+    expect(await readProject(p.id, "email, partner_name")).toEqual({ email: p.email, partner_name: "Sam Lane" });
+
+    // A second photographer, typing the client's address: held.
+    const granted = await adminRequest.post("/api/admin/collaborators", {
+      data: { action: "add", projectId: p.id, email: photographer, sendInvite: false },
+    });
+    expect(granted.status()).toBe(200);
+    const asPhotographer = await submit(
+      (await portalPage(photographer)).request,
+      portraiture(p.email, p.id, vibe("E2E photographer")),
+    );
+    expect(await asPhotographer.json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(p.id)).questionnaire_pending)).toContain("E2E photographer");
+
+    // The studio, signed in to the admin: held too.
+    const asStudio = await submit(adminRequest, portraiture(p.email, p.id, vibe("E2E studio")));
+    expect(await asStudio.json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(p.id)).questionnaire_pending)).toContain("E2E studio");
+    expect(await snapshot()).toContain("E2E partner signed in");
+  });
+
+  test("questionnaire: signed in as the client, answers that start a new project answer as applied, the emailed plan included", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const p = await newProject(adminRequest, "Trust session new", { serviceType: "portraiture" });
+    const res = await submit(
+      (await portalPage(p.email)).request,
+      weddings(undefined, { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" }),
+    );
+    expect(await res.json()).toEqual({ ok: true, attachedToProject: false, planEmailed: true });
+    const made = (await projectsOf(p.email)).filter((r) => r.id !== p.id);
+    expect(made).toEqual([expect.objectContaining({ source: "questionnaire", service_type: "weddings" })]);
+  });
+
+  test("questionnaire: signed in as one project's client, answers typed with another client's email are held on theirs", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const a = await newProject(adminRequest, "Trust session A", { serviceType: "portraiture" });
+    const b = await newProject(adminRequest, "Trust session B", { serviceType: "portraiture" });
+    await patchProject(b.id, { questionnaire_snapshot: EARLIER });
+    const res = await submit((await portalPage(a.email)).request, portraiture(b.email, ""));
+    expect(await res.json()).toEqual(NEUTRAL);
+    expect((await readProject(b.id, "questionnaire_snapshot")).questionnaire_snapshot).toBe(EARLIER);
+    expect((await heldSet(b.id)).questionnaire_pending).toBeTruthy();
+    expect((await readProject(a.id, "questionnaire_snapshot")).questionnaire_snapshot).toBeNull();
+  });
+});
+
+test.describe("answers held for review", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("questionnaire: keyless answers onto a project with answers are held, a newer keyless set replaces them, Discard clears them, and Accept applies them", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await newProject(adminRequest, "Held weddings", { eventDate: "2027-09-09" });
+    await patchProject(p.id, {
+      questionnaire_snapshot: EARLIER,
+      status: "booked",
+      package: "Signature",
+      partner_name: "Sam Lane",
+      guest_count: 80,
+    });
+    const sent = (tag: string) =>
+      weddings(p.id, {
+        fullName: p.name,
+        email: p.email,
+        partnerFullName: `E2E ${tag} Partner`,
+        guestCount: "120",
+        eventDate: "2027-10-10",
+        package: `E2E ${tag} Package`,
+      });
+    const { updated_at: was, ...before } = await readProject(p.id, `${ANSWERS}, updated_at`);
+
+    // Held: the answers, the synced fields, the status and the documents
+    // stay; only updated_at moves. The plan PDF is stored with the held set.
+    const first = await submit(keyless, sent("first"));
+    expect(first.status()).toBe(200);
+    expect(await first.json()).toEqual(NEUTRAL);
+    const { updated_at: now, ...after } = await readProject(p.id, `${ANSWERS}, updated_at`);
+    expect(after).toEqual(before);
+    expect(now).not.toBe(was);
+    const held1 = await heldSet(p.id);
+    expect(held1.questionnaire_pending_service).toBe("weddings");
+    expect(String(held1.questionnaire_pending)).toContain("E2E first Partner");
+    expect(held1.questionnaire_pending_at).toBeTruthy();
+    const pdf1 = String(held1.questionnaire_pending_pdf);
+    expect(await planPdfs(fakes)).toEqual([pdf1]);
+    // The alert says so, and opens the held answers on the project.
+    const alert = await lastAlert(fakes);
+    expect(String(alert?.body?.subject)).toMatch(/^\[Held for review\] New questionnaire: /);
+    expect(String(alert?.body?.text).split("\n")[0]).toBe(HELD_LINE);
+    expect(String(alert?.body?.text)).toContain(`Open the project: `);
+    expect(String(alert?.body?.text)).toContain(`/admin/projects/${p.id}#held-answers`);
+
+    // A newer keyless set replaces it, and the first set's PDF is deleted.
+    expect(await (await submit(keyless, sent("second"))).json()).toEqual(NEUTRAL);
+    const held2 = await heldSet(p.id);
+    expect(String(held2.questionnaire_pending)).toContain("E2E second Partner");
+    const pdf2 = String(held2.questionnaire_pending_pdf);
+    expect(pdf2).not.toBe(pdf1);
+    expect(await planPdfs(fakes)).toEqual([pdf2]);
+
+    // Discard: cleared, its PDF deleted, a note in the log; the project's own
+    // answers stay.
+    const discarded = await adminRequest.post(HELD_ROUTE, {
+      data: { id: p.id, action: "discard", at: held2.questionnaire_pending_at },
+    });
+    expect(discarded.status(), await discarded.text()).toBe(200);
+    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    expect(await planPdfs(fakes)).toEqual([]);
+    expect(await readProject(p.id, ANSWERS)).toEqual(before);
+    expect((await notesOf(p.id)).at(-1)).toMatch(/^Answers held on .+ discarded\.$/);
+
+    // Accept: the held service's apply. The snapshot, the synced fields, the
+    // move from Booked to Planning, and the PDF listed under its plan's
+    // label; then cleared, with a note.
+    expect(await (await submit(keyless, sent("third"))).json()).toEqual(NEUTRAL);
+    const held3 = await heldSet(p.id);
+    const accepted = await adminRequest.post(HELD_ROUTE, {
+      data: { id: p.id, action: "accept", at: held3.questionnaire_pending_at },
+    });
+    expect(accepted.status(), await accepted.text()).toBe(200);
+    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    const applied = await readProject(p.id, ANSWERS);
+    expect(applied).toMatchObject({
+      questionnaire_snapshot: held3.questionnaire_pending,
+      package: "E2E third Package",
+      event_date: "2027-10-10",
+      partner_name: "E2E third Partner",
+      guest_count: 120,
+      status: "planning",
+    });
+    expect(applied.documents).toEqual([
+      expect.objectContaining({ label: "Wedding Day Plan", type: "questionnaire-pdf", url: held3.questionnaire_pending_pdf }),
+    ]);
+    expect(await planPdfs(fakes)).toEqual([held3.questionnaire_pending_pdf]);
+    expect((await notesOf(p.id)).at(-1)).toMatch(/^Answers held on .+ accepted\.$/);
+  });
+
+  test("questionnaire: the couple's own answers sent with the link replace a held set: applied, the set cleared, its PDF deleted, and the log and the alert say so", async ({
     request,
     adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await newProject(adminRequest, "Held replaced");
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const who = (partnerFullName: string) => ({ fullName: p.name, email: p.email, partnerFullName });
+    expect(await (await submit(keyless, weddings(p.id, who("E2E Stranger")))).json()).toEqual(NEUTRAL);
+    const { questionnaire_pending_pdf: heldPdf, questionnaire_pending_at: heldAt } = await heldSet(p.id);
+
+    const res = await submit(request, weddings(p.id, who("E2E Own Partner"), formKeyFor(p.id)));
+    expect(await res.json()).toEqual({ ok: true, attachedToProject: true, planEmailed: true });
+    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    // The set was claimed before the answers were written: an Accept of it
+    // finds it already handled, and the couple's answers stay.
+    const late = await adminRequest.post(HELD_ROUTE, { data: { id: p.id, action: "accept", at: heldAt } });
+    expect(late.status()).toBe(409);
+    expect((await late.json()).error).toBe(HANDLED);
+    expect(String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain("E2E Own Partner");
+    expect(String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain("E2E Own Partner");
+    // The held set's PDF is gone; the new one is listed.
+    const stored = await planPdfs(fakes);
+    expect(stored).toHaveLength(1);
+    expect(stored).not.toContain(heldPdf);
+    const replaced = /^Answers held on .+ were replaced by these, sent with the link\.$/;
+    expect((await notesOf(p.id)).some((note) => replaced.test(note))).toBe(true);
+    const alert = await lastAlert(fakes);
+    expect(String(alert?.body?.subject)).toMatch(/^New questionnaire: /);
+    expect(String(alert?.body?.text).split("\n").some((line) => replaced.test(line))).toBe(true);
+  });
+
+  test("questionnaire: two keyless sets at once on a project with answers leave one held set and one held PDF", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await newProject(adminRequest, "Held race");
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const both = await Promise.all(
+      ["one", "two"].map((tag) =>
+        submit(keyless, weddings(p.id, { fullName: p.name, email: p.email, partnerFullName: `E2E Race ${tag}` })),
+      ),
+    );
+    for (const res of both) expect(await res.json()).toEqual(NEUTRAL);
+    const held = await heldSet(p.id);
+    expect(String(held.questionnaire_pending)).toMatch(/E2E Race (one|two)/);
+    expect(await planPdfs(fakes)).toEqual([held.questionnaire_pending_pdf]);
+    expect((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot).toBe(EARLIER);
+  });
+
+  test("questionnaire: an Accept and the couple's own answers with the link at once end on the couple's answers, nothing held and no plan PDF unlisted", async ({
+    request,
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await newProject(adminRequest, "Held accept race");
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const who = (partnerFullName: string) => ({ fullName: p.name, email: p.email, partnerFullName });
+    expect(await (await submit(keyless, weddings(p.id, who("E2E Held Partner")))).json()).toEqual(NEUTRAL);
+    const { questionnaire_pending_at: at } = await heldSet(p.id);
+
+    // Whichever lands first, the couple's answers are newer than the held
+    // set: an Accept that loses the race applies nothing.
+    const [accepted, own] = await Promise.all([
+      adminRequest.post(HELD_ROUTE, { data: { id: p.id, action: "accept", at } }),
+      submit(request, weddings(p.id, who("E2E Own Partner"), formKeyFor(p.id))),
+    ]);
+    expect(await own.json()).toEqual({ ok: true, attachedToProject: true, planEmailed: true });
+    expect([200, 409], await accepted.text()).toContain(accepted.status());
+    if (accepted.status() === 409) expect([STALE, HANDLED]).toContain((await accepted.json()).error);
+    expect(String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain("E2E Own Partner");
+    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    // Every plan PDF still stored is listed on the project.
+    const { documents } = (await readProject(p.id, "documents")) as { documents: { url?: string }[] | null };
+    const listed = (documents ?? []).map((d) => d.url);
+    for (const url of await planPdfs(fakes)) expect(listed, url).toContain(url);
+  });
+
+  test("questionnaire: Accept and Discard need the studio, and answer 409 once newer answers replaced the set or nothing is held", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const p = await newProject(adminRequest, "Held stale", { serviceType: "portraiture" });
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    await submit(keyless, portraiture(p.email, p.id, { answers: { vibe: "E2E older set" } }));
+    const older = await heldSet(p.id);
+    await submit(keyless, portraiture(p.email, p.id, { answers: { vibe: "E2E newer set" } }));
+    const newer = await heldSet(p.id);
+    expect(String(newer.questionnaire_pending)).toContain("E2E newer set");
+    expect(newer.questionnaire_pending_at).not.toBe(older.questionnaire_pending_at);
+    const act = (ctx: APIRequestContext, action: string, at: unknown) =>
+      ctx.post(HELD_ROUTE, { data: { id: p.id, action, at } });
+
+    // Signed out.
+    for (const action of ["accept", "discard"]) {
+      expect((await act(keyless, action, newer.questionnaire_pending_at)).status(), action).toBe(401);
+    }
+    // The set the page showed was replaced: nothing changes.
+    for (const action of ["accept", "discard"]) {
+      const res = await act(adminRequest, action, older.questionnaire_pending_at);
+      expect(res.status(), action).toBe(409);
+      expect((await res.json()).error, action).toBe(STALE);
+    }
+    expect(await heldSet(p.id)).toEqual(newer);
+    expect((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot).toBe(EARLIER);
+
+    // Once it's discarded, nothing is held: already handled.
+    expect((await act(adminRequest, "discard", newer.questionnaire_pending_at)).status()).toBe(200);
+    for (const action of ["accept", "discard"]) {
+      const res = await act(adminRequest, action, newer.questionnaire_pending_at);
+      expect(res.status(), action).toBe(409);
+      expect((await res.json()).error, action).toBe(HANDLED);
+    }
+    expect((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot).toBe(EARLIER);
+  });
+
+  test("questionnaire: the thank-you for answers sent without the link says Julian will add them, with no way back to the project", async ({
+    adminRequest,
+    page,
+  }) => {
+    const p = await newProject(adminRequest, "Held screen", { serviceType: "portraiture" });
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const params = new URLSearchParams({
+      project: p.id,
+      fullName: p.name,
+      email: p.email,
+      phone: "(703) 555-0177",
+      bookingStatus: "I'm already booked, let's plan",
+      package: "Still deciding",
+    });
+    await page.goto(`/questionnaire/portraiture?${params.toString()}`);
+    await advanceToLastSection(page);
+    await satisfyVisible(page);
+    const submitted = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/api/questionnaire" && r.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "Submit questionnaire" }).click();
+    const res = await submitted;
+    expect(await res.json()).toEqual(NEUTRAL);
+    await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+    await expect(page.getByText("I'll add these to your project.")).toBeVisible();
+    await expect(page.getByText("Everything you just shared is saved to your project.")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Back to your project/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Open your portal/ })).toBeVisible();
+    expect((await heldSet(p.id)).questionnaire_pending).toBeTruthy();
+  });
+});
+
+test.describe("answers without the link onto a project with none", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("questionnaire: they fill a Booked project: empty synced fields filled, set ones kept, the status stays, the PDF listed, and the alert says so", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await newProject(adminRequest, "Filled weddings", { eventDate: "2027-09-09" });
+    await patchProject(p.id, { status: "booked", partner_name: "Sam Lane" });
+    const res = await submit(
+      keyless,
+      weddings(p.id, {
+        fullName: p.name,
+        email: p.email,
+        partnerFullName: "E2E Typed Partner",
+        guestCount: "120",
+        eventDate: "2027-10-10",
+        package: "E2E Filled Package",
+      }),
+    );
+    expect(await res.json()).toEqual(NEUTRAL);
+    const row = await readProject(p.id, ANSWERS);
+    expect(row).toMatchObject({
+      event_date: "2027-09-09",
+      partner_name: "Sam Lane",
+      guest_count: 120,
+      package: "E2E Filled Package",
+      status: "booked",
+    });
+    expect(String(row.questionnaire_snapshot)).toContain("E2E Typed Partner");
+    const stored = await planPdfs(fakes);
+    expect(stored).toHaveLength(1);
+    expect(row.documents).toEqual([
+      expect.objectContaining({ label: "Wedding Day Plan", type: "questionnaire-pdf", url: stored[0] }),
+    ]);
+    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    const alert = await lastAlert(fakes);
+    expect(String(alert?.body?.subject)).toMatch(/^New questionnaire: /);
+    expect(String(alert?.body?.text).split("\n")[0]).toBe(FILLED_LINE);
+  });
+
+  test("questionnaire: two keyless sets at once on a project with no answers: one fills it, the other is held", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const p = await newProject(adminRequest, "Fill race", { serviceType: "portraiture" });
+    const both = await Promise.all(
+      ["one", "two"].map((tag) => submit(keyless, portraiture(p.email, p.id, { answers: { vibe: `E2E race ${tag}` } }))),
+    );
+    for (const res of both) expect(await res.json()).toEqual(NEUTRAL);
+    const row = await readProject(p.id, `questionnaire_snapshot, ${HELD}`);
+    const vibes = [row.questionnaire_snapshot, row.questionnaire_pending].map((s) => JSON.parse(String(s)).vibe).sort();
+    expect(vibes).toEqual(["E2E race one", "E2E race two"]);
+  });
+});
+
+test.describe("where answers without the link land", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("questionnaire: of two open projects for the address and service, the Booked one takes them, older as it is, and the alert names the other", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const email = stampedAddress("fallback two");
+    const booked = await newProject(adminRequest, "Fallback booked", { serviceType: "portraiture", email });
+    await patchProject(booked.id, { status: "booked" });
+    const newer = await newProject(adminRequest, "Fallback newer", { serviceType: "portraiture", email });
+    const res = await submit(keyless, portraiture(email, ""));
+    expect(await res.json()).toEqual(NEUTRAL);
+    expect((await readProject(booked.id, "questionnaire_snapshot")).questionnaire_snapshot).toBeTruthy();
+    expect((await readProject(newer.id, "questionnaire_snapshot")).questionnaire_snapshot).toBeNull();
+
+    const other = (await readProject(newer.id, "project_name, client_name, service_type, event_date")) as Record<
+      string,
+      string | null
+    >;
+    const label = projectDisplayName({
+      projectName: other.project_name ?? undefined,
+      clientName: other.client_name ?? undefined,
+      serviceType: other.service_type ?? undefined,
+      eventDate: other.event_date ?? undefined,
+    });
+    const text = String((await lastAlert(fakes))?.body?.text);
+    expect(text).toContain(`/admin/projects/${booked.id}`);
+    expect(text.split("\n")).toContain(`Also open for this address: ${label}`);
+  });
+
+  test("questionnaire: an open project the address is the partner on comes before its own lost one", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const address = stampedAddress("fallback partner");
+    const lost = await newProject(adminRequest, "Fallback lost", { serviceType: "portraiture", email: address });
+    await patchProject(lost.id, { status: "lost" });
+    const couple = await newProject(adminRequest, "Fallback couple", {
+      serviceType: "portraiture",
+      partner: { email: address, name: "Sam Lane" },
+    });
+    const res = await submit(keyless, portraiture(address, ""));
+    expect(await res.json()).toEqual(NEUTRAL);
+    expect(String((await readProject(couple.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain(address);
+    expect(await readProject(couple.id, "email, client_name")).toEqual({ email: couple.email, client_name: couple.name });
+    expect((await readProject(lost.id, "questionnaire_snapshot")).questionnaire_snapshot).toBeNull();
+  });
+
+  test("questionnaire: the partner's answers reach the couple's open project and only fill it; the client's name, email and phone stay as they were", async ({
+    adminRequest,
+    keyless,
   }) => {
     const partner = stampedAddress("questionnaire keyless partner");
     const p = await newProject(adminRequest, "Questionnaire keyless", {
       serviceType: "engagements-couples",
       partner: { email: partner, name: "Sam Lane" },
     });
-    const res = await request.post("/api/questionnaire", {
-      headers: { "x-forwarded-for": freshAddress() },
-      data: engagement(undefined, { fullName: "Sam Lane", email: partner, partnerFullName: p.name }),
+    await patchProject(p.id, { client_name: null, phone: null });
+    const res = await submit(keyless, engagement(undefined, { fullName: "Sam Lane", email: partner, partnerFullName: "Avery Client" }));
+    expect(await res.json()).toEqual(NEUTRAL);
+    expect(await readProject(p.id, "email, client_name, phone, partner_email, partner_name")).toEqual({
+      email: p.email,
+      client_name: null,
+      phone: null,
+      partner_email: partner,
+      partner_name: "Sam Lane",
     });
-    expect(res.status()).toBe(200);
-    expect((await res.json()).attachedToProject).toBe(false);
+    expect(String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain("Avery Client");
+    // The partner has no project of their own.
+    expect(await projectsOf(partner)).toEqual([]);
+  });
 
-    const own = await projectsOf(partner);
-    expect(own).toHaveLength(1);
-    expect(own[0].id).not.toBe(p.id);
-    expect(own[0].source).toBe("questionnaire");
-    expect(String(own[0].questionnaire_snapshot)).toContain("Sam Lane");
-    // The couple's project gained nothing.
-    expect((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot).toBeNull();
+  test("questionnaire: without the link, answers that start a project and answers held on one answer the poster alike", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const address = stampedAddress("keyless new project");
+    const started = await submit(keyless, weddings(undefined, { fullName: "E2E Keyless New", email: address, partnerFullName: "Sam Lane" }));
+    const p = await newProject(adminRequest, "Keyless alike");
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const held = await submit(keyless, weddings(p.id, { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" }));
+    expect(started.status()).toBe(200);
+    expect(held.status()).toBe(200);
+    // Word for word the same, though the first made a project and its
+    // confirmation carried the plan.
+    const body = await started.text();
+    expect(JSON.parse(body)).toEqual(NEUTRAL);
+    expect(await held.text()).toBe(body);
+    expect(await projectsOf(address)).toEqual([
+      expect.objectContaining({ source: "questionnaire", service_type: "weddings" }),
+    ]);
+    const [confirmation] = sendsTo(await fakes.calls("resend"), address);
+    expect(((confirmation?.body?.attachments ?? []) as { filename?: string }[]).map((a) => a.filename)).toEqual([
+      "Wedding-Day-Plan.pdf",
+    ]);
+    expect((await heldSet(p.id)).questionnaire_pending).toBeTruthy();
+  });
+
+  test("questionnaire: an engagement form from an address with only an emailed wedding project starts an engagement project, the wedding untouched", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const wedding = await newProject(adminRequest, "Fallback emailed wedding");
+    await patchProject(wedding.id, { source: "email" });
+    const res = await submit(keyless, engagement(undefined, { fullName: wedding.name, email: wedding.email, partnerFullName: "Sam Lane" }));
+    expect(await res.json()).toEqual(NEUTRAL);
+    const own = await projectsOf(wedding.email);
+    expect(own).toHaveLength(2);
+    const made = own.find((r) => r.id !== wedding.id)!;
+    expect(made).toMatchObject({ source: "questionnaire", service_type: "engagements-couples" });
+    expect(String(made.questionnaire_snapshot)).toContain("Sam Lane");
+    expect(own.find((r) => r.id === wedding.id)).toMatchObject({ service_type: "weddings", questionnaire_snapshot: null });
   });
 });
 

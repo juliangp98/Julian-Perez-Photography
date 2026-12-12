@@ -29,8 +29,10 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] `AUTH_SECRET` (portal and admin magic links and sessions, and the key on
       project form links) is at least 32 hex chars and server env only.
       Rotating it ends every active session, and form links already sent stop
-      opening with the client's details (they still work and still attach to
-      the project). That is harmless: people request a fresh sign-in link.
+      opening with the client's details. Their answers then arrive keyless:
+      held for the owner on a project that already has answers, or only
+      filling empty fields, until the couple signs in to the portal or gets
+      a fresh link. Without it nothing is trusted and nobody can sign in.
       Rotate if exposed.
 - [ ] A project's form links carry only the project id and its key, never
       the client's email or phone. The form reads their details on the
@@ -124,7 +126,9 @@ suspected of being exposed, and as part of a quarterly audit.
       `portal/` and its plan PDFs under `client-plans/`) are deleted when
       their entry or their project is (see "Client portal & CRM" below).
       A plan PDF is stored only when there is a project to link it on, and
-      deleted again when that capture fails. Questionnaire uploads
+      deleted again when that capture fails. A held set's PDF
+      (`questionnaire_pending_pdf`) counts as linked: it is deleted when the
+      set is discarded or replaced, and with its project. Questionnaire uploads
       (`questionnaires/`, which open through the file route for the owner
       and a second photographer) and uploads never linked to a project
       persist indefinitely. The portfolio films aren't in this store: a film
@@ -271,10 +275,20 @@ suspected of being exposed, and as part of a quarterly audit.
       with the client's details, goes only to the couple: a send with anyone
       in Cc (Compose, a relay, a release) carries the form links without it
       (`withoutFormKey` in `src/lib/project-links.ts`), since a key sent to a
-      Cc address could never be taken back. A form posted with the project's
-      id attaches when its email is the client's or the partner's, key or
-      not, so the id and either address are enough to post answers onto a
-      project.
+      Cc address could never be taken back. The form routes check the key
+      (`keyFor` in `src/lib/form-key.ts`), and a key trusts only the project
+      it was made for. So does a portal session whose address is the
+      project's client or partner. A submission trusted neither way is
+      keyless: questionnaire answers onto a project that already has answers
+      are held for the owner to accept or discard (`questionnaire_pending`,
+      read only by the owner's detail read, never by the portal, View as
+      client or the AI), answers onto a project with none only fill empty
+      fields and never move its status, and a repeat inquiry is recorded
+      held, for the owner only, until he confirms it. Whoever posts answers
+      without the link is told only that Julian will add them, whether they
+      were held, filled an empty project or started a new one, so the answer
+      never says whether the address has a project; a held set's
+      confirmation carries no PDF and stays off the thread.
 - [ ] `client_messages` holds the body of every email and portal message on
       each project's thread, including client replies. RLS is on and no
       policy grants access, so only the service role can read it. Confirm RLS
@@ -489,7 +503,8 @@ suspected of being exposed, and as part of a quarterly audit.
       key names the file without its name. The route opens it only for the
       owner signed in to the admin, the project's client or partner (its
       links and files, never the questionnaire uploads, since anyone can
-      submit answers matched to a client's email), or a second photographer
+      submit answers matched to a client's email; files in held answers open
+      for the owner alone), or a second photographer
       (the kinds meant for them and the questionnaire uploads they shoot
       from).
       Anyone else, an unknown key and a missing file get the same 404, and a
