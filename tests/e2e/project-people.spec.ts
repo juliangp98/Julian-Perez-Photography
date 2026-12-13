@@ -603,12 +603,15 @@ test.describe("the people route: the partner's invite", () => {
     expect(invite.headers["idempotency-key"]).toBe(`partner-invite-${key}`);
     expect(invite.body?.subject).toBe("Your client portal for your wedding");
     const text = String(invite.body?.text);
-    expect(text).toContain("Hi, you're now on my client portal for your wedding, with E2E.");
+    expect(text).toContain("Hi,\n\nI've added you to my client portal for your wedding, along with E2E.");
     expect(text).toContain(
-      "Sign in to see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
+      "Once you sign in, you'll see the plans, our messages, invoices and the questionnaire. The link below signs you straight in.",
     );
     expect(text).toMatch(/Open the project: https?:\/\/\S+\/portal\/verify\?token=\S+/);
     expect(text).toMatch(/This sign-in link expires in 20 minutes\. For a fresh one, sign in at https?:\/\/\S+\/portal with this address\./);
+    // Signed by Julian, in the text and the HTML.
+    expect(text.endsWith("\n\nJulian")).toBe(true);
+    expect(String(invite.body?.html)).toMatch(/>Julian<\/p>/);
     for (const part of [invite.body?.subject, text, invite.body?.html].map(String)) {
       expect(part).not.toContain("Sam Lane");
       expect(part).not.toMatch(EM_DASH);

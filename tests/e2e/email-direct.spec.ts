@@ -1388,8 +1388,9 @@ test.describe("with the test store", () => {
       const token = `e2e${Date.now()}.c2lnbmVkLWxpbms-${++seq}`;
       const text = [
         "On Mon, Dec 7, 2026 at 3:04 PM Julian Perez Photography <noreply@julianperezphotography.com> wrote:",
-        "> Hi, you're now on my client portal for your wedding, with E2E.",
-        "> Sign in to see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
+        "> Hi,",
+        "> I've added you to my client portal for your wedding, along with E2E.",
+        "> Once you sign in, you'll see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
         `> Open the project → http://localhost:3000/portal/verify?token=${token}`,
         "> This sign-in link expires in 20 minutes. For a fresh one, sign in at http://localhost:3000/portal with this address.",
       ].join("\n");

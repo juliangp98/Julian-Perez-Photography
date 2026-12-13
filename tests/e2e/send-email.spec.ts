@@ -240,7 +240,7 @@ test("compose: a proposal shows what sending does, names the running hold, and c
 
   await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
   const body = page.getByLabel("Email body");
-  await expect(body).toHaveValue(/Here's the full proposal: https:\/\/links\.example\.com\/proposal/);
+  await expect(body).toHaveValue(/Here's the full proposal:\nhttps:\/\/links\.example\.com\/proposal/);
   await expect(body).toHaveValue(new RegExp(`holding it for you until ${formatHumanDate(hold)}`));
   // The package the project is on, with what it includes, from the service.
   await expect(body).toHaveValue(/I'd recommend Silver \(\$[\d,]+\):\n- /);
