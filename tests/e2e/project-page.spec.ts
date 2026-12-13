@@ -1412,7 +1412,7 @@ test("compose: on a conversation a template goes under its subject, and New subj
   await expect(async () => {
     await template.selectOption("");
     await template.selectOption("discovery-invite");
-    await expect(body).toHaveValue(/A 15 to 20 minute call/, { timeout: 1_000 });
+    await expect(body).toHaveValue(/A quick 15-20 minute call/, { timeout: 1_000 });
   }).toPass();
   await expect(subject).toHaveValue("Re: Your wedding inquiry");
 
@@ -1968,7 +1968,7 @@ test("compose: with anyone in Cc the questionnaire templates and the nudge go wi
   await expect(c.body).toHaveValue(bareLead(p.id));
   await expect(c.body).not.toHaveValue(KEYED_TEXT);
   // A pre-shoot email's questionnaire nudge, too.
-  await pickTemplate(c, "discovery-invite", /A 15 to 20 minute call/);
+  await pickTemplate(c, "discovery-invite", /A quick 15-20 minute call/);
   await expect(c.body).toHaveValue(bareNudge(p.id));
   await expect(c.body).not.toHaveValue(KEYED_TEXT);
 

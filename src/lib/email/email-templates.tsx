@@ -509,13 +509,13 @@ export function ClientConfirmationTemplate({
     <>
       <Text
         style={{
-          fontFamily: SERIF,
-          fontSize: "24px",
+          fontSize: "15px",
           color: FOREGROUND,
+          lineHeight: "24px",
           margin: "0 0 16px 0",
         }}
       >
-        Thank you, {clientName.split(" ")[0]}.
+        Hi {clientName.split(" ")[0]},
       </Text>
 
       <Text
@@ -527,8 +527,8 @@ export function ClientConfirmationTemplate({
         }}
       >
         {isQuestionnaire
-          ? `Your ${questionnaireTitle?.toLowerCase().replace(" questionnaire", "")} questionnaire is in my inbox. I'll review everything and reach out with next steps ${REPLY_WITHIN}.`
-          : `Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.`}
+          ? `Thanks so much for filling out your ${questionnaireTitle?.toLowerCase().replace(" questionnaire", "")} questionnaire! It's in my inbox. I'll review everything and reach out with next steps ${REPLY_WITHIN}.`
+          : `Thanks so much for reaching out! Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.`}
       </Text>
 
       {planLabel && (
@@ -565,7 +565,13 @@ export function ClientConfirmationTemplate({
       )}
 
       <Text style={{ fontSize: "14px", color: MUTED, lineHeight: "22px" }}>
-        In the meantime, feel free to reply to this email with any questions.
+        In the meantime, feel free to reply anytime with questions.
+      </Text>
+
+      <Text style={{ fontSize: "15px", color: FOREGROUND, lineHeight: "24px", margin: "16px 0 0 0" }}>
+        Talk soon,
+        <br />
+        Julian
       </Text>
     </>
   );

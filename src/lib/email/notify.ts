@@ -198,6 +198,10 @@ export async function notifyOwnerOfPortal(opts: {
   await emailOwner(opts);
 }
 
+// The invites' plain text has no button, so a line pointing at it points at
+// the link that stands in for it.
+const textLine = (line: string) => line.replace("The button below", "The link below");
+
 // Invite a second photographer to a project they've been granted read access to.
 // `inviteLink` is a one-click portal sign-in link minted by the caller (which
 // has the request origin).
@@ -209,16 +213,18 @@ export async function sendCollaboratorInviteEmail(opts: {
   const settings = await getSiteSettings();
   const signIn = `${new URL(opts.inviteLink).origin}/portal`;
   const lines = [
+    "Hi,",
     `I've shared the project "${opts.projectName}" with you for second-photographer access.`,
-    "Sign in to see the shoot details, key dates, documents and the client's planning notes: everything you need to show up prepared. The button below signs you straight in.",
+    "Once you sign in, you'll see the shoot details, key dates, documents and the client's planning notes, so you have everything you need to show up prepared. The button below signs you straight in.",
   ];
   const expiry = `This sign-in link expires in 20 minutes. For a fresh one, sign in at ${signIn}.`;
+  const closing = ["Looking forward to shooting with you! If you have any questions, just let me know.", "Julian"];
   const html = await render(
     BrandedEmailLayout({
-      preview: `${settings.siteName} shared a project with you`,
+      preview: "I've shared a project with you",
       children: NotificationEmailTemplate({
         heading: "You've been added to a shoot",
-        lines: [...lines, expiry],
+        lines: [...lines, expiry, ...closing],
         cta: { label: "Open the project →", href: opts.inviteLink },
       }),
     }),
@@ -226,9 +232,9 @@ export async function sendCollaboratorInviteEmail(opts: {
   await sendEmail({
     replyTo: settings.contactEmail,
     to: opts.to,
-    subject: `${settings.siteName} shared "${opts.projectName}" with you`,
+    subject: `I've shared "${opts.projectName}" with you`,
     html,
-    text: `${lines.join("\n\n")}\n\nOpen the project: ${opts.inviteLink}\n\n${expiry}`,
+    text: [...lines.map(textLine), `Open the project: ${opts.inviteLink}`, expiry, ...closing].join("\n\n"),
   });
 }
 
@@ -310,16 +316,18 @@ export async function sendPartnerInviteEmail(invite: {
   const signIn = `${new URL(invite.inviteLink).origin}/portal`;
   const subject = `${PARTNER_INVITE_SUBJECT}${label}`;
   const lines = [
-    `Hi, you're now on my client portal for ${label}, with ${first}.`,
-    "Sign in to see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
+    "Hi,",
+    `I've added you to my client portal for ${label}, along with ${first}.`,
+    "Once you sign in, you'll see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
   ];
   const expiry = `This sign-in link expires in 20 minutes. For a fresh one, sign in at ${signIn} with this address.`;
+  const closing = ["Looking forward to working with you both! If you have any questions, just reply to this email.", "Julian"];
   const html = await render(
     BrandedEmailLayout({
       preview: subject,
       children: NotificationEmailTemplate({
         heading: subject,
-        lines: [...lines, expiry],
+        lines: [...lines, expiry, ...closing],
         cta: { label: "Open the project →", href: invite.inviteLink },
       }),
     }),
@@ -329,7 +337,7 @@ export async function sendPartnerInviteEmail(invite: {
     to: invite.to,
     subject,
     html,
-    text: `${lines.join("\n\n")}\n\nOpen the project: ${invite.inviteLink}\n\n${expiry}`,
+    text: [...lines.map(textLine), `Open the project: ${invite.inviteLink}`, expiry, ...closing].join("\n\n"),
     idempotencyKey: `partner-invite-${invite.key}`,
   });
 }

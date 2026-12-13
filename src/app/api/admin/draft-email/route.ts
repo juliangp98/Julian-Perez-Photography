@@ -74,7 +74,8 @@ const schema = z.object({
 });
 
 // The most of each part the prompt carries. The whole request, the voice
-// system prompt included, stays near 17,600 characters (about 4,600 tokens),
+// system prompt included, stays under 17,800 characters (about 4,600 tokens;
+// the largest the suite builds, cron-keepalive.spec.ts, is about 15,000),
 // so with the answer it asks room for (800 tokens, plus 1,500 to reason on
 // gpt-oss) it fits the provider's per-minute limits, which count the room
 // asked for: 8,000 tokens on gpt-oss, 6,000 on the fallback.

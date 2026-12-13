@@ -385,7 +385,7 @@ export const POST = defineRoute({
           : {}),
         subject: "Thanks for your inquiry | Julian Perez Photography",
         html: confirmHtml,
-        text: `Thank you, ${data.name.split(" ")[0]}. Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.\n\nJulian Perez Photography\njulianperezphotography.com`,
+        text: `Hi ${data.name.split(" ")[0]},\n\nThanks so much for reaching out! Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.\n\nIn the meantime, feel free to reply anytime with questions.\n\nTalk soon,\nJulian\n\nJulian Perez Photography\njulianperezphotography.com`,
       });
     } catch (err) {
       Sentry.captureException(err, {

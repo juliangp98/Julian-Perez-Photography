@@ -137,6 +137,17 @@ test("templates move projects to real statuses, use only known tokens, and attac
   expect(EMAIL_TEMPLATES.map((t) => t.id)).not.toContain("hold-the-date");
 });
 
+// The writing rules for an email in Julian's voice: his greeting first, at
+// most two exclamation marks and never two together, and no semicolons.
+test("every template opens with Hi and the first name, with at most two exclamation marks and no semicolons", () => {
+  for (const t of EMAIL_TEMPLATES) {
+    expect(t.body.startsWith("Hi {{firstName}},\n"), t.id).toBe(true);
+    expect((t.body.match(/!/g) ?? []).length, `${t.id}: exclamation marks`).toBeLessThanOrEqual(2);
+    expect(t.body, t.id).not.toContain("!!");
+    expect(t.body, t.id).not.toContain(";");
+  }
+});
+
 test("the proposal emails carry the real links rather than placeholders for them", () => {
   for (const id of ["discovery-recap", "proposal"]) {
     const body = template(id).body;
