@@ -430,7 +430,7 @@ export const POST = defineRoute({
             : {}),
           subject: `Thanks for your ${q.title.toLowerCase()} | Julian Perez Photography`,
           html: confirmHtml,
-          text: `Thank you, ${clientName.split(" ")[0]}. Your planning questionnaire is in my inbox. I'll review everything and reach out ${REPLY_WITHIN}.${confirmPlan ? ` A PDF copy of your ${confirmPlan} is attached to this email. Save or print it if you like.` : ""}\n\nJulian Perez Photography\njulianperezphotography.com`,
+          text: `Hi ${clientName.split(" ")[0]},\n\nThanks so much for filling out your ${q.title.toLowerCase().replace(" questionnaire", "")} questionnaire! It's in my inbox. I'll review everything and reach out with next steps ${REPLY_WITHIN}.${confirmPlan ? ` A PDF copy of your ${confirmPlan} is attached to this email. Save or print it if you like.` : ""}\n\nIn the meantime, feel free to reply anytime with questions.\n\nTalk soon,\nJulian\n\nJulian Perez Photography\njulianperezphotography.com`,
           ...(confirmFiles.length > 0 ? { attachments: confirmFiles } : {}),
         });
         planEmailed = confirmFiles.length > 0 && !!sent.id;
