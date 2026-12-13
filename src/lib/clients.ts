@@ -16,8 +16,9 @@
 // client. The statuses in the log (no notes or timestamps) reach portal pages
 // only through listStageFacts, with the other stage facts it lists. The
 // questionnaire snapshot is held out of the list and layered onto the
-// single-project reads: the client's own answers in full, and for a second
-// photographer only the answers about the shoot. Portal reads are additionally
+// single-project reads: the client's own answers in full, with when they came
+// in, and for a second photographer only the answers about the shoot, without
+// that time. Portal reads are additionally
 // scoped to the signed-in person's email (ownership): a project is theirs when
 // they are its client (`email`) or its partner (`partner_email`), each matched
 // by its own equality query (ownedRows), never an `.or()` on an address. A
@@ -103,6 +104,11 @@ export type ClientDocumentEntry = {
   type?: string;
   url: string;
   uploadedBy?: "julian" | "client";
+  // Which of the couple uploaded it, beside uploadedBy "client". uploadedBy
+  // keeps its two values because the reads that take anything not "client"
+  // as Julian's would otherwise change. Absent on uploads from before it was
+  // stored.
+  uploadedAs?: "client" | "partner";
   uploadedAt?: string;
   dueAt?: string;
   paidAt?: string;
@@ -157,6 +163,11 @@ export type ClientRecordSafe = {
   // second photographer the answers about the shoot (getProjectForViewer, via
   // shootAnswers).
   questionnaireSnapshot?: string;
+  // When the current answers came in (ISO): for an accepted held set, when it
+  // was held. Read by the client's own project read and the owner's page,
+  // never in the list projection; a second photographer never reads it.
+  // Absent on projects answered before it was stored.
+  questionnaireAt?: string;
 };
 
 // Column projections. Columns are aliased snake_case → camelCase.
@@ -265,6 +276,14 @@ const pendingGroup: ColumnGroup = {
     ", questionnairePending:questionnaire_pending, questionnairePendingService:questionnaire_pending_service, questionnairePendingPdf:questionnaire_pending_pdf",
   match: PENDING_COLUMNS,
 };
+// When the current questionnaire answers came in: read by the client's own
+// project read and one project's page. Matched on its own name, so the
+// pending columns being missing never turns it off.
+const questionnaireAtGroup: ColumnGroup = {
+  present: true,
+  select: ", questionnaireAt:questionnaire_at",
+  match: /\bquestionnaire_at\b/,
+};
 const COLUMN_GROUPS = [
   optionalGroup,
   termsGroup,
@@ -277,6 +296,7 @@ const COLUMN_GROUPS = [
   sourceMailGroup,
   pendingAtGroup,
   pendingGroup,
+  questionnaireAtGroup,
 ];
 const cols = (group: ColumnGroup) => (group.present ? group.select : "");
 
@@ -317,15 +337,24 @@ function fullSelect(): string {
   );
 }
 // One project's full read, with what the AI tools saved, the call notes, the
-// email it was started from and any answers held for review.
+// email it was started from, any answers held for review and when the
+// current answers came in.
 function detailSelect(): string {
-  return fullSelect() + cols(aiGroup) + cols(callsGroup) + cols(sourceMailGroup) + cols(pendingGroup);
+  return (
+    fullSelect() +
+    cols(aiGroup) +
+    cols(callsGroup) +
+    cols(sourceMailGroup) +
+    cols(pendingGroup) +
+    cols(questionnaireAtGroup)
+  );
 }
 // The single-project owner read — the safe projection plus the questionnaire
-// snapshot, so a signed-in client can review (and resubmit) their own answers.
-// Owner-gated by id + email at the call site; never used for the list.
+// snapshot, so a signed-in client can review (and resubmit) their own answers,
+// and when those answers came in. Owner-gated by id + email at the call site;
+// never used for the list.
 function projectForOwnerSelect(): string {
-  return safeSelect() + ", questionnaireSnapshot:questionnaire_snapshot";
+  return safeSelect() + ", questionnaireSnapshot:questionnaire_snapshot" + cols(questionnaireAtGroup);
 }
 // A second photographer's read: no package or payment terms. The documents
 // column is narrowed afterwards to the kinds they may see
@@ -1476,11 +1505,18 @@ function listPlanPdf(id: string, pdf: AnswersIn["pdf"]): Promise<void> {
 // the snapshot replaced, the synced fields written whatever was there, and
 // the blank fields filled. The partner's submit is read from their side
 // (partnerSubmitOf). With `version` (the row's updated_at as read), it's made
-// only while the row still has that value. Says whether it wrote.
-async function writeAnswers(row: QRow, a: AnswersIn, version?: { updatedAt: string | null }): Promise<boolean> {
+// only while the row still has that value. `answersAt` is when the answers
+// came in (questionnaire_at), now unless given. Says whether it wrote.
+async function writeAnswers(
+  row: QRow,
+  a: AnswersIn,
+  version?: { updatedAt: string | null },
+  answersAt: string = nowIso(),
+): Promise<boolean> {
   const partnerSubmit = partnerSubmitOf(row, a.email);
   const patch: Record<string, unknown> = {
     questionnaire_snapshot: a.answersJson,
+    questionnaire_at: answersAt,
     ...syncedAnswers(a.answersJson, row, partnerSubmit),
     ...blankFields(row, a, partnerSubmit),
     updated_at: nowIso(),
@@ -1510,7 +1546,12 @@ const BLANK_SNAPSHOT = 'questionnaire_snapshot.is.null,questionnaire_snapshot.eq
 // arrived meanwhile.
 async function fillAnswers(row: QRow, a: AnswersIn): Promise<boolean> {
   const partnerSubmit = partnerSubmitOf(row, a.email);
-  const patch: Record<string, unknown> = { questionnaire_snapshot: a.answersJson, updated_at: nowIso() };
+  const ts = nowIso();
+  const patch: Record<string, unknown> = {
+    questionnaire_snapshot: a.answersJson,
+    questionnaire_at: ts,
+    updated_at: ts,
+  };
   for (const [column, value] of Object.entries(syncedAnswers(a.answersJson, row, partnerSubmit))) {
     if (isBlank(row[column as keyof QRow])) patch[column] = value;
   }
@@ -1566,6 +1607,7 @@ export async function attachQuestionnaire(input: {
         service_type: service,
         source: "questionnaire",
         questionnaire_snapshot: input.answersJson,
+        questionnaire_at: ts,
         ...syncedAnswers(input.answersJson, undefined, false),
         status_history: [{ status: "new-inquiry", changedAt: ts, note: "Questionnaire submitted" }],
         created_at: ts,
@@ -1769,20 +1811,26 @@ async function answersNow(id: string): Promise<string | null | undefined> {
   return data ? ((data.questionnaire_snapshot as string | null) ?? null) : undefined;
 }
 
-// Writes an accepted set's answers (writeAnswers) only while the project's
-// answers are still `before`, as read before the claim: the row is read,
-// then written while its updated_at is still the value read, a filter that
-// fits in the request where the answers themselves might not. When the row
-// changed meanwhile it's read again. Different answers (the couple's own
-// landed) answer null with nothing written; any other change is tried
-// again. Answers the row it wrote over. Throws when the store fails, the
-// project is gone, or the row keeps changing.
-async function writeAcceptedAnswers(id: string, a: AnswersIn, before: string | null): Promise<QRow | null> {
+// Writes an accepted set's answers (writeAnswers), stamped with when the set
+// was held (`at`), only while the project's answers are still `before`, as
+// read before the claim: the row is read, then written while its updated_at
+// is still the value read, a filter that fits in the request where the
+// answers themselves might not. When the row changed meanwhile it's read
+// again. Different answers (the couple's own landed) answer null with
+// nothing written; any other change is tried again. Answers the row it wrote
+// over. Throws when the store fails, the project is gone, or the row keeps
+// changing.
+async function writeAcceptedAnswers(
+  id: string,
+  a: AnswersIn,
+  before: string | null,
+  at: string,
+): Promise<QRow | null> {
   for (let attempt = 0; attempt < ACCEPT_TRIES; attempt++) {
     const row = await readProjectRow<AcceptRow>(id, acceptProjection);
     if (!row) throw new Error("The project with the held answers wasn't found.");
     if ((row.questionnaire_snapshot ?? null) !== before) return null;
-    if (await writeAnswers(row, a, { updatedAt: row.updated_at ?? null })) return row;
+    if (await writeAnswers(row, a, { updatedAt: row.updated_at ?? null }, at)) return row;
   }
   throw new Error("The project kept changing while the held answers were accepted.");
 }
@@ -1827,7 +1875,7 @@ export async function acceptHeldAnswers(id: string, at: string): Promise<AcceptH
   };
   let row: QRow | null;
   try {
-    row = await writeAcceptedAnswers(id, accepted, before ?? null);
+    row = await writeAcceptedAnswers(id, accepted, before ?? null, at);
   } catch (err) {
     Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "apply" } });
     const restored = await restoreHeld(id, held, at, HELD_ROUTE);

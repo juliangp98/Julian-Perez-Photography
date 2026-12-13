@@ -483,6 +483,12 @@ alter table client_records add column if not exists questionnaire_pending_servic
 alter table client_records add column if not exists questionnaire_pending_at timestamptz;
 alter table client_records add column if not exists questionnaire_pending_pdf text;
 
+-- When the project's current questionnaire answers came in (for an accepted
+-- held set, when it was held), for the thread's events. Older projects have
+-- none. Every write of questionnaire_snapshot sets it, so this runs before
+-- the code.
+alter table client_records add column if not exists questionnaire_at timestamptz;
+
 -- Holds a set in one statement and answers the PDF of the set it replaced,
 -- so the caller deletes it. No row back: no such project. The time is kept
 -- to the millisecond, so the page can hand it back exactly.

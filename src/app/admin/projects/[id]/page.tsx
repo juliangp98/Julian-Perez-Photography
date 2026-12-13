@@ -24,7 +24,10 @@ import AdminProjectEditForm from "@/components/admin/AdminProjectEditForm";
 import PortalBundles from "@/components/portal/PortalBundles";
 import ComposeEmail from "@/components/admin/ComposeEmail";
 import ComposeLink from "@/components/admin/ComposeLink";
+import ComposeBar from "@/components/admin/ComposeBar";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
+import ThreadSummary from "@/components/admin/ai/ThreadSummary";
+import { shouldAutoRun, summaryStatus } from "@/lib/ai/thread-summary";
 import { aiEnabled } from "@/lib/ai/ai";
 import { projectDisplayName, autoProjectName } from "@/lib/project-name";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
@@ -57,12 +60,28 @@ import Button, { buttonClass } from "@/components/ui/Button";
 import { RailCard, Detail } from "@/components/ui/RailCard";
 import Panel from "@/components/ui/Panel";
 import MessageThread from "@/components/messages/MessageThread";
-import { listProjectMessages, listThreadRows, ensureReplyToken, sentEmail } from "@/lib/messages";
-import { canMove, heldFromClient, isConversation, MOVABLE_POST_KINDS } from "@/lib/message-visibility";
+import ThreadFilters, { showHref, type ShowQuery } from "@/components/messages/ThreadFilters";
+import {
+  listProjectMessages,
+  listThreadRows,
+  ensureReplyToken,
+  sentEmail,
+  type ClientMessage,
+} from "@/lib/messages";
+import {
+  canMove,
+  heldFromClient,
+  inShow,
+  isConversation,
+  MOVABLE_POST_KINDS,
+  summaryRow,
+} from "@/lib/message-visibility";
+import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "@/lib/admin-tabs";
+import { threadEvents, threadItems } from "@/lib/thread-events";
 import { projectPeople } from "@/lib/project-people";
 import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
-import { fromPartner, isCurrent } from "@/lib/ai/project-context";
+import { fromPartner, isCurrent, replyTarget } from "@/lib/ai/project-context";
 import { addressOf, logAddress } from "@/lib/email/inbound";
 
 export const metadata: Metadata = {
@@ -82,12 +101,13 @@ export default async function AdminProjectDetailPage({
   // next step and the links hand off this way. A link's "Tell the client"
   // adds &doc=<entry id>, which only tells one hand-off from the next. No
   // client detail rides in the address: the inquiry reply is steered from the
-  // saved assessment.
-  searchParams: Promise<{ compose?: string; doc?: string; tab?: string }>;
+  // saved assessment. ?show= filters the Messages tab's thread (SHOW_KEYS);
+  // none, or one that isn't a key, shows it all.
+  searchParams: Promise<{ compose?: string; doc?: string; tab?: string; show?: string }>;
 }) {
   if (!(await getAdminSession())) redirect("/admin");
   const { id } = await params;
-  const { compose, doc, tab: tabParam } = await searchParams;
+  const { compose, doc, tab: tabParam, show: showParam } = await searchParams;
   const tab: TabKey =
     PROJECT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? (compose ? "messages" : "");
   const record = await getClientFull(id);
@@ -183,6 +203,27 @@ export default async function AdminProjectDetailPage({
   // component renders once per request, so this is stable for the page.
   // eslint-disable-next-line react-hooks/purity
   const drawnAt = Date.now();
+  // The Messages tab's thread, read oldest first as above and drawn newest
+  // first (threadItems): the messages under the ?show= filter, with the
+  // project's events under All only. Each filter's count is over every
+  // message, and the filters overlap, so a row can count under two. Reply
+  // goes on the message a reply answers, whatever the filter.
+  const show = SHOW_KEYS.find((k) => k === showParam);
+  const shows = (key: ShowKey) => (m: ClientMessage) => inShow(m, key, people, drawnAt, record?.id ?? "");
+  const items = record
+    ? threadItems(show ? messages.filter(shows(show)) : messages, show ? [] : threadEvents(record, "owner"))
+    : [];
+  const counts = Object.fromEntries(
+    SHOW_KEYS.map((key) => [key, messages.filter(shows(key)).length]),
+  ) as Record<ShowKey, number>;
+  const replyId = replyTarget(messages, people)?.id;
+  // The saved thread summary, read against the rows it reads now: how many
+  // are newer than it, and whether one it covered has gone. It makes itself
+  // after the page draws when there's none and AI is set up.
+  const savedSummary = record?.aiResults?.["thread-summary"];
+  const readable = messages.filter((m) => summaryRow(m, people));
+  const summary = summaryStatus(savedSummary, readable.map((m) => m.id));
+  const autoRun = shouldAutoRun({ aiEnabled: ai, saved: savedSummary, readable: readable.length });
   const next = record
     ? ownerNextStep(
         { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom },
@@ -231,6 +272,9 @@ export default async function AdminProjectDetailPage({
   // With none ("|", NO_HANDOFF), it shows the email being written, as does a
   // hand-off to the template that email was started on (compose-draft.ts).
   const composeKey = `${compose ?? ""}|${doc ?? ""}`;
+  // What the thread's filter links keep of the address: the tab (when the
+  // address names it) and the hand-off, so Compose stays as it is.
+  const showKeep: ShowQuery = { tab: tabParam ? tab : undefined, compose, doc };
   const venue = record?.locations?.[0]?.label || record?.locations?.[0]?.address;
   const facts = record
     ? [
@@ -323,82 +367,124 @@ export default async function AdminProjectDetailPage({
 
           {tab === "call" && <CallTab record={record} messages={messages} ai={ai} />}
 
+          {/* The rail's cards come before and after the thread's column, and
+              nothing reorders them, so a narrow screen reads the summary,
+              Compose, the thread, then the filing address, and the tab order
+              is what's seen. */}
           {tab === "messages" && (
-            <div className="mt-8 max-w-4xl space-y-12">
-              <div>
+            <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] lg:grid-rows-[auto_1fr] gap-x-12 gap-y-10 items-start">
+              <div className="min-w-0 lg:col-start-2 lg:row-start-1">
+                <ThreadSummary
+                  projectId={record.id}
+                  saved={savedSummary}
+                  newer={summary.newer}
+                  changed={summary.changed}
+                  autoRun={autoRun}
+                  aiEnabled={ai}
+                />
+              </div>
+
+              <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-2">
                 <h2 className="font-serif text-2xl">Messages</h2>
-                <p className="mt-2 mb-4 text-sm text-muted">
+                <p className="mt-2 text-sm text-muted">
                   Every email to and from this client, with delivery status.
                   Replies, this client&rsquo;s mail to julian@ and your emails
                   from Gmail as julian@ land here. Only you see the ones from
                   Gmail.
                 </p>
-                <MessageThread
-                  messages={messages}
-                  viewer="owner"
-                  clientLabel={record.clientName || record.email || "Client"}
-                  clientEmail={record.email}
-                  studio={studio}
-                  owner={{ projectId: record.id, people, now: drawnAt, targets: moveTargets }}
-                />
-                {filingAddress && (
-                  <div className="mt-4">
+
+                {/* Compose a pipeline email; it prefills from this project. */}
+                <div className="mt-6">
+                  <ComposeBar key={composeKey} projectId={record.id} initiallyOpen={!!compose}>
+                    <p className="mt-2 mb-4 text-sm text-muted">
+                      Pick a template for where this client is in the pipeline.
+                      It prefills from the project. Edit, then send or copy.
+                    </p>
+                    {/* Replying to the inquiry: what they wrote, and how it was assessed. */}
+                    {compose === "inquiry-reply" && record.inquiryMessage?.trim() && (
+                      <Panel className="mb-6 space-y-4">
+                        <h4 className="font-serif text-lg">Their inquiry</h4>
+                        <p className="text-sm whitespace-pre-line leading-relaxed">{record.inquiryMessage}</p>
+                        {savedTriage && (
+                          <InquiryTriage
+                            projectId={record.id}
+                            saved={savedTriage}
+                            stale={!triageCurrent}
+                            canRun={false}
+                            draftLink={false}
+                          />
+                        )}
+                      </Panel>
+                    )}
+                    <ComposeEmail
+                      key={composeKey}
+                      handoff={composeKey}
+                      initialTemplateId={compose}
+                      initialSteer={
+                        compose === "inquiry-reply" && savedTriage && triageCurrent
+                          ? triageSteer(savedTriage.result)
+                          : undefined
+                      }
+                      projectId={record.id}
+                      hasEmail={!!record.email}
+                      context={emailContext}
+                      unkeyedContext={unkeyedContext}
+                      toNames={
+                        record.email ? [first, ...(people.partner ? [partnerFirst(people.partner)] : [])] : []
+                      }
+                      savedCc={people.cc}
+                      photographers={people.photographers.map((p) => p.email)}
+                      sendPlans={sendPlans}
+                      aiEnabled={ai}
+                      threadSubject={currentSubject}
+                      clientFirst={first}
+                    />
+                  </ComposeBar>
+                </div>
+
+                {messages.length > 0 && (
+                  <div className="mt-10">
+                    <ThreadFilters page={page} keep={showKeep} show={show} counts={counts} />
+                  </div>
+                )}
+                <div className="mt-6">
+                  <MessageThread
+                    items={items}
+                    replyId={replyId}
+                    empty={
+                      show ? (
+                        <p className="text-sm text-muted">
+                          Nothing under {SHOW_LABELS[show]}.{" "}
+                          <Link
+                            href={showHref(page, showKeep)}
+                            scroll={false}
+                            className="underline underline-offset-4 hover:text-foreground"
+                          >
+                            Show all
+                          </Link>
+                        </p>
+                      ) : undefined
+                    }
+                    viewer="owner"
+                    clientLabel={record.clientName || record.email || "Client"}
+                    clientEmail={record.email}
+                    studio={studio}
+                    owner={{ projectId: record.id, people, now: drawnAt, targets: moveTargets }}
+                  />
+                </div>
+              </div>
+
+              {filingAddress && (
+                <div className="min-w-0 lg:col-start-2 lg:row-start-2">
+                  <RailCard title="Filing address">
                     <CopyField
                       label="To file an email from your personal Gmail here, forward it or CC it to"
                       value={filingAddress}
                       what="filing address"
                     />
-                  </div>
-                )}
-              </div>
-
-              {/* Compose a pipeline email; it prefills from this project. */}
-              <div id="compose" className="pt-8 border-t border-border scroll-mt-24">
-                <h2 className="font-serif text-2xl">Compose email</h2>
-                <p className="mt-2 mb-4 text-sm text-muted">
-                  Pick a template for where this client is in the pipeline. It
-                  prefills from the project. Edit, then send or copy.
-                </p>
-                {/* Replying to the inquiry: what they wrote, and how it was assessed. */}
-                {compose === "inquiry-reply" && record.inquiryMessage?.trim() && (
-                  <Panel className="mb-6 space-y-4">
-                    <h3 className="font-serif text-lg">Their inquiry</h3>
-                    <p className="text-sm whitespace-pre-line leading-relaxed">{record.inquiryMessage}</p>
-                    {savedTriage && (
-                      <InquiryTriage
-                        projectId={record.id}
-                        saved={savedTriage}
-                        stale={!triageCurrent}
-                        canRun={false}
-                        draftLink={false}
-                      />
-                    )}
-                  </Panel>
-                )}
-                <ComposeEmail
-                  key={composeKey}
-                  handoff={composeKey}
-                  initialTemplateId={compose}
-                  initialSteer={
-                    compose === "inquiry-reply" && savedTriage && triageCurrent
-                      ? triageSteer(savedTriage.result)
-                      : undefined
-                  }
-                  projectId={record.id}
-                  hasEmail={!!record.email}
-                  context={emailContext}
-                  unkeyedContext={unkeyedContext}
-                  toNames={
-                    record.email ? [first, ...(people.partner ? [partnerFirst(people.partner)] : [])] : []
-                  }
-                  savedCc={people.cc}
-                  photographers={people.photographers.map((p) => p.email)}
-                  sendPlans={sendPlans}
-                  aiEnabled={ai}
-                  threadSubject={currentSubject}
-                  clientFirst={first}
-                />
-              </div>
+                  </RailCard>
+                </div>
+              )}
             </div>
           )}
 

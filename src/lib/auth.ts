@@ -12,7 +12,7 @@
 // client-side.
 
 import { SignJWT, errors, jwtVerify } from "jose";
-import { CONTENT_TABS, PROJECT_TABS } from "./admin-tabs";
+import { CONTENT_TABS, PROJECT_TABS, SHOW_KEYS } from "./admin-tabs";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import { RECORD_ID_PATTERN } from "./record-id";
 import { FILE_KEY_PATTERN } from "./uploads";
@@ -55,12 +55,13 @@ type ReturnKeys = readonly (readonly [key: string, ok: (value: string) => boolea
 const oneOf = (values: readonly string[]) => (value: string) => values.includes(value);
 const tabKeys = (tabs: readonly { key: string }[]) => tabs.map((t) => t.key).filter(Boolean);
 
-// A project's page: its tab, the Compose template it opens on, and the link
-// entry a hand-off names.
+// A project's page: its tab, the Compose template it opens on, the link
+// entry a hand-off names, and the thread's filter.
 const PROJECT_KEYS: ReturnKeys = [
   ["tab", oneOf(tabKeys(PROJECT_TABS))],
   ["compose", oneOf(EMAIL_TEMPLATES.map((t) => t.id))],
   ["doc", (value) => /^[A-Za-z0-9-]{1,64}$/.test(value)],
+  ["show", oneOf(SHOW_KEYS)],
 ];
 // The Content page: its tab, and the service whose call guide it shows.
 const CONTENT_KEYS: ReturnKeys = [

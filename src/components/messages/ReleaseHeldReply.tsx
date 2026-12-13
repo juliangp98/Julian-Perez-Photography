@@ -4,15 +4,18 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { useThreadStatus } from "./ThreadStatus";
 
 // Sends a held reply of the owner's to the people it was held for who are
 // still on the project (/api/admin/messages, action "release"), under a
 // button naming them ("Release to Avery and Sam"), with a line under it for
 // each address it won't reach because it isn't on the project now, and says
-// so on the spot; the refreshed thread then marks the held copy as sent after
-// review. The button shows only while `active` (canRelease), and the route
-// checks again; it stays mounted on its row, so the line saying it went
-// outlasts the refresh. Pressed twice, the route answers as sent and sends
+// so on the spot: on the thread's status line (ThreadStatus) when it has one,
+// the button then going away, else in the button's place. The refreshed
+// thread then marks the held copy as sent after review. The button shows
+// only while `active` (canRelease), and the route checks again; it stays
+// mounted on its row, so its own line outlasts the refresh. A refusal shows
+// beside the button. Pressed twice, the route answers as sent and sends
 // nothing.
 export default function ReleaseHeldReply({
   projectId,
@@ -30,6 +33,7 @@ export default function ReleaseHeldReply({
   active: boolean;
 }) {
   const router = useRouter();
+  const status = useThreadStatus();
   const [state, setState] = useState<"idle" | "sending" | "ok" | "error">("idle");
   const [error, setError] = useState("");
 
@@ -42,6 +46,7 @@ export default function ReleaseHeldReply({
     }).catch(() => null);
     if (res?.ok) {
       setState("ok");
+      status?.report({ line: `Sent to ${who}.` });
       router.refresh();
       return;
     }
@@ -50,7 +55,7 @@ export default function ReleaseHeldReply({
   }
 
   if (state === "ok") {
-    return <FormStatus state="ok" ok={`Sent to ${who}.`} className="mt-3 block" />;
+    return status ? null : <FormStatus state="ok" ok={`Sent to ${who}.`} className="mt-3 block" />;
   }
   if (!active && state === "idle") return null;
   return (

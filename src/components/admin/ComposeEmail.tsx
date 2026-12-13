@@ -43,6 +43,7 @@ import { listOf, notMovedLine, planEffectsLine, type SendEffectsPlan } from "@/l
 import { inputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import { composeDraft } from "@/components/admin/compose-draft";
+import { COMPOSE_BODY_ID } from "@/components/admin/ComposeBar";
 import { normalizeEmail } from "@/lib/field-format";
 import { CC_FULL, CC_MAX } from "@/lib/people-limits";
 import Button from "@/components/ui/Button";
@@ -609,6 +610,7 @@ export default function ComposeEmail({
             newVersion();
           }}
           rows={14}
+          id={COMPOSE_BODY_ID}
           aria-label="Email body"
           className={`${input} font-sans leading-relaxed`}
         />
@@ -620,7 +622,7 @@ export default function ComposeEmail({
         <p className="text-xs text-muted">
           Anything in <code>[brackets]</code> has to be filled in before it
           sends. It goes to everyone in To and Cc in your branded layout, you
-          get a copy, and it joins the thread above.
+          get a copy, and it joins the thread.
         </p>
         {effects && <p className="text-xs text-muted">{effects}</p>}
         <div className="flex flex-wrap items-center gap-3">

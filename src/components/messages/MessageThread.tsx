@@ -12,49 +12,69 @@ import {
   MOVABLE_POST_KINDS,
   moveNoun,
   movesTo,
+  needsAttention,
   recipientLabels,
   recipientTitle,
   releaseTarget,
   senderLabel,
+  snippetOf,
   visibleToClient,
   WENT_OUT,
 } from "@/lib/message-visibility";
+import type { ThreadItem } from "@/lib/thread-events";
 import { addressOf } from "@/lib/email/inbound";
 import { firstName } from "@/lib/project-name";
 import { personFor } from "@/lib/project-people";
 import { alertSenderName, clientFirst, partnerFirst, peopleNames, type ThreadPeople } from "@/lib/email/thread-mail";
+import Badge from "@/components/ui/Badge";
 import ConfirmHeldMessage from "./ConfirmHeldMessage";
+import EventRow from "./EventRow";
+import ExpandAll from "./ExpandAll";
 import MoveMessage, { type MoveOption } from "./MoveMessage";
 import ReleaseHeldReply from "./ReleaseHeldReply";
+import ReplyButton from "./ReplyButton";
+import ThreadRow from "./ThreadRow";
+import ThreadStatus from "./ThreadStatus";
 
-// A project's messages, oldest first. The owner sees everything, including
-// what was held or not forwarded, with why in each row's detail and any
-// delivery note under its status. Each row names who wrote it, read from its
-// sender's address against the project as it is now: for the owner the
-// client by name, "Sam (partner)", "planner@x.com (Cc)", a second
-// photographer by the name their mail gave, and anyone else (a stranger, a
-// person taken off the project) by their bare address rather than a header's
-// display name (a From line with no address in it reads as written). A row the couple can't see is marked "Not shown to the
-// client": mail from anyone but the couple that their portal doesn't show (a
-// Cc person's mail the couple wasn't on, a second photographer's, a
-// stranger's), and his own mail that went out but that they can't see (a
-// Gmail reply filed when it reached only a venue, and every email he sent
-// from Gmail as julian@, which only he sees). The couple's own held
-// mail shows only as held. Under the header, each row's
-// "To: … · Cc: …" line (recipientLabels; `studio` is the studio's own
-// addresses, never the settings), which reads "Sent to: …" on his mail from
-// Gmail, whose To, Cc and Bcc can't be told apart. On a held reply of his the
-// owner can release it to the people it was held for who are still on the
-// project, with anyone it won't reach named under the button
-// (releaseTarget), and on a held message from one of the project's people (a
-// reply, mail to julian@, or a repeat inquiry sent without the project's
-// link) he can confirm it's theirs (canConfirm). Every row that can move (canMove)
-// offers Move, to the projects it can go to (movesTo, from the owner's
-// `targets`), and mail someone sent here also New project (canStartProject).
-// The couple see only what passed between them (the
-// server already filters that): "You" on the reader's own rows, the other of
-// the couple by first name, a Cc person by address, Julian as "Julian". Web
-// addresses in a message are links.
+// A project's thread, newest first: its messages, each a row that opens
+// (ThreadRow), with the project's events among them by time (EventRow,
+// threadEvents). The page hands over the items already merged, ordered and
+// filtered (threadItems, `?show=`). A closed row shows its header and a
+// one-line start; the newest message starts open, and for the owner so do
+// the row Reply answers (`replyId`) and any row with an action waiting
+// (canConfirm, canRelease). "Expand all" opens every row (ExpandAll).
+//
+// The owner sees everything, including what was held or not forwarded, with
+// why in each row's detail and any delivery note under its status; a status
+// that needs him (needsAttention) is drawn as a Badge. Each row names who
+// wrote it, read from its sender's address against the project as it is now:
+// for the owner the client by name, "Sam (partner)", "planner@x.com (Cc)", a
+// second photographer by the name their mail gave, and anyone else (a
+// stranger, a person taken off the project) by their bare address rather
+// than a header's display name (a From line with no address in it reads as
+// written). A row the couple can't see is marked "Not shown to the client",
+// on its closed face too: mail from anyone but the couple that their portal
+// doesn't show (a Cc person's mail the couple wasn't on, a second
+// photographer's, a stranger's), and his own mail that went out but that
+// they can't see (a Gmail reply filed when it reached only a venue, and every
+// email he sent from Gmail as julian@, which only he sees). The couple's own
+// held mail shows only as held. Each row's "To: … · Cc: …" line
+// (recipientLabels; `studio` is the studio's own addresses, never the
+// settings) reads "Sent to: …" on his mail from Gmail, whose To, Cc and Bcc
+// can't be told apart. On a held reply of his the owner can release it to the
+// people it was held for who are still on the project, with anyone it won't
+// reach named under the button (releaseTarget), and on a held message from
+// one of the project's people (a reply, mail to julian@, or a repeat inquiry
+// sent without the project's link) he can confirm it's theirs (canConfirm).
+// Every row that can move (canMove) offers Move, to the projects it can go to
+// (movesTo, from the owner's `targets`), and mail someone sent here also New
+// project (canStartProject). What those actions did shows on one status line
+// above the thread (ThreadStatus), which outlasts the refresh.
+//
+// The couple see only what passed between them (the server already filters
+// that), with no actions and no badges: "You" on the reader's own rows, the
+// other of the couple by first name, a Cc person by address, Julian as
+// "Julian". Web addresses in a message are links.
 
 const STATUS: Record<MessageStatus, { label: string; tone: "muted" | "good" | "bad" }> = {
   sent: { label: "Sent", tone: "muted" },
@@ -91,6 +111,9 @@ const TONE = {
   good: "text-accent",
   bad: "text-danger",
 };
+
+// The list's id, which "Expand all" names. A page draws one thread.
+const LIST_ID = "thread-messages";
 
 // The people the thread reads: the client, and when known the partner, the
 // Cc list and the second photographers.
@@ -139,7 +162,9 @@ function coupleSender(m: ClientMessage, people: People, reader?: string): string
 }
 
 export default function MessageThread({
-  messages,
+  items,
+  replyId,
+  empty,
   viewer,
   clientLabel,
   clientEmail,
@@ -148,7 +173,14 @@ export default function MessageThread({
   studio = [],
   owner,
 }: {
-  messages: ClientMessage[];
+  // The thread's rows, messages and events, newest first, already filtered
+  // by the page (threadItems).
+  items: ThreadItem[];
+  // The owner's Reply row (replyTarget): Reply shows in its opened part.
+  replyId?: string;
+  // What shows when there are no rows; by default, that there are no
+  // messages yet.
+  empty?: React.ReactNode;
   viewer: "owner" | "client";
   clientLabel: string;
   // The address on the project, when the people aren't given, so the
@@ -166,8 +198,9 @@ export default function MessageThread({
   studio?: string[];
   // For the owner's view: the project, its people (the client, the partner,
   // the Cc list and the second photographers) and the time the page was
-  // drawn, for the release and confirm buttons, and the projects a message
-  // can move to (listMoveTargets; Move shows only when they were read).
+  // drawn, for the release and confirm buttons and the badges, and the
+  // projects a message can move to (listMoveTargets; Move shows only when
+  // they were read).
   owner?: { projectId: string; people: ThreadPeople; now: number; targets?: MoveTarget[] };
 }) {
   const people: People = owner?.people ?? peopleProp ?? { client: { email: clientEmail ?? "" } };
@@ -179,133 +212,161 @@ export default function MessageThread({
     const fits = (targets ?? []).filter((t) => movesTo(m, t));
     return everywhere && fits.length === everywhere.length ? everywhere : fits.map((t) => ({ id: t.id, label: t.label }));
   };
-  if (!messages.length) {
+  // The newest message shown starts open.
+  const newestId = items.find((item) => item.type === "message")?.message.id;
+
+  const row = (m: ClientMessage) => {
+    const fromStudio = m.direction === "out";
+    // Incoming mail the couple's portal doesn't show, and his own mail
+    // that went out but that they can't see.
+    const notToClient =
+      viewer === "owner" &&
+      (fromStudio
+        ? WENT_OUT.includes(m.status) && !visibleToClient(m, people)
+        : !fromClient(m, people) && !visibleToClient(m, people));
+    const who = fromStudio
+      ? viewer === "owner"
+        ? "You"
+        : "Julian"
+      : viewer === "client"
+        ? coupleSender(m, people, viewerEmail)
+        : ownerSender(m, people, clientLabel);
+    // The couple's view draws the line once it's given the project's
+    // people, so a name is never read from a client-only stand-in.
+    const recipients =
+      viewer === "owner" || peopleProp
+        ? recipientLabels(
+            m.toAddr,
+            m.ccAddr,
+            people,
+            viewer === "owner" ? "owner" : { email: viewerEmail ?? "" },
+            studio,
+            recipientTitle(m.kind),
+          )
+        : undefined;
+    const target = owner && fromStudio && m.kind === "relay" ? releaseTarget(m, owner.people, studio) : undefined;
+    const status = STATUS[m.status];
+    const releasable = !!owner && canRelease(m, owner.now, owner.people, owner.projectId);
+    const confirmable = !!owner && canConfirm(m, owner.people);
+    // A status that needs the owner is drawn as a Badge in place of its
+    // muted label, so it never shows twice.
+    const attention = !!owner && needsAttention(m, owner.people, owner.now, owner.projectId);
+    const isReply = !!owner && replyId === m.id;
     return (
+      <ThreadRow
+        key={m.id}
+        open={m.id === newestId || isReply || releasable || confirmable}
+        outgoing={fromStudio}
+        dropped={m.status === "dropped"}
+        who={who}
+        kind={viewer === "owner" ? KIND[m.kind] : undefined}
+        notToClient={notToClient}
+        when={formatDateTime(m.sentAt)}
+        status={
+          viewer !== "owner" ? undefined : attention ? (
+            <Badge tone={status.tone === "bad" ? "bad" : "warn"}>{status.label}</Badge>
+          ) : (
+            // A held row with nothing to do (a stranger's, mail filed from
+            // Gmail and held) reads as muted text, so red stays for what
+            // needs him.
+            <span className={m.status === "unverified" ? "text-muted" : TONE[status.tone]}>{status.label}</span>
+          )
+        }
+        recipients={recipients}
+        snippet={snippetOf(m.bodyText)}
+        hasFiles={m.attachments.length > 0}
+      >
+        {m.subject && <p className="mt-2 text-sm font-medium">{m.subject}</p>}
+        {recipients && <p className="mt-1 text-xs text-muted">{recipients}</p>}
+        {m.bodyText && (
+          <p className="mt-1 text-sm whitespace-pre-line leading-relaxed break-words">
+            {linkParts(m.bodyText).map((part, i) =>
+              part.href ? (
+                <a
+                  key={i}
+                  href={part.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline underline-offset-4 hover:text-accent"
+                >
+                  {part.text}
+                </a>
+              ) : (
+                part.text
+              ),
+            )}
+          </p>
+        )}
+        {m.attachments.length > 0 && (
+          <p className="mt-2 text-xs text-muted">Attachments: {m.attachments.map((a) => a.filename).join(", ")}</p>
+        )}
+        {viewer === "owner" && m.statusDetail && (
+          <p className={`mt-2 text-xs ${TONE[status.tone]}`}>{m.statusDetail}</p>
+        )}
+        {/* On every row of a kind that can be held; the button shows only
+            while the row can be released or confirmed. */}
+        {viewer === "owner" && owner && target && (
+          <ReleaseHeldReply
+            projectId={owner.projectId}
+            messageId={m.id}
+            who={peopleNames(owner.people, target.to, target.cc)}
+            notTo={target.notTo}
+            active={releasable}
+          />
+        )}
+        {viewer === "owner" && owner && !fromStudio && CONFIRMABLE_KINDS.includes(m.kind) && (
+          <ConfirmHeldMessage
+            projectId={owner.projectId}
+            messageId={m.id}
+            who={heldSender(m, owner.people)}
+            active={confirmable}
+          />
+        )}
+        {viewer === "owner" && isReply && (
+          <div className="mt-3">
+            <ReplyButton />
+          </div>
+        )}
+        {viewer === "owner" && owner && targets && canMove(m) && (
+          <MoveMessage
+            projectId={owner.projectId}
+            messageId={m.id}
+            noun={moveNoun(m.kind)}
+            targets={moveOptions(m)}
+            sender={canStartProject(m) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
+            writer={MOVABLE_POST_KINDS.includes(m.kind) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
+            alerted={ALERTED.includes(m.kind)}
+          />
+        )}
+      </ThreadRow>
+    );
+  };
+
+  const thread = items.length ? (
+    <>
+      <ExpandAll list={LIST_ID} />
+      <ol id={LIST_ID} className="space-y-3" aria-label="Messages">
+        {items.map((item) =>
+          item.type === "message" ? (
+            row(item.message)
+          ) : (
+            <EventRow key={`event-${item.event.id}`} event={item.event} />
+          ),
+        )}
+      </ol>
+    </>
+  ) : (
+    (empty ?? (
       <p className="text-sm text-muted">
         {viewer === "owner"
           ? "No messages yet. Emails sent from here, replies, and portal messages all land on this thread."
           : "No messages yet."}
       </p>
-    );
-  }
-
-  return (
-    <ol className="space-y-3" aria-label="Messages">
-      {messages.map((m) => {
-        const fromStudio = m.direction === "out";
-        // Incoming mail the couple's portal doesn't show, and his own mail
-        // that went out but that they can't see.
-        const notToClient =
-          viewer === "owner" &&
-          (fromStudio
-            ? WENT_OUT.includes(m.status) && !visibleToClient(m, people)
-            : !fromClient(m, people) && !visibleToClient(m, people));
-        const who = fromStudio
-          ? viewer === "owner"
-            ? "You"
-            : "Julian"
-          : viewer === "client"
-            ? coupleSender(m, people, viewerEmail)
-            : ownerSender(m, people, clientLabel);
-        // The couple's view draws the line once it's given the project's
-        // people, so a name is never read from a client-only stand-in.
-        const recipients =
-          viewer === "owner" || peopleProp
-            ? recipientLabels(
-                m.toAddr,
-                m.ccAddr,
-                people,
-                viewer === "owner" ? "owner" : { email: viewerEmail ?? "" },
-                studio,
-                recipientTitle(m.kind),
-              )
-            : undefined;
-        const target = owner && fromStudio && m.kind === "relay" ? releaseTarget(m, owner.people, studio) : undefined;
-        const status = STATUS[m.status];
-        return (
-          <li
-            key={m.id}
-            className={`rounded-lg border border-border p-4 ${fromStudio ? "bg-white" : "bg-background"} ${m.status === "dropped" ? "opacity-60" : ""}`}
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs">
-              <span>
-                <span className="font-medium text-foreground">{who}</span>
-                {viewer === "owner" && <span className="text-muted"> · {KIND[m.kind]}</span>}
-                {notToClient && <span className="text-muted"> · Not shown to the client</span>}
-              </span>
-              <span className="text-muted">
-                {formatDateTime(m.sentAt)}
-                {viewer === "owner" && (
-                  <>
-                    {" · "}
-                    <span className={TONE[status.tone]}>{status.label}</span>
-                  </>
-                )}
-              </span>
-            </div>
-            {m.subject && <p className="mt-2 text-sm font-medium">{m.subject}</p>}
-            {recipients && <p className="mt-1 text-xs text-muted">{recipients}</p>}
-            {m.bodyText && (
-              <p className="mt-1 text-sm whitespace-pre-line leading-relaxed break-words">
-                {linkParts(m.bodyText).map((part, i) =>
-                  part.href ? (
-                    <a
-                      key={i}
-                      href={part.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline underline-offset-4 hover:text-accent"
-                    >
-                      {part.text}
-                    </a>
-                  ) : (
-                    part.text
-                  ),
-                )}
-              </p>
-            )}
-            {m.attachments.length > 0 && (
-              <p className="mt-2 text-xs text-muted">
-                Attachments: {m.attachments.map((a) => a.filename).join(", ")}
-              </p>
-            )}
-            {viewer === "owner" && m.statusDetail && (
-              <p className={`mt-2 text-xs ${TONE[status.tone]}`}>{m.statusDetail}</p>
-            )}
-            {/* On every row of a kind that can be held, so the line saying it
-                went stays after the refresh; the button shows only while
-                the row can be released or confirmed. */}
-            {viewer === "owner" && owner && target && (
-              <ReleaseHeldReply
-                projectId={owner.projectId}
-                messageId={m.id}
-                who={peopleNames(owner.people, target.to, target.cc)}
-                notTo={target.notTo}
-                active={canRelease(m, owner.now, owner.people, owner.projectId)}
-              />
-            )}
-            {viewer === "owner" && owner && !fromStudio && CONFIRMABLE_KINDS.includes(m.kind) && (
-              <ConfirmHeldMessage
-                projectId={owner.projectId}
-                messageId={m.id}
-                who={heldSender(m, owner.people)}
-                active={canConfirm(m, owner.people)}
-              />
-            )}
-            {viewer === "owner" && owner && targets && canMove(m) && (
-              <MoveMessage
-                projectId={owner.projectId}
-                messageId={m.id}
-                noun={moveNoun(m.kind)}
-                targets={moveOptions(m)}
-                sender={canStartProject(m) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
-                writer={MOVABLE_POST_KINDS.includes(m.kind) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
-                alerted={ALERTED.includes(m.kind)}
-              />
-            )}
-          </li>
-        );
-      })}
-    </ol>
+    ))
   );
+
+  // The owner's actions report to the status line, which stays put above
+  // the thread whatever the refresh or the filter leaves in it, the empty
+  // text included. The couple's thread has no actions, so no line.
+  return owner ? <ThreadStatus>{thread}</ThreadStatus> : <div>{thread}</div>;
 }
