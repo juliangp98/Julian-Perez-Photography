@@ -23,6 +23,7 @@ import {
   VERIFIED,
 } from "./support/inbound";
 import { cloudflareAuth, rawEmail } from "./support/mime";
+import { opened, openRow, threadStatus } from "./support/thread";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 import { projectDisplayName } from "../../src/lib/project-name";
 import { STRANGER_DETAIL } from "../../src/lib/message-visibility";
@@ -738,20 +739,21 @@ test.describe("with the test store", () => {
     await page.goto(`/admin/projects/${id}?tab=messages`);
     const held = page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: "HELD-STRANGER" });
     await expect(held).toContainText("Held for review");
-    await expect(held.getByRole("button", { name: /^It's from / })).toHaveCount(0);
+    await expect((await openRow(held)).getByRole("button", { name: /^It's from / })).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Next step" })).toContainText("Check E2E's held reply");
   });
 
   // ── The control ──
 
-  // A row of the owner's thread, by a text it holds.
+  // A row of the owner's thread, by a text it holds. Its buttons are read in
+  // its opened part (opened), the row opened first when it starts closed.
   const rowIn = (page: Page, text: string) =>
     page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
-  const moveTo = (row: Locator) => row.getByRole("combobox", { name: "Move to" });
+  const moveTo = (row: Locator) => opened(row).getByRole("combobox", { name: "Move to" });
 
   // Opens a row's Move list, once the page answers clicks.
   async function openMove(row: Locator) {
-    const toggle = row.getByRole("button", { name: "Move", exact: true, expanded: false });
+    const toggle = (await openRow(row)).getByRole("button", { name: "Move", exact: true, expanded: false });
     await expect(async () => {
       if (await toggle.count()) await toggle.click({ timeout: 2_000 });
       await expect(moveTo(row)).toBeVisible({ timeout: 2_000 });
@@ -822,8 +824,12 @@ test.describe("with the test store", () => {
     });
 
     await page.goto(`/admin/projects/${p.id}?tab=messages`);
-    const moveButton = (text: string) => rowIn(page, text).getByRole("button", { name: "Move", exact: true });
-    const newButton = (text: string) => rowIn(page, text).getByRole("button", { name: "New project from this message" });
+    // Every row open, so a button missing from one is missing, not hidden.
+    const texts = ["SITE-SEND", "OWN-POST", "VENUE-MAIL", "CLIENT-POST", "GMAIL-SEND", "LONE-INQUIRY"];
+    for (const text of texts) await openRow(rowIn(page, text));
+    const moveButton = (text: string) => opened(rowIn(page, text)).getByRole("button", { name: "Move", exact: true });
+    const newButton = (text: string) =>
+      opened(rowIn(page, text)).getByRole("button", { name: "New project from this message" });
     for (const text of ["SITE-SEND", "OWN-POST"]) await expect(moveButton(text)).toHaveCount(0);
     for (const text of ["VENUE-MAIL", "CLIENT-POST", "GMAIL-SEND"]) await expect(moveButton(text)).toBeVisible();
     await expect(newButton("VENUE-MAIL")).toBeVisible();
@@ -840,8 +846,8 @@ test.describe("with the test store", () => {
     expect(options).not.toContain(labelOf(p));
     // An inquiry whose writer is on no other project has nowhere to go.
     const lone = rowIn(page, "LONE-INQUIRY");
-    await lone.getByRole("button", { name: "Move", exact: true, expanded: false }).click();
-    await expect(lone.getByText(`There's no other project for ${loner}.`, { exact: true })).toBeVisible();
+    await opened(lone).getByRole("button", { name: "Move", exact: true, expanded: false }).click();
+    await expect(opened(lone).getByText(`There's no other project for ${loner}.`, { exact: true })).toBeVisible();
     await expect(moveTo(lone)).toHaveCount(0);
 
     const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze();
@@ -849,7 +855,7 @@ test.describe("with the test store", () => {
 
     // Never for the client.
     await page.goto(`/admin/projects/${p.id}/client`);
-    await expect(rowIn(page, "CLIENT-POST")).toBeVisible();
+    await openRow(rowIn(page, "CLIENT-POST"));
     await expect(page.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "New project from this message" })).toHaveCount(0);
   });
@@ -903,50 +909,55 @@ test.describe("with the test store", () => {
     const one = rowIn(page, "REPLY-ONE");
     await openMove(one);
     await moveTo(one).selectOption(q.id);
-    const submit = one.getByRole("button", { name: "Move", exact: true });
+    const submit = opened(one).getByRole("button", { name: "Move", exact: true });
+    // The line above the thread where the result shows.
+    const line = threadStatus(page);
 
     let asked = answerConfirm(page, false);
     await submit.click();
     expect(await asked).toBe(`Move this email to ${labelOf(q)}?${alertLine(labelOf(q))}`);
-    await expect(one.getByRole("status")).toHaveCount(0);
+    await expect(line).toBeEmpty();
     expect((await readMessage(reply, "project_id"))?.project_id).toBe(p.id);
 
     asked = answerConfirm(page, true);
     await submit.click();
     await asked;
-    await expect(one.getByRole("status")).toHaveText(`Moved to ${labelOf(q)}. Write from there.`);
+    await expect(line).toContainText(`Moved to ${labelOf(q)}. Write from there.`);
     // Only the accepted press reached the route: a dismissed one sent nothing
     // (any request it made would have gone before this one's answer came).
     expect(posted).toBe(1);
     // The button that had focus is gone: focus is on the line.
-    await expect(one.locator(":focus")).toContainText(`Moved to ${labelOf(q)}. Write from there.`);
-    await expect(one.getByRole("link", { name: "Open it" })).toHaveAttribute("href", `/admin/projects/${q.id}?tab=messages`);
+    await expect(line).toBeFocused();
+    await expect(line.getByRole("link", { name: "Open it" })).toHaveAttribute("href", `/admin/projects/${q.id}?tab=messages`);
+    // The row stays open, its buttons gone and no line of its own.
+    await expect(one.locator("details")).toHaveJSProperty("open", true);
     for (const name of ["Move", "Cancel", "New project from this message"]) {
-      await expect(one.getByRole("button", { name, exact: true })).toHaveCount(0);
+      await expect(opened(one).getByRole("button", { name, exact: true })).toHaveCount(0);
     }
+    await expect(opened(one).getByRole("status")).toHaveCount(0);
     expect((await readMessage(reply, "project_id"))?.project_id).toBe(q.id);
 
     const two = rowIn(page, "DIRECT-TWO");
     asked = answerConfirm(page, true);
-    await two.getByRole("button", { name: "New project from this message" }).click();
+    await (await openRow(two)).getByRole("button", { name: "New project from this message" }).click();
     expect(await asked).toBe(`Start a new project for ${second} with this email? It moves there and nothing is sent.`);
-    await expect(two.getByRole("status")).toHaveText(`Started a project for ${second}. Write from there.`);
-    await expect(two.locator(":focus")).toContainText(`Started a project for ${second}. Write from there.`);
+    await expect(line).toContainText(`Started a project for ${second}. Write from there.`);
+    await expect(line).toBeFocused();
     const [project] = await projectsFor(second);
-    await expect(two.getByRole("link", { name: "Open it" })).toHaveAttribute("href", `/admin/projects/${project.id}?tab=messages`);
-    await expect(two.getByRole("button", { name: "New project from this message" })).toHaveCount(0);
+    await expect(line.getByRole("link", { name: "Open it" })).toHaveAttribute("href", `/admin/projects/${project.id}?tab=messages`);
+    await expect(opened(two).getByRole("button", { name: "New project from this message" })).toHaveCount(0);
 
     // Moved away since the page was drawn: the server's reason, and the
     // buttons stay.
     expect((await move(request, { projectId: p.id, messageId: stale, to: q.id })).status()).toBe(200);
     const three = rowIn(page, "STALE-THREE");
     asked = answerConfirm(page, true);
-    await three.getByRole("button", { name: "New project from this message" }).click();
+    await (await openRow(three)).getByRole("button", { name: "New project from this message" }).click();
     expect(await asked).toBe(
       `Start a new project for ${third} with this email? It moves there and nothing is sent.${alertLine("the new project")}`,
     );
-    await expect(three.getByRole("alert")).toHaveText(REFUSED.elsewhere);
-    await expect(three.getByRole("button", { name: "New project from this message" })).toBeVisible();
+    await expect(opened(three).getByRole("alert")).toHaveText(REFUSED.elsewhere);
+    await expect(opened(three).getByRole("button", { name: "New project from this message" })).toBeVisible();
     expect(await projectsFor(third)).toEqual([]);
   });
 });

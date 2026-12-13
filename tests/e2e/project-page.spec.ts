@@ -28,6 +28,7 @@ import { uniqueFile } from "./support/blob";
 import { openInvoice } from "../../src/lib/project-links";
 import { signedWebhook } from "./support/webhook-sign";
 import { bccOf, ccOf, sentTo, toOf } from "./support/inbound";
+import { openComposeBar, threadStatus } from "./support/thread";
 
 // The admin project page (/admin/projects/[id]): a header with the facts, the
 // stage tracker, the one next step, the status and the follow-up, over five
@@ -660,6 +661,8 @@ const newProject = async (request: APIRequestContext, tag: string, opts: NewProj
 // A calendar day as the date field types it.
 const typed = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(0, 4)}`;
 const nextStep = (page: Page) => page.getByRole("region", { name: "Next step" });
+// The Messages tab's "Write email" bar, which opens and closes Compose.
+const composeToggle = (page: Page) => page.getByRole("button", { name: "Write email", exact: true });
 
 test("the header shows the facts, the stage and the next step, which opens Compose", async ({
   adminRequest,
@@ -688,10 +691,12 @@ test("the header shows the facts, the stage and the next step, which opens Compo
     .analyze();
   expect(scan.violations).toEqual([]);
 
-  // The next step hands off to Compose, on the Messages tab, on its template.
+  // The next step hands off to Compose, on the Messages tab, on its template,
+  // with the bar open.
   await nextStep(page).getByRole("link", { name: "Draft a reply" }).click();
   await expect(page).toHaveURL(/compose=inquiry-reply/);
   await expect(page.getByRole("link", { name: "Messages", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("inquiry-reply");
   await expect(page.getByRole("heading", { name: "Compose email" })).toBeInViewport();
 });
@@ -713,8 +718,12 @@ test("tabs: each shows its part, and a Compose link with no tab opens Messages",
   await expect(active()).toHaveText("Call");
   await expect(page.getByText("My notes").first()).toBeVisible();
 
+  // The tab alone starts Compose closed, behind its Write email bar.
   await page.goto(`${p.page}?tab=messages`);
   await expect(active()).toHaveText("Messages");
+  await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("heading", { name: "Compose email" })).toBeHidden();
+  await openComposeBar(page);
   await expect(page.getByRole("heading", { name: "Compose email" })).toBeVisible();
 
   await page.goto(`${p.page}?tab=links`);
@@ -920,22 +929,28 @@ test("compose: an unsent email survives a tab change and a hand-off elsewhere, a
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
 
-  // Back on Messages, by the tab or by Write email, the email is as it was left.
+  // Back on Messages, by the tab or by Write email, the bar is open on the
+  // email as it was left.
   await tabs.getByRole("link", { name: "Messages" }).click();
+  await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(template).toHaveValue("proposal");
   await expect(body).toHaveValue(/A draft still being written/);
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await page.getByRole("link", { name: "Write email", exact: true }).click();
   await expect(page).toHaveURL(/\?tab=messages#compose$/);
+  await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(body).toHaveValue(/A draft still being written/);
 
-  // Sent, it's gone: Compose opens afresh.
+  // Sent, it's gone: with nothing kept the bar starts closed, and Compose
+  // opens afresh.
   await page.getByRole("button", { name: "Send to client" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
+  await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
+  await openComposeBar(page);
   await expect(template).toHaveValue("");
 });
 
@@ -1222,11 +1237,14 @@ test("Already sent moves the project on as the email would, and Mark handled set
   expect(moved.status_history.at(-1)).toMatchObject({ status: "proposal-sent", note: "Proposal (no call) noted as sent" });
   // The follow-up the proposal sets, as sending it would have.
   expect((await readProject(p.id, "follow_up_at")).follow_up_at).toBe(shiftDay(studioToday(), { days: 6 }));
-  // The email left in Compose went another way: the Messages tab opens afresh.
+  // The email left in Compose went another way: nothing is kept, so the
+  // Messages tab starts the bar closed, and Compose opens afresh.
   const tabs = page.getByRole("navigation", { name: "Project" });
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByRole("heading", { name: "Proposal", exact: true })).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
+  await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
+  await openComposeBar(page);
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("");
   await expect(page.getByLabel("Email body")).toHaveValue("");
 
@@ -1275,6 +1293,7 @@ test("compose: a template picked brings back its unsent email, and sending anoth
   const template = page.getByRole("combobox", { name: "Email template" });
 
   await page.goto(`${p.page}?tab=messages`);
+  await openComposeBar(page);
   await template.selectOption("proposal");
   await body.fill("Hi,\n\nThe proposal, in my words.\n\nJulian");
 
@@ -1341,6 +1360,7 @@ test("compose: with no template, a plain email is written and sent, and moves no
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "plain");
   await page.goto(`${p.page}?tab=messages`);
+  await openComposeBar(page);
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("");
   await page.getByLabel("Subject").fill("About Saturday");
   await page.getByLabel("Email body").fill("Hi,\n\nYes, the garden works.\n\nJulian");
@@ -1398,6 +1418,7 @@ test("compose: on a conversation a template goes under its subject, and New subj
   expect(first.status()).toBe(200);
 
   await page.goto(`${p.page}?tab=messages`);
+  await openComposeBar(page);
   const panel = page.locator("#compose");
   const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
   const newSubject = panel.getByRole("checkbox", { name: /^New subject/ });
@@ -1504,6 +1525,7 @@ test("a held email from the client is the next step, Mark handled settles it, an
   await page.goto(`${p.page}?tab=messages`);
   await expect(nextStep(page)).toContainText("Check E2E's held reply");
   // A reply isn't drafted from it until it's checked.
+  await openComposeBar(page);
   const panel = page.locator("#compose");
   const heldLine = "E2E's newest reply is held. Check it on the thread and confirm it, or add a steer.";
   await expect(async () => {
@@ -1519,7 +1541,9 @@ test("a held email from the client is the next step, Mark handled settles it, an
   await row.getByRole("button", { name: "It's from E2E" }).click();
   const res = await confirmed;
   expect(res.status(), await res.text()).toBe(200);
-  await expect(row.getByText("Confirmed.", { exact: true })).toBeVisible();
+  // The thread's status line says so and takes the focus; the row keeps the detail.
+  await expect(threadStatus(page)).toHaveText("Confirmed.");
+  await expect(threadStatus(page)).toBeFocused();
   await expect(row).toContainText("Confirmed by you.");
   await expect(nextStep(page)).toContainText("Answer E2E");
   const { data } = await testStore()!
@@ -1557,11 +1581,15 @@ const bareNudge = (id: string) =>
   new RegExp(`the planning questionnaire helps me prepare: \\S+/questionnaire/weddings\\?project=${id}(?![&\\w-])`);
 const KEYED_TEXT = /key=|already filled in/;
 
-// The Compose panel's parts, by role and name.
+// The Compose panel's parts, by role and name, and its open step: on a plain
+// ?tab=messages the bar starts closed, and "Write email" opens it (a
+// hand-off, a #compose address or a kept email opens it by itself, and it's
+// left open).
 function composer(page: Page) {
   const panel = page.locator("#compose");
   return {
     panel,
+    open: () => openComposeBar(page),
     cc: panel.getByRole("textbox", { name: "Cc", exact: true }),
     subject: panel.getByRole("textbox", { name: "Subject", exact: true }),
     body: panel.getByLabel("Email body"),
@@ -1623,6 +1651,7 @@ test("compose: To names the couple, Cc starts from the project's list, and each 
   });
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
 
   await expect(c.panel.getByText("To: E2E, Sam", { exact: true })).toBeVisible();
   await expect(c.cc).toHaveAccessibleDescription(listDescription(COMPOSE_CC_HELP, 1));
@@ -1677,6 +1706,7 @@ test("compose: a chip removed from the keyboard hands the focus to the next chip
   const first = stampedAddress("planner");
   const second = stampedAddress("mother");
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await addChip(c, first);
   await addChip(c, second);
 
@@ -1701,6 +1731,7 @@ test("compose: a saved Cc taken off for one email goes without a Cc, and the pro
   const p = await newProject(adminRequest, "cc once", { cc: [saved] });
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await removeChip(c, saved);
   await writePlain(c, "Just the two of us");
   await c.send.click();
@@ -1726,6 +1757,7 @@ test("compose: Keep asks first, copies the address, saves it once the email has 
   const p = await newProject(adminRequest, "keep cc");
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await addChip(c, planner);
   await c.keep(planner).check();
   await writePlain(c, "Meet your planner");
@@ -1788,6 +1820,7 @@ test("compose: Keep on two addresses asks once, naming both, and says the client
   const p = await newProject(adminRequest, "keep two");
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   for (const address of [planner, mother]) {
     await addChip(c, address);
     await c.keep(address).check();
@@ -1822,6 +1855,7 @@ test("compose: a kept address is saved even when the client's note about it is r
   const p = await newProject(adminRequest, "keep refused", { email: client });
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await addChip(c, planner);
   await c.keep(planner).check();
   await writePlain(c, "A planner on the thread");
@@ -1880,6 +1914,7 @@ test("compose: a kept address the Cc list filled up against after the page was d
   const p = await newProject(adminRequest, "keep full", { cc: four });
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   // The panel is drawn with four saved, so a fifth chip fits and has a Keep box.
   for (const address of four) await expect(c.chip(address)).toBeVisible();
 
@@ -1934,6 +1969,7 @@ test("compose: a second photographer can be copied but never kept", async ({ adm
 
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await addChip(c, second);
   await expect(
     c.panel.getByText("A second photographer on this project. Their replies come to you only.", { exact: true }),
@@ -2035,6 +2071,7 @@ test("compose: a sentence of Julian's that opens like the unkeyed lead stays as 
   const ownLast = new RegExp(`${esc(`\n\n${own}`)}$`);
 
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await pickTemplate(c, "planning-kickoff", /time to plan/);
   await c.body.fill(`${await c.body.inputValue()}\n\n${own}`);
   await expect(c.body).toHaveValue(keyedLead(p.id));
@@ -2077,6 +2114,7 @@ test("compose: with a Cc, the keyed lead goes even when it no longer sits right 
   const keyedWords = "It's already filled in with what I have:";
 
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await pickTemplate(c, "planning-kickoff", /time to plan/);
   // The link moved to a line of its own under the lead.
   await c.body.fill((await c.body.inputValue()).replace(`${keyedWords} `, `${keyedWords}\n`));
@@ -2114,6 +2152,7 @@ test("compose: a kept email follows the project's Cc list as it changes, and goe
   };
 
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await pickTemplate(c, "planning-kickoff", /time to plan/);
   await c.body.fill(`${await c.body.inputValue()}\n\nKEPT-DRAFT`);
   await expect(c.body).toHaveValue(keyedLead(p.id));
@@ -2154,6 +2193,7 @@ test("compose: changing the Cc after a refused send makes it a new email under a
   const p = await newProject(adminRequest, "cc retry");
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await addChip(c, refused);
   await writePlain(c, "Load-in times");
   await c.send.click();
@@ -2186,6 +2226,7 @@ test("compose: ticking Keep after a send whose answer was lost sends it again un
   const p = await newProject(adminRequest, "keep retry");
   const c = composer(page);
   await page.goto(`${p.page}?tab=messages`);
+  await c.open();
   await addChip(c, planner);
   await writePlain(c, "Your planner, copied");
 

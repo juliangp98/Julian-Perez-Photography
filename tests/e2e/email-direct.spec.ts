@@ -12,6 +12,7 @@ import {
 import { cloudflareAuth, rawEmail } from "./support/mime";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 import { freshMessageId, seedEmailInquiry } from "./support/inbound";
+import { opened, openRow, rowOn, threadStatus } from "./support/thread";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { mailHash, mailKey } from "../../src/lib/email/inbound";
 
@@ -225,7 +226,9 @@ test.describe("with the test store", () => {
     await expect(item).toContainText(`Cc: ${venue}`);
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
-    await expect(portal.getByRole("list", { name: "Messages" }).getByText("Can we push the start to 4pm?")).toBeVisible();
+    await expect(
+      (await openRow(rowOn(portal, "Can we push the start to 4pm?"))).getByText("Can we push the start to 4pm?"),
+    ).toBeVisible();
   });
 
   test("an unverified client email is held for Julian, out of their portal, and doesn't count", async ({
@@ -329,16 +332,14 @@ test.describe("with the test store", () => {
     const rowOf = (text: string) =>
       adminPage.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
     await expect(rowOf("Held, then confirmed.")).toContainText("Confirmed by you.");
-    await expect(rowOf("Held, then confirmed.").getByRole("button", { name: /^It's from/ })).toHaveCount(0);
-    await expect(rowOf("From the venue, held.").getByRole("button", { name: /^It's from/ })).toHaveCount(0);
-    const button = rowOf("Filed before the sender check.").getByRole("button", { name: "It's from E2E" });
+    await expect((await openRow(rowOf("Held, then confirmed."))).getByRole("button", { name: /^It's from/ })).toHaveCount(0);
+    await expect((await openRow(rowOf("From the venue, held."))).getByRole("button", { name: /^It's from/ })).toHaveCount(0);
+    const button = opened(rowOf("Filed before the sender check.")).getByRole("button", { name: "It's from E2E" });
     await expect(button).toBeVisible();
     // Pressed again until the page is live, so the press reaches it.
     await expect(async () => {
       if (await button.isVisible()) await button.click({ timeout: 2_000 });
-      await expect(rowOf("Filed before the sender check.").getByText("Confirmed.", { exact: true })).toBeVisible({
-        timeout: 5_000,
-      });
+      await expect(threadStatus(adminPage)).toHaveText("Confirmed.", { timeout: 5_000 });
     }).toPass({ timeout: 60_000 });
     await expect(rowOf("Filed before the sender check.")).toContainText("Confirmed by you.");
     expect(await readMessage(older, "status, status_detail")).toEqual({
@@ -349,9 +350,9 @@ test.describe("with the test store", () => {
     // The client sees both of theirs now; never the venue's.
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
-    const messages = portal.getByRole("list", { name: "Messages" });
-    await expect(messages.getByText("Held, then confirmed.")).toBeVisible();
-    await expect(messages.getByText("Filed before the sender check.")).toBeVisible();
+    for (const text of ["Held, then confirmed.", "Filed before the sender check."]) {
+      await expect((await openRow(rowOn(portal, text))).getByText(text)).toBeVisible();
+    }
     await expect(portal.getByText("From the venue, held.")).toHaveCount(0);
   });
 

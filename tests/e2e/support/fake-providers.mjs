@@ -78,7 +78,9 @@ function fresh() {
     idempotency: new Map(),
     // emailFailures: how many upcoming sends answer 503 (to exercise retries).
     // rateLimited: models that answer 429, as a busy model on Groq does.
-    // tooLarge: models that answer 413, a request over their tokens per minute.
+    // tooLarge: models that answer 413, a request over their tokens per minute;
+    // "*" stands for every model, for a test that mustn't depend on which
+    // models the run's choice names.
     // cutOff: models whose answer runs out of room before it begins (no text,
     // finish_reason "length"), as a model that spends its limit reasoning does.
     // blobDeleteFailures / blobHeadFailures / blobReadFailures: how many
@@ -466,7 +468,7 @@ const routes = [
     if (state.script.rateLimited.includes(body?.model)) {
       return [429, { error: { message: `Rate limit reached for model \`${body.model}\`.`, type: "tokens", code: "rate_limit_exceeded" } }];
     }
-    if (state.script.tooLarge.includes(body?.model)) {
+    if (state.script.tooLarge.includes(body?.model) || state.script.tooLarge.includes("*")) {
       return [413, { error: { message: `Request too large for model \`${body.model}\` on tokens per minute (TPM).`, type: "tokens", code: "rate_limit_exceeded" } }];
     }
     if (state.script.cutOff.includes(body?.model)) {

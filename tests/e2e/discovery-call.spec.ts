@@ -10,6 +10,7 @@ import {
   stampedAddress,
   type NewProjectOptions,
 } from "./support/test-store";
+import { openComposeBar } from "./support/thread";
 import { services } from "../../src/lib/services-data";
 import {
   SERVICE_FAMILY,
@@ -501,7 +502,8 @@ test("a recap left unsent opens afresh once an update from the call is accepted"
   await page.getByLabel("Email body").fill("Hi,\n\nWords from before the guest count.\n\nJulian");
 
   // Back on the Call tab, an update the call suggested is accepted: the recap
-  // left unsent was written without it, so the Messages tab opens afresh.
+  // left unsent was written without it, so nothing is kept: on the Messages
+  // tab the bar starts closed, and Compose opens afresh.
   const tabs = page.getByRole("navigation", { name: "Project" });
   await tabs.getByRole("link", { name: "Call" }).click();
   await page.getByRole("button", { name: "Summarize the call" }).click();
@@ -509,6 +511,8 @@ test("a recap left unsent opens afresh once an update from the call is accepted"
   await suggestion.getByRole("button", { name: "Accept" }).click();
   await expect(suggestion.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
+  await expect(page.getByRole("button", { name: "Write email", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await openComposeBar(page);
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("");
 });
 

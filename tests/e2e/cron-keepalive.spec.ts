@@ -301,6 +301,70 @@ test.describe("the daily run against the test store", () => {
     }
   });
 
+  // The thread summary's largest first request (/api/admin/ai), here for the
+  // same reason as the drafter's above: it needs the daily run's models.
+  test("the thread summary's worst-case first request fits the provider's per-minute limit on both models", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    test.slow();
+    await runCron(request); // main openai/gpt-oss-120b, fallback qwen/qwen3-32b
+    const p = await newProject(adminRequest, "Summary worst case");
+    const long = (tag: string, n: number) => `${tag} ${"a long line of text ".repeat(Math.ceil(n / 20))}`.slice(0, n);
+    const day = (n: number) => new Date(Date.now() - (200 - n) * 60 * 60_000).toISOString();
+    await patchProject(p.id, {
+      inquiry_message: long("INQUIRY", 6000),
+      calls: {
+        discovery: {
+          summary: {
+            background: long("BG", 4000),
+            event: long("EV", 4000),
+            priorities: long("PR", 4000),
+            logistics: long("LOG", 4000),
+            actions: long("ACT", 4000),
+          },
+        },
+      },
+      // Many shared files, each an event the prompt lists.
+      documents: Array.from({ length: 30 }, (_, i) => ({
+        id: `doc-${i}`,
+        type: "other",
+        label: long(`FILE${i}`, 120),
+        url: `https://files.example.com/${i}`,
+        uploadedBy: "julian",
+        uploadedAt: day(i),
+      })),
+    });
+    for (let start = 0; start < 60; start += 10) {
+      await Promise.all(
+        Array.from({ length: 10 }, (_, k) => {
+          const i = start + k;
+          return addMessage(p.id, { direction: i % 2 ? "out" : "in", body: long(`ROW${i}`, 3000), sentAt: day(100 + i) });
+        }),
+      );
+    }
+
+    const probes = (await fakes.calls("ai")).length;
+    const answer = JSON.stringify({ standing: "A long thread.", decided: [], openQuestions: [], waitingOnJulian: [], keyFacts: [] });
+    await fakes.script({ tooLarge: ["openai/gpt-oss-120b"], replies: [answer] });
+    const res = await adminRequest.post("/api/admin/ai", { data: { projectId: p.id, kind: "thread-summary" } });
+    expect(res.status(), await res.text()).toBe(200);
+
+    const tried = (await fakes.calls("ai")).slice(probes).filter((c) => c.path === "/chat/completions");
+    expect(tried.map((c) => c.body?.model)).toEqual(["openai/gpt-oss-120b", "qwen/qwen3-32b"]);
+    // The whole request, the system prompt included.
+    for (const call of tried) {
+      const messages = (call.body?.messages ?? []) as { content: string }[];
+      const size = messages.reduce((n, m) => n + m.content.length, 0);
+      expect(size).toBeLessThanOrEqual(17_800);
+    }
+    // Rows were left out to fit, and the saved summary says how many.
+    const saved = (await res.json()).saved as { through: { count: number; left: number } };
+    expect(saved.through.count).toBe(60);
+    expect(saved.through.left).toBeGreaterThan(0);
+  });
+
   test("when every model is rate-limited the request says so rather than re-choosing", async ({
     adminRequest,
     request,

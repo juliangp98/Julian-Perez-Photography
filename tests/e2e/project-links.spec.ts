@@ -97,9 +97,11 @@ test("links: highlights move the project to Editing and the gallery to Delivered
   const links = adminPage.locator("#links");
   await expect(links.getByRole("link", { name: "More highlights" })).toHaveAttribute("href", link("more"));
   // The gallery has a template that carries its link, so it offers the
-  // hand-off: Compose opens on that template, filled with the link, in view.
+  // hand-off: Compose's bar opens on that template, filled with the link, in
+  // view.
   await links.getByRole("link", { name: "Tell the client" }).click();
   await expect(adminPage).toHaveURL(/compose=gallery-delivery/);
+  await expect(adminPage.getByRole("button", { name: "Write email", exact: true })).toHaveAttribute("aria-expanded", "true");
   await expect(adminPage.getByLabel("Email body")).toHaveValue(new RegExp(link("gallery")));
   await expect(adminPage.getByRole("heading", { name: "Compose email" })).toBeInViewport();
 
