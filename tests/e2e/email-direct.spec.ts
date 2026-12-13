@@ -46,7 +46,13 @@ const person = (tag: string) => {
 // starting one.
 const ASKING = "Are you available for a family photo session in May? We'd love to see pricing.";
 
-function deliver(
+// Hands the email over as the Email Worker does. The day's email-inquiry cap
+// counts every project in the shared test store, and another run against it
+// at the same time (another branch's CI, or CI and a local run) fills the cap
+// for the few seconds its cap test takes. An email the cap turned away is
+// handed over again for up to 30 seconds, so only a cap that stays full fails
+// a test here; none expects the cap's answer.
+async function deliver(
   request: APIRequestContext,
   raw: string,
   o: { auth?: string | null; secret?: string | null; truncated?: boolean; envelopeTo?: string } = {},
@@ -56,7 +62,13 @@ function deliver(
   if (o.auth !== null) headers["x-auth-results"] = o.auth ?? cloudflareAuth("example.com");
   headers["x-envelope-to"] = o.envelopeTo ?? JULIAN;
   if (o.truncated) headers["x-mail-truncated"] = "1";
-  return request.post(URL, { headers, data: raw });
+  const until = Date.now() + 30_000;
+  for (;;) {
+    const res = await request.post(URL, { headers, data: raw });
+    const answer = res.ok() ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
+    if (answer?.reason !== "inquiry-cap" || Date.now() > until) return res;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
 }
 
 const directRows = async (projectId: string) => {
@@ -1100,7 +1112,7 @@ test.describe("with the test store", () => {
   // (message-move.spec.ts) because filling the cap turns away every new
   // inquiry in the shared store until the test clears it: in this file, the
   // tests that expect one run before or after it, never at the same time in
-  // another CI shard.
+  // another CI shard, and another run's are handed over again (deliver).
   test("with five email inquiries made today, New project still makes one", async ({ adminRequest }) => {
     for (let i = 0; i < 5; i++) {
       const lead = await newProject(adminRequest, `Direct cap ${i}`, { email: stranger(`cap-${i}`) });

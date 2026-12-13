@@ -58,6 +58,7 @@ export const SETTINGS: Setting[] = [
   { area: "Tests", name: "TWILIO_BASE_URL", purpose: "Points Twilio at the e2e fake provider. Never set in production.", without: "" },
   { area: "Tests", name: "VERCEL_BLOB_API_URL", purpose: "Points Vercel Blob at the e2e fake provider, file reads too (test-only). Never set in production.", without: "" },
   { area: "Tests", name: "NEXT_PUBLIC_SENTRY_OFF", purpose: "Turns Sentry off for the e2e suite. Never set in production.", without: "" },
+  { area: "Tests", name: "APP_SETTINGS_PREFIX", purpose: "Starts every key the site keeps in app_settings (the AI model choice, the morning email's day, the Gmail check's marker, the owner notices), so each e2e run against the shared test store keeps its own. Never set in production.", without: "" },
 ];
 
 type Env = Record<string, string | undefined>;

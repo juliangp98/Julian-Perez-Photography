@@ -26,20 +26,23 @@ jobs:
       - run: npm run typecheck
 
   e2e:
-    # The suite split four ways by spec file, each shard on its own runner with
+    # The suite split five ways by spec file, each shard on its own runner with
     # its own build, app and fake providers, and one worker inside it (see
     # playwright.config.ts). The shards share the test Supabase project, so a
     # spec that moves state every project shares keeps the tests that depend
     # on that state in its own file (README, "Testing").
-    name: e2e (${{ matrix.shard }}/4)
+    name: e2e (${{ matrix.shard }}/5)
     runs-on: ubuntu-24.04
-    # The slowest shard takes about 12 minutes; the margin covers a slow runner.
+    # Five shards because runners cost nothing on this public repository, and
+    # Playwright splits by test count, not time, so more shards is what brings
+    # the slowest one down. The slowest takes about 11 minutes; the margin
+    # covers a slow runner.
     timeout-minutes: 25
     strategy:
       # Every shard runs to the end, so one failing still reports the others.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     env:
       # Store-backed specs run when the test Supabase project's keys are set as
       # repository secrets; without them those specs skip.
@@ -55,7 +58,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       # playwright.config.ts builds and starts the app when CI is set, with every
       # provider pointed at the local fakes.
-      - run: npx playwright test --shard=${{ matrix.shard }}/4
+      - run: npx playwright test --shard=${{ matrix.shard }}/5
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
