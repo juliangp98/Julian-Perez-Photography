@@ -38,6 +38,17 @@ jobs:
     # the slowest one down. The slowest takes about 11 minutes; the margin
     # covers a slow runner.
     timeout-minutes: 25
+    # One run's five shards at a time on the test store. The store is a small
+    # Supabase project: one run's shards keep its slowest request under a
+    # second, but two branches' runs at once (ten shards) slowed requests to
+    # 20 seconds and tests timed out. So each shard waits for the same shard
+    # of any other run, while a run's own five still run side by side. queue:
+    # max keeps every waiting run (up to 100) rather than cancelling all but
+    # the newest; the workflow's own group above still cancels a branch's
+    # superseded run, its waiting shards included.
+    concurrency:
+      group: e2e-test-store-shard-${{ matrix.shard }}
+      queue: max
     strategy:
       # Every shard runs to the end, so one failing still reports the others.
       fail-fast: false
