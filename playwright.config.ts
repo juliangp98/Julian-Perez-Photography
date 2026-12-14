@@ -26,6 +26,11 @@ const FAKE_PORT = Number(process.env.FAKE_PROVIDERS_PORT ?? 4010);
 const FAKE_URL = `http://localhost:${FAKE_PORT}`;
 const CI = !!process.env.CI;
 
+// One CI shard's spec files, by name; set but empty is a mistake, never the
+// whole suite.
+const E2E_FILES = process.env.E2E_FILES?.split(/\s+/).filter(Boolean);
+if (process.env.E2E_FILES !== undefined && !E2E_FILES?.length) throw new Error("E2E_FILES is set but names no spec files.");
+
 // Google's tag and analytics hosts resolve nowhere in the suite's Chromium:
 // the gtag.js request fails with net::ERR_NAME_NOT_RESOLVED, no hit leaves,
 // and the page's own window.dataLayer still records what it would have sent.
@@ -42,13 +47,17 @@ export default defineConfig({
   // a compile in dev; the production build in CI is quick.
   expect: { timeout: CI ? 5_000 : 15_000 },
   // One worker: the fake providers keep one shared record of calls, and specs
-  // assert on it. CI splits the suite across runners instead (--shard), each
-  // with its own app and fakes. fullyParallel stays off, so a spec file always
+  // assert on it. CI splits the suite across runners instead, each with its
+  // own app and fakes, and hands each the spec files it runs in E2E_FILES
+  // (scripts/e2e-shards.mjs splits them by measured time). A spec file always
   // runs whole, in order, in one shard: tests that move state every project
   // shares in the test store live in the same file as the tests that depend
   // on it.
   workers: 1,
-  reporter: [["list"]],
+  ...(E2E_FILES && { testMatch: E2E_FILES }),
+  // In CI each shard also keeps a JSON report, which the shard split's
+  // timings are refreshed from.
+  reporter: CI ? [["list"], ["json", { outputFile: "playwright-report/report.json" }]] : [["list"]],
   use: {
     baseURL: `http://localhost:${APP_PORT}`,
     trace: "retain-on-failure",

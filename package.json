@@ -9,6 +9,7 @@
     "lint": "eslint && node scripts/check-copy.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
+    "e2e:shards": "node scripts/e2e-shards.mjs",
     "import-photos": "node scripts/import-photos.mjs",
     "seed:sanity": "tsx --env-file=.env.local scripts/seed-sanity.ts",
     "upload-video": "tsx --env-file=.env.local scripts/upload-video.ts",
