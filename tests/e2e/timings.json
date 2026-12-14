@@ -1,14 +1,14 @@
 {
   "a11y.spec.ts": {
-    "seconds": 23,
+    "seconds": 20,
     "tests": 17
   },
   "admin-auth.spec.ts": {
-    "seconds": 13,
+    "seconds": 12,
     "tests": 14
   },
   "admin-projects.spec.ts": {
-    "seconds": 16,
+    "seconds": 14,
     "tests": 15
   },
   "admin-search.spec.ts": {
@@ -16,11 +16,11 @@
     "tests": 5
   },
   "ai.spec.ts": {
-    "seconds": 11,
+    "seconds": 10,
     "tests": 11
   },
   "analytics.spec.ts": {
-    "seconds": 17,
+    "seconds": 13,
     "tests": 15
   },
   "assist-draft.spec.ts": {
@@ -28,7 +28,7 @@
     "tests": 6
   },
   "bundle-api.spec.ts": {
-    "seconds": 12,
+    "seconds": 9,
     "tests": 10
   },
   "client-galleries.spec.ts": {
@@ -56,8 +56,8 @@
     "tests": 4
   },
   "cron-keepalive.spec.ts": {
-    "seconds": 215,
-    "tests": 35
+    "seconds": 158,
+    "tests": 36
   },
   "csp-report.spec.ts": {
     "seconds": 0,
@@ -68,7 +68,7 @@
     "tests": 4
   },
   "discovery-call.spec.ts": {
-    "seconds": 103,
+    "seconds": 83,
     "tests": 27
   },
   "draft-alt.spec.ts": {
@@ -80,19 +80,19 @@
     "tests": 8
   },
   "draft-email.spec.ts": {
-    "seconds": 61,
+    "seconds": 52,
     "tests": 41
   },
   "email-direct.spec.ts": {
-    "seconds": 133,
+    "seconds": 115,
     "tests": 46
   },
   "email-send.spec.ts": {
-    "seconds": 34,
+    "seconds": 30,
     "tests": 22
   },
   "email-webhook.spec.ts": {
-    "seconds": 434,
+    "seconds": 375,
     "tests": 93
   },
   "faq.spec.ts": {
@@ -100,11 +100,11 @@
     "tests": 4
   },
   "files-route.spec.ts": {
-    "seconds": 38,
+    "seconds": 34,
     "tests": 30
   },
   "form-links.spec.ts": {
-    "seconds": 18,
+    "seconds": 16,
     "tests": 7
   },
   "gmail-filing-table.spec.ts": {
@@ -112,7 +112,7 @@
     "tests": 22
   },
   "gmail-filing.spec.ts": {
-    "seconds": 107,
+    "seconds": 81,
     "tests": 20
   },
   "inbound-parsing.spec.ts": {
@@ -120,7 +120,7 @@
     "tests": 26
   },
   "inquire.spec.ts": {
-    "seconds": 46,
+    "seconds": 41,
     "tests": 17
   },
   "inquiry-filter.spec.ts": {
@@ -128,15 +128,15 @@
     "tests": 3
   },
   "inquiry-triage.spec.ts": {
-    "seconds": 8,
+    "seconds": 6,
     "tests": 6
   },
   "lead-source.spec.ts": {
-    "seconds": 6,
+    "seconds": 5,
     "tests": 4
   },
   "links-page.spec.ts": {
-    "seconds": 4,
+    "seconds": 5,
     "tests": 6
   },
   "mail-filing-worker.spec.ts": {
@@ -148,19 +148,19 @@
     "tests": 2
   },
   "message-move.spec.ts": {
-    "seconds": 64,
+    "seconds": 47,
     "tests": 18
   },
   "message-view.spec.ts": {
-    "seconds": 57,
+    "seconds": 56,
     "tests": 23
   },
   "messages-tab.spec.ts": {
-    "seconds": 201,
+    "seconds": 181,
     "tests": 53
   },
   "next-step.spec.ts": {
-    "seconds": 32,
+    "seconds": 28,
     "tests": 5
   },
   "places.spec.ts": {
@@ -168,15 +168,15 @@
     "tests": 2
   },
   "plan-pdf.spec.ts": {
-    "seconds": 19,
+    "seconds": 17,
     "tests": 12
   },
   "portal-auth.spec.ts": {
-    "seconds": 10,
+    "seconds": 8,
     "tests": 11
   },
   "portal-path.spec.ts": {
-    "seconds": 125,
+    "seconds": 122,
     "tests": 37
   },
   "portfolio-gallery.spec.ts": {
@@ -192,15 +192,15 @@
     "tests": 2
   },
   "project-files.spec.ts": {
-    "seconds": 42,
+    "seconds": 34,
     "tests": 17
   },
   "project-links.spec.ts": {
-    "seconds": 26,
+    "seconds": 20,
     "tests": 11
   },
   "project-page.spec.ts": {
-    "seconds": 144,
+    "seconds": 112,
     "tests": 47
   },
   "project-people-table.spec.ts": {
@@ -208,15 +208,15 @@
     "tests": 25
   },
   "project-people.spec.ts": {
-    "seconds": 76,
+    "seconds": 54,
     "tests": 31
   },
   "questionnaire-api.spec.ts": {
-    "seconds": 78,
+    "seconds": 54,
     "tests": 37
   },
   "questionnaire-bundle.spec.ts": {
-    "seconds": 12,
+    "seconds": 13,
     "tests": 4
   },
   "questionnaire-drafts.spec.ts": {
@@ -224,7 +224,7 @@
     "tests": 2
   },
   "rate-limit.spec.ts": {
-    "seconds": 4,
+    "seconds": 3,
     "tests": 1
   },
   "rich-text.spec.ts": {
@@ -244,7 +244,7 @@
     "tests": 27
   },
   "send-email.spec.ts": {
-    "seconds": 113,
+    "seconds": 77,
     "tests": 44
   },
   "sentry-scrub.spec.ts": {
@@ -256,7 +256,7 @@
     "tests": 4
   },
   "site-images.spec.ts": {
-    "seconds": 2,
+    "seconds": 1,
     "tests": 3
   },
   "style-system.spec.ts": {
@@ -280,11 +280,11 @@
     "tests": 60
   },
   "thread-people.spec.ts": {
-    "seconds": 194,
+    "seconds": 164,
     "tests": 35
   },
   "today.spec.ts": {
-    "seconds": 160,
+    "seconds": 142,
     "tests": 27
   },
   "uploads.spec.ts": {
@@ -308,7 +308,7 @@
     "tests": 1
   },
   "writing.spec.ts": {
-    "seconds": 91,
+    "seconds": 80,
     "tests": 32
   }
 }

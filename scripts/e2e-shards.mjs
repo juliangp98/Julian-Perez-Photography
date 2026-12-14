@@ -18,7 +18,7 @@
 // runs in exactly one shard.
 //
 // When CI shows the shards drifting apart, refresh the timings from a green
-// run (two runs smooth out a slow runner):
+// run; each refresh is averaged with the timings already here:
 //
 //   gh run download <run-id> -p 'e2e-timings-*' -D /tmp/e2e-timings
 //   npm run e2e:shards -- --update /tmp/e2e-timings
@@ -128,12 +128,18 @@ function update(paths) {
       }
     for (const [file, f] of Object.entries(perFile)) if (f.ran) (samples[file] ??= []).push(f);
   }
+  // A runner's distance from the store speeds or slows every file on it
+  // alike, by as much as half, so a file's seconds per test are averaged over
+  // the reports with what timings.json already holds, which counts as one
+  // more sample: a refresh moves a file part way, never to one runner's pace.
   const timings = readTimings();
-  for (const [file, list] of Object.entries(samples))
-    timings[file] = {
-      seconds: Math.round(list.reduce((s, f) => s + f.ms, 0) / list.length / 1000),
-      tests: Math.round(list.reduce((s, f) => s + f.tests, 0) / list.length),
-    };
+  for (const [file, list] of Object.entries(samples)) {
+    const rates = list.map((f) => f.ms / 1000 / f.tests);
+    const old = timings[file];
+    if (old?.tests > 0) rates.push(old.seconds / old.tests);
+    const tests = list[list.length - 1].tests;
+    timings[file] = { seconds: Math.round((rates.reduce((s, r) => s + r, 0) / rates.length) * tests), tests };
+  }
   for (const file of Object.keys(timings)) if (!existsSync(join(TEST_DIR, file))) delete timings[file];
   const sorted = Object.fromEntries(Object.entries(timings).sort(([a], [b]) => (a < b ? -1 : 1)));
   writeFileSync(TIMINGS, `${JSON.stringify(sorted, null, 2)}\n`);
