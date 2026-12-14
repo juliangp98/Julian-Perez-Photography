@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Locator } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import {
   addMessage,
+  deleteMessageByKey,
   newProject as createProject,
   patchMessage,
   patchProject,
@@ -38,11 +39,13 @@ import {
   toOf,
   VERIFIED,
 } from "./support/inbound";
-import { openComposeBar } from "./support/thread";
+import { htmlOf, openComposeBar } from "./support/thread";
+import { editor, replaceInRich, richLinks, richText, writeRich } from "./support/rich-text";
 import { uniqueFile } from "./support/blob";
 import { formKeyFor } from "./support/auth-secret";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { mailHash } from "../../src/lib/email/inbound";
+import { unfilledParts } from "../../src/lib/email/email-pipeline";
 import { fileKey } from "../../src/lib/uploads";
 
 // Owner-composed pipeline emails (/api/admin/send-email). The owner picks a
@@ -67,6 +70,16 @@ import { fileKey } from "../../src/lib/uploads";
 //
 // Every send the site makes carries the sent_by=site tag, which is how
 // Resend's sent side tells it from Julian's own mail from Gmail.
+//
+// The body comes as the HTML Compose's editor writes (`bodyHtml`): the route
+// cleans it, derives its text, and refuses with 422 what it can't send (no
+// words, too long, a link that isn't a web, email or phone address). The
+// email's HTML part is the cleaned body in the branded layout, its text part
+// the derived text, and the row keeps both, the body without the layout. A
+// page left open from before posts text (`body`), which goes as it always
+// did; most of the API sends here post text for that reason. In the browser
+// the body is read as the text the server stores (richText) and its links
+// (richLinks), and a filled body is edited in place (replaceInRich).
 //
 // Real sends, retries and failures are in email-send.spec.ts.
 
@@ -199,10 +212,20 @@ test("compose: a stored contract's link is its file route link, and a Square inv
   }
 
   await page.goto(`/admin/projects/${p.id}?compose=contract-deposit#compose`);
-  const body = page.getByLabel("Email body");
-  await expect(body).toHaveValue(new RegExp(`Sign the agreement: https?://[^\\s/]+/files/${p.id}/${fileKey(contract)}\\n`));
-  await expect(body).toHaveValue(/retainer: https:\/\/square\.link\/u\/abc123\n/);
-  expect(await body.inputValue()).not.toContain("blob.vercel-storage.com");
+  const body = await editor(page, "Email body");
+  const contractHref = `https?://[^\\s/]+/files/${p.id}/${fileKey(contract)}`;
+  // The agreement and the retainer are links with words, each after its line's
+  // own words.
+  await expect
+    .poll(() => richLinks(body))
+    .toContainEqual({ words: "the agreement", href: expect.stringMatching(new RegExp(`^${contractHref}$`)) });
+  expect(await richLinks(body)).toContainEqual({ words: "your invoice", href: "https://square.link/u/abc123" });
+  const text = await richText(body);
+  expect(text).toMatch(new RegExp(`Sign here: the agreement \\(${contractHref}\\)\\n`));
+  expect(text).toMatch(/retainer: your invoice \(https:\/\/square\.link\/u\/abc123\)\n/);
+  // The Blob address is nowhere: not in the text, not in any link.
+  expect(text).not.toContain("blob.vercel-storage.com");
+  for (const link of await richLinks(body)) expect(link.href).not.toContain("blob.vercel-storage.com");
 });
 
 test("status: closing a project by hand clears its follow-up and hold", async ({
@@ -230,6 +253,7 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   adminRequest: request,
   adminPage: page,
   portalPage,
+  fakes,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(request, "compose");
@@ -240,11 +264,15 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   });
 
   await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
-  const body = page.getByLabel("Email body");
-  await expect(body).toHaveValue(/Here's the full proposal:\nhttps:\/\/links\.example\.com\/proposal/);
-  await expect(body).toHaveValue(new RegExp(`holding it for you until ${formatHumanDate(hold)}`));
-  // The package the project is on, with what it includes, from the service.
-  await expect(body).toHaveValue(/I'd recommend Silver \(\$[\d,]+\):\n- /);
+  const body = await editor(page, "Email body");
+  const proposal = { words: "Your proposal", href: "https://links.example.com/proposal" };
+  await expect.poll(() => richLinks(body)).toContainEqual(proposal);
+  const text = await richText(body);
+  expect(text).toContain("\nHere's everything in full:\nYour proposal: https://links.example.com/proposal\n");
+  expect(text).toContain(`holding it for you until ${formatHumanDate(hold)}`);
+  // The package the project is on, with what it includes, from the service,
+  // as a list.
+  expect(text).toMatch(/I'd recommend Silver \(\$[\d,]+\):\n- /);
   // What sending does to this project: the hold is already running, so none starts.
   await expect(
     page.getByText(
@@ -258,8 +286,8 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   await expect(page.getByRole("alert").filter({ hasText: "Fill these in first: " })).toContainText(
     "[One line calling back to something they said on the call.]",
   );
-  const filled = (await body.inputValue()).replace(/\[[^\[\]\n]{1,200}\]/g, "filled in");
-  await body.fill(filled);
+  // Each one is filled in where it stands, so the links stay as they are.
+  await fillPrompts(body);
   const subject = page.getByRole("textbox", { name: "Subject" });
   await subject.fill((await subject.inputValue()).replace(/\[[^\[\]\n]{1,200}\]/g, "filled in"));
   await page.getByRole("button", { name: "Send to client" }).click();
@@ -274,7 +302,22 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   await client.goto(`/portal/projects/${p.id}`);
   await expect(client.getByText("Date held until")).toBeVisible();
   await expect(client.getByText(formatHumanDate(hold), { exact: true })).toBeVisible();
+  // The email went with the proposal still a link with its words.
+  const [sent] = sentTo(await fakes.calls("resend"), p.email);
+  expect(htmlOf(sent)).toMatch(/<a href="https:\/\/links\.example\.com\/proposal"[^>]*>Your proposal<\/a>/);
+  expect(String(sent?.body?.text)).toContain("Your proposal: https://links.example.com/proposal\n");
 });
+
+// Fills each "[…]" left in a filled body where it stands, one at a time,
+// until none is left, so the links around them stay as they are.
+async function fillPrompts(body: Locator) {
+  for (let turn = 0; ; turn++) {
+    const [left] = unfilledParts(await richText(body));
+    if (!left) return;
+    expect(turn, `still to fill: ${left}`).toBeLessThan(20);
+    await replaceInRich(body, left, "filled in");
+  }
+}
 
 // The site never mails its own reply addresses: a project whose email on file
 // is one would send the email straight back in, and round again.
@@ -657,12 +700,11 @@ test("compose: a conversation subject that appeared after the page was drawn win
   const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
   const send = panel.getByRole("button", { name: "Send to client" });
   // No conversation yet: the subject is typed, with no switch beside it.
-  // Typing before the page has woken up is lost, so it's typed until it takes.
-  await expect(async () => {
-    await subject.fill("Hello there");
-    await panel.getByLabel("Email body").fill("Hi,\n\nA quick note about Saturday.\n\nJulian");
-    await expect(send).toBeEnabled({ timeout: 1_000 });
-  }).toPass();
+  // The editor mounts once the page has woken up, so nothing typed is lost.
+  const body = await editor(panel, "Email body");
+  await subject.fill("Hello there");
+  await writeRich(body, "Hi,\n\nA quick note about Saturday.\n\nJulian");
+  await expect(send).toBeEnabled();
   await expect(panel.getByRole("checkbox", { name: /New subject/ })).toHaveCount(0);
 
   // Meanwhile the client writes, under a subject of their own.
@@ -1176,6 +1218,265 @@ test.describe("the people on the email", () => {
     const res = await compose(request, p.id);
     expect(res.status()).toBe(422);
     expect((await res.json()).error).toBe("Write a subject first.");
+  });
+});
+
+// ── The body as HTML ──
+
+// A Compose send as the panel posts it: the editor's HTML alone, and
+// whatever else the test names (a subject, a key, a Cc, a text `body` beside
+// it).
+const composeHtml = (request: APIRequestContext, projectId: string, bodyHtml: unknown, data: Record<string, unknown> = {}) =>
+  request.post("/api/admin/send-email", { data: { projectId, bodyHtml, ...data } });
+
+// An email with formatting and a named link, as the editor writes it (with
+// the attributes it adds to a link), and what the server keeps of it: the
+// cleaned body and the text derived from it.
+const FORMATTED =
+  '<p>Hi,</p><p>Here is <strong>everything</strong> for <em>Saturday</em>, <u>all</u> of it:<br><a href="https://links.example.com/day-plan" target="_blank" rel="noopener noreferrer nofollow" class="x">the day plan</a></p><ul><li><p>First look at two</p></li><li><p>Portraits at four</p></li></ul><blockquote><p>Bring the veil.</p></blockquote><p>Julian</p>';
+const FORMATTED_CLEAN =
+  '<p>Hi,</p><p>Here is <strong>everything</strong> for <em>Saturday</em>, <u>all</u> of it:<br><a href="https://links.example.com/day-plan">the day plan</a></p><ul><li>First look at two</li><li>Portraits at four</li></ul><blockquote><p>Bring the veil.</p></blockquote><p>Julian</p>';
+const FORMATTED_TEXT = [
+  "Hi,",
+  "",
+  "Here is everything for Saturday, all of it:",
+  "the day plan: https://links.example.com/day-plan",
+  "- First look at two",
+  "- Portraits at four",
+  "",
+  "    Bring the veil.",
+  "",
+  "Julian",
+].join("\n");
+
+test.describe("the body as HTML", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("a Compose send with formatting and named links: the HTML part is the layout around the cleaned body, the text part the derived text, and the row keeps both, the body without the layout", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "html parts");
+    const key = randomUUID();
+    const res = await composeHtml(request, p.id, FORMATTED, { subject: "Saturday", idempotencyKey: key });
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await res.json()).toMatchObject({ sent: true, subject: "Saturday" });
+
+    const [went] = sendsUnder(await fakes.calls("resend"), key);
+    expect(toOf(went)).toEqual([p.email]);
+    // The text part is the text the server derived, never one the browser sent.
+    expect(went.body?.text).toBe(FORMATTED_TEXT);
+    // The HTML part: the branded layout around the body as it was written,
+    // the link showing its words, and nothing the cleaner takes off.
+    const html = htmlOf(went);
+    expect(html).toMatch(/^<!DOCTYPE html/);
+    expect(html).toMatch(/<a href="https:\/\/links\.example\.com\/day-plan"[^>]*>the day plan<\/a>/);
+    for (const part of ["<strong>everything</strong>", "<em>Saturday</em>", "<u>all</u>", ">First look at two</li>", ">Bring the veil.</p></blockquote>"]) {
+      expect(html).toContain(part);
+    }
+    expect(html).not.toContain('class="x"');
+    expect(html).not.toContain("noopener");
+    // The row: the same text, and the cleaned body without the layout.
+    expect(await readMessageByKey(key, "kind, body_text, body_html")).toEqual({
+      kind: "compose",
+      body_text: FORMATTED_TEXT,
+      body_html: FORMATTED_CLEAN,
+    });
+  });
+
+  test("the same send retried carries the same HTML under its key, and is kept once", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "html retry");
+    const key = randomUUID();
+    const send = () => composeHtml(request, p.id, FORMATTED, { subject: "Saturday", idempotencyKey: key });
+    const first = await (await send()).json();
+    expect(first).toMatchObject({ sent: true });
+    // Its row lost, as when the first answer never came back to be kept: the
+    // retry goes to Resend again under the same key, and Resend takes it as
+    // the same email only if every byte matches.
+    await deleteMessageByKey(key);
+    const again = await send();
+    expect(again.status(), await again.text()).toBe(200);
+    expect(await again.json()).toMatchObject({ sent: true, id: first.id });
+    const went = sendsUnder(await fakes.calls("resend"), key);
+    expect(went.map((c) => c.status)).toEqual([200, 200]);
+    expect(htmlOf(went[1])).toBe(htmlOf(went[0]));
+    expect(went[1].body?.text).toBe(went[0].body?.text);
+    // Pressed once more with its row kept: nothing goes, and it stays one row.
+    expect(await (await send()).json()).toMatchObject({ sent: true, id: first.id });
+    expect(sendsUnder(await fakes.calls("resend"), key)).toHaveLength(2);
+    const rows = (await readMessages(p.id, "idempotency_key, body_html")).filter((r) => r.idempotency_key === key);
+    expect(rows).toEqual([{ idempotency_key: key, body_html: FORMATTED_CLEAN }]);
+  });
+
+  test("a page left open posting body only is sent as today, with no body_html", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "text only");
+    const key = randomUUID();
+    const res = await compose(request, p.id, { subject: "Saturday", idempotencyKey: key });
+    expect(res.status()).toBe(200);
+    const [went] = sendsUnder(await fakes.calls("resend"), key);
+    expect(went.body?.text).toBe(NOTE);
+    // Drawn from the text as it always was: its paragraphs, in the layout.
+    expect(htmlOf(went)).toContain("A quick note.");
+    expect(await readMessageByKey(key, "body_text, body_html")).toEqual({ body_text: NOTE, body_html: null });
+  });
+
+  test("body and bodyHtml together, body empty or over its cap: body is ignored and the HTML decides", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "both bodies");
+    const html = "<p>HTML-DECIDES The garden works.</p>";
+    for (const body of ["", "x".repeat(20_001), "A text the HTML outranks."]) {
+      const key = randomUUID();
+      const res = await composeHtml(request, p.id, html, { subject: "Saturday", body, idempotencyKey: key });
+      expect(res.status(), `body of ${body.length}`).toBe(200);
+      const [went] = sendsUnder(await fakes.calls("resend"), key);
+      expect(went.body?.text).toBe("HTML-DECIDES The garden works.");
+      expect((await readMessageByKey(key, "body_text"))?.body_text).toBe("HTML-DECIDES The garden works.");
+    }
+    // HTML with no words is refused, whatever text comes beside it.
+    const empty = await composeHtml(request, p.id, "<p> </p>", { subject: "Saturday", body: "Words in the text." });
+    expect(empty.status()).toBe(422);
+    expect((await empty.json()).error).toBe("Write a message first.");
+  });
+
+  test("empty, spaces only and empty list items are refused with 422 'Write a message first.', even beside body: ''; a body-only empty post answers 400 as today", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "empty html");
+    const before = posts(await fakes.calls("resend")).length;
+    for (const bodyHtml of ["", "<p> </p>", "<ul><li></li></ul>"]) {
+      for (const data of [{}, { body: "" }]) {
+        const res = await composeHtml(request, p.id, bodyHtml, { subject: "Hello", ...data });
+        expect(res.status(), JSON.stringify({ bodyHtml, ...data })).toBe(422);
+        expect((await res.json()).error).toBe("Write a message first.");
+      }
+    }
+    const textOnly = await compose(request, p.id, { subject: "Hello", body: "" });
+    expect(textOnly.status()).toBe(400);
+    expect(posts(await fakes.calls("resend"))).toHaveLength(before);
+    expect(await readMessages(p.id, "id")).toEqual([]);
+  });
+
+  test("a javascript:, data: or relative link posted straight to the route is refused with 422 naming its words, and nothing is sent or kept", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "bad link");
+    const before = posts(await fakes.calls("resend")).length;
+    for (const href of ["javascript:alert(1)", "data:text/html,hi", "/files/plan.pdf"]) {
+      const res = await composeHtml(request, p.id, `<p>See <a href="${href}">the plan</a> today.</p>`, {
+        subject: "Hello",
+        idempotencyKey: randomUUID(),
+      });
+      expect(res.status(), href).toBe(422);
+      expect((await res.json()).error, href).toBe(
+        "This link can't go out: the plan. Use a web address, an email address or a phone number.",
+      );
+    }
+    expect(posts(await fakes.calls("resend"))).toHaveLength(before);
+    expect(await readMessages(p.id, "id")).toEqual([]);
+  });
+
+  test("text or cleaned HTML over its cap is refused with 422 naming the limit, or the formatting message when only the HTML is over; a body-only post over its cap answers 400; never cut, never sent as text", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "html caps");
+    const before = posts(await fakes.calls("resend")).length;
+    // Over 20,000 characters of text.
+    let res = await composeHtml(request, p.id, `<p>${"a".repeat(20_001)}</p>`, { subject: "Hello" });
+    expect(res.status()).toBe(422);
+    expect((await res.json()).error).toBe("That's too long to send: keep it under 20,000 characters, links included.");
+    // A few thousand characters of text, each word bold: the cleaned HTML is
+    // over its 50,000.
+    const bold = `<p>${"<strong>a</strong> ".repeat(3_000)}</p>`;
+    expect(bold.length).toBeLessThan(100_000);
+    res = await composeHtml(request, p.id, bold, { subject: "Hello" });
+    expect(res.status()).toBe(422);
+    expect((await res.json()).error).toBe("That has too much formatting to send. Shorten it or take some formatting out.");
+    // A text body over its cap, as a page left open would post it.
+    res = await compose(request, p.id, { subject: "Hello", body: "a".repeat(20_001) });
+    expect(res.status()).toBe(400);
+    expect(posts(await fakes.calls("resend"))).toHaveLength(before);
+    expect(await readMessages(p.id, "id")).toEqual([]);
+  });
+
+  test("a malformed request (neither body nor bodyHtml, wrong types, bodyHtml over its raw cap) answers 400, with no row and no alert", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "malformed html");
+    const before = posts(await fakes.calls("resend")).length;
+    const cases: Record<string, unknown>[] = [
+      { subject: "Hello" },
+      { subject: "Hello", bodyHtml: 42 },
+      { subject: "Hello", bodyHtml: ["<p>Hi.</p>"] },
+      { subject: "Hello", body: 7 },
+      { subject: "Hello", bodyHtml: `<p>${"a".repeat(100_001)}</p>` },
+    ];
+    for (const data of cases) {
+      const res = await request.post("/api/admin/send-email", { data: { projectId: p.id, ...data } });
+      expect(res.status(), JSON.stringify(data).slice(0, 60)).toBe(400);
+      expect((await res.json()).error).toBe("Invalid request.");
+    }
+    expect(posts(await fakes.calls("resend"))).toHaveLength(before);
+    expect(await readMessages(p.id, "id")).toEqual([]);
+  });
+
+  test("a body over maxBytes answers 413, with no row and no alert", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "too large");
+    const before = posts(await fakes.calls("resend")).length;
+    const res = await composeHtml(request, p.id, `<p>${"a".repeat(700_000)}</p>`, { subject: "Hello" });
+    expect(res.status()).toBe(413);
+    expect(posts(await fakes.calls("resend"))).toHaveLength(before);
+    expect(await readMessages(p.id, "id")).toEqual([]);
+  });
+
+  test("a send with a Cc carries no key, in the href (written &amp;key=), the text or the row", async ({
+    adminRequest: request,
+    fakes,
+    baseURL,
+  }) => {
+    const planner = stampedAddress("planner");
+    const p = await newProject(request, "unkeyed html", { cc: [planner] });
+    const key = formKeyFor(p.id);
+    const form = `${baseURL}/questionnaire/weddings`;
+    const bare = `${form}?project=${p.id}`;
+    // The questionnaire as a link and written out, its key after "&amp;" as
+    // the editor's HTML has it.
+    const bodyHtml = [
+      "<p>Hi,</p>",
+      `<p>When you have a few minutes, there's one thing that helps me prepare: <a href="${bare}&amp;key=${key}">the planning questionnaire</a></p>`,
+      `<p>Here it is again: ${bare}&amp;key=${key}</p>`,
+      "<p>Julian</p>",
+    ].join("");
+    const sendKey = randomUUID();
+    const res = await composeHtml(request, p.id, bodyHtml, { subject: "Planning your wedding", idempotencyKey: sendKey });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toMatchObject({ sent: true, to: [p.email], cc: [planner], unkeyed: true });
+
+    const went = sendsUnder(await fakes.calls("resend"), sendKey);
+    expect(went).toHaveLength(1);
+    expect(ccOf(went[0])).toEqual([planner]);
+    const text = String(went[0].body?.text);
+    const html = htmlOf(went[0]);
+    for (const part of [text, html]) {
+      expect(part).not.toContain(key);
+      expect(part).not.toMatch(/[?&;]key=/);
+    }
+    expect(text).toContain(`helps me prepare: the planning questionnaire (${bare})\n`);
+    expect(text).toContain(`Here it is again: ${bare}\n`);
+    expect(html).toMatch(new RegExp(`<a href="${bare.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*>the planning questionnaire</a>`));
+    // The row keeps what went, its HTML keyless too.
+    const row = await readMessageByKey(sendKey, "body_text, body_html");
+    expect(row?.body_text).toBe(text);
+    expect(String(row?.body_html)).not.toContain(key);
+    expect(String(row?.body_html)).toContain(`<a href="${bare}">the planning questionnaire</a>`);
   });
 });
 

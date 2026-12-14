@@ -9,7 +9,8 @@ import { z } from "zod";
 // `kind`: the inquiry assessment and the shoot brief are saved on the project,
 // so its page shows them without asking the AI again; the plan summary is a
 // draft for the edit form and isn't saved. The fake provider is scripted with
-// the model's answers. A prompt names uploaded files, never their addresses.
+// the model's answers. A prompt names uploaded files, never their addresses,
+// and an address the plan summary's draft makes up comes back as "[link]".
 //
 // Without the test store, the guards still run: the auth check, the schema and
 // an id no project has (accepted, nothing generated).
@@ -217,6 +218,26 @@ test("ai: the plan summary is a draft for the form, built without private detail
   expect(system).toContain("No em dashes");
   expect(system).toContain("Never use these words or phrases");
   expect(asked?.max_tokens).toBe(/gpt-oss/.test(String(asked?.model)) ? 2100 : 600);
+});
+
+// The plan summary's draft is given no web address, so one in its answer was
+// made up: it comes back as "[link]" for Julian to fill in.
+test("ai: an address the model invents in the plan summary draft reads [link], in the same response shape", async ({
+  adminRequest: request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const id = await newProject(request, "plan link");
+  await fakes.script({
+    replies: ['"A relaxed spring day. The venue map is at https://made-up.example/map, and parking is behind the barn."'],
+  });
+  const res = await request.post("/api/admin/ai", { data: { projectId: id, kind: "plan-summary" } });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toEqual({
+    ok: true,
+    generated: true,
+    summary: "A relaxed spring day. The venue map is at [link], and parking is behind the barn.",
+  });
 });
 
 // Answers that came without the project's link onto a project with answers

@@ -7,10 +7,22 @@ import {
   patchProject,
   readMessages,
   readProject,
+  seedPlan,
   stampedAddress,
   type NewProjectOptions,
 } from "./support/test-store";
 import { ALERTS, VERIFIED, freshMessageId, receive, startThread } from "./support/inbound";
+import { opened, rowOn as rowOf } from "./support/thread";
+import {
+  editor,
+  formattingToolbar,
+  noRichBox,
+  replaceInRich,
+  richHtml,
+  richLinks,
+  richText,
+  writeRich,
+} from "./support/rich-text";
 import { autoProjectName } from "../../src/lib/project-name";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import {
@@ -24,6 +36,7 @@ import { portalReturnPath } from "../../src/lib/auth";
 import { fileHref, fileKey } from "../../src/lib/uploads";
 import { planningCallFor, thankYouCalls } from "../../src/lib/project-links";
 import { serviceTitle } from "../../src/lib/services-data";
+import { LINK_WORDS } from "../../src/lib/labels";
 import { formatHumanDate, settledEventDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import {
   CLIENT_STATUS_CLIENT_LABEL,
@@ -44,7 +57,10 @@ import { SignJWT } from "jose";
 // the owner's emails about what clients do in the portal. A stored file on any
 // of those pages opens through the file route, never at its Blob address. The
 // partner saved on a project walks the same path in their own role on it,
-// and the thread names each of the couple as the reader sees them. The rules
+// and the thread names each of the couple as the reader sees them. The
+// couple write to Julian in a box that takes formatting (its HTML cleaned on
+// the server, its text derived there), and the plan Julian writes the same
+// way reaches the portal as he formatted it, its links named. The rules
 // are checked directly; the pages against the test store.
 
 const TODAY = "2026-11-25";
@@ -368,10 +384,15 @@ test("client next step: one per stage, from booking the call to the review", () 
     title: "Your shoot is on the calendar",
     action: { label: "View your timeline" },
   });
-  // The plan is pointed to only when there is one.
+  // The plan is pointed to only when there is one: a cleared plan ("") isn't.
   expect(step({ status: "scheduled", eventDate: "2026-12-20", planSummary: "Ceremony at four." })?.detail).toBe(
     "Your plan is below. Write to me here with anything that changes.",
   );
+  for (const planSummary of ["", "  ", undefined]) {
+    expect(step({ status: "scheduled", eventDate: "2026-12-20", planSummary })?.detail).toBe(
+      "Write to me here with anything that changes.",
+    );
+  }
 
   // Editing, the highlights, the gallery and any open invoice, then the review.
   expect(step({ status: "editing" })?.title).toBe("I'm editing your photos");
@@ -560,6 +581,8 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   await expect(page.getByRole("heading", { name: "Proposal", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Timeline", exact: true })).toBeVisible();
 
+  // Scanned with the message box's editor mounted.
+  await editor(page, "Write to Julian");
   const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze();
   expect(scan.violations).toEqual([]);
 
@@ -693,7 +716,7 @@ test("sign-in returns to the page the client was sent from, and one project open
   await expect(page).toHaveURL(new RegExp(`/portal/projects/${single.id}$`));
 });
 
-test("a second photographer's invite opens the project, with a call sheet, not the client's next step or thread", async ({
+test("a second photographer's invite opens the project, with a call sheet, not the client's next step, thread or writing box, and their post is refused with 404", async ({
   adminRequest,
   page,
 }) => {
@@ -736,6 +759,15 @@ test("a second photographer's invite opens the project, with a call sheet, not t
   await expect(sheet.getByRole("link", { name: "Day-of timeline" })).toHaveAttribute("href", "https://links.example.com/timeline");
   await expect(page.getByRole("region", { name: "Your next step" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Messages" })).toHaveCount(0);
+  // Nothing to write in, checked by the parts drawn on the server, and a post
+  // straight to the route is refused with nothing saved.
+  await noRichBox(page);
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
+  const posted = await page.request.post("/api/portal/messages", {
+    data: { projectId: p.id, bodyHtml: "<p>SHOOTER-POST-SENTINEL from the second photographer</p>" },
+  });
+  expect(posted.status()).toBe(404);
+  expect(JSON.stringify(await readMessages(p.id, "body_text"))).not.toContain("SHOOTER-POST-SENTINEL");
   await expect(page.getByRole("heading", { name: "Planning details" })).toBeVisible();
   // The client's draft is their file, not the day's timeline.
   await expect(sheet).not.toContainText("Our draft timeline");
@@ -811,20 +843,42 @@ test("a booking the questionnaire moved past stays at Reserving your date until 
   await expect(page.getByText(CLIENT_STATUS_CLIENT_LABEL.planning, { exact: true })).toBeVisible();
 });
 
-test("View as client shows the client's page read-only, to the owner alone", async ({
+test("View as client shows the client's page read-only, to the owner alone: the same thread, with no Formatting toolbar, Send button or box before the editor mounts", async ({
   adminRequest,
   adminPage,
+  portalPage,
   page,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "preview");
+  const map = "https://maps.example.com/preview-barn";
+  // The couple's own page has the box: its toolbar and Send are there, which
+  // proves the checks for their absence below. A post with a link shows on
+  // their thread with the link's host beside its words.
+  const client = await portalPage(p.email);
+  const posted = await client.request.post("/api/portal/messages", {
+    data: { projectId: p.id, bodyHtml: `<p>PREVIEW-POST our map: <a href="${map}">the barn</a></p>` },
+  });
+  expect(posted.status(), await posted.text()).toBe(200);
+  const sameThread = async (view: Page) => {
+    const row = opened(rowOf(view, "PREVIEW-POST"));
+    await expect(row.getByRole("link", { name: "the barn", exact: true })).toHaveAttribute("href", map);
+    await expect(row).toContainText("PREVIEW-POST our map: the barn (maps.example.com)");
+  };
+  await client.goto(`/portal/projects/${p.id}`);
+  await expect(formattingToolbar(client)).toBeVisible();
+  await expect(client.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+  await sameThread(client);
+
   await adminPage.goto(`/admin/projects/${p.id}`);
   await adminPage.getByRole("link", { name: "View as client" }).click();
   await expect(adminPage).toHaveURL(new RegExp(`/admin/projects/${p.id}/client$`));
   await expect(adminPage.getByText("Viewing as the client")).toBeVisible();
   await expect(adminPage.getByRole("region", { name: "Your next step" })).toContainText("Book a discovery call");
+  await sameThread(adminPage);
   // Nothing to send or save from here.
-  await expect(adminPage.getByPlaceholder("Write to Julian…")).toHaveCount(0);
+  await noRichBox(adminPage);
+  await expect(adminPage.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
   await expect(adminPage.getByRole("heading", { name: "Update your details" })).toHaveCount(0);
   await expect(adminPage.getByRole("heading", { name: "Upload a document" })).toHaveCount(0);
   // The questionnaire saves to the project and emails the client, so its
@@ -1016,9 +1070,6 @@ test("the questionnaire's thank-you page leads back to the project the answers w
 test.describe("the partner and the Cc list in the portal", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
-  const rowOf = (page: Page, text: string) =>
-    page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
-
   test("the partner signed in reads the couple's project as the client does, never as shared with them", async ({
     adminRequest,
     portalPage,
@@ -1035,7 +1086,10 @@ test.describe("the partner and the Cc list in the portal", () => {
     await page.goto(`/portal/projects/${p.id}`);
     await expect(page.getByRole("region", { name: "Your next step" })).toContainText("Book a discovery call");
     await expect(page.getByRole("heading", { name: "Messages", exact: true })).toBeVisible();
-    await expect(page.getByPlaceholder("Write to Julian…")).toBeVisible();
+    // The box to write to Julian, with its toolbar and Send, and its editor mounted.
+    await expect(formattingToolbar(page)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible();
+    await editor(page, "Write to Julian");
     await expect(page.getByRole("region", { name: "Call sheet" })).toHaveCount(0);
     await expect(page.getByText("Shared with you")).toHaveCount(0);
     // Read from the partner's side: their partner is the client, and the
@@ -1244,16 +1298,17 @@ test.describe("the partner and the Cc list in the portal", () => {
     await expect(opening.getByText("Julian", { exact: true })).toBeVisible();
     await expect(opening).toContainText(`To: Avery, You · Cc: ${planner}`);
     await expect(rowOf(page, "Avery here, from the portal.").getByText("Avery", { exact: true })).toBeVisible();
-    await page.getByPlaceholder("Write to Julian…").fill("Sam here: can we start at four?");
+    await writeRich(await editor(page, "Write to Julian"), "Sam here: can we start at four?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "Sent. I'll see it in my email too." })).toBeVisible();
     await expect(rowOf(page, "Sam here: can we start at four?").getByText("You", { exact: true })).toBeVisible();
 
-    // Filed under the partner's own address, and the owner's alert names them.
-    const post = (await readMessages(p.id, "kind, from_addr, body_text")).find(
+    // Filed under the partner's own address, its text as typed beside its
+    // HTML, and the owner's alert names them.
+    const post = (await readMessages(p.id, "kind, from_addr, body_text, body_html")).find(
       (r) => r.body_text === "Sam here: can we start at four?",
     );
-    expect(post).toMatchObject({ kind: "portal", from_addr: partner });
+    expect(post).toMatchObject({ kind: "portal", from_addr: partner, body_html: "<p>Sam here: can we start at four?</p>" });
     const alert = sentTo(await fakes.calls("resend"), OWNER).at(-1);
     expect(alert?.body?.from).toBe(`"Sam Lane via the site" <${ALERTS}>`);
     expect(String(alert?.body?.text).split("\n")[0]).toBe("Sam Lane wrote in the portal on Avery Lane:");
@@ -1465,6 +1520,432 @@ test.describe("the partner and the Cc list in the portal", () => {
     // Their own now comes first.
     const again = await page.request.post("/api/portal/create-project", { data: { serviceType: "weddings" } });
     expect((await again.json()).duplicate).toMatchObject({ id: own, as: "client" });
+  });
+});
+
+// The couple's box on their project page and the route it posts to
+// (/api/portal/messages): the editor's HTML, cleaned on the server with the
+// portal's limits and its text derived there. A refusal answers with nothing
+// recorded or forwarded. A post of text alone (a page open since before the
+// box took formatting) is kept as it always was. Each post comes from an
+// address of its own, so the route's limit of ten in ten minutes never
+// refuses one of the many a test sends.
+test.describe("the portal's message box", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  let ipSeq = 0;
+  const post = (client: APIRequestContext, data: Record<string, unknown>) =>
+    client.post("/api/portal/messages", {
+      data,
+      headers: { "x-forwarded-for": `10.247.${Math.floor(Math.random() * 250)}.${(++ipSeq % 250) + 1}` },
+    });
+
+  // Each post refused as expected, and none of them recorded or alerted.
+  async function expectRefused(
+    client: APIRequestContext,
+    fakes: { calls: (p: "resend") => Promise<FakeCall[]> },
+    projectId: string,
+    cases: { data: Record<string, unknown>; status: number; error?: string }[],
+  ) {
+    const alerts = sentTo(await fakes.calls("resend"), OWNER).length;
+    for (const { data, status, error } of cases) {
+      const res = await post(client, { projectId, ...data });
+      const shown = JSON.stringify(data).slice(0, 120);
+      expect(res.status(), shown).toBe(status);
+      if (error) expect((await res.json()).error, shown).toBe(error);
+    }
+    expect(await readMessages(projectId, "id")).toEqual([]);
+    expect(sentTo(await fakes.calls("resend"), OWNER)).toHaveLength(alerts);
+  }
+
+  test("an empty post, spaces or an empty list item, is refused with 'Write a message first.', even beside an empty body, and an empty body alone answers 400 as before", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "box empty");
+    const client = await portalRequest(p.email);
+    const empty = "Write a message first.";
+    await expectRefused(client, fakes, p.id, [
+      { data: { bodyHtml: "" }, status: 422, error: empty },
+      { data: { bodyHtml: "<p> </p>" }, status: 422, error: empty },
+      { data: { bodyHtml: "<ul><li></li></ul>" }, status: 422, error: empty },
+      { data: { bodyHtml: "<p> </p>", body: "" }, status: 422, error: empty },
+      { data: { body: "" }, status: 400, error: empty },
+      { data: { body: "   " }, status: 400, error: empty },
+    ]);
+  });
+
+  test("a javascript:, data: or relative link posted straight to the route is refused with 422 naming its words, and nothing is saved", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "box bad link");
+    const client = await portalRequest(p.email);
+    await expectRefused(
+      client,
+      fakes,
+      p.id,
+      [
+        ["javascript:alert(1)", "the map"],
+        ["data:text/html,hi", "the file"],
+        ["/admin", "the admin page"],
+      ].map(([href, words]) => ({
+        data: { bodyHtml: `<p>See <a href="${href}">${words}</a> please.</p>` },
+        status: 422,
+        error: `This link can't go out: ${words}. Use a web address, an email address or a phone number.`,
+      })),
+    );
+  });
+
+  test("text over 5,000 characters, links included, is refused naming the limit, HTML over its own limit with the formatting message, and a body alone over 5,000 answers 400 as before, never cut", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "box too long");
+    const client = await portalRequest(p.email);
+    const tooLong = "That's too long to send: keep it under 5,000 characters, links included.";
+    await expectRefused(client, fakes, p.id, [
+      { data: { bodyHtml: `<p>${"a".repeat(5001)}</p>` }, status: 422, error: tooLong },
+      // Under 5,000 as words, over it once the link's address is counted.
+      {
+        data: { bodyHtml: `<p>${"a".repeat(4950)} <a href="https://maps.example.com/${"x".repeat(60)}">map</a></p>` },
+        status: 422,
+        error: tooLong,
+      },
+      {
+        data: { bodyHtml: `<p>${"<strong>a</strong> ".repeat(1500)}</p>` },
+        status: 422,
+        error: "That has too much formatting to send. Shorten it or take some formatting out.",
+      },
+      { data: { body: "a".repeat(5001) }, status: 400, error: "Write a message first." },
+    ]);
+  });
+
+  test("a malformed post (no message, a wrong type, HTML past its raw cap) answers 400, one past 256 KB answers 413, and neither leaves a row or an alert", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "box malformed");
+    const client = await portalRequest(p.email);
+    await expectRefused(client, fakes, p.id, [
+      { data: {}, status: 400 },
+      { data: { bodyHtml: 42 }, status: 400 },
+      { data: { bodyHtml: ["<p>Hi</p>"] }, status: 400 },
+      { data: { bodyHtml: `<p>${"a".repeat(40_001)}</p>` }, status: 400 },
+      { data: { bodyHtml: `<p>${"a".repeat(300_000)}</p>` }, status: 413 },
+    ]);
+  });
+
+  test("beside the HTML a body is ignored, empty or over its limit: the HTML decides", async ({ adminRequest, portalRequest }) => {
+    const p = await newProject(adminRequest, "box both");
+    const client = await portalRequest(p.email);
+    for (const [words, body] of [
+      ["BESIDE-EMPTY from the editor.", ""],
+      ["BESIDE-LONG from the editor.", "x".repeat(6000)],
+    ]) {
+      const res = await post(client, { projectId: p.id, bodyHtml: `<p>${words}</p>`, body });
+      expect(res.status(), await res.text()).toBe(200);
+    }
+    const rows = await readMessages(p.id, "kind, body_text, body_html");
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { kind: "portal", body_text: "BESIDE-EMPTY from the editor.", body_html: "<p>BESIDE-EMPTY from the editor.</p>" },
+        { kind: "portal", body_text: "BESIDE-LONG from the editor.", body_html: "<p>BESIDE-LONG from the editor.</p>" },
+      ]),
+    );
+  });
+
+  test("a post of a body alone is kept as text, trimmed, as before, and one with the honeypot filled is refused as before", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "box text");
+    const client = await portalRequest(p.email);
+    const res = await post(client, { projectId: p.id, body: "  BODY-ONLY an older page's post.  " });
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await readMessages(p.id, "kind, body_text, body_html")).toEqual([
+      { kind: "portal", body_text: "BODY-ONLY an older page's post.", body_html: null },
+    ]);
+    expect(String(sentTo(await fakes.calls("resend"), OWNER).at(-1)?.body?.text)).toContain("BODY-ONLY an older page's post.");
+
+    const alerts = sentTo(await fakes.calls("resend"), OWNER).length;
+    for (const data of [{ body: "HONEYPOT-SENTINEL" }, { bodyHtml: "<p>HONEYPOT-SENTINEL</p>" }]) {
+      const refused = await post(client, { projectId: p.id, ...data, hp_company: "Acme" });
+      expect(refused.status(), JSON.stringify(data)).toBe(400);
+    }
+    expect(JSON.stringify(await readMessages(p.id, "body_text"))).not.toContain("HONEYPOT-SENTINEL");
+    expect(sentTo(await fakes.calls("resend"), OWNER)).toHaveLength(alerts);
+  });
+
+  test("a formatted post with a link keeps its cleaned HTML and the text derived from it, trimmed, and the thread and the owner's alert show the link's host", async ({
+    adminRequest,
+    portalRequest,
+    portalPage,
+    adminPage,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const map = "https://maps.example.com/stone-barn";
+    const client = await portalRequest(p.email);
+    const res = await post(client, {
+      projectId: p.id,
+      bodyHtml: `  <p></p><p>  Our <strong>venue</strong> map is <a href="${map}" target="_blank" rel="noopener noreferrer" class="link">here</a>.  </p><p><br></p><script>alert(1)</script>  `,
+    });
+    expect(res.status(), await res.text()).toBe(200);
+    expect((await readMessages(p.id, "kind, body_text, body_html")).filter((r) => r.kind === "portal")).toEqual([
+      {
+        kind: "portal",
+        body_text: `Our venue map is here (${map}).`,
+        body_html: `<p>Our <strong>venue</strong> map is <a href="${map}">here</a>.</p>`,
+      },
+    ]);
+
+    // The owner's alert: its text part carries the text as stored, and its
+    // HTML the link by its words with its host beside them.
+    const alert = sentTo(await fakes.calls("resend"), OWNER).at(-1);
+    expect(String(alert?.body?.text)).toContain(`\n\nOur venue map is here (${map}).\n`);
+    const html = String(alert?.body?.html);
+    expect(html).toContain(`href="${map}"`);
+    expect(html).toContain(">here</a>");
+    expect(html).toContain("(maps.example.com)");
+    expect(html).toContain("<strong>venue</strong>");
+    expect(html).not.toContain("alert(1)");
+
+    // The couple's thread and the owner's draw it the same way.
+    const shown = async (view: Page) => {
+      const body = opened(rowOf(view, "Our venue map is"));
+      await expect(body.getByRole("link", { name: "here", exact: true })).toHaveAttribute("href", map);
+      await expect(body).toContainText("Our venue map is here (maps.example.com).");
+      await expect(body.locator("strong", { hasText: "venue" })).toBeVisible();
+    };
+    const page = await portalPage(p.email);
+    await page.goto(`/portal/projects/${p.id}`);
+    await shown(page);
+    await adminPage.goto(`/admin/projects/${p.id}?tab=messages`);
+    await shown(adminPage);
+  });
+
+  test("Help me write this seeds its notes with the box's words as plain text (a bold word and a link as words, no tags) and an emptied box with nothing, and Use this puts the draft in as paragraphs, its address a link on the thread", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const p = await newProject(adminRequest, "box assist");
+    const map = "https://maps.example.com/assist-barn";
+    const draft = `Thanks for the list.\n\nThe venue map is at ${map} if you need it.`;
+    const page = await portalPage(p.email);
+    // The draft is made up here, since only what the box does with it matters.
+    await page.route("**/api/assist/draft", (route) => route.fulfill({ json: { draft } }));
+    await page.goto(`/portal/projects/${p.id}`);
+    const messages = page.getByRole("region", { name: "Messages", exact: true });
+    const box = await editor(page, "Write to Julian");
+
+    // Typed, with a bold word and an address the editor links as it's typed.
+    await writeRich(box, "Our ");
+    await page.keyboard.press("ControlOrMeta+b");
+    await page.keyboard.type("venue");
+    await page.keyboard.press("ControlOrMeta+b");
+    await page.keyboard.type(` is the Stone Barn, map at ${map} and parking behind it`);
+    const typed = `Our venue is the Stone Barn, map at ${map} and parking behind it`;
+    await expect.poll(() => richText(box)).toBe(typed);
+    await expect.poll(() => richHtml(box)).toContain("<strong>venue</strong>");
+    await expect.poll(() => richLinks(box)).toEqual([{ words: map, href: map }]);
+
+    const notes = messages.getByLabel("Your rough notes");
+    await messages.getByRole("button", { name: "Help me write this" }).click();
+    await expect(notes).toHaveValue(typed);
+    await expect(notes).not.toHaveValue(/</);
+    await messages.getByRole("button", { name: "Cancel, keep mine" }).click();
+
+    // Emptied, the box gives the notes nothing.
+    await writeRich(box, "");
+    await expect.poll(() => richText(box)).toBe("");
+    await messages.getByRole("button", { name: "Help me write this" }).click();
+    await expect(notes).toHaveValue("");
+
+    // The draft goes in as paragraphs, its address a link.
+    await messages.getByRole("button", { name: "Draft this" }).click();
+    await messages.getByRole("button", { name: "Use this" }).click();
+    const drafted = `<p>Thanks for the list.</p><p>The venue map is at <a href="${map}">${map}</a> if you need it.</p>`;
+    await expect.poll(() => richHtml(box)).toBe(drafted);
+    await expect.poll(() => richText(box)).toBe(draft);
+
+    await messages.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Sent. I'll see it in my email too." })).toBeVisible();
+    expect(await readMessages(p.id, "kind, body_text, body_html")).toEqual([
+      { kind: "portal", body_text: draft, body_html: drafted },
+    ]);
+    const row = opened(rowOf(page, "Thanks for the list."));
+    await expect(row.getByRole("link", { name: map, exact: true })).toHaveAttribute("href", map);
+  });
+});
+
+// The plan Julian writes on the Details tab and "Your plan" in the portal:
+// both columns written on a save, the HTML drawn while its text is still the
+// plan's text, else the text with each address a named link (a site address
+// by its words, another by its host), which the editor starts from too.
+test.describe("the plan summary", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("an old text plan holding the portal's address and an outside one shows them as the named links the editor starts from, and a one-word edit saves those links as HTML the portal draws the same way", async ({
+    adminRequest,
+    adminPage,
+    portalPage,
+    baseURL,
+  }) => {
+    const p = await newProject(adminRequest, "old plan");
+    const portal = `${baseURL}/portal/projects/${p.id}`;
+    const map = "https://maps.example.com/old-plan-barn";
+    await patchProject(p.id, { status: "proposal-sent" });
+    await seedPlan(p.id, {
+      html: null,
+      text: `Getting ready at the inn, then the garden ceremony.\nUpdates: ${portal}\nParking: ${map}`,
+    });
+
+    const page = await portalPage(p.email);
+    const plan = page.getByRole("region", { name: "Your plan" });
+    const named = async () => {
+      await expect(plan.getByRole("link", { name: LINK_WORDS.portal, exact: true })).toHaveAttribute("href", portal);
+      await expect(plan.getByRole("link", { name: "maps.example.com", exact: true })).toHaveAttribute("href", map);
+      await expect(plan).not.toContainText(portal);
+      await expect(plan).not.toContainText("(maps.example.com)");
+    };
+    await page.goto(`/portal/projects/${p.id}`);
+    await expect(plan).toContainText("then the garden ceremony.");
+    await named();
+
+    await adminPage.goto(`/admin/projects/${p.id}?tab=details`);
+    const box = await editor(adminPage, "Plan summary");
+    await expect
+      .poll(() => richLinks(box))
+      .toEqual([
+        { words: LINK_WORDS.portal, href: portal },
+        { words: "maps.example.com", href: map },
+      ]);
+    await replaceInRich(box, "garden", "rose garden");
+    await adminPage.getByRole("button", { name: "Save changes" }).click();
+    await expect(adminPage.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+    expect(await readProject(p.id, "plan_summary, plan_summary_html")).toEqual({
+      plan_summary: `Getting ready at the inn, then the rose garden ceremony.\nUpdates: ${LINK_WORDS.portal} (${portal})\nParking: maps.example.com (${map})`,
+      plan_summary_html: `<p>Getting ready at the inn, then the rose garden ceremony.<br>Updates: <a href="${portal}">${LINK_WORDS.portal}</a><br>Parking: <a href="${map}">maps.example.com</a></p>`,
+    });
+
+    await page.goto(`/portal/projects/${p.id}`);
+    await expect(plan).toContainText("then the rose garden ceremony.");
+    await named();
+  });
+
+  test("a plan saved with formatting writes both columns and the portal draws its HTML; an older page re-posting the same text keeps the HTML; cleared, it writes \"\" and null, and 'Your plan' and the next step's 'Your plan is below.' go", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const p = await newProject(adminRequest, "formatted plan");
+    await patchProject(p.id, { status: "scheduled" });
+    const html = "<p>Getting ready at <strong>the inn</strong>.</p><ul><li>Ceremony at four</li><li>Portraits at golden hour</li></ul>";
+    const text = "Getting ready at the inn.\n- Ceremony at four\n- Portraits at golden hour";
+    const save = async (fields: Record<string, unknown>) => {
+      const res = await adminRequest.post("/api/admin/update", { data: { id: p.id, fields } });
+      expect(res.status(), await res.text()).toBe(200);
+    };
+    const columns = () => readProject(p.id, "plan_summary, plan_summary_html");
+
+    await save({ planSummaryHtml: html });
+    expect(await columns()).toEqual({ plan_summary: text, plan_summary_html: html });
+    const page = await portalPage(p.email);
+    const plan = page.getByRole("region", { name: "Your plan" });
+    const next = page.getByRole("region", { name: "Your next step" });
+    const drawn = async () => {
+      await expect(plan.locator("strong", { hasText: "the inn" })).toBeVisible();
+      for (const item of ["Ceremony at four", "Portraits at golden hour"]) {
+        await expect(plan.locator("ul > li", { hasText: item })).toBeVisible();
+      }
+      await expect(plan).not.toContainText("<strong>");
+      // Drawn in a div, its paragraph and list side by side, never inside a p.
+      await expect(plan.locator("div:has(> p):has(> ul)")).toHaveCount(1);
+      await expect(plan.locator("p p, p ul")).toHaveCount(0);
+    };
+    await page.goto(`/portal/projects/${p.id}`);
+    await drawn();
+    await expect(next).toContainText("Your plan is below.");
+
+    // An older page posts the same plan as text alone: the HTML stays.
+    await save({ planSummary: text });
+    expect(await columns()).toEqual({ plan_summary: text, plan_summary_html: html });
+    await page.reload();
+    await drawn();
+
+    await save({ planSummaryHtml: "<p></p>" });
+    expect(await columns()).toEqual({ plan_summary: "", plan_summary_html: null });
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your plan", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Getting ready at")).toHaveCount(0);
+    await expect(next).toContainText("Write to me here with anything that changes.");
+    await expect(next).not.toContainText("Your plan is below.");
+  });
+
+  test("a plan whose HTML no longer matches its text (a rollback, an older page) shows the text in the portal and starts the editor from it", async ({
+    adminRequest,
+    adminPage,
+    portalPage,
+  }) => {
+    const p = await newProject(adminRequest, "stale plan");
+    const sentinel = `STALEPLANHTML${Date.now()}`;
+    const text = "Getting ready at the inn, as an older page saved it.";
+    await patchProject(p.id, { status: "proposal-sent" });
+    await seedPlan(p.id, { html: `<p>${sentinel} <strong>words</strong> the text no longer has.</p>`, text });
+
+    const page = await portalPage(p.email);
+    await page.goto(`/portal/projects/${p.id}`);
+    const plan = page.getByRole("region", { name: "Your plan" });
+    await expect(plan).toContainText(text);
+    await expect(plan).not.toContainText(sentinel);
+
+    await adminPage.goto(`/admin/projects/${p.id}?tab=details`);
+    const box = await editor(adminPage, "Plan summary");
+    await expect.poll(() => richText(box)).toBe(text);
+    expect(await richHtml(box)).not.toContain(sentinel);
+  });
+
+  test("a second photographer's page holds none of the plan's HTML, even in its inline payload, and no plan, and View as client draws the HTML plan with no Formatting toolbar", async ({
+    adminRequest,
+    adminPage,
+    portalPage,
+  }) => {
+    const p = await newProject(adminRequest, "plan shooter");
+    await patchProject(p.id, {
+      status: "scheduled",
+      status_history: [{ status: "new-inquiry" }, { status: "booked" }, { status: "scheduled" }],
+    });
+    // A sentinel in the HTML column alone: only the owner's and the client's
+    // reads select it.
+    const sentinel = `PLANHTMLSENTINEL${Date.now()}`;
+    await seedPlan(p.id, { html: `<p>${sentinel}</p>`, text: "Ceremony at four, portraits after." });
+    const second = stampedAddress("plan shooter");
+    const grant = await adminRequest.post("/api/admin/collaborators", {
+      data: { action: "add", projectId: p.id, email: second, sendInvite: false },
+    });
+    expect(grant.status()).toBe(200);
+
+    const page = await portalPage(second);
+    await page.goto(`/portal/projects/${p.id}`);
+    expect(await page.content()).not.toContain(sentinel);
+    await expect(page.getByRole("region", { name: "Call sheet" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your plan", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Ceremony at four")).toHaveCount(0);
+
+    // The plan as Julian formatted it, its text matching, for View as client.
+    await seedPlan(p.id, { html: "<p>Ceremony at <strong>four</strong>, portraits after.</p>" });
+    await adminPage.goto(`/admin/projects/${p.id}/client`);
+    await expect(adminPage.getByText("Viewing as the client")).toBeVisible();
+    const plan = adminPage.getByRole("region", { name: "Your plan" });
+    await expect(plan).toContainText("Ceremony at four, portraits after.");
+    await expect(plan.locator("strong", { hasText: "four" })).toBeVisible();
+    await noRichBox(adminPage);
   });
 });
 

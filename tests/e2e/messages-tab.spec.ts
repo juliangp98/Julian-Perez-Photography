@@ -12,9 +12,11 @@ import {
   type NewProjectOptions,
 } from "./support/test-store";
 import { JULIAN, seedEmailInquiry } from "./support/inbound";
-import { act, opened, openRow, rowOn, thread, threadStatus } from "./support/thread";
+import { act, opened, openComposeBar, openRow, rowOn, thread, threadStatus } from "./support/thread";
+import { appendRich, editor, holdEditor, preMountBox, richHtml, richText, writeRich } from "./support/rich-text";
 import { projectDisplayName } from "../../src/lib/project-name";
 import { RELEASED_DETAIL, SNIPPET_CHARS, snippetOf, STRANGER_DETAIL } from "../../src/lib/message-visibility";
+import { parseRich, textOf } from "../../src/lib/rich-text";
 import { shouldAutoRun, type SavedThreadSummary, type ThreadSummaryResult } from "../../src/lib/ai/thread-summary";
 
 // The owner's Messages tab on a project page: the thread newest first, each
@@ -33,7 +35,9 @@ import { shouldAutoRun, type SavedThreadSummary, type ThreadSummaryResult } from
 // itself in this browser tab (fixtures.ts), so only the tests about the
 // automatic first run turn that off, and each of them waits for its POST
 // /api/admin/ai answer before it ends. Body text is read in a row's opened
-// part, since its closed line repeats the body's start.
+// part, since its closed line repeats the body's start. Compose's Email body
+// is rich text: it is read as the text the server stores (richText) or its
+// canonical HTML (richHtml), and written by typing (writeRich, appendRich).
 
 // The models aren't named here: another shard's cron spec moves the run's
 // choice for a while, so a 413 is scripted for every model ("*"), and the
@@ -118,7 +122,11 @@ async function addMany(
 
 const composeToggle = (page: Page) => page.getByRole("button", { name: "Write email", exact: true });
 const headerWriteEmail = (page: Page) => page.getByRole("link", { name: "Write email", exact: true });
+// The Email body: the editor's text box, which carries the id Reply focuses.
 const emailBody = (page: Page) => page.locator("#compose-body");
+// The same box once its editor has mounted (the bar open).
+const mountedBody = (page: Page) => editor(page, "Email body");
+const bodyText = (page: Page) => richText(emailBody(page));
 const templatePicker = (page: Page) => page.getByRole("combobox", { name: "Email template" });
 const nextStep = (page: Page) => page.getByRole("region", { name: "Next step" });
 const projectTabs = (page: Page) => page.getByRole("navigation", { name: "Project" });
@@ -131,6 +139,42 @@ async function closeComposeBar(page: Page) {
     if ((await toggle.getAttribute("aria-expanded")) !== "false") await toggle.click({ timeout: 2_000 });
     await expect(toggle).toHaveAttribute("aria-expanded", "false", { timeout: 1_000 });
   }).toPass({ timeout: 60_000 });
+}
+
+// Picks a template, again until the panel has woken up and fills it.
+async function pickTemplate(page: Page, id: string, fills: string) {
+  await expect(async () => {
+    await templatePicker(page).selectOption("");
+    await templatePicker(page).selectOption(id);
+    await expect.poll(() => bodyText(page), { timeout: 1_000 }).toContain(fills);
+  }).toPass();
+}
+
+// Answers every send Compose posts from now on as lost (a 502), so nothing
+// goes, and keeps the send key each one carried.
+async function lostSends(page: Page): Promise<string[]> {
+  const keys: string[] = [];
+  await page.route("**/api/admin/send-email", async (route) => {
+    keys.push((route.request().postDataJSON() as { idempotencyKey: string }).idempotencyKey);
+    await route.fulfill({ status: 502, contentType: "text/plain", body: "Bad gateway" });
+  });
+  return keys;
+}
+
+// Presses Send and waits until its post went and the panel says it didn't go.
+async function sendLost(page: Page, keys: string[]) {
+  const panel = page.locator("#compose");
+  const before = keys.length;
+  await panel.getByRole("button", { name: "Send to client" }).click();
+  await expect.poll(() => keys.length).toBe(before + 1);
+  await expect(panel.getByRole("alert").filter({ hasText: "Couldn't send. Try again." })).toBeVisible();
+}
+
+// Away to the Overview tab and back to Messages, so the panel mounts again.
+async function awayAndBack(page: Page) {
+  await projectTabs(page).getByRole("link", { name: "Overview", exact: true }).click();
+  await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
+  await projectTabs(page).getByRole("link", { name: "Messages", exact: true }).click();
 }
 
 // Presses Reply on a row while the bar is closed, again until the page
@@ -456,6 +500,27 @@ test.describe("with the test store", () => {
       await expect(lineTwo(row)).toHaveText(`To: You · ${snippet}`);
     });
 
+    test("an HTML row's closed line reads its words, with no host and no address", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const p = await newProject(request, "HTML snippet");
+      const html =
+        '<p>HTML-SNIPPET Here\'s <a href="https://links.example.com/proposal">your proposal</a>, with <strong>every</strong> detail.</p><ul><li>First look at two</li></ul>';
+      // A Compose send as the site keeps it: the HTML, and the text derived
+      // from it, which holds the address.
+      await addMessage(p.id, { direction: "out", toAddr: p.email, bodyHtml: html, sentAt: at(1) });
+      await addMessage(p.id, { direction: "in", toAddr: JULIAN, body: "HTML-SNIPPET-NEWER Thanks!", sentAt: at(2) });
+
+      await page.goto(tabOf(p.id));
+      const row = rowOn(page, "HTML-SNIPPET Here");
+      await expect(details(row)).toHaveJSProperty("open", false);
+      const snippet = snippetOf(textOf(parseRich(html), "words"));
+      expect(snippet).toContain("HTML-SNIPPET Here's your proposal, with every detail.");
+      expect(snippet).not.toMatch(/links\.example\.com|https?:|\(/);
+      await expect(lineTwo(row)).toHaveText(`To: E2E · ${snippet}`);
+    });
+
     test("Expand all opens every row, then Collapse all closes them", async ({ adminRequest: request, adminPage: page }) => {
       const p = await newProject(request, "Expand all");
       for (let i = 1; i <= 3; i++) {
@@ -643,10 +708,34 @@ test.describe("with the test store", () => {
       await page.goto(tabOf(p.id));
       const url = page.url();
       await pressReply(page, rowOn(page, "REPLY-LAST"));
+      await mountedBody(page);
       await expect(emailBody(page)).toBeFocused();
       await expect(templatePicker(page)).toHaveValue("");
       await expect(page.getByRole("heading", { name: "Compose email" })).toBeVisible();
       expect(page.url()).toBe(url);
+    });
+
+    test("Reply before the editor mounts, its code held back longer than any fixed wait, puts the focus in #compose-body once it mounts", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const p = await clientWroteLast(request, "Reply before mount");
+      const release = await holdEditor(page);
+      await page.goto(tabOf(p.id));
+      await pressReply(page, rowOn(page, "REPLY-LAST"));
+      // The editor's code was asked for and is held: the field shows its box
+      // from before the editor mounts, which has nothing to focus.
+      await expect.poll(() => release.seen(), { timeout: 60_000 }).toBeGreaterThan(0);
+      await expect(preMountBox(page.locator("#compose"))).toBeVisible();
+      await expect(emailBody(page)).toHaveCount(0);
+      // Longer than any fixed wait the page might use in place of a request.
+      await page.waitForTimeout(3_000);
+      await expect(emailBody(page)).toHaveCount(0);
+
+      release();
+      await expect(emailBody(page)).toBeFocused({ timeout: 60_000 });
+      await expect(emailBody(page)).toHaveAttribute("contenteditable", "true");
+      await expect(preMountBox(page.locator("#compose"))).toHaveCount(0);
     });
 
     test("Reply with an email kept on a template keeps it as typed and focuses its text", async ({
@@ -656,19 +745,18 @@ test.describe("with the test store", () => {
       const p = await clientWroteLast(request, "Reply kept");
       const typed = "Hi,\n\nKEPT-REPLY The proposal, in my words.\n\nJulian";
       await page.goto(`${pageOf(p.id)}?compose=proposal`);
-      await emailBody(page).fill(typed);
+      await writeRich(await mountedBody(page), typed);
       // Kept while the page stays loaded: another tab, then Messages again.
-      await projectTabs(page).getByRole("link", { name: "Overview", exact: true }).click();
-      await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
-      await projectTabs(page).getByRole("link", { name: "Messages", exact: true }).click();
+      await awayAndBack(page);
       await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
-      await expect(emailBody(page)).toHaveValue(typed);
+      await mountedBody(page);
+      await expect.poll(() => bodyText(page)).toBe(typed);
       await closeComposeBar(page);
 
       const url = page.url();
       await pressReply(page, rowOn(page, "REPLY-LAST"));
       await expect(emailBody(page)).toBeFocused();
-      await expect(emailBody(page)).toHaveValue(typed);
+      await expect.poll(() => bodyText(page)).toBe(typed);
       await expect(templatePicker(page)).toHaveValue("proposal");
       expect(page.url()).toBe(url);
     });
@@ -681,6 +769,7 @@ test.describe("with the test store", () => {
       await page.goto(tabOf(p.id, "&show=client"));
       const filtered = page.url();
       await pressReply(page, rowOn(page, "REPLY-LAST"));
+      await mountedBody(page);
       await expect(emailBody(page)).toBeFocused();
       expect(page.url()).toBe(filtered);
       await expect(filters(page).getByRole("link", { name: /^From the client/ })).toHaveAttribute("aria-current", "page");
@@ -1040,7 +1129,9 @@ test.describe("with the test store", () => {
       await expect(panel.getByRole("heading", { name: "Their inquiry" })).toBeVisible();
       await expect(templatePicker(page)).toHaveValue("inquiry-reply");
       await hydrated(page);
-      const prefill = await emailBody(page).inputValue();
+      await mountedBody(page);
+      await expect.poll(() => bodyText(page)).toContain("The easiest next step is a quick 15-20 minute call");
+      const prefill = await bodyText(page);
       // A mark on the text box, which a remounted panel wouldn't have.
       await emailBody(page).evaluate((el) => el.setAttribute("data-e2e-mounted", "before"));
       const nav = filters(page);
@@ -1054,7 +1145,7 @@ test.describe("with the test store", () => {
       await expect(nav.getByRole("link", { name: /^From the client/ })).toHaveAttribute("aria-current", "page");
       await expect.poll(() => drawn(page, tags)).not.toContain("HANDOFF-JULIAN");
       await expect(emailBody(page)).toHaveAttribute("data-e2e-mounted", "before");
-      await expect(emailBody(page)).toHaveValue(prefill);
+      expect(await bodyText(page)).toBe(prefill);
       await expect(templatePicker(page)).toHaveValue("inquiry-reply");
       await expect(panel.getByRole("heading", { name: "Their inquiry" })).toBeVisible();
       await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
@@ -1118,12 +1209,11 @@ test.describe("with the test store", () => {
 
       const typed = "Hi,\n\nKEPT-BAR A proposal in my words.\n\nJulian";
       await page.goto(`${pageOf(p.id)}?compose=proposal`);
-      await emailBody(page).fill(typed);
-      await projectTabs(page).getByRole("link", { name: "Overview", exact: true }).click();
-      await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
-      await projectTabs(page).getByRole("link", { name: "Messages", exact: true }).click();
+      await writeRich(await mountedBody(page), typed);
+      await awayAndBack(page);
       await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
-      await expect(emailBody(page)).toHaveValue(typed);
+      await mountedBody(page);
+      await expect.poll(() => bodyText(page)).toBe(typed);
     });
 
     test("on the tab with nothing kept, the header's Write email opens the bar in view and the address ends #compose", async ({
@@ -1174,6 +1264,143 @@ test.describe("with the test store", () => {
       await expect(page).toHaveURL(/\?compose=inquiry-reply#compose$/);
       await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
       await expect(templatePicker(page)).toHaveValue("inquiry-reply");
+    });
+
+    test("the bar closed, then opened: the editor kept its content, never mounted again", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const p = await newProject(request, "Bar keeps text");
+      await page.goto(tabOf(p.id));
+      await openComposeBar(page);
+      const body = await mountedBody(page);
+      const typed = "Hi,\n\nBAR-KEPT Still writing this one.\n\nJulian";
+      await writeRich(body, typed);
+      // A mark on the text box, which a remounted editor wouldn't have.
+      await body.evaluate((el) => el.setAttribute("data-e2e-mounted", "before"));
+      await closeComposeBar(page);
+      await expect(body).toBeHidden();
+      await openComposeBar(page);
+      await expect(body).toBeVisible();
+      await expect(body).toHaveAttribute("data-e2e-mounted", "before");
+      await expect.poll(() => richText(body)).toBe(typed);
+    });
+
+    test("text filled by the code fires no change: a fresh template pick leaves Compose untouched under a new send key, and the AI fill and a chip change mark it touched under a new send key", async ({
+      adminRequest: request,
+      adminPage: page,
+      fakes,
+    }) => {
+      const p = await newProject(request, "Filled by code");
+      const planner = stampedAddress("planner");
+      const panel = page.locator("#compose");
+      const keys = await lostSends(page);
+      await page.goto(tabOf(p.id));
+      await openComposeBar(page);
+      await mountedBody(page);
+
+      // A template picked fresh, then picked fresh again: a new key each time,
+      // and nothing kept, so the bar starts closed on coming back and Compose
+      // opens afresh.
+      await pickTemplate(page, "discovery-invite", "A quick 15-20 minute call");
+      await sendLost(page, keys);
+      await pickTemplate(page, "discovery-invite", "A quick 15-20 minute call");
+      await sendLost(page, keys);
+      expect(keys[1]).not.toBe(keys[0]);
+      await awayAndBack(page);
+      await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
+      await openComposeBar(page);
+      await expect(templatePicker(page)).toHaveValue("");
+
+      // A chip added: a new key, and the email is kept, chip and all.
+      await mountedBody(page);
+      await pickTemplate(page, "discovery-invite", "A quick 15-20 minute call");
+      await sendLost(page, keys);
+      await panel.getByRole("textbox", { name: "Cc", exact: true }).fill(planner);
+      await panel.getByRole("button", { name: "Add", exact: true }).click();
+      await expect(panel.getByRole("button", { name: `Remove ${planner}` })).toBeVisible();
+      await sendLost(page, keys);
+      expect(keys[3]).not.toBe(keys[2]);
+      await awayAndBack(page);
+      await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
+      await expect(templatePicker(page)).toHaveValue("discovery-invite");
+      await expect(panel.getByRole("button", { name: `Remove ${planner}` })).toBeVisible();
+
+      // Another template, picked fresh, then the AI's draft put in: a new key,
+      // and the draft is what's kept.
+      await mountedBody(page);
+      await pickTemplate(page, "planning-kickoff", "time to plan");
+      await sendLost(page, keys);
+      await fakes.script({
+        replies: ["Subject: Planning your wedding\n\nHi E2E,\n\nAI-FILLED Shall we plan the day this week?\n\nJulian"],
+      });
+      await panel.getByRole("button", { name: "Draft with AI" }).click();
+      await expect.poll(() => bodyText(page), { timeout: 60_000 }).toContain("AI-FILLED Shall we plan the day this week?");
+      await sendLost(page, keys);
+      expect(keys[5]).not.toBe(keys[4]);
+      await awayAndBack(page);
+      await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
+      await expect(templatePicker(page)).toHaveValue("planning-kickoff");
+      await mountedBody(page);
+      await expect.poll(() => bodyText(page)).toContain("AI-FILLED Shall we plan the day this week?");
+      expect(new Set(keys).size).toBe(keys.length);
+    });
+
+    test("a kept email after a remount comes back as the same HTML under the same send key, and a change makes a new one", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const p = await newProject(request, "Kept remount");
+      const keys = await lostSends(page);
+      await page.goto(`${pageOf(p.id)}?compose=discovery-invite`);
+      const body = await mountedBody(page);
+      await expect.poll(() => richText(body)).toContain("A quick 15-20 minute call");
+      // A line of Julian's, a word of it bold, beside the template's named links.
+      await appendRich(body, "\n\nKEPT-REMOUNT See you ");
+      await page.keyboard.press("ControlOrMeta+B");
+      await page.keyboard.type("Saturday");
+      await page.keyboard.press("ControlOrMeta+B");
+      await page.keyboard.type(".");
+      await expect.poll(() => richHtml(body)).toContain("<p>KEPT-REMOUNT See you <strong>Saturday</strong>.</p>");
+      const html = await richHtml(body);
+      await sendLost(page, keys);
+
+      await awayAndBack(page);
+      await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
+      const again = await mountedBody(page);
+      await expect.poll(() => richHtml(again)).toBe(html);
+      await sendLost(page, keys);
+      expect(keys[1]).toBe(keys[0]);
+
+      // Changed: a new email under a new key.
+      await appendRich(again, " Thanks!");
+      await expect.poll(() => richText(again)).toContain("KEPT-REMOUNT See you Saturday. Thanks!");
+      await sendLost(page, keys);
+      expect(keys[2]).not.toBe(keys[0]);
+    });
+
+    test("a kept template reopened through the picker, the chips unchanged, its body holding a list, comes back as the kept HTML under the same send key", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const p = await newProject(request, "Kept list");
+      const keys = await lostSends(page);
+      await page.goto(tabOf(p.id));
+      await openComposeBar(page);
+      const body = await mountedBody(page);
+      await pickTemplate(page, "planning-kickoff", "time to plan");
+      await writeRich(body, "Hi,\n\nFor Saturday:\n- First look at two\n- Portraits at four\n\nJulian");
+      await expect.poll(() => richHtml(body)).toContain("<ul><li>First look at two</li><li>Portraits at four</li></ul>");
+      const html = await richHtml(body);
+      await sendLost(page, keys);
+
+      // Another template looked at, then this one picked again.
+      await pickTemplate(page, "questionnaire-reminder", "finishing the form");
+      expect(await richText(body)).not.toContain("First look at two");
+      await templatePicker(page).selectOption("planning-kickoff");
+      await expect.poll(() => richHtml(body)).toBe(html);
+      await sendLost(page, keys);
+      expect(keys[1]).toBe(keys[0]);
     });
   });
 
@@ -1707,6 +1934,8 @@ test.describe("with the test store", () => {
       await portal.goto(portalOf(p.id));
       await expect(thread(portal)).toBeVisible();
       await expect(portal.locator("#thread-status")).toHaveCount(0);
+      // With the box's editor mounted: a named textbox.
+      await editor(portal, "Write to Julian");
       expect(await axe(portal, 'section[aria-labelledby="messages-heading"]')).toEqual([]);
     });
   });

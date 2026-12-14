@@ -4,17 +4,17 @@ The house rules for this site, and what enforces each one. `AGENTS.md` covers th
 
 ## One definition per thing
 
-Shared logic lives in `src/lib`, shared UI in `src/components/ui`. Before writing a helper, a label map, a formatter or a component, look for the one that exists. Labels come from `src/lib/labels.ts` and `src/lib/client-status.ts`, dates and phone numbers from `src/lib/field-format.ts`, service names and nouns from `src/lib/services-data.ts`, and the site's own address (`SITE_URL`) from `src/lib/site-settings-data.ts`.
+Shared logic lives in `src/lib`, shared UI in `src/components/ui`. Before writing a helper, a label map, a formatter or a component, look for the one that exists. Labels come from `src/lib/labels.ts` and `src/lib/client-status.ts`, dates and phone numbers from `src/lib/field-format.ts`, service names and nouns from `src/lib/services-data.ts`, the site's own address (`SITE_URL`) from `src/lib/site-settings-data.ts`, and the words a link reads as from `LINK_WORDS` in `labels.ts`. Formatted writing is handled by `src/lib/rich-text.ts`: parsing HTML, its text form, text to HTML, comparing two values, and the one link rule (`isSafeHref`) that the editor, the server's cleaner and the renderer share.
 
 ## The UI kit first
 
-- Buttons and button-styled links: `Button` (variants `primary`, `secondary`, `ghost`, `danger`, `text`; `loading` for in-flight states).
-- The line after an action: `FormStatus`. Every action confirms itself there rather than counting on the refreshed page to show it worked. Copying: `CopyButton` or `CopyField`. Status chips: `Badge`.
+- Buttons and button-styled links: `Button` (variants `primary`, `secondary`, `ghost`, `danger`, `text`; `loading` for in-flight states; `size="icon"` for a square icon button, and `pressed` for a toggle, the only way to set `aria-pressed`).
+- The line after an action: `FormStatus`. Every action confirms itself there rather than counting on the refreshed page to show it worked. Copying: `CopyButton` (given `html`, it copies HTML and text together) or `CopyField`. Stored writing (a message, the plan) is drawn by `RichText`, never as raw HTML. Status chips: `Badge`.
 - Boxes: `Panel` (with `tone`), `CalloutCard`, `RailCard`.
-- Form controls: the `fields/` components; every dropdown is `Select` or `SelectField`.
+- Form controls: the `fields/` components; every dropdown is `Select` or `SelectField`, and every box that takes formatting is `RichTextField`.
 - Colors come from the theme tokens (`text-muted`, `border-border`, `text-accent`, `text-danger`, ...), never hex values or `[var(--...)]` classes.
 
-`tests/e2e/style-system.spec.ts` fails on a raw `<select>`, hard-coded colors, `[var(--...)]` color classes, retired pieces and columns (in `src/` and `supabase/schema.sql`), the site's address written outside `site-settings-data.ts`, an em dash in what the AI is told (`src/lib/ai/` and the routes under `src/app/api/admin/`, `assist/` and `concierge/`), a constant-time compare outside `src/lib/secret-match.ts`, Authentication-Results read outside `src/lib/email/inbound.ts`, a private Blob store's host spelled outside `src/lib/uploads.ts`, an upload with `access: "public"` anywhere in `src/`, a stored file's address put straight into a link (`href={doc.url}` and its usual names; a file is linked through `fileHref`, which opens it at `/files/<projectId>/<key>`), and any route `loading.tsx` (on this Next version a loading boundary makes `router.refresh()` drop updates after an action).
+`tests/e2e/style-system.spec.ts` fails on a raw `<select>`, hard-coded colors, `[var(--...)]` color classes, retired pieces and columns (in `src/` and `supabase/schema.sql`), the site's address written outside `site-settings-data.ts`, an em dash in what the AI is told (`src/lib/ai/` and the routes under `src/app/api/admin/`, `assist/` and `concierge/`), a constant-time compare outside `src/lib/secret-match.ts`, Authentication-Results read outside `src/lib/email/inbound.ts`, a private Blob store's host spelled outside `src/lib/uploads.ts`, an upload with `access: "public"` anywhere in `src/`, a stored file's address put straight into a link (`href={doc.url}` and its usual names; a file is linked through `fileHref`, which opens it at `/files/<projectId>/<key>`), any route `loading.tsx` (on this Next version a loading boundary makes `router.refresh()` drop updates after an action), `@tiptap` imported outside `fields/RichTextEditor.tsx`, `dangerouslySetInnerHTML` anywhere but around `JSON.stringify` (JSON-LD), `sanitize-html` outside `src/lib/email/mail-html.ts`, `htmlparser2` outside `src/lib/rich-text.ts`, `mail-html` or `inbound` imported under `src/components` or from a `"use client"` file, a writing surface (Compose, the portal's message box, the project form, the journal draft) without `RichTextField`, a `<textarea>` in Compose or the project form, and the portal's box importing `AssistedTextarea`.
 
 ## One feature, one job
 
@@ -34,7 +34,7 @@ Addresses on the site's domains are Cloudflare Email Routing rules forwarding to
 
 ## Tests and errors
 
-Every new route, page or data flow gets a Playwright spec in `tests/e2e/`, built on `tests/e2e/support/fixtures.ts` (signed-in requests, the `fakes` fixture for provider calls). Specs never reach a real provider. Catch blocks on server paths call `Sentry.captureException(err, { tags: { route, stage } })`, at `level: "warning"` for side effects that don't fail the request.
+Every new route, page or data flow gets a Playwright spec in `tests/e2e/`, built on `tests/e2e/support/fixtures.ts` (signed-in requests, the `fakes` fixture for provider calls). Specs never reach a real provider. A spec that writes in a `RichTextField` uses `tests/e2e/support/rich-text.ts`: it finds the box by its role, edits a filled body in place (`appendRich`, `replaceInRich`) and reads it as the text the server stores (`richText`), never with `fill`, `toHaveValue` or `getByPlaceholder`. Catch blocks on server paths call `Sentry.captureException(err, { tags: { route, stage } })`, at `level: "warning"` for side effects that don't fail the request.
 
 ## Commits
 

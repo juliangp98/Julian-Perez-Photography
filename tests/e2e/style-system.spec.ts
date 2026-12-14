@@ -6,8 +6,9 @@ import { test, expect } from "@playwright/test";
 // once. A file scan, no browser: one dropdown control, colors only from the
 // theme tokens, the retired patterns, routes and columns stay gone, the site's
 // address and its reply-time promise live in one place, a stored file is
-// linked only through the file route, and what the AI is told carries no em
-// dashes.
+// linked only through the file route, what the AI is told carries no em
+// dashes, and writing goes through the one rich-text field, with Tiptap, the
+// HTML libraries and the server's mail code each kept where they belong.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -27,6 +28,14 @@ function offenders(pattern: RegExp, allowed: string[] = []) {
   return files
     .filter((f) => !allowed.includes(f.path) && pattern.test(f.code))
     .map((f) => f.path);
+}
+
+// One file's scanned code, failing when the file isn't there, so a rule about
+// it can't pass because it moved.
+function fileAt(path: string) {
+  const file = files.find((f) => f.path === path);
+  expect(file, `${path} is where the rule expects it`).toBeDefined();
+  return file!;
 }
 
 test("the site's address is written once, as SITE_URL", () => {
@@ -131,4 +140,62 @@ test("no em dashes in what the AI is told", () => {
 test("no route loading boundaries", () => {
   const boundaries = files.map((f) => f.path).filter((p) => /^src\/app\/.*loading\.tsx$/.test(p));
   expect(boundaries, "a loading.tsx breaks router.refresh() after actions").toEqual([]);
+});
+
+// ── Writing ──
+//
+// Writing is held as HTML, cleaned on the server and drawn through React
+// elements. Tiptap loads only with the editor, raw HTML reaches a page only
+// as JSON-LD, each HTML library has one home, nothing the browser runs
+// imports the server's mail code (sanitize-html, node:crypto, postal-mime come
+// with it), and each screen that writes uses the kit's RichTextField.
+
+const RICH_EDITOR = "src/components/ui/fields/RichTextEditor.tsx";
+const MAIL_HTML = "src/lib/email/mail-html.ts";
+const RICH_TEXT = "src/lib/rich-text.ts";
+const WRITING_SURFACES = [
+  "src/components/admin/ComposeEmail.tsx",
+  "src/components/messages/PortalMessageBox.tsx",
+  "src/components/admin/AdminProjectEditForm.tsx",
+  "src/components/admin/ai/CopyDrafter.tsx",
+];
+
+test("Tiptap is imported only by the rich-text editor", () => {
+  expect(offenders(/["']@tiptap\//, [RICH_EDITOR])).toEqual([]);
+  expect(fileAt(RICH_EDITOR).code).toMatch(/["']@tiptap\/react["']/);
+});
+
+test("raw HTML goes into a page only as JSON-LD, around JSON.stringify", () => {
+  expect(offenders(/dangerouslySetInnerHTML(?!\s*=\s*\{\{\s*__html:\s*JSON\.stringify\()/)).toEqual([]);
+});
+
+test("sanitize-html is imported only in mail-html.ts, and htmlparser2 only in rich-text.ts", () => {
+  expect(offenders(/["']sanitize-html(?:\/[^"']*)?["']/, [MAIL_HTML])).toEqual([]);
+  expect(offenders(/["']htmlparser2(?:\/[^"']*)?["']/, [RICH_TEXT])).toEqual([]);
+  expect(fileAt(MAIL_HTML).code).toMatch(/["']sanitize-html["']/);
+  expect(fileAt(RICH_TEXT).code).toMatch(/["']htmlparser2["']/);
+});
+
+test("no component, client file or rich-text.ts imports mail-html or inbound", () => {
+  const serverMail = /["'](?:@\/lib\/email\/|(?:\.\.?\/)+(?:lib\/)?(?:email\/)?)(?:mail-html|inbound)["']/;
+  const isClient = (code: string) => /^\s*["']use client["']/.test(code);
+  const browserSide = files.filter((f) => f.path.startsWith("src/components/") || isClient(f.code) || f.path === RICH_TEXT);
+  // The scan reads what it should: the kit's field, a client file outside
+  // src/components, and rich-text.ts.
+  expect(browserSide.map((f) => f.path)).toEqual(
+    expect.arrayContaining(["src/components/ui/fields/RichTextField.tsx", "src/app/error.tsx", RICH_TEXT]),
+  );
+  expect(isClient(fileAt("src/app/error.tsx").code)).toBe(true);
+  expect(browserSide.filter((f) => serverMail.test(f.code)).map((f) => f.path)).toEqual([]);
+});
+
+test("every screen that writes uses RichTextField: no <textarea in Compose or the project form, and no AssistedTextarea in the portal box", () => {
+  for (const path of WRITING_SURFACES) {
+    expect(fileAt(path).code, path).toMatch(/import RichTextField from "@\/components\/ui\/fields\/RichTextField"/);
+    expect(fileAt(path).code, path).toMatch(/<RichTextField\b/);
+  }
+  for (const path of ["src/components/admin/ComposeEmail.tsx", "src/components/admin/AdminProjectEditForm.tsx"]) {
+    expect(fileAt(path).code, path).not.toMatch(/<textarea\b/);
+  }
+  expect(fileAt("src/components/messages/PortalMessageBox.tsx").code).not.toMatch(/\bAssistedTextarea\b/);
 });

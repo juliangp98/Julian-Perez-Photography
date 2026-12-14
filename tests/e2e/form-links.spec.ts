@@ -1,6 +1,8 @@
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { formKeyFor as key } from "./support/auth-secret";
 import { newProject, patchProject } from "./support/test-store";
+import { sentTo } from "./support/inbound";
+import { editor, richLinks, richText } from "./support/rich-text";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 
 // A project's form links and the emails that carry them. The questionnaire
@@ -9,7 +11,20 @@ import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 // the key matches, so their email and phone never ride in an address. Every
 // email before the shoot asks for the questionnaire while it isn't back, how
 // to pay shows only while an invoice is open, and the planning call is the
-// one for the service.
+// one for the service. Compose fills each link token as a named link: the
+// words LINK_WORDS gives it (with a capital where it starts a line) going to
+// the token's address. The body is read as the text the server stores for it
+// (richText: "words: address" alone on a line, "words (address)" beside other
+// words) and as its links (richLinks), never as the editor's own text.
+
+// The questionnaire line's words before its link, to the couple alone.
+const KEYED_NUDGE =
+  "When you have a few minutes, there's one thing that helps me prepare, and it's already filled in with what I have:";
+
+const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The questionnaire's address with the project's key, whatever the origin.
+const keyedForm = (id: string) => new RegExp(`/questionnaire/weddings\\?project=${id}&key=${key(id)}$`);
 
 test.describe("form links against the test store", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
@@ -59,29 +74,96 @@ test.describe("form links against the test store", () => {
     await expect(page.getByLabel(/^Email/).first()).toHaveValue(email);
   });
 
-  test("every email before the shoot asks for the questionnaire while it isn't back", async ({
+  test("every email before the shoot asks for the questionnaire while it isn't back: the sentence as text, the planning questionnaire linked to the keyed address", async ({
     adminRequest,
     adminPage: page,
   }) => {
     const p = await newProject(adminRequest, `Nudge ${Date.now()}`);
-    const body = page.getByLabel("Email body");
     await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
-    await expect(body).toHaveValue(/the planning questionnaire helps me prepare, and it's already filled in with what I have: /);
-    await expect(body).toHaveValue(new RegExp(`/questionnaire/weddings\\?project=${p.id}&key=${key(p.id)}`));
-    // No address in it.
-    await expect(body).not.toHaveValue(new RegExp(encodeURIComponent(p.email)));
+    const body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain(`\n\n${KEYED_NUDGE} the planning questionnaire (`);
+    // Only its last words link, to the form with the project's key.
+    expect((await richLinks(body)).filter((l) => l.href.includes("/questionnaire/"))).toEqual([
+      { words: "the planning questionnaire", href: expect.stringMatching(keyedForm(p.id)) },
+    ]);
+    // No address in it, in the text or in any link.
+    const text = await richText(body);
+    for (const address of [p.email, encodeURIComponent(p.email)]) {
+      expect(text).not.toContain(address);
+      for (const link of await richLinks(body)) expect(link.href).not.toContain(address);
+    }
 
     // Back: the line is left out, with its blank line. (The same address with
     // its #compose is a same-page jump, so the page is reloaded.)
     await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name }) });
     await page.reload();
-    await expect(body).not.toHaveValue(/planning questionnaire helps me prepare/);
-    await expect(body).not.toHaveValue(/\n\n\n/);
+    const back = await editor(page, "Email body");
+    await expect.poll(() => richText(back)).toContain("Here's everything in full:");
+    expect(await richText(back)).not.toContain("one thing that helps me prepare");
+    expect(await richText(back)).not.toMatch(/\n\n\n/);
+    expect((await richLinks(back)).filter((l) => l.href.includes("/questionnaire/"))).toEqual([]);
 
     // A service with no questionnaire never asks.
     const pet = await newProject(adminRequest, `Pet ${Date.now()}`, { serviceType: "pet" });
     await page.goto(`/admin/projects/${pet.id}?compose=inquiry-reply#compose`);
-    await expect(body).not.toHaveValue(/planning questionnaire/);
+    const petBody = await editor(page, "Email body");
+    await expect.poll(() => richText(petBody)).toContain("The easiest next step is a quick 15-20 minute call");
+    expect(await richText(petBody)).not.toContain("one thing that helps me prepare");
+    expect((await richLinks(petBody)).map((l) => l.words)).not.toContain("the planning questionnaire");
+  });
+
+  test("a template with link tokens fills as link nodes with the map's words and the token's address, a link alone on its line starting with a capital", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const p = await newProject(adminRequest, `Named ${Date.now()}`);
+    const proposal = "https://links.example.com/named-proposal";
+    await patchProject(p.id, {
+      documents: [{ id: "pr", type: "proposal", label: "Proposal", url: proposal, uploadedBy: "julian" }],
+    });
+    const call = siteSettingsFallback.calls.discoveryCall.url;
+    await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
+    const body = await editor(page, "Email body");
+    await expect.poll(() => richLinks(body)).toContainEqual({ words: "Your proposal", href: proposal });
+    const links = await richLinks(body);
+    // Alone on their lines, after a lead-in: a capital.
+    expect(links).toContainEqual({ words: "A quick call", href: call });
+    // After the line's own words: none.
+    expect(links.filter((l) => l.href.includes("/questionnaire/"))).toEqual([
+      { words: "the planning questionnaire", href: expect.stringMatching(keyedForm(p.id)) },
+    ]);
+    // The service's gallery of work, when it has one, reads the same way.
+    for (const gallery of links.filter((l) => /gallery of my work/i.test(l.words))) {
+      expect(gallery.words).toBe("A gallery of my work");
+    }
+    // The text the server stores: each link alone on its line as "words:
+    // address", and never the address on its own.
+    const text = await richText(body);
+    expect(text).toContain(`\nHere's everything in full:\nYour proposal: ${proposal}\n`);
+    expect(text).toContain(`I'm always happy to talk again too:\nA quick call: ${call}\n`);
+    expect(text).not.toMatch(new RegExp(`(?:^|\\n)${esc(proposal)}`));
+  });
+
+  test("a link token with no value shows as [proposalUrl] text, not a link, and the send is blocked", async ({
+    adminRequest,
+    adminPage: page,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, `No link ${Date.now()}`);
+    await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
+    const body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain("\nHere's everything in full:\n[proposalUrl]\n");
+    expect((await richLinks(body)).map((l) => l.words)).not.toContain("Your proposal");
+
+    await page.getByRole("button", { name: "Send to client" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Fill these in first: " })).toContainText("[proposalUrl]");
+    // The route refuses the same in the HTML Compose posts.
+    const res = await adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, subject: "Your proposal", bodyHtml: "<p>Here's everything in full:<br>[proposalUrl]</p>" },
+    });
+    expect(res.status()).toBe(422);
+    expect((await res.json()).error).toBe("Fill these in first: [proposalUrl].");
+    expect(sentTo(await fakes.calls("resend"), p.email)).toEqual([]);
   });
 
   test("how to pay shows only while an invoice is open, and the planning call fits the service", async ({
@@ -90,34 +172,60 @@ test.describe("form links against the test store", () => {
   }) => {
     const p = await newProject(adminRequest, `Pay ${Date.now()}`);
     await patchProject(p.id, { payment_method: "zelle", status: "booked" });
-    const body = page.getByLabel("Email body");
     const zelle = siteSettingsFallback.paymentInstructions.zelle;
     await page.goto(`/admin/projects/${p.id}?compose=contract-deposit#compose`);
-    await expect(body).not.toHaveValue(new RegExp(zelle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    let body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain("Sign here: ");
+    expect(await richText(body)).not.toContain(zelle);
     await patchProject(p.id, {
       documents: [{ id: "inv-1", type: "invoice", label: "Retainer", url: "https://pay.example.com/r", addedAt: new Date().toISOString() }],
     });
     await page.reload();
-    await expect(body).toHaveValue(new RegExp(zelle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain(zelle);
+    // The invoice reads as its words, after the line's own.
+    expect(await richLinks(body)).toContainEqual({ words: "your invoice", href: "https://pay.example.com/r" });
 
-    // The timeline call for a wedding, the planning call for a newborn session.
+    // The timeline call for a wedding, the planning call for a newborn
+    // session, each alone on its line.
     await page.goto(`/admin/projects/${p.id}?compose=planning-kickoff#compose`);
-    await expect(body).toHaveValue(new RegExp(siteSettingsFallback.calls.weddingTimelineCall.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    body = await editor(page, "Email body");
+    await expect
+      .poll(() => richLinks(body))
+      .toContainEqual({ words: "The timeline call", href: siteSettingsFallback.calls.weddingTimelineCall.url });
     const newborn = await newProject(adminRequest, `Newborn ${Date.now()}`, { serviceType: "newborn" });
     await page.goto(`/admin/projects/${newborn.id}?compose=planning-kickoff#compose`);
-    await expect(body).toHaveValue(new RegExp(siteSettingsFallback.calls.planningCall.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    body = await editor(page, "Email body");
+    await expect
+      .poll(() => richLinks(body))
+      .toContainEqual({ words: "The planning call", href: siteSettingsFallback.calls.planningCall.url });
   });
 
-  test("Compose and the send route refuse anything left in brackets", async ({ adminRequest, adminPage: page, fakes }) => {
+  test("Compose and the send route refuse anything left in brackets, written as text or as HTML", async ({
+    adminRequest,
+    adminPage: page,
+    fakes,
+  }) => {
     const p = await newProject(adminRequest, `Brackets ${Date.now()}`);
     const res = await adminRequest.post("/api/admin/send-email", {
       data: { projectId: p.id, subject: "Hello", body: "Hi [firstName], see [the gallery](https://x.example.com)." },
     });
     expect(res.status()).toBe(422);
     expect((await res.json()).error).toBe("Fill these in first: [firstName], [the gallery].");
+    // The same as HTML, as Compose posts it: the link written out as text,
+    // and a link whose words are in brackets.
+    for (const bodyHtml of [
+      "<p>Hi [firstName], see [the gallery](https://x.example.com).</p>",
+      '<p>Hi [firstName], see <a href="https://x.example.com">[the gallery]</a>.</p>',
+    ]) {
+      const html = await adminRequest.post("/api/admin/send-email", { data: { projectId: p.id, subject: "Hello", bodyHtml } });
+      expect(html.status(), bodyHtml).toBe(422);
+      expect((await html.json()).error, bodyHtml).toBe("Fill these in first: [firstName], [the gallery].");
+    }
     expect((await fakes.calls("resend")).filter((c) => c.path === "/emails" && [c.body?.to].flat().includes(p.email))).toEqual([]);
 
     await page.goto(`/admin/projects/${p.id}?compose=inquiry-reply#compose`);
+    await editor(page, "Email body");
     await page.getByRole("button", { name: "Send to client" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "Fill these in first: [A line or two answering something specific they shared.]." })).toBeVisible();
   });

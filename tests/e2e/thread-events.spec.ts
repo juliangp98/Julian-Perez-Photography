@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import type { ThreadPeople } from "../../src/lib/email/thread-mail";
 import {
   inShow,
+  messageBody,
   needsAttention,
   RECEIVED_FILES_DAYS,
   RELEASED_DETAIL,
@@ -409,6 +410,31 @@ test.describe("a row's snippet", () => {
     expect(snippetOf("  ")).toBe("");
     expect(snippetOf(undefined)).toBe("");
     expect(snippetOf("One two three four", 10)).toBe("One two t…");
+  });
+
+  test("a row written as HTML reads each link by its words, never its address or host, and a reply whose HTML still holds its quote reads its text", () => {
+    const html =
+      '<p>Here\'s <a href="https://julianperezphotography.com/files/p1/proposal.pdf">your proposal</a> and <a href="https://maps.example.test/barn">the map</a>.</p><ul><li>Saturday at <strong>four</strong></li></ul>';
+    for (const kind of ["compose", "portal"] as const) {
+      // The text kept beside it names each address, which the line never shows.
+      const row = messageBody({
+        kind,
+        bodyText: "Here's your proposal (https://julianperezphotography.com/files/p1/proposal.pdf) and the map (https://maps.example.test/barn).\n- Saturday at four",
+        bodyHtml: html,
+      });
+      expect(row.snippet, kind).toBe("Here's your proposal and the map. - Saturday at four");
+    }
+    // Apple Mail's "On … wrote:" line kept in the HTML: the text cut above it.
+    const reply = messageBody({
+      kind: "reply",
+      bodyText: "Sounds good.",
+      bodyHtml: "<p>Sounds good.</p><p>On Mon, Dec 7, 2026 at 10:00 AM Julian wrote:</p><blockquote><p>Shall we meet Tuesday?</p></blockquote>",
+    });
+    expect(reply.snippet).toBe("Sounds good.");
+    // A row with no HTML reads as snippetOf reads its text.
+    expect(messageBody({ kind: "reply", bodyText: "See the map <https://maps.example.test/barn> today." }).snippet).toBe(
+      "See the map today.",
+    );
   });
 });
 

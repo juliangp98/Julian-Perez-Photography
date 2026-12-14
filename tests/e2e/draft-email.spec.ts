@@ -14,12 +14,16 @@ import {
 } from "./support/test-store";
 import { seedEmailInquiry } from "./support/inbound";
 import { opened, openComposeBar, rowOn } from "./support/thread";
+import { editor, replaceInRich, richText } from "./support/rich-text";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
-import { portfolioLines, turnaroundLine } from "../../src/lib/services-data";
+import { portfolioLines, services, turnaroundLine } from "../../src/lib/services-data";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
 import { GMAIL_AUTOMATIC_DETAIL } from "../../src/lib/email/gmail-match";
+import { linkNode, serializeRich } from "../../src/lib/rich-text";
+import { cutMarked, linkRegistry, markLinks, registerOwnLinks, resolveDraft, type OwnLinks } from "../../src/lib/email/link-markers";
+import { LINK_WORDS } from "../../src/lib/labels";
 
 // AI email drafting (/api/admin/draft-email). On a project the owner asks for
 // a draft from a pipeline template, or with none, a reply in the
@@ -38,6 +42,15 @@ import { GMAIL_AUTOMATIC_DETAIL } from "../../src/lib/email/gmail-match";
 // couple, so their writing leaves the draft. With someone in Cc (`cc: true`),
 // the form links carry no key and the questionnaire lines don't promise a
 // filled-in form.
+//
+// Links reach the model as markers ("[[proposal]]"), each listed with the
+// words it reads as, and never as addresses; addresses Julian wrote (the
+// steer, the plan, the payment line) are numbered link-1 to link-8, named by
+// their host. Nothing the client wrote can form a marker. The answer comes
+// back as cleaned HTML (`bodyHtml`) with its text (`body`): each offered
+// marker a named link, a capital where a line, a sentence or the subject
+// starts, and anything else ("[[unknown]]", an address it wasn't given)
+// "[link]", which Compose won't send.
 //
 // No project has the id "p1", so a well-formed signed-in request is accepted
 // but no-ops (`drafted: false`) without calling a provider.
@@ -87,6 +100,38 @@ async function asNewest<T>(rowIds: string[], run: () => Promise<T>): Promise<T> 
 const withoutSamples = (prompt: string) =>
   prompt.replace(/Emails Julian actually sent other clients recently[\s\S]*?(?=\nRules for this draft:)/, "");
 
+// What the route answers: no draft (with a reason, for a reply), or the
+// draft's subject, its text and its cleaned HTML.
+type Drafted = { ok: boolean; drafted: boolean; reason?: string; subject?: string; body?: string; bodyHtml?: string };
+
+const ask = async (request: APIRequestContext, data: Record<string, unknown>): Promise<Drafted> => {
+  const res = await draft(request, data);
+  expect(res.status(), await res.text()).toBe(200);
+  return (await res.json()) as Drafted;
+};
+
+// A link as the draft's HTML writes it (the canonical form the cleaner keeps).
+const anchor = (href: string, words: string) => serializeRich([linkNode(href, words)]);
+
+const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+
+// How often a piece of text appears.
+const count = (text: string | undefined, piece: string) => (text ?? "").split(piece).length - 1;
+
+// A marker left whole and nothing else: no "[[" opens anything but one.
+const BROKEN_MARKER = /\[\[(?![A-Za-z0-9][A-Za-z0-9-]*\]\])/;
+
+// Compose's send of a draft as it stands: refused, with nothing sent, while
+// "[link]" or another "[…]" is left to fill in. The project has no thread
+// yet, so the draft's own subject is the one typed.
+async function expectSendBlocked(request: APIRequestContext, projectId: string, d: Drafted) {
+  const res = await request.post("/api/admin/send-email", {
+    data: { projectId, subject: d.subject, bodyHtml: d.bodyHtml, idempotencyKey: randomUUID() },
+  });
+  expect(res.status()).toBe(422);
+  expect((await res.json()).error).toMatch(/^Fill these in first: .*\[link\]/);
+}
+
 test("draft-email: rejects an unauthenticated request", async ({ request }) => {
   const res = await request.post("/api/admin/draft-email", {
     headers: { "x-forwarded-for": "10.99.9.1" },
@@ -129,6 +174,25 @@ test("draft-email: only addresses the model was given survive", () => {
   expect(neutraliseLinks("https://site.example/portal/projects/1/x", allowed)).toBe("[link]");
 });
 
+// The payment line comes from the shared site settings, so no project can
+// seed one; the drafter's steps are run here in its order: each address
+// marked, the line cut to its 300 characters (the drafter's CAP.payment),
+// then the markers left numbered.
+test("draft-email: a payment line with an address across its 300-character cut keeps a whole marker that resolves to the full address", () => {
+  const registry = linkRegistry({});
+  const own: OwnLinks = new Map();
+  const address = `https://pay.example/${"q".repeat(80)}`;
+  const payment = `${"Pay by bank transfer. ".repeat(13).slice(0, 280)} ${address} thanks`;
+  expect(payment.indexOf(address)).toBeLessThan(300);
+  expect(payment.indexOf(address) + address.length).toBeGreaterThan(300);
+  const [line] = registerOwnLinks([cutMarked(markLinks(payment, registry, own), 300)], registry, own, { cap: 8 });
+  expect(line.endsWith(" [[link-1]] thanks")).toBe(true);
+  expect(line).not.toMatch(BROKEN_MARKER);
+  expect(registry.get("link-1")).toEqual({ href: address, words: "pay.example", keepCase: true });
+  const { html } = resolveDraft("You can pay here: [[link-1]]", registry, ["link-1"]);
+  expect(html).toBe(`<p>You can pay here: ${anchor(address, "pay.example")}</p>`);
+});
+
 test("draft-email: the answer's subject is read however it's marked", () => {
   expect(parseDraft("Subject: Hello\n\nHi,\n\nBody.", "Fallback")).toEqual({ subject: "Hello", body: "Hi,\n\nBody." });
   expect(parseDraft("Here's the email:\n\n**Subject:** Hello\n\nHi,", "Fallback")).toEqual({ subject: "Hello", body: "Hi," });
@@ -169,7 +233,7 @@ test("draft-email: a column the store doesn't have yet is recognised by name", (
 test.describe("with the test store", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
-  test("the model never gets the client's email, phone or the link's key, and the draft keeps the keyed link", async ({
+  test("the model gets the questionnaire as its marker, never the client's email, phone or a link's address, and the draft links the keyed address, its key once, as it does that address written out", async ({
     adminRequest: request,
     fakes,
     baseURL,
@@ -179,43 +243,59 @@ test.describe("with the test store", () => {
       data: { email, clientName: "E2E Draft", phone: "(703) 555-0142", serviceType: "weddings", force: true },
     });
     const { id } = await created.json();
-
-    // The model answers with the questionnaire link exactly as it was given it.
+    const key = formKeyFor(id);
     const bare = `${baseURL}/questionnaire/weddings?project=${id}`;
-    await fakes.script({ replies: [`Subject: Planning your wedding\n\nHi,\n\nThe questionnaire is here: ${bare}\n\nJulian`] });
-    const res = await draft(request, { projectId: id, templateId: "planning-kickoff" });
-    expect(res.status()).toBe(200);
-    const drafted = await res.json();
+    const keyed = `${bare}&key=${key}`;
+
+    // The model answers with the questionnaire's marker, as it was given it.
+    await fakes.script({ replies: ["Subject: Planning your wedding\n\nHi,\n\nThe questionnaire is here: [[questionnaire]]\n\nJulian"] });
+    const drafted = await ask(request, { projectId: id, templateId: "planning-kickoff" });
     expect(drafted.drafted).toBe(true);
 
-    // What went to the provider: the form's address, without its key or any of
-    // the contact details (the questionnaire line carries the link too).
+    // What went to the provider: the marker with its words, and no address of
+    // the form's (keyed or not) or any of the contact details.
     const sent = JSON.stringify((await fakes.calls("ai")).map((c) => c.body));
-    expect(sent).toContain(bare);
+    expect(sent).toContain('- [[questionnaire]] reads \\"the planning questionnaire\\"');
+    expect(sent).not.toContain(`project=${id}`);
     expect(sent).not.toContain("key=");
     expect(sent).not.toContain(email);
     expect(sent).not.toContain(encodeURIComponent(email));
     expect(sent).not.toContain("555-0142");
     expect(sent).not.toContain("5550142");
 
-    // What comes back to Compose: the keyed link, which opens the form with
-    // their details, and still carries none of them.
-    const key = formKeyFor(id);
-    expect(drafted.body).toContain(`${bare}&key=${key}`);
+    // What comes back to Compose: the questionnaire named, linked to the keyed
+    // address, which opens the form with their details, and still carries
+    // none of them.
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>The questionnaire is here: ${anchor(keyed, LINK_WORDS.questionnaire)}</p><p>Julian</p>`,
+    );
+    expect(drafted.body).toBe(`Hi,\n\nThe questionnaire is here: ${LINK_WORDS.questionnaire} (${keyed})\n\nJulian`);
+    expect(count(drafted.body, "key=")).toBe(1);
+    expect(count(drafted.bodyHtml, "key=")).toBe(1);
     expect(drafted.body).not.toContain(encodeURIComponent(email));
 
     // The questionnaire line in a template the client gets before the shoot
-    // carries the link too, without its key on the way to the model.
+    // carries the marker too.
     await fakes.script({
-      replies: [`Subject: Your wedding inquiry\n\nHi,\n\nThe planning questionnaire helps me prepare: ${bare}\n\nJulian`],
+      replies: ["Subject: Your wedding inquiry\n\nHi,\n\nThere's one thing that helps me prepare: [[questionnaire]]\n\nJulian"],
     });
-    const before = (await fakes.calls("ai")).length;
-    const reply = await draft(request, { projectId: id, templateId: "inquiry-reply" });
-    const replied = await reply.json();
+    let before = (await fakes.calls("ai")).length;
+    const replied = await ask(request, { projectId: id, templateId: "inquiry-reply" });
     const asked = JSON.stringify((await fakes.calls("ai")).slice(before).map((c) => c.body));
-    expect(asked).toContain(`already filled in with what I have: ${bare}`);
+    expect(asked).toContain("there's one thing that helps me prepare, and it's already filled in with what I have: [[questionnaire]]");
     expect(asked).not.toContain("key=");
-    expect(replied.body).toContain(`${bare}&key=${key}`);
+    expect(replied.bodyHtml).toContain(anchor(keyed, LINK_WORDS.questionnaire));
+    expect(count(replied.bodyHtml, "key=")).toBe(1);
+
+    // The keyed address written out (the model never sees it, but may echo a
+    // paste) is one link showing itself, its key once.
+    await fakes.script({ replies: [`Subject: The form\n\nHi,\n\nHere it is: ${keyed}\n\nJulian`] });
+    before = (await fakes.calls("ai")).length;
+    const raw = await ask(request, { projectId: id, templateId: "planning-kickoff" });
+    expect(raw.bodyHtml).toBe(`<p>Hi,</p><p>Here it is: ${anchor(keyed, keyed)}</p><p>Julian</p>`);
+    expect(raw.body).toBe(`Hi,\n\nHere it is: ${keyed}\n\nJulian`);
+    expect(count(raw.body, "key=")).toBe(1);
+    expect(await sentSince(fakes, before)).not.toContain("key=");
   });
 
   test("what the client said on the call shapes the draft; Julian's own notes and the budget never reach it", async ({
@@ -407,14 +487,17 @@ test.describe("with the test store", () => {
     expect(prompt).toContain("Julian's steer for this draft: Check in about the date");
   });
 
-  test("the questionnaire: its link while it isn't back, its answers once it is", async ({ adminRequest: request, fakes, baseURL }) => {
+  test("the questionnaire: its link's marker while it isn't back, its answers once it is", async ({ adminRequest: request, fakes, baseURL }) => {
     const p = await newProject(request, "Draft questionnaire");
     const bare = `${baseURL}/questionnaire/weddings?project=${p.id}`;
     let since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [REPLY] });
     await draft(request, { projectId: p.id, templateId: "proposal-follow-up" });
     let [prompt] = await promptsSince(fakes, since);
-    expect(prompt).toContain(`Planning questionnaire: not back yet. Its link: ${bare}`);
+    expect(prompt).toContain(
+      `Planning questionnaire: not back yet. Its link:\n- [[questionnaire]] reads "${LINK_WORDS.questionnaire}"`,
+    );
+    expect(prompt).not.toContain(bare);
     expect(prompt).toContain("ask for the questionnaire once, briefly");
 
     // An email that closes the project doesn't ask.
@@ -445,7 +528,7 @@ test.describe("with the test store", () => {
     }
   });
 
-  test("payment facts only while an invoice is open", async ({ adminRequest: request, fakes }) => {
+  test("payment facts only while an invoice is open, its link as a marker", async ({ adminRequest: request, fakes }) => {
     const p = await newProject(request, "Draft payment");
     await patchProject(p.id, { status: "booked", payment_method: "zelle" });
     let since = (await fakes.calls("ai")).length;
@@ -453,7 +536,8 @@ test.describe("with the test store", () => {
     await draft(request, { projectId: p.id, templateId: "payment-reminder" });
     let [prompt] = await promptsSince(fakes, since);
     expect(prompt).not.toContain("Pay by Zelle");
-    expect(prompt).not.toContain("Open invoice");
+    expect(prompt).not.toContain("Payment (an invoice is open)");
+    expect(prompt).not.toContain("[[invoice]]");
 
     await patchProject(p.id, {
       documents: [{ id: "inv-1", type: "invoice", label: "Retainer", url: "https://pay.example.com/r1", uploadedBy: "julian", dueAt: "2099-01-15" }],
@@ -462,30 +546,280 @@ test.describe("with the test store", () => {
     await fakes.script({ replies: [REPLY] });
     await draft(request, { projectId: p.id, templateId: "payment-reminder" });
     [prompt] = await promptsSince(fakes, since);
-    expect(prompt).toContain("Open invoice: https://pay.example.com/r1");
-    expect(prompt).toContain("How this client is paying: Pay by Zelle.");
+    expect(prompt).toContain(`Payment (an invoice is open):\n- [[invoice]] reads "${LINK_WORDS.invoice}"`);
+    expect(prompt).toContain("- How this client is paying: Pay by Zelle.");
+    expect(prompt).not.toContain("pay.example.com");
   });
 
-  test("the draft keeps only links it was given, puts the form's key back, and reads a subject however it's marked", async ({
+  test("markup and script from the model are shown as text, single brackets, braces and a markdown link stay to fill in, an address it was given is a link showing itself and one it wasn't reads [link], so the send is blocked", async ({
     adminRequest: request,
     fakes,
     baseURL,
   }) => {
     const p = await newProject(request, "Draft links");
-    const bare = `${baseURL}/questionnaire/weddings?project=${p.id}`;
     const portal = `${baseURL}/portal/projects/${p.id}`;
     await fakes.script({
       replies: [
-        `Here's the email:\n\n**Subject:** Your planning\n\nHi,\n\nYour portal: ${portal}\nThe form: ${bare}\nSome inspiration: https://made-up.example.com/ideas.\n\nJulian`,
+        `Here's the email:\n\n**Subject:** Your planning\n\nHi,\n\nYour portal: ${portal}\nSome inspiration: https://made-up.example.com/ideas.\n<a href="https://evil.example/x">click</a> <script>steal()</script>\nAlso [proposal], {{proposalUrl}} and [the gallery](https://made-up.example.com/g).\n\nJulian`,
       ],
     });
-    const drafted = await (await draft(request, { projectId: p.id, templateId: "planning-kickoff" })).json();
+    const drafted = await ask(request, { projectId: p.id, templateId: "planning-kickoff" });
+    // A subject however it's marked.
     expect(drafted.subject).toBe("Your planning");
-    expect(drafted.body.startsWith("Hi,")).toBe(true);
-    expect(drafted.body).toContain(`Your portal: ${portal}`);
-    expect(drafted.body).toMatch(new RegExp(`The form: ${bare.replace(/[.?]/g, "\\$&")}&key=[0-9a-f]{16}`));
-    expect(drafted.body).toContain("Some inspiration: [link].");
-    expect(drafted.body).not.toContain("made-up.example.com");
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>Your portal: ${anchor(portal, portal)}<br>Some inspiration: [link].<br>&lt;a href="[link]"&gt;click&lt;/a&gt; &lt;script&gt;steal()&lt;/script&gt;<br>Also [proposal], {{proposalUrl}} and [the gallery]([link]).</p><p>Julian</p>`,
+    );
+    expect(drafted.body).toBe(
+      `Hi,\n\nYour portal: ${portal}\nSome inspiration: [link].\n<a href="[link]">click</a> <script>steal()</script>\nAlso [proposal], {{proposalUrl}} and [the gallery]([link]).\n\nJulian`,
+    );
+    for (const gone of ["made-up.example.com", "evil.example"]) {
+      expect(drafted.body).not.toContain(gone);
+      expect(drafted.bodyHtml).not.toContain(gone);
+    }
+    await expectSendBlocked(request, p.id, drafted);
+  });
+
+  test("a marker in the answer is a link with the map's words and the registry's address, a capital where a line, a sentence or the subject starts, and the subject reads its words unlinked", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft markers");
+    const proposal = `https://docs.example.com/proposal-${p.id}.pdf`;
+    await patchProject(p.id, {
+      status: "proposal-sent",
+      documents: [{ id: "pr", type: "proposal", label: "Proposal", url: proposal, uploadedBy: "julian" }],
+    });
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({
+      replies: [
+        "Subject: [[proposal]] for your day\n\nHi,\n\nI attached [[proposal]] and [[ Proposal ]] again.\n\nHere it is:\n[[proposal]]\n\nThanks. [[proposal]] has the details.\n\nJulian",
+      ],
+    });
+    const drafted = await ask(request, { projectId: p.id, templateId: "proposal-follow-up" });
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain(`- [[proposal]] reads "${LINK_WORDS.proposal}"`);
+    expect(prompt).not.toContain(proposal);
+
+    const words = LINK_WORDS.proposal;
+    expect(drafted.subject).toBe(`${capital(words)} for your day`);
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>I attached ${anchor(proposal, words)} and ${anchor(proposal, words)} again.</p><p>Here it is:<br>${anchor(proposal, capital(words))}</p><p>Thanks. ${anchor(proposal, capital(words))} has the details.</p><p>Julian</p>`,
+    );
+    expect(drafted.body).toBe(
+      `Hi,\n\nI attached ${words} (${proposal}) and ${words} (${proposal}) again.\n\nHere it is:\n${capital(words)}: ${proposal}\n\nThanks. ${capital(words)} (${proposal}) has the details.\n\nJulian`,
+    );
+  });
+
+  test("a marker the request didn't offer reads [link] and blocks the send: an unknown key, the contract before there is one, an invoice none is open for, the discovery call once booked, and a thank-you call before the agreement is signed", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const calls = siteSettingsFallback.calls;
+    const p = await newProject(request, "Draft offered");
+    const reply =
+      "Subject: Planning\n\nHi,\n\n[[book-a-planning-call]] is open, or [[discovery-call]].\nSee [[contract]], [[made-up]] and [[invoice]].\n\nJulian";
+    const asked = async (status: string) => {
+      await patchProject(p.id, { status });
+      await fakes.script({ replies: [reply] });
+      return ask(request, { projectId: p.id, instructions: "Check in about planning the day" });
+    };
+    const rest = "<br>See [link], [link] and [link].</p><p>Julian</p>";
+
+    // Signed: the thank-you calls are offered (the planning call under its
+    // Studio label, which keeps its case), the discovery call isn't.
+    const signed = await asked("contract-signed");
+    expect(signed.bodyHtml).toBe(`<p>Hi,</p><p>${anchor(calls.planningCall.url, calls.planningCall.label)} is open, or [link].${rest}`);
+
+    // Booked: neither.
+    const booked = await asked("booked");
+    expect(booked.bodyHtml).toBe(`<p>Hi,</p><p>[link] is open, or [link].${rest}`);
+    expect(booked.body).toBe("Hi,\n\n[link] is open, or [link].\nSee [link], [link] and [link].\n\nJulian");
+    await expectSendBlocked(request, p.id, booked);
+
+    // Still talking: the discovery call, and no thank-you call yet.
+    const talking = await asked("in-conversation");
+    expect(talking.bodyHtml).toBe(`<p>Hi,</p><p>[link] is open, or ${anchor(calls.discoveryCall.url, LINK_WORDS["discovery-call"])}.${rest}`);
+  });
+
+  test("an address pasted into the steer is offered as [[link-1]], named by its host cut to 60 characters, eight at most with the ninth reading [link], and [[link-1]] starting a line keeps its host's case", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft steer links");
+    const long = `https://${"a".repeat(40)}.${"b".repeat(30)}.example/map`;
+    const host60 = `${"a".repeat(40)}.${"b".repeat(19)}`;
+    const addresses = [long, ...Array.from({ length: 8 }, (_, i) => `https://s${i + 2}.example/page`)];
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: ["Subject: Links\n\nHi,\n\n[[link-1]] has the map.\nAlso [[link-8]] and [[link-9]].\n\nJulian"] });
+    const drafted = await ask(request, { projectId: p.id, instructions: `Send ${addresses.join(" ")} please` });
+
+    const [prompt] = await promptsSince(fakes, since);
+    const markers = Array.from({ length: 8 }, (_, i) => `[[link-${i + 1}]]`).join(" ");
+    expect(prompt).toContain(`Julian's steer for this draft: Send ${markers} [link] please`);
+    expect(prompt).toContain(`- [[link-1]] reads "${host60}"`);
+    for (let n = 2; n <= 8; n++) expect(prompt).toContain(`- [[link-${n}]] reads "s${n}.example"`);
+    expect(prompt).not.toContain("[[link-9]]");
+    for (const address of addresses) expect(prompt, address).not.toContain(address);
+
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>${anchor(long, host60)} has the map.<br>Also ${anchor(addresses[7], "s8.example")} and [link].</p><p>Julian</p>`,
+    );
+  });
+
+  test("an address cut out of the plan isn't offered, and one the cut would split is marked whole first, so the draft links the full address", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft plan links");
+    const across = `https://plan-across.example/${"p".repeat(60)}`;
+    const plan = `${"x".repeat(780)} ${across} ${"y".repeat(100)} https://plan-cut.example/z`;
+    // Written out, the address runs across the plan's 800-character cut.
+    expect(plan.indexOf(across)).toBeLessThan(800);
+    expect(plan.indexOf(across) + across.length).toBeGreaterThan(800);
+    await patchProject(p.id, { plan_summary: plan });
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: ["Subject: The plan\n\nHi,\n\nThe plan: [[link-1]]\n\nJulian"] });
+    const drafted = await ask(request, { projectId: p.id, instructions: "Mention the plan" });
+
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toMatch(/Plan summary \(the client sees it in their portal\): x{780} \[\[link-1\]\] y+…/);
+    expect(prompt).toContain('- [[link-1]] reads "plan-across.example"');
+    expect(prompt).not.toContain(across);
+    expect(prompt).not.toContain("plan-cut.example");
+    expect(prompt).not.toContain("[[link-2]]");
+    expect(withoutSamples(prompt)).not.toMatch(BROKEN_MARKER);
+
+    expect(drafted.bodyHtml).toBe(`<p>Hi,</p><p>The plan: ${anchor(across, "plan-across.example")}</p><p>Julian</p>`);
+    expect(drafted.body).toBe(`Hi,\n\nThe plan: plan-across.example (${across})\n\nJulian`);
+    expect(drafted.body).not.toMatch(/…|%E2%80%A6/);
+  });
+
+  test("two tokens on one address are one entry with the first one's words, and a link over 300 characters is offered as a marker", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft shared link");
+    const shared = `https://photos.example.com/${p.id}`;
+    const proposal = `https://docs.example.com/${"p".repeat(400)}`;
+    await patchProject(p.id, {
+      status: "delivered",
+      documents: [
+        { id: "hl", type: "highlights", label: "Highlights", url: shared, uploadedBy: "julian" },
+        { id: "gl", type: "gallery", label: "Gallery", url: shared, uploadedBy: "julian" },
+        { id: "pr", type: "proposal", label: "Proposal", url: proposal, uploadedBy: "julian" },
+      ],
+    });
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({
+      replies: ["Subject: Your gallery\n\nHi,\n\nYour photos: [[highlights]], or [[gallery]].\nThe proposal again:\n[[proposal]]\n\nJulian"],
+    });
+    const drafted = await ask(request, { projectId: p.id, templateId: "gallery-delivery" });
+
+    const [prompt] = await promptsSince(fakes, since);
+    expect(count(prompt, `- [[highlights]] reads "${LINK_WORDS.highlights}"`)).toBe(1);
+    expect(prompt).not.toContain("[[gallery]]");
+    expect(prompt).toContain(`- [[proposal]] reads "${LINK_WORDS.proposal}"`);
+    expect(prompt).not.toContain(shared);
+    expect(prompt).not.toContain("docs.example.com");
+
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>Your photos: ${anchor(shared, LINK_WORDS.highlights)}, or [link].<br>The proposal again:<br>${anchor(proposal, capital(LINK_WORDS.proposal))}</p><p>Julian</p>`,
+    );
+  });
+
+  test("the package's inclusions reach the model as '- ' lines and come back as a list, '- ' lines in the text", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const mini = services.find((s) => s.slug === "weddings")?.packages.find((pkg) => pkg.name === "Mini");
+    expect(mini?.inclusions.length).toBeGreaterThan(1);
+    const lines = mini!.inclusions.map((i) => `- ${i}`).join("\n");
+    const p = await newProject(request, "Draft inclusions");
+    await patchProject(p.id, { package: "Mini" });
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [`Subject: Your proposal\n\nHi,\n\nFor what you described, I'd recommend Mini:\n${lines}\n\nJulian`] });
+    const drafted = await ask(request, { projectId: p.id, templateId: "proposal" });
+
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain(`What the package includes:\n${lines}`);
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>For what you described, I'd recommend Mini:</p><ul>${mini!.inclusions.map((i) => `<li>${i}</li>`).join("")}</ul><p>Julian</p>`,
+    );
+    expect(drafted.body).toBe(`Hi,\n\nFor what you described, I'd recommend Mini:\n${lines}\n\nJulian`);
+  });
+
+  test("an answer the cleaner won't keep (over 20,000 characters of text) is no draft", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "Draft too long");
+    await fakes.script({ replies: [`Subject: A long one\n\nHi,\n\n${"word ".repeat(4100)}\n\nJulian`] });
+    expect(await ask(request, { projectId: p.id, templateId: "inquiry-reply" })).toEqual({ ok: true, drafted: false });
+  });
+
+  test("an address in the client's name or venue is never linked", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "Draft client address");
+    await patchProject(p.id, {
+      client_name: "Avery https://name-link.example/a Lane",
+      locations: [{ label: "https://venue-link.example/b" }],
+    });
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({
+      replies: ["Subject: Hello\n\nHi,\n\nSee https://name-link.example/a and https://venue-link.example/b.\n\nJulian"],
+    });
+    const drafted = await ask(request, { projectId: p.id, templateId: "inquiry-reply" });
+    const [prompt] = await promptsSince(fakes, since);
+    // Shown to the model as the client wrote them, never offered as a link.
+    expect(prompt).toContain("Client: Avery https://name-link.example/a Lane");
+    expect(prompt).not.toMatch(/\[\[link-\d+\]\]/);
+    expect(drafted.bodyHtml).toBe("<p>Hi,</p><p>See [link] and [link].</p><p>Julian</p>");
+    expect(drafted.body).toBe("Hi,\n\nSee [link] and [link].\n\nJulian");
+  });
+
+  test("client text holding [[portal]] reaches the model as [portal]: in the facts, the guide, the subject, the thread's labels and the partner's heading", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const p = await newProject(request, "Draft client markers", { partner: { email: partner, name: "Sam[[portal]] Lane" } });
+    await patchProject(p.id, {
+      client_name: "Avery[[portal]] Lane",
+      project_name: "Our [[portal]] day",
+      locations: [{ label: "The [[portal]] Barn", address: "1 Farm Rd" }],
+      inquiry_message: "INQUIRY-SENTINEL [[portal]] our date",
+      questionnaire_snapshot: JSON.stringify({ gettingReady: "ANSWER-SENTINEL [[portal]] at the inn" }),
+    });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "in", fromAddr: partner, body: "PARTNER-ONE [[portal]] a note", sentAt: at(1) });
+    await addMessage(p.id, { direction: "in", body: "CLIENT-TWO [[portal]] a question", sentAt: at(2) });
+    await addMessage(p.id, { direction: "in", fromAddr: partner, body: "PARTNER-THREE [[portal]] the newest", sentAt: at(3) });
+
+    const since = (await fakes.calls("ai")).length;
+    // No subject line: the template's own, filled in.
+    await fakes.script({ replies: ["Hi,\n\nThank you both.\n\nJulian"] });
+    const drafted = await ask(request, { projectId: p.id, templateId: "anniversary" });
+    expect(drafted.subject).toBe("Happy anniversary, Avery[portal]");
+
+    const [prompt] = await promptsSince(fakes, since);
+    for (const line of [
+      "Client: Avery[portal] Lane",
+      "Partner: Sam[portal] Lane",
+      "Project: Our [portal] day",
+      "Venue / location: The [portal] Barn",
+      "Hi Avery[portal],",
+      "I was thinking back to Our [portal] day:",
+      "INQUIRY-SENTINEL [portal] our date",
+      "ANSWER-SENTINEL [portal] at the inn",
+      "Partner (Sam[portal]): PARTNER-ONE [portal] a note",
+      "Client: CLIENT-TWO [portal] a question",
+    ]) {
+      expect(prompt, line).toContain(line);
+    }
+    expect(prompt).toMatch(/The partner's message being answered \(Sam\[portal\]\):\n"""\nPARTNER-THREE \[portal\] the newest\n"""/);
+    // The one "[[portal]]" is the site's own, in the list of links.
+    expect(prompt).toContain(`- [[portal]] reads "${LINK_WORDS.portal}"`);
+    const outsideTheList = withoutSamples(prompt)
+      .split("\n")
+      .filter((line) => !line.startsWith("- [["))
+      .join("\n");
+    expect(outsideTheList).not.toContain("[[portal]]");
   });
 
   test("a reply that isn't drafted says why: Julian answered, the inquiry waits, or the client hasn't written", async ({
@@ -810,7 +1144,7 @@ test.describe("with the test store", () => {
     expect(sent).not.toContain(localPart);
   });
 
-  test("with someone in Cc, the questionnaire link goes to the model and comes back without its key, and no line promises a filled-in form", async ({
+  test("the questionnaire's marker is its keyed address for the couple alone and the bare one with someone in Cc, in the text and the HTML, and no line promises a filled-in form", async ({
     adminRequest: request,
     fakes,
     baseURL,
@@ -819,54 +1153,59 @@ test.describe("with the test store", () => {
     const key = formKeyFor(p.id);
     const bare = `${baseURL}/questionnaire/weddings?project=${p.id}`;
     const keyed = `${bare}&key=${key}`;
-    const reply = `Subject: The form\n\nHi,\n\nHere it is: ${bare}\n\nJulian`;
+    const reply = "Subject: The form\n\nHi,\n\nHere it is: [[questionnaire]]\n\nJulian";
+    const named = (href: string) => `<p>Hi,</p><p>Here it is: ${anchor(href, LINK_WORDS.questionnaire)}</p><p>Julian</p>`;
 
-    // No Cc: the Planning kickoff reads as before, its link keyed on the way back.
+    // No Cc: the Planning kickoff's lead promises a filled-in form, and the
+    // marker comes back as the keyed address, its key once.
     let since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [reply] });
-    let drafted = await (await draft(request, { projectId: p.id, templateId: "planning-kickoff" })).json();
+    let drafted = await ask(request, { projectId: p.id, templateId: "planning-kickoff" });
     let [prompt] = await promptsSince(fakes, since);
-    expect(prompt).toContain(`It's already filled in with what I have: ${bare}`);
+    expect(prompt).toContain("It's already filled in with what I have: [[questionnaire]]");
     expect(await sentSince(fakes, since)).not.toContain("key=");
-    expect(drafted.body).toContain(`Here it is: ${keyed}\n`);
+    expect(drafted.bodyHtml).toBe(named(keyed));
+    expect(drafted.body).toBe(`Hi,\n\nHere it is: ${LINK_WORDS.questionnaire} (${keyed})\n\nJulian`);
+    expect(count(drafted.body, "key=")).toBe(1);
 
     // With a Cc: the template's lead is the unkeyed set's, nothing promises a
-    // filled-in form, and the link comes back bare.
+    // filled-in form, and the marker comes back as the bare address.
     since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [reply] });
-    drafted = await (await draft(request, { projectId: p.id, templateId: "planning-kickoff", cc: true })).json();
+    drafted = await ask(request, { projectId: p.id, templateId: "planning-kickoff", cc: true });
     expect(drafted.drafted).toBe(true);
     [prompt] = await promptsSince(fakes, since);
-    expect(prompt).toContain(`Here it is: ${bare}`);
+    expect(prompt).toContain("Here it is: [[questionnaire]]");
     expect(withoutSamples(prompt)).not.toContain("already filled in");
     expect(await sentSince(fakes, since)).not.toContain("key=");
-    expect(drafted.body).toContain(`Here it is: ${bare}\n`);
-    expect(drafted.body).not.toContain("key=");
+    expect(drafted.bodyHtml).toBe(named(bare));
+    expect(drafted.body).toBe(`Hi,\n\nHere it is: ${LINK_WORDS.questionnaire} (${bare})\n\nJulian`);
+    expect(`${drafted.body}${drafted.bodyHtml}`).not.toContain("key=");
 
-    // A keyed link pasted into the steer goes to the model bare, and the draft
-    // keeps it bare.
+    // A keyed link pasted into the steer is offered without its key, and the
+    // draft keeps it bare.
     since = (await fakes.calls("ai")).length;
-    await fakes.script({ replies: [reply] });
-    drafted = await (
-      await draft(request, { projectId: p.id, templateId: "planning-kickoff", cc: true, instructions: `Send them ${keyed} please` })
-    ).json();
+    await fakes.script({ replies: ["Subject: The form\n\nHi,\n\nHere it is: [[questionnaire]]\nOr [[link-1]].\n\nJulian"] });
+    drafted = await ask(request, { projectId: p.id, templateId: "planning-kickoff", cc: true, instructions: `Send them ${keyed} please` });
     const sent = await sentSince(fakes, since);
-    expect(sent).toContain(`Send them ${bare} please`);
+    expect(sent).toContain("Send them [[link-1]] please");
     expect(sent).not.toContain("key=");
-    expect(drafted.body).toContain(`Here it is: ${bare}\n`);
-    expect(drafted.body).not.toContain("key=");
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>Here it is: ${anchor(bare, LINK_WORDS.questionnaire)}<br>Or ${anchor(bare, "localhost")}.</p><p>Julian</p>`,
+    );
+    expect(`${drafted.body}${drafted.bodyHtml}`).not.toContain("key=");
 
-    // Any template's questionnaire nudge reads without the promise.
+    // Any template's questionnaire line reads without the promise.
     since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [REPLY] });
     await draft(request, { projectId: p.id, templateId: "inquiry-reply", cc: true });
     [prompt] = await promptsSince(fakes, since);
-    expect(prompt).toContain(`the planning questionnaire helps me prepare: ${bare}`);
+    expect(prompt).toContain("there's one thing that helps me prepare: [[questionnaire]]");
     expect(withoutSamples(prompt)).not.toContain("already filled in");
     expect(await sentSince(fakes, since)).not.toContain("key=");
   });
 
-  test("a questionnaire link pasted into the steer loses its key on the way, and comes back keyed once", async ({
+  test("a questionnaire link pasted into the steer reaches the model as a marker, never an address, and comes back keyed once", async ({
     adminRequest: request,
     fakes,
     baseURL,
@@ -876,32 +1215,58 @@ test.describe("with the test store", () => {
     const bare = `${baseURL}/questionnaire/weddings?project=${p.id}`;
     const keyed = `${bare}&key=${key}`;
     const since = (await fakes.calls("ai")).length;
-    await fakes.script({ replies: [`Subject: The form\n\nHi,\n\nHere it is: ${bare}\n\nJulian`] });
-    const drafted = await (
-      await draft(request, { projectId: p.id, templateId: "planning-kickoff", instructions: `Send them ${keyed} please` })
-    ).json();
+    await fakes.script({ replies: ["Subject: The form\n\nHi,\n\nHere it is: [[questionnaire]]\nOr [[link-1]].\n\nJulian"] });
+    // The keyed address is the questionnaire's own; the bare one is offered
+    // as Julian's, keyed for the couple.
+    const drafted = await ask(request, {
+      projectId: p.id,
+      templateId: "planning-kickoff",
+      instructions: `Send them ${keyed} or ${bare} please`,
+    });
     const sent = JSON.stringify((await fakes.calls("ai")).slice(since).map((c) => c.body));
-    expect(sent).toContain(`Send them ${bare} please`);
+    expect(sent).toContain("Send them [[questionnaire]] or [[link-1]] please");
     expect(sent).not.toContain("key=");
-    expect(drafted.body).toContain(`Here it is: ${keyed}\n`);
+    expect(sent).not.toContain(`project=${p.id}`);
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>Here it is: ${anchor(keyed, LINK_WORDS.questionnaire)}<br>Or ${anchor(keyed, "localhost")}.</p><p>Julian</p>`,
+    );
     expect(drafted.body).not.toContain(`${keyed}&key=`);
+    expect(count(drafted.body, "key=")).toBe(2);
   });
 
-  test("links the template carries survive the draft", async ({ adminRequest: request, fakes, baseURL }) => {
+  test("links the template carries survive the draft as named links", async ({ adminRequest: request, fakes, baseURL }) => {
     const calls = siteSettingsFallback.calls;
-    const cases: { status?: string; template: string; link: string }[] = [
-      { status: "delivered", template: "gallery-delivery", link: siteSettingsFallback.googleProfileUrl ?? "" },
-      { status: "complete", template: "anniversary", link: `${baseURL}/book` },
-      { status: "lost", template: "re-engagement", link: calls.discoveryCall.url },
-      { template: "planning-kickoff", link: calls.weddingTimelineCall.url },
+    const cases: { status?: string; template: string; marker: string; link: string; words: string }[] = [
+      {
+        status: "delivered",
+        template: "gallery-delivery",
+        marker: "review",
+        link: siteSettingsFallback.googleProfileUrl ?? "",
+        words: LINK_WORDS.review,
+      },
+      { status: "complete", template: "anniversary", marker: "booking", link: `${baseURL}/book`, words: LINK_WORDS.booking },
+      {
+        status: "lost",
+        template: "re-engagement",
+        marker: "discovery-call",
+        link: calls.discoveryCall.url,
+        words: LINK_WORDS["discovery-call"],
+      },
+      {
+        template: "planning-kickoff",
+        marker: "planning-call",
+        link: calls.weddingTimelineCall.url,
+        words: LINK_WORDS["timeline-call"],
+      },
     ];
     for (const c of cases) {
       expect(c.link, c.template).toMatch(/^https?:\/\//);
       const p = await newProject(request, `Draft keeps ${c.template}`);
       if (c.status) await patchProject(p.id, { status: c.status });
-      await fakes.script({ replies: [`Subject: Hello\n\nHi,\n\nHere it is: ${c.link}\n\nJulian`] });
-      const drafted = await (await draft(request, { projectId: p.id, templateId: c.template })).json();
-      expect(drafted.body, c.template).toContain(`Here it is: ${c.link}`);
+      await fakes.script({ replies: [`Subject: Hello\n\nHi,\n\nHere it is:\n[[${c.marker}]]\n\nJulian`] });
+      const drafted = await ask(request, { projectId: p.id, templateId: c.template });
+      expect(drafted.bodyHtml, c.template).toBe(`<p>Hi,</p><p>Here it is:<br>${anchor(c.link, capital(c.words))}</p><p>Julian</p>`);
+      expect(drafted.body, c.template).toContain(`Here it is:\n${capital(c.words)}: ${c.link}`);
     }
   });
 
@@ -936,12 +1301,13 @@ test.describe("with the test store", () => {
     await addMessage(p.id, { direction: "in", body: "Do you shoot film as well?", subject: "Film?" });
     await page.reload();
     await openComposeBar(page);
+    const body = await editor(panel, "Email body");
     await fakes.script({ replies: ["Subject: Re: Film?\n\nHi,\n\nI do, on request.\n\nJulian"] });
     const asked = (await fakes.calls("ai")).length;
     await expect(async () => {
       // Pressed again only while the AI hasn't been asked.
       if ((await promptsSince(fakes, asked)).length === 0) await draftWithAi.click();
-      await expect(panel.getByLabel("Email body")).toHaveValue(/I do, on request\./, { timeout: 2_000 });
+      expect(await richText(body)).toBe("Hi,\n\nI do, on request.\n\nJulian");
     }).toPass();
     expect(await promptsSince(fakes, asked)).toHaveLength(1);
     // The client's subject is the conversation's: shown read-only, beside the
@@ -949,17 +1315,23 @@ test.describe("with the test store", () => {
     const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
     await expect(subject).toHaveValue("Re: Film?");
     await expect(subject).toHaveAttribute("readonly", "");
-    // Edited, then sent: still an AI draft.
-    await panel.getByLabel("Email body").fill("Hi,\n\nI do, on request, and I love it.\n\nJulian");
+    // Edited in place, then sent: still an AI draft, its words as typed.
+    await replaceInRich(body, "I do, on request.", "I do, on request, and I love it.");
+    await expect.poll(() => richText(body)).toBe("Hi,\n\nI do, on request, and I love it.\n\nJulian");
     await panel.getByRole("button", { name: "Send to client" }).click();
     await expect(panel.getByText(/^Sent to the client\./)).toBeVisible();
     const { data } = await testStore()!
       .from("client_messages")
-      .select("ai_drafted, body_text, subject")
+      .select("ai_drafted, body_text, body_html, subject")
       .eq("project_id", p.id)
       .eq("direction", "out");
     expect(data).toEqual([
-      { ai_drafted: true, body_text: "Hi,\n\nI do, on request, and I love it.\n\nJulian", subject: "Re: Film?" },
+      {
+        ai_drafted: true,
+        body_text: "Hi,\n\nI do, on request, and I love it.\n\nJulian",
+        body_html: "<p>Hi,</p><p>I do, on request, and I love it.</p><p>Julian</p>",
+        subject: "Re: Film?",
+      },
     ]);
   });
 
@@ -1001,7 +1373,7 @@ test.describe("with the test store", () => {
       await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 2_000 });
     }).toPass();
     const panel = page.locator("#compose");
-    const body = panel.getByLabel("Email body");
+    const body = await editor(panel, "Email body");
     await expect(body).toBeFocused();
     await expect(panel.getByRole("combobox", { name: "Email template" })).toHaveValue("");
 
@@ -1009,7 +1381,7 @@ test.describe("with the test store", () => {
     const since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [REPLY] });
     await panel.getByRole("button", { name: "Draft with AI" }).click();
-    await expect(body).toHaveValue(/Thanks for the details\./);
+    await expect.poll(() => richText(body)).toBe("Hi,\n\nThanks for the details.\n\nJulian");
     const prompts = await promptsSince(fakes, since);
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toMatch(

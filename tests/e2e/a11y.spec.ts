@@ -1,9 +1,15 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { test as signedIn, hasTestStore } from "./support/fixtures";
+import { newProject } from "./support/test-store";
+import { editor } from "./support/rich-text";
 
-// Automated a11y smoke test covering the highest-stakes public surfaces.
-// Anything in the `disableRules` array is a deliberate, documented
-// exception — revisit each time the brand or layout evolves.
+// Automated a11y smoke test covering the highest-stakes public surfaces, and,
+// signed in, the four screens that write in the rich-text field (Compose, the
+// portal's message box, the plan summary and the journal draft), each scanned
+// with its editor mounted. Anything in the `disableRules` array is a
+// deliberate, documented exception. Revisit each time the brand or layout
+// evolves.
 //
 // Excluded rules:
 // - `color-contrast`: the gold brand accent #8a6e4b on white runs
@@ -117,4 +123,68 @@ test("a11y: /admin login page has no violations", async ({ page }) => {
   await page.goto("/admin");
   const results = await runAxe(page);
   expect(results.violations).toEqual([]);
+});
+
+// Signed in: each screen that writes, scanned once its editor has mounted,
+// its box a textbox named as the screen names it, and described by its help
+// where it has some. Each test makes its own project.
+signedIn.describe("signed in, with the writing field's editor mounted", () => {
+  signedIn("a11y: the journal draft has no violations, and its Body is a named textbox described by its help", async ({
+    adminPage: page,
+    fakes,
+  }) => {
+    await page.goto("/admin/content?tab=copy");
+    await page.getByLabel("What to draft").selectOption("journal");
+    await page.getByLabel("Topic or brief").fill("Why I shoot weddings documentary-style");
+    await fakes.script({
+      replies: [JSON.stringify({ title: "Documentary weddings", excerpt: "A teaser.", body: "One.\n\nTwo.", tags: [] })],
+    });
+    await page.getByRole("button", { name: "Draft post" }).click();
+    const body = await editor(page, "Body");
+    await expect(body).toHaveAccessibleName("Body");
+    await expect(body).toHaveAccessibleDescription(/^AI draft\. Review and edit it, then create a new post in Studio/);
+    const results = await runAxe(page);
+    expect(results.violations).toEqual([]);
+  });
+
+  signedIn.describe("with the test store", () => {
+    signedIn.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+    signedIn("a11y: Compose open has no violations, and its Email body is a named textbox", async ({
+      adminRequest,
+      adminPage: page,
+    }) => {
+      const p = await newProject(adminRequest, "A11y compose");
+      await page.goto(`/admin/projects/${p.id}?compose=inquiry-reply`);
+      const body = await editor(page.locator("#compose"), "Email body");
+      await expect(body).toHaveAccessibleName("Email body");
+      const results = await runAxe(page);
+      expect(results.violations).toEqual([]);
+    });
+
+    signedIn("a11y: the portal's message box has no violations, and it is a named textbox", async ({
+      adminRequest,
+      portalPage,
+    }) => {
+      const p = await newProject(adminRequest, "A11y portal box");
+      const page = await portalPage(p.email);
+      await page.goto(`/portal/projects/${p.id}`);
+      const box = await editor(page.getByRole("region", { name: "Messages", exact: true }), "Write to Julian");
+      await expect(box).toHaveAccessibleName("Write to Julian");
+      const results = await runAxe(page);
+      expect(results.violations).toEqual([]);
+    });
+
+    signedIn("a11y: the plan summary on the Details tab has no violations, and it is a textbox named by its label", async ({
+      adminRequest,
+      adminPage: page,
+    }) => {
+      const p = await newProject(adminRequest, "A11y plan");
+      await page.goto(`/admin/projects/${p.id}?tab=details`);
+      const plan = await editor(page, "Plan summary");
+      await expect(plan).toHaveAccessibleName("Plan summary");
+      const results = await runAxe(page);
+      expect(results.violations).toEqual([]);
+    });
+  });
 });

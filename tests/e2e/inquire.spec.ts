@@ -59,6 +59,29 @@ test("inquiry form: fill required fields and submit → success screen", async (
   });
 });
 
+// The writing help on an inquiry field: its notes start from what's typed,
+// and the draft goes back into the plain text box as text, its paragraphs as
+// blank lines and its address as written, with no tags.
+test("inquiry form: Help me write this, Draft this and Use this put the draft in the text box as plain text", async ({
+  page,
+}) => {
+  const draft = "We'd love a spring wedding at the barn.\n\nThe venue map is at https://maps.example.com/barn if it helps.";
+  // The draft is made up here, since only what the field does with it matters.
+  await page.route("**/api/assist/draft", (route) => route.fulfill({ json: { draft } }));
+  await page.goto("/inquire");
+  const field = page.getByLabel("Tell me about your vision");
+  await field.fill("spring wedding, barn");
+
+  await page.getByRole("button", { name: "Help me write this" }).click();
+  await expect(page.getByLabel("Your rough notes")).toHaveValue("spring wedding, barn");
+  await page.getByRole("button", { name: "Draft this" }).click();
+  await page.getByRole("button", { name: "Use this" }).click();
+
+  await expect(field).toHaveValue(draft);
+  await expect(field).toHaveJSProperty("tagName", "TEXTAREA");
+  await expect(page.getByRole("toolbar", { name: "Formatting" })).toHaveCount(0);
+});
+
 // A blank required field is caught client-side: the form points at the offending
 // field with an inline message and never submits (no success screen, no POST).
 test("inquiry form: a missing required field shows an inline error and blocks submit", async ({

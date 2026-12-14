@@ -20,7 +20,11 @@ export const alertsTo = (calls: FakeCall[]) =>
 export const lastAlert = async (fakes: { calls: (p?: "resend") => Promise<FakeCall[]> }) =>
   alertsTo(await fakes.calls("resend")).at(-1);
 
+// A send's text part and HTML part ("" for one it hasn't). This textOf is an
+// email's; the rich-text library's textOf (src/lib/rich-text.ts) reads HTML.
 export const textOf = (call: FakeCall | undefined) => String(call?.body?.text ?? "");
+
+export const htmlOf = (call: FakeCall | undefined) => String(call?.body?.html ?? "");
 
 export const attachmentsOf = (call: FakeCall | undefined) =>
   (call?.body?.attachments ?? []) as { filename?: string; content?: string; content_type?: string; path?: string }[];
@@ -83,9 +87,14 @@ export const FIRST_BUILD = { timeout: 60_000 };
 export const act = (request: APIRequestContext, action: "release" | "confirm", projectId: string, messageId: string) =>
   request.post("/api/admin/messages", { data: { action, projectId, messageId }, ...FIRST_BUILD });
 
-// A portal post by the signed-in client.
-export const postOnPortal = (client: APIRequestContext, projectId: string, body: string) =>
-  client.post("/api/portal/messages", { data: { projectId, body }, ...FIRST_BUILD });
+// A portal post by the signed-in client: text (`body`, as an older page
+// posted it), or the HTML the portal's box posts ({ bodyHtml }), which the
+// route cleans and derives the text from.
+export const postOnPortal = (client: APIRequestContext, projectId: string, body: string | { bodyHtml: string }) =>
+  client.post("/api/portal/messages", {
+    data: { projectId, ...(typeof body === "string" ? { body } : { bodyHtml: body.bodyHtml }) },
+    ...FIRST_BUILD,
+  });
 
 // What the Today list and the next step read: the client's newest message,
 // Julian's newest, and the newest held one.
