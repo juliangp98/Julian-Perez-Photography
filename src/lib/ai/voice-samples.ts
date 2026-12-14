@@ -9,8 +9,17 @@ const MIN_CHARS = 120;
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// A sent email's text names each link by its words and puts the address
+// after them (textOf in src/lib/rich-text.ts): "words (url)" inside a line,
+// "words: url" on a line of its own. Those addresses go, so a sample reads
+// "Here's your proposal." and never "[link]" where the words already say it.
+// Any other address still becomes "[link]".
+function withoutDerivedLinks(text: string): string {
+  return text.replace(/ \(https?:\/\/\S*\)/g, "").replace(/:[ \t]+https?:\/\/\S+[ \t]*$/gm, "");
+}
+
 export function redactForStyle(text: string, names: string[] = []): string {
-  let out = text
+  let out = withoutDerivedLinks(text)
     .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]")
     .replace(/https?:\/\/\S+/g, "[link]")
     .replace(/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, "[phone]");

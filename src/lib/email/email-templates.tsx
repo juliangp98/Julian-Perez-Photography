@@ -1,4 +1,9 @@
-// Branded React Email templates for inquiry and questionnaire submissions.
+// Branded React Email templates: the form alerts, the client's confirmation,
+// sign-in links, notifications (invites, notices and alerts, whose lines may
+// name links), and Julian's written email. Written email is drawn from its
+// tree (src/lib/rich-text.ts) as React elements, never as raw HTML
+// (RichEmailBody), and older text bodies as paragraphs with their addresses
+// linked.
 //
 // These templates are rendered server-side via `render()` from
 // @react-email/components and passed to Resend as HTML. A plain-text fallback
@@ -7,6 +12,15 @@
 import { CONTACT_EMAIL, REPLY_WITHIN, SITE_URL } from "@/lib/site-settings-data";
 import { linkParts } from "@/lib/linkify";
 import { formatEventDate } from "@/lib/field-format";
+import {
+  asBlocks,
+  isSafeHref,
+  shownBeside,
+  siteWordsOf,
+  wordsOf,
+  type RichNode,
+  type SiteWords,
+} from "@/lib/rich-text";
 import {
   Html,
   Head,
@@ -18,7 +32,7 @@ import {
   Link,
   Preview,
 } from "@react-email/components";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { triageVerdict, type InquiryTriage } from "@/lib/triage";
 
 // ---------------------------------------------------------------------------
@@ -660,16 +674,39 @@ export function MagicLinkEmailTemplate({
 // to act on it.
 export type NotificationItem = { title: string; text: string; link: { label: string; href: string } };
 
+// A piece of a notification's line: words, or words linked ("sign in here").
+export type EmailLinePart = string | { text: string; href: string };
+
+// One line of a notification: words, words with links among them, or a
+// written message drawn as it was written (RichEmailBody), with the host,
+// address or number beside each link that isn't the site's own when
+// `hosts` is set (an alert to Julian about a client's message).
+export type NotificationLine =
+  | string
+  | readonly EmailLinePart[]
+  | { rich: readonly RichNode[]; hosts?: boolean; words?: SiteWords };
+
+const LINE_STYLE = {
+  fontSize: "15px",
+  color: FOREGROUND,
+  lineHeight: "24px",
+  margin: "0 0 12px 0",
+};
+
 export function NotificationEmailTemplate({
   heading,
   lines,
   items,
   cta,
+  footer,
 }: {
   heading: string;
-  lines: string[];
+  lines: readonly NotificationLine[];
   items?: NotificationItem[];
   cta?: { label: string; href: string };
+  // The muted lines it ends with, word for word (an alert's: where an answer
+  // goes and what to take out of it).
+  footer?: string[];
 }) {
   return (
     <>
@@ -683,19 +720,29 @@ export function NotificationEmailTemplate({
       >
         {heading}
       </Text>
-      {lines.map((line, i) => (
-        <Text
-          key={i}
-          style={{
-            fontSize: "15px",
-            color: FOREGROUND,
-            lineHeight: "24px",
-            margin: "0 0 12px 0",
-          }}
-        >
-          {line}
-        </Text>
-      ))}
+      {lines.map((line, i) =>
+        typeof line === "string" ? (
+          <Text key={i} style={LINE_STYLE}>
+            {line}
+          </Text>
+        ) : "rich" in line ? (
+          <Section key={i} style={{ margin: "0 0 12px 0" }}>
+            <RichEmailBody nodes={line.rich} hosts={line.hosts} words={line.words} spacing={12} />
+          </Section>
+        ) : (
+          <Text key={i} style={LINE_STYLE}>
+            {line.map((part, j) =>
+              typeof part === "string" ? (
+                <Fragment key={j}>{part}</Fragment>
+              ) : (
+                <Link key={j} href={part.href} style={{ color: ACCENT, textDecoration: "underline" }}>
+                  {part.text}
+                </Link>
+              ),
+            )}
+          </Text>
+        ),
+      )}
       {items?.length ? (
         <Section style={{ margin: "4px 0 20px 0" }}>
           {items.map((item, i) => (
@@ -714,12 +761,125 @@ export function NotificationEmailTemplate({
         </Section>
       ) : null}
       {cta && <PillButton href={cta.href} label={cta.label} />}
+      {footer ? <AlertFooter lines={footer} /> : null}
     </>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Pipeline email (a freeform, Julian-edited body — see email-pipeline.ts)
+// Written email (Compose, a relay, a client's message in an alert)
+// ---------------------------------------------------------------------------
+
+// How RichEmailBody draws: the site's own links, whether other links show
+// what's beside them, the space under each block, and whether the words
+// are in a quote (muted) or a list (no space under a paragraph).
+type EmailDrawing = {
+  site: (href: string) => string | undefined;
+  hosts: boolean;
+  gap: string;
+  quoted: boolean;
+  nested: boolean;
+};
+
+const emailEach = (list: readonly RichNode[], how: EmailDrawing): ReactNode[] =>
+  list.map((node, i) => emailNode(node, i, how));
+
+function emailNode(node: RichNode, key: number, how: EmailDrawing): ReactNode {
+  const color = how.quoted ? MUTED : FOREGROUND;
+  const inner = { ...how, nested: true };
+  switch (node.type) {
+    case "text":
+      return <Fragment key={key}>{node.text}</Fragment>;
+    case "br":
+      return <br key={key} />;
+    case "strong":
+    case "em":
+    case "u":
+    case "s": {
+      const Mark = node.type;
+      return <Mark key={key}>{emailEach(node.children, how)}</Mark>;
+    }
+    case "a": {
+      const words = emailEach(node.children, how);
+      if (!isSafeHref(node.href)) return <Fragment key={key}>{words}</Fragment>;
+      const beside =
+        how.hosts && how.site(node.href) === undefined ? shownBeside(node.href, wordsOf(node.children)) : undefined;
+      return (
+        <Fragment key={key}>
+          <Link href={node.href} style={{ color: ACCENT, textDecoration: "underline" }}>
+            {words}
+          </Link>
+          {beside ? <span style={{ color: MUTED }}>{` (${beside})`}</span> : null}
+        </Fragment>
+      );
+    }
+    case "p":
+      return (
+        <Text key={key} style={{ fontSize: "15px", color, lineHeight: "24px", margin: how.nested ? "0" : how.gap }}>
+          {emailEach(node.children, how)}
+        </Text>
+      );
+    case "ul":
+    case "ol": {
+      const List = node.type;
+      return (
+        <List
+          key={key}
+          style={{
+            margin: how.nested ? "4px 0 0 0" : how.gap,
+            padding: "0 0 0 24px",
+            fontSize: "15px",
+            lineHeight: "24px",
+            color,
+          }}
+        >
+          {emailEach(node.children, inner)}
+        </List>
+      );
+    }
+    case "li":
+      return (
+        <li key={key} style={{ margin: "0 0 4px 0" }}>
+          {emailEach(node.children, inner)}
+        </li>
+      );
+    case "blockquote":
+      return (
+        <blockquote
+          key={key}
+          style={{ margin: how.nested ? "4px 0 0 0" : how.gap, padding: "0 0 0 12px", borderLeft: `3px solid ${ACCENT}` }}
+        >
+          {emailEach(asBlocks(node.children), { ...how, quoted: true })}
+        </blockquote>
+      );
+  }
+}
+
+// Written email as it was written, from its tree: paragraphs as the
+// pipeline email's, lists and items, a quote with a left accent border,
+// bold, italics, underline, strike-through and line breaks, and each link
+// an accent link showing its words. An href the link rule refuses draws as
+// its words alone. With `hosts`, a link that isn't the site's own (one
+// `words` doesn't name) shows its host, address or number after its words,
+// muted, unless the words already say it: an alert to Julian, never an
+// email to a client. `spacing` is the space under each block, in pixels.
+export function RichEmailBody({
+  nodes,
+  hosts = false,
+  words,
+  spacing = 16,
+}: {
+  nodes: readonly RichNode[];
+  hosts?: boolean;
+  words?: SiteWords;
+  spacing?: number;
+}) {
+  const how: EmailDrawing = { site: siteWordsOf(words), hosts, gap: `0 0 ${spacing}px 0`, quoted: false, nested: false };
+  return <>{emailEach(asBlocks(nodes), how)}</>;
+}
+
+// ---------------------------------------------------------------------------
+// Pipeline email (Julian's own, from Compose: see email-pipeline.ts)
 // ---------------------------------------------------------------------------
 
 // Turn bare URLs in a paragraph into branded accent links, with the
@@ -736,12 +896,15 @@ function linkify(text: string): ReactNode[] {
   );
 }
 
-// Render the (edited) body as branded paragraphs with clickable links.
-// Paragraphs are blank-line separated; single newlines become line breaks.
-export function PipelineEmailTemplate({ body }: { body: string }) {
+// Julian's email: written HTML's tree (`nodes`, from Compose or a draft,
+// drawn by RichEmailBody), or a text body (`body`, from a page still open
+// from before, drawn as paragraphs split at blank lines, single newlines
+// kept as line breaks, and each address linked as itself).
+export function PipelineEmailTemplate(props: { body: string } | { nodes: readonly RichNode[] }) {
+  if ("nodes" in props) return <RichEmailBody nodes={props.nodes} />;
   return (
     <>
-      {body.split(/\n{2,}/).map((p, i) => (
+      {props.body.split(/\n{2,}/).map((p, i) => (
         <Text
           key={i}
           style={{

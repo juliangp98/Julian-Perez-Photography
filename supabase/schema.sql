@@ -411,9 +411,10 @@ alter table client_messages add column if not exists cc_addr text;
 -- arrived, so confirming a held message never re-reads a stored value.
 alter table client_messages add column if not exists single_sender boolean;
 
--- The cleaned HTML of mail written in a mail client: Julian's from Gmail,
--- replies on reply+ and mail to julian@. Allowlisted tags and links only
--- (cleanMailHtml in src/lib/email/mail-html.ts), never shown as raw HTML.
+-- The cleaned HTML of a message: mail written in a mail client (Julian's
+-- from Gmail, replies on reply+, mail to julian@), Compose sends, portal
+-- posts and released relays. Allowlisted tags and links only (mail-html.ts),
+-- drawn through React elements, never as raw HTML.
 alter table client_messages add column if not exists body_html text;
 
 -- Gmail hands Resend one email per recipient. A gmail row keeps every copy's
@@ -488,6 +489,14 @@ alter table client_records add column if not exists questionnaire_pending_pdf te
 -- none. Every write of questionnaire_snapshot sets it, so this runs before
 -- the code.
 alter table client_records add column if not exists questionnaire_at timestamptz;
+
+-- The plan summary as written in the editor: allowlisted HTML, cleaned on
+-- the server (cleanWrittenHtml in src/lib/email/mail-html.ts). plan_summary
+-- keeps the text derived from it, which prompts and the next step read. Only
+-- the client's one-project read and the owner's detail read select it.
+-- Saving the plan writes it, so this runs before the code: a save made
+-- before it keeps the plan's text and drops its formatting.
+alter table client_records add column if not exists plan_summary_html text;
 
 -- Holds a set in one statement and answers the PDF of the set it replaced,
 -- so the caller deletes it. No row back: no such project. The time is kept

@@ -1,14 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import AssistedTextarea, { type AssistContext } from "@/components/forms/AssistedTextarea";
-import { inputClass } from "@/components/ui/fields/Field";
+import WritingAssist, { type AssistContext } from "@/components/forms/WritingAssist";
+import RichTextField from "@/components/ui/fields/RichTextField";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { parseRich, textOf, textToHtml } from "@/lib/rich-text";
 
-// The client's side of the thread: write to Julian from the portal. It lands
-// on the project's thread and in his inbox.
+// The client's side of the thread: write to Julian from the portal, with the
+// same formatting toolbar as Compose. The post is the editor's HTML, which
+// the route cleans and derives the text from. It lands on the project's
+// thread and in his inbox.
 export default function PortalMessageBox({
   projectId,
   aiEnabled,
@@ -21,18 +24,29 @@ export default function PortalMessageBox({
   assistContext: AssistContext;
 }) {
   const router = useRouter();
+  // The message as HTML.
   const [body, setBody] = useState("");
+  // Asks the field to take focus: a count, bumped when a draft goes in.
+  const [focusAsk, setFocusAsk] = useState(0);
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [error, setError] = useState("");
+  // The message's words, read the way the route reads them, for the empty
+  // check and the assist's notes.
+  const text = useMemo(() => textOf(parseRich(body)), [body]);
+
+  function edit(html: string) {
+    setBody(html);
+    if (state !== "sending") setState("idle");
+  }
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
-    if (!body.trim() || state === "sending") return;
+    if (!text.trim() || state === "sending") return;
     setState("sending");
     const res = await fetch("/api/portal/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId, body }),
+      body: JSON.stringify({ projectId, bodyHtml: body }),
     }).catch(() => null);
     if (res?.ok) {
       setBody("");
@@ -40,35 +54,44 @@ export default function PortalMessageBox({
       router.refresh();
       return;
     }
+    // The message stays in the box to try again.
     setError((await res?.json().catch(() => null))?.error ?? "Couldn't send. Try again.");
     setState("error");
   }
 
   return (
     <form onSubmit={send} className="mt-5 space-y-3">
-      <AssistedTextarea
-        id="portal-message"
-        rows={4}
-        value={body}
-        onChange={(v) => {
-          setBody(v);
-          if (state !== "sending") setState("idle");
-        }}
-        placeholder="Write to Julian…"
-        textareaClassName={inputClass}
-        assist={{
-          kind: "portal-note",
-          question: "A message or question for your photographer",
-          service,
-          enabled: aiEnabled,
-          getContext: () => assistContext,
-        }}
-      />
+      <div>
+        <RichTextField
+          id="portal-message"
+          ariaLabel="Write to Julian"
+          placeholder="Write to Julian…"
+          rows={4}
+          value={body}
+          onChange={edit}
+          focusRequest={focusAsk}
+        />
+        <WritingAssist
+          id="portal-message"
+          assist={{
+            kind: "portal-note",
+            question: "A message or question for your photographer",
+            service,
+            enabled: aiEnabled,
+            getContext: () => assistContext,
+          }}
+          seedText={() => text}
+          onUse={(draft) => {
+            edit(textToHtml(draft));
+            setFocusAsk((n) => n + 1);
+          }}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-4">
         <Button
           type="submit"
           size="lg"
-          disabled={!body.trim()}
+          disabled={!text.trim()}
           loading={state === "sending"}
           loadingLabel="Sending…"
         >

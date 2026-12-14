@@ -31,8 +31,11 @@ export function linkParts(text: string): LinkPart[] {
 }
 
 // Text with every web address that isn't one of `allowed` replaced by
-// "[link]", so a drafted email carries only addresses it was given, and an
+// "[link]", so an AI draft carries only addresses it was given and an
 // invented one is left for Julian to fill in (Compose won't send brackets).
+// The email drafter allows the addresses of the links it offered
+// (resolveDraft in src/lib/email/link-markers.ts), the plan summary's draft
+// none, and a journal post's draft those in Julian's topic.
 export function neutraliseLinks(text: string, allowed: Iterable<string>): string {
   const keep = new Set(allowed);
   return linkParts(text)

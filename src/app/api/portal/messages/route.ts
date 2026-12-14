@@ -4,6 +4,11 @@
 // address, which is how the thread, the portal and the alert tell the client's
 // posts from the partner's, and forwarded to the owner's inbox, in the
 // project's conversation there, with Reply-To the project's reply address.
+// The portal's box posts its editor's HTML (`bodyHtml`), cleaned here with
+// the portal's limits: the row keeps the cleaned HTML and the text derived
+// from it, and a refusal (no words, too long, a link that isn't a web, email
+// or phone address) answers 422 with nothing recorded or forwarded. A post of
+// text alone (`body`, an older page) is recorded as it was.
 
 export const runtime = "nodejs";
 
@@ -13,12 +18,25 @@ import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getProjectForViewer } from "@/lib/clients";
 import { recordMessage } from "@/lib/messages";
 import { forwardToOwner } from "@/lib/email/relay";
+import { cleanWrittenHtml } from "@/lib/email/mail-html";
+import { RICH_LIMITS, refusalMessage } from "@/lib/rich-text";
 
-const schema = z.object({
-  projectId: z.string().min(1).max(100),
-  body: z.string().trim().min(1).max(5000),
-  hp_company: z.string().max(0).optional().or(z.literal("")),
-});
+const LIMITS = RICH_LIMITS.portal;
+
+// Either field, each bounded by the raw cap. With `bodyHtml` (even ""), the
+// cleaner decides; a post of `body` alone needs words within the text limit.
+const schema = z
+  .object({
+    projectId: z.string().min(1).max(100),
+    bodyHtml: z.string().max(LIMITS.raw).optional(),
+    body: z.string().max(LIMITS.raw).optional(),
+    hp_company: z.string().max(0).optional().or(z.literal("")),
+  })
+  .refine((d) => {
+    if (d.bodyHtml !== undefined) return true;
+    const text = d.body?.trim() ?? "";
+    return text.length >= 1 && text.length <= LIMITS.text;
+  });
 
 export const POST = defineRoute({
   route: "portal/messages",
@@ -26,14 +44,29 @@ export const POST = defineRoute({
   schema,
   rateLimit: { max: 10, windowMs: 10 * 60 * 1000 },
   honeypot: true,
+  // Both fields at their raw caps, at up to 3 bytes a character, with room
+  // for the JSON around them.
+  maxBytes: 256 * 1024,
   invalid: "Write a message first.",
   failure: { status: 500, error: "Couldn't send. Try again." },
-  run: async ({ projectId, body }, { req, session }) => {
+  run: async ({ projectId, bodyHtml, body }, { req, session }) => {
     const viewer = await getProjectForViewer(projectId, session.email);
     if (!viewer || viewer.viewerRole !== "owner") {
       return apiError(404, "That project isn't on your account.");
     }
     const { record } = viewer;
+
+    // The HTML wins over a text sent beside it, which is never stored.
+    let text = body?.trim() ?? "";
+    let html: string | undefined;
+    if (bodyHtml !== undefined) {
+      const cleaned = cleanWrittenHtml(bodyHtml, LIMITS);
+      if (cleaned.refused) {
+        return apiError(422, refusalMessage(cleaned, "portal") ?? "Write a message first.");
+      }
+      text = cleaned.text.trim();
+      html = cleaned.html;
+    }
 
     const rowId = await recordMessage({
       projectId: record.id,
@@ -41,7 +74,8 @@ export const POST = defineRoute({
       channel: "portal",
       kind: "portal",
       fromAddr: session.email,
-      bodyText: body,
+      bodyText: text,
+      bodyHtml: html,
       status: "received",
     });
 
@@ -54,7 +88,8 @@ export const POST = defineRoute({
         rowId,
         // The poster, whom the alert names (the client or the partner).
         from: session.email,
-        body,
+        body: text,
+        bodyHtml: html,
         origin: originOf(req),
         route: "portal/messages",
       });

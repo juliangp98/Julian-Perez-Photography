@@ -111,6 +111,10 @@ export type ClientMessage = {
   singleSender?: boolean;
   // The key a send or a filing claimed, so a repeat is kept once.
   idempotencyKey?: string;
+  // What was written, as HTML cleaned to keep (body_html): a Compose send, a
+  // portal post, mail from a mail client. Read only by the reads that ask
+  // for it (`html`): the thread's two views and the release of a held reply.
+  bodyHtml?: string;
 };
 
 const SELECT_BASE =
@@ -126,8 +130,9 @@ const SELECT_BASE =
 // it. The four thread columns arrive in one SQL block, so they are one entry
 // and one retry drops them all: until they exist, Cc, the owner's ids and the
 // sender check aren't saved or read, and a held reply can't be confirmed.
-// The cleaned HTML of mail from a mail client (body_html) is written, never
-// read, so until it exists a row keeps its text alone. The copy columns
+// What was written as HTML (body_html) is read only by the reads that ask for
+// it (`html`), and until it exists a row keeps and shows its text alone. The
+// copy columns
 // (copy_resend_ids, copy_message_ids) are one entry: until they exist no
 // gmail row is written (copyColumnsPresent), and the lookups by a copy's ids
 // read the other columns alone.
@@ -141,11 +146,13 @@ const laterColumns = {
 const has = (column: keyof typeof laterColumns) => laterColumns[column].present;
 const THREAD_COLUMNS =
   ", ccAddr:cc_addr, ownerMessageId:owner_message_id, ownerResendId:owner_resend_id, singleSender:single_sender";
-const select = () =>
+// A row's columns, with what was written as HTML only when `html` asks for it.
+const select = ({ html = false }: { html?: boolean } = {}) =>
   SELECT_BASE +
   (has("template") ? ", template" : "") +
   (has("aiDrafted") ? ", aiDrafted:ai_drafted" : "") +
-  (has("threadColumns") ? THREAD_COLUMNS : "");
+  (has("threadColumns") ? THREAD_COLUMNS : "") +
+  (html && has("bodyHtml") ? ", bodyHtml:body_html" : "");
 // Whether the copy columns are there, as far as this process has seen: off
 // once a read or write found them missing. Gmail filing waits while they're
 // off.
@@ -232,7 +239,8 @@ export type NewMessage = {
   ccAddr?: string;
   ownerMessageId?: string;
   singleSender?: boolean;
-  // The cleaned HTML of mail written in a mail client (cleanMailHtml).
+  // What was written, as HTML cleaned to keep: mail from a mail client
+  // (cleanMailHtml), or a Compose send or a portal post (cleanWrittenHtml).
   bodyHtml?: string;
   // A gmail row's copies: each one's Resend id and Message-ID.
   copyResendIds?: string[];
@@ -304,14 +312,16 @@ export type ClientView = { people: VisibilityPeople; viewer: "client" | "partner
 // only what passed between them and Julian (visibleToClient in
 // src/lib/message-visibility.ts). For the partner, the client's answers to
 // the people notices stay out: the notices are found among the rows read,
-// before any is left out.
+// before any is left out. `html` reads what was written as HTML too, for the
+// thread's two views alone (the owner's page and the portal's): the drafter
+// and the summary read the text.
 export async function listProjectMessages(
   projectId: string,
-  opts: { clientView?: ClientView } = {},
+  opts: { clientView?: ClientView; html?: boolean } = {},
 ): Promise<ClientMessage[]> {
   if (!isClientsStoreConfigured() || !isRecordId(projectId)) return [];
   const read = () => {
-    let q = db().from(TABLE).select(select()).eq("project_id", projectId);
+    let q = db().from(TABLE).select(select({ html: opts.html })).eq("project_id", projectId);
     if (opts.clientView) q = q.in("status", CLIENT_VISIBLE);
     return q.order("sent_at", { ascending: true });
   };
@@ -334,9 +344,10 @@ export async function listProjectMessages(
 
 // One message by its id, with the key it claimed (a filed email's mail key
 // names the email it came from, which a project made from it is keyed by).
-export async function getMessage(id: string): Promise<ClientMessage | null> {
+// `html` reads what was written as HTML too, for the release of a held reply.
+export async function getMessage(id: string, { html = false }: { html?: boolean } = {}): Promise<ClientMessage | null> {
   if (!isClientsStoreConfigured()) return null;
-  const read = () => db().from(TABLE).select(select()).eq("id", id).maybeSingle();
+  const read = () => db().from(TABLE).select(select({ html })).eq("id", id).maybeSingle();
   let { data, error } = await read();
   if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;

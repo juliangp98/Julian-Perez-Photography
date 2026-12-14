@@ -9,12 +9,19 @@ import { sampleGalleryFor } from "@/lib/services-data";
 import { heldUntil } from "@/lib/email/send-effects";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { EmailToken } from "@/lib/email/email-pipeline";
+import { LINK_TOKENS } from "@/lib/email/link-markers";
+
+// The questionnaire's link marker, as the questionnaire line holds it.
+const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 
 // The {{token}} values a pipeline template fills from a project. The compose
 // panel and the AI drafter both use these, so a link in a draft is the same
 // real URL the template would have had. Every project link comes from
 // projectLinks(); booking terms come from the service (Studio) and site
-// settings.
+// settings. Link tokens hold addresses; the fill turns each into a named
+// link (src/lib/email/link-markers.ts). The questionnaire line holds the
+// questionnaire's marker in place of its address, so it links like any
+// token.
 //
 // Two sets: the keyed one (the default), whose form links carry the
 // project's key and open filled in with the client's details, for an email
@@ -84,13 +91,15 @@ export async function emailTokens(
         ? settings.paymentInstructions[record.paymentMethod as PaymentMethod]
         : undefined,
     // Every client email before the shoot asks for the questionnaire while it
-    // isn't back (an optional line, left out once it is).
+    // isn't back (an optional line, left out once it is). Its link stands
+    // alone after the colon and reads as the questionnaire's words, so the
+    // sentence never names it too.
     questionnaireNudge:
       links.questionnaireUrl &&
       questionnaireOutstanding(record, { today, hasQuestionnaire: true })
         ? keyed
-          ? `When you have a few minutes, the planning questionnaire helps me prepare, and it's already filled in with what I have: ${links.questionnaireUrl}`
-          : `When you have a few minutes, the planning questionnaire helps me prepare: ${links.questionnaireUrl}`
+          ? `When you have a few minutes, there's one thing that helps me prepare, and it's already filled in with what I have: ${QUESTIONNAIRE_MARKER}`
+          : `When you have a few minutes, there's one thing that helps me prepare: ${QUESTIONNAIRE_MARKER}`
         : undefined,
     // What the questionnaire templates say before its link.
     questionnaireLead: keyed ? "It's already filled in with what I have:" : "Here it is:",

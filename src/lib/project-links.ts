@@ -1,7 +1,8 @@
 import { getQuestionnaire } from "@/lib/questionnaires";
-import { documentType } from "@/lib/labels";
+import { documentType, LINK_WORDS, linkWordsFor, planningCallWords } from "@/lib/labels";
 import { studioToday } from "@/lib/field-format";
-import { fileHref } from "@/lib/uploads";
+import { fileHref, fileKey, isPrivateBlobUrl } from "@/lib/uploads";
+import { SITE_URL } from "@/lib/site-settings-data";
 import type { ClientDocumentEntry, ClientRecordSafe } from "@/lib/clients";
 
 // The one builder for every link that belongs to a project: the portal page,
@@ -11,7 +12,9 @@ import type { ClientDocumentEntry, ClientRecordSafe } from "@/lib/clients";
 // same way wherever it shows up. A stored file among the typed links opens
 // through the file route (fileHref), never at its private address. Also the
 // rule that takes a project's form key off its links (withoutFormKey), for
-// an email that goes to anyone beside the couple.
+// an email that goes to anyone beside the couple, and which links on a
+// thread or in a plan are the site's own (siteLinkWords), named by their
+// words with no host beside them.
 
 // The link of one kind to hand a client: the newest entry of that kind. For
 // invoices, the newest one that isn't paid yet. A kind only Julian adds never
@@ -153,5 +156,104 @@ export function projectLinks(record: ClientRecordSafe, origin: string, opts: { f
     highlightsUrl: href(projectLink(record, "highlights")?.url),
     galleryUrl: href(projectLink(record, "gallery")?.url),
     timelineUrl: href(projectLink(record, "timeline", { fromOwner: true })?.url),
+  };
+}
+
+// ── The site's own links ──
+
+// A Studio link a project's mail may carry, matched by its exact address,
+// and the words it reads as.
+export type StudioLink = { href: string; words: string };
+
+type StudioCall = { label: string; url: string };
+
+// The Studio's links a project's mail carries (src/lib/email/email-tokens.ts
+// fills them): the discovery call, the call that plans the shoot, the
+// questionnaire's thank-you calls by their Studio labels, the review page
+// and the sample gallery (`sampleGallery`, sampleGalleryFor's answer).
+// Where two share an address, the first one's words stand.
+export function studioLinks(
+  settings: {
+    calls: { discoveryCall: StudioCall; planningCall: StudioCall; weddingTimelineCall: StudioCall; venueWalkthrough: StudioCall };
+    googleProfileUrl?: string;
+  },
+  serviceType: string | undefined,
+  sampleGallery?: string,
+): StudioLink[] {
+  const planning = planningCallFor(serviceType, settings.calls);
+  return [
+    { href: settings.calls.discoveryCall.url, words: LINK_WORDS["discovery-call"] },
+    { href: planning.url, words: planningCallWords(planning.kind) },
+    ...thankYouCalls(serviceType, settings.calls).map((call) => ({ href: call.url, words: call.label })),
+    { href: settings.googleProfileUrl ?? "", words: LINK_WORDS.review },
+    { href: sampleGallery ?? "", words: LINK_WORDS["sample-gallery"] },
+  ]
+    // A call whose address was cleared in Studio reads as null.
+    .map((link) => ({ href: (link.href ?? "").trim(), words: link.words }))
+    .filter((link) => /^https?:\/\/\S/i.test(link.href) && link.words);
+}
+
+// The host a site path counts on: SITE_URL's, and each origin given (the
+// request's), with its port.
+function hostOfOrigin(origin: string): string | undefined {
+  try {
+    return new URL(origin).host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}
+
+// A site link's words for this project, as the thread, the plan and the
+// alerts name it (RichText, textNodes): the portal page, the questionnaire
+// (its path and this project, whatever key it carries, an older one
+// included), the inquiry, the booking page, every document through the
+// file route by its kind's words (LINK_WORDS, else its own label; a paid
+// invoice included), and the Studio's links (`studio`, studioLinks) and any
+// link Julian added at an outside address by that exact address. A site path
+// counts only on SITE_URL's host or one of `origins` (the request's own):
+// on any other host (a preview, a copy), and for another project's link or
+// a document no longer on the project, the answer is undefined, so the link
+// reads its host.
+export function siteLinkWords(
+  record: { id: string; documents?: ClientDocumentEntry[] },
+  origins: readonly string[],
+  studio: readonly StudioLink[] = [],
+): (href: string) => string | undefined {
+  const hosts = new Set(
+    [SITE_URL, ...origins].map(hostOfOrigin).filter((host): host is string => !!host),
+  );
+  const exact = new Map<string, string>();
+  const files = new Map<string, string>();
+  for (const link of studio) if (!exact.has(link.href)) exact.set(link.href, link.words);
+  for (const doc of record.documents ?? []) {
+    const words = linkWordsFor(doc.type) ?? doc.label?.trim();
+    if (!doc.url || !words) continue;
+    if (isPrivateBlobUrl(doc.url)) {
+      const path = `/files/${record.id}/${fileKey(doc.url)}`;
+      if (!files.has(path)) files.set(path, words);
+    } else if (doc.uploadedBy !== "client" && !exact.has(doc.url.trim())) {
+      // An outside address counts only as Julian added it.
+      exact.set(doc.url.trim(), words);
+    }
+  }
+  return (href) => {
+    const h = href.trim();
+    const known = exact.get(h);
+    if (known) return known;
+    let u: URL;
+    try {
+      u = new URL(h);
+    } catch {
+      return undefined;
+    }
+    if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password) return undefined;
+    if (!hosts.has(u.host.toLowerCase())) return undefined;
+    const path = u.pathname.replace(/\/+$/, "") || "/";
+    const forThis = u.searchParams.get("project") === record.id;
+    if (path === `/portal/projects/${record.id}`) return LINK_WORDS.portal;
+    if (/^\/questionnaire\/[^/]+$/.test(path) && forThis) return LINK_WORDS.questionnaire;
+    if (path === "/inquire" && forThis) return LINK_WORDS.inquire;
+    if (path === "/book" && !u.search) return LINK_WORDS.booking;
+    return files.get(path);
   };
 }

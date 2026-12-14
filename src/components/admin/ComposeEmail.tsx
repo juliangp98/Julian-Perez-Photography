@@ -3,6 +3,12 @@
 // Compose a pipeline email on a project: pick a template, it prefills from the
 // project's info (with `[brackets]` for the bits to complete), edit freely, then
 // Send (branded, via /api/admin/send-email) or Copy (paste into your own mail).
+// The body is written with formatting in the kit's rich text field and held as
+// HTML; its text (textOf in src/lib/rich-text.ts) is what the checks read. A
+// template's links fill as named links (src/lib/email/link-markers.ts): each
+// reads its words from LINK_WORDS and goes to the project's address. Send
+// posts the HTML alone, and the server cleans it and derives the text again.
+// Copy puts the HTML and the text on the clipboard, each after the subject.
 // With AI, "Draft with AI" writes the template, or with none a reply to the
 // client's newest message, from the whole project (/api/admin/draft-email);
 // a send says when the text began as an AI draft, so it never becomes a
@@ -22,11 +28,15 @@
 // that isn't kept has its replies held. A second photographer can be copied
 // once, never kept. With anyone in Cc the questionnaire link goes without
 // the project's key, so the panel fills templates from the unkeyed token set
-// and the body follows the chips: adding the first one swaps the keyed
-// questionnaire text still in it for the unkeyed, and taking the last one off
-// swaps it back, leaving what Julian wrote himself alone.
+// and the body follows the chips (swapQuestionnaire, on the parsed body):
+// adding the first one swaps the keyed questionnaire wording and link still
+// in it for the unkeyed, and taking the last one off swaps back what swaps
+// whole, leaving what Julian wrote himself alone.
+//
+// A Reply on the thread asks for the body through the bar's count
+// (useReplyAsk), which the field answers once its editor has mounted.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Select from "@/components/ui/fields/Select";
 import { useRouter } from "next/navigation";
 import {
@@ -42,8 +52,17 @@ import { formatHumanDate } from "@/lib/field-format";
 import { listOf, notMovedLine, planEffectsLine, type SendEffectsPlan } from "@/lib/email/send-effects";
 import { inputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
+import RichTextField from "@/components/ui/fields/RichTextField";
 import { composeDraft } from "@/components/admin/compose-draft";
-import { COMPOSE_BODY_ID } from "@/components/admin/ComposeBar";
+import { COMPOSE_BODY_ID, useReplyAsk } from "@/components/admin/ComposeBar";
+import { parseRich, sameRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
+import {
+  linkRegistry,
+  linkTokens,
+  richFromText,
+  subjectFromText,
+  swapQuestionnaire,
+} from "@/lib/email/link-markers";
 import { normalizeEmail } from "@/lib/field-format";
 import { CC_FULL, CC_MAX } from "@/lib/people-limits";
 import Button from "@/components/ui/Button";
@@ -83,47 +102,6 @@ type KeptAnswer = { email: string; saved: boolean; notice: "sent" | "failed" | "
 // A reason as the end of a sentence.
 const ending = (reason: string) => (/[.!?]$/.test(reason) ? reason : `${reason}.`);
 
-// `from` replaced with `to` wherever it stands whole: never where it runs on
-// into a longer link (the bare questionnaire link is the start of the keyed
-// one).
-function swap(text: string, from?: string, to?: string): string {
-  if (!from || !to || from === to) return text;
-  const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return text.replace(new RegExp(`${escaped}(?![\\w&=%-])`, "g"), () => to);
-}
-
-// The questionnaire templates' lead with the link after it, as they write
-// them, when the set has both.
-function leadWithLink(set: Record<string, string | undefined>): string | undefined {
-  return set.questionnaireLead && set.questionnaireUrl
-    ? `${set.questionnaireLead} ${set.questionnaireUrl}`
-    : undefined;
-}
-
-// The body as the chips have it: with anyone in Cc, the keyed set's
-// questionnaire text still in it becomes the unkeyed set's; with nobody, the
-// reverse. Swapped in order: the nudge (which holds the link), the lead with
-// its link, then the link standing alone. The unkeyed lead ("Here it is:") is
-// everyday wording a sentence of Julian's or a draft's may hold, so it only
-// goes with its link. With a Cc, the keyed lead goes wherever it stands, so
-// no copy promises a form that's already filled in. Text that was changed by
-// hand isn't touched.
-function following(
-  text: string,
-  copied: boolean,
-  keyed: Record<string, string | undefined>,
-  unkeyed: Record<string, string | undefined>,
-): string {
-  const [from, to] = copied ? [keyed, unkeyed] : [unkeyed, keyed];
-  const pairs: [string | undefined, string | undefined][] = [
-    [from.questionnaireNudge, to.questionnaireNudge],
-    [leadWithLink(from), leadWithLink(to)],
-    ...(copied ? [[keyed.questionnaireLead, unkeyed.questionnaireLead] as [string | undefined, string | undefined]] : []),
-    [from.questionnaireUrl, to.questionnaireUrl],
-  ];
-  return pairs.reduce((t, [a, b]) => swap(t, a, b), text);
-}
-
 // What the send changed, in a line after "Sent to the client."
 function movedLine(moved?: Moved): string {
   if (!moved) return "";
@@ -152,6 +130,7 @@ export default function ComposeEmail({
   handoff,
   threadSubject,
   clientFirst = "The client",
+  planningCall = "planning",
 }: {
   // Opens on this template (and AI steer), as linked from triage or the
   // project's next step.
@@ -184,6 +163,9 @@ export default function ComposeEmail({
   // How the panel names the client (their first name, else their address
   // before "@").
   clientFirst?: string;
+  // Which call plans this project's shoot (planningCallFor's `kind` in
+  // src/lib/project-links.ts), so the planning call's link reads its words.
+  planningCall?: "timeline" | "planning";
 }) {
   const router = useRouter();
   // The tokens for one template, from the set the chips call for: the
@@ -193,6 +175,22 @@ export default function ComposeEmail({
     const hold = sendPlans[t.id]?.hold;
     return set.holdUntil || !hold ? set : { ...set, holdUntil: formatHumanDate(hold) };
   };
+  // A template as it opens for this project: its subject, and its body as
+  // HTML. Each link token fills as a marker that becomes a named link, and
+  // every other value is kept from forming one, so a client's name or venue
+  // never links. A token with no value shows as "[token]".
+  const fillFor = (t: EmailTemplate, copied: boolean) => {
+    const tokens = tokensFor(t, copied);
+    const markers = linkTokens(tokens);
+    const registry = linkRegistry(tokens, { planningCall });
+    return {
+      subject: subjectFromText(fillTemplate(t.subject, markers), registry),
+      body: richFromText(fillTemplate(t.body, markers), registry),
+    };
+  };
+  // The body as the chips have it: the questionnaire's wording and link
+  // keyed with nobody in Cc, unkeyed with anyone.
+  const following = (html: string, copied: boolean) => swapQuestionnaire(html, copied, context, unkeyedContext);
   const initial = EMAIL_TEMPLATES.find((t) => t.id === initialTemplateId);
   // An email left unsent here earlier comes back as it was.
   const [{ handoff: resumedAs, draft: kept }] = useState(() => composeDraft.resume(projectId, handoff));
@@ -204,15 +202,18 @@ export default function ComposeEmail({
   // The chips ticked to keep on the project.
   const [keep, setKeep] = useState<string[]>(kept?.cc ? (kept.keep ?? []) : []);
   const [templateId, setTemplateId] = useState(kept?.templateId ?? initial?.id ?? "");
-  const [subject, setSubject] = useState(
-    kept?.subject ?? (initial ? fillTemplate(initial.subject, tokensFor(initial, chips.length > 0)) : ""),
-  );
-  // The body follows the chips from the first draw, a kept email included.
-  const [firstBody] = useState(() => {
-    const text = kept?.body ?? (initial ? fillTemplate(initial.body, tokensFor(initial, chips.length > 0)) : "");
-    return following(text, chips.length > 0, context, unkeyedContext);
-  });
+  const [opening] = useState(() => (initial && !kept ? fillFor(initial, chips.length > 0) : undefined));
+  const [subject, setSubject] = useState(kept?.subject ?? opening?.subject ?? "");
+  // The body, as HTML, follows the chips from the first draw, a kept email
+  // included.
+  const [firstBody] = useState(() => following(kept?.body ?? opening?.body ?? "", chips.length > 0));
   const [body, setBody] = useState(firstBody);
+  // The body as parsed, and its text: what the checks read, and what Copy
+  // puts beside the HTML.
+  const nodes = useMemo(() => parseRich(body), [body]);
+  const bodyText = useMemo(() => textOf(nodes), [nodes]);
+  // Reply's asks for the body, from the bar.
+  const replyAsk = useReplyAsk();
   const [instructions, setInstructions] = useState(
     kept?.instructions ?? (initial ? (initialSteer ?? "") : ""),
   );
@@ -226,9 +227,10 @@ export default function ComposeEmail({
   const [notMovedNote, setNotMovedNote] = useState("");
   // One key per version of the message: a retry or double click of the same
   // text sends once, and any edit makes it a new message (a kept email whose
-  // body moved with the chips included).
+  // body moved with the chips included). Bodies are compared as writing
+  // (sameRich), never as raw HTML.
   const [sendKey, setSendKey] = useState(() =>
-    kept?.sendKey && kept.body === firstBody ? kept.sendKey : crypto.randomUUID(),
+    kept?.sendKey && sameRich(kept.body, firstBody) ? kept.sendKey : crypto.randomUUID(),
   );
   const newVersion = () => setSendKey(crypto.randomUUID());
   // Whether the text began as an AI draft: the send records it, so the
@@ -280,7 +282,7 @@ export default function ComposeEmail({
     setTouched(true);
     setCcOwn(next);
     setKeep((k) => k.filter((a) => next.some((c) => same(c, a))));
-    setBody((b) => following(b, next.length > 0, context, unkeyedContext));
+    setBody((b) => following(b, next.length > 0));
     newVersion();
   }
 
@@ -293,11 +295,11 @@ export default function ComposeEmail({
     const left = composeDraft.peek(projectId);
     if (left && left.draft.templateId === id) {
       const leftChips = left.draft.cc ?? savedCc;
-      const leftBody = following(left.draft.body, leftChips.length > 0, context, unkeyedContext);
+      const leftBody = following(left.draft.body, leftChips.length > 0);
       setSubject(left.draft.subject);
       setBody(leftBody);
       setInstructions(left.draft.instructions);
-      setSendKey(leftBody === left.draft.body ? left.draft.sendKey : crypto.randomUUID());
+      setSendKey(sameRich(leftBody, left.draft.body) ? left.draft.sendKey : crypto.randomUUID());
       setAiDrafted(left.draft.aiDrafted ?? false);
       setNewSubject(left.draft.newSubject ?? false);
       setCcOwn(left.draft.cc ?? null);
@@ -312,8 +314,9 @@ export default function ComposeEmail({
     setAiDrafted(false);
     setNewSubject(false);
     const t = EMAIL_TEMPLATES.find((x) => x.id === id);
-    setSubject(t ? fillTemplate(t.subject, tokensFor(t, chips.length > 0)) : "");
-    setBody(t ? fillTemplate(t.body, tokensFor(t, chips.length > 0)) : "");
+    const filled = t ? fillFor(t, chips.length > 0) : undefined;
+    setSubject(filled?.subject ?? "");
+    setBody(filled?.body ?? "");
   }
 
   async function draft() {
@@ -338,7 +341,13 @@ export default function ComposeEmail({
         // A template draft's subject is the New subject value; a reply on a
         // thread with a subject goes under it, so the typed one stays.
         if (templateId || !threadSubject) setSubject(data.subject);
-        setBody(data.body);
+        // The draft as HTML, its links named; a text-only answer is drawn as
+        // paragraphs with its addresses linked.
+        setBody(
+          typeof data.bodyHtml === "string"
+            ? data.bodyHtml
+            : textToHtml(typeof data.body === "string" ? data.body : ""),
+        );
         newVersion();
         setAiDrafted(true);
         setStatus("drafted");
@@ -358,11 +367,12 @@ export default function ComposeEmail({
   }
 
   async function send() {
-    if ((ownSubject && !subject.trim()) || !body.trim() || status === "sending") return;
+    if ((ownSubject && !subject.trim()) || !bodyText.trim() || status === "sending") return;
     // Anything still in brackets (an unfilled token, a template's prompt, a
-    // placeholder the AI left) is filled in before it goes. The thread's own
-    // subject went out already, so only a typed one is checked.
-    const unfilled = unfilledParts(`${ownSubject ? subject : ""}\n${body}`);
+    // placeholder the AI left, a link that didn't resolve) is filled in
+    // before it goes, read from the body's text as the server reads it. The
+    // thread's own subject went out already, so only a typed one is checked.
+    const unfilled = unfilledParts(`${ownSubject ? subject : ""}\n${bodyText}`);
     if (unfilled.length) {
       setMessage(`Fill these in first: ${unfilled.join(", ")}.`);
       setStatus("error");
@@ -394,7 +404,8 @@ export default function ComposeEmail({
           templateId: templateId || undefined,
           ...(ownSubject ? { subject } : {}),
           newSubject: !!threadSubject && newSubject,
-          body,
+          // The HTML alone: the server cleans it and derives the text.
+          bodyHtml: body,
           idempotencyKey: sendKey,
           aiDrafted: aiDrafted || undefined,
           // An unedited list is the project's saved one, read at send time.
@@ -447,6 +458,9 @@ export default function ComposeEmail({
   }
 
   const effects = templateId ? planEffectsLine(sendPlans[templateId]) : "";
+  // What Copy puts on the clipboard as HTML: the subject as a paragraph, then
+  // the body, so a paste into a mail client keeps the named links.
+  const copyHtml = serializeRich([{ type: "p", children: [{ type: "text", text: `Subject: ${shownSubject}` }] }, ...nodes]);
   // The line after a send: who it went to, what moved, and each address kept.
   const keptOk = keptAnswers
     .filter((k) => k.saved && k.notice !== "failed")
@@ -602,17 +616,17 @@ export default function ComposeEmail({
             <span className="text-xs">(starts a new conversation in their inbox)</span>
           </label>
         )}
-        <textarea
+        <RichTextField
+          id={COMPOSE_BODY_ID}
+          ariaLabel="Email body"
           value={body}
-          onChange={(e) => {
+          onChange={(html: string) => {
             setTouched(true);
-            setBody(e.target.value);
+            setBody(html);
             newVersion();
           }}
           rows={14}
-          id={COMPOSE_BODY_ID}
-          aria-label="Email body"
-          className={`${input} font-sans leading-relaxed`}
+          focusRequest={replyAsk}
         />
         {status === "drafted" && (
           <p className="text-xs text-accent">
@@ -628,13 +642,13 @@ export default function ComposeEmail({
         <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={send}
-            disabled={!hasEmail || (ownSubject && !subject.trim()) || !body.trim()}
+            disabled={!hasEmail || (ownSubject && !subject.trim()) || !bodyText.trim()}
             loading={status === "sending"}
             loadingLabel="Sending…"
           >
             Send to client
           </Button>
-          <CopyButton text={`Subject: ${shownSubject}\n\n${body}`} />
+          <CopyButton text={`Subject: ${shownSubject}\n\n${bodyText}`} html={copyHtml} />
           {!hasEmail && (
             <span className="text-xs text-muted">
               No email on file for this client.

@@ -1,10 +1,12 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import Field, { controlClass, describedBy } from "./Field";
 
 // Plain text/url input on the shared chrome. Smart variants (phone, email,
-// budget, date, location) live in their own files.
+// budget, date, location) live in their own files. `onKeyDown` lets a field
+// act on a key itself (the link dialog saves on Enter without submitting the
+// form it sits in).
 export default function TextField({
   id,
   name,
@@ -18,6 +20,7 @@ export default function TextField({
   type = "text",
   autoComplete,
   onBlur,
+  onKeyDown,
   maxLength,
 }: {
   id: string;
@@ -32,6 +35,7 @@ export default function TextField({
   type?: "text" | "url";
   autoComplete?: string;
   onBlur?: () => void;
+  onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
   maxLength?: number;
 }) {
   return (
@@ -43,6 +47,7 @@ export default function TextField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
+        onKeyDown={onKeyDown}
         placeholder={placeholder}
         autoComplete={autoComplete}
         maxLength={maxLength}

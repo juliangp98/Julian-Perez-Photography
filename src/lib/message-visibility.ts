@@ -15,24 +15,38 @@
 // each row's To and Cc line reads, where a held reply of his can still be
 // released, which rows can move to another project, which message a reply
 // answers, which rows need the owner, the owner's thread filters, the rows
-// the thread summary reads and a row's one-line snippet. Pure, so the views,
-// the last-contact rules, the thread mail and the specs share it.
+// the thread summary reads, what a row's body draws (messageBody) and its
+// one-line snippet. Pure, so the views, the last-contact rules, the thread
+// mail and the specs share it.
 
 import type { ShowKey } from "./admin-tabs";
 import {
   addressOf,
   ALERT_FRAGMENTS,
   cleanMessageId,
+  htmlText,
   inboundDomain,
   messageIds,
   stripQuoted,
   subjectKey,
 } from "./email/inbound";
 import type { ThreadPeople } from "./email/thread-mail";
-import { linkParts } from "./linkify";
 import type { ClientMessage, MessageKind, MessageStatus } from "./messages";
 import { firstName } from "./project-name";
 import { isCouple, personFor } from "./project-people";
+import {
+  linkBeside,
+  mailTextParts,
+  parseRich,
+  textNodes,
+  textOf,
+  type RichBlock,
+  type SiteWords,
+} from "./rich-text";
+
+// A header's bare address (src/lib/email/inbound.ts), for the thread's views,
+// which read the mail modules only through this one.
+export { addressOf };
 
 // What the client may see of their own thread: nothing held back for review.
 export const CLIENT_VISIBLE: MessageStatus[] = ["sent", "delivered", "delayed", "received"];
@@ -543,31 +557,60 @@ export function summaryRow(
 // The most characters a row's closed snippet shows.
 export const SNIPPET_CHARS = 140;
 
-// A web address as a snippet names it: its host, without "www.".
-function hostOf(href: string): string {
-  try {
-    return new URL(href).hostname.replace(/^www\./, "");
-  } catch {
-    return href;
-  }
-}
-
 // A message body as one line for its closed row: the quoted history mail
 // apps append taken out (stripQuoted, and any other ">" line), a link
-// written "words <address>" read as its words, any other web address as its
-// host, the spacing folded, and the whole cut to `max` characters, an
-// ellipsis included.
+// written "words <address>" read as its words, any other address as its
+// host (an email link as its address), the spacing folded, and the whole
+// cut to `max` characters, an ellipsis included. Gmail's "words <address>"
+// is read as the old rows draw it (mailTextParts in src/lib/rich-text.ts).
 export function snippetOf(text: string | null | undefined, max: number = SNIPPET_CHARS): string {
   const raw = (text ?? "").replace(/\r\n/g, "\n");
   const lines = (stripQuoted(raw) || raw).split("\n").filter((line) => !/^\s*>/.test(line));
-  const named = lines
-    .join(" ")
-    .replace(/(\S)\s*<(?:https?:\/\/|mailto:)[^\s<>]*>/g, "$1")
-    .replace(/<((?:https?:\/\/|mailto:)[^\s<>]*)>/g, "$1");
-  const flat = linkParts(named)
-    .map((p) => (p.href ? hostOf(p.href) : p.text))
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
+  let flat = "";
+  for (const part of mailTextParts(lines.join(" "))) {
+    if (!part.href) flat += part.text;
+    else if (part.named) flat = flat.trimEnd();
+    else flat += linkBeside(part.href) || part.href;
+  }
+  flat = flat.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
+}
+
+// The kinds whose HTML the site's own editor wrote (Compose, the portal's
+// box), as against mail written in a mail client.
+const WRITTEN_ON_SITE: readonly MessageKind[] = ["compose", "portal"];
+
+// What was written as HTML, as a tree a row may be drawn from: only when it
+// has words and stripQuoted would cut nothing from its text, so quoted
+// history the row's text lost when it was kept (an Apple Mail "On … wrote:"
+// line, an Outlook "From:" and "Sent:" header) never shows. Mail from a mail
+// client is read a second time with its quotes marked ">" as its text was
+// (htmlText), so a quote under no header that the text lost stays out too.
+// Undefined otherwise, and the row's text is used. The release of a held
+// reply reads its links by the same rule (src/lib/email/relay.ts).
+export function quoteFreeHtml(html: string | null | undefined, fromMailClient = true): RichBlock[] | undefined {
+  if (!html) return undefined;
+  const nodes = parseRich(html);
+  const text = textOf(nodes);
+  if (!text.trim() || stripQuoted(text) !== text.trim()) return undefined;
+  if (fromMailClient) {
+    const quoted = htmlText(html);
+    if (stripQuoted(quoted) !== quoted.trim()) return undefined;
+  }
+  return nodes;
+}
+
+// What a row's opened part draws and its closed line reads: what was
+// written as HTML (quoteFreeHtml), its snippet from the words its links
+// show; else its text by the named-link rules (textNodes: a site link by
+// `words`, any other address by its host, Gmail's "words <address>" as its
+// words with the host after them), its snippet as snippetOf reads text. The
+// owner's thread and the couple's draw a row alike.
+export function messageBody(
+  m: Pick<ClientMessage, "kind" | "bodyText" | "bodyHtml">,
+  words?: SiteWords,
+): { nodes: RichBlock[]; snippet: string } {
+  const html = quoteFreeHtml(m.bodyHtml, !WRITTEN_ON_SITE.includes(m.kind));
+  if (html) return { nodes: html, snippet: snippetOf(textOf(html, "words")) };
+  return { nodes: textNodes(m.bodyText, { words }), snippet: snippetOf(m.bodyText) };
 }

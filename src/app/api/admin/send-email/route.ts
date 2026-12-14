@@ -28,6 +28,15 @@
 // appeared after the page was drawn wins, and the response carries the
 // subject that went. A send Resend already took under the same key with
 // another body answers that it may have gone already, with no failed row.
+//
+// The body comes as HTML from Compose's editor (`bodyHtml`). The server
+// cleans it (cleanWrittenHtml, with Compose's limits) and derives its text,
+// never trusting a text the browser sends beside it; a refusal (no words, too
+// long, a link that isn't a web, email or phone address) answers 422 and
+// nothing goes. The email's HTML part draws the cleaned body in the branded
+// layout, its text part is the derived text, and the thread row keeps both,
+// the cleaned body without the layout. A page left open from before posts
+// `body` as text alone, which is sent as it always was, with no HTML kept.
 
 export const runtime = "nodejs";
 
@@ -37,6 +46,7 @@ import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { getClientFull } from "@/lib/clients";
+import { parseRich, refusalMessage, RICH_LIMITS } from "@/lib/rich-text";
 import { getSiteSettings } from "@/lib/content";
 import { normalizeEmail } from "@/lib/field-format";
 import { formKey } from "@/lib/form-key";
@@ -51,6 +61,7 @@ import { sendEmail, EmailError, describeEmailFailure, type SendResult } from "@/
 import { peopleNames, threadSubject } from "@/lib/email/thread-mail";
 import { studioMatch } from "@/lib/email/email-helpers";
 import { mailHash } from "@/lib/email/inbound";
+import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { savePeople } from "@/lib/email/people-change";
 import {
   BrandedEmailLayout,
@@ -64,6 +75,9 @@ const TEMPLATE_IDS = EMAIL_TEMPLATES.map((t) => t.id) as [string, ...string[]];
 const address = z.string().trim().min(1).max(320);
 const same = (a: string) => normalizeEmail(a);
 
+// The most a text body from a page left open may be, as it always was.
+const TEXT_BODY_MAX = 20_000;
+
 const schema = z
   .object({
     projectId: z.string().min(1),
@@ -76,7 +90,12 @@ const schema = z
     // Start a new conversation under the typed subject instead of answering
     // under the thread's.
     newSubject: z.boolean().optional(),
-    body: z.string().min(1).max(20000),
+    // The email as Compose's editor wrote it. The cleaner decides what is
+    // kept; only its length as sent is bounded here.
+    bodyHtml: z.string().max(RICH_LIMITS.compose.raw).optional(),
+    // The email as text, from a page open since before Compose wrote HTML.
+    // Ignored beside `bodyHtml`.
+    body: z.string().max(RICH_LIMITS.compose.raw).optional(),
     // One per composed message, so a retried or double-clicked send goes once.
     idempotencyKey: z.string().uuid().optional(),
     // It began as an AI draft, so it's never taken as a sample of Julian's
@@ -87,6 +106,11 @@ const schema = z
     // Addresses in `cc` to save on the project's Cc list once it has gone.
     keep: z.array(address).max(CC_MAX).optional(),
   })
+  // HTML (even empty, so the cleaner answers it), or a text body as a page
+  // left open sends it.
+  .refine(
+    (d) => d.bodyHtml !== undefined || (d.body !== undefined && d.body.length >= 1 && d.body.length <= TEXT_BODY_MAX),
+  )
   // Keeping an address saves it and emails the client, once per send: that
   // needs the send's key, and the address in its Cc.
   .refine((d) => !d.keep?.length || !!d.idempotencyKey)
@@ -95,12 +119,26 @@ const schema = z
 // What happened to one kept address.
 type Kept = { email: string; saved: boolean; notice: "sent" | "failed" | "none"; reason?: string };
 
+// What the route reads: both fields at their caps, at up to 3 bytes a
+// character, and the rest of the post.
+const MAX_BYTES = 640 * 1024;
+
 export const POST = defineRoute({
   route: "admin/send-email",
   auth: "admin",
   schema,
   rateLimit: { max: 20, windowMs: 10 * 60 * 1000 },
-  run: async ({ projectId, templateId, subject: typed, newSubject = false, body, idempotencyKey, aiDrafted, cc, keep }) => {
+  maxBytes: MAX_BYTES,
+  run: async ({ projectId, templateId, subject: typed, newSubject = false, body, bodyHtml, idempotencyKey, aiDrafted, cc, keep }) => {
+    // The HTML, cleaned, and the text derived from it, before anything else:
+    // what can't go is refused with nothing read, sent or kept.
+    let written: { html: string; text: string } | undefined;
+    if (bodyHtml !== undefined) {
+      const clean = cleanWrittenHtml(bodyHtml, RICH_LIMITS.compose);
+      if (clean.refused) return apiError(422, refusalMessage(clean, "compose") ?? "Write a message first.");
+      written = clean;
+    }
+
     const record = await getClientFull(projectId);
     if (!record) return apiError(404, "That project wasn't found.");
     if (!record.email) return apiError(409, "No email on file for this client.");
@@ -137,22 +175,33 @@ export const POST = defineRoute({
       return apiError(503, "Couldn't read the thread, so nothing was sent. Try again.");
     }
     if (!onThread && !own) return apiError(422, "Write a subject first.");
+    // With anyone in Cc, the project's form links go without their key, in
+    // the HTML (where "&amp;" separates a link's parameters) and the text.
+    const keyless = (value: string) => (recipients.cc.length ? withoutFormKey(value, formKey(projectId)) : value);
+    const given = written?.text ?? body ?? "";
+    const text = keyless(given);
+    const cleanHtml = written && keyless(written.html);
+    const unkeyed = text !== given || cleanHtml !== written?.html;
     // Nothing goes out with brackets left to fill (Compose checks too; this
-    // catches a page left open on an older version). Only what was typed is
-    // checked: a thread subject went out already.
-    const unfilled = unfilledParts(onThread ? body : `${own}\n${body}`);
+    // catches a page left open on an older version, and a "{{token}}" a
+    // model or a paste left). Only what was typed is checked: a thread
+    // subject went out already.
+    const unfilled = unfilledParts(onThread ? text : `${own}\n${text}`);
     if (unfilled.length) return apiError(422, `Fill these in first: ${unfilled.join(", ")}.`);
     let subject = onThread ? `Re: ${current}` : own;
-    // With anyone in Cc, the project's form links go without their key.
-    const text = recipients.cc.length ? withoutFormKey(body, formKey(projectId)) : body;
-    const unkeyed = text !== body;
 
     let sent: SendResult;
     try {
+      // The cleaned body drawn from its tree, or a text body as it always was.
+      // Rendering is deterministic, so a retry under the same key carries the
+      // same HTML.
       const html = await render(
         BrandedEmailLayout({
           preview: subject,
-          children: PipelineEmailTemplate({ body: text }),
+          children:
+            cleanHtml !== undefined
+              ? PipelineEmailTemplate({ nodes: parseRich(cleanHtml) })
+              : PipelineEmailTemplate({ body: text }),
         }),
       );
       sent = await sendEmail({
@@ -171,6 +220,8 @@ export const POST = defineRoute({
           aiDrafted,
           subject: onThread ? "thread" : "own",
           ...(thread ? { rows: thread } : {}),
+          // The cleaned body without the layout, keyless with a Cc.
+          ...(cleanHtml !== undefined ? { bodyHtml: cleanHtml } : {}),
         },
       });
     } catch (err) {

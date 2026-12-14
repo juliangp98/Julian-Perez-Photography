@@ -6,7 +6,8 @@
 // Cloudflare's own check says so, whether it's a list or a machine writing,
 // its new text without the quoted history, its files without the images
 // embedded in its body, its sign-in links with their tokens taken out, and
-// whether it still quotes one of the site's alerts. Also the subject rules
+// whether it still quotes one of the site's alerts, its text or its links.
+// Also Julian's answer as it is relayed (relayNodes), the subject rules
 // every thread email shares (the reply prefixes, the alerts' own subjects,
 // the partner invite's), and whether an address is plain enough to save on a
 // project or look one up by. Pure functions, no I/O.
@@ -15,6 +16,17 @@ import { createHash } from "node:crypto";
 import { addressParser, decodeWords } from "postal-mime";
 import { z } from "zod";
 import { normalizeEmail } from "../field-format";
+import {
+  linkBeside,
+  linkNode,
+  mailTextParts,
+  parseRich,
+  textBlocks,
+  wordsOf,
+  type RichBlock,
+  type RichInline,
+  type RichNode,
+} from "../rich-text";
 
 export function inboundDomain(): string | undefined {
   return process.env.RESEND_INBOUND_DOMAIN?.trim() || undefined;
@@ -907,8 +919,12 @@ const ADMIN_PROJECT_PATH = /\/admin\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{
 // (`alertsAddress`, noreply@ on the studio's domain), or any of
 // ALERT_FRAGMENTS. Each line is read without its leading ">" and spaces, and
 // the lines are read together, so a quoted alert re-wrapped by a mail app
+// still matches. `hrefs` are the links of the HTML that matches the text,
+// for an answer with no text part, whose text (htmlText) drops every
+// address: an alert's "Open the thread" link holds the admin path. Each is
+// read as written and percent-decoded, so a link a mail service wrapped
 // still matches.
-export function quotesAlert(text: string, alertsAddress: string): boolean {
+export function quotesAlert(text: string, alertsAddress: string, hrefs: readonly string[] = []): boolean {
   const flat = text
     .replace(/\r\n?/g, "\n")
     .split("\n")
@@ -918,5 +934,86 @@ export function quotesAlert(text: string, alertsAddress: string): boolean {
   if (ADMIN_PROJECT_PATH.test(flat)) return true;
   const alerts = addressOf(alertsAddress);
   if (alerts.includes("@") && flat.toLowerCase().includes(alerts)) return true;
-  return Object.values(ALERT_FRAGMENTS).some((fragment) => flat.includes(fragment.replace(/\s+/g, " ")));
+  if (Object.values(ALERT_FRAGMENTS).some((fragment) => flat.includes(fragment.replace(/\s+/g, " ")))) return true;
+  return hrefs.some((href) =>
+    [href, percentDecodedHref(href)].some(
+      (h) => ADMIN_PROJECT_PATH.test(h) || (alerts.includes("@") && h.toLowerCase().includes(alerts)),
+    ),
+  );
+}
+
+// An address with its %XX escapes read, or as written when they don't read.
+function percentDecodedHref(href: string): string {
+  try {
+    return decodeURIComponent(href);
+  } catch {
+    return href;
+  }
+}
+
+// ── Links in written HTML ──
+
+// Every link in a tree (parseRich), in order: its address and its words.
+export function linksOf(nodes: readonly RichNode[]): { href: string; words: string }[] {
+  const found: { href: string; words: string }[] = [];
+  const walk = (list: readonly RichNode[]) => {
+    for (const node of list) {
+      if (node.type === "a") found.push({ href: node.href, words: wordsOf(node.children) });
+      else if ("children" in node) walk(node.children);
+    }
+  };
+  walk(nodes);
+  return found;
+}
+
+// Whether a character can't stand inside a word, so a link's words found
+// at the end of a line start there.
+const WORD_EDGE = /[^\p{L}\p{N}]/u;
+
+// Julian's answer from Gmail as it is relayed to the couple, built from his
+// text (`text`, what stands above the quote), which the quote checks read:
+// paragraphs and line breaks as the text has them, a bare address linked as
+// itself, and Gmail's "words <address>" named by the link in his cleaned
+// HTML (`html`) with that address whose words end the text before it, the
+// longest when several do. Any other "<address>" becomes the address (an
+// email link's without "mailto:"), linked, with no angle brackets. His bold,
+// lists and quotes don't travel: his HTML may still hold a quote his text
+// lost, so only its links' words are read.
+export function relayNodes(text: string, html?: string): RichBlock[] {
+  const links = (html ? linksOf(parseRich(html)) : [])
+    .filter((link) => link.words)
+    .sort((a, b) => b.words.length - a.words.length);
+  return textBlocks(text, (line) => {
+    const out: RichInline[] = [];
+    let words = "";
+    const flush = () => {
+      if (words) out.push({ type: "text", text: words });
+      words = "";
+    };
+    for (const part of mailTextParts(line)) {
+      if (!part.href) {
+        words += part.text;
+        continue;
+      }
+      if (part.named) {
+        const before = words.trimEnd();
+        const named = links.find((link) => {
+          if (link.href !== part.href || !before.endsWith(link.words)) return false;
+          const at = before.length - link.words.length;
+          return at === 0 || WORD_EDGE.test(before[at - 1]);
+        });
+        if (named) {
+          words = before.slice(0, before.length - named.words.length);
+          flush();
+          out.push(linkNode(part.href, named.words));
+          continue;
+        }
+      }
+      flush();
+      const shown = part.angled ? (/^mailto:/i.test(part.href) ? linkBeside(part.href) || part.href : part.href) : part.text;
+      out.push(linkNode(part.href, shown));
+    }
+    flush();
+    return out;
+  });
 }

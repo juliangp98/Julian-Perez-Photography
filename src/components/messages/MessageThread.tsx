@@ -1,14 +1,16 @@
 import { formatDateTime } from "@/lib/field-format";
 import type { ClientMessage, MessageKind, MessageStatus } from "@/lib/messages";
 import type { MoveTarget } from "@/lib/clients";
-import { linkParts } from "@/lib/linkify";
+import type { SiteWords } from "@/lib/rich-text";
 import {
+  addressOf,
   canConfirm,
   canMove,
   canRelease,
   canStartProject,
   CONFIRMABLE_KINDS,
   fromClient,
+  messageBody,
   MOVABLE_POST_KINDS,
   moveNoun,
   movesTo,
@@ -17,16 +19,15 @@ import {
   recipientTitle,
   releaseTarget,
   senderLabel,
-  snippetOf,
   visibleToClient,
   WENT_OUT,
 } from "@/lib/message-visibility";
 import type { ThreadItem } from "@/lib/thread-events";
-import { addressOf } from "@/lib/email/inbound";
 import { firstName } from "@/lib/project-name";
 import { personFor } from "@/lib/project-people";
 import { alertSenderName, clientFirst, partnerFirst, peopleNames, type ThreadPeople } from "@/lib/email/thread-mail";
 import Badge from "@/components/ui/Badge";
+import RichText from "@/components/ui/RichText";
 import ConfirmHeldMessage from "./ConfirmHeldMessage";
 import EventRow from "./EventRow";
 import ExpandAll from "./ExpandAll";
@@ -74,7 +75,15 @@ import ThreadStatus from "./ThreadStatus";
 // The couple see only what passed between them (the server already filters
 // that), with no actions and no badges: "You" on the reader's own rows, the
 // other of the couple by first name, a Cc person by address, Julian as
-// "Julian". Web addresses in a message are links.
+// "Julian".
+//
+// Both views draw a row's body alike (messageBody): what was written as HTML
+// (a Compose send, a portal post, mail from a mail client) as it was
+// written, unless its text still holds quoted history the row's text lost,
+// and otherwise the row's text by the named-link rules. Every link opens in
+// a new tab and reads its words; one that isn't the site's own (`words`,
+// siteLinkWords) shows its host, address or number after them, muted,
+// whoever wrote it (RichText). The closed row's line reads the same words.
 
 const STATUS: Record<MessageStatus, { label: string; tone: "muted" | "good" | "bad" }> = {
   sent: { label: "Sent", tone: "muted" },
@@ -171,6 +180,7 @@ export default function MessageThread({
   people: peopleProp,
   viewerEmail,
   studio = [],
+  words,
   owner,
 }: {
   // The thread's rows, messages and events, newest first, already filtered
@@ -196,6 +206,10 @@ export default function MessageThread({
   // The studio's own addresses (studioAddresses), which the To and Cc line
   // reads as "You" for the owner and "Julian" for the couple.
   studio?: string[];
+  // The site's own links on this project and their words (siteLinkWords in
+  // src/lib/project-links.ts): such a link shows no host beside it, and in
+  // a row kept as text it reads these words.
+  words?: SiteWords;
   // For the owner's view: the project, its people (the client, the partner,
   // the Cc list and the second photographers) and the time the page was
   // drawn, for the release and confirm buttons and the badges, and the
@@ -252,6 +266,7 @@ export default function MessageThread({
     // muted label, so it never shows twice.
     const attention = !!owner && needsAttention(m, owner.people, owner.now, owner.projectId);
     const isReply = !!owner && replyId === m.id;
+    const body = messageBody(m, words);
     return (
       <ThreadRow
         key={m.id}
@@ -273,30 +288,12 @@ export default function MessageThread({
           )
         }
         recipients={recipients}
-        snippet={snippetOf(m.bodyText)}
+        snippet={body.snippet}
         hasFiles={m.attachments.length > 0}
       >
         {m.subject && <p className="mt-2 text-sm font-medium">{m.subject}</p>}
         {recipients && <p className="mt-1 text-xs text-muted">{recipients}</p>}
-        {m.bodyText && (
-          <p className="mt-1 text-sm whitespace-pre-line leading-relaxed break-words">
-            {linkParts(m.bodyText).map((part, i) =>
-              part.href ? (
-                <a
-                  key={i}
-                  href={part.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline underline-offset-4 hover:text-accent"
-                >
-                  {part.text}
-                </a>
-              ) : (
-                part.text
-              ),
-            )}
-          </p>
-        )}
+        {body.nodes.length > 0 && <RichText nodes={body.nodes} words={words} className="mt-1 text-sm leading-relaxed" />}
         {m.attachments.length > 0 && (
           <p className="mt-2 text-xs text-muted">Attachments: {m.attachments.map((a) => a.filename).join(", ")}</p>
         )}

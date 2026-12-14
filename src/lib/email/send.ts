@@ -107,8 +107,9 @@ export type OutgoingEmail = {
   // from a caller that already read it, so one read serves the headers and
   // the subject. `files` are the files the row lists (a relay's), and
   // `detail` the note a sent row carries. `bodyHtml` is the HTML the row
-  // keeps when the words were written in a mail client (a relay keeps
-  // Julian's own, cleaned), never the email's template.
+  // keeps of what was written, cleaned: Compose's body as the site's editor
+  // wrote it, or Julian's own from his mail client behind a relay. Never the
+  // email's layout or template around it.
   thread?: {
     projectId: string;
     kind: MessageKind;

@@ -2,8 +2,9 @@
 // The <summary> is the row's closed face: line one is the header (who wrote
 // it, for the owner its kind and "Not shown to the client"; on the right the
 // time, and for the owner its status), and line two, shown while the row is
-// closed, names who it went to, starts the body (snippetOf) and carries a
-// paperclip when it has files. The opened part is one block with the rest:
+// closed, names who it went to, starts the body (the snippet messageBody
+// gives, its links read by their words or hosts) and carries a paperclip
+// when it has files. The opened part is one block with the rest:
 // the subject, the body, To and Cc, the file names, the owner's detail and
 // the actions. Nothing in the <summary> is a button or a link. Which rows
 // start open, and what each line says, is the thread's to decide

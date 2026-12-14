@@ -13,6 +13,7 @@ import * as Sentry from "@sentry/nextjs";
 import {
   BrandedEmailLayout,
   NotificationEmailTemplate,
+  type EmailLinePart,
   type NotificationItem,
 } from "./email-templates";
 import { projectReplyAddress, sendEmail, type SendResult } from "./send";
@@ -22,6 +23,7 @@ import { answerReachesLine, clientFirst, type ThreadPeople } from "./thread-mail
 import { getSiteSettings } from "@/lib/content";
 import { getThreadProject, threadPeople } from "@/lib/messages";
 import { clientProjectLabel } from "@/lib/project-name";
+import { LINK_WORDS } from "@/lib/labels";
 
 // Where the owner's alerts go: INQUIRY_TO, else the studio address in Sanity.
 // Every address of his own is ownerAddresses (email-helpers.ts).
@@ -202,6 +204,17 @@ export async function notifyOwnerOfPortal(opts: {
 // the link that stands in for it.
 const textLine = (line: string) => line.replace("The button below", "The link below");
 
+// The invites' line about the sign-in link running out: in the HTML, the
+// portal's sign-in page as a named link ("sign in here"); in the text, its
+// address ("sign in at <url>"). `after` is what follows the link.
+function expiryLines(signIn: string, after = ""): { html: EmailLinePart[]; text: string } {
+  const lead = "This sign-in link expires in 20 minutes. For a fresh one, ";
+  return {
+    html: [lead, { text: LINK_WORDS["sign-in"], href: signIn }, `${after}.`],
+    text: `${lead}sign in at ${signIn}${after}.`,
+  };
+}
+
 // Invite a second photographer to a project they've been granted read access to.
 // `inviteLink` is a one-click portal sign-in link minted by the caller (which
 // has the request origin).
@@ -217,14 +230,14 @@ export async function sendCollaboratorInviteEmail(opts: {
     `I've shared the project "${opts.projectName}" with you for second-photographer access.`,
     "Once you sign in, you'll see the shoot details, key dates, documents and the client's planning notes, so you have everything you need to show up prepared. The button below signs you straight in.",
   ];
-  const expiry = `This sign-in link expires in 20 minutes. For a fresh one, sign in at ${signIn}.`;
+  const expiry = expiryLines(signIn);
   const closing = ["Looking forward to shooting with you! If you have any questions, just let me know.", "Julian"];
   const html = await render(
     BrandedEmailLayout({
       preview: "I've shared a project with you",
       children: NotificationEmailTemplate({
         heading: "You've been added to a shoot",
-        lines: [...lines, expiry, ...closing],
+        lines: [...lines, expiry.html, ...closing],
         cta: { label: "Open the project →", href: opts.inviteLink },
       }),
     }),
@@ -234,7 +247,7 @@ export async function sendCollaboratorInviteEmail(opts: {
     to: opts.to,
     subject: `I've shared "${opts.projectName}" with you`,
     html,
-    text: [...lines.map(textLine), `Open the project: ${opts.inviteLink}`, expiry, ...closing].join("\n\n"),
+    text: [...lines.map(textLine), `Open the project: ${opts.inviteLink}`, expiry.text, ...closing].join("\n\n"),
   });
 }
 
@@ -320,14 +333,14 @@ export async function sendPartnerInviteEmail(invite: {
     `I've added you to my client portal for ${label}, along with ${first}.`,
     "Once you sign in, you'll see the plans, our messages, invoices and the questionnaire. The button below signs you straight in.",
   ];
-  const expiry = `This sign-in link expires in 20 minutes. For a fresh one, sign in at ${signIn} with this address.`;
+  const expiry = expiryLines(signIn, " with this address");
   const closing = ["Looking forward to working with you both! If you have any questions, just reply to this email.", "Julian"];
   const html = await render(
     BrandedEmailLayout({
       preview: subject,
       children: NotificationEmailTemplate({
         heading: subject,
-        lines: [...lines, expiry, ...closing],
+        lines: [...lines, expiry.html, ...closing],
         cta: { label: "Open the project →", href: invite.inviteLink },
       }),
     }),
@@ -337,7 +350,7 @@ export async function sendPartnerInviteEmail(invite: {
     to: invite.to,
     subject,
     html,
-    text: [...lines.map(textLine), `Open the project: ${invite.inviteLink}`, expiry, ...closing].join("\n\n"),
+    text: [...lines.map(textLine), `Open the project: ${invite.inviteLink}`, expiry.text, ...closing].join("\n\n"),
     idempotencyKey: `partner-invite-${invite.key}`,
   });
 }

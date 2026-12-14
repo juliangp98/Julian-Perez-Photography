@@ -33,6 +33,7 @@ import type {
 import { discoveryGuide, guideQuestions, tailoredKey } from "@/lib/discovery-guides";
 import { SUMMARY_PARTS, type CallNotes } from "@/lib/calls";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
+import { neutraliseLinks } from "@/lib/linkify";
 
 // The model answered, but not with something usable. Callers report it apart
 // from a provider failure, since a retry usually fixes it, with what was wrong
@@ -169,8 +170,10 @@ export async function draftPlanSummary(record: ClientRecordFull): Promise<string
     temperature: 0.6,
   });
   if (!raw?.trim()) return null;
-  // Strip stray wrapping quotes the model sometimes adds.
-  return raw.trim().replace(/^["'“]+|["'”]+$/g, "").trim() || null;
+  // Strip stray wrapping quotes the model sometimes adds. It's given no web
+  // address to use, so any in its answer becomes "[link]" for Julian to fill
+  // in.
+  return neutraliseLinks(raw.trim().replace(/^["'“]+|["'”]+$/g, "").trim(), []) || null;
 }
 
 // ── The discovery call ──

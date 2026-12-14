@@ -19,7 +19,13 @@
 // from that save written) when it is the partner's, on the Cc list, a second
 // photographer's on this project, or one of the studio's own addresses; an
 // unchanged one is never checked, so an older row that disagrees still saves
-// its other fields. Nothing here emails the client; telling them is a Compose
+// its other fields. The plan summary comes as the editor's HTML
+// (`planSummaryHtml`, sent only when the plan changed), cleaned here with the
+// plan's limits: the HTML is kept beside the text derived from it, an empty
+// plan clears both, and a refusal (too long, a link that isn't a web, email
+// or phone address) answers 422 with nothing from the request saved. A plan
+// sent as text alone (`planSummary`, an older page) writes the text alone.
+// Nothing here emails the client; telling them is a Compose
 // email, and the people beside the client have their own route
 // (/api/admin/people).
 
@@ -59,6 +65,8 @@ import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { applySendEffects } from "@/lib/email/apply-send";
 import { RECAP_FOLLOW_UP_NOTE } from "@/lib/email/send-effects";
 import { notedAsSent } from "@/lib/next-step";
+import { cleanWrittenHtml } from "@/lib/email/mail-html";
+import { RICH_LIMITS, refusalMessage } from "@/lib/rich-text";
 
 const TEMPLATE_IDS = EMAIL_TEMPLATES.map((t) => t.id) as [string, ...string[]];
 const STATUS_VALUES = CLIENT_STATUS_OPTIONS.map((o) => o.value) as [ClientStatus, ...ClientStatus[]];
@@ -108,7 +116,9 @@ const schema = z.object({
       eventDate: z.string().max(100).optional(),
       guestCount: z.coerce.number().int().min(0).max(1000000).optional(),
       budget: z.string().max(100).optional(),
-      planSummary: z.string().max(10000).optional(),
+      planSummary: z.string().max(RICH_LIMITS.plan.text).optional(),
+      // The plan as the editor wrote it. Wins over `planSummary`.
+      planSummaryHtml: z.string().max(RICH_LIMITS.plan.raw).optional(),
       projectName: z.string().max(200).optional(),
       // How the client will pay; an empty value clears the choice.
       paymentMethod: z.union([z.enum(METHODS), z.literal("")]).optional(),
@@ -215,6 +225,19 @@ export const POST = defineRoute({
     note,
     sent,
   }) => {
+    // The plan's HTML, cleaned before anything is written: its text is
+    // derived here and replaces any text sent beside it.
+    let edits: Record<string, unknown> | undefined = fields;
+    if (fields?.planSummaryHtml !== undefined) {
+      const { planSummaryHtml, ...rest } = fields;
+      const cleaned = cleanWrittenHtml(planSummaryHtml, RICH_LIMITS.plan);
+      // An empty plan has no refusal: it clears both columns.
+      const refusal = cleaned.refused ? refusalMessage(cleaned, "plan") : undefined;
+      if (refusal) return apiError(422, refusal);
+      edits = cleaned.refused
+        ? { ...rest, planSummary: "", planSummaryHtml: null }
+        : { ...rest, planSummary: cleaned.text, planSummaryHtml: cleaned.html };
+    }
     if (fields?.email !== undefined) {
       const record = await getClientFull(id);
       if (record && normalizeEmail(fields.email) !== normalizeEmail(record.email ?? "")) {
@@ -222,7 +245,7 @@ export const POST = defineRoute({
         if (reason) return apiError(422, reason);
       }
     }
-    if (fields) await updateClientAdmin(id, fields);
+    if (edits) await updateClientAdmin(id, edits, "admin/update");
     if (note && !(await addNote(id, note))) return apiError(404, "That project wasn't found.");
     if (sent) {
       // Moved as the send would have: the status (its move carrying the

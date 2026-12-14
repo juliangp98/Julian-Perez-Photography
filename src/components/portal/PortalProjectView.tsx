@@ -13,7 +13,10 @@
 // project's events among the messages in the reader's own words
 // (threadEvents), and the newest message open; no badges, filters, summary,
 // Reply or actions. It names its rows from the project's people as they are
-// now ("You" on the reader's own rows). Server-rendered.
+// now ("You" on the reader's own rows). The plan is drawn as Julian wrote it
+// (its HTML, while that still matches its text), else its text with each
+// address a named link; there, as on the thread, a link that isn't the
+// site's own shows its host. Server-rendered.
 
 import CalloutCard from "@/components/ui/CalloutCard";
 import Panel from "@/components/ui/Panel";
@@ -24,6 +27,7 @@ import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
 import PortalEditForm from "@/components/portal/PortalEditForm";
 import PortalDocumentUpload from "@/components/portal/PortalDocumentUpload";
 import MessageThread from "@/components/messages/MessageThread";
+import RichText from "@/components/ui/RichText";
 import PortalMessageBox from "@/components/messages/PortalMessageBox";
 import { clientEditableFor, type ClientRecordSafe, type PortalViewer, type PortalViewerRole } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
@@ -43,6 +47,7 @@ import { serviceTitle } from "@/lib/services-data";
 import { preparingForShoot, type ClientStep } from "@/lib/next-step";
 import { fileHref } from "@/lib/uploads";
 import { threadEvents, threadItems } from "@/lib/thread-events";
+import { parseRich, planHtmlOf, textNodes, type SiteWords } from "@/lib/rich-text";
 
 type Props = {
   record: ClientRecordSafe;
@@ -57,6 +62,9 @@ type Props = {
   studio: string[];
   // The reader's messages, oldest first (listProjectMessages).
   messages: ClientMessage[];
+  // The site's own links on this project and their words (siteLinkWords),
+  // for the thread and the plan.
+  words?: SiteWords;
   // What the stage tracker and the status read (portalStageFacts).
   stage: StageProject;
   // The client's next step (none for a second photographer or a closed project).
@@ -245,6 +253,7 @@ export default function PortalProjectView({
   people,
   studio,
   messages,
+  words,
   stage,
   next,
   holdUntil,
@@ -263,6 +272,10 @@ export default function PortalProjectView({
   // come, as the tracker does (a closed one by the last stage it reached).
   const proposed = statusRank(reachedStatus(stage)) >= statusRank("proposal-sent");
   const plan = proposed ? record.planSummary?.trim() : undefined;
+  // The plan as Julian wrote it, while its HTML still matches its text
+  // (planHtmlOf), else its text with each address a named link.
+  const planHtml = plan ? planHtmlOf(record.planSummaryHtml, record.planSummary) : undefined;
+  const planNodes = plan ? (planHtml ? parseRich(planHtml) : textNodes(plan, { words })) : [];
   const hasDates = !!record.secondaryDates?.length;
   // Prompts to prepare (the questionnaire, setting up a service) stop once the
   // project closed or the shoot is behind it.
@@ -380,6 +393,7 @@ export default function PortalProjectView({
                 people={people}
                 viewerEmail={viewer?.email}
                 studio={studio}
+                words={words}
               />
             </div>
           </section>
@@ -391,7 +405,7 @@ export default function PortalProjectView({
               {plan ? "Your plan" : "At a glance"}
             </h2>
             {plan && (
-              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-foreground/90">{plan}</p>
+              <RichText nodes={planNodes} words={words} className="mt-3 text-sm leading-relaxed text-foreground/90" />
             )}
             {(facts.length > 0 || hasDates) && (
               <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-3">

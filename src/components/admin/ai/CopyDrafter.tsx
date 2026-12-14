@@ -3,17 +3,22 @@
 // Drafts website copy for review in Studio (/api/admin/draft-copy): a new
 // journal post from a topic (title, excerpt, tags and body), or a service or
 // portfolio page's tagline, description and intro from its live copy. Each
-// part is copyable; nothing is published. Changing what to draft clears the
-// draft on screen.
+// part is copyable; nothing is published. A journal post's body is editable
+// rich text, copied as HTML and text so a paste into Studio keeps its
+// paragraphs, bold, italics, lists, quotes and links; each new draft starts
+// it afresh. Changing what to draft clears the draft on screen.
 
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import Select from "@/components/ui/fields/Select";
 import Button from "@/components/ui/Button";
+import CopyButton from "@/components/ui/CopyButton";
 import CopyField from "@/components/ui/CopyField";
 import FormStatus from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
+import RichTextField from "@/components/ui/fields/RichTextField";
 import { inputClass } from "@/components/ui/fields/Field";
+import { parseRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
 import { useAiAction } from "./useAiAction";
 
 export type CopySubject = {
@@ -52,6 +57,29 @@ const studioLink = (
   </Link>
 );
 
+// The journal draft's body: the draft's text as paragraphs, editable, with a
+// Copy that writes the edited body as HTML and as text.
+function DraftBody({ body, help }: { body: string; help: ReactNode }) {
+  const [html, setHtml] = useState(() => textToHtml(body));
+  const copy = useMemo(() => {
+    const nodes = parseRich(html);
+    return { text: textOf(nodes), html: serializeRich(nodes) };
+  }, [html]);
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <div id="cd-body-label" className="text-xs uppercase tracking-[0.18em] text-muted">
+          Body
+        </div>
+        <CopyButton text={copy.text} html={copy.html} what="Body" />
+      </div>
+      <div className="mt-1.5">
+        <RichTextField id="cd-body" labelledBy="cd-body-label" value={html} onChange={setHtml} rows={12} help={help} />
+      </div>
+    </div>
+  );
+}
+
 export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
   const [selected, setSelected] = useState("");
   const [mode, setMode] = useState<Mode>("tighten");
@@ -65,6 +93,10 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
         ? { kind: "journal", post: json.post as Post }
         : { kind: "page", copy: json.copy as Copy },
   );
+
+  // Counts drafts, so each new one remounts the body's editor from its text.
+  const [shown, setShown] = useState<{ draft: Draft | null; count: number }>({ draft: null, count: 0 });
+  if (shown.draft !== draft) setShown({ draft, count: shown.count + 1 });
 
   const journal = selected === JOURNAL;
   const services = subjects.filter((s) => s.kind === "service");
@@ -182,11 +214,17 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
           <CopyField label="Title" value={draft.post.title} />
           {draft.post.excerpt && <CopyField label="Excerpt" value={draft.post.excerpt} />}
           {draft.post.tags.length > 0 && <CopyField label="Tags" value={draft.post.tags.join(", ")} />}
-          <CopyField label="Body" value={draft.post.body} />
-          <p className="text-xs text-muted">
-            AI draft. Review and edit it, then create a new post in {studioLink} and add a cover image and publish
-            date there. Nothing is published until you do.
-          </p>
+          <DraftBody
+            key={shown.count}
+            body={draft.post.body}
+            help={
+              <>
+                AI draft. Review and edit it, then create a new post in {studioLink} and add a cover image and publish
+                date there. Copy the body from here to keep its formatting and links. Nothing is published until you
+                do.
+              </>
+            }
+          />
         </div>
       )}
       {draft?.kind === "page" && (

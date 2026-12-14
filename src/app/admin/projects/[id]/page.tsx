@@ -11,7 +11,6 @@ import {
 } from "@/lib/field-format";
 import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel } from "@/lib/labels";
 import { formatReferral } from "@/lib/referral";
-import { headers } from "next/headers";
 import Link from "next/link";
 import type { Metadata } from "next";
 import * as Sentry from "@sentry/nextjs";
@@ -38,7 +37,9 @@ import { heldUntil, planSendEffects, type SendEffectsPlan } from "@/lib/email/se
 import { getAnyService, getSiteSettings } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
 import { serviceTitle } from "@/lib/services-data";
-import { projectLink, projectLinks } from "@/lib/project-links";
+import { planningCallFor, projectLink, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
+import { requestOrigin } from "@/lib/portal-view";
+import { planHtmlOf, serializeRich, textNodes } from "@/lib/rich-text";
 import { heldPdfName } from "@/lib/project-files";
 import { fileHref } from "@/lib/uploads";
 import { formKey } from "@/lib/form-key";
@@ -118,11 +119,7 @@ export default async function AdminProjectDetailPage({
 
   // Absolute origin for links inside prefilled emails (the client opens them
   // outside the app), and the fill context for the compose templates.
-  const h = await headers();
-  const host = h.get("host");
-  const origin = host
-    ? `${h.get("x-forwarded-proto") ?? "https"}://${host}`
-    : "";
+  const origin = (await requestOrigin()) ?? "";
   // Two token sets: the keyed one for an email to the couple alone, and the
   // unkeyed one Compose fills from while anyone is in Cc.
   const [emailContext, unkeyedContext] = record
@@ -148,19 +145,37 @@ export default async function AdminProjectDetailPage({
   const savedBrief = record?.aiResults?.["shoot-brief"];
   const briefCurrent = isCurrent(savedBrief, record?.questionnaireSnapshot);
   const ai = aiEnabled();
-  // The thread in full, its light read (listThreadRows) for the
-  // conversation's subject, which Compose sends under, read as a send reads
-  // it, and the studio's own addresses, which the thread's To and Cc lines
-  // name as "You".
+  // The thread in full, with what was written as HTML, its light read
+  // (listThreadRows) for the conversation's subject, which Compose sends
+  // under, read as a send reads it, and the studio's own addresses, which
+  // the thread's To and Cc lines name as "You".
   const [messages, replyToken, thread, settings] = record
     ? await Promise.all([
-        listProjectMessages(record.id),
+        listProjectMessages(record.id, { html: true }),
         ensureReplyToken(record.id),
         listThreadRows(record.id),
         getSiteSettings(),
       ])
     : [[], null, null, null];
   const studio = settings ? studioAddresses(settings) : [];
+  // Which links on the thread and in the plan are the site's own, named by
+  // their words with no host beside them, as the portal names them: this
+  // project's links, on SITE_URL's host or this request's, and the Studio's
+  // links Compose fills in.
+  const siteWords = record
+    ? siteLinkWords(
+        record,
+        origin ? [origin] : [],
+        settings ? studioLinks(settings, record.serviceType, emailContext.sampleGalleryUrl) : [],
+      )
+    : undefined;
+  // The plan summary's editor starts from the plan the portal draws: its
+  // HTML while that still matches its text, else the text with each address
+  // a named link, the same call the portal makes.
+  const planSummaryHtml = record
+    ? (planHtmlOf(record.planSummaryHtml, record.planSummary) ??
+      serializeRich(textNodes(record.planSummary, { words: siteWords })))
+    : "";
   const filingAddress = replyToken ? logAddress(replyToken) : undefined;
   // On the Messages tab, the projects a message can move to, read only when
   // the thread has a row that can move: first those of this project's client
@@ -429,6 +444,9 @@ export default async function AdminProjectDetailPage({
                       hasEmail={!!record.email}
                       context={emailContext}
                       unkeyedContext={unkeyedContext}
+                      planningCall={
+                        settings ? planningCallFor(record.serviceType, settings.calls).kind : undefined
+                      }
                       toNames={
                         record.email ? [first, ...(people.partner ? [partnerFirst(people.partner)] : [])] : []
                       }
@@ -469,6 +487,7 @@ export default async function AdminProjectDetailPage({
                     clientLabel={record.clientName || record.email || "Client"}
                     clientEmail={record.email}
                     studio={studio}
+                    words={siteWords}
                     owner={{ projectId: record.id, people, now: drawnAt, targets: moveTargets }}
                   />
                 </div>
@@ -541,10 +560,10 @@ export default async function AdminProjectDetailPage({
                     eventDate: record.eventDate,
                     guestCount: record.guestCount,
                     budget: record.budget,
-                    planSummary: record.planSummary,
                     paymentMethod: record.paymentMethod,
                     locations: record.locations,
                   }}
+                  planSummaryHtml={planSummaryHtml}
                 />
               </div>
 

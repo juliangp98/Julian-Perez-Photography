@@ -3,10 +3,13 @@
 // Owner edit form for one project's details, in two parts: what the client
 // sees in their portal, and what stays private. Posts the fields and locations
 // to /api/admin/update (admin-gated). The status is set in the project's
-// header, and private notes go in the activity log. A client email the route
-// refuses (another person's address on the project, or the studio's own)
-// saves nothing, and its reason shows under Save changes. Who else gets the
-// emails is the people card's (AdminPeople).
+// header, and private notes go in the activity log. The plan summary is rich
+// text, starting from the plan the portal draws (`planSummaryHtml`, built by
+// the page), and is sent only when it changed, so an older text plan is never
+// rewritten by an unrelated save. A save the route refuses (a client email
+// that is another person's address on the project or the studio's own, or a
+// plan it can't keep) saves nothing, and its reason shows under Save changes.
+// Who else gets the emails is the people card's (AdminPeople).
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -26,7 +29,9 @@ import AdminLocationsEditor, {
 } from "@/components/admin/AdminLocationsEditor";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import RichTextField from "@/components/ui/fields/RichTextField";
 import { eventDay, formatPhone } from "@/lib/field-format";
+import { parseRich, sameRich, textOf, textToHtml } from "@/lib/rich-text";
 import { inputClass, labelClass } from "@/components/ui/fields/Field";
 
 type Initial = {
@@ -40,7 +45,6 @@ type Initial = {
   eventDate?: string;
   guestCount?: number;
   budget?: string;
-  planSummary?: string;
   paymentMethod?: string;
   locations?: LocationEntry[];
 };
@@ -49,11 +53,14 @@ type Status = "idle" | "saving" | "saved" | "error";
 export default function AdminProjectEditForm({
   id,
   initial,
+  planSummaryHtml = "",
   namePlaceholder,
   aiEnabled = false,
 }: {
   id: string;
   initial: Initial;
+  // The plan summary as the portal draws it, as HTML: the editor's start.
+  planSummaryHtml?: string;
   namePlaceholder?: string;
   // When true, offers a "Draft with AI" button on the client-facing plan summary.
   aiEnabled?: boolean;
@@ -77,9 +84,14 @@ export default function AdminProjectEditForm({
       : isoEventDate,
     guestCount: initial.guestCount != null ? String(initial.guestCount) : "",
     budget: initial.budget ?? "",
-    planSummary: initial.planSummary ?? "",
     paymentMethod: initial.paymentMethod ?? "",
   });
+  // The plan as HTML, and the plan it is compared with to tell whether it
+  // changed: the one the page started from, then the one last saved here.
+  const [plan, setPlan] = useState(planSummaryHtml);
+  // A click on the label focuses the plan's editor, which its `for` can't.
+  const [planFocus, setPlanFocus] = useState(0);
+  const [planBase, setPlanBase] = useState(planSummaryHtml);
   const [locations, setLocations] = useState<LocationEntry[]>(
     initial.locations ?? [],
   );
@@ -89,7 +101,7 @@ export default function AdminProjectEditForm({
   const [planStatus, setPlanStatus] = useState<
     "idle" | "drafting" | "drafted" | "error"
   >("idle");
-  const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
+  const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setV((prev) => ({ ...prev, [k]: e.target.value }));
   const setStr = (k: keyof typeof v) => (val: string) =>
     setV((prev) => ({ ...prev, [k]: val }));
@@ -97,7 +109,7 @@ export default function AdminProjectEditForm({
   // Draft the client-facing plan summary with AI, into the editable field.
   async function draftPlan() {
     if (
-      v.planSummary.trim() &&
+      textOf(parseRich(plan)).trim() &&
       !window.confirm("Replace the current plan summary with an AI draft?")
     ) {
       return;
@@ -112,7 +124,7 @@ export default function AdminProjectEditForm({
       if (!res.ok) throw new Error();
       const data = await res.json();
       if (data.generated && typeof data.summary === "string") {
-        setV((prev) => ({ ...prev, planSummary: data.summary }));
+        setPlan(textToHtml(data.summary));
         setPlanStatus("drafted");
       } else {
         setPlanStatus("idle");
@@ -140,6 +152,8 @@ export default function AdminProjectEditForm({
     e.preventDefault();
     setStatus("saving");
     setRefusal("");
+    // The plan goes only when it changed; otherwise no plan field is sent.
+    const sentPlan = sameRich(plan, planBase) ? undefined : plan;
     try {
       const res = await fetch("/api/admin/update", {
         method: "POST",
@@ -150,6 +164,7 @@ export default function AdminProjectEditForm({
             ...v,
             guestCount: v.guestCount === "" ? undefined : Number(v.guestCount),
             locations: locations.filter((l) => l.label || l.address || l.notes),
+            ...(sentPlan !== undefined ? { planSummaryHtml: sentPlan } : {}),
           },
         }),
       });
@@ -162,6 +177,7 @@ export default function AdminProjectEditForm({
         }
       }
       if (!res.ok) throw new Error("save failed");
+      if (sentPlan !== undefined) setPlanBase(sentPlan);
       setStatus("saved");
       router.refresh();
     } catch {
@@ -281,7 +297,12 @@ export default function AdminProjectEditForm({
           <AdminLocationsEditor locations={locations} onChange={setLocations} />
           <div>
             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="a-plan" className="text-sm font-medium">
+              <label
+                id="a-plan-label"
+                htmlFor="a-plan"
+                className="text-sm font-medium"
+                onClick={() => setPlanFocus((n) => n + 1)}
+              >
                 Plan summary
               </label>
               {aiEnabled && (
@@ -296,7 +317,14 @@ export default function AdminProjectEditForm({
                 </Button>
               )}
             </div>
-            <textarea id="a-plan" rows={4} value={v.planSummary} onChange={set("planSummary")} className={inputClass} />
+            <RichTextField
+              id="a-plan"
+              labelledBy="a-plan-label"
+              rows={4}
+              value={plan}
+              onChange={setPlan}
+              focusRequest={planFocus}
+            />
             {planStatus === "drafted" && (
               <p className="mt-1 text-xs text-accent">
                 AI draft. Review and edit before saving.
