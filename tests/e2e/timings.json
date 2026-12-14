@@ -1,0 +1,314 @@
+{
+  "a11y.spec.ts": {
+    "seconds": 23,
+    "tests": 17
+  },
+  "admin-auth.spec.ts": {
+    "seconds": 13,
+    "tests": 14
+  },
+  "admin-projects.spec.ts": {
+    "seconds": 16,
+    "tests": 15
+  },
+  "admin-search.spec.ts": {
+    "seconds": 4,
+    "tests": 5
+  },
+  "ai.spec.ts": {
+    "seconds": 11,
+    "tests": 11
+  },
+  "analytics.spec.ts": {
+    "seconds": 17,
+    "tests": 15
+  },
+  "assist-draft.spec.ts": {
+    "seconds": 0,
+    "tests": 6
+  },
+  "bundle-api.spec.ts": {
+    "seconds": 12,
+    "tests": 10
+  },
+  "client-galleries.spec.ts": {
+    "seconds": 1,
+    "tests": 1
+  },
+  "collaborators.spec.ts": {
+    "seconds": 7,
+    "tests": 9
+  },
+  "concierge.spec.ts": {
+    "seconds": 0,
+    "tests": 6
+  },
+  "config.spec.ts": {
+    "seconds": 0,
+    "tests": 3
+  },
+  "content-page.spec.ts": {
+    "seconds": 11,
+    "tests": 10
+  },
+  "create-project.spec.ts": {
+    "seconds": 1,
+    "tests": 4
+  },
+  "cron-keepalive.spec.ts": {
+    "seconds": 215,
+    "tests": 35
+  },
+  "csp-report.spec.ts": {
+    "seconds": 0,
+    "tests": 4
+  },
+  "delete-project.spec.ts": {
+    "seconds": 2,
+    "tests": 4
+  },
+  "discovery-call.spec.ts": {
+    "seconds": 103,
+    "tests": 27
+  },
+  "draft-alt.spec.ts": {
+    "seconds": 0,
+    "tests": 3
+  },
+  "draft-copy.spec.ts": {
+    "seconds": 0,
+    "tests": 8
+  },
+  "draft-email.spec.ts": {
+    "seconds": 61,
+    "tests": 41
+  },
+  "email-direct.spec.ts": {
+    "seconds": 133,
+    "tests": 46
+  },
+  "email-send.spec.ts": {
+    "seconds": 34,
+    "tests": 22
+  },
+  "email-webhook.spec.ts": {
+    "seconds": 434,
+    "tests": 93
+  },
+  "faq.spec.ts": {
+    "seconds": 2,
+    "tests": 4
+  },
+  "files-route.spec.ts": {
+    "seconds": 38,
+    "tests": 30
+  },
+  "form-links.spec.ts": {
+    "seconds": 18,
+    "tests": 7
+  },
+  "gmail-filing-table.spec.ts": {
+    "seconds": 0,
+    "tests": 22
+  },
+  "gmail-filing.spec.ts": {
+    "seconds": 107,
+    "tests": 20
+  },
+  "inbound-parsing.spec.ts": {
+    "seconds": 0,
+    "tests": 26
+  },
+  "inquire.spec.ts": {
+    "seconds": 46,
+    "tests": 17
+  },
+  "inquiry-filter.spec.ts": {
+    "seconds": 0,
+    "tests": 3
+  },
+  "inquiry-triage.spec.ts": {
+    "seconds": 8,
+    "tests": 6
+  },
+  "lead-source.spec.ts": {
+    "seconds": 6,
+    "tests": 4
+  },
+  "links-page.spec.ts": {
+    "seconds": 4,
+    "tests": 6
+  },
+  "mail-filing-worker.spec.ts": {
+    "seconds": 6,
+    "tests": 5
+  },
+  "menu-cross-links.spec.ts": {
+    "seconds": 1,
+    "tests": 2
+  },
+  "message-move.spec.ts": {
+    "seconds": 64,
+    "tests": 18
+  },
+  "message-view.spec.ts": {
+    "seconds": 57,
+    "tests": 23
+  },
+  "messages-tab.spec.ts": {
+    "seconds": 201,
+    "tests": 53
+  },
+  "next-step.spec.ts": {
+    "seconds": 32,
+    "tests": 5
+  },
+  "places.spec.ts": {
+    "seconds": 0,
+    "tests": 2
+  },
+  "plan-pdf.spec.ts": {
+    "seconds": 19,
+    "tests": 12
+  },
+  "portal-auth.spec.ts": {
+    "seconds": 10,
+    "tests": 11
+  },
+  "portal-path.spec.ts": {
+    "seconds": 125,
+    "tests": 37
+  },
+  "portfolio-gallery.spec.ts": {
+    "seconds": 1,
+    "tests": 2
+  },
+  "portfolio-placeholder.spec.ts": {
+    "seconds": 0,
+    "tests": 1
+  },
+  "press.spec.ts": {
+    "seconds": 1,
+    "tests": 2
+  },
+  "project-files.spec.ts": {
+    "seconds": 42,
+    "tests": 17
+  },
+  "project-links.spec.ts": {
+    "seconds": 26,
+    "tests": 11
+  },
+  "project-page.spec.ts": {
+    "seconds": 144,
+    "tests": 47
+  },
+  "project-people-table.spec.ts": {
+    "seconds": 1,
+    "tests": 25
+  },
+  "project-people.spec.ts": {
+    "seconds": 76,
+    "tests": 31
+  },
+  "questionnaire-api.spec.ts": {
+    "seconds": 78,
+    "tests": 37
+  },
+  "questionnaire-bundle.spec.ts": {
+    "seconds": 12,
+    "tests": 4
+  },
+  "questionnaire-drafts.spec.ts": {
+    "seconds": 2,
+    "tests": 2
+  },
+  "rate-limit.spec.ts": {
+    "seconds": 4,
+    "tests": 1
+  },
+  "rich-text.spec.ts": {
+    "seconds": 0,
+    "tests": 49
+  },
+  "sanity-webhook.spec.ts": {
+    "seconds": 0,
+    "tests": 2
+  },
+  "save-alt.spec.ts": {
+    "seconds": 0,
+    "tests": 3
+  },
+  "send-effects.spec.ts": {
+    "seconds": 1,
+    "tests": 27
+  },
+  "send-email.spec.ts": {
+    "seconds": 113,
+    "tests": 44
+  },
+  "sentry-scrub.spec.ts": {
+    "seconds": 0,
+    "tests": 22
+  },
+  "settle-within.spec.ts": {
+    "seconds": 1,
+    "tests": 4
+  },
+  "site-images.spec.ts": {
+    "seconds": 2,
+    "tests": 3
+  },
+  "style-system.spec.ts": {
+    "seconds": 0,
+    "tests": 16
+  },
+  "subnav.spec.ts": {
+    "seconds": 2,
+    "tests": 4
+  },
+  "sun.spec.ts": {
+    "seconds": 0,
+    "tests": 2
+  },
+  "thread-events.spec.ts": {
+    "seconds": 0,
+    "tests": 25
+  },
+  "thread-mail.spec.ts": {
+    "seconds": 1,
+    "tests": 60
+  },
+  "thread-people.spec.ts": {
+    "seconds": 194,
+    "tests": 35
+  },
+  "today.spec.ts": {
+    "seconds": 160,
+    "tests": 27
+  },
+  "uploads.spec.ts": {
+    "seconds": 11,
+    "tests": 20
+  },
+  "voice-samples.spec.ts": {
+    "seconds": 0,
+    "tests": 4
+  },
+  "wedding-films-questionnaire.spec.ts": {
+    "seconds": 2,
+    "tests": 4
+  },
+  "wedding-films.spec.ts": {
+    "seconds": 1,
+    "tests": 4
+  },
+  "weddings-questionnaire.spec.ts": {
+    "seconds": 2,
+    "tests": 1
+  },
+  "writing.spec.ts": {
+    "seconds": 91,
+    "tests": 32
+  }
+}

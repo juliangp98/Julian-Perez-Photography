@@ -33,10 +33,10 @@ jobs:
     # on that state in its own file (README, "Testing").
     name: e2e (${{ matrix.shard }}/5)
     runs-on: ubuntu-24.04
-    # Five shards because runners cost nothing on this public repository, and
-    # Playwright splits by test count, not time, so more shards is what brings
-    # the slowest one down. The slowest takes about 11 minutes; the margin
-    # covers a slow runner.
+    # Five shards because runners cost nothing on this public repository. The
+    # files are split by measured time (scripts/e2e-shards.mjs), about 9
+    # minutes of tests each after a 2- to 3-minute build; the margin covers a
+    # slow runner.
     timeout-minutes: 25
     # One run's five shards at a time on the test store. The store is a small
     # Supabase project: one run's shards keep its slowest request under a
@@ -67,12 +67,27 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      # This shard's spec files, from the split by measured time in
+      # tests/e2e/timings.json. Every shard works out the same split, and the
+      # whole of it is on each job's summary page.
+      - name: Pick this shard's spec files
+        run: |
+          files=$(node scripts/e2e-shards.mjs ${{ matrix.shard }}/5)
+          echo "E2E_FILES=$(echo $files)" >> "$GITHUB_ENV"
       # playwright.config.ts builds and starts the app when CI is set, with every
-      # provider pointed at the local fakes.
-      - run: npx playwright test --shard=${{ matrix.shard }}/5
+      # provider pointed at the local fakes, and runs only E2E_FILES.
+      - run: npx playwright test
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-traces-${{ matrix.shard }}
           path: test-results/
           retention-days: 7
+      # A green shard's JSON report, which the timings are refreshed from
+      # (scripts/e2e-shards.mjs --update).
+      - if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-timings-${{ matrix.shard }}
+          path: playwright-report/report.json
+          retention-days: 30
