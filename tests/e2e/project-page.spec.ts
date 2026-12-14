@@ -29,7 +29,7 @@ import { uniqueFile } from "./support/blob";
 import { openInvoice } from "../../src/lib/project-links";
 import { signedWebhook } from "./support/webhook-sign";
 import { bccOf, ccOf, sentTo, toOf } from "./support/inbound";
-import { htmlOf, openComposeBar, threadStatus } from "./support/thread";
+import { htmlOf, openComposeBar, threadStatus, SEND_WAIT } from "./support/thread";
 import { appendRich, editor, replaceInRich, richLinks, richText, writeRich } from "./support/rich-text";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 
@@ -955,7 +955,7 @@ test("compose: an unsent email survives a tab change and a hand-off elsewhere, a
   // Sent, it's gone: with nothing kept the bar starts closed, and Compose
   // opens afresh.
   await page.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
@@ -1336,7 +1336,7 @@ test("compose: a template picked brings back its unsent email, and sending anoth
   // Another email, sent as it was filled, leaves the proposal kept.
   await template.selectOption("discovery-invite");
   await page.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
@@ -1378,7 +1378,7 @@ test("compose: with no template, a plain email is written and sent, and moves no
   await page.getByLabel("Subject").fill("About Saturday");
   await writeRich(await emailBody(page), "Hi,\n\nYes, the garden works.\n\nJulian");
   await page.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   const { data } = await testStore()!.from("client_messages").select("template, subject").eq("project_id", p.id);
   expect(data).toEqual([{ template: null, subject: "About Saturday" }]);
   expect((await readProject(p.id, "status")).status).toBe("new-inquiry");
@@ -1456,7 +1456,7 @@ test("compose: on a conversation a template goes under its subject, and New subj
   await expect(subject).toBeEditable();
   const own = await subject.inputValue();
   await panel.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   await expect(panel.getByText(/^Sent as/)).toHaveCount(0);
 
   // It went under the template's subject, which is the conversation's now.
@@ -1776,7 +1776,7 @@ test("compose: a saved Cc taken off for one email goes without a Cc, and the pro
   await removeChip(c, saved);
   await writePlain(c, "Just the two of us");
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible(SEND_WAIT);
 
   // The payload as a send with no Cc always was: To a string, no cc at all.
   const sends = sentTo(await fakes.calls("resend"), p.email);
@@ -1822,7 +1822,7 @@ test("compose: Keep asks first, copies the address, saves it once the email has 
     page.getByRole("status").filter({
       hasText: `Sent to the client. To E2E, Cc ${planner}. Kept ${planner} on the project. E2E was emailed about it.`,
     }),
-  ).toBeVisible();
+  ).toBeVisible(SEND_WAIT);
 
   // The email, Cc the planner; then one note to the client alone, under a key
   // of its own made from the email's.
@@ -1926,7 +1926,7 @@ test("compose: a kept address is saved even when the client's note about it is r
     { email: planner, saved: true, notice: "failed", reason: "Resend refused it (The recipient was rejected.)" },
   ]);
 
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible(SEND_WAIT);
   await expect(
     page.getByRole("alert").filter({
       hasText: `Kept ${planner}. The email to E2E didn't go (Resend refused it (The recipient was rejected.)). Tell them yourself.`,
@@ -1978,7 +1978,7 @@ test("compose: a kept address the Cc list filled up against after the page was d
   // The email went, Cc the chips as they stood; the panel says the address
   // wasn't kept, and the sent line claims nothing was.
   const sentLine = page.getByRole("status").filter({ hasText: "Sent to the client." });
-  await expect(sentLine).toContainText(`Sent to the client. To E2E, Cc ${[...four, added].join(", ")}.`);
+  await expect(sentLine).toContainText(`Sent to the client. To E2E, Cc ${[...four, added].join(", ")}.`, SEND_WAIT);
   await expect(sentLine).not.toContainText("Kept");
   await expect(c.panel.getByRole("alert")).toHaveText([`${added} wasn't kept: The Cc list holds up to 5 addresses.`]);
 
@@ -2022,7 +2022,7 @@ test("compose: a second photographer can be copied but never kept", async ({ adm
 
   await writePlain(c, "Your second shooter");
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${second}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${second}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(ccOf(sends[0])).toEqual([second]);
@@ -2053,7 +2053,7 @@ test("compose: a template with link tokens fills as named links, the map's words
   expect(text).toMatch(new RegExp(`And for everything else:\\nYour client portal: \\S+/portal/projects/${p.id}\\n`));
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   const [sent] = sentTo(await fakes.calls("resend"), p.email);
   expect(htmlOf(sent)).toMatch(new RegExp(`<a href="${esc(call)}"[^>]*>The timeline call</a>`));
   expect(String(sent?.body?.text)).toContain(`\nThe timeline call: ${call}\n`);
@@ -2080,7 +2080,7 @@ test("compose: with anyone in Cc the questionnaire templates and the questionnai
   expect(await richText(c.body)).not.toMatch(KEYED_TEXT);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible(SEND_WAIT);
   // One email: the client's copy is the planner's, with no key anywhere in
   // it, and the row keeps what went.
   const sends = sentTo(await fakes.calls("resend"), p.email);
@@ -2135,7 +2135,7 @@ test("compose: a Cc chip added, then removed: the questionnaire line and the lea
   await expectBareLead(c, p.id);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(ccOf(sends[0])).toEqual([planner]);
@@ -2218,7 +2218,7 @@ test("compose: a sentence of Julian's that opens like the unkeyed lead stays as 
   expect(await ownText()).not.toMatch(/already filled in with what I have: https:\/\/example\.com/);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(String(sends[0].body?.text)).toContain(own);
@@ -2253,7 +2253,7 @@ test("compose: the keyed lead on a line of its own above its link becomes 'Here 
   expect(await richText(c.body)).not.toMatch(KEYED_TEXT);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(String(sends[0].body?.text)).not.toMatch(KEYED_TEXT);
@@ -2303,7 +2303,7 @@ test("compose: a kept email follows the project's Cc list as it changes, and goe
   await expectBareLead(c, p.id);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(ccOf(sends[0])).toEqual([saved]);
@@ -2333,7 +2333,7 @@ test("compose: changing the Cc after a refused send makes it a new email under a
 
   await removeChip(c, refused);
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible(SEND_WAIT);
   await expect(c.panel.getByText(/may have gone already/)).toHaveCount(0);
 
   const sends = sentTo(await fakes.calls("resend"), p.email);
@@ -2382,7 +2382,7 @@ test("compose: ticking Keep after a send whose answer was lost sends it again un
     page.getByRole("status").filter({
       hasText: `Sent to the client. To E2E, Cc ${planner}. Kept ${planner} on the project. E2E was emailed about it.`,
     }),
-  ).toBeVisible();
+  ).toBeVisible(SEND_WAIT);
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
 

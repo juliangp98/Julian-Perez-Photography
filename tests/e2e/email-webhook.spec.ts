@@ -89,6 +89,7 @@ import {
   postOnPortal,
   rowOn,
   sendRow,
+  SEND_WAIT,
   SUPPRESSED_DETAIL,
   suppressedEvent,
   textOf,
@@ -218,7 +219,7 @@ test.describe("the thread against the test store", () => {
     await adminPage.getByRole("textbox", { name: "Subject" }).fill("Second note");
     await writeRich(body, "Following up from Compose.");
     await adminPage.getByRole("button", { name: "Send to client" }).click();
-    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
     await expect(
       (await openRow(rowOn(adminPage, "Following up from Compose."))).getByText("Following up from Compose."),
     ).toBeVisible();

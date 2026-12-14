@@ -39,7 +39,7 @@ import {
   toOf,
   VERIFIED,
 } from "./support/inbound";
-import { htmlOf, openComposeBar } from "./support/thread";
+import { htmlOf, openComposeBar, SEND_WAIT } from "./support/thread";
 import { editor, replaceInRich, richLinks, richText, writeRich } from "./support/rich-text";
 import { uniqueFile } from "./support/blob";
 import { formKeyFor } from "./support/auth-secret";
@@ -292,7 +292,7 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   await subject.fill((await subject.inputValue()).replace(/\[[^\[\]\n]{1,200}\]/g, "filled in"));
   await page.getByRole("button", { name: "Send to client" }).click();
   const confirmation = page.getByRole("status").filter({ hasText: "Sent to the client." });
-  await expect(confirmation).toContainText("Now Proposal sent.");
+  await expect(confirmation).toContainText("Now Proposal sent.", SEND_WAIT);
   await expect(confirmation).toContainText(
     `Follow-up on ${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}: Follow up on the proposal.`,
   );

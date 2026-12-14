@@ -13,7 +13,7 @@ import {
   testStore,
 } from "./support/test-store";
 import { seedEmailInquiry } from "./support/inbound";
-import { opened, openComposeBar, rowOn } from "./support/thread";
+import { opened, openComposeBar, rowOn, SEND_WAIT } from "./support/thread";
 import { editor, replaceInRich, richText } from "./support/rich-text";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
@@ -1318,7 +1318,7 @@ test.describe("with the test store", () => {
     await replaceInRich(body, "I do, on request.", "I do, on request, and I love it.");
     await expect.poll(() => richText(body)).toBe("Hi,\n\nI do, on request, and I love it.\n\nJulian");
     await panel.getByRole("button", { name: "Send to client" }).click();
-    await expect(panel.getByText(/^Sent to the client\./)).toBeVisible();
+    await expect(panel.getByText(/^Sent to the client\./)).toBeVisible(SEND_WAIT);
     const { data } = await testStore()!
       .from("client_messages")
       .select("ai_drafted, body_text, body_html, subject")
