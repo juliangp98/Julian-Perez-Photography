@@ -1304,11 +1304,10 @@ test.describe("with the test store", () => {
     const body = await editor(panel, "Email body");
     await fakes.script({ replies: ["Subject: Re: Film?\n\nHi,\n\nI do, on request.\n\nJulian"] });
     const asked = (await fakes.calls("ai")).length;
-    await expect(async () => {
-      // Pressed again only while the AI hasn't been asked.
-      if ((await promptsSince(fakes, asked)).length === 0) await draftWithAi.click();
-      expect(await richText(body)).toBe("Hi,\n\nI do, on request.\n\nJulian");
-    }).toPass();
+    // The editor has mounted, so the page is awake and one press drafts. A
+    // second would wait out the first ("Drafting…") and draft again over it.
+    await draftWithAi.click();
+    await expect.poll(() => richText(body)).toBe("Hi,\n\nI do, on request.\n\nJulian");
     expect(await promptsSince(fakes, asked)).toHaveLength(1);
     // The client's subject is the conversation's: shown read-only, beside the
     // New subject switch, and the reply goes under it.
