@@ -587,7 +587,7 @@ function reply(res, status, body, headers) {
   res.end(JSON.stringify(body ?? {}));
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
   const query = Object.fromEntries(url.searchParams);
   const upload = req.method === "PUT" && url.pathname === "/blob/";
@@ -640,4 +640,11 @@ createServer(async (req, res) => {
     return reply(res, status, payload, headers);
   }
   reply(res, 404, { error: `No fake for ${req.method} ${url.pathname}` });
-}).listen(PORT, () => console.log(`[fake-providers] listening on :${PORT}`));
+});
+// The specs' request contexts keep a socket open between calls. Node closes
+// an idle one after 5 seconds, and a call sent just as it closes fails with
+// "socket hang up" or ECONNRESET, so idle sockets are kept longer than any
+// test runs. The header timeout has to stay above it.
+server.keepAliveTimeout = 10 * 60_000;
+server.headersTimeout = server.keepAliveTimeout + 1_000;
+server.listen(PORT, () => console.log(`[fake-providers] listening on :${PORT}`));
