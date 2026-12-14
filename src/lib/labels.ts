@@ -2,8 +2,9 @@ import { CLIENT_STATUS_OPTIONS, type ClientStatus } from "./client-status";
 import { formatHumanDate } from "./field-format";
 
 // Display labels for client-record fields (source, status, link and file
-// type, uploader, payment method), so a stored slug never reaches the screen.
-// Service titles, referral labels, and dates live in their own modules.
+// type, uploader, payment method), so a stored slug never reaches the screen,
+// and the words a named link reads as (LINK_WORDS). Service titles, referral
+// labels, and dates live in their own modules.
 
 // Title-case an unknown slug ("some-new-value" → "Some New Value") so a value
 // added to the data layer before its label still reads like words.
@@ -84,6 +85,50 @@ export function documentType(type?: string): DocumentTypeInfo | undefined {
 export function documentTypeLabel(type?: string): string {
   if (!type) return "";
   return documentType(type)?.label ?? titleCaseSlug(type);
+}
+
+// ── Link words ──
+
+// What a link reads as wherever the site names one: Compose's templates,
+// the AI drafts, the invites and the site's own display of a project's
+// links. Lower case, since most stand mid-sentence; a link that starts a
+// line, the subject or a sentence takes a capital where it's drawn
+// (src/lib/email/link-markers.ts). "The agreement" is what the templates
+// call the contract, while DOCUMENT_TYPES keeps "Contract" for the kind. A
+// thank-you call reads its Studio label, a portfolio page its title, and an
+// address Julian typed its host.
+export const LINK_WORDS = {
+  portal: "your client portal",
+  questionnaire: "the planning questionnaire",
+  proposal: "your proposal",
+  contract: "the agreement",
+  invoice: "your invoice",
+  highlights: "a few favorites",
+  gallery: "your gallery",
+  timeline: "the photography timeline",
+  review: "a short review",
+  booking: "my booking page",
+  "discovery-call": "a quick call",
+  "planning-call": "the planning call",
+  "timeline-call": "the timeline call",
+  "sample-gallery": "a gallery of my work",
+  inquire: "the inquiry form",
+  "sign-in": "sign in here",
+} as const;
+export type LinkWordsKey = keyof typeof LINK_WORDS;
+
+// The words for the call that plans the shoot, by the kind planningCallFor
+// (src/lib/project-links.ts) gives: the timeline call for a wedding or its
+// film, the planning call for every other service.
+export function planningCallWords(kind: "timeline" | "planning"): string {
+  return kind === "timeline" ? LINK_WORDS["timeline-call"] : LINK_WORDS["planning-call"];
+}
+
+// The words for a link of one kind, a document kind included ("invoice"),
+// or undefined for a kind the map doesn't name (a moodboard reads its own
+// label).
+export function linkWordsFor(kind: string | undefined): string | undefined {
+  return kind && Object.hasOwn(LINK_WORDS, kind) ? LINK_WORDS[kind as LinkWordsKey] : undefined;
 }
 
 // Where an invoice stands, in a few words, for the owner and the client alike.

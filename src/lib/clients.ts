@@ -147,6 +147,11 @@ export type ClientRecordSafe = {
   locations?: ClientLocationEntry[];
   guestCount?: number;
   planSummary?: string;
+  // The plan summary as written in the editor (cleaned HTML), shown only
+  // while its text is `planSummary` (planHtmlOf in src/lib/rich-text.ts).
+  // Selected ONLY by the client's own project read and one project's page,
+  // never in the list projection or by a second photographer.
+  planSummaryHtml?: string;
   documents?: ClientDocumentEntry[];
   bundleId?: string;
   bundleLabel?: string;
@@ -195,6 +200,8 @@ const FULL_SELECT_EXTRA =
 // them). Each migration's columns are a group of their own, so one missing group
 // never takes an established one down with it. Writes aren't covered: a write to
 // a missing column fails, so a migration is applied before the code that writes.
+// The one exception is the plan summary's HTML, which a Details save leaves out
+// when its column is missing (updateClientAdmin).
 // A caller's own optional columns (messages.ts's thread people) are a flag of
 // the same kind, passed to the reads that select them.
 export type ColumnFlag = { present: boolean; match: RegExp };
@@ -284,6 +291,14 @@ const questionnaireAtGroup: ColumnGroup = {
   select: ", questionnaireAt:questionnaire_at",
   match: /\bquestionnaire_at\b/,
 };
+// The plan summary's HTML: read by the client's own project read and one
+// project's page only. Saving the plan writes it, so a write that finds it
+// missing goes again without it (updateClientAdmin).
+const planHtmlGroup: ColumnGroup = {
+  present: true,
+  select: ", planSummaryHtml:plan_summary_html",
+  match: /\bplan_summary_html\b/,
+};
 const COLUMN_GROUPS = [
   optionalGroup,
   termsGroup,
@@ -297,6 +312,7 @@ const COLUMN_GROUPS = [
   pendingAtGroup,
   pendingGroup,
   questionnaireAtGroup,
+  planHtmlGroup,
 ];
 const cols = (group: ColumnGroup) => (group.present ? group.select : "");
 
@@ -337,8 +353,8 @@ function fullSelect(): string {
   );
 }
 // One project's full read, with what the AI tools saved, the call notes, the
-// email it was started from, any answers held for review and when the
-// current answers came in.
+// email it was started from, any answers held for review, when the current
+// answers came in and the plan summary's HTML.
 function detailSelect(): string {
   return (
     fullSelect() +
@@ -346,15 +362,21 @@ function detailSelect(): string {
     cols(callsGroup) +
     cols(sourceMailGroup) +
     cols(pendingGroup) +
-    cols(questionnaireAtGroup)
+    cols(questionnaireAtGroup) +
+    cols(planHtmlGroup)
   );
 }
 // The single-project owner read — the safe projection plus the questionnaire
 // snapshot, so a signed-in client can review (and resubmit) their own answers,
-// and when those answers came in. Owner-gated by id + email at the call site;
-// never used for the list.
+// when those answers came in, and the plan summary's HTML. Owner-gated by id +
+// email at the call site; never used for the list.
 function projectForOwnerSelect(): string {
-  return safeSelect() + ", questionnaireSnapshot:questionnaire_snapshot" + cols(questionnaireAtGroup);
+  return (
+    safeSelect() +
+    ", questionnaireSnapshot:questionnaire_snapshot" +
+    cols(questionnaireAtGroup) +
+    cols(planHtmlGroup)
+  );
 }
 // A second photographer's read: no package or payment terms. The documents
 // column is narrowed afterwards to the kinds they may see
@@ -2546,14 +2568,21 @@ const ADMIN_COLUMN: Record<string, string> = {
   guestCount: "guest_count",
   budget: "budget",
   planSummary: "plan_summary",
+  planSummaryHtml: "plan_summary_html",
   projectName: "project_name",
   locations: "locations",
   paymentMethod: "payment_method",
 };
 
+// The owner's edits to one project's fields (ADMIN_COLUMN's names). The plan
+// summary's HTML is written beside its text while its column is there; a
+// store without it (a deploy ahead of its SQL) saves everything else, the
+// plan's text included, and the dropped HTML is reported under `route` at
+// warning.
 export async function updateClientAdmin(
   id: string,
   fields: Record<string, unknown>,
+  route = "admin/update",
 ): Promise<void> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return;
   const patch: Record<string, unknown> = {};
@@ -2567,9 +2596,21 @@ export async function updateClientAdmin(
   // closes the project, the follow-up and hold cleared) in one statement.
   const status = patch.status as string | undefined;
   delete patch.status;
+  const dropPlanHtml = (err: unknown) => {
+    delete patch.plan_summary_html;
+    Sentry.captureException(err, { tags: { route, stage: "plan-html" }, level: "warning" });
+  };
+  if ("plan_summary_html" in patch && !planHtmlGroup.present) {
+    dropPlanHtml(new Error("plan_summary_html is missing from the store"));
+  }
   if (Object.keys(patch).length) {
     patch.updated_at = nowIso();
-    const { error } = await db().from(TABLE).update(patch).eq("id", id);
+    let { error } = await db().from(TABLE).update(patch).eq("id", id);
+    if ("plan_summary_html" in patch && missingColumn(error, planHtmlGroup.match)) {
+      planHtmlGroup.present = false;
+      dropPlanHtml(error);
+      ({ error } = await db().from(TABLE).update(patch).eq("id", id));
+    }
     if (error) throw error;
   }
   if (status !== undefined) {

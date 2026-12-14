@@ -4,30 +4,38 @@ import { addMessage, newProject, patchProject, readMessage, stampedAddress, test
 import { INBOUND_DOMAIN, JULIAN, seedEmailInquiry } from "./support/inbound";
 import { opened, openRow, threadStatus } from "./support/thread";
 import { linkParts } from "../../src/lib/linkify";
+import { LINK_WORDS } from "../../src/lib/labels";
+import { linkBeside, textOf } from "../../src/lib/rich-text";
+import { SITE_URL } from "../../src/lib/site-settings-data";
 import {
   addressesIn,
   fromClient,
   isConversation,
+  messageBody,
   senderLabel,
   visibleToClient,
 } from "../../src/lib/message-visibility";
 import { answersAlert, clientSubject, isSiteMail, SITE_MAIL_HEADER } from "../../src/lib/email/inbound";
 import { threadSubject, type ThreadPeople, type ThreadRow } from "../../src/lib/email/thread-mail";
 
-// How a project's thread reads: web addresses become links, the couple (the
-// client and the partner) see only what passed between them and Julian, a
-// Cc person's mail only when one of them was on it, other senders are named
-// for the owner (a second photographer by the name their mail gave, anyone
-// with no role on the project by bare address), Julian's answer from Gmail
-// goes under the conversation's subject, and mail the site sent itself is
-// recognised. The rules are checked directly; the store-backed specs read
-// the owner's view of a thread, View as client and the partner's portal:
-// each row's To and Cc line, who wrote each row as the project stands now,
-// the "Not shown to the client" marker, the confirm button naming the
-// sender, Release naming the people a held reply still reaches, with
-// anyone it won't under it, and Julian's mail from Gmail as julian@, read as
-// one "Sent to" list and shown to him alone. Every partner and Cc address is
-// stamped per run.
+// How a project's thread reads: a row is drawn from what was written as HTML
+// unless its text still holds a quote the row's text lost, else from its
+// text, where a site link reads its words and any other address its host.
+// Every link that isn't the site's own shows its host, address or number
+// beside its words. The couple (the client and the partner) see only what
+// passed between them and Julian, a Cc person's mail only when one of them
+// was on it, other senders are named for the owner (a second photographer by
+// the name their mail gave, anyone with no role on the project by bare
+// address), Julian's answer from Gmail goes under the conversation's
+// subject, and mail the site sent itself is recognised. The rules are
+// checked directly, and the store-backed specs read
+// the owner's view of a thread, View as client and the portal: each row's
+// links and formatting, each row's To and Cc line, who wrote each row as the
+// project stands now, the "Not shown to the client" marker, the confirm
+// button naming the sender, Release naming the people a held reply still
+// reaches, with anyone it won't under it, and Julian's mail from Gmail as
+// julian@, read as one "Sent to" list and shown to him alone. Every partner
+// and Cc address is stamped per run.
 
 const CLIENT = "Avery <Avery@Example.com>";
 
@@ -51,6 +59,52 @@ test("addresses in a message become links, without the sentence's punctuation", 
   // Only http(s).
   expect(linkParts("javascript:alert(1) and mailto:a@b.com")).toEqual([{ text: "javascript:alert(1) and mailto:a@b.com" }]);
   expect(linkParts("")).toEqual([]);
+});
+
+test("a row draws what was written as HTML unless its text still holds a quote the row's text lost, and otherwise its text by the named-link rules", () => {
+  const portal = `${SITE_URL}/portal/projects/p1`;
+  const words = { [portal]: LINK_WORDS.portal };
+  // Written on the site: drawn as written, a quote included, the snippet
+  // reading each link by its words.
+  const written = messageBody(
+    {
+      kind: "compose",
+      bodyText: "",
+      bodyHtml: `<p>Here's <a href="${portal}">your client portal</a> and <a href="https://maps.example.test/barn">the map</a>.</p><blockquote><p>A quote kept.</p></blockquote>`,
+    },
+    words,
+  );
+  expect(textOf(written.nodes)).toBe(
+    `Here's your client portal (${portal}) and the map (https://maps.example.test/barn).\n\n    A quote kept.`,
+  );
+  expect(written.snippet).toBe("Here's your client portal and the map. A quote kept.");
+  // Mail whose HTML still holds history its text lost (Apple Mail's "On …
+  // wrote:", Outlook's From and Sent, a quote under no header): its text.
+  for (const [bodyText, bodyHtml] of [
+    ["Sounds good.", "<p>Sounds good.</p><p>On Mon, Dec 7, 2026 at 10:00 AM Julian wrote:</p><blockquote><p>Earlier.</p></blockquote>"],
+    ["See you then.", "<p>See you then.</p><p>From: Julian<br>Sent: Monday, December 7, 2026 10:00 AM</p><p>Earlier.</p>"],
+    ["Yes.", "<p>Yes.</p><blockquote><p>Earlier.</p></blockquote>"],
+  ]) {
+    const row = messageBody({ kind: "reply", bodyText, bodyHtml }, words);
+    expect(textOf(row.nodes), bodyHtml).toBe(bodyText);
+    expect(row.snippet).toBe(bodyText);
+  }
+  // A row kept as text: a site link by its words, any other address by its
+  // host, Gmail's "words <url>" as its words with the host linked after them.
+  const old = messageBody(
+    {
+      kind: "reply",
+      bodyText: `Portal: ${portal}\nSee the map <https://maps.example.test/barn>\n<https://www.venue.example.test/info>\n<mailto:events@venue.example.test>\nWrite to Sam <mailto:sam@venue.example.test>`,
+    },
+    words,
+  );
+  expect(textOf(old.nodes, "words")).toBe(
+    "Portal: your client portal\nSee the map (maps.example.test)\nvenue.example.test\nevents@venue.example.test\nWrite to Sam (sam@venue.example.test)",
+  );
+  // What shows beside a link that isn't the site's own.
+  expect(linkBeside("https://www.maps.example.test/barn")).toBe("maps.example.test");
+  expect(linkBeside("mailto:j@studio.example.test?cc=e@x.example.test")).toBe("j@studio.example.test, e@x.example.test");
+  expect(linkBeside("tel:+19005551234")).toBe("+19005551234");
 });
 
 test("the client sees their own writing and what Julian sent them, and nothing filed from others", () => {
@@ -731,4 +785,292 @@ test("Julian's mail from Gmail as julian@ reads as Sent from Gmail with one Sent
   await expect(rowIn(portal, "GMAIL-SEND")).toHaveCount(0);
   await expect(portal.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
   await expect(portal.getByRole("button", { name: "New project from this message" })).toHaveCount(0);
+});
+
+// ── Links and stored HTML on the thread ──
+
+// A row's text as its opened part reads, the row opened first.
+const bodyOf = (page: Page, row: string) => openRow(rowIn(page, row));
+const portalView = (id: string) => `/portal/projects/${id}`;
+
+test("on the thread, a new row's site link reads its words alone, any other link, Julian's or the client's, its words and its host, words that already say the host or address repeat nothing, and a closed row's line reads the words with no host", async ({
+  adminRequest: request,
+  adminPage,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(request, "Named links");
+  const portal = `${SITE_URL}/portal/projects/${p.id}`;
+  await addMessage(p.id, {
+    direction: "out",
+    bodyHtml: `<p>NEW-SITE Everything is in <a href="${portal}">your client portal</a>.</p>`,
+    sentAt: minute(1),
+  });
+  await addMessage(p.id, {
+    direction: "out",
+    bodyHtml: '<p>NEW-JULIAN Here is <a href="https://maps.example.test/barn">the map</a> for parking.</p>',
+    sentAt: minute(2),
+  });
+  await addMessage(p.id, {
+    direction: "out",
+    bodyHtml:
+      '<p>NEW-SAME See <a href="https://maps.example.test/barn">maps.example.test</a> or <a href="https://www.venue.example.test/info">https://www.venue.example.test/info</a>.</p>',
+    sentAt: minute(3),
+  });
+  await addMessage(p.id, {
+    direction: "in",
+    channel: "portal",
+    kind: "portal",
+    bodyHtml: '<p>NEW-CLIENT Here is <a href="https://drive.example.test/list">our shot list</a>.</p>',
+    sentAt: minute(4),
+  });
+
+  // Each view draws a row alike: the owner's, View as client and the portal.
+  const check = async (page: Page) => {
+    const site = await bodyOf(page, "NEW-SITE");
+    await expect(site.getByRole("link", { name: "your client portal", exact: true })).toHaveAttribute("href", portal);
+    await expect(site).toContainText("NEW-SITE Everything is in your client portal.");
+    await expect(site).not.toContainText("(julianperezphotography.com)");
+
+    // Closed, the line reads the link's words and no host.
+    const summary = rowIn(page, "NEW-JULIAN").locator("summary");
+    await expect(summary).toContainText("NEW-JULIAN Here is the map for parking.");
+    await expect(summary).not.toContainText("maps.example.test");
+    const julian = await bodyOf(page, "NEW-JULIAN");
+    await expect(julian.getByRole("link", { name: "the map", exact: true })).toHaveAttribute(
+      "href",
+      "https://maps.example.test/barn",
+    );
+    await expect(julian).toContainText("NEW-JULIAN Here is the map (maps.example.test) for parking.");
+
+    const client = await bodyOf(page, "NEW-CLIENT");
+    await expect(client.getByRole("link", { name: "our shot list", exact: true })).toHaveAttribute(
+      "href",
+      "https://drive.example.test/list",
+    );
+    await expect(client).toContainText("NEW-CLIENT Here is our shot list (drive.example.test).");
+
+    const same = await bodyOf(page, "NEW-SAME");
+    await expect(same).toContainText("NEW-SAME See maps.example.test or https://www.venue.example.test/info.");
+    await expect(same).not.toContainText("(maps.example.test)");
+    await expect(same).not.toContainText("(venue.example.test)");
+  };
+
+  await adminPage.goto(ownerView(p.id));
+  await check(adminPage);
+  await adminPage.goto(clientView(p.id));
+  await check(adminPage);
+  const portalTab = await portalPage(p.email);
+  await portalTab.goto(portalView(p.id));
+  await check(portalTab);
+});
+
+test("on the thread, an email link whose words are another address shows that address, a phone link with words its number, and an email link whose words are its own address nothing beside it", async ({
+  adminRequest: request,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(request, "Mail links");
+  await addMessage(p.id, {
+    direction: "in",
+    channel: "portal",
+    kind: "portal",
+    bodyHtml:
+      '<p>MAIL-LINKS Write to <a href="mailto:x@evil.example">julian@example.test</a>, call <a href="tel:+19005551234">the studio</a>, or <a href="mailto:hello@venue.example.test">hello@venue.example.test</a>.</p>',
+    sentAt: minute(1),
+  });
+
+  for (const view of [ownerView(p.id), clientView(p.id)]) {
+    await page.goto(view);
+    const row = await bodyOf(page, "MAIL-LINKS");
+    await expect(row).toContainText(
+      "MAIL-LINKS Write to julian@example.test (x@evil.example), call the studio (+19005551234), or hello@venue.example.test.",
+    );
+    await expect(row.getByRole("link", { name: "julian@example.test", exact: true })).toHaveAttribute(
+      "href",
+      "mailto:x@evil.example",
+    );
+    await expect(row.getByRole("link", { name: "the studio", exact: true })).toHaveAttribute("href", "tel:+19005551234");
+    await expect(row).not.toContainText("(hello@venue.example.test)");
+  }
+});
+
+test("on the thread, a row kept as text reads a site link by its label and any other bare address by its host, and Gmail's \"words <url>\", \"<url>\" alone, \"<mailto:…>\" and \"words <mailto:x>\" read the words then (host) linked, the host, the address, and the words then (x) linked", async ({
+  adminRequest: request,
+  adminPage,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(request, "Text links");
+  const portal = `${SITE_URL}/portal/projects/${p.id}`;
+  const form = `${SITE_URL}/questionnaire/weddings?project=${p.id}&key=an-older-key`;
+  await addMessage(p.id, { direction: "in", body: `OLD-SITE Your portal: ${portal}\nThe form: ${form}`, sentAt: minute(1) });
+  await addMessage(p.id, { direction: "in", body: "OLD-BARE The venue map: https://maps.example.test/barn/entry", sentAt: minute(2) });
+  await addMessage(p.id, {
+    direction: "in",
+    body: [
+      "OLD-GMAIL See the map <https://maps.example.test/barn>",
+      "<https://www.venue.example.test/info>",
+      "<mailto:events@venue.example.test>",
+      "Write to Sam <mailto:sam@venue.example.test>",
+    ].join("\n"),
+    sentAt: minute(3),
+  });
+
+  const check = async (page: Page) => {
+    const site = await bodyOf(page, "OLD-SITE");
+    await expect(site.getByRole("link", { name: LINK_WORDS.portal, exact: true })).toHaveAttribute("href", portal);
+    await expect(site.getByRole("link", { name: LINK_WORDS.questionnaire, exact: true })).toHaveAttribute("href", form);
+    await expect(site).not.toContainText(SITE_URL);
+
+    const bare = await bodyOf(page, "OLD-BARE");
+    await expect(bare.getByRole("link", { name: "maps.example.test", exact: true })).toHaveAttribute(
+      "href",
+      "https://maps.example.test/barn/entry",
+    );
+    await expect(bare).toContainText("OLD-BARE The venue map: maps.example.test");
+    await expect(bare).not.toContainText("https://");
+
+    const gmail = await bodyOf(page, "OLD-GMAIL");
+    await expect(gmail).toContainText("OLD-GMAIL See the map (maps.example.test)");
+    await expect(gmail).toContainText("Write to Sam (sam@venue.example.test)");
+    for (const [words, href] of [
+      ["maps.example.test", "https://maps.example.test/barn"],
+      ["venue.example.test", "https://www.venue.example.test/info"],
+      ["events@venue.example.test", "mailto:events@venue.example.test"],
+      ["sam@venue.example.test", "mailto:sam@venue.example.test"],
+    ]) {
+      await expect(gmail.getByRole("link", { name: words, exact: true })).toHaveAttribute("href", href);
+    }
+    await expect(gmail).not.toContainText("<");
+  };
+
+  await adminPage.goto(ownerView(p.id));
+  await check(adminPage);
+  const portalTab = await portalPage(p.email);
+  await portalTab.goto(portalView(p.id));
+  await check(portalTab);
+});
+
+test("on the thread, a row with stored HTML is drawn from it with its formatting, a received reply whose HTML still holds an \"On … wrote:\" line or Outlook's From and Sent is drawn from its text with no quote or header, and a row with no HTML, a relay released before HTML was kept among them, by the rules for text", async ({
+  adminRequest: request,
+  adminPage,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(request, "Stored HTML");
+  await addMessage(p.id, {
+    direction: "out",
+    bodyHtml: [
+      "<p>FORMATTED Three things: <strong>arrive early</strong>, <em>bring water</em> and <u>relax</u>.</p>",
+      "<ul><li>first stop</li><li>second stop</li></ul>",
+      "<blockquote><p>a quote of my own</p></blockquote>",
+    ].join(""),
+    sentAt: minute(1),
+  });
+  // As the site keeps a received reply: its text cut above the quote, its
+  // HTML cleaned, which can still hold Apple Mail's "On … wrote:" line or
+  // Outlook's header and what's under it.
+  await addMessage(p.id, {
+    direction: "in",
+    body: "APPLE-QUOTE Sounds good.",
+    bodyHtml:
+      "<p>APPLE-QUOTE Sounds good.</p><p>On Dec 7, 2026, at 10:00 AM, Julian Perez &lt;julian@example.test&gt; wrote:</p><blockquote><p>APPLE-HISTORY Can we start at four?</p></blockquote>",
+    sentAt: minute(2),
+  });
+  await addMessage(p.id, {
+    direction: "in",
+    body: "OUTLOOK-QUOTE See you then.",
+    bodyHtml:
+      "<p>OUTLOOK-QUOTE See you then.</p><p>From: Julian Perez &lt;julian@example.test&gt;<br>Sent: Monday, December 7, 2026 10:00 AM<br>Subject: Re: Opening note</p><p>OUTLOOK-HISTORY Can we start at four?</p>",
+    sentAt: minute(3),
+  });
+  // A relay released before its HTML was kept: text alone.
+  await addMessage(p.id, {
+    direction: "out",
+    kind: "relay",
+    body: "OLD-RELAY Here's the menu <https://menu.example.test/menu.pdf> for Saturday.",
+    sentAt: minute(4),
+  });
+
+  const check = async (page: Page) => {
+    const formatted = await bodyOf(page, "FORMATTED");
+    await expect(formatted.locator("strong")).toHaveText("arrive early");
+    await expect(formatted.locator("em")).toHaveText("bring water");
+    await expect(formatted.locator("u")).toHaveText("relax");
+    await expect(formatted.locator("ul > li")).toHaveText(["first stop", "second stop"]);
+    await expect(formatted.locator("blockquote")).toHaveText("a quote of my own");
+
+    for (const [row, said, history] of [
+      ["APPLE-QUOTE", "APPLE-QUOTE Sounds good.", "APPLE-HISTORY"],
+      ["OUTLOOK-QUOTE", "OUTLOOK-QUOTE See you then.", "OUTLOOK-HISTORY"],
+    ]) {
+      const body = await bodyOf(page, row);
+      await expect(body).toContainText(said);
+      await expect(body).not.toContainText(history);
+      await expect(body).not.toContainText("wrote:");
+      await expect(body).not.toContainText("Sent: Monday");
+      await expect(rowIn(page, history)).toHaveCount(0);
+    }
+
+    const relay = await bodyOf(page, "OLD-RELAY");
+    await expect(relay).toContainText("OLD-RELAY Here's the menu (menu.example.test) for Saturday.");
+    await expect(relay.getByRole("link", { name: "menu.example.test", exact: true })).toHaveAttribute(
+      "href",
+      "https://menu.example.test/menu.pdf",
+    );
+  };
+
+  await adminPage.goto(ownerView(p.id));
+  await check(adminPage);
+  const portalTab = await portalPage(p.email);
+  await portalTab.goto(portalView(p.id));
+  await check(portalTab);
+});
+
+test("a gmail row and a held row drawn from their HTML stay the owner's: neither shows in View as client or the portal, nor does their HTML reach those pages", async ({
+  adminRequest: request,
+  adminPage,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const venue = stampedAddress("venue");
+  const p = await newProject(request, "Owner HTML");
+  await addMessage(p.id, { direction: "in", body: "CLIENT-ASKS When is load-in?", sentAt: minute(1) });
+  await addMessage(p.id, {
+    direction: "out",
+    kind: "gmail",
+    status: "delivered",
+    fromAddr: `Julian Perez <${JULIAN}>`,
+    toAddr: `${p.email}, ${venue}`,
+    subject: "Load-in",
+    bodyHtml: "<p>GMAIL-HTML To you and <strong>the venue</strong> both.</p>",
+    sentAt: minute(2),
+  });
+  await addMessage(p.id, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    toAddr: threadAddress(),
+    bodyHtml: "<p>HELD-HTML Is it <em>still</em> on?</p>",
+    sentAt: minute(3),
+  });
+
+  await adminPage.goto(ownerView(p.id));
+  await expect((await bodyOf(adminPage, "GMAIL-HTML")).locator("strong")).toHaveText("the venue");
+  await expect((await bodyOf(adminPage, "HELD-HTML")).locator("em")).toHaveText("still");
+
+  const hidden = async (page: Page) => {
+    await expect(rowIn(page, "CLIENT-ASKS")).toBeVisible();
+    for (const row of ["GMAIL-HTML", "HELD-HTML"]) await expect(rowIn(page, row)).toHaveCount(0);
+  };
+  await adminPage.goto(clientView(p.id));
+  await hidden(adminPage);
+  const portalTab = await portalPage(p.email);
+  await portalTab.goto(portalView(p.id));
+  await hidden(portalTab);
+  // The portal's page carries neither row's words, its inline data included.
+  const html = await portalTab.content();
+  expect(html).not.toContain("GMAIL-HTML");
+  expect(html).not.toContain("HELD-HTML");
 });

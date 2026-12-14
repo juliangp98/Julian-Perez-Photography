@@ -2,8 +2,9 @@
 // Studio: a journal post from a topic (title, excerpt, body, tags), or a
 // service or portfolio page's tagline, description and intro from its live
 // copy. Never publishes and never reads client data, since all of it goes on
-// the public site. No-ops (`drafted: false`) without a key, or for a page the
-// site doesn't show.
+// the public site. A journal post's body and excerpt carry only the web
+// addresses in Julian's topic. No-ops (`drafted: false`) without a key, or for
+// a page the site doesn't show.
 
 export const runtime = "nodejs";
 
@@ -13,6 +14,7 @@ import { apiError, defineRoute } from "@/lib/api-route";
 import { generateText, aiEnabled, aiModel, extractJsonObject } from "@/lib/ai/ai";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
 import { getService, getPortfolio } from "@/lib/content";
+import { linkParts, neutraliseLinks } from "@/lib/linkify";
 
 const page = {
   slug: z.string().min(1).max(100),
@@ -123,7 +125,15 @@ export const POST = defineRoute({
       if (!raw) return { ok: true, drafted: false };
       const valid = postSchema.safeParse(extractJsonObject(raw));
       if (!valid.success || !valid.data.title.trim() || !valid.data.body.trim()) return unreadable(data.kind);
-      return { ok: true, drafted: true, post: valid.data };
+      // The body and excerpt keep only the web addresses Julian put in his
+      // topic. Any other is invented and becomes "[link]" for him to fill in.
+      const given = linkParts(data.topic).flatMap((p) => (p.href ? [p.href] : []));
+      const post = valid.data;
+      return {
+        ok: true,
+        drafted: true,
+        post: { ...post, excerpt: neutraliseLinks(post.excerpt, given), body: neutraliseLinks(post.body, given) },
+      };
     }
 
     // Resolve the live copy server-side (pages the site shows only).

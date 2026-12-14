@@ -8,6 +8,7 @@ import {
   readMessages,
   readProject,
   seedPeople,
+  seedPlan,
   stampedAddress,
   testStore,
   type NewProjectOptions,
@@ -28,7 +29,9 @@ import { uniqueFile } from "./support/blob";
 import { openInvoice } from "../../src/lib/project-links";
 import { signedWebhook } from "./support/webhook-sign";
 import { bccOf, ccOf, sentTo, toOf } from "./support/inbound";
-import { openComposeBar, threadStatus } from "./support/thread";
+import { htmlOf, openComposeBar, threadStatus, SEND_WAIT } from "./support/thread";
+import { appendRich, editor, replaceInRich, richLinks, richText, writeRich } from "./support/rich-text";
+import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 
 // The admin project page (/admin/projects/[id]): a header with the facts, the
 // stage tracker, the one next step, the status and the follow-up, over five
@@ -37,7 +40,11 @@ import { openComposeBar, threadStatus } from "./support/thread";
 // directly; the page against the test store. Compose's Cc (chips that start
 // from the project's list, Keep on this project, the questionnaire text that
 // follows the chips) and the Details tab's people card are checked through
-// the browser, with every partner and Cc address stamped per run.
+// the browser, with every partner and Cc address stamped per run. The Email
+// body and the plan summary are rich text: each is read as the text the
+// server stores (richText) and its links (richLinks), written by typing
+// (writeRich), and a filled body is edited in place (appendRich,
+// replaceInRich) so its named links stay.
 
 const TODAY = "2026-11-25";
 const ctx = (over: Partial<NextStepContext> = {}): NextStepContext => ({
@@ -663,6 +670,8 @@ const typed = (iso: string) => `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.sli
 const nextStep = (page: Page) => page.getByRole("region", { name: "Next step" });
 // The Messages tab's "Write email" bar, which opens and closes Compose.
 const composeToggle = (page: Page) => page.getByRole("button", { name: "Write email", exact: true });
+// Compose's Email body, once its editor has mounted (the bar open).
+const emailBody = (page: Page) => editor(page, "Email body");
 
 test("the header shows the facts, the stage and the next step, which opens Compose", async ({
   adminRequest,
@@ -912,19 +921,20 @@ test("compose: an unsent email survives a tab change and a hand-off elsewhere, a
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "draft");
   const tabs = page.getByRole("navigation", { name: "Project" });
-  const body = page.getByLabel("Email body");
   const template = page.getByRole("combobox", { name: "Email template" });
+  // What the Email body holds, once its editor has mounted.
+  const bodyText = async () => richText(await emailBody(page));
 
   await page.goto(`${p.page}?compose=proposal`);
-  await body.fill("Hi,\n\nA draft still being written.\n\nJulian");
+  await writeRich(await emailBody(page), "Hi,\n\nA draft still being written.\n\nJulian");
 
   // A hand-off to another template opens afresh; Back shows the email again.
   await nextStep(page).getByRole("link", { name: "Draft a reply" }).click();
   await expect(template).toHaveValue("inquiry-reply");
-  await expect(body).not.toHaveValue(/A draft still being written/);
+  await expect.poll(bodyText).not.toContain("A draft still being written");
   await page.goBack();
   await expect(template).toHaveValue("proposal");
-  await expect(body).toHaveValue(/A draft still being written/);
+  await expect.poll(bodyText).toContain("A draft still being written");
 
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
@@ -934,18 +944,18 @@ test("compose: an unsent email survives a tab change and a hand-off elsewhere, a
   await tabs.getByRole("link", { name: "Messages" }).click();
   await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
   await expect(template).toHaveValue("proposal");
-  await expect(body).toHaveValue(/A draft still being written/);
+  await expect.poll(bodyText).toContain("A draft still being written");
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await page.getByRole("link", { name: "Write email", exact: true }).click();
   await expect(page).toHaveURL(/\?tab=messages#compose$/);
   await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
-  await expect(body).toHaveValue(/A draft still being written/);
+  await expect.poll(bodyText).toContain("A draft still being written");
 
   // Sent, it's gone: with nothing kept the bar starts closed, and Compose
   // opens afresh.
   await page.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
@@ -1222,7 +1232,7 @@ test("Already sent moves the project on as the email would, and Mark handled set
   });
   // An email started in Compose on that template, then sent from Gmail.
   await page.goto(`${p.page}?compose=proposal`);
-  await page.getByLabel("Email body").fill("Hi,\n\nStarted here, sent from Gmail.\n\nJulian");
+  await writeRich(await emailBody(page), "Hi,\n\nStarted here, sent from Gmail.\n\nJulian");
   await expect(nextStep(page)).toContainText("Send the proposal");
   await nextStep(page).getByRole("button", { name: "Already sent" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toBeVisible();
@@ -1246,7 +1256,8 @@ test("Already sent moves the project on as the email would, and Mark handled set
   await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
   await openComposeBar(page);
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("");
-  await expect(page.getByLabel("Email body")).toHaveValue("");
+  const emptied = await emailBody(page);
+  await expect.poll(() => richText(emptied)).toBe("");
 
   // A stage email that moves no status (set by hand past it) is noted on its
   // own, and the welcome settles the proposal's follow-up.
@@ -1289,20 +1300,22 @@ test("compose: a template picked brings back its unsent email, and sending anoth
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "keep");
   const tabs = page.getByRole("navigation", { name: "Project" });
-  const body = page.getByLabel("Email body");
   const template = page.getByRole("combobox", { name: "Email template" });
+  const bodyText = async () => richText(await emailBody(page));
 
   await page.goto(`${p.page}?tab=messages`);
   await openComposeBar(page);
+  const body = await emailBody(page);
   await template.selectOption("proposal");
-  await body.fill("Hi,\n\nThe proposal, in my words.\n\nJulian");
+  await expect.poll(bodyText).toContain("As promised, here's everything for");
+  await writeRich(body, "Hi,\n\nThe proposal, in my words.\n\nJulian");
 
   // Looking at another template shows its fill; picking Proposal again
   // brings the email back.
   await template.selectOption("planning-kickoff");
-  await expect(body).not.toHaveValue(/The proposal, in my words/);
+  await expect.poll(bodyText).not.toContain("The proposal, in my words");
   await template.selectOption("proposal");
-  await expect(body).toHaveValue(/The proposal, in my words/);
+  await expect.poll(bodyText).toContain("The proposal, in my words");
 
   // A hand-off to the same template, from where it was started, shows it too.
   await patchProject(p.id, {
@@ -1313,22 +1326,22 @@ test("compose: a template picked brings back its unsent email, and sending anoth
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await expect(nextStep(page)).toContainText("Send the proposal");
   await nextStep(page).getByRole("link", { name: "Write the email" }).click();
-  await expect(body).toHaveValue(/The proposal, in my words/);
+  await expect.poll(bodyText).toContain("The proposal, in my words");
 
   // Open on a hand-off, Write email goes to the tab, which shows the email kept.
   await page.getByRole("link", { name: "Write email", exact: true }).click();
   await expect(page).toHaveURL(/\?tab=messages#compose$/);
-  await expect(body).toHaveValue(/The proposal, in my words/);
+  await expect.poll(bodyText).toContain("The proposal, in my words");
 
   // Another email, sent as it was filled, leaves the proposal kept.
   await template.selectOption("discovery-invite");
   await page.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
   await expect(template).toHaveValue("proposal");
-  await expect(body).toHaveValue(/The proposal, in my words/);
+  await expect.poll(bodyText).toContain("The proposal, in my words");
 });
 
 test("an email the client marked as spam still counts as sent", async ({ adminRequest, adminPage: page }) => {
@@ -1363,9 +1376,9 @@ test("compose: with no template, a plain email is written and sent, and moves no
   await openComposeBar(page);
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("");
   await page.getByLabel("Subject").fill("About Saturday");
-  await page.getByLabel("Email body").fill("Hi,\n\nYes, the garden works.\n\nJulian");
+  await writeRich(await emailBody(page), "Hi,\n\nYes, the garden works.\n\nJulian");
   await page.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   const { data } = await testStore()!.from("client_messages").select("template, subject").eq("project_id", p.id);
   expect(data).toEqual([{ template: null, subject: "About Saturday" }]);
   expect((await readProject(p.id, "status")).status).toBe("new-inquiry");
@@ -1422,7 +1435,7 @@ test("compose: on a conversation a template goes under its subject, and New subj
   const panel = page.locator("#compose");
   const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
   const newSubject = panel.getByRole("checkbox", { name: /^New subject/ });
-  const body = panel.getByLabel("Email body");
+  const body = await editor(panel, "Email body");
   // The conversation's subject, read-only, with the switch off.
   await expect(subject).toHaveValue("Re: Your wedding inquiry");
   await expect(subject).toHaveAttribute("readonly", "");
@@ -1433,7 +1446,7 @@ test("compose: on a conversation a template goes under its subject, and New subj
   await expect(async () => {
     await template.selectOption("");
     await template.selectOption("discovery-invite");
-    await expect(body).toHaveValue(/A quick 15-20 minute call/, { timeout: 1_000 });
+    await expect.poll(() => richText(body), { timeout: 1_000 }).toContain("A quick 15-20 minute call");
   }).toPass();
   await expect(subject).toHaveValue("Re: Your wedding inquiry");
 
@@ -1443,7 +1456,7 @@ test("compose: on a conversation a template goes under its subject, and New subj
   await expect(subject).toBeEditable();
   const own = await subject.inputValue();
   await panel.getByRole("button", { name: "Send to client" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
   await expect(panel.getByText(/^Sent as/)).toHaveCount(0);
 
   // It went under the template's subject, which is the conversation's now.
@@ -1571,15 +1584,26 @@ const KEEP_HINT = /^If you don.t keep it, their replies are held for you to chec
 // A list field's description: its help, then its count against the five.
 const listDescription = (help: string, count: number) => new RegExp(`^${esc(help)}\\s+${count} of 5$`);
 
-// The questionnaire as the email body carries it: to the couple alone, with
-// the project's key and the promise that it's filled in; with anyone in Cc,
-// the bare link and no promise.
+// The questionnaire as the email body carries it, in the text the server
+// stores for it ("words (address)"): to the couple alone, with the project's
+// key and the promise that it's filled in; with anyone in Cc, the bare link
+// and no promise. The lead stands before the link on its line, and the
+// questionnaire line ends with it.
+const keyedForm = (id: string) => `\\S+/questionnaire/weddings\\?project=${id}&key=${formKeyFor(id)}`;
+const bareForm = (id: string) => `\\S+/questionnaire/weddings\\?project=${id}(?![&\\w-])`;
 const keyedLead = (id: string) =>
-  new RegExp(`It's already filled in with what I have: \\S+/questionnaire/weddings\\?project=${id}&key=${formKeyFor(id)}`);
-const bareLead = (id: string) => new RegExp(`Here it is: \\S+/questionnaire/weddings\\?project=${id}(?![&\\w-])`);
+  new RegExp(`It's already filled in with what I have: the planning questionnaire \\(${keyedForm(id)}\\)`);
+const bareLead = (id: string) => new RegExp(`Here it is: the planning questionnaire \\(${bareForm(id)}\\)`);
+const keyedNudge = (id: string) =>
+  new RegExp(
+    `there's one thing that helps me prepare, and it's already filled in with what I have: the planning questionnaire \\(${keyedForm(id)}\\)`,
+  );
 const bareNudge = (id: string) =>
-  new RegExp(`the planning questionnaire helps me prepare: \\S+/questionnaire/weddings\\?project=${id}(?![&\\w-])`);
+  new RegExp(`there's one thing that helps me prepare: the planning questionnaire \\(${bareForm(id)}\\)`);
 const KEYED_TEXT = /key=|already filled in/;
+// Every questionnaire link's address, keyed or bare.
+const keyedHref = (id: string) => new RegExp(`/questionnaire/weddings\\?project=${id}&key=${formKeyFor(id)}$`);
+const bareHref = (id: string) => new RegExp(`/questionnaire/weddings\\?project=${id}$`);
 
 // The Compose panel's parts, by role and name, and its open step: on a plain
 // ?tab=messages the bar starts closed, and "Write email" opens it (a
@@ -1592,7 +1616,7 @@ function composer(page: Page) {
     open: () => openComposeBar(page),
     cc: panel.getByRole("textbox", { name: "Cc", exact: true }),
     subject: panel.getByRole("textbox", { name: "Subject", exact: true }),
-    body: panel.getByLabel("Email body"),
+    body: panel.getByRole("textbox", { name: "Email body", exact: true }),
     template: panel.getByRole("combobox", { name: "Email template" }),
     send: panel.getByRole("button", { name: "Send to client" }),
     // A chip, by its remove button.
@@ -1623,17 +1647,32 @@ async function removeChip(c: Composer, address: string) {
 
 // Picks a template, again until the panel has woken up and fills it.
 async function pickTemplate(c: Composer, id: string, fills: RegExp) {
+  await editor(c.panel, "Email body");
   await expect(async () => {
     await c.template.selectOption("");
     await c.template.selectOption(id);
-    await expect(c.body).toHaveValue(fills, { timeout: 1_000 });
+    await expect.poll(() => richText(c.body), { timeout: 1_000 }).toMatch(fills);
   }).toPass();
 }
 
 // A plain email with no template, on a project whose thread has no subject.
 async function writePlain(c: Composer, subject: string) {
   await c.subject.fill(subject);
-  await c.body.fill("Hi,\n\nA quick note about the day.\n\nJulian");
+  await writeRich(await editor(c.panel, "Email body"), "Hi,\n\nA quick note about the day.\n\nJulian");
+}
+
+// The questionnaire as the body has it, polled: its text matches `text`, and
+// every questionnaire link in it (one at least) goes to `href`.
+async function expectQuestionnaire(c: Composer, text: RegExp, href: RegExp) {
+  await expect.poll(() => richText(c.body)).toMatch(text);
+  const links = (await richLinks(c.body)).filter((l) => l.href.includes("/questionnaire/"));
+  expect(links.length).toBeGreaterThan(0);
+  for (const link of links) expect(link.href).toMatch(href);
+}
+const expectKeyedLead = (c: Composer, id: string) => expectQuestionnaire(c, keyedLead(id), keyedHref(id));
+async function expectBareLead(c: Composer, id: string) {
+  await expectQuestionnaire(c, bareLead(id), bareHref(id));
+  expect(await richText(c.body)).not.toMatch(KEYED_TEXT);
 }
 
 const axeViolations = async (page: Page) =>
@@ -1682,6 +1721,8 @@ test("compose: To names the couple, Cc starts from the project's list, and each 
   }
   await expect(c.panel.getByText(KEEP_HINT)).toHaveCount(1);
 
+  // With the editor mounted: the body is a named textbox.
+  await editor(c.panel, "Email body");
   expect(await axeViolations(page)).toEqual([]);
 
   // Five is the most: a sixth isn't added, the input and Add stay usable, and
@@ -1735,7 +1776,7 @@ test("compose: a saved Cc taken off for one email goes without a Cc, and the pro
   await removeChip(c, saved);
   await writePlain(c, "Just the two of us");
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible(SEND_WAIT);
 
   // The payload as a send with no Cc always was: To a string, no cc at all.
   const sends = sentTo(await fakes.calls("resend"), p.email);
@@ -1781,7 +1822,7 @@ test("compose: Keep asks first, copies the address, saves it once the email has 
     page.getByRole("status").filter({
       hasText: `Sent to the client. To E2E, Cc ${planner}. Kept ${planner} on the project. E2E was emailed about it.`,
     }),
-  ).toBeVisible();
+  ).toBeVisible(SEND_WAIT);
 
   // The email, Cc the planner; then one note to the client alone, under a key
   // of its own made from the email's.
@@ -1864,11 +1905,12 @@ test("compose: a kept address is saved even when the client's note about it is r
   // back), so the send is a repeat and nothing new goes to the fake Resend.
   // Only the client's note about the kept address does, and it's refused.
   await page.route("**/api/admin/send-email", async (route) => {
-    const posted = route.request().postDataJSON() as { idempotencyKey: string; subject?: string; body: string };
+    const posted = route.request().postDataJSON() as { idempotencyKey: string; subject?: string; bodyHtml: string };
+    // Kept as the send keeps it: the HTML, with the text derived from it.
     await addMessage(p.id, {
       direction: "out",
       subject: posted.subject,
-      body: posted.body,
+      bodyHtml: posted.bodyHtml,
       toAddr: client,
       ccAddr: planner,
       idempotencyKey: posted.idempotencyKey,
@@ -1884,7 +1926,7 @@ test("compose: a kept address is saved even when the client's note about it is r
     { email: planner, saved: true, notice: "failed", reason: "Resend refused it (The recipient was rejected.)" },
   ]);
 
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible(SEND_WAIT);
   await expect(
     page.getByRole("alert").filter({
       hasText: `Kept ${planner}. The email to E2E didn't go (Resend refused it (The recipient was rejected.)). Tell them yourself.`,
@@ -1936,7 +1978,7 @@ test("compose: a kept address the Cc list filled up against after the page was d
   // The email went, Cc the chips as they stood; the panel says the address
   // wasn't kept, and the sent line claims nothing was.
   const sentLine = page.getByRole("status").filter({ hasText: "Sent to the client." });
-  await expect(sentLine).toContainText(`Sent to the client. To E2E, Cc ${[...four, added].join(", ")}.`);
+  await expect(sentLine).toContainText(`Sent to the client. To E2E, Cc ${[...four, added].join(", ")}.`, SEND_WAIT);
   await expect(sentLine).not.toContainText("Kept");
   await expect(c.panel.getByRole("alert")).toHaveText([`${added} wasn't kept: The Cc list holds up to 5 addresses.`]);
 
@@ -1980,14 +2022,44 @@ test("compose: a second photographer can be copied but never kept", async ({ adm
 
   await writePlain(c, "Your second shooter");
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${second}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${second}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(ccOf(sends[0])).toEqual([second]);
   expect((await readProject(p.id, "cc_emails")).cc_emails).toEqual([]);
 });
 
-test("compose: with anyone in Cc the questionnaire templates and the nudge go without the key or the filled-in promise", async ({
+test("compose: a template with link tokens fills as named links, the map's words and the token's address, a link alone on its line starting with a capital, and goes out so", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "named links");
+  const call = siteSettingsFallback.calls.weddingTimelineCall.url;
+  const c = composer(page);
+  await page.goto(`${p.page}?compose=planning-kickoff`);
+  await editor(c.panel, "Email body");
+  await expect.poll(() => richLinks(c.body)).toEqual([
+    // After the lead on its line: no capital.
+    { words: "the planning questionnaire", href: expect.stringMatching(keyedHref(p.id)) },
+    // Alone on their lines: a capital.
+    { words: "The timeline call", href: call },
+    { words: "Your client portal", href: expect.stringMatching(new RegExp(`/portal/projects/${p.id}$`)) },
+  ]);
+  const text = await richText(c.body);
+  expect(text).toMatch(keyedLead(p.id));
+  expect(text).toContain(`plan the day together:\nThe timeline call: ${call}\n`);
+  expect(text).toMatch(new RegExp(`And for everything else:\\nYour client portal: \\S+/portal/projects/${p.id}\\n`));
+
+  await c.send.click();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
+  const [sent] = sentTo(await fakes.calls("resend"), p.email);
+  expect(htmlOf(sent)).toMatch(new RegExp(`<a href="${esc(call)}"[^>]*>The timeline call</a>`));
+  expect(String(sent?.body?.text)).toContain(`\nThe timeline call: ${call}\n`);
+});
+
+test("compose: with anyone in Cc the questionnaire templates and the questionnaire line go without the key or the filled-in promise, in the href, the text and the row", async ({
   adminRequest,
   adminPage: page,
   fakes,
@@ -1998,30 +2070,37 @@ test("compose: with anyone in Cc the questionnaire templates and the nudge go wi
   const c = composer(page);
 
   await page.goto(`${p.page}?compose=planning-kickoff`);
-  await expect(c.body).toHaveValue(bareLead(p.id));
-  await expect(c.body).not.toHaveValue(KEYED_TEXT);
-  await pickTemplate(c, "questionnaire-reminder", /finishing the planning questionnaire/);
-  await expect(c.body).toHaveValue(bareLead(p.id));
-  await expect(c.body).not.toHaveValue(KEYED_TEXT);
-  // A pre-shoot email's questionnaire nudge, too.
+  await editor(c.panel, "Email body");
+  await expectBareLead(c, p.id);
+  await pickTemplate(c, "questionnaire-reminder", /finishing the form helps me arrive prepared/);
+  await expectBareLead(c, p.id);
+  // A pre-shoot email's questionnaire line, too.
   await pickTemplate(c, "discovery-invite", /A quick 15-20 minute call/);
-  await expect(c.body).toHaveValue(bareNudge(p.id));
-  await expect(c.body).not.toHaveValue(KEYED_TEXT);
+  await expectQuestionnaire(c, bareNudge(p.id), bareHref(p.id));
+  expect(await richText(c.body)).not.toMatch(KEYED_TEXT);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible();
-  // One email: the client's copy is the planner's, with no key anywhere in it.
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible(SEND_WAIT);
+  // One email: the client's copy is the planner's, with no key anywhere in
+  // it, and the row keeps what went.
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(ccOf(sends[0])).toEqual([saved]);
-  expect(String(sends[0].body?.text)).toMatch(bareNudge(p.id));
-  for (const part of [sends[0].body?.text, sends[0].body?.html]) {
-    expect(String(part)).toContain(`/questionnaire/weddings?project=${p.id}`);
-    expect(String(part)).not.toMatch(KEYED_TEXT);
+  const text = String(sends[0].body?.text);
+  const html = htmlOf(sends[0]);
+  expect(text).toMatch(bareNudge(p.id));
+  expect(html).toMatch(
+    new RegExp(`<a href="[^"]+/questionnaire/weddings\\?project=${p.id}"[^>]*>the planning questionnaire</a>`),
+  );
+  const [row] = (await readMessages(p.id, "direction, body_text, body_html")).filter((r) => r.direction === "out");
+  expect(row.body_text).toBe(text);
+  for (const part of [text, html, String(row.body_html)]) {
+    expect(part).toContain(`/questionnaire/weddings?project=${p.id}`);
+    expect(part).not.toMatch(KEYED_TEXT);
   }
 });
 
-test("compose: the questionnaire lead and link follow the Cc chips, both ways", async ({
+test("compose: a Cc chip added, then removed: the questionnaire line and the lead with its link swap whole both ways, the link losing and regaining its key", async ({
   adminRequest,
   adminPage: page,
   fakes,
@@ -2033,20 +2112,30 @@ test("compose: the questionnaire lead and link follow the Cc chips, both ways", 
   // To the couple alone, both questionnaire templates read as they always
   // did: the key and the filled-in promise.
   await page.goto(`${p.page}?compose=questionnaire-reminder`);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
-  await pickTemplate(c, "planning-kickoff", /time to plan/);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
+  await editor(c.panel, "Email body");
+  await expectKeyedLead(c, p.id);
 
+  // The questionnaire line, whole, both ways.
+  await pickTemplate(c, "discovery-invite", /A quick 15-20 minute call/);
+  await expectQuestionnaire(c, keyedNudge(p.id), keyedHref(p.id));
   await addChip(c, planner);
-  await expect(c.body).toHaveValue(bareLead(p.id));
-  await expect(c.body).not.toHaveValue(KEYED_TEXT);
+  await expectQuestionnaire(c, bareNudge(p.id), bareHref(p.id));
+  expect(await richText(c.body)).not.toMatch(KEYED_TEXT);
   await removeChip(c, planner);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
+  await expectQuestionnaire(c, keyedNudge(p.id), keyedHref(p.id));
+
+  // The lead with its link, both ways.
+  await pickTemplate(c, "planning-kickoff", /time to plan/);
+  await expectKeyedLead(c, p.id);
   await addChip(c, planner);
-  await expect(c.body).toHaveValue(bareLead(p.id));
+  await expectBareLead(c, p.id);
+  await removeChip(c, planner);
+  await expectKeyedLead(c, p.id);
+  await addChip(c, planner);
+  await expectBareLead(c, p.id);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(ccOf(sends[0])).toEqual([planner]);
@@ -2054,6 +2143,38 @@ test("compose: the questionnaire lead and link follow the Cc chips, both ways", 
   expect(String(sends[0].body?.text)).not.toMatch(KEYED_TEXT);
   // Copied once, not kept.
   expect((await readProject(p.id, "cc_emails")).cc_emails).toEqual([]);
+});
+
+test("compose: with a Cc an edited questionnaire line ends '…helps me prepare: the planning questionnaire' with its key gone, and taking the Cc off gives back the key, never the words", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const planner = stampedAddress("planner");
+  const p = await newProject(adminRequest, "edited line");
+  const c = composer(page);
+  await page.goto(`${p.page}?tab=messages`);
+  await c.open();
+  await pickTemplate(c, "discovery-invite", /A quick 15-20 minute call/);
+  await expectQuestionnaire(c, keyedNudge(p.id), keyedHref(p.id));
+  // A word of Julian's in the line, so it no longer swaps whole.
+  await replaceInRich(c.body, "there's one thing", "there's one small thing");
+  const edited = (form: string) =>
+    new RegExp(
+      `When you have a few minutes, there's one small thing that helps me prepare: the planning questionnaire \\(${form}\\)`,
+    );
+
+  // With a Cc, the promise goes with its comma, the line ends where the
+  // unkeyed one does, and the link loses its key.
+  await addChip(c, planner);
+  await expectQuestionnaire(c, edited(bareForm(p.id)), bareHref(p.id));
+  const text = await richText(c.body);
+  expect(text).not.toMatch(KEYED_TEXT);
+  expect(text).not.toMatch(/, :|and it's :|prepare, the planning/);
+  // Taken off: the link has its key again, and the promise stays gone.
+  await removeChip(c, planner);
+  await expectQuestionnaire(c, edited(keyedForm(p.id)), keyedHref(p.id));
+  expect(await richText(c.body)).not.toContain("already filled in");
 });
 
 test("compose: a sentence of Julian's that opens like the unkeyed lead stays as written while the questionnaire lead and link follow the Cc chips", async ({
@@ -2069,40 +2190,42 @@ test("compose: a sentence of Julian's that opens like the unkeyed lead stays as 
   // The unkeyed lead's words before another link, at the end of the body.
   const own = `Here it is: https://example.com/files/${p.id}/timeline.pdf`;
   const ownLast = new RegExp(`${esc(`\n\n${own}`)}$`);
+  const ownText = () => richText(c.body);
 
   await page.goto(`${p.page}?tab=messages`);
   await c.open();
   await pickTemplate(c, "planning-kickoff", /time to plan/);
-  await c.body.fill(`${await c.body.inputValue()}\n\n${own}`);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
+  await appendRich(c.body, `\n\n${own}`);
+  await expect.poll(ownText).toMatch(ownLast);
+  await expectKeyedLead(c, p.id);
 
   // Drawn again from the kept email, with nobody in Cc.
   await tabs.getByRole("link", { name: "Overview" }).click();
   await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
-  await expect(c.body).toHaveValue(ownLast);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
+  await editor(c.panel, "Email body");
+  await expect.poll(ownText).toMatch(ownLast);
+  await expectKeyedLead(c, p.id);
 
   // A chip added and taken off: the template's lead and link switch both
   // ways, and the sentence stays as it was written.
   await addChip(c, planner);
-  await expect(c.body).toHaveValue(bareLead(p.id));
-  await expect(c.body).not.toHaveValue(KEYED_TEXT);
-  await expect(c.body).toHaveValue(ownLast);
+  await expectBareLead(c, p.id);
+  expect(await ownText()).toMatch(ownLast);
   await removeChip(c, planner);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
-  await expect(c.body).toHaveValue(ownLast);
-  await expect(c.body).not.toHaveValue(/already filled in with what I have: https:\/\/example\.com/);
+  await expectKeyedLead(c, p.id);
+  expect(await ownText()).toMatch(ownLast);
+  expect(await ownText()).not.toMatch(/already filled in with what I have: https:\/\/example\.com/);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(String(sends[0].body?.text)).toContain(own);
   expect(String(sends[0].body?.text)).toMatch(keyedLead(p.id));
 });
 
-test("compose: with a Cc, the keyed lead goes even when it no longer sits right before its link", async ({
+test("compose: the keyed lead on a line of its own above its link becomes 'Here it is:' with a Cc, the href bare", async ({
   adminRequest,
   adminPage: page,
   fakes,
@@ -2117,18 +2240,24 @@ test("compose: with a Cc, the keyed lead goes even when it no longer sits right 
   await c.open();
   await pickTemplate(c, "planning-kickoff", /time to plan/);
   // The link moved to a line of its own under the lead.
-  await c.body.fill((await c.body.inputValue()).replace(`${keyedWords} `, `${keyedWords}\n`));
-  await expect(c.body).toHaveValue(new RegExp(`${esc(keyedWords)}\n\\S+/questionnaire/weddings\\?project=${p.id}&key=`));
+  await replaceInRich(c.body, "what I have: ", "what I have:");
+  await page.keyboard.press("Shift+Enter");
+  await expectQuestionnaire(
+    c,
+    new RegExp(`${esc(keyedWords)}\\nthe planning questionnaire: ${keyedForm(p.id)}\\n`),
+    keyedHref(p.id),
+  );
 
   await addChip(c, planner);
-  await expect(c.body).not.toHaveValue(KEYED_TEXT);
-  await expect(c.body).toHaveValue(new RegExp(`Here it is:\n\\S+/questionnaire/weddings\\?project=${p.id}(?![&\\w-])`));
+  await expectQuestionnaire(c, new RegExp(`\\nHere it is:\\nthe planning questionnaire: ${bareForm(p.id)}\\n`), bareHref(p.id));
+  expect(await richText(c.body)).not.toMatch(KEYED_TEXT);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${planner}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(String(sends[0].body?.text)).not.toMatch(KEYED_TEXT);
+  expect(htmlOf(sends[0])).not.toMatch(KEYED_TEXT);
 });
 
 test("compose: a kept email follows the project's Cc list as it changes, and goes without the key while anyone is in Cc", async ({
@@ -2148,32 +2277,33 @@ test("compose: a kept email follows the project's Cc list as it changes, and goe
     await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
     await change();
     await tabs.getByRole("link", { name: "Messages" }).click();
-    await expect(c.body).toHaveValue(/KEPT-DRAFT/);
+    await editor(c.panel, "Email body");
+    await expect.poll(() => richText(c.body)).toContain("KEPT-DRAFT");
   };
 
   await page.goto(`${p.page}?tab=messages`);
   await c.open();
   await pickTemplate(c, "planning-kickoff", /time to plan/);
-  await c.body.fill(`${await c.body.inputValue()}\n\nKEPT-DRAFT`);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
+  await appendRich(c.body, "\n\nKEPT-DRAFT");
+  await expect.poll(() => richText(c.body)).toContain("KEPT-DRAFT");
+  await expectKeyedLead(c, p.id);
 
   // Saved on the project since: the chip follows the list, and the lead and
   // link follow the chip.
   await reopen(() => seedPeople(p.id, { cc: [saved] }));
   await expect(c.chip(saved)).toBeVisible();
-  await expect(c.body).toHaveValue(bareLead(p.id));
-  await expect(c.body).not.toHaveValue(KEYED_TEXT);
+  await expectBareLead(c, p.id);
   // Taken off since: the kept email doesn't bring it back.
   await reopen(() => patchProject(p.id, { cc_emails: [] }));
   await expect(c.chip(saved)).toHaveCount(0);
-  await expect(c.body).toHaveValue(keyedLead(p.id));
+  await expectKeyedLead(c, p.id);
   // Saved again, then sent.
   await reopen(() => seedPeople(p.id, { cc: [saved] }));
   await expect(c.chip(saved)).toBeVisible();
-  await expect(c.body).toHaveValue(bareLead(p.id));
+  await expectBareLead(c, p.id);
 
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Sent to the client. To E2E, Cc ${saved}.` })).toBeVisible(SEND_WAIT);
   const sends = sentTo(await fakes.calls("resend"), p.email);
   expect(sends).toHaveLength(1);
   expect(ccOf(sends[0])).toEqual([saved]);
@@ -2203,7 +2333,7 @@ test("compose: changing the Cc after a refused send makes it a new email under a
 
   await removeChip(c, refused);
   await c.send.click();
-  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Sent to the client. To E2E." })).toBeVisible(SEND_WAIT);
   await expect(c.panel.getByText(/may have gone already/)).toHaveCount(0);
 
   const sends = sentTo(await fakes.calls("resend"), p.email);
@@ -2252,7 +2382,7 @@ test("compose: ticking Keep after a send whose answer was lost sends it again un
     page.getByRole("status").filter({
       hasText: `Sent to the client. To E2E, Cc ${planner}. Kept ${planner} on the project. E2E was emailed about it.`,
     }),
-  ).toBeVisible();
+  ).toBeVisible(SEND_WAIT);
   expect(keys).toHaveLength(2);
   expect(keys[1]).toBe(keys[0]);
 
@@ -2309,5 +2439,83 @@ test("details: the people card sits above second photographer access, its fields
   await expect(page.locator("#a-date")).toHaveValue("Fall 2027");
   await expect(page.locator("#a-date")).toHaveAccessibleDescription("Re-enter as YYYY-MM-DD to use the calendar.");
 
+  // With the plan's editor mounted: a textbox named by the form's own label.
+  await editor(page, "Plan summary");
   expect(await axeViolations(page)).toEqual([]);
+});
+
+// ── The plan summary ──
+
+// Saves the Details tab's fields straight to the update route, as the form
+// posts them: the plan as HTML, beside another field.
+const savePlan = (request: APIRequestContext, id: string, planSummaryHtml: string) =>
+  request.post("/api/admin/update", { data: { id, fields: { planSummaryHtml, budget: "PLAN-BUDGET" } } });
+
+test("details: saved without touching the plan, no plan field is sent and the old text plan stays as it was", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "plan untouched");
+  const plan = "PLAN-UNTOUCHED Arrive by two.\n\nThe order of the day is at https://links.example.com/order-of-day for the planner.";
+  await seedPlan(p.id, { html: null, text: plan });
+
+  await page.goto(`${p.page}?tab=details`);
+  const field = await editor(page, "Plan summary");
+  await expect.poll(() => richText(field)).toContain("PLAN-UNTOUCHED Arrive by two.");
+  await page.getByLabel("Guest count").fill("140");
+  const posted = page.waitForRequest(
+    (r) => new URL(r.url()).pathname === "/api/admin/update" && r.method() === "POST",
+  );
+  await page.getByRole("button", { name: "Save changes" }).click();
+  const { fields } = (await posted).postDataJSON() as { fields: Record<string, unknown> };
+  expect(fields.guestCount).toBe(140);
+  expect(fields).not.toHaveProperty("planSummaryHtml");
+  expect(fields).not.toHaveProperty("planSummary");
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+  // The old text is as it was, never converted.
+  expect(await readProject(p.id, "plan_summary, plan_summary_html, guest_count")).toEqual({
+    plan_summary: plan,
+    plan_summary_html: null,
+    guest_count: 140,
+  });
+});
+
+test("details: a plan whose text is over 10,000 characters is refused with 422 naming the limit, or the formatting message when only its HTML is over, and nothing is saved", async ({
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "plan too long");
+  await seedPlan(p.id, { html: "<p>PLAN-KEPT Arrive by <strong>two</strong>.</p>" });
+  const before = await readProject(p.id, "plan_summary, plan_summary_html, budget");
+
+  let res = await savePlan(adminRequest, p.id, `<p>${"a".repeat(10_001)}</p>`);
+  expect(res.status()).toBe(422);
+  expect((await res.json()).error).toBe("The plan is too long: keep it under 10,000 characters, links included.");
+  // A few thousand characters, each word bold: the cleaned HTML is over its
+  // 40,000.
+  res = await savePlan(adminRequest, p.id, `<p>${"<strong>a</strong> ".repeat(2_500)}</p>`);
+  expect(res.status()).toBe(422);
+  expect((await res.json()).error).toBe("The plan has too much formatting to save. Shorten it or take some formatting out.");
+  // Nothing from either post: not the plan, not the field beside it.
+  expect(await readProject(p.id, "plan_summary, plan_summary_html, budget")).toEqual(before);
+});
+
+test("details: a plan posted with a javascript:, data: or relative link is refused with 422 naming its words, and nothing is saved", async ({
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "plan bad link");
+  await seedPlan(p.id, { html: '<p>PLAN-KEPT The timeline is <a href="https://links.example.com/timeline">here</a>.</p>' });
+  const before = await readProject(p.id, "plan_summary, plan_summary_html, budget");
+
+  for (const href of ["javascript:alert(1)", "data:text/html,hi", "/files/timeline.pdf"]) {
+    const res = await savePlan(adminRequest, p.id, `<p>See <a href="${href}">the timeline</a>.</p>`);
+    expect(res.status(), href).toBe(422);
+    expect((await res.json()).error, href).toBe(
+      "This link can't be saved: the timeline. Use a web address, an email address or a phone number.",
+    );
+  }
+  // The old plan and the other fields are as they were.
+  expect(await readProject(p.id, "plan_summary, plan_summary_html, budget")).toEqual(before);
 });

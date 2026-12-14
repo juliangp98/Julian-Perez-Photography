@@ -28,7 +28,9 @@ import {
   ccOf,
   ccTo,
   deliveryEvent,
+  expectFooter,
   FAILED,
+  FOOTER,
   freshMessageId,
   GRAY,
   headersOf,
@@ -49,6 +51,7 @@ import {
   stampedAddress,
   startThread,
   takeKey,
+  threadUrlOf,
   toOf,
   VERIFIED,
   WEBHOOK,
@@ -71,6 +74,7 @@ import {
   deliveredEvent,
   deliveryAlerts,
   FIRST_BUILD,
+  htmlOf,
   keyed,
   keyOf,
   lastAlert,
@@ -85,6 +89,7 @@ import {
   postOnPortal,
   rowOn,
   sendRow,
+  SEND_WAIT,
   SUPPRESSED_DETAIL,
   suppressedEvent,
   textOf,
@@ -92,13 +97,18 @@ import {
   threadStatus,
   VENUE,
 } from "./support/thread";
+import { editor, richText, writeRich } from "./support/rich-text";
 
 // The thread end to end: a send from the admin, Resend's delivery events (one
 // per recipient, naming that recipient alone in `to`), mail arriving at the
 // project's reply address (Julian's own replies from Gmail, the client's, the
 // partner's, a Cc person's, a second photographer's, a stranger's), the
-// alerts to the owner and their place in his Gmail conversation, files
-// carried on relays and alerts, the held messages he releases or confirms,
+// alerts to the owner (their text, and their HTML with "Open the thread"
+// named and each of the client's links showing its host) and their place in
+// his Gmail conversation, the links in Julian's answers named as they reach
+// the couple, files carried on relays and alerts, the held messages he
+// releases or confirms, his answers with no text part checked by their
+// links,
 // filing from Gmail through log+, Julian's mail from Gmail as julian@ (one
 // Resend email per recipient) meeting the thread's own paths, and the portal
 // side of the same thread, and Julian's answers from Gmail to the form alerts,
@@ -116,6 +126,18 @@ import {
 // goes to the client while a test sets up.
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+
+// The address the suite's server answers at, which an alert's links open.
+const ORIGIN = "http://localhost:3100";
+
+// A text as a regular expression matches it, character for character.
+const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// A link in an email's HTML part: its address and the words it shows.
+const linkIn = (href: string, words: string) => new RegExp(`<a[^>]*href="${esc(href)}"[^>]*>${esc(words)}</a>`);
+
+// An alert's link to a project's thread, as its HTML part names it.
+const openThreadLink = (projectId: string) => linkIn(threadUrlOf(ORIGIN, projectId), "Open the thread");
 
 test("webhook: an unsigned request is refused", async ({ request }) => {
   const res = await request.post(WEBHOOK, {
@@ -184,19 +206,20 @@ test.describe("the thread against the test store", () => {
     const p = await startThread(adminRequest, fakes);
     await openThread(adminPage, p);
     await openComposeBar(adminPage);
+    const body = await editor(adminPage, "Email body");
     // Picking a template fills the body once the page is interactive; a pick
     // made before then is lost, so it's made again until the fill shows.
     const template = adminPage.getByRole("combobox", { name: "Email template" });
     await expect(async () => {
       await template.selectOption({ label: "Inquiry reply" });
-      await expect(adminPage.getByRole("textbox", { name: "Email body" })).not.toHaveValue("", { timeout: 1_000 });
+      await expect.poll(() => richText(body), { timeout: 1_000 }).not.toBe("");
     }).toPass({ timeout: 60_000 });
     await expect(adminPage.getByRole("textbox", { name: "Subject" })).toHaveValue("Re: Opening note");
     await adminPage.getByRole("checkbox", { name: /New subject/ }).check();
     await adminPage.getByRole("textbox", { name: "Subject" }).fill("Second note");
-    await adminPage.getByRole("textbox", { name: "Email body" }).fill("Following up from Compose.");
+    await writeRich(body, "Following up from Compose.");
     await adminPage.getByRole("button", { name: "Send to client" }).click();
-    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
+    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible(SEND_WAIT);
     await expect(
       (await openRow(rowOn(adminPage, "Following up from Compose."))).getByText("Following up from Compose."),
     ).toBeVisible();
@@ -364,7 +387,7 @@ test.describe("the thread against the test store", () => {
     await expect((await openRow(question)).getByText("A question from the portal.")).toBeVisible();
 
     // Writing from the page itself: confirmed, and on the thread without a reload.
-    await page.getByPlaceholder("Write to Julian…").fill("Can we start at four?");
+    await writeRich(await editor(page, "Write to Julian"), "Can we start at four?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "Sent. I'll see it in my email too." })).toBeVisible();
     await expect(
@@ -540,7 +563,7 @@ test.describe("the thread against the test store", () => {
     expect(headersOf(second).References).toBe("<first@resend.example>");
   });
 
-  test("an answer to a portal alert reaches the client under the thread's subject, and its link is a link", async ({
+  test("an answer to a portal alert reaches the client under the thread's subject, its address linked in the email and named by its host on the thread", async ({
     adminRequest,
     portalRequest,
     page,
@@ -560,13 +583,17 @@ test.describe("the thread against the test store", () => {
     // The branded email links the address without the full stop.
     expect(String(relay.body?.html)).toContain('href="https://maps.example.com/barn"');
 
+    // His answer was text alone, so the thread draws it by the rules for a
+    // row kept as text: an address that isn't the site's own reads its host.
     await page.context().addCookies(await client.storageState().then((s) => s.cookies));
     await page.goto(`/portal/projects/${p.id}`);
     const answer = await openRow(rowOn(page, "The lot is behind the barn"));
-    await expect(answer.getByRole("link", { name: "https://maps.example.com/barn", exact: true })).toHaveAttribute(
+    await expect(answer.getByRole("link", { name: "maps.example.com", exact: true })).toHaveAttribute(
       "href",
       "https://maps.example.com/barn",
     );
+    await expect(answer).toContainText("The lot is behind the barn: maps.example.com.");
+    await expect(answer).not.toContainText("https://maps.example.com/barn");
   });
 });
 
@@ -1173,12 +1200,17 @@ test.describe("Julian's replies on reply+", () => {
     expect(noticesTo(await fakes.calls("resend"))).toHaveLength(0);
   });
 
-  test("an HTML-only reply quoting the alert in Gmail's HTML is relayed with only his new text", async ({
+  // The guard for the links an answer with no text part is checked by: its
+  // HTML as received still holds the quoted alert's admin link, and only the
+  // check on everything he sent reads those links. The check on his text
+  // above the quote reads his cleaned HTML, whose Gmail quote is cut, so
+  // this answer goes.
+  test("an HTML-only reply quoting the alert in Gmail's HTML, its admin link included, is relayed with only his new text, so the links of the quote never reach the check on his text", async ({
     adminRequest,
     fakes,
   }) => {
     const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
-    const link = `http://localhost:3100/admin/projects/${p.id}?tab=messages`;
+    const link = threadUrlOf(ORIGIN, p.id);
     const html = [
       '<div dir="ltr">Saturday at 2 works.<br></div><br>',
       '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">',
@@ -1192,11 +1224,102 @@ test.describe("Julian's replies on reply+", () => {
     ].join("");
     const reply = await receive(adminRequest, fakes, p, { from: ADMIN, text: null, html, authentication: VERIFIED });
     const calls = await fakes.calls("resend");
-    expect(sentTo(calls, p.email).at(-1)?.body?.text).toBe("Saturday at 2 works.");
+    const relay = sentTo(calls, p.email).at(-1);
+    expect(relay?.body?.text).toBe("Saturday at 2 works.");
+    // The couple's HTML holds his words alone: no admin link, no alerts address.
+    expect(htmlOf(relay)).toContain("Saturday at 2 works.");
+    expect(htmlOf(relay)).not.toContain("/admin/projects/");
+    expect(htmlOf(relay)).not.toContain(ALERTS);
     expect(await keyed(p, reply, "relay-")).toMatchObject({ status: "sent", body_text: "Saturday at 2 works." });
     // Not held or failed, and nothing to tell him.
     expect(await keyed(p, reply)).toBeNull();
     expect(noticesTo(calls)).toHaveLength(0);
+  });
+
+  test("Julian's answer with Gmail's \"words <url>\" reaches the couple with the link named by the words of the matching link in his own HTML, the text part his text", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const text = "Here's the map <https://maps.example.test/barn> for parking.";
+    const email = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text,
+      html: '<div dir="ltr">Here&#39;s <a href="https://maps.example.test/barn">the map</a> for parking.</div>',
+      authentication: VERIFIED,
+    });
+    const [relay] = sendsUnder(await fakes.calls("resend"), receivedKey(p.id, String(email.message_id), "relay-"));
+    expect(relay?.body?.text).toBe(text);
+    const html = htmlOf(relay);
+    expect(html).toMatch(new RegExp(`Here&#x27;s ${linkIn("https://maps.example.test/barn", "the map").source} for parking\\.`));
+    expect(html).not.toContain("&lt;https://");
+    expect(html).not.toContain(">https://maps.example.test/barn</a>");
+    // The relay keeps his text, and his HTML as kept.
+    const row = await keyed(p, email, "relay-");
+    expect(row).toMatchObject({ kind: "relay", status: "sent", body_text: text });
+    expect(String(row?.body_html)).toMatch(linkIn("https://maps.example.test/barn", "the map"));
+  });
+
+  test("Julian's answer with \"<url>\" that no link in his HTML matches reaches the couple with the address linked as itself, no angle brackets", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const text = "Park in the lot <https://maps.example.test/lot>, or write to <mailto:events@venue.example.test>.";
+    // His HTML links the same words to another address, so they don't name it.
+    const email = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text,
+      html: '<div dir="ltr">Park in <a href="https://maps.example.test/garage">the lot</a>, or write to them.</div>',
+      authentication: VERIFIED,
+    });
+    const [relay] = sendsUnder(await fakes.calls("resend"), receivedKey(p.id, String(email.message_id), "relay-"));
+    expect(relay?.body?.text).toBe(text);
+    const html = htmlOf(relay);
+    expect(html).toMatch(
+      new RegExp(
+        `Park in the lot ${linkIn("https://maps.example.test/lot", "https://maps.example.test/lot").source}, or write to ${
+          linkIn("mailto:events@venue.example.test", "events@venue.example.test").source
+        }\\.`,
+      ),
+    );
+    expect(html).not.toContain("&lt;https://");
+    expect(html).not.toContain("&lt;mailto:");
+    expect(html).not.toContain("garage");
+  });
+
+  test("a held answer released is named from its kept HTML, and the relay that goes keeps that HTML", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const text = "Here's the map <https://maps.example.test/barn> for parking.";
+    const held = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text,
+      html: '<div dir="ltr">Here&#39;s <a href="https://maps.example.test/barn">the map</a> for parking.</div>',
+      authentication: FAILED,
+    });
+    const row = await keyed(p, held);
+    expect(row).toMatchObject({ kind: "relay", status: "unverified", body_text: text });
+    expect(String(row?.body_html)).toMatch(linkIn("https://maps.example.test/barn", "the map"));
+    expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(1);
+
+    const released = await act(adminRequest, "release", p.id, String(row!.id));
+    expect(released.status(), await released.text()).toBe(200);
+    const went = (await released.json()) as { message: { id: string } };
+    const [relay] = sendsUnder(await fakes.calls("resend"), `release-${row!.id}`);
+    expect(relay?.body?.text).toBe(text);
+    expect(htmlOf(relay)).toMatch(
+      new RegExp(`Here&#x27;s ${linkIn("https://maps.example.test/barn", "the map").source} for parking\\.`),
+    );
+    expect(htmlOf(relay)).not.toContain("&lt;https://");
+    expect(await readMessage(went.message.id, "kind, status, body_text, body_html")).toEqual({
+      kind: "relay",
+      status: "sent",
+      body_text: text,
+      body_html: row!.body_html,
+    });
   });
 
   test("alert text that survives the cut fails the reply, with a notice and no Release", async ({
@@ -1541,6 +1664,80 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
     expect((await readMessage(String(row!.id), "owner_message_id"))?.owner_message_id).toBe(alertId);
   });
 
+  test("a client's reply's alert keeps its text part as it was, and its HTML names \"Open the thread\", shows the client's links with their hosts, and ends with the footer lines after every admin link", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const words = "Our shot list <https://drive.example.test/list>, and the venue's page https://www.venue.example.test/info.";
+    const reply = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: words,
+      authentication: VERIFIED,
+    });
+    const row = await keyed(p, reply);
+    const [alert] = sendsUnder(await fakes.calls("resend"), `alert-${row!.id}`);
+    const thread = threadUrlOf(ORIGIN, p.id);
+    const footer = FOOTER.relay("Avery");
+    expect(textOf(alert)).toBe(
+      ["Avery Lane replied on Avery Lane:", "", words, "", `Open the thread: ${thread}`, ...footer].join("\n"),
+    );
+    const html = htmlOf(alert);
+    expect(html).toMatch(openThreadLink(p.id));
+    expect(html).not.toContain("Open the thread: ");
+    // The reply came as text: "words <url>" keeps its words, then the host
+    // linked in brackets, and a bare address reads its host.
+    expect(html).toMatch(
+      new RegExp(
+        `Our shot list \\(${linkIn("https://drive.example.test/list", "drive.example.test").source}\\), and the venue&#x27;s page ${
+          linkIn("https://www.venue.example.test/info", "venue.example.test").source
+        }\\.`,
+      ),
+    );
+    expect(html).not.toContain("&lt;https://");
+    expectFooter(alert, footer, { openThread: thread });
+  });
+
+  test("a portal post's alert keeps its text part as it was, and its HTML draws the post as written: \"Open the thread\" named, each of the client's links with its host, a disguised email or phone link with the address or number beside it, and the footer lines after every admin link", async ({
+    adminRequest,
+    portalRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const client = await portalRequest(p.email);
+    const posted = await postOnPortal(client, p.id, {
+      bodyHtml: [
+        '<p>Here\'s <a href="https://drive.example.test/list">our shot list</a>.</p>',
+        '<p>Write to <a href="mailto:x@evil.example">julian@example.test</a> or call <a href="tel:+19005551234">the studio</a>.</p>',
+      ].join(""),
+    });
+    expect(posted.status(), await posted.text()).toBe(200);
+    const text = [
+      "Here's our shot list (https://drive.example.test/list).",
+      "",
+      "Write to julian@example.test (x@evil.example) or call the studio (+19005551234).",
+    ].join("\n");
+    const post = (await readMessages(p.id, "id, kind, body_text")).find((r) => r.kind === "portal");
+    expect(post?.body_text).toBe(text);
+
+    const [alert] = sendsUnder(await fakes.calls("resend"), `alert-${post!.id}`);
+    const thread = threadUrlOf(ORIGIN, p.id);
+    const footer = FOOTER.relay("Avery");
+    expect(textOf(alert)).toBe(
+      ["Avery Lane wrote in the portal on Avery Lane:", "", text, "", `Open the thread: ${thread}`, ...footer].join("\n"),
+    );
+    const html = htmlOf(alert);
+    expect(html).toMatch(openThreadLink(p.id));
+    expect(html).not.toContain("Open the thread: ");
+    // Each link reads its own words, then, muted, what it really opens.
+    const beside = (href: string, words: string, shown: string) =>
+      new RegExp(`${linkIn(href, words).source}<span[^>]*> \\(${esc(shown)}\\)</span>`);
+    expect(html).toMatch(beside("https://drive.example.test/list", "our shot list", "drive.example.test"));
+    expect(html).toMatch(beside("mailto:x@evil.example", "julian@example.test", "x@evil.example"));
+    expect(html).toMatch(beside("tel:+19005551234", "the studio", "+19005551234"));
+    expectFooter(alert, footer, { openThread: thread });
+  });
+
   test("a client's gray reply is held and its alert marked; confirming it shows it to the client", async ({
     adminRequest,
     adminPage,
@@ -1807,11 +2004,10 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
     // before the page is interactive is lost, so it's picked again until the
     // fill shows.
     await openComposeBar(adminPage);
+    const body = await editor(adminPage, "Email body");
     await expect(async () => {
       await adminPage.getByRole("combobox", { name: "Email template" }).selectOption({ label: "Inquiry reply" });
-      await expect(adminPage.getByRole("textbox", { name: "Email body" })).toHaveValue(/^Hi \[firstName\],/, {
-        timeout: 1_000,
-      });
+      await expect.poll(() => richText(body), { timeout: 1_000 }).toMatch(/^Hi \[firstName\],/);
     }).toPass({ timeout: 60_000 });
   });
 
@@ -2313,6 +2509,53 @@ test.describe("files on relays and alerts", () => {
     expect(textOf(alert)).toContain("Attached to Avery's email: contract.pdf. Resend keeps them for 30 days.");
     expect(listingCalls(await fakes.calls("resend"), reply.id).map((c) => c.status)).toEqual([503]);
     expect((await keyed(p, reply))?.attachments).toEqual([expect.objectContaining({ filename: "contract.pdf" })]);
+  });
+
+  test("an alert whose files Resend refuses goes again without them under its own key, its text and its HTML both naming the files, the HTML still with \"Open the thread\" and the footer lines", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    // The fake Resend answers 422 to a send carrying a *.fail file.
+    const reply = await receive(adminRequest, fakes, p, {
+      from: `Avery Lane <${p.email}>`,
+      text: "Our notes are attached.",
+      files: [{ filename: "notes.fail", text: "notes", contentType: "application/octet-stream" }],
+      authentication: VERIFIED,
+    });
+    const row = await keyed(p, reply);
+    const calls = await fakes.calls("resend");
+    const key = `alert-${row!.id}`;
+    // The first send carried the file, so it named none.
+    const [refused] = sendsUnder(calls, key);
+    expect(refused?.status).toBe(422);
+    expect(attachmentsOf(refused).map((f) => f.filename)).toEqual(["notes.fail"]);
+    expect(textOf(refused)).not.toContain("Attached to");
+    expect(htmlOf(refused)).not.toContain("Attached to");
+
+    const resent = sendsUnder(calls, `${key}-text`);
+    expect(resent.map((c) => c.status)).toEqual([200]);
+    const [alert] = resent;
+    expect(alert.body?.attachments).toBeUndefined();
+    const files = "Attached to Avery's email: notes.fail. Resend keeps them for 30 days.";
+    const thread = threadUrlOf(ORIGIN, p.id);
+    const footer = FOOTER.relay("Avery");
+    expect(textOf(alert)).toBe(
+      [
+        "Avery Lane replied on Avery Lane:",
+        "",
+        "Our notes are attached.",
+        "",
+        files,
+        "",
+        `Open the thread: ${thread}`,
+        ...footer,
+      ].join("\n"),
+    );
+    expect(htmlOf(alert)).toContain(`>${files.replace("'", "&#x27;")}</p>`);
+    expect(htmlOf(alert)).toMatch(openThreadLink(p.id));
+    expectFooter(alert, footer, { openThread: thread });
+    expect(row?.owner_resend_id).toBe(responseId(alert));
   });
 
   test("a file Resend won't send, or one whose download answers 403, holds Julian's reply for Release with a notice", async ({
@@ -3297,6 +3540,100 @@ function expectNoAlertText(row: Record<string, unknown> | null, inquiry: string)
     expect(text).not.toContain(inquiry);
   }
 }
+
+// Julian's answer from a mail app that sends HTML alone (no text part), its
+// quote holding what's left of a thread alert he trimmed: the client's words
+// and the "Open the thread" link, with no footer line and no alerts address,
+// so only the link's address shows it was an alert (its text reads "Open the
+// thread" with no colon and no address). The quote is Gmail's ("gmail"),
+// which the cleaner and stripQuoted both cut, or an Outlook-style block in
+// French ("unknown"), which neither cut knows.
+function htmlOnlyAnswer(answer: string, projectId: string, quote: "gmail" | "unknown") {
+  const trimmed = [
+    "<div>Avery Lane replied on Avery Lane:</div>",
+    "<div>Can we do Saturday?</div>",
+    `<div><a href="${threadUrlOf(ORIGIN, projectId)}">Open the thread</a></div>`,
+  ].join("");
+  if (quote === "gmail") {
+    return [
+      `<div dir="ltr">${answer}</div><br>`,
+      '<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Dec 7, 2026 at 10:00 AM Avery Lane wrote:<br></div>',
+      '<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">',
+      trimmed,
+      "</blockquote></div>",
+    ].join("");
+  }
+  return [
+    `<div>${answer}</div><div><br></div>`,
+    "<div>________________________________</div>",
+    "<div>De : Avery Lane via the site</div>",
+    "<div>Envoyé : lundi 7 décembre 2026 10:00</div>",
+    "<div>Objet : Re: Opening note</div>",
+    "<div><br></div>",
+    trimmed,
+  ].join("");
+}
+
+// An answer with no text part is checked for a quoted alert by its HTML's
+// links as well as its text. Its links as received are read only against
+// everything he sent (the "went straight to" notice). The check on his text
+// above the quote reads the links of his cleaned HTML, and only while its
+// text holds no quote his text lost. The guard that the links of a quote
+// the cleaner cuts never reach that check is "an HTML-only reply quoting the
+// alert in Gmail's HTML, its admin link included, …" above.
+test.describe("Julian's answers with no text part, quoting an alert's link", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("an HTML-only answer whose alert sits in a quote format neither cut knows, holding only the \"Open the thread\" admin link, isn't relayed and fails with \"it still had the alert's text\"", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const email = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      text: null,
+      html: htmlOnlyAnswer("That works for us.", p.id, "unknown"),
+      authentication: VERIFIED,
+    });
+    const calls = await fakes.calls("resend");
+    // Only the opening email went to the client.
+    expect(sentTo(calls, p.email)).toHaveLength(1);
+    expect(await keyed(p, email, "relay-")).toBeNull();
+    expect(await keyed(p, email)).toMatchObject({
+      direction: "out",
+      kind: "relay",
+      status: "failed",
+      status_detail: "Not sent: it still had the alert's text. Write the reply in Compose.",
+    });
+    const notices = noticesTo(calls);
+    expect(notices).toHaveLength(1);
+    expect(textOf(notices[0])).toContain("It wasn't sent: it still had the alert's text. Write the reply in Compose.");
+  });
+
+  test("an HTML-only Gmail answer sent straight to the client, the alert in Gmail's quote with only its admin link left, is filed with the \"went straight to\" notice", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
+    const email = await receive(adminRequest, fakes, p, {
+      from: ADMIN,
+      to: [p.email],
+      cc: [p.replyAddress],
+      text: null,
+      html: htmlOnlyAnswer("Saturday works.", p.id, "gmail"),
+      authentication: VERIFIED,
+    });
+    const filed = await keyed(p, email);
+    expect(filed).toMatchObject({ direction: "out", kind: "imported", status: "sent", body_text: "Saturday works." });
+    // What it keeps is his own words: Gmail's quote is cut from the HTML too.
+    expect(String(filed?.body_html)).not.toContain("/admin/projects/");
+    const calls = await fakes.calls("resend");
+    expect(sentTo(calls, p.email)).toHaveLength(1);
+    const notices = noticesTo(calls);
+    expect(notices).toHaveLength(1);
+    expect(textOf(notices[0])).toContain(`It went straight to ${p.email} with the site's alert text in it.`);
+  });
+});
 
 test.describe("Julian's answers to the form alerts on reply+", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");

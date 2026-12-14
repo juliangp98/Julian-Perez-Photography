@@ -6,6 +6,8 @@ import {
   bccOf,
   ccOf,
   ccTo,
+  expectFooter,
+  FOOTER,
   JULIAN,
   recipientsOf,
   responseId,
@@ -57,23 +59,6 @@ const formAlerts = (calls: FakeCall[], form: "inquiry" | "questionnaire") =>
 const replyAddressOf = async (projectId: string) =>
   `reply+${(await readProject(projectId, "reply_token")).reply_token}@in.example.test`;
 
-// The footer lines a form's alert ends with, word for word.
-const FOOTER = {
-  replyPlus: (everyone: string) => [
-    `Reply to this email and it goes to ${everyone} from the studio address, on the thread.`,
-    "To copy someone in, add them under Who gets the emails on the project first, then reply without Cc or Bcc. Gmail's Cc or Bcc would send them this whole email.",
-  ],
-  inquiryAlone: (name: string, assessment: boolean) => [
-    `This inquiry isn't on a project, so replying goes straight to ${name} with this email quoted.`,
-    ...(assessment ? ["Take the assessment out of the quote first."] : []),
-  ],
-  answersAlone: (name: string) => [`These answers aren't on a project, so replying goes straight to ${name}.`],
-  // Added to the reply+ footer of answers held for review, and of a repeat
-  // inquiry held for the owner.
-  held: "They came without the link, so whoever sent them may not be who a reply reaches.",
-  inquiryHeld: "It came without the link, so whoever sent it may not be who a reply reaches.",
-};
-
 // What a questionnaire's alert opens with for answers without the link.
 const HELD_LINE =
   "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.";
@@ -85,28 +70,6 @@ const FILLED_LINE =
 const WEDDINGS = getQuestionnaire("weddings")!;
 const weddingsForm = (project: string, who: { fullName: string; email: string }) =>
   completeQuestionnaire("weddings", project, { ...who, partnerFullName: "Sam Lane" });
-
-// Whether an alert ends with these footer lines: the text part's last lines
-// (after a blank line), and the HTML's paragraphs in order, with the
-// apostrophes React escapes.
-function expectFooter(alert: FakeCall | undefined, lines: string[]) {
-  expect(String(alert?.body?.text).endsWith(`\n\n${lines.join("\n")}`), String(alert?.body?.text)).toBe(true);
-  const html = String(alert?.body?.html);
-  const paragraphs = lines.map((line) => `>${line.replaceAll("'", "&#x27;")}</p>`);
-  let from = 0;
-  for (const p of paragraphs) {
-    const at = html.indexOf(p, from);
-    expect(at, `${p} in the HTML`).toBeGreaterThan(-1);
-    from = at + p.length;
-  }
-  // The footer ends the alert's own content: every admin link and the
-  // assessment come before it (the branded layout's sign-off follows).
-  const footerAt = html.indexOf(paragraphs[0]);
-  expect(html.lastIndexOf("/admin/projects/"), "an admin link after the footer").toBeLessThan(footerAt);
-  expect(html.lastIndexOf("AI assessment"), "the assessment after the footer").toBeLessThan(footerAt);
-  // The old line about Gmail replies is gone.
-  expect(html).not.toContain("A reply from Gmail");
-}
 
 // An AI assessment the fake AI answers the inquiry route's request with.
 const ASSESSMENT = JSON.stringify({

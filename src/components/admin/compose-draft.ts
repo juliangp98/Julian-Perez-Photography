@@ -11,6 +11,8 @@
 export type ComposeDraftState = {
   templateId: string;
   subject: string;
+  // The email as the editor holds it: HTML, compared with sameRich
+  // (src/lib/rich-text.ts), never as a raw string.
   body: string;
   instructions: string;
   // The send's idempotency key for this text, so a send retried after the

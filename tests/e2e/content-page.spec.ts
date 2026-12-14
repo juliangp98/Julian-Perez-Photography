@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
+import { editor, noRichBox, readClipboard, richText, writeRich } from "./support/rich-text";
 import { discoveryGuide } from "../../src/lib/discovery-guides";
 import { EMAIL_TEMPLATES, GROUPED_TEMPLATES } from "../../src/lib/email/email-pipeline";
 import { templateEffectsLine } from "../../src/lib/email/send-effects";
@@ -10,8 +11,9 @@ import { bookingTerms, services } from "../../src/lib/services-data";
 // The admin Content page: what Julian says to clients. The call guide for each
 // kind of shoot, every email template by stage with what sending it does, each
 // service's collections, then the website copy drafter and the alt-text tool.
-// Content comes from the built-in catalog here (Sanity is off in the suite),
-// and the AI replies from the fake provider.
+// A journal post's body is drafted into the rich-text field, edited there and
+// copied as HTML and text. Content comes from the built-in catalog here
+// (Sanity is off in the suite), and the AI replies from the fake provider.
 
 const scan = async (page: Page) => {
   // Folded content counts too.
@@ -20,6 +22,19 @@ const scan = async (page: Page) => {
   expect(result.violations).toEqual([]);
 };
 const sectionTitles = (page: Page) => page.locator("details > summary > span.font-serif").allTextContents();
+// The journal draft's Body, by its name, and its Copy.
+const bodyBox = (page: Page) => page.getByRole("textbox", { name: "Body", exact: true });
+const copyBody = (page: Page) => page.getByRole("button", { name: "Copy Body", exact: true });
+
+// Drafts a journal post from a topic, with the fake AI's reply as given, and
+// returns the Body editor once it has mounted.
+async function draftPost(page: Page, fakes: { script: (s: { replies: string[] }) => Promise<void> }, body: string) {
+  await fakes.script({
+    replies: [JSON.stringify({ title: "Documentary weddings", excerpt: "A teaser.", body, tags: ["weddings"] })],
+  });
+  await page.getByRole("button", { name: "Draft post" }).click();
+  return editor(page, "Body");
+}
 
 test("booking terms read as Studio sets them, with 0 days as none set", () => {
   const unset = "Not set in Studio";
@@ -174,10 +189,18 @@ test("website copy: one drafter for journal posts and page copy, beside the alt-
   await page.getByRole("button", { name: "Draft post" }).click();
   await expect(page.getByText("Documentary weddings", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Title" })).toBeVisible();
+  // The body in an editor of its own, as its paragraphs, and the page clean
+  // with the editor mounted.
+  const body = await editor(page, "Body");
+  await expect.poll(() => richText(body)).toBe("One.\n\nTwo.");
+  await expect(copyBody(page)).toBeVisible();
+  await scan(page);
 
   // Switching to a page clears the post, then drafts that page's copy.
   await page.getByLabel("What to draft").selectOption("service:weddings");
   await expect(page.getByRole("button", { name: "Copy Title" })).toHaveCount(0);
+  await expect(bodyBox(page)).toHaveCount(0);
+  await noRichBox(page);
   await expect(page.getByLabel("What to do")).toBeVisible();
   await fakes.script({
     replies: [JSON.stringify({ tagline: "Your day, as it was", description: "Told as it happened.", intro: [] })],
@@ -224,7 +247,63 @@ test("website copy: a draft or an error never stays on screen under a new choice
   await page.waitForTimeout(300);
   await expect(page.getByText("A late post", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Copy Title" })).toHaveCount(0);
+  await expect(bodyBox(page)).toHaveCount(0);
+  await noRichBox(page);
   await expect(page.getByRole("button", { name: "Polish copy" })).toBeEnabled();
+});
+
+test("journal draft: a new draft starts the Body editor afresh, and a new choice clears it", async ({
+  adminPage: page,
+  fakes,
+}) => {
+  await page.goto("/admin/content?tab=copy");
+  await page.getByLabel("What to draft").selectOption("journal");
+  await page.getByLabel("Topic or brief").fill("Why I shoot weddings documentary-style");
+  let body = await draftPost(page, fakes, "One.\n\nTwo.");
+  await expect.poll(() => richText(body)).toBe("One.\n\nTwo.");
+  await writeRich(body, "Changed by hand.");
+  await expect.poll(() => richText(body)).toBe("Changed by hand.");
+
+  // Drafted again: the editor starts from the new draft, not the edit.
+  body = await draftPost(page, fakes, "Three.\n\nFour.");
+  await expect.poll(() => richText(body)).toBe("Three.\n\nFour.");
+
+  // A new choice clears the draft and its editor, and back on a journal
+  // post there is none until one is drafted.
+  await page.getByLabel("What to draft").selectOption("service:weddings");
+  await expect(bodyBox(page)).toHaveCount(0);
+  await noRichBox(page);
+  await page.getByLabel("What to draft").selectOption("journal");
+  await expect(page.getByRole("button", { name: "Draft post" })).toBeVisible();
+  await expect(bodyBox(page)).toHaveCount(0);
+  await noRichBox(page);
+});
+
+test("journal draft: Copy after editing puts the edited body on the clipboard as HTML and as text", async ({
+  adminPage: page,
+  fakes,
+}) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/admin/content?tab=copy");
+  await page.getByLabel("What to draft").selectOption("journal");
+  await page.getByLabel("Topic or brief").fill("Why I shoot weddings documentary-style");
+  const body = await draftPost(page, fakes, "One.\n\nTwo.");
+  await expect.poll(() => richText(body)).toBe("One.\n\nTwo.");
+  await writeRich(body, "Edited one.\n\nEdited two, with a list:\n- Getting ready\n- Portraits");
+  const edited = "Edited one.\n\nEdited two, with a list:\n- Getting ready\n- Portraits";
+  await expect.poll(() => richText(body)).toBe(edited);
+
+  await copyBody(page).click();
+  await expect(page.getByRole("button", { name: "Copied Body", exact: true })).toBeVisible();
+  const copied = await readClipboard(page);
+  expect(copied.text).toBe(edited);
+  // Chromium cleans copied HTML (and may put a <meta charset> first), so
+  // its parts are matched, not the whole.
+  const html = copied.html ?? "";
+  expect(html).toMatch(/<p[^>]*>Edited one\.<\/p>/);
+  expect(html).toMatch(/<p[^>]*>Edited two, with a list:<\/p>/);
+  expect(html).toMatch(/<ul[^>]*>\s*<li[^>]*>Getting ready<\/li>\s*<li[^>]*>Portraits<\/li>\s*<\/ul>/);
+  expect(html).not.toContain("One.");
 });
 
 test("an unknown tab opens the call guides", async ({ adminPage: page }) => {

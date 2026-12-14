@@ -11,6 +11,7 @@ import {
   type NewProjectOptions,
 } from "./support/test-store";
 import { openComposeBar } from "./support/thread";
+import { editor, richText, writeRich } from "./support/rich-text";
 import { services } from "../../src/lib/services-data";
 import {
   SERVICE_FAMILY,
@@ -29,7 +30,8 @@ import { shiftDay, studioToday } from "../../src/lib/field-format";
 // a summary drafted from the notes, with updates to the project applied only
 // when accepted; saving it the first time marks the call held. The guides
 // themselves are checked directly; the tab against the test store with the
-// fake AI provider.
+// fake AI provider. The recap's Email body is rich text, written by typing
+// (writeRich) and read as the text the server stores (richText).
 
 test("every service has a guide, and every guide's answer keys are unique", () => {
   for (const s of services) {
@@ -467,8 +469,7 @@ test("a recap left unsent opens afresh once the summary changes", async ({ admin
   await page.getByRole("button", { name: "Summarize the call" }).click();
   await expect(page.getByLabel(/^Background/)).toHaveValue("Met in college.");
   await page.getByRole("button", { name: "Write the recap" }).click();
-  const body = page.getByLabel("Email body");
-  await body.fill("Hi,\n\nMy own words about the garden.\n\nJulian");
+  await writeRich(await editor(page, "Email body"), "Hi,\n\nMy own words about the garden.\n\nJulian");
 
   // Back on the Call tab the summary is edited; the recap opens from it, not
   // from the email left unsent.
@@ -476,7 +477,10 @@ test("a recap left unsent opens afresh once the summary changes", async ({ admin
   await page.getByLabel(/^Background/).fill("Met in college, six years ago.");
   await page.getByRole("button", { name: "Write the recap" }).click();
   await expect(page).toHaveURL(/compose=discovery-recap/);
-  await expect(body).not.toHaveValue(/My own words about the garden/);
+  const recap = await editor(page, "Email body");
+  // The template's own fill, not the email left unsent.
+  await expect.poll(() => richText(recap)).toContain("It was so nice connecting today");
+  expect(await richText(recap)).not.toContain("My own words about the garden");
 });
 
 test("a recap left unsent opens afresh once an update from the call is accepted", async ({
@@ -499,7 +503,7 @@ test("a recap left unsent opens afresh once an update from the call is accepted"
   await fakes.script({ replies: [drafted, drafted] });
   await page.getByRole("button", { name: "Summarize the call" }).click();
   await page.getByRole("button", { name: "Write the recap" }).click();
-  await page.getByLabel("Email body").fill("Hi,\n\nWords from before the guest count.\n\nJulian");
+  await writeRich(await editor(page, "Email body"), "Hi,\n\nWords from before the guest count.\n\nJulian");
 
   // Back on the Call tab, an update the call suggested is accepted: the recap
   // left unsent was written without it, so nothing is kept: on the Messages

@@ -10,6 +10,11 @@ export const VENUE = "events@venue.test";
 
 export const PDF = { filename: "a.pdf", text: "%PDF-1.4 e2e a", contentType: "application/pdf" };
 
+// How long a check waits on Compose's "Sent to the client." line: the send
+// waits on the provider and on several writes to the shared test store,
+// which on CI can take longer than expect's own 5 seconds.
+export const SEND_WAIT = { timeout: 30_000 };
+
 export const b64 = (text: string) => Buffer.from(text).toString("base64");
 
 // The webhook's alerts to the owner (everything sent to him but the notices
@@ -20,7 +25,11 @@ export const alertsTo = (calls: FakeCall[]) =>
 export const lastAlert = async (fakes: { calls: (p?: "resend") => Promise<FakeCall[]> }) =>
   alertsTo(await fakes.calls("resend")).at(-1);
 
+// A send's text part and HTML part ("" for one it hasn't). This textOf is an
+// email's; the rich-text library's textOf (src/lib/rich-text.ts) reads HTML.
 export const textOf = (call: FakeCall | undefined) => String(call?.body?.text ?? "");
+
+export const htmlOf = (call: FakeCall | undefined) => String(call?.body?.html ?? "");
 
 export const attachmentsOf = (call: FakeCall | undefined) =>
   (call?.body?.attachments ?? []) as { filename?: string; content?: string; content_type?: string; path?: string }[];
@@ -83,9 +92,14 @@ export const FIRST_BUILD = { timeout: 60_000 };
 export const act = (request: APIRequestContext, action: "release" | "confirm", projectId: string, messageId: string) =>
   request.post("/api/admin/messages", { data: { action, projectId, messageId }, ...FIRST_BUILD });
 
-// A portal post by the signed-in client.
-export const postOnPortal = (client: APIRequestContext, projectId: string, body: string) =>
-  client.post("/api/portal/messages", { data: { projectId, body }, ...FIRST_BUILD });
+// A portal post by the signed-in client: text (`body`, as an older page
+// posted it), or the HTML the portal's box posts ({ bodyHtml }), which the
+// route cleans and derives the text from.
+export const postOnPortal = (client: APIRequestContext, projectId: string, body: string | { bodyHtml: string }) =>
+  client.post("/api/portal/messages", {
+    data: { projectId, ...(typeof body === "string" ? { body } : { bodyHtml: body.bodyHtml }) },
+    ...FIRST_BUILD,
+  });
 
 // What the Today list and the next step read: the client's newest message,
 // Julian's newest, and the newest held one.

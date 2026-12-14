@@ -3,6 +3,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SETTINGS_PREFIX } from "./settings-prefix";
 import type { SavedThreadSummary, ThreadSummaryResult } from "../../../src/lib/ai/thread-summary";
+import { parseRich, textOf } from "../../../src/lib/rich-text";
 
 // Direct access to the test store (the separate Supabase project in .env.test),
 // for the suite's reset, for putting a project or its thread into a state the
@@ -16,12 +17,24 @@ export function testStore(): SupabaseClient | null {
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
-// Set columns on one project row directly.
+// Set columns on one project row directly, any column by its name
+// (plan_summary_html among them, which seedPlan writes beside its text).
 export async function patchProject(id: string, columns: Record<string, unknown>) {
   const db = testStore();
   if (!db) throw new Error("The test store isn't configured (.env.test).");
   const { error } = await db.from("client_records").update(columns).eq("id", id);
   if (error) throw new Error(`Patching the test project failed: ${error.message}`);
+}
+
+// Writes a project's plan as saving the plan form does: the HTML in
+// plan_summary_html and the text derived from it in plan_summary. `text`
+// given apart stands for a plan whose two columns disagree (an older page, a
+// rollback), which the portal and the editor read from the text. `html: null`
+// is a plan of text alone, as written before the editor (the text "" unless
+// given).
+export async function seedPlan(id: string, plan: { html: string | null; text?: string }) {
+  const text = plan.text ?? (plan.html === null ? "" : textOf(parseRich(plan.html)));
+  await patchProject(id, { plan_summary: text, plan_summary_html: plan.html });
 }
 
 // Read columns of one project row directly.
@@ -152,10 +165,14 @@ export async function clearSetting(key: string) {
 // the project's own email (the client's) unless `fromAddr` names someone else
 // (the partner, a Cc address, a vendor, a second photographer), since who
 // wrote is read from that address.
-// The thread columns (ccAddr, ownerMessageId, ownerResendId, singleSender) and
-// a gmail row's copy ids (copyResendIds, copyMessageIds) are written only when
-// given, so a spec that doesn't name them runs against a store whose SQL
-// hasn't added them yet. Returns the new row's id.
+// The thread columns (ccAddr, ownerMessageId, ownerResendId, singleSender),
+// a gmail row's copy ids (copyResendIds, copyMessageIds) and the HTML
+// (bodyHtml, body_html) are written only when given, so a spec that doesn't
+// name them runs against a store whose SQL hasn't added them yet. With
+// `bodyHtml` and no `body`, the row's text is the one the site derives from
+// the HTML (textOf(parseRich(…))), as a Compose send or a portal post keeps
+// it; a received email keeps its own text part, so its spec gives both.
+// Returns the new row's id.
 export async function addMessage(
   projectId: string,
   message: {
@@ -166,6 +183,7 @@ export async function addMessage(
     sentAt?: string;
     createdAt?: string;
     body?: string;
+    bodyHtml?: string | null;
     fromAddr?: string;
     toAddr?: string;
     ccAddr?: string;
@@ -198,7 +216,9 @@ export async function addMessage(
       channel: message.channel ?? "email",
       kind: message.kind ?? (message.direction === "in" ? "reply" : "compose"),
       status: message.status ?? (message.direction === "in" ? "received" : "sent"),
-      body_text: message.body ?? "A message from the test suite.",
+      body_text:
+        message.body ??
+        (message.bodyHtml ? textOf(parseRich(message.bodyHtml)) : "A message from the test suite."),
       sent_at: message.sentAt ?? new Date().toISOString(),
       from_addr: fromAddr ?? null,
       to_addr: message.toAddr ?? null,
@@ -215,6 +235,7 @@ export async function addMessage(
       ...given("single_sender", message.singleSender),
       ...given("copy_resend_ids", message.copyResendIds),
       ...given("copy_message_ids", message.copyMessageIds),
+      ...given("body_html", message.bodyHtml),
     })
     .select("id")
     .single();

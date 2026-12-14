@@ -7,6 +7,15 @@ import {
   unfilledParts,
   type EmailTemplate,
 } from "../../src/lib/email/email-pipeline";
+import {
+  LINK_TOKENS,
+  linkRegistry,
+  linkTokens,
+  richFromText,
+  subjectFromText,
+} from "../../src/lib/email/link-markers";
+import { parseRich, textOf, wordsOf, type RichNode } from "../../src/lib/rich-text";
+import copyRules from "../../src/lib/copy-rules.json";
 import { CLIENT_STATUS_FLOW, statusRank } from "../../src/lib/client-status";
 import { preparingForShoot, questionnaireOutstanding } from "../../src/lib/next-step";
 import { sampleGalleryFor } from "../../src/lib/services-data";
@@ -137,15 +146,29 @@ test("templates move projects to real statuses, use only known tokens, and attac
   expect(EMAIL_TEMPLATES.map((t) => t.id)).not.toContain("hold-the-date");
 });
 
+// The phrases the writing rules ban (docs/contributing.md), as the copy
+// check reads them.
+const BANNED = copyRules.banned.map((b) => ({
+  phrase: b.phrase,
+  rx: new RegExp(b.pattern ?? b.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "im"),
+}));
+
 // The writing rules for an email in Julian's voice: his greeting first, at
-// most two exclamation marks and never two together, and no semicolons.
-test("every template opens with Hi and the first name, with at most two exclamation marks and no semicolons", () => {
+// most two exclamation marks and never two together, no semicolons, no em
+// dash and none of the banned phrases.
+test("every template opens with Hi and the first name, with at most two exclamation marks, no semicolons, em dashes or banned phrases", () => {
   for (const t of EMAIL_TEMPLATES) {
     expect(t.body.startsWith("Hi {{firstName}},\n"), t.id).toBe(true);
     expect((t.body.match(/!/g) ?? []).length, `${t.id}: exclamation marks`).toBeLessThanOrEqual(2);
     expect(t.body, t.id).not.toContain("!!");
-    expect(t.body, t.id).not.toContain(";");
+    for (const part of [t.subject, t.body]) {
+      expect(part, t.id).not.toContain(";");
+      expect(part, t.id).not.toContain("—");
+      for (const { phrase, rx } of BANNED) expect(rx.test(part), `${t.id} uses "${phrase}"`).toBe(false);
+    }
   }
+  // The gallery delivery keeps its two.
+  expect((template("gallery-delivery").body.match(/!/g) ?? []).length).toBe(2);
 });
 
 test("the proposal emails carry the real links rather than placeholders for them", () => {
@@ -286,6 +309,321 @@ test("anything in brackets is named before an email can go", () => {
   expect(unfilledParts("Nothing to fill in.")).toEqual([]);
   // A bracket split across lines isn't a placeholder.
   expect(unfilledParts("[not\nthis]")).toEqual([]);
+  // A token a model or a paste left behind, spaces inside or not.
+  expect(unfilledParts("Here's {{proposalUrl}}.")).toEqual(["{{proposalUrl}}"]);
+  expect(unfilledParts("Hi {{ firstName }}, see you soon.")).toEqual(["{{ firstName }}"]);
+});
+
+// ── Named links ──
+//
+// Compose fills a template with each link token as a marker ("[[proposal]]")
+// and every other value kept from forming one (linkTokens), then builds the
+// HTML with each marker a link that reads its words from LINK_WORDS
+// (richFromText). The send route, and Compose before it, read the brackets
+// left in the text derived from that HTML.
+
+// A link token's address in these fills: one of its own for each.
+const linkAddress = (token: string) => `https://links.example.com/${token}`;
+
+// The questionnaire line, as emailTokens (src/lib/email/email-tokens.ts)
+// writes it with the questionnaire's marker, to the couple alone and with
+// anyone in Cc. form-links.spec.ts reads the same sentence off the panel.
+const KEYED_NUDGE =
+  "When you have a few minutes, there's one thing that helps me prepare, and it's already filled in with what I have: [[questionnaire]]";
+const UNKEYED_NUDGE = "When you have a few minutes, there's one thing that helps me prepare: [[questionnaire]]";
+
+// Every token a template may hold: each link its own address, every other
+// value plain words.
+function allTokens(keyed = true): Record<string, string | undefined> {
+  const links = Object.fromEntries(Object.keys(LINK_TOKENS).map((token) => [token, linkAddress(token)]));
+  return {
+    ...links,
+    firstName: "Avery",
+    clientName: "Avery Lane",
+    projectName: "Avery and Sam",
+    serviceNoun: "wedding",
+    eventDate: "June 12, 2027",
+    venue: "Stone Barn",
+    invoiceDueDate: "June 1, 2027",
+    packageName: "Silver",
+    packagePrice: "$2,800",
+    packageInclusions: "- Eight hours\n- A second shooter",
+    retainerPercent: "30",
+    holdUntil: "December 20, 2026",
+    paymentMethod: "Zelle",
+    paymentInstructions: "Pay by Zelle.",
+    questionnaireNudge: keyed ? KEYED_NUDGE : UNKEYED_NUDGE,
+    questionnaireLead: keyed ? "It's already filled in with what I have:" : "Here it is:",
+  };
+}
+
+// A template's body or subject filled as Compose fills it (fillFor in
+// src/components/admin/ComposeEmail.tsx): the body as HTML with named links,
+// the subject with each marker as its words.
+type PlanningCall = "timeline" | "planning";
+const filledBody = (text: string, tokens = allTokens(), planningCall: PlanningCall = "timeline") =>
+  richFromText(fillTemplate(text, linkTokens(tokens)), linkRegistry(tokens, { planningCall }));
+const filledSubject = (text: string, tokens = allTokens()) =>
+  subjectFromText(fillTemplate(text, linkTokens(tokens)), linkRegistry(tokens));
+
+type FoundLink = { words: string; href: string };
+function linksIn(nodes: readonly RichNode[]): FoundLink[] {
+  return nodes.flatMap((node) =>
+    node.type === "a"
+      ? [{ words: wordsOf(node.children), href: node.href }]
+      : "children" in node
+        ? linksIn(node.children as readonly RichNode[])
+        : [],
+  );
+}
+
+test("a template's link tokens fill as markers, one key each, and a token with no address as its name in brackets", () => {
+  const markers = linkTokens(allTokens());
+  expect(fillTemplate("Here's everything in full:\n{{proposalUrl}}", markers)).toBe(
+    "Here's everything in full:\n[[proposal]]",
+  );
+  // Every link token the templates hold becomes its own marker.
+  const used = new Set<string>();
+  for (const t of EMAIL_TEMPLATES) {
+    for (const [, name] of t.body.matchAll(/\{\{(\w+)\}\}/g)) {
+      if (!Object.hasOwn(LINK_TOKENS, name)) continue;
+      used.add(name);
+      expect(fillTemplate(`{{${name}}}`, markers), `${t.id}: {{${name}}}`).toBe(
+        `[[${LINK_TOKENS[name as keyof typeof LINK_TOKENS]}]]`,
+      );
+    }
+  }
+  expect(used.size).toBeGreaterThanOrEqual(10);
+  // The questionnaire line keeps its marker, alone on its line as before.
+  expect(fillTemplate("Thanks.\n\n{{questionnaireNudge}}\n\nJulian", markers)).toBe(
+    `Thanks.\n\n${KEYED_NUDGE}\n\nJulian`,
+  );
+  // No address, or one the link rule refuses: the token shows to fill in.
+  for (const proposalUrl of [undefined, "", "javascript:alert(1)", "/files/p/proposal.pdf"]) {
+    expect(fillTemplate("Your proposal: {{proposalUrl}}", linkTokens({ proposalUrl }))).toBe(
+      "Your proposal: [proposalUrl]",
+    );
+  }
+});
+
+test("a template with link tokens fills as link nodes with the map's words and the token's address, an own-line link's words starting with a capital", () => {
+  const links = (id: string, planningCall: PlanningCall = "timeline") =>
+    linksIn(parseRich(filledBody(template(id).body, allTokens(), planningCall)));
+  expect(links("discovery-recap")).toEqual([
+    { words: "Your proposal", href: linkAddress("proposalUrl") },
+    { words: "A gallery of my work", href: linkAddress("sampleGalleryUrl") },
+    { words: "A quick call", href: linkAddress("discoveryCallUrl") },
+    // After the line's own words: no capital.
+    { words: "the planning questionnaire", href: linkAddress("questionnaireUrl") },
+  ]);
+  // "Sign here: " and "retainer: " come before theirs on the line.
+  expect(links("contract-deposit")).toEqual([
+    { words: "the agreement", href: linkAddress("contractUrl") },
+    { words: "your invoice", href: linkAddress("invoiceUrl") },
+    { words: "Your client portal", href: linkAddress("portalUrl") },
+    { words: "the planning questionnaire", href: linkAddress("questionnaireUrl") },
+  ]);
+  // The call that plans the day reads as the service's.
+  expect(links("planning-kickoff", "timeline")).toContainEqual({
+    words: "The timeline call",
+    href: linkAddress("planningCallUrl"),
+  });
+  expect(links("planning-kickoff", "planning")).toContainEqual({
+    words: "The planning call",
+    href: linkAddress("planningCallUrl"),
+  });
+  // In the text the server derives: "words: address" alone on a line,
+  // "words (address)" beside other words.
+  const text = textOf(parseRich(filledBody(template("discovery-recap").body)));
+  expect(text).toContain(`Here's everything in full:\nYour proposal: ${linkAddress("proposalUrl")}\n`);
+  expect(text).toContain(`what I have: the planning questionnaire (${linkAddress("questionnaireUrl")})`);
+  expect(textOf(parseRich(filledBody(template("contract-deposit").body)))).toContain(
+    `Sign here: the agreement (${linkAddress("contractUrl")})\nPay the 30% retainer: your invoice (${linkAddress("invoiceUrl")})\nPay by Zelle.`,
+  );
+  // A subject reads a marker as its words, never a link or an address.
+  expect(filledSubject("{{proposalUrl}} for {{projectName}}")).toBe("Your proposal for Avery and Sam");
+});
+
+// The repeat test: a link's words appear nowhere else in its paragraph, so a
+// lead-in never says what its link already reads ("Here's the full
+// proposal:" then "Your proposal"). Only exact repeats are caught, so the
+// templates' wording rules out the near ones.
+test("every template and the questionnaire line, filled with LINK_WORDS, shows no link's words twice in one paragraph", () => {
+  const bodies: [string, string][] = [
+    ...EMAIL_TEMPLATES.map((t): [string, string] => [t.id, t.body]),
+    ["the questionnaire line", "{{questionnaireNudge}}"],
+  ];
+  let checked = 0;
+  for (const keyed of [true, false]) {
+    for (const planningCall of ["timeline", "planning"] as const) {
+      for (const [id, body] of bodies) {
+        for (const block of parseRich(filledBody(body, allTokens(keyed), planningCall))) {
+          const words = wordsOf([block]);
+          for (const link of linksIn([block])) {
+            const times = words.toLowerCase().split(link.words.toLowerCase()).length - 1;
+            expect(times, `${id}: "${link.words}" in "${words}"`).toBe(1);
+            checked++;
+          }
+        }
+      }
+    }
+  }
+  // Every template's links were read, not none.
+  expect(checked).toBeGreaterThan(100);
+});
+
+// Where a link sits: each keeps its place, alone on its line after a lead-in
+// ending in a colon (the habit taken from Julian's own mail), or after its
+// lead on the same line ("Sign here: ", the questionnaire's lead). The
+// lead-ins that named what the link now reads were reworded, so they don't
+// say it twice even in other words ("Here's the full proposal:" then "Your
+// proposal").
+test("each link stays on its own line after a lead-in ending in a colon, and the reworded lead-ins never name what their link reads", () => {
+  for (const t of EMAIL_TEMPLATES) {
+    const lines = t.body.split("\n");
+    lines.forEach((line, i) => {
+      for (const [, name] of line.matchAll(/\{\{(\w+)\}\}/g)) {
+        if (!Object.hasOwn(LINK_TOKENS, name)) continue;
+        if (line === `{{${name}}}`) {
+          expect(lines[i - 1], `${t.id}: the lead-in before {{${name}}}`).toMatch(/:$/);
+        } else {
+          expect(line, `${t.id}: {{${name}}} after its lead`).toMatch(
+            new RegExp(`^(?:.+:|\\{\\{questionnaireLead\\}\\}) \\{\\{${name}\\}\\}$`),
+          );
+        }
+      }
+    });
+  }
+
+  // The reworded lines, each where it was, before its link.
+  const reworded: [string, string][] = [
+    ["discovery-recap", "\nHere's everything in full:\n{{proposalUrl}}\n"],
+    ["discovery-recap", "\nAnd to see how I'd tell your story, have a look here:\n{{sampleGalleryUrl}}\n"],
+    ["discovery-recap", " I'm always happy to talk again too:\n{{discoveryCallUrl}}\n"],
+    ["proposal", "\nAs promised, here's everything for {{projectName}} on {{eventDate}}:\n{{proposalUrl}}\n"],
+    ["proposal", "\nTo help you picture the day, have a look here too:\n{{sampleGalleryUrl}}\n"],
+    ["proposal", " reply here or grab a time to talk:\n{{discoveryCallUrl}}\n"],
+    ["proposal-follow-up", " I'd be happy to find a time:\n{{discoveryCallUrl}}\n"],
+    ["contract-deposit", "\nSign here: {{contractUrl}}\n"],
+    ["contract-deposit", " You'll find everything in one place as we go:\n{{portalUrl}}\n"],
+    [
+      "booking-welcome",
+      "\nI keep everything in one place for you: your status, dates, links and files, and a way to write to me. Here it is:\n{{portalUrl}}\n",
+    ],
+    ["planning-kickoff", "\nWhen you have a few minutes, could you fill out a form for me? It covers "],
+    ["planning-kickoff", "\nOnce it's in, you can grab a time to plan the day together:\n{{planningCallUrl}}\n"],
+    ["planning-kickoff", "\nAnd for everything else:\n{{portalUrl}}\n"],
+    [
+      "questionnaire-reminder",
+      "\nWhen you have a few minutes, finishing the form helps me arrive prepared for your {{serviceNoun}}.\n",
+    ],
+    ["questionnaire-reminder", "\nOnce it's in, we can plan the day together:\n{{planningCallUrl}}\n"],
+    ["timeline-details", "\nHere's the plan for {{eventDate}}, based on everything we've talked through:\n{{timelineUrl}}\n"],
+    ["timeline-details", " you can book a time here:\n{{planningCallUrl}}\n"],
+    ["post-shoot-thank-you", " everything will arrive here:\n{{portalUrl}}\n"],
+    ["sneak-peek", "\nHere's a first look at your {{serviceNoun}} while I finish editing the rest:\n{{highlightsUrl}}\n"],
+    [
+      "gallery-delivery",
+      " And if you have a minute to spare, a few words from you really make a difference to a small business like mine:\n{{reviewUrl}}\n",
+    ],
+    ["prints-albums", "\nYou can order fine-art prints right here:\n{{galleryUrl}}\n"],
+    ["review-request", " would you mind writing a few words about working together? "],
+    ["re-engagement", "\nIf now's a good time, reply here or grab a time:\n{{discoveryCallUrl}}\n"],
+  ];
+  for (const [id, line] of reworded) expect(template(id).body, id).toContain(line);
+
+  // None of the lead-ins they replaced is left anywhere.
+  const replaced = [
+    "Here's the full proposal:",
+    "And here's a gallery of my work",
+    "another quick call too:",
+    "here's my proposal for",
+    "Here's a gallery of my work too",
+    "grab a time for a quick call:",
+    "hop on a call:",
+    "Sign the agreement:",
+    "in your client portal as we go:",
+    "Your client portal keeps everything",
+    "fill out the planning questionnaire?",
+    "plan the day on a call:",
+    "And your portal is here too:",
+    "finishing the planning questionnaire",
+    "Here's the photography timeline for",
+    "book a call here:",
+    "arrive in your portal:",
+    "Here are a few favorites",
+    "a minute to leave a review",
+    "right from your gallery:",
+    "leaving a short review?",
+    "reply here or book a call:",
+  ];
+  for (const t of EMAIL_TEMPLATES) {
+    for (const old of replaced) expect(t.body, `${t.id} still says "${old}"`).not.toContain(old);
+  }
+});
+
+test("the questionnaire line reads as a sentence, with the planning questionnaire linked, and follows the writing rules", () => {
+  for (const keyed of [true, false]) {
+    const [line, ...rest] = parseRich(filledBody("{{questionnaireNudge}}", allTokens(keyed)));
+    expect(rest).toEqual([]);
+    expect(linksIn([line])).toEqual([{ words: "the planning questionnaire", href: linkAddress("questionnaireUrl") }]);
+    expect(textOf([line])).toBe(
+      `${(keyed ? KEYED_NUDGE : UNKEYED_NUDGE).replace("[[questionnaire]]", "the planning questionnaire")} (${linkAddress("questionnaireUrl")})`,
+    );
+    const words = wordsOf([line]);
+    expect(words).not.toMatch(/[;!—]/);
+    for (const { phrase, rx } of BANNED) expect(rx.test(words), `uses "${phrase}"`).toBe(false);
+  }
+});
+
+test("a venue or project name holding [[contract]] fills as the text [contract], never a link", () => {
+  const tokens = {
+    ...allTokens(),
+    venue: "The [[contract]] Barn",
+    projectName: "[[ portal ]] party",
+    firstName: "[[[proposal]]]",
+  };
+  for (const id of ["discovery-recap", "proposal"]) {
+    const nodes = parseRich(filledBody(template(id).body, tokens));
+    const hrefs = linksIn(nodes).map((l) => l.href);
+    expect(hrefs, id).not.toContain(linkAddress("contractUrl"));
+    expect(hrefs, id).not.toContain(linkAddress("portalUrl"));
+    // The proposal's own token still links once, from the template.
+    expect(hrefs.filter((h) => h === linkAddress("proposalUrl")), id).toHaveLength(1);
+    const text = textOf(nodes);
+    expect(text, id).toMatch(/^Hi \[proposal\],\n/);
+    expect(text, id).not.toContain("[[");
+    // So the send is blocked until it's put right.
+    expect(unfilledParts(text), id).toContain("[proposal]");
+  }
+  expect(textOf(parseRich(filledBody(template("discovery-recap").body, tokens)))).toContain("at The [contract] Barn.");
+  expect(textOf(parseRich(filledBody(template("proposal").body, tokens)))).toContain("everything for [ portal ] party on");
+  expect(filledSubject(template("proposal").subject, tokens)).toBe("Your proposal for [ portal ] party");
+});
+
+test("brackets in the text the server derives are named, a link's words in brackets and an address with brackets included", () => {
+  const text = (html: string) => textOf(parseRich(html));
+  // A link whose words are a prompt, alone on its line and in a sentence.
+  expect(unfilledParts(text('<p>Here it is:<br><a href="https://x.example.com/g">[link]</a></p>'))).toEqual(["[link]"]);
+  expect(unfilledParts(text('<p>See <a href="https://x.example.com/g">[the gallery]</a> today.</p>'))).toEqual([
+    "[the gallery]",
+  ]);
+  // An address holding brackets, linked or written out.
+  expect(unfilledParts(text('<p>See <a href="https://x.example.com/?q=[name]">the gallery</a>.</p>'))).toEqual([
+    "[name]",
+  ]);
+  expect(unfilledParts(text("<p>See https://x.example.com/[id] today.</p>"))).toEqual(["[id]"]);
+  // A token left as written, in a paragraph or a link's words.
+  expect(unfilledParts(text("<p>Here's {{proposalUrl}}.</p>"))).toEqual(["{{proposalUrl}}"]);
+  expect(unfilledParts(text('<p>Here is <a href="https://x.example.com/p">{{proposalUrl}}</a>.</p>'))).toEqual([
+    "{{proposalUrl}}",
+  ]);
+  // A filled template's links never read as brackets: only its own prompts
+  // are left, for every template.
+  for (const t of EMAIL_TEMPLATES) {
+    const prompts = unfilledParts(t.body.replace(/\{\{\w+\}\}/g, ""));
+    expect(unfilledParts(text(filledBody(t.body))), t.id).toEqual(prompts);
+  }
 });
 
 test("the questionnaire is asked for before the shoot, while it isn't back", () => {

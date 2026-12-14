@@ -4,10 +4,12 @@ import type { ReactNode } from "react";
 // styling, required marker, help text, and inline-error wiring live in one place
 // instead of being copy-pasted into each form. The typed fields in this folder
 // (TextField, EmailField, PhoneField, DateField, BudgetField, NumberField,
-// LocationField, SelectField, EmailListField) render their control as
-// `children` inside this wrapper, and describe it with describedBy: the error
-// while one shows, else the help text, so `aria-describedby` only ever names
-// a node that is on the page.
+// LocationField, SelectField, EmailListField, RichTextField) render their
+// control as `children` inside this wrapper, and describe it with describedBy:
+// the error while one shows, else the help text, so `aria-describedby` only
+// ever names a node that is on the page. The label carries an id (labelId) as
+// well as `for`, so a control a `for` label can't name (the rich-text editor,
+// a contenteditable) points at it with `aria-labelledby` instead.
 
 export const inputClass =
   "w-full px-4 py-3 rounded border border-border bg-white focus:outline-none focus:border-foreground transition";
@@ -31,6 +33,11 @@ export function errorId(id: string): string {
   return `${id}-error`;
 }
 
+// Stable id for a field's label, referenced by `aria-labelledby`.
+export function labelId(id: string): string {
+  return `${id}-label`;
+}
+
 // Stable id for a field's help text, referenced by `aria-describedby`.
 export function helpId(id: string): string {
   return `${id}-help`;
@@ -51,6 +58,7 @@ export default function Field({
   required,
   help,
   error,
+  onLabelClick,
   children,
 }: {
   id: string;
@@ -58,12 +66,15 @@ export default function Field({
   required?: boolean;
   help?: ReactNode;
   error?: string;
+  // For a control the label's `for` can't reach: a click on the label
+  // focuses it this way instead.
+  onLabelClick?: () => void;
   children: ReactNode;
 }) {
   return (
     <div>
       {label && (
-        <label htmlFor={id} className={labelClass}>
+        <label id={labelId(id)} htmlFor={id} className={labelClass} onClick={onLabelClick}>
           {label}
           {required && (
             <span className="text-accent" aria-hidden>

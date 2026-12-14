@@ -3,6 +3,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newProject as createProject, patchProject } from "./support/test-store";
 import { uniqueFile } from "./support/blob";
+import { editor, richLinks } from "./support/rich-text";
 import { fileHref } from "../../src/lib/uploads";
 
 // Links and files on a project: the proposal, contract, invoice, highlights and
@@ -13,6 +14,8 @@ import { fileHref } from "../../src/lib/uploads";
 // A stored file on the admin pages opens through the file route, never at its
 // Blob address. The portal shows the client every entry and how they're paying,
 // never the budget; a second photographer sees neither money nor paperwork.
+// Compose's hand-off fills the link in as a named link, read from the Email
+// body's links (richLinks).
 
 const link = (path: string) => `https://links.example.com/${path}`;
 
@@ -97,12 +100,13 @@ test("links: highlights move the project to Editing and the gallery to Delivered
   const links = adminPage.locator("#links");
   await expect(links.getByRole("link", { name: "More highlights" })).toHaveAttribute("href", link("more"));
   // The gallery has a template that carries its link, so it offers the
-  // hand-off: Compose's bar opens on that template, filled with the link, in
-  // view.
+  // hand-off: Compose's bar opens on that template, filled with the link as
+  // its words (alone on its line, so with a capital), in view.
   await links.getByRole("link", { name: "Tell the client" }).click();
   await expect(adminPage).toHaveURL(/compose=gallery-delivery/);
   await expect(adminPage.getByRole("button", { name: "Write email", exact: true })).toHaveAttribute("aria-expanded", "true");
-  await expect(adminPage.getByLabel("Email body")).toHaveValue(new RegExp(link("gallery")));
+  const body = await editor(adminPage, "Email body");
+  await expect.poll(() => richLinks(body)).toContainEqual({ words: "Your gallery", href: link("gallery") });
   await expect(adminPage.getByRole("heading", { name: "Compose email" })).toBeInViewport();
 
   // A replacement gallery link added after Compose opened on that template
@@ -120,7 +124,9 @@ test("links: highlights move the project to Editing and the gallery to Delivered
     .filter({ hasText: "Final gallery" })
     .getByRole("link", { name: "Tell the client" })
     .click();
-  await expect(adminPage.getByLabel("Email body")).toHaveValue(new RegExp(link("gallery-final")));
+  const fresh = await editor(adminPage, "Email body");
+  await expect.poll(() => richLinks(fresh)).toContainEqual({ words: "Your gallery", href: link("gallery-final") });
+  expect((await richLinks(fresh)).map((l) => l.href)).not.toContain(link("gallery"));
 
   // Adding a link tells the client nothing: that's a Compose email.
   const sent = (await fakes.calls("resend")).filter(

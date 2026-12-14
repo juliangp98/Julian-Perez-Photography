@@ -577,7 +577,7 @@ test.describe("the people route: two changes at once", () => {
 test.describe("the people route: the partner's invite", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
-  test("the invite goes to the saved partner alone, from the alerts address with the thread's reply address, and its link opens the couple's project signed in", async ({
+  test("the invite goes to the saved partner alone, from the alerts address with the thread's reply address, says where to get a fresh link (\"sign in here\" linked to /portal in the HTML, the address in the text), and its link opens the couple's project signed in", async ({
     adminRequest,
     page,
     fakes,
@@ -609,9 +609,16 @@ test.describe("the people route: the partner's invite", () => {
     );
     expect(text).toMatch(/Open the project: https?:\/\/\S+\/portal\/verify\?token=\S+/);
     expect(text).toMatch(/This sign-in link expires in 20 minutes\. For a fresh one, sign in at https?:\/\/\S+\/portal with this address\./);
+    // The HTML names the sign-in page's link, and only the text part spells out
+    // its address.
+    const html = String(invite.body?.html);
+    expect(html).toMatch(
+      /This sign-in link expires in 20 minutes\. For a fresh one, <a[^>]*href="https?:\/\/[^"\s]+\/portal"[^>]*>sign in here<\/a> with this address\.<\/p>/,
+    );
+    expect(html).not.toContain("sign in at");
     // Signed by Julian, in the text and the HTML.
     expect(text.endsWith("\n\nJulian")).toBe(true);
-    expect(String(invite.body?.html)).toMatch(/>Julian<\/p>/);
+    expect(html).toMatch(/>Julian<\/p>/);
     for (const part of [invite.body?.subject, text, invite.body?.html].map(String)) {
       expect(part).not.toContain("Sam Lane");
       expect(part).not.toMatch(EM_DASH);

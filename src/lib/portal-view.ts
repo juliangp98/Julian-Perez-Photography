@@ -6,18 +6,23 @@
 // owner-side columns. The couple's thread is read with the project's people
 // from the thread's own read of the project (getThreadProject), which holds
 // the Cc list the portal's projection never carries; the list is used only to
-// choose and label the rows, on the server. Server-only.
+// choose and label the rows, on the server. Which links in the thread and the
+// plan are the site's own (siteLinkWords) is worked out here too, from the
+// record, the Studio's links and the request's origin, as the owner's page
+// does. Server-only.
 
 import "server-only";
+import { headers } from "next/headers";
 import { listStageFacts, type ClientRecordSafe, type PortalViewer, type PortalViewerRole } from "@/lib/clients";
 import { getThreadProject, listProjectMessages, listSentEmails, type ClientMessage } from "@/lib/messages";
 import { projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { studioAddresses } from "@/lib/email/email-helpers";
 import { shootStage, type StageProject } from "@/lib/client-status";
-import { getSiteSettings } from "@/lib/content";
+import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { heldUntil } from "@/lib/email/send-effects";
 import { studioToday } from "@/lib/field-format";
-import { planningCallFor, projectLinks } from "@/lib/project-links";
+import { planningCallFor, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
+import { sampleGalleryFor } from "@/lib/services-data";
 import { formKey } from "@/lib/form-key";
 import { clientNextStep } from "@/lib/next-step";
 import { aiEnabled } from "@/lib/ai/ai";
@@ -54,8 +59,17 @@ async function coupleThread(
   as: PortalViewer["as"],
 ): Promise<{ people: ProjectPeople; messages: ClientMessage[] }> {
   const people = projectPeople((await getThreadProject(record.id)) ?? record);
-  const messages = await listProjectMessages(record.id, { clientView: { people, viewer: as } });
+  const messages = await listProjectMessages(record.id, { clientView: { people, viewer: as }, html: true });
   return { people, messages };
+}
+
+// The address a page was asked for at ("https://host"), for the links it
+// writes for outside the app and for the site paths it counts as its own
+// beside SITE_URL's (siteLinkWords); undefined with no host.
+export async function requestOrigin(): Promise<string | undefined> {
+  const h = await headers();
+  const host = h.get("host");
+  return host ? `${h.get("x-forwarded-proto") ?? "https"}://${host}` : undefined;
 }
 
 // `viewer` is who of the couple reads it, as the portal's session found them
@@ -68,11 +82,14 @@ export async function clientViewProps(record: ClientRecordSafe, viewerRole: Port
   const today = studioToday();
   const reader: PortalViewer | undefined =
     viewerRole === "owner" ? (viewer ?? { email: record.email ?? "", as: "client" }) : undefined;
-  const [settings, thread, facts] = await Promise.all([
+  const [settings, thread, facts, origin, service, portfolios] = await Promise.all([
     getSiteSettings(),
     // A second photographer doesn't see the client's thread.
     reader ? coupleThread(record, reader.as) : Promise.resolve(undefined),
     portalStageFacts([{ id: record.id, viewerRole, status: record.status }]),
+    requestOrigin(),
+    record.serviceType ? getAnyService(record.serviceType) : Promise.resolve(undefined),
+    getVisiblePortfolios(),
   ]);
   // In-app links (no origin): the prefilled questionnaire, or the inquiry for
   // a project with no service yet.
@@ -103,6 +120,12 @@ export async function clientViewProps(record: ClientRecordSafe, viewerRole: Port
     people: thread?.people,
     studio: studioAddresses(settings),
     messages: thread?.messages ?? [],
+    // The site's own links, drawn by their words with no host beside them.
+    words: siteLinkWords(
+      record,
+      origin ? [origin] : [],
+      studioLinks(settings, record.serviceType, sampleGalleryFor(service, portfolios)),
+    ),
     stage,
     next,
     holdUntil: hold?.until,

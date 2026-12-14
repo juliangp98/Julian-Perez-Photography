@@ -58,3 +58,14 @@ body {
   --yarl__color_button: rgba(255, 255, 255, 0.8);
   --yarl__color_button_active: #fff;
 }
+
+/* The writing field's placeholder (RichTextField). The editor marks an empty
+   text's first paragraph and carries the words in data-placeholder. Left
+   unprefixed, so no page's stylesheet names the editor's own class. */
+p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Button from "@/components/ui/Button";
 import { composeDraft } from "@/components/admin/compose-draft";
 
@@ -19,11 +19,25 @@ import { composeDraft } from "@/components/admin/compose-draft";
 //
 // Closed, the panel stays mounted and hidden, so a hand-off's prefill and a
 // send's status line are there again when it reopens.
+//
+// A Reply puts the cursor in the Email body box. The panel is the page's
+// children, so the bar can't hand it a prop: it counts Reply's asks in a
+// context (useReplyAsk), and Compose passes the count to its body field as a
+// focus request, which the field answers once its editor has mounted, however
+// long that takes.
 
 const OPEN_EVENT = "compose:open";
 
 // The Email body box, which a Reply puts the cursor in.
 export const COMPOSE_BODY_ID = "compose-body";
+
+// How many times Reply has asked for the Email body box, 0 before the first.
+const ReplyAsk = createContext(0);
+
+// Reply's asks for the Email body box, counted, for the panel inside the bar.
+export function useReplyAsk(): number {
+  return useContext(ReplyAsk);
+}
 
 // Opens the bar and brings it into view. ComposeLink calls it on every
 // same-page click; the thread's Reply calls it with `reply`, which also puts
@@ -46,10 +60,10 @@ export default function ComposeBar({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(initiallyOpen);
-  // The latest ask to open, counted so a repeat is heard too. Each one brings
-  // the bar into view, and a Reply's focuses the Email body box, once the
-  // panel shows.
-  const [ask, setAsk] = useState({ n: 0, reply: false });
+  // The asks to open, counted so a repeat is heard too: each one brings the
+  // bar into view. Reply's asks are counted apart, for the Email body box.
+  const [asks, setAsks] = useState(0);
+  const [replies, setReplies] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
   // What the server can't know: the address's #compose and a kept email.
@@ -63,7 +77,8 @@ export default function ComposeBar({
   useEffect(() => {
     const show = (reply: boolean) => {
       setOpen(true);
-      setAsk((a) => ({ n: a.n + 1, reply }));
+      setAsks((n) => n + 1);
+      if (reply) setReplies((n) => n + 1);
     };
     const onOpen = (e: Event) => show(!!(e as CustomEvent<{ reply?: boolean }>).detail?.reply);
     const onHash = () => {
@@ -77,11 +92,11 @@ export default function ComposeBar({
     };
   }, []);
 
-  useEffect(() => {
-    if (!ask.n) return;
-    rootRef.current?.scrollIntoView();
-    if (ask.reply) document.getElementById(COMPOSE_BODY_ID)?.focus();
-  }, [ask]);
+  // In a layout effect, so it comes before the body box takes the cursor
+  // for a Reply: the box's own scroll is the last, and it stays in view.
+  useLayoutEffect(() => {
+    if (asks) rootRef.current?.scrollIntoView();
+  }, [asks]);
 
   return (
     <div id="compose" ref={rootRef} className="scroll-mt-24">
@@ -99,7 +114,7 @@ export default function ComposeBar({
       </Button>
       <div id="compose-panel" hidden={!open} className="mt-6">
         <h3 className="font-serif text-2xl">Compose email</h3>
-        {children}
+        <ReplyAsk.Provider value={replies}>{children}</ReplyAsk.Provider>
       </div>
     </div>
   );

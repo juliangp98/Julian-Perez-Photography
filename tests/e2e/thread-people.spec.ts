@@ -17,7 +17,9 @@ import {
   ccOf,
   ccTo,
   deliveryEvent,
+  expectFooter,
   FAILED,
+  FOOTER,
   freshMessageId,
   GRAY,
   headersOf,
@@ -34,6 +36,7 @@ import {
   sentTo,
   stampedAddress,
   startThread,
+  threadUrlOf,
   toOf,
   VERIFIED,
   type SeededEmail,
@@ -501,7 +504,7 @@ test.describe("the partner's and the Cc list's mail on reply+", () => {
     expect(post).toMatchObject({ from_addr: partner, owner_resend_id: responseId(alert) });
   });
 
-  test("the client's answer to the partner notice is theirs, kept from the partner's portal, and its alert says to take the partner off first", async ({
+  test("the client's answer to the partner notice is theirs, kept from the partner's portal, and its alert says to take the partner off first, after the thread's link and above who an answer reaches, in its text and its HTML", async ({
     adminRequest,
     portalPage,
     fakes,
@@ -542,6 +545,11 @@ test.describe("the partner's and the Cc list's mail on reply+", () => {
     expect(lines.at(-2)).toBe(`Take ${partner} off first if they shouldn't get your answer.`);
     expect(lines.at(-1)).toBe("Reply to this email and it goes to Avery and Sam from the studio address, on the thread.");
     expect(textOf(alert)).toContain("Who is that? Please take them off.");
+    // The line about the partner stands right after the thread's link and
+    // before who an answer reaches, in the text and in the HTML alike.
+    expectFooter(alert, FOOTER.relay("Avery and Sam", partner), {
+      openThread: threadUrlOf("http://localhost:3100", p.id),
+    });
 
     // In the client's portal, never in the partner's.
     const portal = await portalPage(p.email);
@@ -640,13 +648,16 @@ test.describe("the partner's and the Cc list's mail on reply+", () => {
     for (const r of await readMessages(p.id, "body_text")) expect(String(r.body_text ?? "")).not.toContain(token);
     for (const a of alertsTo(await fakes.calls("resend"))) expect(JSON.stringify(a.body)).not.toContain(token);
 
-    // The client's portal shows the partner's answer, without the token.
+    // The client's portal shows the partner's answer, without the token. The
+    // quote is drawn from its text, each address a link reading its host, so
+    // the sign-in link's address shows in its href, token removed.
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
     const messages = portal.getByRole("list", { name: "Messages" });
     await expect((await openRow(rowOn(portal, "Thanks, I'm in."))).getByText("Thanks, I'm in.")).toBeVisible();
-    await expect(messages).toContainText("/portal/verify?token=removed");
+    await expect(messages.locator('a[href$="/portal/verify?token=removed"]')).not.toHaveCount(0);
     await expect(messages).not.toContainText(token);
+    expect(await messages.innerHTML()).not.toContain(token);
   });
 
   test("the partner's answer to the invite never sets the thread's subject, nor does Julian's relay under it, so Compose still asks for one", async ({

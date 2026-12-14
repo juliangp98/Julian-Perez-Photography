@@ -55,30 +55,36 @@
 // of its mail key, so the two meet whichever comes first: a gmail row there
 // already becomes the filed one, and later copies are never added to it.
 // Every row about received mail keeps its cleaned HTML (cleanMailHtml), and
-// so does the relay of Julian's answer. His answer to the alert of a message
-// that has moved to another project since is never relayed to this
-// project's people.
+// so does the relay of Julian's answer, a released one included; the relay
+// itself is drawn from his text, its links named from that HTML
+// (relayNodes). An answer with no text part is checked for a quoted alert by
+// its HTML's links as well as its text. His answer to the alert of a
+// message that has moved to another project since is never relayed to this
+// project's people. Julian's alerts carry an HTML part beside their text.
 
 import { createHash } from "node:crypto";
 import { Resend, type WebhookEventPayload } from "resend";
 import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
-import { getSiteSettings } from "@/lib/content";
-import { addNote, getClientFull } from "@/lib/clients";
+import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
+import { addNote, getClientFull, type ClientRecordSafe } from "@/lib/clients";
 import { formKey } from "@/lib/form-key";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import { isTransient, TransientError, withRetry } from "@/lib/retry";
 import { projectDisplayName, threadLabel } from "@/lib/project-name";
-import { withoutFormKey } from "@/lib/project-links";
+import { siteLinkWords, studioLinks, withoutFormKey } from "@/lib/project-links";
 import { personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
 import {
   addressesIn,
   canRelease,
+  quoteFreeHtml,
   RECEIVED_FILES_DAYS,
   RELEASED_DETAIL,
   releaseTarget,
   STRANGER_DETAIL,
 } from "@/lib/message-visibility";
+import { parseRich, textNodes } from "@/lib/rich-text";
+import { sampleGalleryFor } from "@/lib/services-data";
 import {
   copyColumnsPresent,
   fileOverGmail,
@@ -111,7 +117,12 @@ import {
 import { describeEmailFailure, EmailError, projectReplyAddress, sendEmail, type OutgoingEmail } from "./send";
 import { emailOwner, ownerAddress } from "./notify";
 import { alertsAddress, ownerAddresses, resendFrom, studioAddresses, type OwnerSettings } from "./email-helpers";
-import { BrandedEmailLayout, PipelineEmailTemplate } from "./email-templates";
+import {
+  BrandedEmailLayout,
+  NotificationEmailTemplate,
+  PipelineEmailTemplate,
+  type NotificationLine,
+} from "./email-templates";
 import { listOf } from "./send-effects";
 import { fileGmailSend } from "./gmail-filing";
 import { gmailIdOf, gmailKey, sentHeaders } from "./gmail-match";
@@ -148,12 +159,14 @@ import {
   inboundDomain,
   isAutomated,
   isSiteMail,
+  linksOf,
   mailFilingEnabled,
   mailHash,
   mailKey,
   messageIds,
   parseForwarded,
   quotesAlert,
+  relayNodes,
   senderVerdict,
   singleSender,
   storedFrom,
@@ -440,7 +453,7 @@ async function failureAlert(
       : bounced
         ? `An email on ${label} didn't reach one of its recipients`
         : `Someone on ${label} marked your email as spam`,
-    text: [
+    lines: [
       about
         ? bounced
           ? `Your email to ${about} didn't arrive: ${message}.`
@@ -449,9 +462,8 @@ async function failureAlert(
           ? `Your email on ${label} didn't reach one of its recipients: ${message}.`
           : `One of the recipients of your email on ${label} marked it as spam, so Resend won't send to them again.`,
       ...(onList ? [`They're on the Cc list for ${label}. Take them off if the address is wrong.`] : []),
-      "",
-      `${ALERT_FRAGMENTS.openThread}${origin}/admin/projects/${send.projectId}?tab=messages`,
-    ].join("\n"),
+    ],
+    thread: `${origin}/admin/projects/${send.projectId}?tab=messages`,
   });
 }
 
@@ -469,16 +481,15 @@ async function failureAlert(
 async function suppressionAlert(id: string, send: SendRecipients, about: string | undefined, origin: string) {
   const project = await getThreadProject(send.projectId);
   const label = project ? threadLabel(project) : "your project";
-  const link = `${ALERT_FRAGMENTS.openThread}${origin}/admin/projects/${send.projectId}?tab=messages`;
+  const thread = `${origin}/admin/projects/${send.projectId}?tab=messages`;
   if (!about) {
     await alertOwner({
       idempotencyKey: `suppressed-${id}-any`,
       subject: `An email on ${label} didn't reach one of its recipients`,
-      text: [
+      lines: [
         `Resend didn't send your email on ${label} to one of its recipients, because they're on its suppression list (they bounced or complained before).`,
-        "",
-        link,
-      ].join("\n"),
+      ],
+      thread,
     });
     return;
   }
@@ -488,11 +499,10 @@ async function suppressionAlert(id: string, send: SendRecipients, about: string 
     await alertOwner({
       idempotencyKey: `failed-${id}-${addressHash(about)}`,
       subject: `Resend won't send to ${about}`,
-      text: [
+      lines: [
         `Resend didn't send your email on ${label} to ${about}, because it's on its suppression list (it bounced or complained before).`,
-        "",
-        link,
-      ].join("\n"),
+      ],
+      thread,
     });
     return;
   }
@@ -509,7 +519,8 @@ async function suppressionAlert(id: string, send: SendRecipients, about: string 
   await alertOwner({
     idempotencyKey: `suppressed-${project.id}-${addressHash(about)}${added < 0 ? "" : `-${added}`}`,
     subject: `Resend won't send to ${about}`,
-    text: [text, "", link].join("\n"),
+    lines: [text],
+    thread,
   });
   try {
     await addNote(project.id, `${SUPPRESSED_NOTE}${about}.`);
@@ -720,6 +731,12 @@ type ReceivedMail = {
   text: string;
   // Its HTML as kept (cleanMailHtml), when it has any worth keeping.
   html?: string;
+  // The links of its HTML as received, before cleanMailHtml cut any quote,
+  // set only when it has no text part: its text (htmlText) then drops every
+  // address, and an alert quoted in it keeps its admin link here. Read only
+  // against the whole text (the "went straight to" notice), never against
+  // the text above the quote.
+  receivedHrefs?: string[];
   // Checked and in angle brackets.
   messageId?: string;
   inReplyTo?: string;
@@ -860,6 +877,7 @@ async function handleReceived(data: ReceivedData, origin: string) {
     subject: data.subject,
     text,
     html: cleanMailHtml(full.html),
+    receivedHrefs: full.text?.trim() ? undefined : linksOf(parseRich(full.html?.slice(0, TEXT_MAX))).map((l) => l.href),
     messageId: messageId ? bracketIds([messageId]) : undefined,
     inReplyTo: inReplyTo ? bracketIds([inReplyTo]) : undefined,
     gmailId: gmailIdOf(sentHeaders(full.headers)),
@@ -1057,7 +1075,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     notSent: undefined,
     refused: undefined,
   };
-  if (named.length && quotesAlert(mail.text, alerts)) {
+  if (named.length && quotesAlert(mail.text, alerts, mail.receivedHrefs)) {
     reasons.alertWent = `It went straight to ${named.join(", ")} ${ALERT_FRAGMENTS.alertTextWent}`;
   }
   const notice = () =>
@@ -1128,7 +1146,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     return notice();
   }
 
-  if (quotesAlert(body, alerts)) {
+  if (quotesAlert(body, alerts, mail.receivedHrefs ? ownHrefs(mail.html) : undefined)) {
     if (!(await fail(`Not sent: ${ALERT_FRAGMENTS.alertTextKept} Write the reply in Compose.`))) return;
     reasons.notSent = `It wasn't sent: ${ALERT_FRAGMENTS.alertTextKept} Write the reply in Compose.`;
     return notice();
@@ -1186,6 +1204,17 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
     Sentry.captureException(err, { tags: { route: "email/webhook", stage: "relay-files", reason: "send" } });
     return refused(describeEmailFailure(err));
   }
+}
+
+// The links of Julian's cleaned HTML that the checks on his text above the
+// quote read, for an answer with no text part and for the release of a held
+// one: only while its text holds nothing stripQuoted would cut
+// (quoteFreeHtml, the rule a row is drawn by), so a quote his text lost,
+// which the relay never carries, can't refuse it. Gmail's and Apple Mail's
+// quotes are cut from the HTML already.
+function ownHrefs(html: string | undefined): string[] {
+  const nodes = quoteFreeHtml(html);
+  return nodes ? linksOf(nodes).map((link) => link.href) : [];
 }
 
 // Files a message of Julian's that the thread keeps rather than relays. One
@@ -1448,7 +1477,9 @@ export type RelayFiles = LoadedFiles;
 
 // Sends Julian's words to the project's people on the thread, in the same
 // branded layout as a composed email: his replies from Gmail, and held ones
-// he releases. It goes To the client and the partner and Cc the Cc list
+// he releases. The text part is his text; the HTML is drawn from it, each
+// Gmail "words <address>" named by the matching link of his own HTML
+// (relayNodes). It goes To the client and the partner and Cc the Cc list
 // (threadRecipients), less those in `reached` (who had his email directly),
 // or to the To and Cc a release names (`recipients`); with nobody left in To,
 // nothing is sent or recorded (null). With anyone in Cc, the project's form
@@ -1470,7 +1501,8 @@ export async function relayToClient(
   relay: {
     ownerSubject?: string;
     body: string;
-    // The HTML of Julian's own email, as kept (cleanMailHtml).
+    // The HTML of Julian's own email, as kept (cleanMailHtml): the row keeps
+    // it, and the email's links take their words from it.
     bodyHtml?: string;
     key: string;
     ownerMessageId?: string;
@@ -1494,8 +1526,10 @@ export async function relayToClient(
   // the row's text and HTML keep none either.
   const hiddenKey = cc.length ? formKey(project.id) : undefined;
   const body = withoutFormKey(relay.body, hiddenKey);
-  const bodyHtml = relay.bodyHtml === undefined ? undefined : withoutFormKey(relay.bodyHtml, hiddenKey);
-  const html = await render(BrandedEmailLayout({ preview: subject, children: PipelineEmailTemplate({ body }) }));
+  const bodyHtml = relay.bodyHtml ? withoutFormKey(relay.bodyHtml, hiddenKey) : undefined;
+  const html = await render(
+    BrandedEmailLayout({ preview: subject, children: PipelineEmailTemplate({ nodes: relayNodes(body, bodyHtml) }) }),
+  );
   const files = relay.files?.files.length ? relay.files : undefined;
   try {
     const sent = await sendEmail({
@@ -1564,11 +1598,12 @@ export type ReleaseOutcome =
 // (422). It is relayed with the held copy's Message-ID as Julian's (and the
 // held copy's note about an image left out of the body), and the held copy
 // then reads "Sent after review.", also when an earlier press sent it but
-// couldn't mark it. A failure to list, download or send is thrown; one that
-// may clear on its own as a network failure, so the answer says to try
-// again.
+// couldn't mark it. Its kept HTML names its links and stays on the row that
+// goes, and the alert check reads that HTML's links too (ownHrefs). A
+// failure to list, download or send is thrown; one that may clear on its own
+// as a network failure, so the answer says to try again.
 export async function releaseHeldReply(messageId: string, projectId?: string): Promise<ReleaseOutcome> {
-  const held = await getMessage(messageId);
+  const held = await getMessage(messageId, { html: true });
   if (!held || held.direction !== "out" || held.kind !== "relay") return { kind: "not-found" };
   if (projectId !== undefined && held.projectId !== projectId) return { kind: "not-found" };
   const key = `release-${held.id}`;
@@ -1599,7 +1634,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
     };
   }
   const body = held.bodyText ?? "";
-  if (quotesAlert(body, alertsAddress())) {
+  if (quotesAlert(body, alertsAddress(), ownHrefs(held.bodyHtml))) {
     return { kind: "refused", status: 409, error: "This reply still has the alert's text in it. Write it in Compose instead." };
   }
 
@@ -1627,6 +1662,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
   await relayToClient(project, {
     ownerSubject: held.subject,
     body,
+    bodyHtml: held.bodyHtml ?? undefined,
     key,
     ownerMessageId: held.messageId,
     files,
@@ -1651,6 +1687,16 @@ export type AlertAudience =
   | { to: "person" | "person-held"; email: string }
   | { to: "photographer" | "photographer-held"; photographer: ThreadPerson };
 
+// What an alert reads of a project's record to name the site's own links
+// in a message (siteLinkWords).
+type AlertRecord = Pick<ClientRecordSafe, "id" | "serviceType" | "documents">;
+
+// The project an alert is about: its id and names, and, from a caller that
+// holds the full record (the portal's route), its documents and service, so
+// the site's own links in the message are named without reading it again.
+export type AlertProject = Pick<ThreadProject, "id" | "clientName" | "projectName"> &
+  Partial<Pick<ClientRecordSafe, "serviceType" | "documents">>;
+
 export type AlertMessage = {
   audience: AlertAudience;
   // For a held sender: whether the From line named one sender. When it named
@@ -1668,6 +1714,9 @@ export type AlertMessage = {
   // The sender's own subject, read only when the thread has none.
   subject?: string;
   body: string;
+  // A portal post's cleaned HTML (cleanWrittenHtml), which the alert's HTML
+  // part draws the message from; any other message is drawn from `body`.
+  bodyHtml?: string;
   // The carried message's own Message-ID, and the one it answers (read to
   // tell the client's answer to a people notice).
   messageId?: string;
@@ -1717,14 +1766,21 @@ function noticeAnswered(rows: ThreadRow[], m: Pick<AlertMessage, "inReplyTo" | "
 // Names come from the record, never the email (alertFromName); a Cc person
 // is named by their address. Files: a verified sender's are attached; when
 // they can't be read or sent, the alert goes without them and names them,
-// and Sentry gets a warning. Returns Resend's id, saved on the row when
-// given. A key Resend already took with another body means the alert went:
+// and Sentry gets a warning. The HTML part has the text part's lines in the
+// branded notification layout: the message drawn as it was written (a
+// portal post from its cleaned HTML, `bodyHtml`; anything else from its
+// text by the named-link rules), each link that isn't the site's own with
+// its host, address or number beside it, "Open the thread" a named link, and
+// every line after it word for word. A send whose HTML can't be drawn goes
+// as text alone. Returns Resend's id, saved on the row when given. A key Resend already took with another body means the alert went:
 // nothing more is sent or saved. Throws EmailError when the alert doesn't go.
-export async function forwardToOwner(
-  project: Pick<ThreadProject, "id" | "clientName" | "projectName">,
-  m: AlertMessage,
-): Promise<{ id: string | null }> {
+export async function forwardToOwner(project: AlertProject, m: AlertMessage): Promise<{ id: string | null }> {
   const route = m.route ?? "email/webhook";
+  // The message as written, and which of its links are the site's own: the
+  // record is read beside the reads below, only when there is a message.
+  const written = m.bodyHtml ? parseRich(m.bodyHtml) : [];
+  const hasMessage = written.length > 0 || !!m.body.trim();
+  const linkRecord = hasMessage ? alertLinkRecord(project, route) : Promise.resolve(undefined);
   const [settings, read] = await Promise.all([getSiteSettings(), listThreadRows(project.id)]);
   const { people } = read;
   const label = threadLabel(project);
@@ -1830,23 +1886,49 @@ export async function forwardToOwner(
     fromName = alertFromName(name, held);
   }
 
+  const threadUrl = `${m.origin}/admin/projects/${project.id}?tab=messages`;
   const text = (filesLine: string | undefined) =>
     [
       m.intro ?? firstLine,
       ...(m.body ? ["", m.body] : []),
       ...(filesLine ? ["", filesLine] : []),
       "",
-      `${ALERT_FRAGMENTS.openThread}${m.origin}/admin/projects/${project.id}?tab=messages`,
+      `${ALERT_FRAGMENTS.openThread}${threadUrl}`,
       ...(aboveLast ? [aboveLast] : []),
       ...(lastLine ? [lastLine] : []),
     ].join("\n");
+  // The HTML part: the same lines, the message drawn as it was written with
+  // the host, address or number beside each link that isn't the site's own,
+  // "Open the thread" named, and the lines after it word for word.
+  const linked = await linkRecord;
+  const words = linked
+    ? siteLinkWords(linked.record, [m.origin], studioLinks(settings, linked.record.serviceType, linked.sampleGallery))
+    : undefined;
+  const message: NotificationLine | undefined = hasMessage
+    ? { rich: written.length ? written : textNodes(m.body, { words }), hosts: true, words }
+    : undefined;
+  const html = (filesLine: string | undefined) =>
+    alertHtml(
+      subject,
+      [
+        m.intro ?? firstLine,
+        ...(message ? [message] : []),
+        ...(filesLine ? [filesLine] : []),
+        [{ text: OPEN_THREAD, href: threadUrl }],
+      ],
+      [aboveLast, lastLine].filter((line): line is string => !!line),
+      route,
+    );
   const key = m.key ?? (m.rowId ? `alert-${m.rowId}` : undefined);
+  const firstFiles = loaded ? undefined : namedFiles;
+  const firstHtml = await html(firstFiles);
   const email: OutgoingEmail = {
     sender: "site",
     fromName,
     to: ownerAddress(settings),
     subject,
-    text: text(loaded ? undefined : namedFiles),
+    text: text(firstFiles),
+    ...(firstHtml ? { html: firstHtml } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(headers && Object.keys(headers).length ? { headers } : {}),
     ...(loaded?.attachments.length ? { attachments: loaded.attachments } : {}),
@@ -1859,7 +1941,8 @@ export async function forwardToOwner(
       ({ id } = await sendEmail(email));
     } catch (err) {
       // Files read here that Resend wouldn't take: the alert goes without
-      // them, naming them, under a key of its own.
+      // them, naming them in its text and its HTML alike, under a key of its
+      // own.
       const refusedFiles = !m.loaded && !!email.attachments && err instanceof EmailError && err.reason === "rejected";
       if (!refusedFiles) throw err;
       Sentry.captureException(err, { tags: { route, stage: "alert-files" }, level: "warning" });
@@ -1867,6 +1950,7 @@ export async function forwardToOwner(
         ...email,
         attachments: undefined,
         text: text(namedFiles),
+        html: await html(namedFiles),
         ...(key ? { idempotencyKey: `${key}-text` } : {}),
       }));
     }
@@ -1884,6 +1968,56 @@ export async function forwardToOwner(
     }
   }
   return { id };
+}
+
+// What "Open the thread" reads as a link in an alert's HTML part: the text
+// part's line (ALERT_FRAGMENTS.openThread) without its colon.
+const OPEN_THREAD = ALERT_FRAGMENTS.openThread.replace(/:\s*$/, "");
+
+// An alert's HTML part: its lines in the branded notification layout under
+// its subject, then the muted `footer` lines word for word. Undefined when
+// it can't be drawn, reported at warning, so that send goes as text alone.
+async function alertHtml(
+  subject: string,
+  lines: NotificationLine[],
+  footer: string[],
+  route: string,
+): Promise<string | undefined> {
+  try {
+    return await render(
+      BrandedEmailLayout({
+        preview: subject,
+        children: NotificationEmailTemplate({ heading: subject, lines, ...(footer.length ? { footer } : {}) }),
+      }),
+    );
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "alert-html" }, level: "warning" });
+    return undefined;
+  }
+}
+
+// The record an alert names the site's own links by (the full record the
+// caller gave, else the project's, read here), with the project's sample
+// gallery. Undefined when it can't be read: every link in the message then
+// shows its host, the alert still goes, and the failure is reported at
+// warning.
+async function alertLinkRecord(
+  project: AlertProject,
+  route: string,
+): Promise<{ record: AlertRecord; sampleGallery?: string } | undefined> {
+  try {
+    const record: AlertRecord | null =
+      project.documents !== undefined ? project : await getClientFull(project.id);
+    if (!record) throw new Error("The project's record wasn't found for its alert's links.");
+    const [service, portfolios] = await Promise.all([
+      record.serviceType ? getAnyService(record.serviceType) : undefined,
+      getVisiblePortfolios(),
+    ]);
+    return { record, sampleGallery: sampleGalleryFor(service, portfolios) };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "alert-html" }, level: "warning" });
+    return undefined;
+  }
 }
 
 // A verified sender's files for their alert, or null when they can't go
@@ -1980,19 +2114,33 @@ export async function sendConfirmedFiles(
   }
 }
 
-// An alert to Julian from the site (a bounce, a complaint, a suppression).
-// Its key keeps it to once: Resend answering that the key went already, with
-// another body, means it went, so a repeated event never fails the webhook.
+// An alert to Julian from the site (a bounce, a complaint, a suppression):
+// its lines, then a blank line and "Open the thread: <thread>" in the text
+// part, and in the HTML part the same lines in the branded notification
+// layout with "Open the thread" named (alertHtml; when that can't be drawn
+// it goes as text alone). Its key keeps it to once: Resend answering that
+// the key went already, with another body, means it went, so a repeated
+// event never fails the webhook.
 async function alertOwner(email: {
   subject: string;
-  text: string;
+  lines: string[];
+  // The project's thread on the admin page.
+  thread: string;
   replyTo?: string;
   headers?: Record<string, string>;
   idempotencyKey?: string;
 }) {
+  const { lines, thread, ...rest } = email;
   const settings = await getSiteSettings();
+  const html = await alertHtml(email.subject, [...lines, [{ text: OPEN_THREAD, href: thread }]], [], "email/webhook");
   try {
-    await sendEmail({ to: ownerAddress(settings), ...email, sender: "site" });
+    await sendEmail({
+      to: ownerAddress(settings),
+      ...rest,
+      text: [...lines, "", `${ALERT_FRAGMENTS.openThread}${thread}`].join("\n"),
+      ...(html ? { html } : {}),
+      sender: "site",
+    });
   } catch (err) {
     if (err instanceof EmailError && err.reason === "already-sent") return;
     throw err;

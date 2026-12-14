@@ -3,10 +3,13 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 // The site's buttons. With `href` it renders a link (an anchor when external);
 // without, a <button> that takes the usual button props plus `loading`, which
-// disables it and swaps in `loadingLabel`. Variants and sizes live here only.
+// disables it and swaps in `loadingLabel`, and `pressed`, which makes it a
+// toggle (`aria-pressed`) drawn filled while on. Left undefined, a button is
+// no toggle and carries no `aria-pressed`. Variants and sizes live here only;
+// `icon` is a small square for a toolbar's icon, named by its aria-label.
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "text";
-export type ButtonSize = "sm" | "md" | "lg";
+export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const PILL = "inline-flex items-center justify-center gap-2 rounded-full font-medium transition disabled:opacity-50";
 
@@ -14,7 +17,11 @@ const SIZES: Record<ButtonSize, string> = {
   sm: "px-4 py-1.5 text-xs",
   md: "px-5 py-2.5 text-sm",
   lg: "px-6 py-3",
+  icon: "h-8 w-8 shrink-0 text-sm",
 };
+
+// A toggle's look follows its aria-pressed, so the two can't disagree.
+const PRESSED = "aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background";
 
 const VARIANTS: Record<ButtonVariant, string> = {
   primary: "bg-foreground text-background hover:opacity-90",
@@ -40,10 +47,11 @@ type Common = {
 };
 type AsLink = Common & { href: string; external?: boolean };
 type AsButton = Common &
-  Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children"> & {
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children" | "aria-pressed"> & {
     href?: undefined;
     loading?: boolean;
     loadingLabel?: string;
+    pressed?: boolean;
   };
 
 export default function Button(props: AsLink | AsButton) {
@@ -65,6 +73,7 @@ export default function Button(props: AsLink | AsButton) {
   const {
     loading = false,
     loadingLabel = "Working…",
+    pressed,
     type = "button",
     disabled,
     variant: _v,
@@ -83,7 +92,8 @@ export default function Button(props: AsLink | AsButton) {
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={cls}
+      aria-pressed={pressed}
+      className={pressed === undefined ? cls : `${cls} ${PRESSED}`}
     >
       {loading ? loadingLabel : children}
     </button>

@@ -171,7 +171,13 @@ suspected of being exposed, and as part of a quarterly audit.
       (`projectForOwnerSelect()`) adds the questionnaire snapshot and
       `questionnaire_at`, the time the answers came in, for the thread's
       event; the project list and the second photographer's read never
-      select `questionnaire_at`. It carries the partner's address
+      select `questionnaire_at`. It and the owner's one-project read
+      (`detailSelect()`) are the only reads of `plan_summary_html`, the
+      plan as written in the editor; the list, the board and the second
+      photographer's read never select it, and either side uses it only
+      while its text matches `plan_summary` (`planHtmlOf` in
+      `src/lib/rich-text.ts`), so a plan saved by older code shows its text,
+      never stale HTML. It carries the partner's address
       (`partner_email`) and never the Cc list (`cc_emails`), which only the
       owner's full read (`fullSelect()`) and the thread's own read
       (`threadSelect()` in `src/lib/messages.ts`) select; the portal uses
@@ -286,27 +292,33 @@ suspected of being exposed, and as part of a quarterly audit.
       drafter. A project's form key, which opens the questionnaire filled in
       with the client's details, goes only to the couple: a send with anyone
       in Cc (Compose, a relay, a release) carries the form links without it
-      (`withoutFormKey` in `src/lib/project-links.ts`), since a key sent to a
-      Cc address could never be taken back. The form routes check the key
-      (`keyFor` in `src/lib/form-key.ts`), and a key trusts only the project
-      it was made for. So does a portal session whose address is the
-      project's client or partner. A submission trusted neither way is
-      keyless: questionnaire answers onto a project that already has answers
-      are held for the owner to accept or discard (`questionnaire_pending`,
-      read only by the owner's detail read, never by the portal, View as
-      client or the AI), answers onto a project with none only fill empty
-      fields and never move its status, and a repeat inquiry is recorded
-      held, for the owner only, until he confirms it. Whoever posts answers
-      without the link is told only that Julian will add them, whether they
-      were held, filled an empty project or started a new one, so the answer
-      never says whether the address has a project; a held set's
+      (`withoutFormKey` in `src/lib/project-links.ts`, on Compose's cleaned
+      HTML as well as its text, so an `&amp;key=` in an href can't slip
+      past), since a key sent to a Cc address could never be taken back.
+      The drafter's prompt carries the questionnaire as a marker
+      (`[[questionnaire]]`), never the form's address; the address it
+      resolves to is chosen for the request, keyed only with no Cc. The
+      form routes check the key (`keyFor` in `src/lib/form-key.ts`), and a
+      key trusts only the project it was made for. So does a portal session
+      whose address is the project's client or partner. A submission trusted
+      neither way is keyless: questionnaire answers onto a project that
+      already has answers are held for the owner to accept or discard
+      (`questionnaire_pending`, read only by the owner's detail read, never by
+      the portal, View as client or the AI), answers onto a project with none
+      only fill empty fields and never move its status, and a repeat inquiry
+      is recorded held, for the owner only, until he confirms it. Whoever
+      posts answers without the link is told only that Julian will add them,
+      whether they were held, filled an empty project or started a new one, so
+      the answer never says whether the address has a project; a held set's
       confirmation carries no PDF and stays off the thread.
 - [ ] `client_messages` holds the body of every email and portal message on
-      each project's thread, including client replies. RLS is on and no
-      policy grants access, so only the service role can read it. Confirm RLS
-      stays on, as for `client_records`. The client portal shows only sent,
-      delivered, delayed and received messages, and of those only what passed
-      between the couple (the client and the partner) and Julian
+      each project's thread, including client replies, and the cleaned HTML
+      (`body_html`) of mail written in a mail client, Compose sends and
+      portal posts, drawn only through React elements (`RichText`). RLS is
+      on and no policy grants access, so only the service role can read it.
+      Confirm RLS stays on, as for `client_records`. The client portal shows
+      only sent, delivered, delayed and received messages, and of those only
+      what passed between the couple (the client and the partner) and Julian
       (`src/lib/message-visibility.ts`): mail Julian files from others (a Cc
       person's shows only when the client or the partner was on it), his own
       filed mail that wasn't to either of them in To or Cc, or that names no
@@ -316,6 +328,47 @@ suspected of being exposed, and as part of a quarterly audit.
       several recipients through `note_delivery`, and the Cc list changes
       only through `add_cc` and `remove_cc`; each is one statement and
       executable by the service role only.
+- [ ] Formatted writing (Compose, the portal's message box, the plan
+      summary) is trusted no further than the server's own cleaning. Every
+      HTML field a browser sends is cleaned on the server to the allowlist
+      (paragraphs, line breaks, bold, italics, underline, lists, quotes and
+      links, `href` the only attribute kept; `cleanWrittenHtml` in
+      `src/lib/email/mail-html.ts`), and its text is derived there, never
+      taken from the post. Each has a raw length cap checked before anything
+      parses it (Compose 100,000 characters, the portal 40,000, the plan
+      80,000; `RICH_LIMITS` in `src/lib/rich-text.ts`), Compose's send and
+      the portal's post read at most 640 KB and 256 KB (`maxBytes`), and a
+      link whose address the allowlist would drop is refused with a 422
+      naming its words, nothing saved or sent. No page sets HTML with
+      `dangerouslySetInnerHTML` except around JSON-LD
+      (`style-system.spec.ts` fails on any other): stored writing is drawn
+      by `RichText` as React elements, which checks every tag and href
+      again (`parseRich`, `isSafeHref`). On the site, every link that isn't
+      the site's own shows its host after its words (an email or phone link
+      its address or number), whoever wrote it, unless the words already
+      say it, so a link can't pass as something it isn't; the owner's alerts
+      show a client's links the same way. A link counts as the site's own
+      only on SITE_URL's host or the request's, matched exactly, at a path
+      the site serves for this project (its portal page, questionnaire,
+      inquiry link and files, or the booking page), or at the exact address
+      of a Studio link or a link Julian added (`siteLinkWords` in
+      `src/lib/project-links.ts`); a preview copy, another host or another
+      project's link reads its host. Words never hide the host: a link with
+      a name in front of its host always shows the real one, an
+      international host is compared as punycode (`shownBeside`), and the
+      direction overrides and isolates (U+202A to U+202E, U+2066 to U+2069)
+      are taken out of the words, so no text can turn the host round. Nesting
+      is capped where HTML is read (100 open tags in `parseRich`, 200 in the
+      mail cleaner), so no stored body is deeper than the code that draws it.
+      The email drafter links only through markers from a closed registry
+      built for each request (`src/lib/email/link-markers.ts`), and only the
+      keys that request offered resolve: `link-1` to `link-8` come only from
+      what Julian wrote (the steer, the plan, the payment line), and nothing
+      a client wrote or can edit (their name, the partner's, the project's,
+      the venue, messages, answers) is registered or can form a marker
+      (`withoutMarkers`). Voice samples keep a link's words, never its
+      address. Sentry events from these paths carry tags and counts only,
+      never a message's HTML or text.
 - [ ] Each project's reply address carries a secret token
       (`client_records.reply_token`). Anyone who has the address can post to
       that project's thread. A message from anyone who isn't the client, the
@@ -460,6 +513,10 @@ suspected of being exposed, and as part of a quarterly audit.
       to an allowlist (`cleanMailHtml`: a few formatting tags, absolute
       http, https, mailto and tel links, no other attribute), its quoted
       history and sign-in tokens removed, and never rendered as raw HTML.
+      Compose sends and portal posts write it too, cleaned on the server by
+      `cleanWrittenHtml` to the same allowlist; every link kept anywhere is
+      http, https, mailto or tel, checked by the one `isSafeHref` in
+      `src/lib/rich-text.ts`.
       Move and New project from this message are the owner's alone and send
       nothing, and his answer on a project's reply+ address to the alert of
       a message that has moved since is never relayed to that project's

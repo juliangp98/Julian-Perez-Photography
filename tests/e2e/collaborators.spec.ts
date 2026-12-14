@@ -98,7 +98,7 @@ test("admin collaborators: granting access on a project confirms and lists them"
   await expect(adminPage.getByRole("listitem").filter({ hasText: second })).toBeVisible();
 });
 
-test("admin collaborators: the invite is in Julian's voice, comes from the site with replies to Julian, and says where to get a fresh link", async ({
+test("admin collaborators: the invite is in Julian's voice, comes from the site with replies to Julian, and says where to get a fresh link, \"sign in here\" linked to /portal in the HTML and the address in the text", async ({
   adminRequest,
   fakes,
 }) => {
@@ -119,7 +119,13 @@ test("admin collaborators: the invite is in Julian's voice, comes from the site 
   expect(text).toContain("the client's planning notes");
   expect(text).not.toContain("couple");
   expect(text).toMatch(/This sign-in link expires in 20 minutes\. For a fresh one, sign in at https?:\/\/[^\s]+\/portal\./);
-  expect(String(invite?.body?.html)).toContain("expires in 20 minutes");
+  // The HTML names the sign-in page's link, and only the text part spells out
+  // its address.
+  const html = String(invite?.body?.html);
+  expect(html).toMatch(
+    /This sign-in link expires in 20 minutes\. For a fresh one, <a[^>]*href="https?:\/\/[^"\s]+\/portal"[^>]*>sign in here<\/a>\.<\/p>/,
+  );
+  expect(html).not.toContain("sign in at");
   // It isn't a message on the client's thread, so it goes from the alerts
   // address, not julian@, and leaves no row; a reply still reaches Julian.
   expect(invite?.body?.from).toBe(`Julian Perez Photography <${ALERTS}>`);

@@ -95,6 +95,85 @@ export const responseId = (call: FakeCall | undefined) => (call?.response as { i
 
 export const headersOf = (call: FakeCall | undefined) => (call?.body?.headers ?? {}) as Record<string, string>;
 
+// The footer lines an alert to the owner ends with, word for word: a form's
+// alert answered on the project's reply address (replyPlus) or straight to
+// whoever sent it (inquiryAlone, answersAlone), the lines held submissions
+// add, and an alert in the couple's conversation (relay), which names who an
+// answer reaches, after "Take <address> off first…" when the client answered
+// a note about someone kept on the project.
+export const FOOTER = {
+  replyPlus: (everyone: string) => [
+    `Reply to this email and it goes to ${everyone} from the studio address, on the thread.`,
+    "To copy someone in, add them under Who gets the emails on the project first, then reply without Cc or Bcc. Gmail's Cc or Bcc would send them this whole email.",
+  ],
+  inquiryAlone: (name: string, assessment: boolean) => [
+    `This inquiry isn't on a project, so replying goes straight to ${name} with this email quoted.`,
+    ...(assessment ? ["Take the assessment out of the quote first."] : []),
+  ],
+  answersAlone: (name: string) => [`These answers aren't on a project, so replying goes straight to ${name}.`],
+  // Added to the reply+ footer of answers held for review, and of a repeat
+  // inquiry held for the owner.
+  held: "They came without the link, so whoever sent them may not be who a reply reaches.",
+  inquiryHeld: "It came without the link, so whoever sent it may not be who a reply reaches.",
+  relay: (everyone: string, takeOff?: string) => [
+    ...(takeOff ? [`Take ${takeOff} off first if they shouldn't get your answer.`] : []),
+    `Reply to this email and it goes to ${everyone} from the studio address, on the thread.`,
+  ],
+};
+
+// An alert's admin link to a project's thread, as its text part and its
+// "Open the thread" link name it.
+export const threadUrlOf = (origin: string, projectId: string) => `${origin}/admin/projects/${projectId}?tab=messages`;
+
+// Where expectFooter looks, when it isn't a form alert's footer.
+export type FooterCheck = {
+  // The text part's tail, in place of a blank line and the footer lines.
+  text?: string;
+  // The thread's admin address (threadUrlOf): the text part ends
+  // "\nOpen the thread: <url>\n" and the footer lines straight after it, as
+  // an alert in the couple's conversation does.
+  openThread?: string;
+  // The HTML paragraphs to find in order, in place of the footer lines.
+  html?: string[];
+};
+
+// Text as React writes it into HTML.
+const asHtml = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#x27;");
+
+// Whether an alert ends with these footer lines: the text part's tail (by
+// default a blank line, then the lines; see FooterCheck), and the HTML's
+// paragraphs in order. The footer ends the alert's own content: every admin
+// link and the assessment come before it (the branded layout's sign-off
+// follows).
+export function expectFooter(alert: FakeCall | undefined, lines: string[], check: FooterCheck = {}) {
+  const text = String(alert?.body?.text);
+  const tail =
+    check.text ??
+    (check.openThread !== undefined
+      ? `\nOpen the thread: ${check.openThread}\n${lines.join("\n")}`
+      : `\n\n${lines.join("\n")}`);
+  expect(text.endsWith(tail), text).toBe(true);
+  const html = String(alert?.body?.html);
+  const paragraphs = (check.html ?? lines).map((line) => `>${asHtml(line)}</p>`);
+  let from = 0;
+  for (const p of paragraphs) {
+    const at = html.indexOf(p, from);
+    expect(at, `${p} in the HTML`).toBeGreaterThan(-1);
+    from = at + p.length;
+  }
+  const footerAt = html.indexOf(paragraphs[0]);
+  expect(html.lastIndexOf("/admin/projects/"), "an admin link after the footer").toBeLessThan(footerAt);
+  expect(html.lastIndexOf("AI assessment"), "the assessment after the footer").toBeLessThan(footerAt);
+  // The old line about Gmail replies is gone.
+  expect(html).not.toContain("A reply from Gmail");
+}
+
 export type Thread = SeededPeople & {
   id: string;
   email: string;

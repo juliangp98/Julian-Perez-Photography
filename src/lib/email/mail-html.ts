@@ -3,14 +3,29 @@
 // the formatting a person writes survives (paragraphs, line breaks, bold,
 // italics, underline, strike-through, lists, quotes and links); every other
 // tag goes and keeps its text, and a few go with their text (scripts,
-// styles, the head, templates). A link keeps its address alone, and only an
-// absolute web, mail or phone one. The quoted history Gmail and Apple Mail
-// wrap goes with its content, as stripQuoted cuts it from the text, and any
-// sign-in link loses its token. The result is stored, never shown as raw
-// HTML. Pure.
+// styles, the head, templates). A link keeps its address alone, and only one
+// isSafeHref takes (an absolute web, mail or phone one). The quoted history
+// Gmail and Apple Mail wrap goes with its content, as stripQuoted cuts it
+// from the text, and any sign-in link loses its token. Also the cleaner for
+// what a browser sends written in the site's editor (cleanWrittenHtml): the
+// same rules, its limits checked, and its text derived here. The tag lists
+// and the link rule live in src/lib/rich-text.ts, which reads the result
+// again. The result is stored, never shown as raw HTML. Pure.
 
 import sanitizeHtml from "sanitize-html";
 import { htmlText, withoutSignInTokens } from "./inbound";
+import {
+  DROPPED_WITH_TEXT,
+  isSafeHref,
+  parseRich,
+  refusedLinks,
+  RENAMED_TAGS,
+  RICH_TAGS,
+  serializeRich,
+  textOf,
+  type RichLimits,
+  type WrittenRefusal,
+} from "@/lib/rich-text";
 
 // The longest cleaned HTML kept; a longer one is left out and the row keeps
 // its text alone.
@@ -19,24 +34,6 @@ export const MAIL_HTML_MAX = 100_000;
 // The longest HTML cleaned at all, a bound on the work one email can make.
 // Far more than any written email; past it the row keeps its text alone.
 const MAIL_HTML_INPUT_MAX = 1_000_000;
-
-const KEPT_TAGS = ["p", "br", "strong", "em", "u", "s", "ul", "ol", "li", "blockquote", "a"];
-
-// Tags kept under another name.
-const RENAMED: Record<string, string> = { div: "p", b: "strong", i: "em", strike: "s", del: "s" };
-
-// Tags that go with everything inside them.
-const DROPPED_WITH_TEXT = [
-  "script",
-  "style",
-  "textarea",
-  "option",
-  "xmp",
-  "noscript",
-  "head",
-  "title",
-  "template",
-];
 
 // A quote block is kept as a blockquote carrying this marker, and the
 // exclusive filter then cuts it, with everything inside, where it closes.
@@ -56,18 +53,16 @@ function isQuoteBlock(tag: string, attribs: Record<string, string>): boolean {
   return tag === "blockquote" && (attribs.type ?? "").trim().toLowerCase() === "cite";
 }
 
-// An absolute http or https address, or a mailto or tel link. Anything else
-// (a relative or scheme-less address, a protocol-relative one, javascript:,
-// data:) loses its href.
-const SAFE_HREF = /^(?:https?:\/\/[^\s/]|mailto:|tel:)/i;
-
 const OPTIONS: sanitizeHtml.IOptions = {
-  allowedTags: KEPT_TAGS,
+  allowedTags: RICH_TAGS,
   allowedAttributes: { a: ["href"], blockquote: [QUOTE_MARKER] },
   allowedSchemes: ["http", "https", "mailto", "tel"],
   allowedSchemesByTag: {},
   allowProtocolRelative: false,
   disallowedTagsMode: "discard",
+  // A tag nested deeper than this keeps its words and loses the tag, so a
+  // stored body is never deeper than its readers go (parseRich caps again).
+  nestingLimit: 200,
   nonTextTags: DROPPED_WITH_TEXT,
   transformTags: {
     "*": (tagName, attribs) => {
@@ -76,9 +71,9 @@ const OPTIONS: sanitizeHtml.IOptions = {
       delete rest[QUOTE_MARKER];
       if (tagName === "a") {
         const href = rest.href?.trim();
-        return { tagName, attribs: href && SAFE_HREF.test(href) ? { href } : {} };
+        return { tagName, attribs: href && isSafeHref(href) ? { href } : {} };
       }
-      return { tagName: RENAMED[tagName] ?? tagName, attribs: rest };
+      return { tagName: RENAMED_TAGS[tagName] ?? tagName, attribs: rest };
     },
   },
   exclusiveFilter: (frame) => frame.attribs[QUOTE_MARKER] === "1",
@@ -92,4 +87,35 @@ export function cleanMailHtml(html: string | null | undefined): string | undefin
   const clean = withoutSignInTokens(sanitizeHtml(html, OPTIONS)).trim();
   if (!clean || clean.length > MAIL_HTML_MAX || !htmlText(clean).trim()) return undefined;
   return clean;
+}
+
+// Written in the site's editor, which can't strike through: an s keeps its
+// words and loses the tag.
+const WRITTEN_OPTIONS: sanitizeHtml.IOptions = {
+  ...OPTIONS,
+  allowedTags: RICH_TAGS.filter((tag) => tag !== "s"),
+};
+
+// What a browser sent from the site's editor (Compose, the portal's message
+// box, the plan summary, an AI draft), cleaned to keep: the HTML in
+// canonical form (serializeRich) and its text (textOf), which is always
+// derived here and never taken from the browser. Refused, with nothing to
+// keep, when the HTML as sent is longer than `limits.raw` (checked before
+// anything parses it), a link's address isn't one isSafeHref takes (named
+// by its words), it holds no words, or its text or cleaned HTML is past its
+// limit. Attributes the editor adds (target, rel, class) go without a word.
+export function cleanWrittenHtml(
+  html: string,
+  limits: RichLimits,
+): { html: string; text: string; refused?: undefined } | WrittenRefusal {
+  if (html.length > limits.raw) return { refused: "too-long", over: "raw" };
+  const bad = refusedLinks(html)[0];
+  if (bad !== undefined) return { refused: "bad-link", words: bad };
+  const nodes = parseRich(sanitizeHtml(html, WRITTEN_OPTIONS));
+  const text = textOf(nodes);
+  if (!text.trim()) return { refused: "empty" };
+  if (text.length > limits.text) return { refused: "too-long", over: "text" };
+  const clean = serializeRich(nodes);
+  if (clean.length > limits.html) return { refused: "too-long", over: "html" };
+  return { html: clean, text };
 }

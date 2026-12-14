@@ -11,6 +11,11 @@
 // A fact that isn't known is said so ("not provided"), so a model never fills
 // the gap itself.
 //
+// Nothing a client wrote or can edit (their names, the project's name, the
+// venue, their messages and answers) can form a link marker ("[[portal]]",
+// src/lib/email/link-markers.ts) in a prompt: at the client tier those facts
+// pass through withoutMarkers, and so does everything withoutContacts cleans.
+//
 // The conversation is read with the project's people (projectPeople), so the
 // partner's writing is in it and labelled as theirs, by the sender's address
 // against the record and never by an address of its own: a prompt carries no
@@ -28,6 +33,7 @@ import { formatReferral } from "@/lib/referral";
 import { sourceLabel, statusTitle } from "@/lib/labels";
 import { CLIENT_STATUS_CLIENT_LABEL, type ClientStatus } from "@/lib/client-status";
 import { buildAnswerDigest } from "@/lib/questionnaire-digest";
+import { withoutMarkers } from "@/lib/email/link-markers";
 
 export type ContextTier = "client" | "internal";
 
@@ -42,15 +48,18 @@ export function projectFacts(
   const when =
     days == null ? "" : days >= 0 ? ` (in ${days} days)` : ` (${Math.abs(days)} days ago)`;
   const venue = record.locations?.[0]?.label || record.locations?.[0]?.address;
+  // What the client wrote or can edit, kept from forming a link marker where
+  // the prompt may carry markers.
+  const theirs = (text: string) => (tier === "client" ? withoutMarkers(text) : text);
   const facts: (string | false | undefined)[] = [
-    `Project: ${projectDisplayName(record)}`,
+    `Project: ${theirs(projectDisplayName(record))}`,
     `Service: ${noun ?? "not specified"}`,
-    `Client: ${record.clientName || "not provided"}`,
-    record.partnerName && `Partner: ${record.partnerName}`,
+    `Client: ${record.clientName ? theirs(record.clientName) : "not provided"}`,
+    record.partnerName && `Partner: ${theirs(record.partnerName)}`,
     record.eventDate
       ? `Event date: ${formatEventDate(record.eventDate)}${when}`
       : "Event date: not provided",
-    `Venue / location: ${venue ?? "not provided"}`,
+    `Venue / location: ${venue != null ? theirs(venue) : "not provided"}`,
     record.guestCount != null && `Guest count: ${record.guestCount}`,
     record.package && `Package: ${record.package}`,
     tier === "client"
@@ -105,13 +114,16 @@ export function isCurrent(
   return !!saved && (!saved.basis || saved.basis === aiBasis(text));
 }
 
-// Text a client wrote, with email addresses, links and phone numbers taken out:
-// a model never needs them.
+// Text a client wrote, with email addresses, links and phone numbers taken out
+// (a model never needs them), and no run of brackets left to form a link
+// marker (withoutMarkers).
 export function withoutContacts(text: string): string {
-  return text
-    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]")
-    .replace(/https?:\/\/\S+/g, "[link]")
-    .replace(/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, "[phone]");
+  return withoutMarkers(
+    text
+      .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "[email]")
+      .replace(/https?:\/\/\S+/g, "[link]")
+      .replace(/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, "[phone]"),
+  );
 }
 
 // The conversation with the couple, and the message a reply answers, are
@@ -126,12 +138,13 @@ export function fromPartner(m: Pick<ClientMessage, "direction" | "fromAddr">, pe
 
 // How a prompt labels a line of the conversation: "Julian" for his, the
 // partner's as "Partner (<first name>)" ("Partner" with no name saved), and
-// the client's, or anything else, as "Client".
+// the client's, or anything else, as "Client". The partner's name can't form
+// a link marker.
 export function writerLabel(m: Pick<ClientMessage, "direction" | "fromAddr">, people: VisibilityPeople): string {
   if (m.direction === "out") return "Julian";
   if (!fromPartner(m, people)) return "Client";
   const first = firstName(people.partner?.name);
-  return first ? `Partner (${first})` : "Partner";
+  return first ? `Partner (${withoutMarkers(first)})` : "Partner";
 }
 
 // The newest `count` messages of the conversation, oldest first, as

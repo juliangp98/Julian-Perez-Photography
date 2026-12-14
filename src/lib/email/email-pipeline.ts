@@ -5,7 +5,9 @@
 // and Compose won't send while anything in brackets remains. A line holding
 // only an optional token (OPTIONAL_TOKENS) is left out when it has no value.
 // Links are tokens, never "attached": an email from the site carries no
-// attachments.
+// attachments. Compose fills each link token as a marker that becomes a
+// named link (src/lib/email/link-markers.ts), so a link mostly sits on its
+// own line after a lead-in that doesn't repeat the link's words.
 
 import type { ClientStatus } from "@/lib/client-status";
 
@@ -163,15 +165,15 @@ From everything you shared, [2 or 3 of their priorities], I think we'd be a grea
 Based on our conversation, I'd recommend {{packageName}} ({{packagePrice}}):
 {{packageInclusions}}
 
-Here's the full proposal:
+Here's everything in full:
 {{proposalUrl}}
 
-And here's a gallery of my work, so you can see how I'd tell your story:
+And to see how I'd tell your story, have a look here:
 {{sampleGalleryUrl}}
 
 To book, I'll need a signed agreement and a {{retainerPercent}}% retainer. Your date is open, and I'm holding it for you until {{holdUntil}}, so no pressure while you decide.
 
-Take your time, and feel free to reply anytime with questions. I'm always happy to hop on another quick call too:
+Take your time, and feel free to reply anytime with questions. I'm always happy to talk again too:
 {{discoveryCallUrl}}
 
 {{questionnaireNudge}}
@@ -189,18 +191,18 @@ Julian`,
     subject: "Your proposal for {{projectName}}",
     body: `Hi {{firstName}},
 
-As promised, here's my proposal for {{projectName}} on {{eventDate}}:
+As promised, here's everything for {{projectName}} on {{eventDate}}:
 {{proposalUrl}}
 
 For what you described, I'd recommend {{packageName}} ({{packagePrice}}):
 {{packageInclusions}}
 
-Here's a gallery of my work too, so you can picture the day:
+To help you picture the day, have a look here too:
 {{sampleGalleryUrl}}
 
 To book, I'll need a signed agreement and a {{retainerPercent}}% retainer. Your date is open, and I'm holding it for you until {{holdUntil}} while you decide.
 
-If you have any questions, feel free to reply here or grab a time for a quick call:
+If you have any questions, feel free to reply here or grab a time to talk:
 {{discoveryCallUrl}}
 
 {{questionnaireNudge}}
@@ -222,7 +224,7 @@ Julian`,
 Just wanted to check that my proposal for {{projectName}} reached you, and see if any questions have come up. Here it is again:
 {{proposalUrl}}
 
-Choosing a photographer takes time, so no rush at all. Your date is held for you until {{holdUntil}}. If it would help to talk through collections, coverage or the timeline, I'd be happy to hop on a call:
+Choosing a photographer takes time, so no rush at all. Your date is held for you until {{holdUntil}}. If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:
 {{discoveryCallUrl}}
 
 {{questionnaireNudge}}
@@ -239,11 +241,11 @@ Julian`,
 
 That's great news. I'm really glad you'd like to go ahead! Two quick things to reserve your date:
 
-Sign the agreement: {{contractUrl}}
+Sign here: {{contractUrl}}
 Pay the {{retainerPercent}}% retainer: {{invoiceUrl}}
 {{paymentInstructions}}
 
-Once both are in, the date is yours and we can start planning. You'll find everything in your client portal as we go:
+Once both are in, the date is yours and we can start planning. You'll find everything in one place as we go:
 {{portalUrl}}
 
 {{questionnaireNudge}}
@@ -283,7 +285,7 @@ Julian`,
 
 It's official. I'm photographing {{projectName}}! Thanks so much for choosing me, and for sending back the agreement and retainer.
 
-Your client portal keeps everything in one place: your status, dates, links and files, and a way to write to me. Here it is:
+I keep everything in one place for you: your status, dates, links and files, and a way to write to me. Here it is:
 {{portalUrl}}
 
 {{questionnaireNudge}}
@@ -303,13 +305,13 @@ Julian`,
 
 Your {{serviceNoun}} is getting close, so it's time to plan!
 
-When you have a few minutes, could you fill out the planning questionnaire? It covers your timeline, the shots you care about most, the key people, and any details you want me to catch.
+When you have a few minutes, could you fill out a form for me? It covers your timeline, the shots you care about most, the key people, and any details you want me to catch.
 {{questionnaireLead}} {{questionnaireUrl}}
 
-Once it's in, you can grab a time to plan the day on a call:
+Once it's in, you can grab a time to plan the day together:
 {{planningCallUrl}}
 
-And your portal is here too:
+And for everything else:
 {{portalUrl}}
 
 Let me know if you have any questions!
@@ -325,10 +327,10 @@ Julian`,
     subject: "Your planning questionnaire",
     body: `Hi {{firstName}},
 
-When you have a few minutes, finishing the planning questionnaire helps me arrive prepared for your {{serviceNoun}}.
+When you have a few minutes, finishing the form helps me arrive prepared for your {{serviceNoun}}.
 {{questionnaireLead}} {{questionnaireUrl}}
 
-Once it's in, we can plan the day on a call:
+Once it's in, we can plan the day together:
 {{planningCallUrl}}
 
 Thanks so much!
@@ -343,14 +345,14 @@ Julian`,
     subject: "Your photography timeline for {{eventDate}}",
     body: `Hi {{firstName}},
 
-Here's the photography timeline for {{eventDate}}, based on everything we've talked through:
+Here's the plan for {{eventDate}}, based on everything we've talked through:
 {{timelineUrl}}
 
 Let me know if anything looks off. A few things I still need to confirm:
 [detail]
 [detail]
 
-Once it's all set, go ahead and share it with your other vendors so everyone's working from the same plan. If it's easier to go through it together, you can book a call here:
+Once it's all set, go ahead and share it with your other vendors so everyone's working from the same plan. If it's easier to go through it together, you can book a time here:
 {{planningCallUrl}}
 
 {{questionnaireNudge}}
@@ -390,7 +392,7 @@ Julian`,
 
 Thanks so much for having me! [A specific favorite moment from the day.]
 
-Your photos are in editing now, and you can expect [a sneak peek within X days / the full gallery in X weeks]. I'll keep you posted, and everything will arrive in your portal:
+Your photos are in editing now, and you can expect [a sneak peek within X days / the full gallery in X weeks]. I'll keep you posted, and everything will arrive here:
 {{portalUrl}}
 
 Looking forward to sharing them with you!
@@ -405,7 +407,7 @@ Julian`,
     subject: "A first look at your {{serviceNoun}} photos",
     body: `Hi {{firstName}},
 
-Here are a few favorites from your {{serviceNoun}} while I finish editing the rest:
+Here's a first look at your {{serviceNoun}} while I finish editing the rest:
 {{highlightsUrl}}
 
 The full gallery is on its way. [Optional: feel free to share these, and tag me if you post them.]
@@ -427,7 +429,7 @@ Your {{projectName}} gallery is ready! You can view, download and share your pho
 
 [A favorite moment or two from the day.] Enjoy them!
 
-If you'd like prints or an album, just reply and I'd be happy to help. And if you have a minute to leave a review, it really makes a difference to a small business like mine:
+If you'd like prints or an album, just reply and I'd be happy to help. And if you have a minute to spare, a few words from you really make a difference to a small business like mine:
 {{reviewUrl}}
 
 Thank you,
@@ -445,7 +447,7 @@ If you'd like some of your photos on paper, I'd love to help with prints, wall a
 
 [A line about your album and print options, with starting prices.]
 
-You can order fine-art prints right from your gallery:
+You can order fine-art prints right here:
 {{galleryUrl}}
 
 For a custom album, just reply and I'll walk you through it.
@@ -461,7 +463,7 @@ Julian`,
 
 I really enjoyed photographing your {{serviceNoun}}!
 
-If you have a couple of minutes, would you mind leaving a short review? Most of my clients find me through people like you, and a review helps them decide. Here's the link:
+If you have a couple of minutes, would you mind writing a few words about working together? Most of my clients find me through people like you, and a review helps them decide. Here's the link:
 {{reviewUrl}}
 
 No pressure either way.
@@ -511,7 +513,7 @@ Hope you're well! Just wanted to check in about your {{serviceNoun}}. If you're 
 
 [Optional: a line picking up where we left off.]
 
-If now's a good time, reply here or book a call:
+If now's a good time, reply here or grab a time:
 {{discoveryCallUrl}}
 
 Julian`,
@@ -558,10 +560,13 @@ export function fillTemplate(
 }
 
 // What's still in brackets in an email: an unfilled token, a template's prompt
-// ("[2 or 3 of their priorities]"), a placeholder the AI left, or a link
-// written as "[text](url)". Compose won't send while any remain.
+// ("[2 or 3 of their priorities]"), a placeholder the AI left, a link
+// written as "[text](url)" or one that didn't resolve ("[link]"), or a
+// "{{token}}" a model or a paste left behind (a template fill never leaves
+// one: fillTemplate turns each unfilled token into "[token]"). Compose
+// won't send while any remain.
 export function unfilledParts(text: string): string[] {
-  return [...new Set(text.match(/\[[^\[\]\n]{1,200}\]/g) ?? [])];
+  return [...new Set(text.match(/\[[^\[\]\n]{1,200}\]|\{\{\s*\w+\s*\}\}/g) ?? [])];
 }
 
 // Consecutive same-stage templates grouped together, so the compose picker

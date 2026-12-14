@@ -15,6 +15,7 @@ import {
   type GmailContext,
 } from "../../src/lib/email/gmail-match";
 import { cleanMailHtml, MAIL_HTML_MAX } from "../../src/lib/email/mail-html";
+import { parseRich, serializeRich } from "../../src/lib/rich-text";
 import {
   canMove,
   canStartProject,
@@ -379,6 +380,14 @@ test.describe("the HTML a row keeps", () => {
     expect(cleanMailHtml(null)).toBeUndefined();
     expect(cleanMailHtml(`<p>${"a".repeat(MAIL_HTML_MAX)}</p>`)).toBeUndefined();
     expect(cleanMailHtml(`<p>${"a".repeat(MAIL_HTML_MAX - 7)}</p>`)).toHaveLength(MAIL_HTML_MAX);
+  });
+
+  test("strike-through in received mail is kept, s, strike and del alike, and the thread reads it back unchanged", () => {
+    const kept = cleanMailHtml(
+      "<div>We moved it from <s>Friday</s> to <strike>Sunday</strike>, not <del>Monday</del>, to Saturday.</div>",
+    );
+    expect(kept).toBe("<p>We moved it from <s>Friday</s> to <s>Sunday</s>, not <s>Monday</s>, to Saturday.</p>");
+    expect(serializeRich(parseRich(kept))).toBe(kept);
   });
 
   test("Gmail's quote under the text, a sign-in link inside it", () => {

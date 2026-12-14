@@ -240,7 +240,7 @@ test.describe("the daily run against the test store", () => {
   // project shares (the morning email's day, the Gmail check's marker, the
   // models' notice) that this file's other tests assert on. Kept to this
   // file, no run of it in another CI shard lands in the middle of theirs.
-  test("the email drafter's worst-case project fits the provider's per-minute limit on both models", async ({
+  test("the email drafter's worst-case project, the link-N cap full, fits the provider's per-minute limit on both models, with no address raw and no message HTML in its prompt", async ({
     adminRequest,
     request,
     fakes,
@@ -248,10 +248,20 @@ test.describe("the daily run against the test store", () => {
     await runCron(request); // main openai/gpt-oss-120b, fallback qwen/qwen3-32b
     const p = await newProject(adminRequest, "Draft worst case");
     const long = (tag: string, n: number) => `${tag} ${"a long line of text ".repeat(Math.ceil(n / 20))}`.slice(0, n);
+    // Addresses Julian wrote, each offered as link-1, link-2… with its host
+    // (cut to 60 characters) as its words: the steer's eight fill the cap,
+    // two of them with hosts past 60, and the plan's two after the cap read
+    // "[link]". None reaches the prompt as an address.
+    const longHost = (tag: string) => `https://${tag}-${"h".repeat(56)}.example/a`;
+    const steerLinks = [...Array.from({ length: 6 }, (_, i) => `https://s${i + 1}.example/a`), longHost("l7"), longHost("l8")];
+    const planLinks = [longHost("l9"), "https://s10.example/a"];
+    const steer = `${steerLinks.join(" ")} ${"x".repeat(600)}`.slice(0, 600);
+    // A body_html no prompt may hold: the drafter reads every message's text.
+    const htmlSentinel = `BODYHTMLSENTINEL${Date.now()}`;
     await patchProject(p.id, {
       status: "in-conversation",
       package: "Platinum",
-      plan_summary: long("PLAN", 10_000),
+      plan_summary: `PLAN ${planLinks.join(" ")} ${long("PLAN", 10_000)}`.slice(0, 10_000),
       inquiry_message: long("INQUIRY", 6000),
       calls: {
         discovery: {
@@ -267,13 +277,19 @@ test.describe("the daily run against the test store", () => {
       questionnaire_snapshot: JSON.stringify({ gettingReady: long("Q", 9000), timeline: long("T", 9000) }),
       documents: [
         { id: "inv-w", type: "invoice", label: "Retainer", url: "https://pay.example.com/w", uploadedBy: "julian" },
-        // A link too long to carry is left out, for Julian to fill in.
+        // A link over 300 characters is offered as a marker, its address
+        // never entering the prompt.
         { id: "prop-w", type: "proposal", label: "Proposal", url: `https://docs.example.com/${"p".repeat(1000)}`, uploadedBy: "julian" },
       ],
       payment_method: "zelle",
     });
     for (let i = 0; i < 9; i++) {
-      await addMessage(p.id, { direction: i % 2 ? "out" : "in", body: long(`M${i}`, 3000), sentAt: new Date(Date.now() - (10 - i) * 60_000).toISOString() });
+      await addMessage(p.id, {
+        direction: i % 2 ? "out" : "in",
+        body: long(`M${i}`, 3000),
+        bodyHtml: `<p>${htmlSentinel}</p>`,
+        sentAt: new Date(Date.now() - (10 - i) * 60_000).toISOString(),
+      });
     }
     // Other projects' sent mail over 900 characters, for the voice samples.
     const other = await newProject(adminRequest, "Draft voice source");
@@ -283,7 +299,7 @@ test.describe("the daily run against the test store", () => {
     await fakes.script({ tooLarge: ["openai/gpt-oss-120b"], replies: ["Subject: A note\n\nHi,\n\nThanks for the details.\n\nJulian"] });
     // The recap is the longest template, and reads every part of the call.
     const res = await adminRequest.post("/api/admin/draft-email", {
-      data: { projectId: p.id, templateId: "discovery-recap", instructions: "x".repeat(600) },
+      data: { projectId: p.id, templateId: "discovery-recap", instructions: steer },
     });
     expect((await res.json()).drafted).toBe(true);
 
@@ -297,13 +313,21 @@ test.describe("the daily run against the test store", () => {
       const messages = (call.body?.messages ?? []) as { content: string }[];
       const size = messages.reduce((n, m) => n + m.content.length, 0);
       expect(size).toBeLessThanOrEqual(17_800);
-      expect(messages.map((m) => m.content).join("")).not.toContain("docs.example.com");
+      const sent = messages.map((m) => m.content).join("\n");
+      // The link-N cap is full, and nothing past it is offered.
+      expect(sent).toContain("[[link-8]]");
+      expect(sent).not.toContain("[[link-9]]");
+      for (const address of [...steerLinks, ...planLinks]) expect(sent, address).not.toContain(address);
+      // The long proposal link is there as its marker.
+      expect(sent).toContain("[[proposal]]");
+      expect(sent).not.toContain("docs.example.com");
+      expect(sent).not.toContain(htmlSentinel);
     }
   });
 
   // The thread summary's largest first request (/api/admin/ai), here for the
   // same reason as the drafter's above: it needs the daily run's models.
-  test("the thread summary's worst-case first request fits the provider's per-minute limit on both models", async ({
+  test("the thread summary's worst-case first request fits the provider's per-minute limit on both models, with no message HTML in it", async ({
     adminRequest,
     request,
     fakes,
@@ -313,6 +337,8 @@ test.describe("the daily run against the test store", () => {
     const p = await newProject(adminRequest, "Summary worst case");
     const long = (tag: string, n: number) => `${tag} ${"a long line of text ".repeat(Math.ceil(n / 20))}`.slice(0, n);
     const day = (n: number) => new Date(Date.now() - (200 - n) * 60 * 60_000).toISOString();
+    // A body_html no prompt may hold: the summary reads every message's text.
+    const htmlSentinel = `BODYHTMLSENTINEL${Date.now()}`;
     await patchProject(p.id, {
       inquiry_message: long("INQUIRY", 6000),
       calls: {
@@ -340,7 +366,12 @@ test.describe("the daily run against the test store", () => {
       await Promise.all(
         Array.from({ length: 10 }, (_, k) => {
           const i = start + k;
-          return addMessage(p.id, { direction: i % 2 ? "out" : "in", body: long(`ROW${i}`, 3000), sentAt: day(100 + i) });
+          return addMessage(p.id, {
+            direction: i % 2 ? "out" : "in",
+            body: long(`ROW${i}`, 3000),
+            bodyHtml: `<p>${htmlSentinel}</p>`,
+            sentAt: day(100 + i),
+          });
         }),
       );
     }
@@ -353,11 +384,12 @@ test.describe("the daily run against the test store", () => {
 
     const tried = (await fakes.calls("ai")).slice(probes).filter((c) => c.path === "/chat/completions");
     expect(tried.map((c) => c.body?.model)).toEqual(["openai/gpt-oss-120b", "qwen/qwen3-32b"]);
-    // The whole request, the system prompt included.
+    // The whole request, the system prompt included, and never a row's HTML.
     for (const call of tried) {
       const messages = (call.body?.messages ?? []) as { content: string }[];
       const size = messages.reduce((n, m) => n + m.content.length, 0);
       expect(size).toBeLessThanOrEqual(17_800);
+      expect(messages.map((m) => m.content).join("\n")).not.toContain(htmlSentinel);
     }
     // Rows were left out to fit, and the saved summary says how many.
     const saved = (await res.json()).saved as { through: { count: number; left: number } };
@@ -1137,7 +1169,11 @@ test.describe("the morning email", () => {
     await clearSetting(claim());
   });
 
-  test("emails the owner the Today rows once, on the site's address", async ({ adminRequest, request, fakes }) => {
+  test("emails the owner the Today rows once, on the site's address, each link in its text part as a 'Label: url' line as before", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
     const today = studioToday();
     const stamp = Date.now();
     const due = await newProject(adminRequest, `Morning due-${stamp}`);
