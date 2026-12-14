@@ -3,6 +3,7 @@
 
 import type { InquiryTriage } from "./triage";
 import type { CallSummary } from "./calls";
+import type { SavedThreadSummary } from "./ai/thread-summary";
 
 // A skimmable shoot-day brief built from the planning questionnaire.
 export type ShootBrief = {
@@ -30,16 +31,17 @@ export type CallUpdates = {
   package?: string;
 };
 
-// Every kind /api/admin/ai answers. The inquiry assessment, the shoot brief
-// and the tailored call guide are saved on the project; the plan summary goes
-// into the edit form and the call summary into the call panel, where the
-// owner reviews them before saving.
+// Every kind /api/admin/ai answers. The inquiry assessment, the shoot brief,
+// the tailored call guide and the thread summary are saved on the project;
+// the plan summary goes into the edit form and the call summary into the call
+// panel, where the owner reviews them before saving.
 export const AI_KINDS = [
   "triage",
   "shoot-brief",
   "plan-summary",
   "call-guide",
   "call-summary",
+  "thread-summary",
 ] as const;
 export type AiKind = (typeof AI_KINDS)[number];
 
@@ -52,11 +54,14 @@ export type SavedAiResult<T> = {
   basis?: string;
 };
 
-// What a project holds (client_records.ai_results), keyed by kind.
+// What a project holds (client_records.ai_results), keyed by kind. The
+// thread summary is Julian's alone, and no prompt reads it
+// (src/lib/ai/thread-summary.ts).
 export type AiResults = {
   triage?: SavedAiResult<InquiryTriage>;
   "shoot-brief"?: SavedAiResult<ShootBrief>;
   "call-guide"?: SavedAiResult<CallGuideTailoring>;
+  "thread-summary"?: SavedThreadSummary;
 };
 
 // A call summary as the AI drafts it, for the owner to edit.

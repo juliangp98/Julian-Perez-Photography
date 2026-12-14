@@ -1,0 +1,138 @@
+// What happened on a project that isn't mail, as one-line rows among the
+// messages on its thread: a document Julian shared or the couple uploaded,
+// an invoice paid, the questionnaire answers coming in, and, for the owner
+// alone, a move to another stage. Each reader has their own wording: the
+// owner, the client, or the partner, who reads "You uploaded" for their own
+// file. Notes never show, nor do documents the site files itself (the plan
+// PDF, whose news is the answers coming in) or anything with no time kept.
+// The client and the partner read only about what they can see: their
+// documents, their payments and their answers. Also the thread's items,
+// messages and events merged by time, newest first. Pure, so the admin page,
+// the portal and the specs share it.
+
+import type { ClientDocumentEntry, ClientRecordFull } from "./clients";
+import { statusMoves } from "./client-status";
+import { clientFirst, partnerFirst } from "./email/thread-mail";
+import { studioDayEnd, studioDayOf } from "./field-format";
+import { documentType, documentTypeLabel, statusTitle } from "./labels";
+import type { ClientMessage } from "./messages";
+
+// Who reads the thread: the owner, or one of the couple in the portal (View
+// as client reads as the client).
+export type ThreadReader = "owner" | "client" | "partner";
+
+// One event row. `at` is an ISO time. A paid invoice is `dayOnly`: its time
+// is the end of that studio day (STUDIO_TIME_ZONE), so it sorts after that
+// day's mail, and it shows with its date alone.
+export type ThreadEvent = { id: string; at: string; text: string; dayOnly?: boolean };
+
+// A document as the events read it. Which of the couple uploaded it
+// (uploadedAs) is absent on uploads from before it was kept.
+type EventDocument = Pick<ClientDocumentEntry, "id" | "label" | "type" | "uploadedBy" | "uploadedAs" | "uploadedAt" | "paidAt">;
+
+// What the events are read from: the owner's full record or the portal's
+// projection (which has no activity log, so no moves). When the current
+// answers came in (questionnaireAt) is absent on projects answered before it
+// was kept, which then show no answers event.
+export type ThreadEventsRecord = Partial<
+  Pick<ClientRecordFull, "email" | "clientName" | "partnerEmail" | "partnerName" | "statusHistory">
+> & {
+  documents?: EventDocument[];
+  questionnaireAt?: string;
+};
+
+// A moment as milliseconds, or NaN when it can't be read.
+const timeOf = (iso: string | undefined) => (iso ? Date.parse(iso) : NaN);
+
+// How a document is named on its row: its own label, else its kind's.
+function labelOf(d: EventDocument): string {
+  return d.label?.trim() || documentTypeLabel(d.type) || "a file";
+}
+
+// The first letter of a line in capitals, for a name that fell back to an
+// address or to "the client".
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// The events on a project's thread for one reader, oldest first.
+//   - A document with its upload time (uploadedAt): Julian's (uploadedBy
+//     anything but "client") reads "Shared: <label>" to the owner and "I
+//     shared <label>" to the couple; the couple's reads "<first> uploaded
+//     <label>", "<first> (partner) uploaded" to the owner for the partner's,
+//     and "You uploaded <label>" to whoever uploaded it; one from before
+//     uploadedAs reads "Uploaded <label>" to everyone. A kind the site files
+//     (addedBy "system": the plan PDF) makes none.
+//   - An invoice paid (paidAt, a day): "Invoice paid: <label>", dayOnly.
+//   - The answers coming in (questionnaireAt): one event, at the newest time.
+//   - For the owner, each move in the activity log after the status the
+//     project was created at (statusMoves, less its first entry): "Moved to
+//     <stage>". Notes are never moves.
+export function threadEvents(record: ThreadEventsRecord, reader: ThreadReader): ThreadEvent[] {
+  const owner = reader === "owner";
+  const clientName = sentence(clientFirst({ email: record.email ?? "", name: record.clientName }));
+  const partnerName = sentence(partnerFirst({ email: record.partnerEmail ?? "", name: record.partnerName }));
+  const events: ThreadEvent[] = [];
+
+  (record.documents ?? []).forEach((d, i) => {
+    const key = d.id ?? `at-${i}`;
+    const label = labelOf(d);
+    if (documentType(d.type)?.addedBy !== "system" && !Number.isNaN(timeOf(d.uploadedAt))) {
+      let text: string;
+      if (d.uploadedBy !== "client") text = owner ? `Shared: ${label}` : `I shared ${label}`;
+      else if (!d.uploadedAs) text = `Uploaded ${label}`;
+      else if (d.uploadedAs === reader) text = `You uploaded ${label}`;
+      else if (d.uploadedAs === "partner") text = `${partnerName}${owner ? " (partner)" : ""} uploaded ${label}`;
+      else text = `${clientName} uploaded ${label}`;
+      events.push({ id: `doc-${key}`, at: new Date(timeOf(d.uploadedAt)).toISOString(), text });
+    }
+    if (d.type === "invoice" && d.paidAt) {
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(d.paidAt) ? d.paidAt : studioDayOf(d.paidAt);
+      const at = day ? studioDayEnd(day) : "";
+      if (at) events.push({ id: `paid-${key}`, at, text: `Invoice paid: ${label}`, dayOnly: true });
+    }
+  });
+
+  if (!Number.isNaN(timeOf(record.questionnaireAt))) {
+    events.push({
+      id: "answers",
+      at: new Date(timeOf(record.questionnaireAt)).toISOString(),
+      text: owner ? "Questionnaire answers came in" : "Your questionnaire answers came in",
+    });
+  }
+
+  if (owner) {
+    statusMoves([...(record.statusHistory ?? [])])
+      .slice(1)
+      .forEach((e, i) => {
+        if (!e.status || Number.isNaN(timeOf(e.changedAt))) return;
+        events.push({
+          id: `move-${i}`,
+          at: new Date(timeOf(e.changedAt)).toISOString(),
+          text: `Moved to ${statusTitle(e.status)}`,
+        });
+      });
+  }
+
+  return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+// One row of the thread: a message, or an event.
+export type ThreadItem = { type: "message"; message: ClientMessage } | { type: "event"; event: ThreadEvent };
+
+// The thread's rows, messages and events merged by time, newest first. The
+// messages come oldest first, as the thread is read. At the same moment an
+// event shows above the message, as if it came just after it. A time that
+// can't be read sorts as the oldest.
+export function threadItems(messages: ClientMessage[], events: ThreadEvent[]): ThreadItem[] {
+  const items: ThreadItem[] = [
+    ...messages.map((message): ThreadItem => ({ type: "message", message })),
+    ...events.map((event): ThreadItem => ({ type: "event", event })),
+  ];
+  const time = (item: ThreadItem) => {
+    const t = Date.parse(item.type === "message" ? item.message.sentAt : item.event.at);
+    return Number.isNaN(t) ? -Infinity : t;
+  };
+  return items
+    .map((item, order) => ({ item, order, t: time(item) }))
+    .sort((a, b) => (a.t === b.t ? b.order - a.order : b.t > a.t ? 1 : -1))
+    .map((x) => x.item);
+}

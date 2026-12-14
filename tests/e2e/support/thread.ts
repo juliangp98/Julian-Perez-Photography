@@ -1,10 +1,10 @@
-import type { APIRequestContext, Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import type { FakeCall } from "./fixtures";
 import { readMessageByKey, testStore } from "./test-store";
 import { deliveryEvent, OWNER, receivedKey, sentTo, type SeededEmail, type Thread } from "./inbound";
 
-// Helpers the specs of a project's thread share: email-webhook.spec.ts and
-// thread-people.spec.ts.
+// Helpers the specs of a project's thread share: email-webhook.spec.ts,
+// thread-people.spec.ts and the other specs that read the thread.
 
 export const VENUE = "events@venue.test";
 
@@ -34,6 +34,43 @@ export const thread = (page: Page) => page.getByRole("list", { name: "Messages" 
 export const rowOn = (page: Page, text: string) => thread(page).getByRole("listitem").filter({ hasText: text });
 
 export const openThread = (page: Page, p: Thread) => page.goto(`/admin/projects/${p.id}?tab=messages`);
+
+// The row of the opening email startThread sends: subject "Opening note",
+// body "Looking forward to it.". Replies carry "Re: Opening note", so the row
+// is found by its body.
+export const openingRow = (page: Page) => rowOn(page, "Looking forward to it.");
+
+// A row's opened part: the block under its <summary>, with the subject, To
+// and Cc, the body, the files, the owner's detail and the row's buttons. Text
+// and buttons are read here, not on the whole row: the summary's second line
+// repeats who it went to and the start of the body, so a read of the whole
+// row can find both.
+export const opened = (row: Locator) => row.locator("details > summary + div");
+
+// Opens a row that starts closed, with a click on its summary, and returns
+// its opened part. Only the newest message, the Reply row and the rows with a
+// Release or Confirm waiting start open. A row already open is left as it is.
+export async function openRow(row: Locator): Promise<Locator> {
+  const details = row.locator("details");
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await row.locator("summary").click();
+  await expect(details).toHaveJSProperty("open", true);
+  return opened(row);
+}
+
+// The status line above the owner's thread, where Confirm, Release and Move
+// say what they did (and Move links to "Open it").
+export const threadStatus = (page: Page) => page.locator("#thread-status");
+
+// Opens the Messages tab's Compose bar ("Write email") when it is closed. A
+// click before the page is interactive is lost, so it's clicked again until
+// the panel shows.
+export async function openComposeBar(page: Page) {
+  const toggle = page.getByRole("button", { name: "Write email", exact: true });
+  await expect(async () => {
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click({ timeout: 2_000 });
+    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 1_000 });
+  }).toPass({ timeout: 60_000 });
+}
 
 // A Release button, whoever it names ("Release to <first>").
 export const ANY_RELEASE = /^Release to /;

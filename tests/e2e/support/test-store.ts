@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SETTINGS_PREFIX } from "./settings-prefix";
+import type { SavedThreadSummary, ThreadSummaryResult } from "../../../src/lib/ai/thread-summary";
 
 // Direct access to the test store (the separate Supabase project in .env.test),
 // for the suite's reset, for putting a project or its thread into a state the
@@ -218,6 +220,61 @@ export async function addMessage(
     .single();
   if (error) throw new Error(`Adding the test message failed: ${error.message}`);
   return (data as { id: string }).id;
+}
+
+// Writes a saved thread summary (ai_results["thread-summary"]) straight onto
+// a project, as the AI route saves one, keeping the project's other saved AI
+// results. It covers `ids`, by default every message on the project now
+// (held and dropped rows included, as the store holds them, so the panel may
+// read "Changed since this summary."), so the Messages tab neither makes one
+// itself nor counts a row as newer. `through` names the
+// newest of the rows it covers (by sent_at) and `left` how many of them it
+// couldn't read (0 unless given); the result is a short placeholder unless
+// `result` names its parts. Its basis is the ids', as the route's would be.
+// For tests that need a saved summary: the tab's own first run is already
+// kept out of every test unless it turns `summaryAutoRun` on (fixtures.ts).
+export async function seedSummary(
+  projectId: string,
+  opts: { ids?: string[]; result?: Partial<ThreadSummaryResult>; left?: number } = {},
+): Promise<void> {
+  const db = testStore();
+  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  const rows: { id: string; sent_at: string }[] = [];
+  if (!opts.ids || opts.ids.length) {
+    const read = db.from("client_messages").select("id, sent_at");
+    const { data, error } = await (opts.ids ? read.in("id", opts.ids) : read.eq("project_id", projectId));
+    if (error) throw new Error(`Reading the test thread for its summary failed: ${error.message}`);
+    rows.push(...((data ?? []) as { id: string; sent_at: string }[]));
+  }
+  rows.sort((a, b) => Date.parse(a.sent_at) - Date.parse(b.sent_at));
+  const ids = opts.ids ?? rows.map((r) => r.id);
+  const newest = rows.at(-1);
+  const at = new Date().toISOString();
+  const saved: SavedThreadSummary = {
+    result: {
+      standing: "A summary seeded by the test suite.",
+      decided: [],
+      openQuestions: [],
+      waitingOnJulian: [],
+      keyFacts: [],
+      ...opts.result,
+    },
+    at,
+    basis: createHash("sha256").update([...ids].sort().join("\n")).digest("hex").slice(0, 16),
+    through: {
+      ids,
+      messageId: newest?.id ?? "",
+      sentAt: newest ? new Date(newest.sent_at).toISOString() : "",
+      count: ids.length,
+      left: opts.left ?? 0,
+    },
+  };
+  const { error: saveError } = await db.rpc("save_ai_result", {
+    p_id: projectId,
+    p_kind: "thread-summary",
+    p_result: saved,
+  });
+  if (saveError) throw new Error(`Seeding the thread summary failed: ${saveError.message}`);
 }
 
 // Read columns of one message row directly, by its id.

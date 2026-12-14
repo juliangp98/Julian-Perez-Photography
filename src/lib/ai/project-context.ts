@@ -19,8 +19,8 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import type { ClientRecordFull } from "@/lib/clients";
-import { isConversation, type ClientMessage } from "@/lib/messages";
-import { OWNER_ONLY_KINDS, visibleToClient, wentOutWritten, type VisibilityPeople } from "@/lib/message-visibility";
+import type { ClientMessage } from "@/lib/messages";
+import { conversation, isConversation, type VisibilityPeople } from "@/lib/message-visibility";
 import { daysUntil, formatEventDate } from "@/lib/field-format";
 import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
 import { personFor, projectPeople } from "@/lib/project-people";
@@ -114,27 +114,10 @@ export function withoutContacts(text: string): string {
     .replace(/(\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/g, "[phone]");
 }
 
-// Whether words written back to the couple may read a message: what they can
-// see of the thread (visibleToClient), and Julian's mail from Gmail as
-// julian@ that reached the client or the partner (an owner-only row that
-// went to them, wentOutWritten). They received its words, though the row
-// stays his alone on the thread.
-function readBackToCouple(m: ClientMessage, people: VisibilityPeople): boolean {
-  return visibleToClient(m, people) || (OWNER_ONLY_KINDS.includes(m.kind) && wentOutWritten(m, people));
-}
-
-// The conversation with the couple (isConversation) that has words in it,
-// oldest first. `clientView` keeps only what words written back to them may
-// read (readBackToCouple): what they can see, and his Gmail sends to them.
-export function conversation(
-  messages: ClientMessage[],
-  people: VisibilityPeople,
-  { clientView = false }: { clientView?: boolean } = {},
-): ClientMessage[] {
-  return messages.filter(
-    (m) => isConversation(m, people) && m.bodyText?.trim() && (!clientView || readBackToCouple(m, people)),
-  );
-}
+// The conversation with the couple, and the message a reply answers, are
+// read in src/lib/message-visibility.ts, which is pure, so the thread's Reply
+// and the specs share them with the prompts.
+export { conversation, replyTarget } from "@/lib/message-visibility";
 
 // Whether a message of the couple's was written by the partner.
 export function fromPartner(m: Pick<ClientMessage, "direction" | "fromAddr">, people: VisibilityPeople): boolean {

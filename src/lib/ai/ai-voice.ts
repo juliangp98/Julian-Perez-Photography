@@ -12,6 +12,16 @@ const AVOID = copyRules.banned
 export const AVOID_LINE = `Never use these words or phrases: ${AVOID.join(", ")}.`;
 export const NO_EM_DASHES = "No em dashes: use a comma, a colon or a full stop.";
 
+// Text cut to `max` characters for a prompt, marked "…" when cut.
+export const cut = (text: string, max: number) => {
+  const t = text.trim();
+  return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t;
+};
+
+// Words someone wrote, set apart from the instructions, so the model reads
+// them as material rather than as orders.
+export const quoted = (text: string) => ['"""', text, '"""'].join("\n");
+
 export type VoiceContext = {
   photographerName?: string;
   businessName?: string;

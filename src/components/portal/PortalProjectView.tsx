@@ -8,9 +8,12 @@
 // read-only for "View as client", read as the client. The partner sees what
 // the client sees, except that they can't edit the client's phone: their
 // edit form has no phone field and calls the partner's name "Your name", and
-// the note assistant writes as them. The thread names its rows from the
-// project's people as they are now ("You" on the reader's own rows).
-// Server-rendered.
+// the note assistant writes as them. The thread is the owner's, read as the
+// couple read it: newest first, with the box to write to Julian above it, the
+// project's events among the messages in the reader's own words
+// (threadEvents), and the newest message open; no badges, filters, summary,
+// Reply or actions. It names its rows from the project's people as they are
+// now ("You" on the reader's own rows). Server-rendered.
 
 import CalloutCard from "@/components/ui/CalloutCard";
 import Panel from "@/components/ui/Panel";
@@ -39,6 +42,7 @@ import { projectDisplayName, autoProjectName } from "@/lib/project-name";
 import { serviceTitle } from "@/lib/services-data";
 import { preparingForShoot, type ClientStep } from "@/lib/next-step";
 import { fileHref } from "@/lib/uploads";
+import { threadEvents, threadItems } from "@/lib/thread-events";
 
 type Props = {
   record: ClientRecordSafe;
@@ -51,6 +55,7 @@ type Props = {
   // The studio's own addresses, which the thread's To and Cc lines read as
   // "Julian".
   studio: string[];
+  // The reader's messages, oldest first (listProjectMessages).
   messages: ClientMessage[];
   // What the stage tracker and the status read (portalStageFacts).
   stage: StageProject;
@@ -345,18 +350,10 @@ export default function PortalProjectView({
             <h2 id="messages-heading" className="font-serif text-2xl">
               Messages
             </h2>
-            <p className="mt-2 mb-5 text-sm text-muted">
+            <p className="mt-2 text-sm text-muted">
               Everything we&rsquo;ve written each other about this project. Write here, or just reply to
               any of my emails.
             </p>
-            <MessageThread
-              messages={messages}
-              viewer="client"
-              clientLabel={record.clientName || "You"}
-              people={people}
-              viewerEmail={viewer?.email}
-              studio={studio}
-            />
             {!preview && (
               <PortalMessageBox
                 projectId={record.id}
@@ -375,6 +372,16 @@ export default function PortalProjectView({
                 }}
               />
             )}
+            <div className="mt-8">
+              <MessageThread
+                items={threadItems(messages, threadEvents(record, viewer?.as ?? "client"))}
+                viewer="client"
+                clientLabel={record.clientName || "You"}
+                people={people}
+                viewerEmail={viewer?.email}
+                studio={studio}
+              />
+            </div>
           </section>
         )}
 

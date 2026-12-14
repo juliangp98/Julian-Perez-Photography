@@ -22,7 +22,9 @@ import { projectDisplayName } from "../../src/lib/project-name";
 // answers onto a project that has some are held for the owner's review
 // (Accept or Discard, at /api/admin/questionnaire/held), and onto one with
 // none they only fill what's empty; the poster gets the same neutral answer
-// whatever became of them, a new project included. `keyless` (the shared
+// whatever became of them, a new project included. Answers written to a
+// project carry when they came in (questionnaire_at): the submit's time, or
+// for an accepted held set, the time it was held. `keyless` (the shared
 // fixture) posts with no cookies at all. The project's link takes the partner's answers too (their own
 // email with the project's id and key): those are read from the partner's
 // side, so the client's own name and email are never filled from them, and
@@ -70,6 +72,15 @@ const NOTHING_HELD = {
   questionnaire_pending_pdf: null,
 };
 const heldSet = (id: string) => readProject(id, HELD);
+// When a project's current answers came in (questionnaire_at), in
+// milliseconds: NaN for none.
+const answeredAt = async (id: string) => Date.parse(String((await readProject(id, "questionnaire_at")).questionnaire_at));
+// That an answers time was stamped by a write made from `since` to now. The
+// app runs on the suite's machine, so their clocks agree.
+const expectStampedSince = (at: number, since: number) => {
+  expect(at).toBeGreaterThanOrEqual(since - 1000);
+  expect(at).toBeLessThanOrEqual(Date.now() + 1000);
+};
 // The notes in a project's activity log, oldest first.
 async function notesOf(id: string): Promise<string[]> {
   const { status_history: history } = (await readProject(id, "status_history")) as {
@@ -186,12 +197,15 @@ test("questionnaire: sent with the project's key, a prospect keeps their status 
   await patchProject(booked.id, { status: "contract-signed" });
 
   for (const p of [prospect, booked]) {
+    const since = Date.now();
     const res = await submit(request, portraiture(p.email, p.id, { key: formKeyFor(p.id) }));
     expect(res.status()).toBe(200);
     // Trusted: the answers were applied to the project the link named.
     // Portraiture has no plan PDF, so the thank-you claims no emailed copy,
     // and no bundle, so there are no sibling links.
     expect(await res.json()).toEqual({ ok: true, attachedToProject: true });
+    // The answers' time is the submit's.
+    expectStampedSince(await answeredAt(p.id), since);
   }
   // Another email lands them elsewhere (a project of its own), and the reply
   // is the neutral one.
@@ -626,6 +640,8 @@ test.describe("answers held for review", () => {
     expect(held1.questionnaire_pending_service).toBe("weddings");
     expect(String(held1.questionnaire_pending)).toContain("E2E first Partner");
     expect(held1.questionnaire_pending_at).toBeTruthy();
+    // A held set isn't the project's answers, so it gives them no time.
+    expect(await answeredAt(p.id)).toBeNaN();
     const pdf1 = String(held1.questionnaire_pending_pdf);
     expect(await planPdfs(fakes)).toEqual([pdf1]);
     // The alert says so, and opens the held answers on the project.
@@ -678,6 +694,8 @@ test.describe("answers held for review", () => {
     ]);
     expect(await planPdfs(fakes)).toEqual([held3.questionnaire_pending_pdf]);
     expect((await notesOf(p.id)).at(-1)).toMatch(/^Answers held on .+ accepted\.$/);
+    // The answers' time is when the set was held, not when it was accepted.
+    expect(await answeredAt(p.id)).toBe(Date.parse(String(held3.questionnaire_pending_at)));
   });
 
   test("questionnaire: the couple's own answers sent with the link replace a held set: applied, the set cleared, its PDF deleted, and the log and the alert say so", async ({
@@ -845,6 +863,7 @@ test.describe("answers without the link onto a project with none", () => {
     test.slow();
     const p = await newProject(adminRequest, "Filled weddings", { eventDate: "2027-09-09" });
     await patchProject(p.id, { status: "booked", partner_name: "Sam Lane" });
+    const since = Date.now();
     const res = await submit(
       keyless,
       weddings(p.id, {
@@ -857,6 +876,7 @@ test.describe("answers without the link onto a project with none", () => {
       }),
     );
     expect(await res.json()).toEqual(NEUTRAL);
+    expectStampedSince(await answeredAt(p.id), since);
     const row = await readProject(p.id, ANSWERS);
     expect(row).toMatchObject({
       event_date: "2027-09-09",

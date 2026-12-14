@@ -150,6 +150,7 @@ async function signIn(request: APIRequestContext, path: string, email: string) {
 }
 
 export const test = base.extend<{
+  summaryAutoRun: boolean;
   clientIp: string;
   adminRequest: APIRequestContext;
   adminPage: Page;
@@ -158,6 +159,25 @@ export const test = base.extend<{
   keyless: APIRequestContext;
   fakes: Fakes;
 }>({
+  // The Messages tab makes a project's first thread summary itself, once per
+  // browser tab, which would take a scripted AI reply or add an AI call to
+  // any test that opens the tab. So, unless a test turns this on
+  // (test.use({ summaryAutoRun: true })), every page reads as if this tab
+  // had already made one: the sessionStorage marker ThreadSummary checks
+  // (thread-summary-auto:<projectId>) is always there.
+  summaryAutoRun: [false, { option: true }],
+  context: async ({ context, summaryAutoRun }, provide) => {
+    if (!summaryAutoRun) {
+      await context.addInitScript(() => {
+        const getItem = Storage.prototype.getItem;
+        Storage.prototype.getItem = function (this: Storage, key: string) {
+          if (this === window.sessionStorage && key.startsWith("thread-summary-auto:")) return "1";
+          return getItem.call(this, key);
+        };
+      });
+    }
+    await provide(context);
+  },
   clientIp: async ({}, provide, testInfo) => {
     await provide(ipFor(testInfo.testId));
   },

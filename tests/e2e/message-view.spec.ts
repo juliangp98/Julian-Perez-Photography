@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { addMessage, newProject, patchProject, readMessage, stampedAddress, testStore } from "./support/test-store";
 import { INBOUND_DOMAIN, JULIAN, seedEmailInquiry } from "./support/inbound";
+import { opened, openRow, threadStatus } from "./support/thread";
 import { linkParts } from "../../src/lib/linkify";
 import {
   addressesIn,
@@ -226,16 +227,18 @@ test("the owner's view marks his filed mail that missed the client, names who it
   const rowOf = (text: string) =>
     page.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: text });
   await expect(rowOf("VENUE-ONLY")).toContainText("Filed from Gmail · Not shown to the client");
-  await expect(rowOf("VENUE-ONLY").getByText("To: events@venue.example.com", { exact: true })).toBeVisible();
+  await expect((await openRow(rowOf("VENUE-ONLY"))).getByText("To: events@venue.example.com", { exact: true })).toBeVisible();
   await expect(rowOf("VENUE-ONLY")).not.toContainText("Cc:");
   await expect(rowOf("COPIED-IN")).not.toContainText("Not shown to the client");
   // Each address bare, the client by the first name the project has for them.
-  await expect(rowOf("COPIED-IN").getByText("To: events@venue.example.com · Cc: E2E", { exact: true })).toBeVisible();
+  await expect(
+    (await openRow(rowOf("COPIED-IN"))).getByText("To: events@venue.example.com · Cc: E2E", { exact: true }),
+  ).toBeVisible();
   await expect(rowOf("OPENING-NOTE")).not.toContainText("Not shown to the client");
   await expect(rowOf("FAILED-RELAY")).toContainText("Not sent");
   await expect(rowOf("FAILED-RELAY")).not.toContainText("Not shown to the client");
-  await expect(rowOf("FAILED-RELAY").getByRole("button", { name: /^Release to / })).toHaveCount(0);
-  await expect(rowOf("HELD-RELAY").getByRole("button", { name: "Release to E2E" })).toBeVisible();
+  await expect((await openRow(rowOf("FAILED-RELAY"))).getByRole("button", { name: /^Release to / })).toHaveCount(0);
+  await expect(opened(rowOf("HELD-RELAY")).getByRole("button", { name: "Release to E2E" })).toBeVisible();
 });
 
 // ── The thread as the project's people stand now ──
@@ -302,24 +305,26 @@ test("each row's To and Cc line: the studio reads You to the owner and Julian to
     sentAt: minute(4),
   });
   const seven = `To: ${guests.slice(0, 5).join(", ")} and 2 more`;
-  const line = (pageNow: Page, row: string, text: string) => rowIn(pageNow, row).getByText(text, { exact: true });
+  // The line in the row's opened part, the row opened first.
+  const line = async (pageNow: Page, row: string, text: string) =>
+    (await openRow(rowIn(pageNow, row))).getByText(text, { exact: true });
 
   await page.goto(ownerView(p.id));
-  await expect(line(page, "LINE-STUDIO", "Cc: You")).toBeVisible();
+  await expect(await line(page, "LINE-STUDIO", "Cc: You")).toBeVisible();
   await expect(rowIn(page, "LINE-STUDIO")).not.toContainText("To:");
   await expect(rowIn(page, "LINE-STUDIO")).not.toContainText("reply+");
   // The couple by the names the project has for them, never the header's.
-  await expect(line(page, "LINE-COUPLE", "To: E2E, Sam")).toBeVisible();
-  await expect(line(page, "LINE-SEVEN", seven)).toBeVisible();
-  await expect(line(page, "LINE-NAMED", `To: ${impostor} · Cc: E2E`)).toBeVisible();
+  await expect(await line(page, "LINE-COUPLE", "To: E2E, Sam")).toBeVisible();
+  await expect(await line(page, "LINE-SEVEN", seven)).toBeVisible();
+  await expect(await line(page, "LINE-NAMED", `To: ${impostor} · Cc: E2E`)).toBeVisible();
   await expect(rowIn(page, "LINE-NAMED")).not.toContainText("Julian Perez");
 
   await page.goto(clientView(p.id));
-  await expect(line(page, "LINE-STUDIO", "Cc: Julian")).toBeVisible();
+  await expect(await line(page, "LINE-STUDIO", "Cc: Julian")).toBeVisible();
   await expect(rowIn(page, "LINE-STUDIO")).not.toContainText("reply+");
-  await expect(line(page, "LINE-COUPLE", "To: You, Sam")).toBeVisible();
-  await expect(line(page, "LINE-SEVEN", seven)).toBeVisible();
-  await expect(line(page, "LINE-NAMED", `To: ${impostor} · Cc: You`)).toBeVisible();
+  await expect(await line(page, "LINE-COUPLE", "To: You, Sam")).toBeVisible();
+  await expect(await line(page, "LINE-SEVEN", seven)).toBeVisible();
+  await expect(await line(page, "LINE-NAMED", `To: ${impostor} · Cc: You`)).toBeVisible();
 });
 
 test("the couple's own rows read You for whoever of them is reading, and the other by first name", async ({
@@ -461,7 +466,7 @@ test("a held message's confirm button names who sent it, and of the held mail on
     body: "HELD-PLANNER From the planner, the client copied.",
     sentAt: minute(3),
   });
-  const confirm = (row: string) => rowIn(page, row).getByRole("button", { name: /^It's from / });
+  const confirm = (row: string) => opened(rowIn(page, row)).getByRole("button", { name: /^It's from / });
 
   await page.goto(ownerView(p.id));
   await expect(confirm("HELD-CLIENT")).toHaveText("It's from E2E");
@@ -479,7 +484,7 @@ test("a held message's confirm button names who sent it, and of the held mail on
   // Confirmed as the planner's: with the client copied, the couple see it now.
   await expect(async () => {
     if (await confirm("HELD-PLANNER").count()) await confirm("HELD-PLANNER").click({ timeout: 2_000 });
-    await expect(rowIn(page, "HELD-PLANNER").getByText("Confirmed.", { exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(threadStatus(page)).toHaveText("Confirmed.", { timeout: 5_000 });
   }).toPass();
   await expect(rowIn(page, "HELD-PLANNER")).not.toContainText("Not shown to the client");
   expect(await readMessage(plannerRow, "status, status_detail")).toEqual({
@@ -509,7 +514,7 @@ test("Release names the people it reaches, and under it anyone it was held for w
     sentAt: minute(2),
   });
   await addMessage(p.id, { ...held, toAddr: partner, ccAddr: planner, body: "HELD-PARTNER For Sam and the planner.", sentAt: minute(3) });
-  const release = (row: string) => rowIn(page, row).getByRole("button", { name: /^Release to / });
+  const release = (row: string) => opened(rowIn(page, row)).getByRole("button", { name: /^Release to / });
   const notTo = new RegExp(`^Not to ${esc(partner)}: it isn.t on the project now\\. Write to them in Compose\\.$`);
 
   await page.goto(ownerView(p.id));
@@ -522,13 +527,13 @@ test("Release names the people it reaches, and under it anyone it was held for w
   await patchProject(p.id, { partner_email: null });
   await page.reload();
   await expect(release("HELD-COUPLE")).toHaveText("Release to E2E");
-  await expect(rowIn(page, "HELD-COUPLE").getByText(notTo)).toBeVisible();
+  await expect(opened(rowIn(page, "HELD-COUPLE")).getByText(notTo)).toBeVisible();
   await expect(release("HELD-ALL")).toHaveText("Release to E2E and the Cc list");
-  await expect(rowIn(page, "HELD-ALL").getByText(notTo)).toBeVisible();
+  await expect(opened(rowIn(page, "HELD-ALL")).getByText(notTo)).toBeVisible();
   // With none of its To left there's nothing to release, though the planner
   // is still on the list: nobody gets a copy addressed only to them.
   await expect(release("HELD-PARTNER")).toHaveCount(0);
-  await expect(rowIn(page, "HELD-PARTNER").getByText(/^Not to /)).toHaveCount(0);
+  await expect(opened(rowIn(page, "HELD-PARTNER")).getByText(/^Not to /)).toHaveCount(0);
 });
 
 test("the partner's mail, portal posts and inquiries count as the couple's until the partner is taken off, then read by bare address, as a stranger's mail does, and stay the owner's", async ({
@@ -678,7 +683,9 @@ test("Julian's mail filed from Gmail counts as him writing, and shows to the cli
   expect(Date.parse(String((await contactOf(p.id)).last_out_at))).toBe(Date.parse(filedAt));
   await page.goto(ownerView(p.id));
   await expect(rowIn(page, "FILED-TO-PARTNER")).not.toContainText("Not shown to the client");
-  await expect(rowIn(page, "FILED-TO-PARTNER").getByText(`To: ${venue} · Cc: Sam`, { exact: true })).toBeVisible();
+  await expect(
+    (await openRow(rowIn(page, "FILED-TO-PARTNER"))).getByText(`To: ${venue} · Cc: Sam`, { exact: true }),
+  ).toBeVisible();
   await expect(nextStepOf(page)).not.toContainText("Answer E2E");
   await page.goto(clientView(p.id));
   await expect(rowIn(page, "FILED-TO-PARTNER")).toBeVisible();
@@ -707,7 +714,9 @@ test("Julian's mail from Gmail as julian@ reads as Sent from Gmail with one Sent
   await adminPage.goto(ownerView(p.id));
   await expect(rowIn(adminPage, "GMAIL-SEND")).toContainText("You · Sent from Gmail · Not shown to the client");
   // To, Cc and Bcc can't be told apart: one list, the client by first name.
-  await expect(rowIn(adminPage, "GMAIL-SEND").getByText(`Sent to: E2E, ${venue}`, { exact: true })).toBeVisible();
+  await expect(
+    (await openRow(rowIn(adminPage, "GMAIL-SEND"))).getByText(`Sent to: E2E, ${venue}`, { exact: true }),
+  ).toBeVisible();
   await expect(rowIn(adminPage, "GMAIL-SEND")).not.toContainText("To:");
   await expect(rowIn(adminPage, "GMAIL-SEND")).not.toContainText("Cc:");
 

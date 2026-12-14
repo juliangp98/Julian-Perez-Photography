@@ -38,6 +38,7 @@ import {
   toOf,
   VERIFIED,
 } from "./support/inbound";
+import { openComposeBar } from "./support/thread";
 import { uniqueFile } from "./support/blob";
 import { formKeyFor } from "./support/auth-secret";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
@@ -651,6 +652,7 @@ test("compose: a conversation subject that appeared after the page was drawn win
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(request, "drawn");
   await page.goto(`/admin/projects/${p.id}?tab=messages`);
+  await openComposeBar(page);
   const panel = page.locator("#compose");
   const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
   const send = panel.getByRole("button", { name: "Send to client" });

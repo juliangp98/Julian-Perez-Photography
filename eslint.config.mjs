@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Wrangler's own build output for the Email Worker.
     "**/.wrangler/**",
+    // Claude Code's worktrees: whole checkouts of the repo, linted in their own.
+    ".claude/**",
   ]),
   {
     // API routes render JSX to strings on the server (React Email layouts,

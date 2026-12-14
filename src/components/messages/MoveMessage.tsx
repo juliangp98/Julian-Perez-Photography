@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
+import { useThreadStatus } from "./ThreadStatus";
 
 // A project a message can move to, as the Move list shows it.
 export type MoveOption = { id: string; label: string };
@@ -16,11 +17,12 @@ export type MoveOption = { id: string; label: string };
 // message" (`sender`). Each asks first, and on a row that had an alert in
 // Julian's Gmail (`alerted`: a reply, a portal post, an inquiry) the
 // question adds that an answer to that alert won't be sent. After it the
-// line says where the message went, with a link there, and the row's
-// buttons hide, focus moving to the line (the button that had it is gone),
-// which reads it out; a refusal shows the server's reason. The page isn't
-// refreshed, so the line stays on the row until the next load drops the
-// row from this thread.
+// line says where the message went, with a link there ("Open it"), and the
+// row's Move buttons hide. On a thread with a status line (ThreadStatus) the
+// line goes there, which takes focus and reads it out; elsewhere it shows in
+// the buttons' place and takes focus itself (the button that had it is
+// gone). A refusal shows the server's reason beside the buttons. The page
+// isn't refreshed, so the row stays on this thread until the next load.
 export default function MoveMessage({
   projectId,
   messageId,
@@ -44,6 +46,7 @@ export default function MoveMessage({
   alerted: boolean;
 }) {
   const id = useId();
+  const status = useThreadStatus();
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState<"move" | "new" | null>(null);
@@ -52,8 +55,8 @@ export default function MoveMessage({
   const doneRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (done) doneRef.current?.focus();
-  }, [done]);
+    if (done && !status) doneRef.current?.focus();
+  }, [done, status]);
 
   // The question's last line on a row that had an alert.
   const alertLine = (where: string) =>
@@ -72,7 +75,9 @@ export default function MoveMessage({
     setBusy(null);
     if (res?.ok && typeof json?.projectId === "string") {
       const label = typeof json.label === "string" ? json.label : undefined;
-      setDone({ line: line(label), href: `/admin/projects/${json.projectId}?tab=messages` });
+      const result = { line: line(label), href: `/admin/projects/${json.projectId}?tab=messages` };
+      setDone(result);
+      status?.report(result);
       return;
     }
     setError(typeof json?.error === "string" ? json.error : "Couldn't move it. Try again.");
@@ -101,6 +106,7 @@ export default function MoveMessage({
   }
 
   if (done) {
+    if (status) return null;
     return (
       <div ref={doneRef} tabIndex={-1} className="mt-3 flex flex-wrap items-center gap-3 focus:outline-none">
         <FormStatus state="ok" ok={done.line} />

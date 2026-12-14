@@ -13,11 +13,23 @@
 // only the couple's own writing counts as them writing, though never the
 // email to julian@ that started the project, which is the inquiry. Also how
 // each row's To and Cc line reads, where a held reply of his can still be
-// released, and which rows can move to another project. Pure, so the views,
+// released, which rows can move to another project, which message a reply
+// answers, which rows need the owner, the owner's thread filters, the rows
+// the thread summary reads and a row's one-line snippet. Pure, so the views,
 // the last-contact rules, the thread mail and the specs share it.
 
-import { addressOf, ALERT_FRAGMENTS, cleanMessageId, inboundDomain, messageIds, subjectKey } from "./email/inbound";
+import type { ShowKey } from "./admin-tabs";
+import {
+  addressOf,
+  ALERT_FRAGMENTS,
+  cleanMessageId,
+  inboundDomain,
+  messageIds,
+  stripQuoted,
+  subjectKey,
+} from "./email/inbound";
 import type { ThreadPeople } from "./email/thread-mail";
+import { linkParts } from "./linkify";
 import type { ClientMessage, MessageKind, MessageStatus } from "./messages";
 import { firstName } from "./project-name";
 import { isCouple, personFor } from "./project-people";
@@ -187,6 +199,67 @@ export function isConversation(
 ): boolean {
   if (m.direction !== "in") return wentOutWritten(m, people);
   return m.status === "received" && fromClient(m, people) && !isFoundingRow(m, people);
+}
+
+// Whether words written back to the couple may read a message: what they can
+// see of the thread (visibleToClient), and Julian's mail from Gmail as
+// julian@ that reached the client or the partner (an owner-only row that
+// went to them, wentOutWritten). They received its words, though the row
+// stays his alone on the thread.
+function readBackToCouple(m: ClientMessage, people: VisibilityPeople): boolean {
+  return visibleToClient(m, people) || (OWNER_ONLY_KINDS.includes(m.kind) && wentOutWritten(m, people));
+}
+
+// The conversation with the couple (isConversation) that has words in it,
+// oldest first. `clientView` keeps only what words written back to them may
+// read (readBackToCouple): what they can see, and his Gmail sends to them.
+// The AI prompts (src/lib/ai/project-context.ts) and replyTarget read it.
+export function conversation(
+  messages: ClientMessage[],
+  people: VisibilityPeople,
+  { clientView = false }: { clientView?: boolean } = {},
+): ClientMessage[] {
+  return messages.filter(
+    (m) => isConversation(m, people) && m.bodyText?.trim() && (!clientView || readBackToCouple(m, people)),
+  );
+}
+
+type HeldRow = Pick<ClientMessage, "direction" | "channel" | "kind" | "status" | "fromAddr" | "sentAt"> &
+  Recipients &
+  Partial<Pick<ClientMessage, "idempotencyKey">>;
+
+// The couple's newest message (rows oldest first) when it's an email from
+// the client's or the partner's address that's held (heldFromClient), with
+// nothing in the conversation after it: neither the couple writing nor
+// Julian's mail that went (isConversation, the rows the client_last_contact
+// view's last_in_at and last_out_at count), so the drafter agrees with Today
+// and the next step. A Cc person's mail the couple was copied on and a
+// people notice don't end the wait. The owner checks it before anything
+// answers them: the drafter's plain reply and the thread's Reply wait while
+// there is one.
+export function heldNewest<R extends HeldRow>(rows: readonly R[], people: VisibilityPeople): R | undefined {
+  const newest = rows.filter((r) => fromClient(r, people)).at(-1);
+  if (!newest || !heldFromClient(newest, people)) return undefined;
+  const seen = rows.filter((r) => isConversation(r, people)).at(-1);
+  return !seen || Date.parse(newest.sentAt) > Date.parse(seen.sentAt) ? newest : undefined;
+}
+
+// The message a reply answers (messages oldest first): the newest of the
+// conversation as the couple reads it (conversation with clientView) when
+// it's theirs, the client's or the partner's. So it was received, and is
+// never the founding row, held or dropped. None when Julian wrote after it,
+// when there's no conversation yet, or while the couple's newest message is
+// held (heldNewest), whose Confirm comes first; `whileHeld` answers it
+// anyway, for a draft a template or a steer says what to write. The drafter
+// (/api/admin/draft-email) and the thread's Reply share it.
+export function replyTarget(
+  messages: ClientMessage[],
+  people: VisibilityPeople,
+  { whileHeld = false }: { whileHeld?: boolean } = {},
+): ClientMessage | undefined {
+  const last = conversation(messages, people, { clientView: true }).at(-1);
+  if (last?.direction !== "in") return undefined;
+  return whileHeld || !heldNewest(messages, people) ? last : undefined;
 }
 
 // How long Resend keeps a received email's files, counted from when it
@@ -392,4 +465,109 @@ export function canStartProject(m: Movable & Pick<ClientMessage, "status">): boo
 // line: a portal post, a repeat inquiry, or any other mail.
 export function moveNoun(kind: MessageKind): "Email" | "Portal message" | "Inquiry" {
   return kind === "portal" ? "Portal message" : kind === "inquiry" ? "Inquiry" : "Email";
+}
+
+// ── The owner's thread ──
+
+// The statuses of a send that went wrong or is late: bounced, marked as spam
+// (complained), not sent (failed) and delayed.
+const TROUBLE: MessageStatus[] = ["bounced", "complained", "failed", "delayed"];
+
+// Whether a row needs the owner (the Needs attention filter, and the status
+// drawn as a Badge): a held row with an action waiting (canConfirm or
+// canRelease); a held reply of Julian's that can no longer be released (its
+// files are past RECEIVED_FILES_DAYS, or nobody it was held for is left),
+// which never went, so he writes it again in Compose; and a send that
+// bounced, was marked as spam, wasn't sent or is delayed. Other held rows (a
+// stranger's, mail filed from Gmail) wait for nothing.
+export function needsAttention(m: ClientMessage, people: ThreadPeople, now: number, projectId: string): boolean {
+  if (TROUBLE.includes(m.status)) return true;
+  if (m.status !== "unverified") return false;
+  if (canConfirm(m, people) || canRelease(m, now, people, projectId)) return true;
+  return m.direction === "out" && m.kind === "relay" && m.projectId === projectId;
+}
+
+// What a held reply of Julian's reads once Release has sent it on: its held
+// copy is kept, dropped, with this note, beside the relay that went.
+export const RELEASED_DETAIL = "Sent after review.";
+
+// Whether a row is the held copy of a reply of Julian's that Release sent.
+function releasedReply(m: Pick<ClientMessage, "direction" | "kind" | "status" | "statusDetail">): boolean {
+  return m.direction === "out" && m.kind === "relay" && m.status === "dropped" && m.statusDetail === RELEASED_DETAIL;
+}
+
+// The site's own mail that nobody wrote: confirmations and people notices.
+const AUTOMATIC_KINDS: MessageKind[] = ["confirmation", "update"];
+
+// Whether a row shows under a filter. The filters overlap, so a row can
+// count under two (a held reply of the client's is theirs and needs
+// attention):
+//   - client: the couple's own (fromClient), not dropped;
+//   - julian: his written mail out (WRITTEN_KINDS), not dropped unless
+//     Release sent it (RELEASED_DETAIL);
+//   - others: mail in from anyone else (the Cc list, vendors, second
+//     photographers, strangers), not dropped;
+//   - automatic: confirmations, people notices, and rows that weren't
+//     forwarded (dropped: the site's own mail and auto-replies, the couple's
+//     included), other than a reply Release sent;
+//   - attention: needsAttention.
+export function inShow(m: ClientMessage, key: ShowKey, people: ThreadPeople, now: number, projectId: string): boolean {
+  switch (key) {
+    case "client":
+      return fromClient(m, people) && m.status !== "dropped";
+    case "julian":
+      return m.direction === "out" && WRITTEN_KINDS.includes(m.kind) && (m.status !== "dropped" || releasedReply(m));
+    case "others":
+      return m.direction === "in" && !fromClient(m, people) && m.status !== "dropped";
+    case "automatic":
+      return AUTOMATIC_KINDS.includes(m.kind) || (m.status === "dropped" && !releasedReply(m));
+    case "attention":
+      return needsAttention(m, people, now, projectId);
+  }
+}
+
+// Whether the thread summary reads a row: mail in that was received, from
+// anyone (the couple, the Cc list, a vendor, a second photographer), and
+// Julian's written mail that went out (wentOut), his Gmail sends included.
+// Never the founding row, which is the inquiry. Held, dropped, bounced,
+// complained and not-sent rows stay out, as do the site's confirmations and
+// people notices, whose news the thread's events carry.
+export function summaryRow(
+  m: Pick<ClientMessage, "direction" | "kind" | "status"> & Partial<Pick<ClientMessage, "idempotencyKey">>,
+  people: VisibilityPeople,
+): boolean {
+  if (isFoundingRow(m, people)) return false;
+  return (m.direction === "in" && m.status === "received") || wentOut(m);
+}
+
+// The most characters a row's closed snippet shows.
+export const SNIPPET_CHARS = 140;
+
+// A web address as a snippet names it: its host, without "www.".
+function hostOf(href: string): string {
+  try {
+    return new URL(href).hostname.replace(/^www\./, "");
+  } catch {
+    return href;
+  }
+}
+
+// A message body as one line for its closed row: the quoted history mail
+// apps append taken out (stripQuoted, and any other ">" line), a link
+// written "words <address>" read as its words, any other web address as its
+// host, the spacing folded, and the whole cut to `max` characters, an
+// ellipsis included.
+export function snippetOf(text: string | null | undefined, max: number = SNIPPET_CHARS): string {
+  const raw = (text ?? "").replace(/\r\n/g, "\n");
+  const lines = (stripQuoted(raw) || raw).split("\n").filter((line) => !/^\s*>/.test(line));
+  const named = lines
+    .join(" ")
+    .replace(/(\S)\s*<(?:https?:\/\/|mailto:)[^\s<>]*>/g, "$1")
+    .replace(/<((?:https?:\/\/|mailto:)[^\s<>]*)>/g, "$1");
+  const flat = linkParts(named)
+    .map((p) => (p.href ? hostOf(p.href) : p.text))
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
 }

@@ -164,13 +164,24 @@ suspected of being exposed, and as part of a quarterly audit.
       Policies / table settings) so the anon key can't read it.
 - [ ] The portal reads the client projection (`safeSelect()` in
       `src/lib/clients.ts`) — the budget, the status history (which holds the
-      owner's notes), and inquiry context are never selected. It carries the
-      partner's address (`partner_email`) and never the Cc list
-      (`cc_emails`), which only the owner's full read (`fullSelect()`) and
-      the thread's own read (`threadSelect()` in `src/lib/messages.ts`)
-      select; the portal uses the list only on the server, to choose and
-      label the thread's rows, so it never reaches a browser. The
-      questionnaire snapshot is held out of the project list and added by the
+      owner's notes), and inquiry context are never selected, so no stage
+      move's time or note reaches the portal (the thread's stage-move events
+      are built from the owner's own read only; the stage tracker gets bare
+      statuses from `listStageFacts`). The one-project read the portal uses
+      (`projectForOwnerSelect()`) adds the questionnaire snapshot and
+      `questionnaire_at`, the time the answers came in, for the thread's
+      event; the project list and the second photographer's read never
+      select `questionnaire_at`. It carries the partner's address
+      (`partner_email`) and never the Cc list (`cc_emails`), which only the
+      owner's full read (`fullSelect()`) and the thread's own read
+      (`threadSelect()` in `src/lib/messages.ts`) select; the portal uses
+      the list only on the server, to choose and label the thread's rows,
+      so it never reaches a browser. The thread summary is saved in
+      `ai_results`, which only the owner's one-project read
+      (`detailSelect()`) selects: it is never in the portal's projection,
+      the project list or the second photographer's read, and the summary
+      is not read into any other prompt. The questionnaire snapshot is held
+      out of the project list and added by the
       single-project reads: the couple's own answers in full, and for a second
       photographer only the answers about the shoot (`shootAnswers()`). A
       second photographer reads a narrower projection
@@ -219,7 +230,8 @@ suspected of being exposed, and as part of a quarterly audit.
       a page from an allowlist in `src/lib/auth.ts`. The portal's
       (`portalReturnPath`) is the projects list, one project's page or a
       file link. The studio's (`adminReturnPath`) is the board, a project
-      (with its tab, Compose template and link entry), View as client,
+      (with its tab, Compose template, link entry and thread filter, an
+      unknown filter dropped), View as client,
       Content (with its tab and guide service), Links, or a file link; its
       query is rebuilt from those keys alone, so a board search or any other
       query text never rides in a sign-in link or a redirect. The proxy

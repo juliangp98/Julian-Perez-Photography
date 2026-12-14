@@ -6,7 +6,8 @@
 // by its canonical address, the one Blob knows the file by. An address another
 // project already lists is refused, so a leaked address can neither open that
 // file through the file route on the client's own project nor keep it from
-// being deleted with its entry. Julian is emailed about the file
+// being deleted with its entry. The entry records which of the couple
+// uploaded it (uploadedAs). Julian is emailed about the file
 // (fire-and-forget), with the partner named as the partner.
 
 export const runtime = "nodejs";
@@ -62,6 +63,7 @@ export const POST = defineRoute({
       type: type ?? "other",
       url: stored,
       uploadedBy: "client",
+      uploadedAs: owned.viewer.as,
     });
     // The partner is named as such, as the details notice names them.
     const partner = owned.viewer.as === "partner";

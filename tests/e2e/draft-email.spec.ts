@@ -2,8 +2,18 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { addMessage, newProject, patchMessage, patchProject, readMessage, stampedAddress, testStore } from "./support/test-store";
+import {
+  addMessage,
+  newProject,
+  patchMessage,
+  patchProject,
+  readMessage,
+  seedSummary,
+  stampedAddress,
+  testStore,
+} from "./support/test-store";
 import { seedEmailInquiry } from "./support/inbound";
+import { opened, openComposeBar, rowOn } from "./support/thread";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
@@ -901,7 +911,11 @@ test.describe("with the test store", () => {
     fakes,
   }) => {
     const p = await newProject(request, "Draft compose");
+    // A saved thread summary, so the counted AI calls stay the drafter's
+    // even with the tab's own first run turned on.
+    await seedSummary(p.id);
     await page.goto(`/admin/projects/${p.id}?tab=messages`);
+    await openComposeBar(page);
     const panel = page.locator("#compose");
     await expect(panel.getByRole("combobox", { name: "Email template" })).toHaveValue("");
     await expect(panel.getByText("Draft a reply with AI")).toBeVisible();
@@ -921,6 +935,7 @@ test.describe("with the test store", () => {
 
     await addMessage(p.id, { direction: "in", body: "Do you shoot film as well?", subject: "Film?" });
     await page.reload();
+    await openComposeBar(page);
     await fakes.script({ replies: ["Subject: Re: Film?\n\nHi,\n\nI do, on request.\n\nJulian"] });
     const asked = (await fakes.calls("ai")).length;
     await expect(async () => {
@@ -946,6 +961,62 @@ test.describe("with the test store", () => {
     expect(data).toEqual([
       { ai_drafted: true, body_text: "Hi,\n\nI do, on request, and I love it.\n\nJulian", subject: "Re: Film?" },
     ]);
+  });
+
+  // The thread's Reply and the drafter answer the same message: with the
+  // partner writing last, that's the partner's.
+  test("the partner wrote last: Reply is on their row, and Draft with AI answers their message", async ({
+    adminRequest: request,
+    adminPage: page,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const p = await newProject(request, "Draft partner reply", { partner: { email: partner, name: "Sam Lane" } });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(p.id, { direction: "in", subject: "Our wedding", body: "CLIENT-FIRST Is June 12 free?", sentAt: at(1) });
+    await addMessage(p.id, { direction: "out", subject: "Re: Our wedding", body: "JULIAN-ANSWER It is.", sentAt: at(2) });
+    await addMessage(p.id, {
+      direction: "in",
+      fromAddr: `Sam Lane <${partner}>`,
+      subject: "Re: Our wedding",
+      body: "PARTNER-LAST Could we add a second shooter?",
+      sentAt: at(3),
+    });
+    // A saved thread summary, so the counted AI calls stay the drafter's
+    // even with the tab's own first run turned on.
+    await seedSummary(p.id);
+
+    await page.goto(`/admin/projects/${p.id}?tab=messages`);
+    // The one Reply is in the opened part of the partner's row.
+    const reply = page.getByRole("button", { name: "Reply", exact: true });
+    await expect(reply).toHaveCount(1);
+    await expect(opened(rowOn(page, "PARTNER-LAST")).getByRole("button", { name: "Reply", exact: true })).toBeVisible();
+
+    // Reply opens the bar on the tab's own email, the cursor in the Email body
+    // box. A press before the page has woken up is lost, so it's pressed until
+    // the bar opens.
+    const toggle = page.getByRole("button", { name: "Write email", exact: true });
+    await expect(async () => {
+      await reply.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 2_000 });
+    }).toPass();
+    const panel = page.locator("#compose");
+    const body = panel.getByLabel("Email body");
+    await expect(body).toBeFocused();
+    await expect(panel.getByRole("combobox", { name: "Email template" })).toHaveValue("");
+
+    // Draft with AI answers the partner's message, in an email to both.
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    await panel.getByRole("button", { name: "Draft with AI" }).click();
+    await expect(body).toHaveValue(/Thanks for the details\./);
+    const prompts = await promptsSince(fakes, since);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatch(
+      /The partner's message being answered \(Sam\):\n"""\nPARTNER-LAST Could we add a second shooter\?\n"""/,
+    );
+    expect(prompts[0]).not.toContain("The client's message being answered");
+    expect(prompts[0]).toContain(PARTNER_RULE);
   });
 
   test("a sent AI draft is recorded as one, and never becomes a voice sample", async ({ adminRequest: request, fakes }) => {

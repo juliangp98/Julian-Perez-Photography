@@ -154,12 +154,16 @@ test("admin: sign-in returns only to a studio page, keeping only that page's own
     // The board never keeps its search, or anything else.
     ["/admin/projects?q=Smith", "/admin/projects"],
     ["/admin/projects?service=weddings&q=x", "/admin/projects"],
-    // A project keeps its tab, Compose template and link entry, in that order.
+    // A project keeps its tab, Compose template, link entry and thread filter, in that order.
     [`${project}?tab=links`, `${project}?tab=links`],
     [`${project}?doc=abc-123&q=x&compose=inquiry-reply&tab=messages`, `${project}?tab=messages&compose=inquiry-reply&doc=abc-123`],
+    [`${project}?show=client&doc=abc-123&tab=messages`, `${project}?tab=messages&doc=abc-123&show=client`],
+    [`${project}?tab=messages&show=attention`, `${project}?tab=messages&show=attention`],
     [`${project}?tab=links#top`, `${project}?tab=links`],
-    // An unknown tab, template or entry is dropped, and so is the Overview's empty tab.
-    [`${project}?tab=nope&compose=not-a-template&doc=bad_entry`, project],
+    // An unknown tab, template, entry or filter is dropped, and so is the Overview's empty tab.
+    [`${project}?tab=nope&compose=not-a-template&doc=bad_entry&show=bogus`, project],
+    [`${project}?tab=messages&show=bogus`, `${project}?tab=messages`],
+    [`${project}?tab=messages&show=`, `${project}?tab=messages`],
     [`${project}?tab=`, project],
     [`${project}?doc=${"a".repeat(64)}`, `${project}?doc=${"a".repeat(64)}`],
     [`${project}?doc=${"a".repeat(65)}`, project],
@@ -217,6 +221,13 @@ test("signed out, a studio page sends the visitor to sign in with that page and 
   // A project's Links tab comes back as that path and tab alone.
   const project = await signInFor(`/admin/projects/${PROJECT}?tab=links`);
   expect(project.query).toEqual([["from", `/admin/projects/${PROJECT}?tab=links`]]);
+
+  // The thread's filter comes back with its tab, and a filter that isn't one is dropped.
+  const filtered = await signInFor(`/admin/projects/${PROJECT}?tab=messages&show=client`);
+  expect(filtered.query).toEqual([["from", `/admin/projects/${PROJECT}?tab=messages&show=client`]]);
+  const bogus = await signInFor(`/admin/projects/${PROJECT}?tab=messages&show=bogus`);
+  expect(bogus.query).toEqual([["from", `/admin/projects/${PROJECT}?tab=messages`]]);
+  expect(bogus.location).not.toContain("bogus");
 
   // The board's search never travels on.
   const board = await signInFor("/admin/projects?q=Smith");

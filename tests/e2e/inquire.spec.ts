@@ -2,6 +2,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
+import { opened, openRow, rowOn, threadStatus } from "./support/thread";
 import {
   newProject,
   patchProject,
@@ -333,15 +334,15 @@ test.describe("a repeat inquiry without the project's link", () => {
     const held = adminPage.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: message });
     await expect(held).toContainText("Held for review");
     const confirmed = adminPage.waitForResponse((r) => r.url().endsWith("/api/admin/messages"), { timeout: 60_000 });
-    await held.getByRole("button", { name: "It's from Avery" }).click();
+    await opened(held).getByRole("button", { name: "It's from Avery" }).click();
     expect((await confirmed).status()).toBe(200);
-    await expect(adminPage.getByRole("status").filter({ hasText: "Confirmed." })).toBeVisible();
+    await expect(threadStatus(adminPage)).toHaveText("Confirmed.");
     expect(await readMessage(row.id, "status, status_detail")).toEqual({ status: "received", status_detail: "Confirmed by you." });
     expect((await lastContact(p.id)).last_in_at).toBeTruthy();
 
     const portal = await portalPage(email);
     await portal.goto(`/portal/projects/${p.id}`);
-    await expect(portal.getByRole("list", { name: "Messages" }).getByText(message)).toBeVisible();
+    await expect((await openRow(rowOn(portal, message))).getByText(message)).toBeVisible();
   });
 
   test("a repeat with the project's link, or from the client signed in, is received, its alert not held and its confirmation on the thread", async ({

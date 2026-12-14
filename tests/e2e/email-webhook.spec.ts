@@ -76,6 +76,10 @@ import {
   lastAlert,
   lastContact,
   NO_MAILBOX,
+  opened,
+  openComposeBar,
+  openingRow,
+  openRow,
   openThread,
   PDF,
   postOnPortal,
@@ -85,6 +89,7 @@ import {
   suppressedEvent,
   textOf,
   thread,
+  threadStatus,
   VENUE,
 } from "./support/thread";
 
@@ -168,7 +173,7 @@ test.describe("the thread against the test store", () => {
     const p = await startThread(adminRequest, fakes);
     await postWebhook(adminRequest, deliveryEvent("email.delivered", p.resendId));
     await openThread(adminPage, p);
-    await expect(thread(adminPage).getByText("Opening note", { exact: true })).toBeVisible();
+    await expect(opened(openingRow(adminPage)).getByText("Opening note", { exact: true })).toBeVisible();
     await expect(thread(adminPage).getByText("Delivered")).toBeVisible();
   });
 
@@ -178,6 +183,7 @@ test.describe("the thread against the test store", () => {
   test("a send from Compose shows on the thread without a reload", async ({ adminRequest, adminPage, fakes }) => {
     const p = await startThread(adminRequest, fakes);
     await openThread(adminPage, p);
+    await openComposeBar(adminPage);
     // Picking a template fills the body once the page is interactive; a pick
     // made before then is lost, so it's made again until the fill shows.
     const template = adminPage.getByRole("combobox", { name: "Email template" });
@@ -191,7 +197,9 @@ test.describe("the thread against the test store", () => {
     await adminPage.getByRole("textbox", { name: "Email body" }).fill("Following up from Compose.");
     await adminPage.getByRole("button", { name: "Send to client" }).click();
     await expect(adminPage.getByRole("status").filter({ hasText: "Sent to the client." })).toBeVisible();
-    await expect(thread(adminPage).getByText("Following up from Compose.")).toBeVisible();
+    await expect(
+      (await openRow(rowOn(adminPage, "Following up from Compose."))).getByText("Following up from Compose."),
+    ).toBeVisible();
     const sent = sentTo(await fakes.calls("resend"), p.email).at(-1);
     expect(sent?.body?.text).toBe("Following up from Compose.");
     expect(sent?.body?.subject).toBe("Second note");
@@ -246,7 +254,7 @@ test.describe("the thread against the test store", () => {
     expect(textOf(forward)).toContain(`/admin/projects/${p.id}?tab=messages`);
 
     await openThread(adminPage, p);
-    await expect(thread(adminPage).getByText("Thursday works.")).toBeVisible();
+    await expect((await openRow(rowOn(adminPage, "Thursday works."))).getByText("Thursday works.")).toBeVisible();
   });
 
   test("the same event twice files one message and forwards once", async ({ adminRequest, fakes }) => {
@@ -323,12 +331,12 @@ test.describe("the thread against the test store", () => {
     });
     expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(1);
     await openThread(adminPage, p);
-    await expect(thread(adminPage).getByText("The reply that started all this.")).toBeVisible();
+    const filed = rowOn(adminPage, "The reply that started all this.");
+    await expect((await openRow(filed)).getByText("The reply that started all this.")).toBeVisible();
     await expect(thread(adminPage).getByText("Filed from Gmail")).toBeVisible();
     // Trusted, so the forwarded block is filed as the client's own message
     // (log+ believes each block), not held whole with its "Forwarded message"
     // lines.
-    const filed = rowOn(adminPage, "The reply that started all this.");
     await expect(filed).not.toContainText("Forwarded message");
   });
 
@@ -351,15 +359,17 @@ test.describe("the thread against the test store", () => {
 
     await page.context().addCookies(await client.storageState().then((s) => s.cookies));
     await page.goto(`/portal/projects/${p.id}`);
-    const messages = page.getByRole("list", { name: "Messages" });
-    await expect(messages.getByText("Opening note", { exact: true })).toBeVisible();
-    await expect(messages.getByText("A question from the portal.")).toBeVisible();
+    await expect((await openRow(openingRow(page))).getByText("Opening note", { exact: true })).toBeVisible();
+    const question = rowOn(page, "A question from the portal.");
+    await expect((await openRow(question)).getByText("A question from the portal.")).toBeVisible();
 
     // Writing from the page itself: confirmed, and on the thread without a reload.
     await page.getByPlaceholder("Write to Julian…").fill("Can we start at four?");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("status").filter({ hasText: "Sent. I'll see it in my email too." })).toBeVisible();
-    await expect(messages.getByText("Can we start at four?")).toBeVisible();
+    await expect(
+      (await openRow(rowOn(page, "Can we start at four?"))).getByText("Can we start at four?"),
+    ).toBeVisible();
   });
 
   test("mail from julian@ is the owner's: relayed when verified, held when not, filed from log+, and the site's own is dropped", async ({
@@ -445,9 +455,9 @@ test.describe("the thread against the test store", () => {
     }
     await openThread(adminPage, p);
     const held = rowOn(adminPage, "Through Gmail.");
-    await expect(held.getByRole("button", { name: "Release to E2E" })).toBeVisible();
+    await expect(opened(held).getByRole("button", { name: "Release to E2E" })).toBeVisible();
     const twoAddresses = rowOn(adminPage, "Two addresses in one line.");
-    await expect(twoAddresses.getByRole("button", { name: "Release to E2E" })).toBeVisible();
+    await expect(opened(twoAddresses).getByRole("button", { name: "Release to E2E" })).toBeVisible();
 
     // Forwarded from julian@ to the filing address: filed, nothing sent.
     const sends = sentTo(await fakes.calls("resend"), p.email).length;
@@ -552,7 +562,8 @@ test.describe("the thread against the test store", () => {
 
     await page.context().addCookies(await client.storageState().then((s) => s.cookies));
     await page.goto(`/portal/projects/${p.id}`);
-    await expect(page.getByRole("link", { name: "https://maps.example.com/barn", exact: true })).toHaveAttribute(
+    const answer = await openRow(rowOn(page, "The lot is behind the barn"));
+    await expect(answer.getByRole("link", { name: "https://maps.example.com/barn", exact: true })).toHaveAttribute(
       "href",
       "https://maps.example.com/barn",
     );
@@ -628,7 +639,7 @@ test.describe("who wrote it", () => {
     await receive(adminRequest, fakes, p, { from: `Avery <${p.email}>`, text: "Gray but single.", authentication: GRAY });
     await openThread(adminPage, p);
     await expect(rowOn(adminPage, "One sender.")).toContainText("Avery");
-    await expect(rowOn(adminPage, "Gray but single.").getByRole("button", { name: "It's from Avery" })).toBeVisible();
+    await expect(opened(rowOn(adminPage, "Gray but single.")).getByRole("button", { name: "It's from Avery" })).toBeVisible();
     for (const text of ["Two senders.", "A padded line.", "Two From fields."]) {
       await expect(rowOn(adminPage, text)).toContainText("Held for review");
       await expect(rowOn(adminPage, text).getByRole("button", { name: /It's from/ })).toHaveCount(0);
@@ -920,7 +931,7 @@ test.describe("Julian's replies on reply+", () => {
     await portal.goto(`/portal/projects/${p.id}`);
     const messages = portal.getByRole("list", { name: "Messages" });
     for (const seen of ["A reply-all answer.", "Straight to the client.", "To the client and the venue."]) {
-      await expect(messages.getByText(seen)).toBeVisible();
+      await expect((await openRow(rowOn(portal, seen))).getByText(seen)).toBeVisible();
     }
     await expect(messages.getByText("To the venue, the thread in Bcc.")).toHaveCount(0);
     await expect(messages.getByText("To the venue, the thread in the envelope.")).toHaveCount(0);
@@ -1262,15 +1273,18 @@ test.describe("Julian's replies on reply+", () => {
 
     await openThread(adminPage, p);
     const released = adminPage.waitForResponse((r) => r.url().endsWith("/api/admin/messages"), { timeout: 60_000 });
-    await adminPage.getByRole("button", { name: "Release to E2E" }).click();
+    await opened(rowOn(adminPage, "Unverified hello.")).getByRole("button", { name: "Release to E2E" }).click();
     const first = await released;
     expect(first.status()).toBe(200);
     const went = (await first.json()) as { message: { id: string }; repeated: boolean };
     expect(went.repeated).toBe(false);
-    await expect(adminPage.getByRole("status").filter({ hasText: "Sent to E2E." })).toBeVisible();
+    await expect(threadStatus(adminPage)).toHaveText("Sent to E2E.");
     calls = await fakes.calls("resend");
     expect(sentTo(calls, p.email).at(-1)?.body?.text).toBe("Unverified hello.");
-    await expect(adminPage.getByText("Sent after review.")).toBeVisible();
+    // The refresh adds the sent copy, newest and open, and the held one,
+    // marked, closes.
+    const marked = rowOn(adminPage, "Sent after review.");
+    await expect((await openRow(marked)).getByText("Sent after review.")).toBeVisible();
 
     // Pressed again (a second tab, a double click): the same row, nothing sent.
     const again = await act(adminRequest, "release", p.id, String(row!.id));
@@ -1280,7 +1294,7 @@ test.describe("Julian's replies on reply+", () => {
 
     // The thread records it: the held copy is marked, and there's nothing left to release.
     await adminPage.reload();
-    await expect(adminPage.getByText("Sent after review.")).toBeVisible();
+    await expect((await openRow(marked)).getByText("Sent after review.")).toBeVisible();
     await expect(adminPage.getByRole("button", { name: ANY_RELEASE })).toHaveCount(0);
   });
 
@@ -1564,9 +1578,9 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
 
     await openThread(adminPage, p);
     const confirmed = adminPage.waitForResponse((r) => r.url().endsWith("/api/admin/messages"), { timeout: 60_000 });
-    await rowOn(adminPage, "Is it still on?").getByRole("button", { name: "It's from Avery" }).click();
+    await opened(rowOn(adminPage, "Is it still on?")).getByRole("button", { name: "It's from Avery" }).click();
     expect((await confirmed).status()).toBe(200);
-    await expect(adminPage.getByRole("status").filter({ hasText: "Confirmed." })).toBeVisible();
+    await expect(threadStatus(adminPage)).toHaveText("Confirmed.");
     expect(await readMessage(String(row!.id), "status, status_detail")).toMatchObject({
       status: "received",
       status_detail: "Confirmed by you.",
@@ -1578,7 +1592,7 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
 
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
-    await expect(portal.getByRole("list", { name: "Messages" }).getByText("Is it still on?")).toBeVisible();
+    await expect((await openRow(rowOn(portal, "Is it still on?"))).getByText("Is it still on?")).toBeVisible();
   });
 
   test("a held client's file is named, and once confirmed it follows to Julian; past 30 days it can't", async ({
@@ -1604,8 +1618,8 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
     expect(row?.attachments).toEqual([expect.objectContaining({ filename: "a.pdf" })]);
 
     await openThread(adminPage, p);
-    await rowOn(adminPage, "The timeline is attached.").getByRole("button", { name: "It's from Avery" }).click();
-    await expect(adminPage.getByRole("status").filter({ hasText: /^Confirmed\.$/ })).toBeVisible();
+    await opened(rowOn(adminPage, "The timeline is attached.")).getByRole("button", { name: "It's from Avery" }).click();
+    await expect(threadStatus(adminPage)).toHaveText("Confirmed.");
     calls = await fakes.calls("resend");
     const followUp = sendsUnder(calls, `alert-files-${row!.id}`);
     expect(followUp).toHaveLength(1);
@@ -1742,14 +1756,14 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
     const shotList = rowOn(adminPage, "Shot list looks good.");
     await expect(shotList).toContainText("Sam Second");
     await expect(shotList).toContainText("Not shown to the client");
-    await rowOn(adminPage, "Can I get the venue map?").getByRole("button", { name: "It's from Sam Second" }).click();
-    await expect(adminPage.getByRole("status").filter({ hasText: "Confirmed." })).toBeVisible();
+    await opened(rowOn(adminPage, "Can I get the venue map?")).getByRole("button", { name: "It's from Sam Second" }).click();
+    await expect(threadStatus(adminPage)).toHaveText("Confirmed.");
     expect((await keyed(p, held))?.status).toBe("received");
 
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
     const messages = portal.getByRole("list", { name: "Messages" });
-    await expect(messages.getByText("Opening note", { exact: true })).toBeVisible();
+    await expect((await openRow(openingRow(portal))).getByText("Opening note", { exact: true })).toBeVisible();
     await expect(messages.getByText("Shot list looks good.")).toHaveCount(0);
     await expect(messages.getByText("Can I get the venue map?")).toHaveCount(0);
   });
@@ -1788,10 +1802,11 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
     );
 
     await openThread(adminPage, p);
-    await expect(rowOn(adminPage, "No name on file.").getByRole("button", { name: `It's from ${local}` })).toBeVisible();
+    await expect(opened(rowOn(adminPage, "No name on file.")).getByRole("button", { name: `It's from ${local}` })).toBeVisible();
     // Compose still leaves the name for him to fill in. A template picked
     // before the page is interactive is lost, so it's picked again until the
     // fill shows.
+    await openComposeBar(adminPage);
     await expect(async () => {
       await adminPage.getByRole("combobox", { name: "Email template" }).selectOption({ label: "Inquiry reply" });
       await expect(adminPage.getByRole("textbox", { name: "Email body" })).toHaveValue(/^Hi \[firstName\],/, {
@@ -2219,7 +2234,7 @@ test.describe("files on relays and alerts", () => {
     expect(textOf(notice)).toContain("It's waiting for you: Resend refused it (the file list answered 404). Release it once that's fixed.");
 
     await openThread(adminPage, p);
-    await expect(rowOn(adminPage, "Behind a missing listing.").getByRole("button", { name: "Release to E2E" })).toBeVisible();
+    await expect(opened(rowOn(adminPage, "Behind a missing listing.")).getByRole("button", { name: "Release to E2E" })).toBeVisible();
     await patchMessage(String(row!.id), { sent_at: daysAgo(31) });
     await adminPage.reload();
     await expect(rowOn(adminPage, "Behind a missing listing.")).toBeVisible();
@@ -2350,7 +2365,7 @@ test.describe("files on relays and alerts", () => {
 
     await openThread(adminPage, p);
     for (const text of ["The signed form is attached.", "The plan is attached."]) {
-      await expect(rowOn(adminPage, text).getByRole("button", { name: "Release to E2E" })).toBeVisible();
+      await expect(opened(rowOn(adminPage, text)).getByRole("button", { name: "Release to E2E" })).toBeVisible();
     }
   });
 
@@ -2854,7 +2869,9 @@ test.describe("filing from Gmail (log+)", () => {
     expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(1);
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
-    await expect(portal.getByRole("list", { name: "Messages" }).getByText("Vendors load in at noon.")).toBeVisible();
+    await expect(
+      (await openRow(rowOn(portal, "Vendors load in at noon."))).getByText("Vendors load in at noon."),
+    ).toBeVisible();
   });
 
   test("mail filed from a vendor stays the owner's, named by its bare address, and Julian's filed mail shows only when it was to the client", async ({
@@ -2913,7 +2930,7 @@ test.describe("filing from Gmail (log+)", () => {
     await page.context().addCookies(await client.storageState().then((s) => s.cookies));
     await page.goto(`/portal/projects/${p.id}`);
     const messages = page.getByRole("list", { name: "Messages" });
-    await expect(messages.getByText("Your timeline is set.")).toBeVisible();
+    await expect((await openRow(rowOn(page, "Your timeline is set."))).getByText("Your timeline is set.")).toBeVisible();
     await expect(messages.getByText("Vendors load in at noon.")).toHaveCount(0);
     await expect(messages.getByText("Noon works for me.")).toHaveCount(0);
   });
@@ -3003,7 +3020,7 @@ test.describe("Julian's mail from Gmail on the thread", () => {
     const portal = await portalPage(p.email);
     await portal.goto(`/portal/projects/${p.id}`);
     const messages = portal.getByRole("list", { name: "Messages" });
-    await expect(messages.getByText("See you both Saturday.")).toBeVisible();
+    await expect((await openRow(rowOn(portal, "See you both Saturday."))).getByText("See you both Saturday.")).toBeVisible();
     await expect(messages.getByText("An unverified reply-all.")).toHaveCount(0);
   });
 

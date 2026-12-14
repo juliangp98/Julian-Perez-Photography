@@ -75,6 +75,7 @@ import {
   addressesIn,
   canRelease,
   RECEIVED_FILES_DAYS,
+  RELEASED_DETAIL,
   releaseTarget,
   STRANGER_DETAIL,
 } from "@/lib/message-visibility";
@@ -1573,7 +1574,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
   const key = `release-${held.id}`;
   const before = await findMessageByKey(held.projectId, key);
   if (before) {
-    if (held.status === "unverified") await setMessageStatus(held.id, "dropped", "Sent after review.");
+    if (held.status === "unverified") await setMessageStatus(held.id, "dropped", RELEASED_DETAIL);
     return { kind: "released", row: before, repeated: true };
   }
   if (held.status !== "unverified") return { kind: "not-found" };
@@ -1632,7 +1633,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
     note: held.statusDetail?.includes(ALERT_FRAGMENTS.imageSkipped) ? ALERT_FRAGMENTS.imageSkipped : undefined,
     recipients: { to: target.to, cc: target.cc },
   });
-  await setMessageStatus(held.id, "dropped", "Sent after review.");
+  await setMessageStatus(held.id, "dropped", RELEASED_DETAIL);
   return { kind: "released", row: await findMessageByKey(held.projectId, key), repeated: false };
 }
 

@@ -964,6 +964,8 @@ test("the owner is emailed when a client starts a project or uploads a file", as
   const fileAlert = sentTo(await fakes.calls("resend"), OWNER).at(-1);
   expect(fileAlert?.body?.subject).toMatch(/^New file on .+: Floor plan\.pdf$/);
   expect(String(fileAlert?.body?.text)).toContain(`/admin/projects/${p.id}?tab=links`);
+  const { documents } = (await readProject(p.id, "documents")) as { documents: { label: string }[] };
+  expect(documents.find((d) => d.label === "Floor plan.pdf")).toMatchObject({ uploadedBy: "client", uploadedAs: "client" });
 
   const edited = await client.post("/api/portal/update", { data: { projectId: p.id, phone: "(703) 555-0100" } });
   expect(edited.status()).toBe(200);
@@ -1105,6 +1107,9 @@ test.describe("the partner and the Cc list in the portal", () => {
     expect(String(alert?.body?.text)).toContain("The partner uploaded a file");
     expect(String(alert?.body?.text)).toContain(`${partner} (partner) added "Seating.pdf"`);
     expect(String(alert?.body?.text)).not.toContain("A client uploaded a file");
+    // The entry names the partner as its uploader, and stays the couple's.
+    const { documents } = (await readProject(p.id, "documents")) as { documents: { label: string }[] };
+    expect(documents.find((d) => d.label === "Seating.pdf")).toMatchObject({ uploadedBy: "client", uploadedAs: "partner" });
   });
 
   test("the partner's details form: no phone, their own name, the guest count and the project name, and the owner's notice names them", async ({

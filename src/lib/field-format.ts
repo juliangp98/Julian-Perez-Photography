@@ -165,6 +165,40 @@ export function studioDayOf(input: string | Date = new Date()): string {
   }).format(d);
 }
 
+// The zone's offset from UTC at a moment, in milliseconds (negative west of
+// Greenwich).
+function zoneOffset(t: number): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: STUDIO_TIME_ZONE,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(new Date(t))
+      .map((p) => [p.type, p.value]),
+  );
+  const wall = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);
+  return wall - Math.floor(t / 1000) * 1000;
+}
+
+// The last moment of a studio day (`yyyy-MM-dd`) as an ISO time, or "" for
+// a value that isn't a day: the next day's midnight in the studio's zone,
+// less a millisecond. The offset is read twice, so a day the clocks change
+// on still ends at its own midnight.
+export function studioDayEnd(day: string): string {
+  const m = day.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const midnight = Date.UTC(+m[1], +m[2] - 1, +m[3] + 1);
+  let t = midnight;
+  for (let i = 0; i < 2; i++) t = midnight - zoneOffset(t);
+  return Number.isNaN(t) ? "" : new Date(t - 1).toISOString();
+}
+
 // Today in the studio's time zone, `yyyy-MM-dd`.
 export function studioToday(): string {
   return studioDayOf(new Date());

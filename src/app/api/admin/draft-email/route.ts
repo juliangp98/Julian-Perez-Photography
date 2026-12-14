@@ -41,10 +41,10 @@ import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/cont
 import { heldUntil, holdUntilFor } from "@/lib/email/send-effects";
 import { formatHumanDate, studioToday } from "@/lib/field-format";
 import { generateText, aiEnabled, aiModel } from "@/lib/ai/ai";
-import { buildVoiceSystemPrompt } from "@/lib/ai/ai-voice";
+import { buildVoiceSystemPrompt, cut, quoted } from "@/lib/ai/ai-voice";
 import { pickVoiceSamples, voiceSection } from "@/lib/ai/voice-samples";
 import { listOwnerWriting, listProjectMessages, listThreadRows, type ThreadRead } from "@/lib/messages";
-import { fromClient, heldFromClient, isConversation, type VisibilityPeople } from "@/lib/message-visibility";
+import { heldNewest, type VisibilityPeople } from "@/lib/message-visibility";
 import { clientFirst, partnerFirst, threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
 import { personFor, projectPeople } from "@/lib/project-people";
 import {
@@ -53,6 +53,7 @@ import {
   fromPartner,
   projectAnswers,
   projectFacts,
+  replyTarget,
   withoutContacts,
 } from "@/lib/ai/project-context";
 import { SUMMARY_PARTS } from "@/lib/calls";
@@ -98,12 +99,6 @@ const CAP = {
 // The filled template guide needs no cap of its own: templates are written
 // in code, and every token in them is capped (links at CAP.link, the
 // inclusions at CAP.inclusions, the payment line at CAP.payment).
-const cut = (text: string, max: number) => {
-  const t = text.trim();
-  return t.length > max ? `${t.slice(0, max).trimEnd()}…` : t;
-};
-// Words the client wrote or Julian noted, set apart from the instructions.
-const quoted = (text: string) => ['"""', text, '"""'].join("\n");
 
 // The thread's light read. Best effort: without it a reply's subject comes
 // from clientSubject and the held check is skipped (a held message's text
@@ -115,20 +110,6 @@ async function readThread(projectId: string): Promise<ThreadRead | null> {
     Sentry.captureException(err, { tags: { route: "admin/draft-email", stage: "thread-rows" }, level: "warning" });
     return null;
   }
-}
-
-// The couple's newest message, when it's an email from the client's or the
-// partner's address that's held (heldFromClient), with nothing in the
-// conversation after it: neither the couple writing nor Julian's mail that
-// went (isConversation, the rows the client_last_contact view's last_in_at
-// and last_out_at count), so the drafter agrees with Today and the next step.
-// A Cc person's mail the couple was copied on and a people notice don't end
-// the wait. The rows are oldest first.
-function heldNewest(rows: ThreadRow[], people: VisibilityPeople): ThreadRow | undefined {
-  const newest = rows.filter((r) => fromClient(r, people)).at(-1);
-  if (!newest || !heldFromClient(newest, people)) return undefined;
-  const seen = rows.filter((r) => isConversation(r, people)).at(-1);
-  return !seen || Date.parse(newest.sentAt) > Date.parse(seen.sentAt) ? newest : undefined;
 }
 
 // The first name of whoever sent a held row: the partner's, or the client's.
@@ -171,8 +152,11 @@ export const POST = defineRoute({
     const talk = conversation(messages, people, { clientView: true });
     // The client's message is the one being answered while nothing of
     // Julian's that went to the couple has come after it, his emails from
-    // Gmail included, as Today reads it (isConversation).
-    const answering = talk.at(-1)?.direction === "in" ? talk.at(-1) : undefined;
+    // Gmail included, as Today reads it (isConversation), and the thread's
+    // Reply sits on the same row (replyTarget). A held newest message
+    // stopped a plain reply above; a template or a steer still answers the
+    // couple's last received one.
+    const answering = replyTarget(messages, people, { whileHeld: true });
     // A reply with no template, nothing to answer and no steer has nothing to
     // say: a first inquiry still waiting has its own template (which moves
     // the project on), and once Julian has answered what the client wrote,
