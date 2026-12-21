@@ -3,23 +3,30 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getSession } from "@/lib/auth-cookies";
 import { listPortalProjects, type ClientRecordSafe } from "@/lib/clients";
+import { getBookingSessionsForEmail, listBookings } from "@/lib/bookings-store";
+import { groupable, groupableBooking } from "@/lib/bookings";
 import { portalStageFacts } from "@/lib/portal-view";
 import { formatEventDate } from "@/lib/field-format";
-import { shownLabel, stageLine, stagesFor, type StageProject } from "@/lib/client-status";
+import { shownLabel, type StageProject } from "@/lib/client-status";
 import { services } from "@/lib/content";
 import { UMBRELLAS, type Umbrella } from "@/lib/types";
-import PortalBundles from "@/components/portal/PortalBundles";
+import BookingCard, { StageBar } from "@/components/portal/BookingCard";
+import PortalGrouping from "@/components/portal/PortalGrouping";
 import NewProjectForm from "@/components/forms/NewProjectForm";
-import { projectDisplayName } from "@/lib/project-name";
+import { projectDisplayName, sessionNames } from "@/lib/project-name";
 import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 
-// The portal home: a menu of the signed-in person's projects, grouped by
-// photographic category (umbrella) in the same card style as the services /
-// galleries pages. Their own projects come first, then the ones they're the
-// partner on (listPortalProjects); each opens in the role the person has on
-// it. Bundled projects are pulled into their own accent group so the linked
-// relationship is obvious; a partner sees a bundle with only the projects
-// they're on, and can link or unlink only those.
+// The portal home: a menu of the signed-in person's projects. Each booking
+// they're on comes first, as one card (BookingCard) linking to its page and
+// to each of its sessions there, in the order its first session comes in
+// listPortalProjects' (their own projects newest first, then the ones
+// they're the partner on); then the rest, grouped by photographic category
+// (umbrella) in the same card style as the services / galleries pages, each
+// opening in the role the person has on it; then the ones shared with them
+// as a second photographer. Projects whose `bundle_id` no booking names are
+// listed with the rest, in no group. Below them, the person can group their
+// own open leads into a booking, or take one out (PortalGrouping), when they
+// have something to group.
 export const metadata: Metadata = {
   title: "Your projects",
   robots: { index: false, follow: false },
@@ -34,28 +41,20 @@ const UMBRELLA_TITLE: Record<string, string> = Object.fromEntries(
 
 function ProjectCard({
   p,
-  bundled,
   stage,
 }: {
   p: ClientRecordSafe;
-  bundled?: boolean;
   // What its stage tracker reads; the card shows the same steps, small.
   stage?: StageProject;
 }) {
-  const title = projectDisplayName(p);
   const facts = stage ?? { status: p.status };
-  const { stages, closed } = stagesFor(facts);
   return (
     <Link
       href={`/portal/projects/${p.id}`}
-      className={`block rounded-lg border bg-white p-5 transition ${
-        bundled
-          ? "border-accent hover:border-foreground"
-          : "border-border hover:border-foreground"
-      }`}
+      className="block rounded-lg border border-border bg-white p-5 transition hover:border-foreground"
     >
       <div className="flex items-baseline justify-between gap-3">
-        <div className="font-serif text-xl">{title}</div>
+        <div className="font-serif text-xl">{projectDisplayName(p)}</div>
         <span className="text-[10px] uppercase tracking-widest text-accent whitespace-nowrap">
           {shownLabel(facts, p.status)}
         </span>
@@ -63,16 +62,7 @@ function ProjectCard({
       {p.eventDate && (
         <div className="mt-2 text-sm text-muted">{formatEventDate(p.eventDate)}</div>
       )}
-      {!closed && facts.status && (
-        <div className="mt-3 flex items-center gap-1" role="img" aria-label={stageLine(facts)}>
-          {stages.map((s) => (
-            <span
-              key={s.key}
-              className={`h-1 flex-1 rounded-full ${s.state === "upcoming" ? "bg-border" : "bg-accent"}`}
-            />
-          ))}
-        </div>
-      )}
+      <StageBar stage={facts} />
     </Link>
   );
 }
@@ -81,29 +71,57 @@ export default async function PortalProjectsMenuPage() {
   const session = await getSession();
   if (!session) redirect("/portal");
   const all = await listPortalProjects(session.email);
-  const facts = await portalStageFacts(all);
   // Projects the viewer owns, as the client or the partner, drive the
-  // bundle/category grouping and the owner actions; projects shared with this
-  // viewer (as a second photographer) render in their own read-only group.
+  // bookings, the category grouping and the owner actions; projects shared
+  // with this viewer (as a second photographer) render in their own
+  // read-only group.
   const projects = all.filter((p) => p.viewerRole === "owner");
   const shared = all.filter((p) => p.viewerRole === "collaborator");
 
-  // Split bundled vs. loose. Bundles render first as their own accent groups;
-  // the rest group by photographic category.
-  const bundles = new Map<string, { label: string; items: ClientRecordSafe[] }>();
-  const loose: ClientRecordSafe[] = [];
-  for (const p of projects) {
-    if (p.bundleId) {
-      const b = bundles.get(p.bundleId) ?? {
-        label: p.bundleLabel || "Bundle",
-        items: [],
-      };
-      b.items.push(p);
-      bundles.set(p.bundleId, b);
-    } else {
-      loose.push(p);
-    }
-  }
+  // The bookings among their projects, in the order each one's first session
+  // comes, each with its sessions as this person owns them, in session order.
+  const bookingRows = await listBookings(
+    projects.map((p) => p.bundleId),
+    "portal/dashboard",
+  );
+  const order = [
+    ...new Set(projects.map((p) => p.bundleId).filter((id): id is string => !!id && bookingRows.has(id))),
+  ];
+  const owned = await Promise.all(
+    order.map((id) => getBookingSessionsForEmail(bookingRows.get(id), session.email)),
+  );
+  const bookings = order
+    .map((id, i) => ({
+      id,
+      label: bookingRows.get(id)?.label ?? "",
+      sessions: owned[i].sessions,
+      // Named as the booking's page and the owner's pages name them.
+      names: sessionNames(owned[i].sessions),
+    }))
+    .filter((b) => b.sessions.length > 0);
+  const loose = projects.filter((p) => !(p.bundleId && bookingRows.has(p.bundleId)));
+  // A session read since the list (one joined meanwhile) gets its facts too.
+  const listed = new Set(all.map((p) => p.id));
+  const facts = await portalStageFacts([
+    ...all,
+    ...bookings
+      .flatMap((b) => b.sessions)
+      .filter((s) => !listed.has(s.id))
+      .map((s) => ({ id: s.id, viewerRole: "owner" as const, status: s.status })),
+  ]);
+
+  // What they may group: their bookings of open leads with no paperwork, and
+  // their other projects of the same kind.
+  const groupBookings = bookings
+    .filter((b) => groupableBooking(b.sessions))
+    .map((b) => ({
+      id: b.id,
+      label: b.label,
+      sessions: b.sessions.map((s) => ({ id: s.id, name: b.names.get(s.id) ?? "" })),
+    }));
+  const groupLoose = loose.filter(groupable).map((p) => ({ id: p.id, title: projectDisplayName(p) }));
+  const canGroup =
+    groupBookings.length + groupLoose.length >= 2 || groupBookings.some((b) => b.sessions.length >= 2);
 
   // Group loose projects by umbrella, in the canonical umbrella order.
   const byUmbrella = new Map<string, ClientRecordSafe[]>();
@@ -140,25 +158,19 @@ export default async function PortalProjectsMenuPage() {
         </div>
       ) : (
         <div className="mt-10 space-y-14">
-          {/* Bundles */}
-          {[...bundles.entries()].map(([bundleId, b]) => (
-            <div
-              key={bundleId}
-              className="rounded-lg border-2 border-accent/40 bg-accent/[0.03] p-5 lg:p-6"
-            >
-              <div className="flex items-center gap-2">
-                <span className="text-accent">↔</span>
-                <h2 className="font-serif text-2xl">{b.label}</h2>
-                <span className="text-xs uppercase tracking-[0.18em] text-muted">
-                  Bundle
-                </span>
-              </div>
-              <div className="mt-5 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {b.items.map((p) => (
-                  <ProjectCard key={p.id} p={p} bundled stage={facts.get(p.id)} />
-                ))}
-              </div>
-            </div>
+          {bookings.map((b) => (
+            <BookingCard
+              key={b.id}
+              id={b.id}
+              label={b.label}
+              sessions={b.sessions.map((s) => ({
+                id: s.id,
+                name: b.names.get(s.id) ?? "",
+                status: s.status,
+                eventDate: s.eventDate,
+                stage: facts.get(s.id) ?? { status: s.status },
+              }))}
+            />
           ))}
 
           {/* Loose projects, grouped by photographic category */}
@@ -192,16 +204,7 @@ export default async function PortalProjectsMenuPage() {
             </div>
           )}
 
-          {/* Link projects into a bundle */}
-          {projects.length >= 2 && (
-            <PortalBundles
-              projects={projects.map((p) => ({
-                id: p.id,
-                title: projectDisplayName(p),
-                bundleLabel: p.bundleLabel,
-              }))}
-            />
-          )}
+          {canGroup && <PortalGrouping bookings={groupBookings} projects={groupLoose} />}
         </div>
       )}
     </section>

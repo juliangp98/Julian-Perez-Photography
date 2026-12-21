@@ -2,7 +2,8 @@ import Button from "./Button";
 import Panel from "./Panel";
 
 // A page's closing call to action: an optional eyebrow, a serif title, a short
-// description, and pill buttons.
+// description, and pill buttons. The title is an h2 unless `level` says
+// otherwise (an h3 inside a booking session's section).
 
 export type CalloutAction = {
   label: string;
@@ -17,6 +18,7 @@ export default function CalloutCard({
   description,
   actions,
   tone = "accent",
+  level = 2,
   className = "",
   children,
 }: {
@@ -25,9 +27,11 @@ export default function CalloutCard({
   description?: React.ReactNode;
   actions?: CalloutAction[];
   tone?: "accent" | "neutral";
+  level?: 2 | 3;
   className?: string;
   children?: React.ReactNode;
 }) {
+  const Title = level === 3 ? "h3" : "h2";
   return (
     <Panel tone={tone === "accent" ? "accent" : "default"} size="lg" className={className}>
       {eyebrow && (
@@ -35,7 +39,7 @@ export default function CalloutCard({
           {eyebrow}
         </div>
       )}
-      <h2 className={`font-serif text-2xl ${eyebrow ? "mt-2" : ""}`}>{title}</h2>
+      <Title className={`font-serif text-2xl ${eyebrow ? "mt-2" : ""}`}>{title}</Title>
       {description && (
         <p className="mt-2 text-sm text-muted leading-relaxed">
           {description}

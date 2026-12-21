@@ -24,6 +24,7 @@ export default function QuestionnaireCallout({
   title,
   description,
   defaultOpen,
+  level,
 }: {
   groups?: AnswerGroup[] | null;
   rawSnapshot?: string;
@@ -31,6 +32,9 @@ export default function QuestionnaireCallout({
   title?: string;
   description?: React.ReactNode;
   defaultOpen?: boolean;
+  // The not-started card's heading level: an h3 inside a booking's session
+  // section, an h2 everywhere else.
+  level?: 2 | 3;
 }) {
   const hasGroups = !!groups && groups.length > 0;
   const submitted = hasGroups || !!rawSnapshot?.trim();
@@ -41,6 +45,7 @@ export default function QuestionnaireCallout({
     return (
       <CalloutCard
         eyebrow="Planning questionnaire"
+        level={level}
         title={title ?? "Your planning questionnaire"}
         description={description}
         actions={action ? [{ label: action.label, href: action.href }] : undefined}

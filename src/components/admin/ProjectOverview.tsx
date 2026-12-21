@@ -4,6 +4,16 @@
 // shoot, then the questionnaire with its prep brief. After the shoot, what's
 // done toward delivery. What came earlier stays below, folded. Answers held
 // for review head the questionnaire at any stage. Server-rendered.
+//
+// On a session of a booking (`booking`, bookingStepContext in
+// src/lib/bookings.ts), a session at Contract signed or later without a
+// contract of its own reads the booking's while the booking covers it
+// ("Covered by <booking>"): the contract, and the retainer and, after the
+// shoot, the invoices while it has no invoice of its own either. A session
+// with its own contract reads as a one-off does. The
+// review reads the asks across the booking (the `sent` it's given), and on a
+// session that isn't the one the review is asked on, says which one it comes
+// after while it's still to do.
 
 import Link from "next/link";
 import Panel from "@/components/ui/Panel";
@@ -19,6 +29,7 @@ import {
   type ClientStatus,
 } from "@/lib/client-status";
 import type { ClientRecordFull } from "@/lib/clients";
+import type { BookingStepContext } from "@/lib/bookings";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
 import { invoiceState, paymentMethodLabel } from "@/lib/labels";
 import { openInvoice, projectLink } from "@/lib/project-links";
@@ -61,10 +72,12 @@ export default function ProjectOverview({
   brief,
   answerGroups,
   held,
+  booking,
 }: {
   record: ClientRecordFull;
   ai: boolean;
-  // The templates already sent on this project (with the day each went out).
+  // The templates already sent on this project (with the day each went out);
+  // on a booking's session, the review and referral asks are the booking's.
   sent: ReadonlyMap<string, string>;
   // Whether the service has a planning questionnaire.
   questionnaire: boolean;
@@ -75,6 +88,8 @@ export default function ProjectOverview({
   answerGroups: AnswerGroup[] | null;
   // Questionnaire answers held for review, when there are.
   held?: HeldSet;
+  // The booking, on one of its sessions.
+  booking?: BookingStepContext;
 }) {
   const page = `/admin/projects/${record.id}`;
   // A closed project shows the stage it stopped at.
@@ -218,15 +233,31 @@ export default function ProjectOverview({
 
   const open = openInvoice(record, studioToday());
   const paidLine = open ? invoiceState(open) : invoices.length ? "Paid" : "No invoice yet";
+  // The booking's contract stands in for this session's own: at Contract
+  // signed or later, while the booking covers it and it has none of its own.
+  const coveredBy =
+    booking?.covered && rank >= statusRank("contract-signed") && !own("contract")
+      ? `Covered by ${booking.label}`
+      : undefined;
+  const contractCovered = !!coveredBy;
+  // The same for the money, while the session has no invoice of its own.
+  const moneyCovered = !!coveredBy && !invoices.length;
+  // The session the review comes after, when it isn't this one.
+  const reviewAfter = booking && !booking.review.session ? booking.review.waitingOn : undefined;
+  const reviewAsked = sent.has("review-request");
   const items: Item[] =
     phase === "booked"
       ? [
-          { label: "Contract added", done: own("contract") },
-          {
-            label: "Retainer paid",
-            done: invoices.some((d) => d.paidAt),
-            detail: invoices.length ? undefined : "No invoice yet",
-          },
+          contractCovered
+            ? { label: "Contract added", done: true, detail: coveredBy }
+            : { label: "Contract added", done: own("contract") },
+          moneyCovered
+            ? { label: "Retainer paid", done: true, detail: coveredBy }
+            : {
+                label: "Retainer paid",
+                done: invoices.some((d) => d.paidAt),
+                detail: invoices.length ? undefined : "No invoice yet",
+              },
           {
             label: "How they'll pay",
             done: !!record.paymentMethod,
@@ -244,8 +275,14 @@ export default function ProjectOverview({
           { label: "Highlights added", done: own("highlights") },
           { label: "Gallery added", done: own("gallery") },
           { label: "Gallery email sent", done: sent.has("gallery-delivery") },
-          { label: "Invoices paid", done: invoices.length > 0 && !unpaid.length, detail: paidLine },
-          { label: "Review asked for", done: sent.has("review-request") },
+          moneyCovered
+            ? { label: "Invoices paid", done: true, detail: coveredBy }
+            : { label: "Invoices paid", done: invoices.length > 0 && !unpaid.length, detail: paidLine },
+          {
+            label: "Review asked for",
+            done: reviewAsked,
+            detail: !reviewAsked && reviewAfter ? `After ${reviewAfter}` : undefined,
+          },
         ];
 
   return (

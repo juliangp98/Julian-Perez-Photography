@@ -26,6 +26,8 @@
 // received their words. With `cc` (Compose has someone in Cc), the tokens are the
 // unkeyed set (emailTokens with keyed: false), so the draft's form links
 // carry no key and its questionnaire lines don't promise a filled-in form.
+// On a booking's session, the gallery email asks for a review only on the
+// booking's review session (galleryAsksReview), as Compose fills it.
 //
 // Links reach the prompt as markers ("[[proposal]]"), never as addresses. A
 // registry built for each request (src/lib/email/link-markers.ts) holds the
@@ -48,7 +50,8 @@ import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getClientFull } from "@/lib/clients";
 import { formKey } from "@/lib/form-key";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
-import { emailTokens } from "@/lib/email/email-tokens";
+import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
+import { bookingOf } from "@/lib/bookings-store";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import {
   cutMarked,
@@ -233,8 +236,10 @@ export const POST = defineRoute({
 
     const origin = originOf(req);
     const today = studioToday();
+    // On a booking's session, whether its gallery email asks for the review.
+    const view = record.bundleId ? await bookingOf(record, "admin/draft-email") : null;
     const [filled, settings, service, portfolios] = await Promise.all([
-      emailTokens(record, origin, { keyed: !data.cc }),
+      emailTokens(record, origin, { keyed: !data.cc, reviewSession: galleryAsksReview(record, view) }),
       getSiteSettings(),
       record.serviceType ? getAnyService(record.serviceType) : undefined,
       getVisiblePortfolios(),

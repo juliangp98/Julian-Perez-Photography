@@ -17,6 +17,7 @@ import {
   prefillableFieldIds,
 } from "@/lib/questionnaire-bundles";
 import { serviceNoun } from "@/lib/project-name";
+import { BOOKING_FORM_OMITS } from "@/lib/bookings";
 import { PLAN_PDF_ROUTE, planPdfFor } from "@/lib/plan-pdfs";
 import { thankYouCalls } from "@/lib/project-links";
 import { referralDetailPrompt } from "@/lib/referral";
@@ -36,9 +37,13 @@ type QuestionnaireCalls = Pick<
 
 type Status = "idle" | "submitting" | "success" | "error";
 type FormState = Record<string, Value>;
-// A bundle sibling's keyed link, by service, as the route answers a trusted
-// submit with it.
+// A sibling's keyed link, by service, as the route answers a trusted submit
+// with it: a bundle sibling's, or on a booking's session another of its
+// sessions', in the order to offer them.
 type SiblingKeys = Record<string, { project: string; key: string }>;
+// The answers a sibling link never carries: the package and the date name
+// this session's, not the sibling's.
+const NOT_CARRIED = new Set(["package", "eventDate"]);
 
 // Whether two email answers are the same address, as typed in any case.
 function sameEmail(a: unknown, b: unknown): boolean {
@@ -71,6 +76,7 @@ export default function QuestionnaireForm({
   calls,
   projectId,
   formKey,
+  bookingForm = false,
   aiEnabled = false,
 }: {
   questionnaire: Questionnaire;
@@ -85,6 +91,11 @@ export default function QuestionnaireForm({
   // That link's `?key=`, posted beside the project's id: with the project's
   // own key the answers are trusted there (src/lib/form-key.ts).
   formKey?: string;
+  // Opened as a booking's session's keyed form, which leaves out the package
+  // and "Related sessions" (the page passes the questionnaire without them):
+  // posted with the answers and the plan PDF requests, so they're checked
+  // the same way.
+  bookingForm?: boolean;
   // Whether to offer the "Help me write this" assist on textarea fields.
   aiEnabled?: boolean;
 }) {
@@ -107,6 +118,9 @@ export default function QuestionnaireForm({
   // The keyed links of the bundle siblings, by service, after a trusted
   // submit.
   const [siblingKeys, setSiblingKeys] = useState<SiblingKeys>({});
+  // Whether those are a booking's other sessions (the route says so): then
+  // they're the only links offered, none included.
+  const [bookingSiblings, setBookingSiblings] = useState(false);
   // Whether the confirmation email went out with the plan PDF attached.
   const [planEmailed, setPlanEmailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -162,7 +176,12 @@ export default function QuestionnaireForm({
         }
       }
       if (draft) {
-        const restored = draft;
+        // A booking's session's form leaves the package and "Related
+        // sessions" out, so a draft's answers to them (from the public form,
+        // or from before the session joined a booking) never steer it.
+        const restored = bookingForm
+          ? Object.fromEntries(Object.entries(draft).filter(([id]) => !BOOKING_FORM_OMITS.includes(id)))
+          : draft;
         // Mount-only localStorage hydration — state can't be seeded during SSR
         // without a hydration mismatch, so the one-time post-mount set is the
         // sanctioned pattern here.
@@ -359,6 +378,7 @@ export default function QuestionnaireForm({
           answers: payload,
           project: projectId,
           key: formKey,
+          ...(bookingForm ? { bookingForm: true } : {}),
         }),
       });
       if (!res.ok) {
@@ -370,10 +390,12 @@ export default function QuestionnaireForm({
         applied?: boolean;
         planEmailed?: boolean;
         siblings?: unknown;
+        booking?: boolean;
       };
       setAttached(!!data.attachedToProject);
       setWithJulian(data.applied === false);
       setSiblingKeys(siblingKeysOf(data.siblings));
+      setBookingSiblings(data.booking === true);
       setPlanEmailed(data.planEmailed === true);
       setSubmittedAnswers(payload);
       setStatus("success");
@@ -390,8 +412,19 @@ export default function QuestionnaireForm({
 
   // The questionnaire's plan PDF (its label and filename), when it has one.
   // The plan table in src/lib/plan-pdfs.ts lists them; PLAN_PDF_ROUTE renders
-  // one for Preview and Download.
+  // one for Preview and Download, from the answers, the form's link (which
+  // tells a booking's session's keyed form) and whether the form is that one.
   const pdfPlan = planPdfFor(questionnaire.slug);
+  const planPdfBody = useCallback(
+    (answers: Record<string, Value>) => ({
+      service: questionnaire.slug,
+      answers,
+      project: projectId,
+      key: formKey,
+      ...(bookingForm ? { bookingForm: true } : {}),
+    }),
+    [questionnaire.slug, projectId, formKey, bookingForm],
+  );
 
   // Cross-prefill into bundle siblings is computed in the success block below
   // (see `src/lib/questionnaire-bundles.ts`).
@@ -431,10 +464,7 @@ export default function QuestionnaireForm({
       const res = await fetch(PLAN_PDF_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          service: questionnaire.slug,
-          answers: payload,
-        }),
+        body: JSON.stringify(planPdfBody(payload)),
       });
       if (!res.ok) {
         // The route's own reason (an answer that's too long, say), when it
@@ -456,7 +486,7 @@ export default function QuestionnaireForm({
     } finally {
       setPreviewLoading(false);
     }
-  }, [visibleSections, state, pdfPlan, questionnaire]);
+  }, [visibleSections, state, pdfPlan, questionnaire, planPdfBody]);
 
   const downloadPdf = useCallback(async () => {
     if (!submittedAnswers || !pdfPlan) return;
@@ -468,10 +498,7 @@ export default function QuestionnaireForm({
       const res = await fetch(PLAN_PDF_ROUTE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          service: questionnaire.slug,
-          answers: submittedAnswers,
-        }),
+        body: JSON.stringify(planPdfBody(submittedAnswers)),
       });
       if (!res.ok) {
         // Attempt to parse the JSON envelope (`{ error }`) for a
@@ -497,31 +524,34 @@ export default function QuestionnaireForm({
     } finally {
       setPdfDownloading(false);
     }
-  }, [pdfPlan, questionnaire.slug, submittedAnswers]);
+  }, [pdfPlan, planPdfBody, submittedAnswers]);
 
   if (status === "success") {
     const [firstCall, ...otherCalls] = thankYouCalls(questionnaire.slug, calls);
     // The project the form was opened for, when the answers were applied to
     // it (an email other than the project's lands them on another).
     const projectPage = attached && project ? `/portal/projects/${project}` : undefined;
-    // Cross-prefill into bundle siblings: each sibling button carries every
-    // answer that sibling's form also asks for \u2014 the intersection of what was
+    // Cross-prefill into siblings: each sibling button carries every answer
+    // that sibling's form also asks for \u2014 the intersection of what was
     // answered and what the target asks, matched by canonical field id. No
     // per-pair field list; the harmonized IDs across questionnaires make it work
-    // (file uploads are excluded since they can't ride a query string). After
-    // a trusted submit, a sibling the address has a project for links to that
-    // project's keyed form, which opens with what the project knows; its
-    // package, another service's, isn't carried.
+    // (file uploads are excluded since they can't ride a query string). The
+    // package and the date are never carried (NOT_CARRIED). After a trusted
+    // submit, a sibling the address has a project for links to that
+    // project's keyed form, which opens with what the project knows. On a
+    // booking's session the siblings are the booking's other sessions the
+    // route answered, alone; elsewhere, the bundle's services.
     const answers = submittedAnswers;
+    const siblings = bookingSiblings ? Object.keys(siblingKeys) : bundleSiblings(questionnaire.slug);
     const siblingLinks = answers
-      ? bundleSiblings(questionnaire.slug).map((sib) => {
+      ? siblings.map((sib) => {
           const fields = prefillableFieldIds(sib);
           const keyed = siblingKeys[sib];
           const params = new URLSearchParams();
           for (const [id, value] of Object.entries(answers)) {
             // Contact details never ride in an address, where logs keep them.
             if (!fields.has(id) || /email|phone/i.test(id)) continue;
-            if (keyed && id === "package") continue;
+            if (NOT_CARRIED.has(id)) continue;
             if (typeof value === "string" && value) {
               params.set(id, value);
             } else if (Array.isArray(value)) {
@@ -592,7 +622,9 @@ export default function QuestionnaireForm({
         </Panel>
         {siblingLinks.length > 0 && (
           <Panel className="mt-6">
-            <p className="text-sm font-medium">Booking more than one session?</p>
+            <p className="text-sm font-medium">
+              {bookingSiblings ? "Your other sessions" : "Booking more than one session?"}
+            </p>
             <p className="mt-1 mb-3 text-xs text-muted">
               Continue into a matching questionnaire. The details you just
               shared arrive prefilled, so you won&rsquo;t retype them.

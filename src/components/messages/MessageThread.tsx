@@ -75,7 +75,11 @@ import ThreadStatus from "./ThreadStatus";
 // The couple see only what passed between them (the server already filters
 // that), with no actions and no badges: "You" on the reader's own rows, the
 // other of the couple by first name, a Cc person by address, Julian as
-// "Julian".
+// "Julian". On a booking's page the couple's thread holds every session's
+// rows (bookingThreadItems in src/lib/portal-view.ts): each row is named and
+// its links read by its own session's people and words (`peopleOf`,
+// `wordsOf`), and with two or more sessions the session's name follows the
+// time of each row and event.
 //
 // Both views draw a row's body alike (messageBody): what was written as HTML
 // (a Compose send, a portal post, mail from a mail client) as it was
@@ -178,9 +182,11 @@ export default function MessageThread({
   clientLabel,
   clientEmail,
   people: peopleProp,
+  peopleOf,
   viewerEmail,
   studio = [],
-  words,
+  words: wordsProp,
+  wordsOf,
   owner,
 }: {
   // The thread's rows, messages and events, newest first, already filtered
@@ -200,6 +206,9 @@ export default function MessageThread({
   // each row and who it went to. The couple's view draws the To and Cc line
   // only when they're given.
   people?: People;
+  // A thread of several projects (a booking's sessions): each row's
+  // project's people, in place of `people`, by the project its item names.
+  peopleOf?: (projectId: string) => People | undefined;
   // The couple's view: the address the reader signed in with, whose own rows
   // read "You".
   viewerEmail?: string;
@@ -210,6 +219,9 @@ export default function MessageThread({
   // src/lib/project-links.ts): such a link shows no host beside it, and in
   // a row kept as text it reads these words.
   words?: SiteWords;
+  // A thread of several projects: each row's project's words, in place of
+  // `words`.
+  wordsOf?: (projectId: string) => SiteWords | undefined;
   // For the owner's view: the project, its people (the client, the partner,
   // the Cc list and the second photographers) and the time the page was
   // drawn, for the release and confirm buttons and the badges, and the
@@ -217,7 +229,12 @@ export default function MessageThread({
   // they were read).
   owner?: { projectId: string; people: ThreadPeople; now: number; targets?: MoveTarget[] };
 }) {
-  const people: People = owner?.people ?? peopleProp ?? { client: { email: clientEmail ?? "" } };
+  const onePeople: People = owner?.people ?? peopleProp ?? { client: { email: clientEmail ?? "" } };
+  // A row's people and words: its own project's on a thread of several.
+  const peopleAt = (projectId?: string) => (projectId && peopleOf?.(projectId)) || onePeople;
+  const wordsAt = (projectId?: string) => (projectId && wordsOf ? wordsOf(projectId) : wordsProp);
+  // Whether the couple's view has the people to draw a To and Cc line from.
+  const peopleGiven = !!peopleProp || !!peopleOf;
   // Every target as the Move list shows it, once, for the rows that can go
   // anywhere; a portal post or an inquiry gets its writer's alone.
   const targets = owner?.targets;
@@ -229,7 +246,9 @@ export default function MessageThread({
   // The newest message shown starts open.
   const newestId = items.find((item) => item.type === "message")?.message.id;
 
-  const row = (m: ClientMessage) => {
+  const row = (m: ClientMessage, projectId?: string, session?: string) => {
+    const people = peopleAt(projectId);
+    const words = wordsAt(projectId);
     const fromStudio = m.direction === "out";
     // Incoming mail the couple's portal doesn't show, and his own mail
     // that went out but that they can't see.
@@ -248,7 +267,7 @@ export default function MessageThread({
     // The couple's view draws the line once it's given the project's
     // people, so a name is never read from a client-only stand-in.
     const recipients =
-      viewer === "owner" || peopleProp
+      viewer === "owner" || peopleGiven
         ? recipientLabels(
             m.toAddr,
             m.ccAddr,
@@ -267,16 +286,17 @@ export default function MessageThread({
     const attention = !!owner && needsAttention(m, owner.people, owner.now, owner.projectId);
     const isReply = !!owner && replyId === m.id;
     const body = messageBody(m, words);
+    const when = formatDateTime(m.sentAt);
     return (
       <ThreadRow
-        key={m.id}
+        key={projectId ? `${projectId}:${m.id}` : m.id}
         open={m.id === newestId || isReply || releasable || confirmable}
         outgoing={fromStudio}
         dropped={m.status === "dropped"}
         who={who}
         kind={viewer === "owner" ? KIND[m.kind] : undefined}
         notToClient={notToClient}
-        when={formatDateTime(m.sentAt)}
+        when={session ? `${when} · ${session}` : when}
         status={
           viewer !== "owner" ? undefined : attention ? (
             <Badge tone={status.tone === "bad" ? "bad" : "warn"}>{status.label}</Badge>
@@ -345,9 +365,13 @@ export default function MessageThread({
       <ol id={LIST_ID} className="space-y-3" aria-label="Messages">
         {items.map((item) =>
           item.type === "message" ? (
-            row(item.message)
+            row(item.message, item.projectId, item.session)
           ) : (
-            <EventRow key={`event-${item.event.id}`} event={item.event} />
+            <EventRow
+              key={item.projectId ? `${item.projectId}:${item.event.id}` : `event-${item.event.id}`}
+              event={item.event}
+              session={item.session}
+            />
           ),
         )}
       </ol>

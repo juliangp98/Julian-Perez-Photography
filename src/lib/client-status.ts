@@ -147,6 +147,10 @@ export type StageProject = {
   // (shootPassed): their status reads Captured and their tracker moves to
   // Editing.
   shot?: boolean;
+  // The studio day the review request went out, by email or noted as sent
+  // ("" when the log gives no day), for a booking's review session
+  // (reviewSession in src/lib/bookings.ts).
+  reviewAskedOn?: string;
 };
 
 // The status a client's page shows: Booked's while the date is still being

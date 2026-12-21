@@ -1,7 +1,10 @@
 // What sending a pipeline email does to its project: the status it moves to,
 // the follow-up it sets, the date hold it starts. Pure, so the send route,
 // the Compose panel's tokens and the specs all work from the same rules; the
-// route applies the plan once the email has gone.
+// route applies the plan once the email has gone. On a booking's session, a
+// follow-up after the event (the review request's anniversary email) is the
+// booking's: planned from its last date, and it clears the one another
+// session holds (applySendEffects in apply-send.ts).
 
 import { EMAIL_TEMPLATES, type EmailTemplate } from "./email-pipeline";
 import {
@@ -11,6 +14,14 @@ import {
 } from "../client-status";
 import { formatHumanDate, shiftDay } from "../field-format";
 import { statusTitle } from "../labels";
+import {
+  bookingAnniversary,
+  holdsAnniversary,
+  sameBooking,
+  type BookingSession,
+  type BookingView,
+} from "../bookings";
+import { sessionName, sessionNames } from "../project-name";
 
 // The parts of a project the rules read.
 export type SendEffectsProject = {
@@ -49,7 +60,30 @@ export type SendEffectsPlan = {
   clearFollowUp?: boolean;
   // Start a date hold running to this day.
   hold?: string;
+  // The other sessions of the booking whose anniversary email the follow-up
+  // replaces, by name: set only when it sets one.
+  clearsAnniversaryOn?: string[];
 };
+
+// What a send on a booking's session reads of its booking: the day its
+// anniversary is planned from (the latest event day among its live
+// sessions), and the other sessions of the same booking holding the
+// anniversary email, by name.
+export type SendEffectsBooking = { anniversaryFrom?: string; others: string[] };
+
+// The booking's part of a send on one of its sessions (planSendEffects'
+// `booking`), worked out within the same booking (sameBooking), with the
+// sessions named as the booking names them (sessionNames).
+export function sendEffectsBooking(session: BookingSession, view: BookingView): SendEffectsBooking {
+  const members = sameBooking(session, view.sessions);
+  const names = sessionNames(view.sessions);
+  return {
+    anniversaryFrom: bookingAnniversary(members),
+    others: members
+      .filter((s) => s.id !== session.id && holdsAnniversary(s))
+      .map((s) => names.get(s.id) ?? sessionName(s)),
+  };
+}
 
 const isClosed = (status?: string) =>
   CLIENT_STATUS_TERMINAL.includes(status as ClientStatus);
@@ -87,11 +121,12 @@ export function holdUntilFor(
 }
 
 // What sending `template` on `project` today does. `today` is the studio's
-// calendar day; `holdDays` the service's hold, when it has one.
+// calendar day; `holdDays` the service's hold, when it has one; `booking`
+// the booking's part on one of its sessions (sendEffectsBooking).
 export function planSendEffects(
   template: EmailTemplate,
   project: SendEffectsProject,
-  { today, holdDays }: { today: string; holdDays?: number },
+  { today, holdDays, booking }: { today: string; holdDays?: number; booking?: SendEffectsBooking },
 ): SendEffectsPlan {
   const plan: SendEffectsPlan = {};
 
@@ -118,14 +153,17 @@ export function planSendEffects(
   }
 
   // A follow-up that would land in the past (an anniversary of a long-ago
-  // event, say) isn't set.
+  // event, say) isn't set. On a booking, a follow-up after the event counts
+  // from the booking's last date, so with no dated session none is set, and
+  // the anniversary email another session holds is cleared for it.
   const f = template.followUp;
   if (f) {
-    const at =
-      "days" in f
-        ? shiftDay(today, { days: f.days })
-        : shiftDay(project.eventDate ?? "", { months: f.monthsAfterEvent });
-    if (at && at >= today) plan.followUp = { at, note: f.note };
+    const event = booking ? (booking.anniversaryFrom ?? "") : (project.eventDate ?? "");
+    const at = "days" in f ? shiftDay(today, { days: f.days }) : shiftDay(event, { months: f.monthsAfterEvent });
+    if (at && at >= today) {
+      plan.followUp = { at, note: f.note };
+      if (booking && "monthsAfterEvent" in f && booking.others.length) plan.clearsAnniversaryOn = booking.others;
+    }
   }
 
   if (
@@ -160,7 +198,15 @@ export function planEffectsLine(plan?: SendEffectsPlan): string {
     parts.push(`sets a follow-up for ${formatHumanDate(plan.followUp.at)}`);
   }
   if (plan.clearFollowUp) parts.push("clears the follow-up it settles");
-  return parts.length ? `Sending this ${listOf(parts)}.` : "";
+  const line = parts.length ? `Sending this ${listOf(parts)}.` : "";
+  const clears = plan.followUp && plan.clearsAnniversaryOn?.length ? plan.clearsAnniversaryOn : [];
+  return [line, clears.length ? `It clears the anniversary email on ${listOf(clears)}.` : ""].filter(Boolean).join(" ");
+}
+
+// The anniversary emails a send cleared on the booking's other sessions, in
+// a line after what it moved (Compose's sent line, Already sent's).
+export function anniversaryClearedLine(names?: string[]): string {
+  return names?.length ? `Anniversary email cleared on ${listOf(names)}.` : "";
 }
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -194,7 +240,9 @@ export function templateEffectsLine(
 }
 
 // What applying a send meant to change but couldn't, in a line after `lead`
-// ("The email went", "Noted"), for Compose and Already sent alike.
+// ("The email went", "Noted"), for Compose and Already sent alike. An entry
+// the map doesn't name reads as written ("the anniversary email on
+// <session>").
 const NOT_MOVED: Record<string, string> = {
   status: "the status",
   hold: "the date hold",

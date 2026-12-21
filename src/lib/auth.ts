@@ -31,14 +31,16 @@ export type SessionClaims = { email: string };
 // A magic link may also carry the portal page to open after signing in.
 export type MagicClaims = SessionClaims & { next?: string };
 
-// A project's id in a path (record-id.ts).
+// A project's id in a path (record-id.ts). A booking's id has the same
+// shape.
 const PROJECT_ID = RECORD_ID_PATTERN;
 
 // The pages sign-in may return to: the projects list, one project's page by its
-// id, and one of a project's files (/files/<id>/<key>, the file route's own
-// key pattern). Same-origin paths only, anchored, with no query.
+// id, one booking's page by its id, and one of a project's files
+// (/files/<id>/<key>, the file route's own key pattern). Same-origin paths
+// only, anchored, with no query and no fragment.
 const RETURN_PATH = new RegExp(
-  `^(?:/portal/(?:dashboard|projects/${PROJECT_ID})|/files/${PROJECT_ID}/${FILE_KEY_PATTERN})$`,
+  `^(?:/portal/(?:dashboard|projects/${PROJECT_ID}|bookings/${PROJECT_ID})|/files/${PROJECT_ID}/${FILE_KEY_PATTERN})$`,
 );
 
 // A page to return to after signing in, or nothing: no query, no other host,

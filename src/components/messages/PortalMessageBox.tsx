@@ -11,14 +11,18 @@ import { parseRich, textOf, textToHtml } from "@/lib/rich-text";
 // The client's side of the thread: write to Julian from the portal, with the
 // same formatting toolbar as Compose. The post is the editor's HTML, which
 // the route cleans and derives the text from. It lands on the project's
-// thread and in his inbox.
+// thread and in his inbox. On a booking's page the box is the booking's: it
+// posts the booking's id beside its current session's (`projectId`), and the
+// route files it on the session that's current when it's sent.
 export default function PortalMessageBox({
   projectId,
+  bookingId,
   aiEnabled,
   service,
   assistContext,
 }: {
   projectId: string;
+  bookingId?: string;
   aiEnabled: boolean;
   service?: string;
   assistContext: AssistContext;
@@ -46,7 +50,7 @@ export default function PortalMessageBox({
     const res = await fetch("/api/portal/messages", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId, bodyHtml: body }),
+      body: JSON.stringify({ projectId, ...(bookingId ? { bookingId } : {}), bodyHtml: body }),
     }).catch(() => null);
     if (res?.ok) {
       setBody("");

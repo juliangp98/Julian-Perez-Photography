@@ -11,7 +11,9 @@
 // whether it left and why not. Once it has gone, the template it started from
 // moves the project on: its status, its next follow-up, the date hold
 // (applySendEffects in src/lib/email/apply-send.ts). The response says what
-// moved.
+// moved, a review request's anniversary email cleared from the booking's
+// other sessions included. A template for a booking's sessions alone
+// (bookingOnly) is refused on a one-off with 422, and nothing goes.
 //
 // `keep` names Cc addresses to save on the project once the email has gone,
 // each through savePeople (src/lib/email/people-change.ts) under its own key
@@ -55,7 +57,8 @@ import { CC_MAX } from "@/lib/people-limits";
 import { peopleRefusal, projectPeople, threadRecipients } from "@/lib/project-people";
 import { withoutFormKey } from "@/lib/project-links";
 import { EMAIL_TEMPLATES, unfilledParts } from "@/lib/email/email-pipeline";
-import { applySendEffects } from "@/lib/email/apply-send";
+import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
+import { BOOKING_REFUSAL } from "@/lib/bookings";
 import { ownerAddress } from "@/lib/email/notify";
 import { sendEmail, EmailError, describeEmailFailure, type SendResult } from "@/lib/email/send";
 import { peopleNames, threadSubject } from "@/lib/email/thread-mail";
@@ -142,6 +145,12 @@ export const POST = defineRoute({
     const record = await getClientFull(projectId);
     if (!record) return apiError(404, "That project wasn't found.");
     if (!record.email) return apiError(409, "No email on file for this client.");
+    // The template it started from: one for a booking's sessions goes only
+    // on a session of a booking.
+    const template = EMAIL_TEMPLATES.find((t) => t.id === templateId);
+    if (template && (await bookingOnlyRefused(record, template, "admin/send-email"))) {
+      return apiError(422, BOOKING_REFUSAL.bookingOnly);
+    }
     const settings = await getSiteSettings();
 
     // Who it goes to, from the record: To the client and the partner, Cc this
@@ -287,7 +296,6 @@ export const POST = defineRoute({
 
     // The email has gone either way; a project that couldn't be updated is
     // reported, not surfaced as a failed send.
-    const template = EMAIL_TEMPLATES.find((t) => t.id === templateId);
     if (!template) return { ok: true, sent: true, id, subject, ...sentTo };
     const { moved, notMoved } = await applySendEffects(record, template, {
       note: `${template.name} sent`,

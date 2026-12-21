@@ -118,12 +118,15 @@ export async function formAlertReply(
 }
 
 // What a questionnaire's alert says about answers that came without the
-// project's link: `held` opens the alert on answers held for review, `filled`
-// on answers that only filled a project that had none, and `footer` joins the
-// reply+ footer of a held set, since whoever sent it may not be on the
-// project.
+// project's link: `held` opens the alert on answers held for review,
+// `bookingHeld` on answers held on a booking's session (always held there,
+// answers or not), `filled` on answers that only filled a project that had
+// none, and `footer` joins the reply+ footer of a held set, since whoever
+// sent it may not be on the project.
 export const KEYLESS_ANSWERS = {
   held: "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.",
+  bookingHeld:
+    "These answers came without the session's link, so they're held. On a booking they're never filled in without it. Accept them onto the right session, or Discard them.",
   filled: "These came without the project's link, so they only filled empty fields and the status didn't move.",
   footer: "They came without the link, so whoever sent them may not be who a reply reaches.",
 } as const;

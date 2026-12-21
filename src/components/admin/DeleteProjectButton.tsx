@@ -4,7 +4,10 @@
 // detail page. Two-step with a type-to-confirm gate so it can't fire by
 // accident. On success it returns to the projects list; on a failure it stays
 // on the project and shows the route's message (a file that couldn't be
-// deleted keeps the project, so deleting again retries).
+// deleted keeps the project, so deleting again retries). On a session of a
+// booking (`booking`) the warning says it leaves the booking, or, when that
+// leaves the booking bare, that the booking ends with it and, with notes on
+// it, that they go too.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -17,9 +20,13 @@ const FAILED = "Couldn't delete. Try again.";
 export default function DeleteProjectButton({
   projectId,
   projectName,
+  booking,
 }: {
   projectId: string;
   projectName: string;
+  // The booking it's a session of: its name, whether deleting this session
+  // ends it, and whether it has notes.
+  booking?: { label: string; ends: boolean; notes: boolean };
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
@@ -57,11 +64,17 @@ export default function DeleteProjectButton({
     );
   }
 
+  const leaves = !booking
+    ? ""
+    : booking.ends
+      ? ` ${booking.label} ends with it.${booking.notes ? " Its notes are deleted." : ""}`
+      : ` It leaves ${booking.label}.`;
+
   return (
     <Panel tone="danger">
       <p className="text-sm">
         This permanently deletes <strong>{projectName}</strong>
-        {" and the files stored with it. It can’t be undone. Type "}
+        {` and the files stored with it. It can’t be undone.${leaves} Type `}
         <code className="font-mono">DELETE</code>
         {" to confirm."}
       </p>

@@ -4,7 +4,10 @@
 // (src/lib/email/people-change.ts), which refuses an address that can't take
 // the role, tells the client about a new partner or Cc address, and notes the
 // change in the activity log. `key` is made per action in the browser, so a
-// retried change never emails the client twice.
+// retried change never emails the client twice. On a session of a booking
+// the partner is every session's: savePeople checks the address against
+// each session's people and changes it on all of them or none, answering 409
+// when the booking's people changed since the project was read here.
 //
 // `invite-partner` emails the partner saved now a one-click sign-in link to
 // the couple's project (20 minutes), from the alerts sender, with the
@@ -13,7 +16,8 @@
 // link is minted for the saved one. A repeat under the same key reads as
 // sent. Nothing changes on the project, and the client isn't emailed.
 //
-// Before the people SQL every action answers 503.
+// Before the people SQL every action answers 503, and a booking's partner
+// change before the bookings SQL.
 
 export const runtime = "nodejs";
 

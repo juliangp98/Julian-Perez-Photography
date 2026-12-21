@@ -10,6 +10,15 @@ import { heldUntil } from "@/lib/email/send-effects";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { EmailToken } from "@/lib/email/email-pipeline";
 import { LINK_TOKENS } from "@/lib/email/link-markers";
+import {
+  bookingDay,
+  reviewSession as reviewSessionOf,
+  sameBooking,
+  sessionLive,
+  type BookingSession,
+  type BookingView,
+} from "@/lib/bookings";
+import { statusRank } from "@/lib/client-status";
 
 // The questionnaire's link marker, as the questionnaire line holds it.
 const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
@@ -29,10 +38,16 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // whose links carry no key and whose questionnaire lines don't promise a
 // filled-in form. The key stays with the couple, since it can't be taken
 // back once sent.
+//
+// `reviewSession` says whether the gallery email on this project asks for a
+// review (galleryAsksReview, below): always on a one-off (the default), and
+// on a booking only on its review session, since the asks go once per
+// booking. Without it the gallery email's review paragraph is left out
+// (OPTIONAL_PARAGRAPH_TOKENS in email-pipeline.ts).
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
-  { keyed = true }: { keyed?: boolean } = {},
+  { keyed = true, reviewSession = true }: { keyed?: boolean; reviewSession?: boolean } = {},
 ): Promise<Record<EmailToken, string | undefined>> {
   const [settings, service, portfolios] = await Promise.all([
     getSiteSettings(),
@@ -60,6 +75,8 @@ export async function emailTokens(
     bookingUrl: `${origin}/book`,
     discoveryCallUrl: settings.calls.discoveryCall.url,
     reviewUrl: settings.googleProfileUrl,
+    // The review ask in the gallery email: only where the review is asked.
+    galleryReviewUrl: reviewSession ? settings.googleProfileUrl : undefined,
     proposalUrl: links.proposalUrl,
     contractUrl: links.contractUrl,
     invoiceUrl: links.invoiceUrl,
@@ -107,4 +124,22 @@ export async function emailTokens(
     // film, the planning call otherwise.
     planningCallUrl: planningCallFor(record.serviceType, settings.calls).url || undefined,
   };
+}
+
+// Whether the gallery email on a project asks for a review: always on a
+// one-off (no booking), and on a booking's session only when it is the
+// review session (reviewSession in src/lib/bookings.ts) as the email leaves
+// it, at Delivered: the gallery email goes out from Editing, which would
+// otherwise count the session as still below Delivered, so the last
+// session's gallery asks and an earlier one's (the engagement's, before the
+// wedding) doesn't. Decided within the same booking (sameBooking).
+export function galleryAsksReview(record: BookingSession, view: BookingView | null): boolean {
+  if (!view) return true;
+  const delivered = statusRank("delivered");
+  const members = sameBooking(record, view.sessions).map((s) =>
+    s.id === record.id && sessionLive(s.status) && statusRank(s.status) < delivered
+      ? { ...s, status: "delivered" }
+      : s,
+  );
+  return reviewSessionOf(members, view.sent, bookingDay(view.booking))?.id === record.id;
 }

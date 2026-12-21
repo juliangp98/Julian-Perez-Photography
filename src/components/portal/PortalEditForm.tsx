@@ -5,7 +5,8 @@
 // phone field and posts no phone, and the partner's name field, being their
 // own, reads "Your name". /api/portal/update enforces the same list and the
 // session. On success, refreshes the server component so the new values
-// render.
+// render. `scope` suffixes every field's id, so a booking page with a form
+// per session keeps each label on its own field.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -31,6 +32,7 @@ export default function PortalEditForm({
   namePlaceholder,
   fields,
   as = "client",
+  scope,
 }: {
   projectId: string;
   initial: Initial;
@@ -39,8 +41,11 @@ export default function PortalEditForm({
   fields: readonly ClientEditableKey[];
   // Which of the couple is editing.
   as?: MatchedBy;
+  // A suffix for the field ids; none on the project page.
+  scope?: string;
 }) {
   const shows = (k: ClientEditableKey) => fields.includes(k);
+  const fieldId = (id: string) => (scope ? `${id}-${scope}` : id);
   const router = useRouter();
   const [phone, setPhone] = useState(() => formatPhone(initial.phone ?? ""));
   const [partnerName, setPartnerName] = useState(initial.partnerName ?? "");
@@ -77,7 +82,7 @@ export default function PortalEditForm({
     <form onSubmit={submit} className="space-y-5">
       {shows("projectName") && (
         <TextField
-          id="pf-name"
+          id={fieldId("pf-name")}
           label={
             <>
               Project name{" "}
@@ -92,10 +97,10 @@ export default function PortalEditForm({
         />
       )}
       <div className="grid sm:grid-cols-2 gap-5">
-        {shows("phone") && <PhoneField id="pf-phone" value={phone} onChange={setPhone} />}
+        {shows("phone") && <PhoneField id={fieldId("pf-phone")} value={phone} onChange={setPhone} />}
         {shows("partnerName") && (
           <TextField
-            id="pf-partner"
+            id={fieldId("pf-partner")}
             label={as === "partner" ? "Your name" : "Partner name"}
             value={partnerName}
             onChange={setPartnerName}
@@ -104,7 +109,7 @@ export default function PortalEditForm({
         )}
         {shows("guestCount") && (
           <NumberField
-            id="pf-guests"
+            id={fieldId("pf-guests")}
             label="Guest count"
             value={guestCount}
             onChange={setGuestCount}

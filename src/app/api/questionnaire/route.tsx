@@ -21,6 +21,16 @@
 // started a new one, so it never says whether the typed address has a
 // project or the project had answers. A trusted submit's answer carries the
 // keyed links of its bundle siblings the trusting address has open.
+//
+// On a booking's session answers without the session's link are always held,
+// on the session they're meant for where the booking can tell, and a held
+// set's answer reads as one without the link, trusted or not
+// (attachQuestionnaire). A trusted submit there links the booking's other
+// services' sessions instead of the bundle siblings, and says so
+// (`booking`). A booking's session's keyed form leaves out the package and
+// "Related sessions", and its submit is checked without them, with the
+// session's stored package deciding the sections (checkedAsBookingForm,
+// bookingFormAnswers).
 
 export const runtime = "nodejs";
 
@@ -34,7 +44,7 @@ import {
   fileAnswers,
 } from "@/lib/questionnaires";
 import { fileHref, QUESTIONNAIRE_UPLOAD_PREFIX } from "@/lib/uploads";
-import { answersProblem, questionnaireBody } from "@/lib/questionnaire-input";
+import { answersProblem } from "@/lib/questionnaire-input";
 import {
   BrandedEmailLayout,
   QuestionnaireEmailTemplate,
@@ -67,13 +77,23 @@ import * as Sentry from "@sentry/nextjs";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 import { serviceNoun } from "@/lib/project-name";
 import { getSession } from "@/lib/auth-cookies";
-import { keyFor, keyedOpenProjects } from "@/lib/form-key";
+import {
+  bookingFormAnswers,
+  bookingSessionForm,
+  checkedAsBookingForm,
+  formPostBody,
+  keyFor,
+  keyedBookingSessions,
+  keyedOpenProjects,
+  type SiblingLinks,
+} from "@/lib/form-key";
 import { bundleSiblings } from "@/lib/questionnaire-bundles";
+import { getBooking } from "@/lib/bookings-store";
 
 export const POST = defineRoute({
   route: "questionnaire",
   auth: "public",
-  schema: questionnaireBody,
+  schema: formPostBody,
   // 5 submissions / 10 min / IP. Questionnaires are longer than inquiries;
   // the real risk here is abuse, not legitimate volume.
   rateLimit: { max: 5, windowMs: 10 * 60 * 1000 },
@@ -81,18 +101,27 @@ export const POST = defineRoute({
   invalid: "Please check the form and try again.",
   run: async (body, { req }) => {
     const slug = body.service;
-    const q = getQuestionnaire(slug);
-    if (!q) return apiError(400, "Unknown questionnaire");
+    const questionnaire = getQuestionnaire(slug);
+    if (!questionnaire) return apiError(400, "Unknown questionnaire");
+    // A booking's session's keyed form, without the package and "Related
+    // sessions", is checked as it was shown: with the session's stored
+    // package deciding the sections, as it did on the page.
+    const booking = await checkedAsBookingForm(body, "questionnaire");
+    const q = booking ? bookingSessionForm(questionnaire) : questionnaire;
 
     const answers = body.answers ?? {};
+    // What the form's sections were shown by: the answers, with a booking's
+    // session's stored package when they carry none. The answers alone are
+    // saved.
+    const shownBy = booking ? bookingFormAnswers(answers, booking) : answers;
 
     // Required questions and length caps, checked the same way as the plan PDF
     // route. Sections hidden by their own showIf clause are skipped wholesale:
     // fields inside them aren't required and aren't emailed even if a stale
     // draft submitted them.
-    const problem = answersProblem(q, answers);
+    const problem = answersProblem(q, shownBy);
     if (problem) return apiError(400, problem);
-    const visibleSections = visibleSectionsFor(q, answers);
+    const visibleSections = visibleSectionsFor(q, shownBy);
 
     // Async: the service catalog lives in Sanity.
     const svc = await getService(slug);
@@ -127,6 +156,7 @@ export const POST = defineRoute({
           pdf: plan && pdfUrl ? { label: plan.label, url: pdfUrl } : undefined,
           projectId: body.project || undefined,
           trust,
+          findBooking: (id) => getBooking(id, "questionnaire"),
         });
       } catch (err) {
         console.error("[questionnaire] client-record capture error:", err);
@@ -161,7 +191,7 @@ export const POST = defineRoute({
     let pdfBuffer: Buffer | null = null;
     if (plan) {
       try {
-        pdfBuffer = await renderPlanPdf(plan.slug, answers);
+        pdfBuffer = await renderPlanPdf(plan.slug, shownBy);
       } catch (err) {
         console.error("[questionnaire] PDF generation error:", err);
         Sentry.captureException(err, {
@@ -207,11 +237,18 @@ export const POST = defineRoute({
     const replyPromise = clientEmail
       ? formAlertReply(projectId, { name: namedClient, email: clientEmail }, "questionnaire")
       : null;
-    // The keyed links of the bundle siblings the trusting address has open,
-    // for the thank-you, read while the emails go. Never throws.
-    const siblingsPromise: ReturnType<typeof keyedOpenProjects> = capture?.trusted
-      ? keyedOpenProjects(capture.trusted.email, bundleSiblings(slug), "questionnaire")
-      : Promise.resolve({});
+    // The keyed links for the thank-you, read while the emails go: on a
+    // booking's session, its booking's other services' sessions; elsewhere,
+    // the bundle siblings the trusting address has open. Never throws.
+    const onBooking = capture?.trusted && capture.booking ? capture.booking : undefined;
+    const siblingsPromise: Promise<SiblingLinks> = !capture?.trusted
+      ? Promise.resolve({})
+      : onBooking
+        ? keyedBookingSessions(
+            { bookingId: onBooking.id, sessionId: capture.id, service: slug, email: capture.trusted.email },
+            "questionnaire",
+          )
+        : keyedOpenProjects(capture.trusted.email, bundleSiblings(slug), "questionnaire");
     // A capture that failed links the stored PDF nowhere, so it goes again.
     if (planPdfUrl && !projectId) await discardUnlinkedPlanPdf(planPdfUrl);
     // The plan PDF of a held set these answers cleared or replaced is listed
@@ -246,7 +283,7 @@ export const POST = defineRoute({
     // The answers that list uploaded files (fileAnswers), by field. With a
     // saved project each file links through the file route, which opens it for
     // the owner signed in to the studio; with none they are listed by name.
-    const uploads = new Map(fileAnswers(q, answers).map((a) => [a.key, a.files]));
+    const uploads = new Map(fileAnswers(q, shownBy).map((a) => [a.key, a.files]));
     let listsFiles = false;
 
     // Also build a plain-text fallback alongside.
@@ -258,7 +295,7 @@ export const POST = defineRoute({
 
     for (const section of visibleSections) {
       const sectionVisibleFields = section.fields.filter((f) =>
-        evaluateShowIf(f.showIf, answers),
+        evaluateShowIf(f.showIf, shownBy),
       );
       const populatedFields = sectionVisibleFields.filter(
         (f) => !isAnswerEmpty(f.type, answers[f.id]),
@@ -324,12 +361,21 @@ export const POST = defineRoute({
 
     const text = lines.join("\n");
     // What the alert says first, in its HTML and its text: what became of
-    // answers without the link (held or only filling empty fields), a link
-    // that named another project, the other open projects the address could
-    // have landed on, a held set these trusted answers replaced, and where
-    // the uploads are when no project holds the answers.
+    // answers without the link (held, on a booking's session in its own
+    // words, or only filling empty fields), the booking's session they were
+    // held on when it isn't the one they landed on, a link that named another
+    // project, the other open projects the address could have landed on, a
+    // held set these trusted answers replaced, and where the uploads are when
+    // no project holds the answers.
     const notes = [
-      held ? KEYLESS_ANSWERS.held : capture?.outcome === "filled" ? KEYLESS_ANSWERS.filled : undefined,
+      held
+        ? capture?.booking
+          ? KEYLESS_ANSWERS.bookingHeld
+          : KEYLESS_ANSWERS.held
+        : capture?.outcome === "filled"
+          ? KEYLESS_ANSWERS.filled
+          : undefined,
+      capture?.heldOn && capture.booking ? `Held on ${capture.heldOn.name} in ${capture.booking.label}.` : undefined,
       otherProject
         ? `Its link named another project, so the answers were ${held ? "held" : "saved"} on this one.`
         : undefined,
@@ -483,8 +529,10 @@ export const POST = defineRoute({
       ...(planEmailed && !untrusted ? { planEmailed: true } : {}),
       // A trusted submit's bundle siblings the trusting address has open:
       // the same projects the portal shows that address, by service, each
-      // with its keyed link's project and key.
-      ...(Object.keys(siblings).length ? { siblings } : {}),
+      // with its keyed link's project and key. On a booking's session, its
+      // booking's other services' sessions, with `booking`, so the thank-you
+      // shows those alone, none included.
+      ...(onBooking ? { siblings, booking: true } : Object.keys(siblings).length ? { siblings } : {}),
     };
   },
 });

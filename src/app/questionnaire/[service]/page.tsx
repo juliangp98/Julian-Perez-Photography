@@ -7,7 +7,7 @@ import {
 import { getService, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import QuestionnaireForm from "@/components/forms/QuestionnaireForm";
-import { keyFor, knownDetails } from "@/lib/form-key";
+import { bookingSessionForm, keyFor, keyedToBooking, knownDetails } from "@/lib/form-key";
 import { SITE_URL } from "@/lib/site-settings-data";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 
@@ -56,23 +56,32 @@ export default async function QuestionnairePage({
 
   // A project's link (?project=&key=) opens with what the project knows about
   // the client, read here (src/lib/form-key.ts), and the form posts its key,
-  // so the answers are trusted on that project. Query params prefill too, so
-  // an older link and a bundle's cross-prefill still work; arrays (repeated
-  // keys) carry multi-select answers. On a keyed link (a trusted submit's
-  // bundle sibling among them) what the project knows wins over the query,
-  // and a package is never carried: it names another service's package. A
-  // file field is never prefilled: its answer lists this form's own uploads,
-  // made on the page.
+  // so the answers are trusted on that project. A booking's session's keyed
+  // link opens the booking's form (bookingSessionForm: no package or
+  // "Related sessions"), which says so when it posts. Query params prefill
+  // too, so an older link and a bundle's cross-prefill still work; arrays
+  // (repeated keys) carry multi-select answers. On a keyed link (a trusted
+  // submit's sibling among them) what the project knows wins over the query.
+  // The package and the date are never taken from the query, older links'
+  // included: each names another session's. A file field is never
+  // prefilled: its answer lists this form's own uploads, made on the page.
   const projectId = typeof sp.project === "string" ? sp.project : undefined;
   const key = typeof sp.key === "string" ? sp.key : undefined;
   const keyed = !!keyFor(projectId, key);
-  const known = await knownDetails(projectId, key, "questionnaire");
-  const prefill: Record<string, string | string[]> = { ...known };
+  const [known, booking] = await Promise.all([
+    knownDetails(projectId, key, "questionnaire"),
+    keyedToBooking(projectId, key, "questionnaire"),
+  ]);
+  const form = booking ? bookingSessionForm(q) : q;
+  // The booking form never shows the package, but the session's stored one
+  // still decides which sections it shows, as the submit checks them.
+  const prefill: Record<string, string | string[]> = { ...known, ...(booking?.package ? { package: booking.package } : {}) };
   const fileFields = new Set(q.sections.flatMap((s) => s.fields.filter((f) => f.type === "file").map((f) => f.id)));
   for (const [k, v] of Object.entries(sp)) {
     if (k === "project" || k === "key") continue; // threaded separately
+    if (k === "package" || k === "eventDate") continue;
     if (fileFields.has(k)) continue;
-    if (keyed && (k === "package" || Object.hasOwn(known, k))) continue;
+    if (keyed && Object.hasOwn(known, k)) continue;
     if (typeof v === "string") prefill[k] = v;
     else if (Array.isArray(v)) prefill[k] = v;
   }
@@ -93,7 +102,7 @@ export default async function QuestionnairePage({
         </div>
 
         <QuestionnaireForm
-          questionnaire={q}
+          questionnaire={form}
           prefill={prefill}
           calls={{
             planningCall: settings.calls.planningCall,
@@ -102,6 +111,7 @@ export default async function QuestionnairePage({
           }}
           projectId={projectId}
           formKey={key}
+          bookingForm={!!booking}
           aiEnabled={aiEnabled()}
         />
       </div>
