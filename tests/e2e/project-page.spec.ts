@@ -14,6 +14,7 @@ import {
   type NewProjectOptions,
 } from "./support/test-store";
 import { formKeyFor } from "./support/auth-secret";
+import { newBooking } from "./support/bookings";
 import { stagesFor } from "../../src/lib/client-status";
 import { mailHash } from "../../src/lib/email/inbound";
 import {
@@ -44,7 +45,9 @@ import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 // body and the plan summary are rich text: each is read as the text the
 // server stores (richText) and its links (richLinks), written by typing
 // (writeRich), and a filled body is edited in place (appendRich,
-// replaceInRich) so its named links stay.
+// replaceInRich) so its named links stay. On a booking's session, the
+// checklist reads the booking's coverage and the review asked once for the
+// booking, and the held panel picks the session Accept puts a set on.
 
 const TODAY = "2026-11-25";
 const ctx = (over: Partial<NextStepContext> = {}): NextStepContext => ({
@@ -2518,4 +2521,253 @@ test("details: a plan posted with a javascript:, data: or relative link is refus
   }
   // The old plan and the other fields are as they were.
   expect(await readProject(p.id, "plan_summary, plan_summary_html, budget")).toEqual(before);
+});
+
+// ── A booking's sessions ──
+//
+// The Overview's checklist on a session of a booking: the booking's contract
+// covers a session at Contract signed or later with none of its own, and its
+// retainer and, after the shoot, its invoices while it has no invoice of its
+// own; the review is asked once for the booking, after its last session. The
+// held panel's "Answers for" picks the session Accept puts a held set on.
+
+const checklistItem = (page: Page, label: string) => page.getByRole("listitem").filter({ hasText: label });
+const linkDoc = (id: string, type: string, more: Record<string, string> = {}) => ({
+  id,
+  type,
+  label: type,
+  url: `https://links.example.com/${id}`,
+  uploadedBy: "julian",
+  ...more,
+});
+
+// Two sessions of one client in a booking named per run: the first with
+// Julian's contract at Contract signed (confirmed, so it covers the rest),
+// the second at Contract signed with nothing of its own.
+async function coveredBooking(request: APIRequestContext, tag: string) {
+  const covering = await newProject(request, `${tag} covering`);
+  const session = await newProject(request, `${tag} session`, { email: covering.email });
+  await patchProject(covering.id, { status: "contract-signed", documents: [linkDoc("c1", "contract")] });
+  await patchProject(session.id, { status: "contract-signed" });
+  const label = `E2E ${tag} ${Date.now()}`;
+  await newBooking(request, [covering, session], label);
+  return { covering, session, label };
+}
+
+test("overview on a booking's session: the booking's contract covers one with none of its own, and its retainer, then its invoices, while it has no invoice of its own", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const b = await coveredBooking(adminRequest, "Covered");
+  const item = (label: string) => checklistItem(page, label);
+  const covered = `Covered by ${b.label}`;
+
+  await page.goto(b.session.page);
+  await expect(page.getByRole("heading", { name: "Toward the shoot" })).toBeVisible();
+  await expect(item("Contract added")).toContainText(`Contract added: done. ${covered}`);
+  await expect(item("Retainer paid")).toContainText(`Retainer paid: done. ${covered}`);
+
+  // An unpaid invoice of its own: the retainer reads it, as on a one-off,
+  // while the contract stays the booking's.
+  await patchProject(b.session.id, { documents: [linkDoc("i1", "invoice", { dueAt: "2027-01-01" })] });
+  await page.reload();
+  await expect(item("Contract added")).toContainText(`Contract added: done. ${covered}`);
+  await expect(item("Retainer paid")).toContainText("Retainer paid: not yet");
+  await expect(item("Retainer paid")).not.toContainText("Covered by");
+
+  // After the shoot, with no invoice of its own: the invoices are covered
+  // too, never "No invoice yet".
+  await patchProject(b.session.id, { status: "delivered", documents: [] });
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Toward delivery" })).toBeVisible();
+  await expect(item("Invoices paid")).toContainText(`Invoices paid: done. ${covered}`);
+  await expect(item("Invoices paid")).not.toContainText("No invoice yet");
+});
+
+test("overview on a booking's session: not covered while the only covering session is archived or declined, or isn't confirmed, and a one-off reads as today", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const b = await coveredBooking(adminRequest, "Uncovered");
+  const item = (label: string) => checklistItem(page, label);
+  const expectOwn = async (url: string) => {
+    await page.goto(url);
+    await expect(page.getByRole("heading", { name: "Toward the shoot" })).toBeVisible();
+    await expect(item("Contract added")).toContainText("Contract added: not yet");
+    await expect(item("Retainer paid")).toContainText("Retainer paid: not yet. No invoice yet");
+    await expect(page.getByText(/Covered by/)).toHaveCount(0);
+  };
+
+  // A covering session that isn't live covers nothing, whatever it held.
+  for (const status of ["archived", "declined"]) {
+    await patchProject(b.covering.id, { status });
+    await expectOwn(b.session.page);
+  }
+  // Back at Booked with its contract and no welcome: not confirmed, so the
+  // booking isn't covered.
+  await patchProject(b.covering.id, { status: "booked" });
+  await expectOwn(b.session.page);
+
+  // A one-off at Contract signed with no contract of its own.
+  const single = await newProject(adminRequest, "Uncovered one-off");
+  await patchProject(single.id, { status: "contract-signed" });
+  await expectOwn(single.page);
+});
+
+test("overview on a booking's session: the review row waits on the booking's last session, then reads done on every session once it's asked on any", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const wedding = await newProject(adminRequest, "Review wedding");
+  const engagement = await newProject(adminRequest, "Review engagement", {
+    email: wedding.email,
+    serviceType: "engagements-couples",
+    eventDate: "2027-03-06",
+  });
+  const stamp = Date.now();
+  const weddingName = `E2E Review Wedding ${stamp}`;
+  await patchProject(wedding.id, { status: "planning", project_name: weddingName });
+  await patchProject(engagement.id, { status: "delivered" });
+  await newBooking(adminRequest, [engagement, wedding], `E2E Review ${stamp}`);
+  const item = () => checklistItem(page, "Review asked for");
+
+  await page.goto(engagement.page);
+  await expect(page.getByRole("heading", { name: "Toward delivery" })).toBeVisible();
+  await expect(item()).toContainText(`Review asked for: not yet. After ${weddingName}`);
+
+  // Noted as sent on the wedding since the booking was made: done here too,
+  // with no "After".
+  const history = (await readProject(wedding.id, "status_history")).status_history as Record<string, unknown>[];
+  await patchProject(wedding.id, {
+    status_history: [...history, { kind: "note", note: "Review request noted as sent", changedAt: new Date().toISOString() }],
+  });
+  await page.reload();
+  await expect(item()).toContainText("Review asked for: done");
+  await expect(item()).not.toContainText("After");
+});
+
+test("held answers on a booking's session: 'Answers for' lists the holder first, then the booking's open sessions of the set's service, and Accept puts the set on the one picked", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const holder = await newProject(adminRequest, "Held holder");
+  const target = await newProject(adminRequest, "Held target", { email: holder.email });
+  const stamp = Date.now();
+  const names = { holder: `E2E Held Ceremony ${stamp}`, target: `E2E Held Reception ${stamp}` };
+  const pdf = uniqueFile("client-plans/", "wedding-day-plan.pdf");
+  const photo = uniqueFile("questionnaires/weddings/", "held.png");
+  await fakes.seedBlob({ url: pdf, body: Buffer.from("e2e held plan").toString("base64"), contentType: "application/pdf" });
+  await fakes.seedBlob({ url: photo, body: Buffer.from("e2e held photo").toString("base64"), contentType: "image/png" });
+  const own = JSON.stringify({ fullName: "E2E Page Held holder", gettingReady: "No" });
+  const answers = {
+    fullName: "E2E Page Held holder",
+    email: holder.email,
+    gettingReady: "Yes",
+    inspirationFiles: JSON.stringify([{ url: photo, name: "held.png", size: 1 }]),
+  };
+  const at = new Date(Date.now() - 60_000).toISOString();
+  // The target's own set held for review, which an accept onto it leaves held.
+  const targetAt = new Date(Date.now() - 120_000).toISOString();
+  await patchProject(holder.id, {
+    status: "booked",
+    project_name: names.holder,
+    questionnaire_snapshot: own,
+    ...heldColumns(answers, pdf, at),
+  });
+  await patchProject(target.id, {
+    status: "booked",
+    project_name: names.target,
+    ...heldColumns({ fullName: "E2E Page Held target", gettingReady: "No" }, null, targetAt),
+  });
+  await newBooking(adminRequest, [holder, target], `E2E Held ${stamp}`);
+
+  await page.goto(holder.page);
+  const panel = page.locator("#held-answers");
+  const status = page.locator("#held-answers-status");
+  const answersFor = panel.getByLabel("Answers for");
+  await expect(answersFor).toHaveValue(holder.id);
+  await expect(answersFor.locator("option")).toHaveText([`${names.holder} (has answers)`, names.target]);
+
+  await answersFor.selectOption(target.id);
+  const asked = new Promise<string>((resolve) => {
+    page.once("dialog", (d) => {
+      resolve(d.message());
+      void d.accept();
+    });
+  });
+  await panel.getByRole("button", { name: "Accept", exact: true }).click();
+  expect(await asked).toBe(
+    `Accept these answers for ${names.target}? They replace its current answers and details, and a booked session moves to planning.`,
+  );
+  await expect(status.getByRole("status")).toHaveText(`Accepted. These are ${names.target}'s answers now.`);
+  await expect(panel).toHaveCount(0);
+
+  // The target holds the answers, moved to Planning, with the plan PDF
+  // listed; its own held set stays held.
+  const onTarget = (await readProject(target.id, "status, questionnaire_snapshot, questionnaire_pending_at, documents")) as {
+    status: string;
+    questionnaire_snapshot: string;
+    questionnaire_pending_at: string | null;
+    documents: { type?: string; label?: string; url?: string }[];
+  };
+  expect(onTarget).toMatchObject({ status: "planning", questionnaire_snapshot: JSON.stringify(answers) });
+  expect(Date.parse(String(onTarget.questionnaire_pending_at))).toBe(Date.parse(targetAt));
+  expect(onTarget.documents.filter((d) => d.url === pdf)).toEqual([
+    expect.objectContaining({ type: "questionnaire-pdf", label: "Wedding Day Plan" }),
+  ]);
+  // The holder's set is gone; its own answers and status are as they were.
+  expect(
+    await readProject(
+      holder.id,
+      "status, questionnaire_snapshot, questionnaire_pending, questionnaire_pending_at, questionnaire_pending_pdf",
+    ),
+  ).toEqual({
+    status: "booked",
+    questionnaire_snapshot: own,
+    questionnaire_pending: null,
+    questionnaire_pending_at: null,
+    questionnaire_pending_pdf: null,
+  });
+  expect(await notesOf(holder.id)).toContain(`Held answers accepted onto ${names.target}.`);
+  expect(await notesOf(target.id)).toContain(`Questionnaire answers accepted from ${names.holder}.`);
+
+  // The set's files open from the target's page; the holder's links to them
+  // (the ones its alert carried) answer not found.
+  for (const url of [pdf, photo]) {
+    expect((await adminRequest.get(fileHref(target.id, url), { maxRedirects: 0 })).status(), url).toBe(200);
+    const gone = await adminRequest.get(fileHref(holder.id, url), { maxRedirects: 0 });
+    expect(gone.status(), url).toBe(404);
+    expect(await gone.text()).toBe("That file isn't available.");
+  }
+  await page.goto(target.page);
+  await expect(page.locator(`a[href="${fileHref(target.id, photo)}"]`).first()).toBeAttached();
+});
+
+test("held answers on a booking's session of another service: 'Answers for' preselects the booking's session of the set's service", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const engagement = await newProject(adminRequest, "Held other engagement", { serviceType: "engagements-couples" });
+  const wedding = await newProject(adminRequest, "Held other wedding", { email: engagement.email });
+  const stamp = Date.now();
+  const names = { engagement: `E2E Held Engagement ${stamp}`, wedding: `E2E Held Wedding ${stamp}` };
+  // A weddings set held on the engagement (a link that named it).
+  await patchProject(engagement.id, {
+    status: "booked",
+    project_name: names.engagement,
+    ...heldColumns({ fullName: "E2E Page Held other", gettingReady: "Yes" }, null, new Date().toISOString()),
+  });
+  await patchProject(wedding.id, { status: "booked", project_name: names.wedding });
+  await newBooking(adminRequest, [engagement, wedding], `E2E Held other ${stamp}`);
+
+  await page.goto(engagement.page);
+  const answersFor = page.locator("#held-answers").getByLabel("Answers for");
+  await expect(answersFor.locator("option")).toHaveText([names.engagement, names.wedding]);
+  await expect(answersFor).toHaveValue(wedding.id);
 });

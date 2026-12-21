@@ -9,13 +9,22 @@
 // from it, and a refusal (no words, too long, a link that isn't a web, email
 // or phone address) answers 422 with nothing recorded or forwarded. A post of
 // text alone (`body`, an older page) is recorded as it was.
+//
+// A booking's page posts its booking's id (`bookingId`) beside the session
+// its box was drawn for. After the owner check on that session, the post is
+// filed on the booking's current session among the ones the poster owns
+// (getBookingSessionsForEmail), read now, so a page left open never files on
+// a session that has since closed or been taken out; with the booking gone,
+// or none of its sessions theirs, it's filed on the session posted. The
+// alert goes from the session it's filed on.
 
 export const runtime = "nodejs";
 
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
-import { getProjectForViewer } from "@/lib/clients";
+import { getProjectForViewer, type ClientRecordSafe } from "@/lib/clients";
+import { getBooking, getBookingSessionsForEmail } from "@/lib/bookings-store";
 import { recordMessage } from "@/lib/messages";
 import { forwardToOwner } from "@/lib/email/relay";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
@@ -28,6 +37,7 @@ const LIMITS = RICH_LIMITS.portal;
 const schema = z
   .object({
     projectId: z.string().min(1).max(100),
+    bookingId: z.string().min(1).max(100).optional(),
     bodyHtml: z.string().max(LIMITS.raw).optional(),
     body: z.string().max(LIMITS.raw).optional(),
     hp_company: z.string().max(0).optional().or(z.literal("")),
@@ -49,12 +59,12 @@ export const POST = defineRoute({
   maxBytes: 256 * 1024,
   invalid: "Write a message first.",
   failure: { status: 500, error: "Couldn't send. Try again." },
-  run: async ({ projectId, bodyHtml, body }, { req, session }) => {
+  run: async ({ projectId, bookingId, bodyHtml, body }, { req, session }) => {
     const viewer = await getProjectForViewer(projectId, session.email);
     if (!viewer || viewer.viewerRole !== "owner") {
       return apiError(404, "That project isn't on your account.");
     }
-    const { record } = viewer;
+    const record = bookingId ? await bookingSession(bookingId, session.email, viewer.record) : viewer.record;
 
     // The HTML wins over a text sent beside it, which is never stored.
     let text = body?.trim() ?? "";
@@ -103,3 +113,22 @@ export const POST = defineRoute({
     return { ok: true };
   },
 });
+
+// The session a booking's box files on: the booking's current session among
+// the ones this person owns, else the session posted (`posted`, already
+// checked as theirs). A failed read files on the session posted.
+async function bookingSession(bookingId: string, email: string, posted: ClientRecordSafe): Promise<ClientRecordSafe> {
+  try {
+    const booking = await getBooking(bookingId, "portal/messages");
+    if (!booking) return posted;
+    const { sessions, currentId } = await getBookingSessionsForEmail(booking, email);
+    const current = sessions.find((s) => s.id === currentId);
+    if (!current) return posted;
+    const { viewer: _viewer, ...record } = current;
+    void _viewer;
+    return record;
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "portal/messages", stage: "session" }, level: "warning" });
+    return posted;
+  }
+}

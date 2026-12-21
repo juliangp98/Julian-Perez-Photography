@@ -7,8 +7,9 @@ import { test, expect } from "@playwright/test";
 // theme tokens, the retired patterns, routes and columns stay gone, the site's
 // address and its reply-time promise live in one place, a stored file is
 // linked only through the file route, what the AI is told carries no em
-// dashes, and writing goes through the one rich-text field, with Tiptap, the
-// HTML libraries and the server's mail code each kept where they belong.
+// dashes, bookings are read and written in one module, and writing goes
+// through the one rich-text field, with Tiptap, the HTML libraries and the
+// server's mail code each kept where they belong.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -140,6 +141,33 @@ test("no em dashes in what the AI is told", () => {
 test("no route loading boundaries", () => {
   const boundaries = files.map((f) => f.path).filter((p) => /^src\/app\/.*loading\.tsx$/.test(p));
   expect(boundaries, "a loading.tsx breaks router.refresh() after actions").toEqual([]);
+});
+
+// ── Bookings ──
+//
+// The bookings table and its functions are read and written in
+// bookings-store.ts alone, which imports clients.ts and never the reverse.
+// Portal code reads a booking through getBooking, listBookings and
+// getBookingSessionsForEmail, never bookingOf (the owner's projection). The
+// bundle routes and helpers that bookings replaced stay gone.
+
+const BOOKINGS_STORE = "src/lib/bookings-store.ts";
+const BOOKING_FUNCTIONS =
+  /["'](join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address|backfill_bookings|booking_pair)["']/;
+
+test("bookings are read and written in bookings-store.ts alone, and the bundle code stays gone", () => {
+  expect(offenders(/\.from\(\s*["'`]bookings["'`]\s*\)/, [BOOKINGS_STORE])).toEqual([]);
+  expect(offenders(BOOKING_FUNCTIONS, [BOOKINGS_STORE])).toEqual([]);
+  const store = fileAt(BOOKINGS_STORE).code;
+  expect(store).toMatch(/["']bookings["']/);
+  expect(store).toMatch(BOOKING_FUNCTIONS);
+  expect(fileAt("src/lib/clients.ts").code).not.toMatch(/["'](?:@\/lib\/|\.\/)bookings-store["']/);
+  const portal = files.filter((f) => /^src\/(app\/portal|components\/portal)\//.test(f.path));
+  expect(portal.map((f) => f.path)).toContain("src/app/portal/bookings/[id]/page.tsx");
+  expect(portal.filter((f) => /\bbookingOf\b/.test(f.code)).map((f) => f.path)).toEqual([]);
+  expect(
+    offenders(/\bPortalBundles\b|\b(set|clear)Bundle(Admin|ForEmail)\b|\bapplyBundle\b|\/api\/(admin|portal)\/bundle\b/),
+  ).toEqual([]);
 });
 
 // ── Writing ──

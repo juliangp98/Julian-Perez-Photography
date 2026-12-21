@@ -1,4 +1,7 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, hasTestStore } from "./support/fixtures";
+import { addSession } from "./support/bookings";
+import { editor, richLinks, richText } from "./support/rich-text";
+import { newProject as createProject, patchProject } from "./support/test-store";
 import {
   EMAIL_TEMPLATES,
   EMAIL_TOKENS,
@@ -19,7 +22,7 @@ import copyRules from "../../src/lib/copy-rules.json";
 import { CLIENT_STATUS_FLOW, statusRank } from "../../src/lib/client-status";
 import { preparingForShoot, questionnaireOutstanding } from "../../src/lib/next-step";
 import { sampleGalleryFor } from "../../src/lib/services-data";
-import { SITE_URL } from "../../src/lib/site-settings-data";
+import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
 import {
   planSendEffects,
   heldUntil,
@@ -32,6 +35,8 @@ import { CLIENT_STATUS_OPTIONS } from "../../src/lib/client-status";
 // What sending a pipeline email does to its project, as planned from the
 // template (src/lib/email/send-effects.ts), and the templates themselves. The
 // send route applies the plan; tests/e2e/send-email.spec.ts covers that end.
+// One test opens Compose on a booking's sessions, against the test store, for
+// which session's gallery email asks for the review.
 
 const TODAY = "2026-11-25";
 const template = (id: string): EmailTemplate => {
@@ -196,6 +201,7 @@ test("every template says, without a project, what sending it does", () => {
     ["contract-deposit","Sending this moves the project forward to Booked and sets a follow-up 3 days later (“Check the agreement and retainer came in”)."],
     ["payment-reminder","Sending this leaves the project as it is."],
     ["booking-welcome","Sending this moves the project forward to Contract signed and clears a follow-up an earlier stage set (not one you set yourself)."],
+    ["next-session","Sending this leaves the project as it is."],
     ["planning-kickoff","Sending this moves the project forward to Planning and sets a follow-up 7 days later (“Check the questionnaire came back”)."],
     ["questionnaire-reminder","Sending this sets a follow-up 5 days later (“Check the questionnaire came back”)."],
     ["timeline-details","Sending this moves the project forward to Scheduled."],
@@ -265,6 +271,11 @@ test("an optional line with no value is left out, and any other empty token stay
   );
   // A blank value counts as none.
   expect(fillTemplate("{{questionnaireNudge}}", { questionnaireNudge: "  " })).toBe("");
+  // A paragraph whose link is an optional paragraph token goes whole with no
+  // value (the gallery email's review ask, only on a booking's review session).
+  const ask = "Prints?\n\nA few words:\n{{galleryReviewUrl}}\n\nThank you";
+  expect(fillTemplate(ask, {})).toBe("Prints?\n\nThank you");
+  expect(fillTemplate(ask, { galleryReviewUrl: "https://g" })).toBe("Prints?\n\nA few words:\nhttps://g\n\nThank you");
 });
 
 test("every email before the shoot asks for the questionnaire while it isn't back, on a line of its own", () => {
@@ -292,7 +303,7 @@ test("the calls, the review and the gallery are links where an email offers them
   for (const id of ["planning-kickoff", "questionnaire-reminder", "timeline-details"]) {
     expect(template(id).body, id).toContain("{{planningCallUrl}}");
   }
-  expect(template("gallery-delivery").body).toContain("{{reviewUrl}}");
+  expect(template("gallery-delivery").body).toContain("{{galleryReviewUrl}}");
   expect(template("re-engagement").body).not.toContain("{{bookingUrl}}");
   // Sent for every service: no congratulations.
   expect(template("inquiry-reply").body).not.toMatch(/congratulations/i);
@@ -522,9 +533,10 @@ test("each link stays on its own line after a lead-in ending in a colon, and the
     ["timeline-details", " you can book a time here:\n{{planningCallUrl}}\n"],
     ["post-shoot-thank-you", " everything will arrive here:\n{{portalUrl}}\n"],
     ["sneak-peek", "\nHere's a first look at your {{serviceNoun}} while I finish editing the rest:\n{{highlightsUrl}}\n"],
+    ["gallery-delivery", "\n\nIf you'd like prints or an album, just reply and I'd be happy to help.\n\n"],
     [
       "gallery-delivery",
-      " And if you have a minute to spare, a few words from you really make a difference to a small business like mine:\n{{reviewUrl}}\n",
+      "\n\nAnd if you have a minute to spare, a few words from you really make a difference to a small business like mine:\n{{galleryReviewUrl}}\n\n",
     ],
     ["prints-albums", "\nYou can order fine-art prints right here:\n{{galleryUrl}}\n"],
     ["review-request", " would you mind writing a few words about working together? "],
@@ -661,4 +673,163 @@ test("a proposal links Studio's sample gallery, else the service's portfolio pag
     sampleGalleryFor({ slug: "wedding-films" }, [{ slug: "films", serviceSlug: "wedding-films", images: [], videos: [{}] } as never]),
   ).toBe(`${SITE_URL}/portfolio/films`);
   expect(sampleGalleryFor(undefined, [withImages])).toBeUndefined();
+});
+
+// ── A booking's sessions ──
+//
+// The short welcome to a session added after the booking welcome went out
+// (next-session, for a booking's sessions alone), and the gallery email's
+// review ask, which goes only where the review is asked: on a one-off, and on
+// a booking's review session (the asks go once per booking).
+
+test("next-session: the approved words, for a booking's sessions alone, moving nothing and following every rule the other templates do", () => {
+  const t = template("next-session");
+  expect(t).toMatchObject({ name: "Your next session", stage: "contract-signed", bookingOnly: true });
+  for (const effect of ["advancesTo", "closesAs", "followUp", "holdsDate", "settlesFollowUp"] as const) {
+    expect(t[effect], effect).toBeUndefined();
+  }
+  expect(EMAIL_TEMPLATES.filter((x) => x.bookingOnly).map((x) => x.id)).toEqual(["next-session"]);
+  expect(t.subject).toBe("Your {{serviceNoun}} is on the calendar");
+  expect(t.body).toBe(
+    [
+      "Hi {{firstName}},",
+      "Your {{serviceNoun}} on {{eventDate}} is on my calendar, as part of your booking with me.",
+      "{{questionnaireNudge}}",
+      "Everything for your booking is in one place, this session included:\n{{portalUrl}}",
+      "Feel free to reply anytime with questions.",
+      "Julian",
+    ].join("\n\n"),
+  );
+
+  // It moves nothing, wherever the session stands, and says so.
+  for (const status of ["contract-signed", "planning", "scheduled"]) {
+    expect(plan("next-session", { status, followUpAt: "2026-12-01", followUpNote: "Check in" }), status).toEqual({});
+  }
+  expect(planEffectsLine(plan("next-session", { status: "contract-signed" }))).toBe("");
+  expect(templateEffectsLine(t)).toBe("Sending this leaves the project as it is.");
+
+  // Before the shoot, so it asks for the questionnaire, on a line of its own.
+  expect(t.body.split("\n").filter((line) => line.includes("{{questionnaireNudge}}"))).toEqual(["{{questionnaireNudge}}"]);
+  expect(t.body).not.toContain("{{questionnaireUrl}}");
+
+  // Filled as Compose fills it: the questionnaire and the portal linked, each
+  // link's words once in its paragraph, nothing left in brackets, and none of
+  // the marks the writing rules ban.
+  for (const keyed of [true, false]) {
+    const nodes = parseRich(filledBody(t.body, allTokens(keyed)));
+    expect(linksIn(nodes)).toEqual([
+      { words: "the planning questionnaire", href: linkAddress("questionnaireUrl") },
+      { words: "Your client portal", href: linkAddress("portalUrl") },
+    ]);
+    for (const block of nodes) {
+      const words = wordsOf([block]).toLowerCase();
+      for (const link of linksIn([block])) expect(words.split(link.words.toLowerCase()).length - 1, link.words).toBe(1);
+    }
+    const text = textOf(nodes);
+    expect(text).toMatch(/^Hi Avery,\n\nYour wedding on June 12, 2027 is on my calendar, as part of your booking with me\.\n\n/);
+    expect(text).toContain(
+      `\n\nEverything for your booking is in one place, this session included:\nYour client portal: ${linkAddress("portalUrl")}\n\n`,
+    );
+    expect(unfilledParts(text)).toEqual([]);
+    expect(text).not.toMatch(/[;!—]/);
+  }
+  expect(filledSubject(t.subject)).toBe("Your wedding is on the calendar");
+
+  // With the questionnaire back, its line goes alone.
+  const back = textOf(parseRich(filledBody(t.body, { ...allTokens(), questionnaireNudge: undefined })));
+  expect(back).toContain("as part of your booking with me.\n\nEverything for your booking is in one place");
+  // An undated session leaves the date to fill in, which holds the send.
+  const undated = textOf(parseRich(filledBody(t.body, { ...allTokens(), eventDate: undefined })));
+  expect(unfilledParts(undated)).toEqual(["[eventDate]"]);
+});
+
+const PRINTS = "If you'd like prints or an album, just reply and I'd be happy to help.";
+const ASK = "And if you have a minute to spare, a few words from you really make a difference to a small business like mine:";
+
+test("the gallery email's review ask is a paragraph of its own, filled with \"a short review\" linked where it's asked and left out whole elsewhere", () => {
+  const body = template("gallery-delivery").body;
+  // emailTokens fills the ask with the review address, the same one the
+  // review request carries, where the review is asked.
+  const asking = { ...allTokens(), galleryReviewUrl: linkAddress("reviewUrl") };
+  const asked = parseRich(filledBody(body, asking));
+  expect(linksIn(asked)).toContainEqual({ words: "A short review", href: linkAddress("reviewUrl") });
+  const text = textOf(asked);
+  expect(text).toContain(`${PRINTS}\n\n${ASK}\nA short review: ${linkAddress("reviewUrl")}\n\nThank you,\nJulian`);
+
+  // Where it isn't asked: the paragraph goes whole, with no blank line left
+  // behind, and the prints line before it stays.
+  const notAsked = parseRich(filledBody(body, { ...allTokens(), galleryReviewUrl: undefined }));
+  const rest = textOf(notAsked);
+  expect(rest).not.toContain("a few words from you");
+  expect(rest).toContain(`${PRINTS}\n\nThank you,\nJulian`);
+  expect(linksIn(notAsked).map((l) => l.words)).not.toContain("A short review");
+  // Nothing new to fill in either way: only the template's own prompt.
+  expect(unfilledParts(rest)).toEqual(unfilledParts(text));
+  // The review request itself still asks on every project.
+  expect(template("review-request").body).toContain("{{reviewUrl}}");
+});
+
+test("an empty questionnaire or how-to-pay line still goes alone, as before, the invoice link above it kept", () => {
+  const body = template("contract-deposit").body;
+  const plain = {
+    firstName: "Avery",
+    contractUrl: "https://c.example",
+    retainerPercent: "30",
+    invoiceUrl: "https://i.example",
+    portalUrl: "https://p.example",
+  };
+  const opening =
+    "Hi Avery,\n\nThat's great news. I'm really glad you'd like to go ahead! Two quick things to reserve your date:\n\n" +
+    "Sign here: https://c.example\nPay the 30% retainer: https://i.example\n";
+  const portal =
+    "\nOnce both are in, the date is yours and we can start planning. You'll find everything in one place as we go:\nhttps://p.example\n";
+  const closing = "\nIf anything comes up, just let me know!\n\nJulian";
+  expect(fillTemplate(body, plain)).toBe(`${opening}${portal}${closing}`);
+  expect(fillTemplate(body, { ...plain, paymentInstructions: "Pay by Zelle.", questionnaireNudge: "Fill it in: https://q.example" })).toBe(
+    `${opening}Pay by Zelle.\n${portal}\nFill it in: https://q.example\n${closing}`,
+  );
+});
+
+test("the gallery email asks for the review on a one-off and on a booking's review session, never on a session before it", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const review = siteSettingsFallback.googleProfileUrl!;
+  const panel = page.locator("#compose");
+  const gallery = async (id: string) => {
+    await page.goto(`/admin/projects/${id}?compose=gallery-delivery`);
+    const body = await editor(panel, "Email body");
+    await expect.poll(async () => (await richText(body)).includes(PRINTS)).toBe(true);
+    return { text: await richText(body), links: await richLinks(body) };
+  };
+
+  // A booking: the engagement delivered, the wedding (later in order) still
+  // being edited, so the review comes after the wedding.
+  const wedding = await createProject(adminRequest, "Gallery wedding", { eventDate: "2027-06-12" });
+  await patchProject(wedding.id, { status: "editing" });
+  const engagement = await addSession(adminRequest, wedding, {
+    serviceType: "engagements-couples",
+    status: "delivered",
+    eventDate: "2027-03-06",
+    label: `E2E Gallery booking ${Date.now()}`,
+  });
+
+  // The engagement's gallery email: no review paragraph, the prints line kept.
+  const early = await gallery(engagement.id);
+  expect(early.text).not.toContain(ASK);
+  expect(early.text).toContain(`${PRINTS}\n\nThank you,\nJulian`);
+  expect(early.links.map((l) => l.href)).not.toContain(review);
+
+  // The wedding's, the review session as its gallery goes out: the ask, linked.
+  const last = await gallery(wedding.id);
+  expect(last.text).toContain(`${PRINTS}\n\n${ASK}\nA short review: ${review}\n\nThank you,`);
+  expect(last.links).toContainEqual({ words: "A short review", href: review });
+
+  // A one-off always asks.
+  const single = await createProject(adminRequest, "Gallery one-off", { eventDate: "2027-06-12" });
+  await patchProject(single.id, { status: "editing" });
+  const alone = await gallery(single.id);
+  expect(alone.links).toContainEqual({ words: "A short review", href: review });
+  expect(alone.text).toContain(`${ASK}\nA short review: ${review}`);
 });

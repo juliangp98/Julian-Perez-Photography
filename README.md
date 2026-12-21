@@ -392,12 +392,24 @@ for complex JSONB edits.
 several projects at once — an engagement and a wedding, a maternity and a
 newborn session, or a handful of unrelated shoots — so the portal opens to a
 **menu of that person's projects**, styled like the services / galleries index
-and grouped under Julian's photographic categories. Two or more related projects
-can be linked into a **bundle** (e.g. "Wedding + Engagement") by either Julian
-(from the admin project page) or the client or partner (from their menu), always
-within one client; bundled projects
-render together in their own accent-bordered group, labelled and tagged so the
-relationship is obvious at a glance. Clicking a project opens its page: the
+and grouped under Julian's photographic categories. Several sessions for one
+couple (an engagement and a wedding, say) make one **booking**
+(`src/lib/bookings.ts` holds its rules, `src/lib/bookings-store.ts` reads and
+writes it). Each session is still a project with its own date, status,
+questionnaire and mail, and the booking holds its name and Julian's notes. On
+the admin project page, a session's header names its booking and lists its
+sessions in order (the switcher), and the Details tab's booking panel turns a
+project into a booking, renames it, keeps its notes, takes a session out,
+adds the client's other projects, joins another booking with the same people,
+and adds a session ("Add a session": a service, a package or "Included in" one
+of the booking's, an optional date and where it starts, preselected at
+Contract signed when the booking's contract already covers it). In the portal
+a booking is one page (`/portal/bookings/<id>`), with a section per session
+and one Messages section that reads every session's thread; a session's own
+address sends its owners there, and the menu shows the booking as one card
+with a line per session. The client or the partner can group their own
+projects into a booking from the menu while none of them is booked yet.
+Clicking a project opens its page: the
 client's one next step, with a button when there's something to do (`clientNextStep` in
 `src/lib/next-step.ts`), the same stage tracker the admin page shows, links and
 files by kind (the proposal, contract, invoice, highlights and gallery links
@@ -405,8 +417,8 @@ Julian adds, plus anything the client uploads), the project's message thread
 (see "Client messages" below; it also lists events, such as a file shared, an upload, a paid invoice and the questionnaire answers coming in, and the message box, which takes formatting and links, sits under the intro), the plan, formatted as Julian wrote it, once the project is at Proposal sent or later, how they're paying, the
 matching planning questionnaire, opening with their details filled in (read on the server through the link's key, never carried in the address), limited edits
 and uploads. Signing in returns a client to the page they came from; with no
-page asked for, it opens their one project, or the menu when they have
-several. A second
+page asked for, it opens their one project (or their one booking, when every
+project they own is in it), or the menu when they have several. A second
 photographer sees a call sheet instead, and Julian can open any project as its
 client sees it ("View as client"). A project can also name the client's
 partner, who signs in with their own address and sees and uses the project as
@@ -472,11 +484,16 @@ where the email is the project's client (`email`) or its partner
 (`partner_email`), each matched by its own equality query (`ownedRows` in
 `src/lib/clients.ts`), never an `.or()` on an address. A project the URL names
 but the signed-in person doesn't own returns not-found, so listing and linking
-projects can never reach across people (no IDOR). Bundle writes apply the same
-gate: any project id not owned by the requester is dropped, and the ones left
-must share one client email, so a bundle can never span two clients (projects
-under two clients answer 422, and projects no longer theirs 404, with nothing
-written). A Cc'd address never signs in: the sign-in lookup reads the client,
+projects can never reach across people (no IDOR). Every session of a booking
+has the same pair of addresses (the client and the partner, as a set; roles
+may differ by session), checked in SQL: the functions that put a project in a
+booking take the booking's row lock and refuse projects with other people, and
+a change of either address changes every session in one statement. Client
+grouping applies the same gate and more: every project asked must be the
+requester's own open lead with no contract or invoice, a selection touching
+two bookings or other people is refused whole (projects no longer theirs
+404), the portal never ends a booking, and each grouping is noted on the
+session and emailed to Julian. A Cc'd address never signs in: the sign-in lookup reads the client,
 the partner and the second photographers, never the Cc list, and the
 request-link answer is the same either way. The partner may edit what the
 client may in the portal except the client's phone, which is dropped from a

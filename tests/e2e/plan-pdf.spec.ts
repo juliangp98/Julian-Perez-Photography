@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { newProject, readProject } from "./support/test-store";
+import { newBooking } from "./support/bookings";
+import { newProject, readProject, stampedAddress } from "./support/test-store";
 import { formKeyFor } from "./support/auth-secret";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { BLOB_STORE_HOST } from "./support/blob";
@@ -28,7 +29,9 @@ import {
 // client's without one), and a footer saying where an answer goes. The
 // redirects from the old plan routes are checked in uploads.spec.ts. The
 // weddings walk opens the project's keyed link, so its answers are trusted
-// there and applied as sent.
+// there and applied as sent. A booking's session's keyed form leaves out the
+// package, and its Preview and Download post the form's link and say so, so
+// the plan renders without it.
 
 test.describe("the plan table", () => {
   test("weddings and films have a plan; nothing else does", () => {
@@ -353,6 +356,83 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   const tooLong = await post({ ...answers, partnerFullName: "x".repeat(5001) });
   expect(tooLong.status()).toBe(400);
   expect((await tooLong.json()).error).toContain("too long");
+});
+
+test("weddings: a booking's session's keyed form previews and downloads its plan with no package", async ({
+  page,
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.slow();
+  const email = stampedAddress("plan booking");
+  const wedding = await newProject(adminRequest, "Plan booking wedding", { eventDate: "2030-06-01", email });
+  const engagement = await newProject(adminRequest, "Plan booking engagement", {
+    serviceType: "engagements-couples",
+    eventDate: "2030-03-01",
+    email,
+  });
+  await newBooking(adminRequest, [wedding, engagement], `E2E Plan booking ${Date.now()}`);
+  const key = formKeyFor(wedding.id);
+  type PlanPost = { service?: string; answers: Answers; project?: string; key?: string; bookingForm?: boolean };
+
+  await page.goto(
+    `/questionnaire/weddings?${new URLSearchParams({
+      project: wedding.id,
+      key,
+      phone: "(703) 555-0177",
+      partnerFullName: "E2E Partner",
+      bookingStatus: "I'm already booked, let's plan",
+    })}`,
+  );
+  await advanceToLastSection(page);
+  await satisfyVisible(page);
+
+  // Preview posts the form's link and that it's the booking's form, with no
+  // package, and gets the plan back.
+  const previewed = page.waitForResponse((r) => new URL(r.url()).pathname === PLAN_PDF_ROUTE);
+  await page.getByRole("button", { name: "Preview my plan (PDF)" }).click();
+  const preview = await previewed;
+  const previewPost = preview.request().postDataJSON() as PlanPost;
+  expect(previewPost).toMatchObject({ service: "weddings", project: wedding.id, key, bookingForm: true });
+  expect(previewPost.answers).not.toHaveProperty("package");
+  await expectPdf(preview, "Wedding-Day-Plan.pdf", { bytes: false });
+  await expect(page.getByText(/Missing required field|Please answer/)).toHaveCount(0);
+
+  const submitted = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/api/questionnaire" && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Submit questionnaire" }).click();
+  const res = await submitted;
+  expect(res.status(), await res.text()).toBe(200);
+  expect(await res.json()).toEqual({
+    ok: true,
+    attachedToProject: true,
+    planEmailed: true,
+    siblings: { "engagements-couples": { project: engagement.id, key: formKeyFor(engagement.id) } },
+    booking: true,
+  });
+  await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+
+  // Download the same way.
+  const rendered = page.waitForResponse((r) => new URL(r.url()).pathname === PLAN_PDF_ROUTE);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download Wedding Day Plan (PDF)" }).click();
+  const downloaded = await rendered;
+  expect(downloaded.request().postDataJSON()).toMatchObject({ project: wedding.id, key, bookingForm: true });
+  await expectPdf(downloaded, "Wedding-Day-Plan.pdf", { bytes: false });
+  const saved = await download;
+  expect((await readFile(await saved.path())).subarray(0, 4).toString()).toBe("%PDF");
+  await expect(page.getByText(/Missing required field|Please answer/)).toHaveCount(0);
+
+  // The route itself: the same answers render with the session's link, and
+  // without it the package is missing.
+  const answers = previewPost.answers;
+  const post = (link: { project?: string; key?: string }) =>
+    page.request.post(PLAN_PDF_ROUTE, { data: { service: "weddings", answers, ...link } });
+  await expectPdf(await post({ project: wedding.id, key }), "Wedding-Day-Plan.pdf");
+  const bare = await post({});
+  expect(bare.status()).toBe(400);
+  expect((await bare.json()).error).toBe(`Missing required field: ${fieldLabel("weddings", "package")}`);
 });
 
 test("wedding films: a refused confirmation means no emailed line, and the plan still renders", async ({

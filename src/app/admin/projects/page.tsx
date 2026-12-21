@@ -8,8 +8,11 @@ import {
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import type { Metadata } from "next";
+import * as Sentry from "@sentry/nextjs";
 import { getAdminSession } from "@/lib/auth-cookies";
 import { listClients, type ClientRecordFull } from "@/lib/clients";
+import type { BookingTag } from "@/lib/bookings";
+import { attachBookings } from "@/lib/bookings-store";
 import { statusTitle } from "@/lib/labels";
 import { serviceTitle } from "@/lib/services-data";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
@@ -43,6 +46,16 @@ const PHASES: { key: string; title: string; statuses: string[]; folded?: boolean
   { key: "closed", title: "Closed", statuses: ["archived", "lost", "declined"], folded: true },
 ];
 
+// A project on the board, with the booking it's a session of (BookingTag).
+type BoardRow = ClientRecordFull & BookingTag;
+
+// The name a card's pill shows: its booking's, or, for a group older code
+// made that isn't a booking (two or more projects sharing a `bundle_id` with
+// different people on them), the group's own. Nothing for a one-off.
+function groupLabel(r: BoardRow): string | undefined {
+  return r.booking ? r.booking.label : r.rawGroup ? r.bundleLabel : undefined;
+}
+
 // What's next on a project, in one line: its follow-up, or a date hold.
 function nextLine(r: ClientRecordFull, today: string): string | null {
   if (r.followUpAt) {
@@ -52,9 +65,10 @@ function nextLine(r: ClientRecordFull, today: string): string | null {
   return hold ? `Date held until ${formatHumanDate(hold.until, { month: "short" })}` : null;
 }
 
-function ProjectCard({ r, today }: { r: ClientRecordFull; today: string }) {
+function ProjectCard({ r, today }: { r: BoardRow; today: string }) {
   const next = nextLine(r, today);
   const contact = contactLine(r.lastInAt, r.lastOutAt, today);
+  const group = groupLabel(r);
   return (
     <Panel className="hover:border-foreground transition">
       <Link href={`/admin/projects/${r.id}`} className="block">
@@ -71,9 +85,9 @@ function ProjectCard({ r, today }: { r: ClientRecordFull; today: string }) {
         </div>
         {next && <div className="mt-1 text-sm">{next}</div>}
         {contact && <div className="mt-1 text-xs text-muted">{contact}</div>}
-        {r.bundleLabel && (
+        {group && (
           <div className="mt-2 inline-block px-2 py-0.5 rounded-full border border-accent text-accent text-[10px] uppercase tracking-widest">
-            ↔ {r.bundleLabel}
+            ↔ {group}
           </div>
         )}
       </Link>
@@ -94,7 +108,15 @@ export default async function AdminProjectsPage({
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const serviceFilter = sp.service ?? "";
 
-  const [all, catalog] = await Promise.all([listClients(), getServices()]);
+  const [clients, catalog] = await Promise.all([listClients(), getServices()]);
+  // Each project with its booking. A failed read of the bookings leaves the
+  // board as it was before them, with no pills.
+  let all: BoardRow[] = clients;
+  try {
+    all = await attachBookings(clients, "admin/projects");
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "admin/projects", stage: "bookings" }, level: "warning" });
+  }
   const today = studioToday();
 
   // Today: what needs the owner now, from every project, whatever the filters.
@@ -111,7 +133,7 @@ export default async function AdminProjectsPage({
     if (serviceFilter && (r.serviceType ?? "") !== serviceFilter) return false;
     if (words.length) {
       // The people on it as well: the partner's address and name, and the
-      // Cc list.
+      // Cc list; and the booking it's in.
       const hay = [
         r.clientName,
         r.email,
@@ -122,6 +144,7 @@ export default async function AdminProjectsPage({
         serviceTitle(r.serviceType),
         r.projectName,
         projectDisplayName(r),
+        groupLabel(r),
       ]
         .filter(Boolean)
         .join(" ")

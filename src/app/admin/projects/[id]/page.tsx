@@ -9,18 +9,30 @@ import {
   STUDIO_TIME_ZONE,
   studioToday,
 } from "@/lib/field-format";
-import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel } from "@/lib/labels";
+import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel, statusTitle } from "@/lib/labels";
 import { formatReferral } from "@/lib/referral";
 import Link from "next/link";
 import type { Metadata } from "next";
 import * as Sentry from "@sentry/nextjs";
 import { getAdminSession } from "@/lib/auth-cookies";
-import { getClientFull, listClientProjectsByEmailFull, listMoveTargets, type MoveTarget } from "@/lib/clients";
+import {
+  getClientFull,
+  heldAnswerChoices,
+  listBookingMembers,
+  listMoveTargets,
+  listProjectsByPair,
+  type ClientRecordFull,
+  type MoveTarget,
+} from "@/lib/clients";
+import { bookingAsks, bookingCovered, bookingPair, bookingStepContext, sameBooking, samePair } from "@/lib/bookings";
+import { attachBookings, bookingOf } from "@/lib/bookings-store";
 import { blobStoreHost } from "@/lib/blob";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import { PROJECT_TABS } from "@/lib/admin-tabs";
 import AdminProjectEditForm from "@/components/admin/AdminProjectEditForm";
-import PortalBundles from "@/components/portal/PortalBundles";
+import type { AddService } from "@/components/admin/AddSessionForm";
+import BookingPanel, { type PanelBooking } from "@/components/admin/BookingPanel";
+import SessionSwitcher from "@/components/admin/SessionSwitcher";
 import ComposeEmail from "@/components/admin/ComposeEmail";
 import ComposeLink from "@/components/admin/ComposeLink";
 import ComposeBar from "@/components/admin/ComposeBar";
@@ -28,13 +40,13 @@ import InquiryTriage from "@/components/admin/ai/InquiryTriage";
 import ThreadSummary from "@/components/admin/ai/ThreadSummary";
 import { shouldAutoRun, summaryStatus } from "@/lib/ai/thread-summary";
 import { aiEnabled } from "@/lib/ai/ai";
-import { projectDisplayName, autoProjectName } from "@/lib/project-name";
+import { projectDisplayName, autoProjectName, sessionName, sessionNames } from "@/lib/project-name";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { getQuestionnaire } from "@/lib/questionnaires";
-import { emailTokens } from "@/lib/email/email-tokens";
+import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
-import { heldUntil, planSendEffects, type SendEffectsPlan } from "@/lib/email/send-effects";
-import { getAnyService, getSiteSettings } from "@/lib/content";
+import { heldUntil, planSendEffects, sendEffectsBooking, type SendEffectsPlan } from "@/lib/email/send-effects";
+import { getAnyService, getServices, getSiteSettings } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
 import { serviceTitle } from "@/lib/services-data";
 import { planningCallFor, projectLink, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
@@ -92,6 +104,8 @@ export const metadata: Metadata = {
 
 type TabKey = (typeof PROJECT_TABS)[number]["key"];
 
+const ROUTE = "admin/projects/[id]";
+
 export default async function AdminProjectDetailPage({
   params,
   searchParams,
@@ -112,10 +126,17 @@ export default async function AdminProjectDetailPage({
   const tab: TabKey =
     PROJECT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? (compose ? "messages" : "");
   const record = await getClientFull(id);
-  // Siblings (same person), offered as bundle-link choices.
-  const siblings = record?.email
-    ? await listClientProjectsByEmailFull(record.email)
-    : [];
+  // The booking it's a session of, read whole: its row, every session in
+  // session order and what each has been sent. None for a one-off.
+  const view = record?.bundleId ? await bookingOf(record, ROUTE) : null;
+  // On a booking, what the next step and the checklist read of it, the
+  // sessions' names as the switcher and the panel give them, and whether the
+  // gallery email here asks for the review (only on the review session, as
+  // it stands once this session's gallery is out: galleryAsksReview).
+  const step = record && view ? bookingStepContext(record, view) : undefined;
+  const names = view ? sessionNames(view.sessions) : new Map<string, string>();
+  const nameOf = (s: ClientRecordFull) => names.get(s.id) ?? sessionName(s);
+  const reviewSession = record && view ? { reviewSession: galleryAsksReview(record, view) } : {};
 
   // Absolute origin for links inside prefilled emails (the client opens them
   // outside the app), and the fill context for the compose templates.
@@ -123,17 +144,23 @@ export default async function AdminProjectDetailPage({
   // Two token sets: the keyed one for an email to the couple alone, and the
   // unkeyed one Compose fills from while anyone is in Cc.
   const [emailContext, unkeyedContext] = record
-    ? await Promise.all([emailTokens(record, origin), emailTokens(record, origin, { keyed: false })])
+    ? await Promise.all([
+        emailTokens(record, origin, reviewSession),
+        emailTokens(record, origin, { keyed: false, ...reviewSession }),
+      ])
     : [{}, {}];
   // What sending each template would do to this project today, for Compose to
-  // say before sending and to name the hold a proposal starts.
+  // say before sending and to name the hold a proposal starts. On a booking,
+  // an anniversary is planned from the booking's last date, and says which
+  // other session's it clears.
   const today = studioToday();
   const service = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
+  const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
   const sendPlans: Record<string, SendEffectsPlan> = record
     ? Object.fromEntries(
         EMAIL_TEMPLATES.map((t) => [
           t.id,
-          planSendEffects(t, record, { today, holdDays: service?.holdDays }),
+          planSendEffects(t, record, { today, holdDays: service?.holdDays, ...sendBooking }),
         ]),
       )
     : {};
@@ -160,13 +187,14 @@ export default async function AdminProjectDetailPage({
   const studio = settings ? studioAddresses(settings) : [];
   // Which links on the thread and in the plan are the site's own, named by
   // their words with no host beside them, as the portal names them: this
-  // project's links, on SITE_URL's host or this request's, and the Studio's
-  // links Compose fills in.
+  // project's links (and its booking's page), on SITE_URL's host or this
+  // request's, and the Studio's links Compose fills in.
   const siteWords = record
     ? siteLinkWords(
         record,
         origin ? [origin] : [],
         settings ? studioLinks(settings, record.serviceType, emailContext.sampleGalleryUrl) : [],
+        view ? { booking: view.booking.id } : {},
       )
     : undefined;
   // The plan summary's editor starts from the plan the portal draws: its
@@ -192,7 +220,7 @@ export default async function AdminProjectDetailPage({
         record.id,
       );
     } catch (err) {
-      Sentry.captureException(err, { tags: { route: "admin/projects/[id]", stage: "move-targets" }, level: "warning" });
+      Sentry.captureException(err, { tags: { route: ROUTE, stage: "move-targets" }, level: "warning" });
     }
   }
   // The project's people (the client, the partner, the Cc list and the
@@ -211,7 +239,10 @@ export default async function AdminProjectDetailPage({
   // Who of the couple sent it, when it was the partner, named as the drafter
   // names a held reply: the next step's detail says so.
   const heldFrom = held && people.partner && fromPartner(held, people) ? partnerFirst(people.partner) : undefined;
-  const sent = sentTemplates(messages.map(sentEmail), record?.statusHistory);
+  // On a booking the review and referral asks are the booking's (bookingAsks);
+  // every other template is this session's own.
+  const ownSent = sentTemplates(messages.map(sentEmail), record?.statusHistory);
+  const sent = record && view ? bookingAsks(record, view) : ownSent;
   const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
   const currentSubject = thread ? threadSubject(thread.rows, thread.people) : undefined;
   // When the page was drawn, for the Release button's 30 days. A server
@@ -242,9 +273,99 @@ export default async function AdminProjectDetailPage({
   const next = record
     ? ownerNextStep(
         { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom },
-        { today, sent, questionnaire: hasQuestionnaire, turnaroundDays: service?.turnaroundDays },
+        {
+          today,
+          sent,
+          questionnaire: hasQuestionnaire,
+          turnaroundDays: service?.turnaroundDays,
+          ...(step ? { booking: step } : {}),
+        },
       )
     : undefined;
+  // The booking panel's reads, on the Details tab alone: the services a
+  // session can be added for; on a booking, the client's other projects (by
+  // either address of its pair), each with the booking it's in, for "Add
+  // projects" and "Join another booking"; on a one-off, the projects older
+  // code grouped it with, which have other people on them.
+  const packagesOf = (list: ClientRecordFull[]) => [
+    ...new Set(list.map((s) => s.package?.trim()).filter((p): p is string => !!p)),
+  ];
+  let panel:
+    | {
+        services: AddService[];
+        addCovered: boolean;
+        included: string[];
+        booking?: PanelBooking;
+        grouped?: { id: string; name: string }[];
+      }
+    | undefined;
+  if (record && tab === "details") {
+    const services = (await getServices()).map((s) => ({
+      slug: s.slug,
+      title: s.title,
+      packages: s.packages.map((p) => p.name),
+    }));
+    if (view) {
+      const inBooking = new Set(view.sessions.map((s) => s.id));
+      const pair = bookingPair(record.email, record.partnerEmail);
+      const samePeople = (r: ClientRecordFull) => samePair(bookingPair(r.email, r.partnerEmail), pair);
+      const related = await attachBookings(
+        (await listProjectsByPair(pair)).filter((r) => !inBooking.has(r.id)),
+        ROUTE,
+      );
+      const others = new Map<string, string>();
+      for (const r of related) if (r.booking && samePeople(r)) others.set(r.booking.id, r.booking.label);
+      // Whether a session other than `except` holds the package.
+      const holds = (pkg: string, except: string) => view.sessions.some((o) => o.id !== except && o.package === pkg);
+      const named = (name?: string, email?: string) => [name, email].filter(Boolean).join(" · ");
+      panel = {
+        services,
+        // A session added now is covered by the sessions with this one's
+        // people (bookingCovered over sameBooking).
+        addCovered: bookingCovered(null, sameBooking(record, view.sessions), view.sent),
+        included: packagesOf(view.sessions),
+        booking: {
+          id: view.booking.id,
+          label: view.booking.label,
+          notes: view.booking.notes,
+          sessions: view.sessions.map((s) => ({
+            id: s.id,
+            name: nameOf(s),
+            date: formatEventDate(s.eventDate) || undefined,
+            status: statusTitle(s.status),
+            package: s.package || undefined,
+            ...(s.includedIn ? { includedIn: s.includedIn, includedGone: !holds(s.includedIn, s.id) } : {}),
+          })),
+          people: {
+            client: named(record.clientName, record.email),
+            ...(record.partnerEmail ? { partner: named(record.partnerName, record.partnerEmail) } : {}),
+            cc: view.sessions
+              .filter((s) => s.ccEmails?.length)
+              .map((s) => ({ session: nameOf(s), addresses: s.ccEmails ?? [] })),
+          },
+          candidates: related.map((r) => {
+            const why = r.booking ? `In ${r.booking.label}` : samePeople(r) ? undefined : "Different client or partner";
+            return { id: r.id, name: projectDisplayName(r), ...(why ? { why } : {}) };
+          }),
+          others: [...others].map(([id, label]) => ({ id, label })),
+        },
+      };
+    } else {
+      // A `bundle_id` no booking names, which other projects hold too.
+      const group = record.bundleId
+        ? (await listBookingMembers(record.bundleId)).filter((r) => r.id !== record.id)
+        : [];
+      panel = {
+        services,
+        // On a one-off, the one-off itself is the session that covers one
+        // added now (a booked wedding adding its included engagement).
+        addCovered: bookingCovered(null, [record], new Map([[record.id, ownSent]])),
+        included: packagesOf([record]),
+        ...(group.length ? { grouped: group.map((r) => ({ id: r.id, name: projectDisplayName(r) })) } : {}),
+      };
+    }
+  }
+
   // Render the stored questionnaire JSON as readable grouped answers (falls
   // back to the raw snapshot only when it can't be parsed), each uploaded file
   // linked through the file route.
@@ -254,9 +375,12 @@ export default async function AdminProjectDetailPage({
   // Answers held for review, read the same way with the questionnaire they
   // answer, and their plan PDF, both opened through the file route (the
   // studio's alone). Their time goes back exactly as read, for Accept and
-  // Discard to claim the set by.
+  // Discard to claim the set by. On a booking's session, Accept may put them
+  // on another of its open sessions of their service ("Answers for").
   const heldService = record?.questionnairePendingService || undefined;
   const heldPdf = record?.questionnairePendingPdf;
+  const heldChoices =
+    record?.questionnairePendingAt && view ? heldAnswerChoices(record, view.sessions, heldService) : null;
   const heldAnswers: HeldSet | undefined = record?.questionnairePendingAt
     ? {
         at: record.questionnairePendingAt,
@@ -265,6 +389,7 @@ export default async function AdminProjectDetailPage({
         snapshot: record.questionnairePending ?? "",
         ...(heldService && heldService !== record.serviceType ? { otherService: serviceTitle(heldService) } : {}),
         ...(heldPdf ? { pdf: { name: heldPdfName(heldService), href: fileHref(record.id, heldPdf) } } : {}),
+        ...(heldChoices ? { choices: heldChoices } : {}),
       }
     : undefined;
 
@@ -294,6 +419,7 @@ export default async function AdminProjectDetailPage({
   const facts = record
     ? [
         service?.title ?? serviceTitle(record.serviceType),
+        record.includedIn ? `Included in ${record.includedIn}` : undefined,
         formatEventDate(record.eventDate),
         venue,
         guestCountLabel(record.guestCount),
@@ -321,6 +447,21 @@ export default async function AdminProjectDetailPage({
           {/* ---- Header: who, the facts, where it stands, what's next ---- */}
           <div className="mt-4">
             <h1 className="font-serif text-4xl">{projectDisplayName(record)}</h1>
+            {view && (
+              <>
+                <p className="mt-2 text-sm">
+                  <Link href={`${page}?tab=details#booking`} className="underline underline-offset-4 hover:text-accent">
+                    Booking: {view.booking.label}
+                  </Link>
+                </p>
+                <SessionSwitcher
+                  label={view.booking.label}
+                  sessions={view.sessions.map((s) => ({ id: s.id, name: nameOf(s), status: statusTitle(s.status) }))}
+                  currentId={record.id}
+                  tab={tab || undefined}
+                />
+              </>
+            )}
             {(record.clientName || record.email || record.phone) && (
               <p className="mt-1 text-sm text-muted">
                 {[record.clientName, record.email, record.phone].filter(Boolean).join(" · ")}
@@ -351,7 +492,7 @@ export default async function AdminProjectDetailPage({
                 <ComposeLink href={`${page}?tab=messages#compose`} className={buttonClass("ghost", "sm")}>
                   Write email
                 </ComposeLink>
-                <Button href={`${page}/client`} variant="ghost" size="sm">
+                <Button href={view ? `${page}/client#session-${record.id}` : `${page}/client`} variant="ghost" size="sm">
                   View as client
                 </Button>
               </div>
@@ -377,6 +518,7 @@ export default async function AdminProjectDetailPage({
               brief={{ saved: savedBrief, current: briefCurrent }}
               answerGroups={answerGroups}
               held={heldAnswers}
+              booking={step}
             />
           )}
 
@@ -441,6 +583,7 @@ export default async function AdminProjectDetailPage({
                           : undefined
                       }
                       projectId={record.id}
+                      booking={!!view}
                       hasEmail={!!record.email}
                       context={emailContext}
                       unkeyedContext={unkeyedContext}
@@ -557,6 +700,7 @@ export default async function AdminProjectDetailPage({
                     partnerName: record.partnerName,
                     serviceType: record.serviceType,
                     package: record.package,
+                    includedIn: record.includedIn,
                     eventDate: record.eventDate,
                     guestCount: record.guestCount,
                     budget: record.budget,
@@ -564,6 +708,14 @@ export default async function AdminProjectDetailPage({
                     locations: record.locations,
                   }}
                   planSummaryHtml={planSummaryHtml}
+                  {...(view
+                    ? {
+                        booking: {
+                          label: view.booking.label,
+                          included: packagesOf(view.sessions.filter((s) => s.id !== record.id)),
+                        },
+                      }
+                    : {})}
                 />
               </div>
 
@@ -593,21 +745,20 @@ export default async function AdminProjectDetailPage({
                   </div>
                 </RailCard>
 
-                {siblings.length >= 2 && (
-                  <RailCard title="Bundle">
-                    <p className="mb-3 text-sm text-muted">
-                      Link related projects (e.g. wedding + engagement) so they show
-                      grouped in the portal and here.
-                    </p>
-                    <PortalBundles
-                      endpoint="/api/admin/bundle"
-                      projects={siblings.map((s) => ({
-                        id: s.id,
-                        title: projectDisplayName(s),
-                        bundleLabel: s.bundleLabel,
-                      }))}
-                    />
-                  </RailCard>
+                {panel && (
+                  <div id="booking" className="scroll-mt-8">
+                    <RailCard title="Booking">
+                      <BookingPanel
+                        projectId={record.id}
+                        projectName={projectDisplayName(record)}
+                        services={panel.services}
+                        addCovered={panel.addCovered}
+                        included={panel.included}
+                        {...(panel.booking ? { booking: panel.booking } : {})}
+                        {...(panel.grouped ? { grouped: panel.grouped } : {})}
+                      />
+                    </RailCard>
+                  </div>
                 )}
 
                 <RailCard title="Who gets the emails">
@@ -617,6 +768,7 @@ export default async function AdminProjectDetailPage({
                     partnerEmail={record.partnerEmail}
                     partnerName={record.partnerName}
                     ccEmails={record.ccEmails ?? []}
+                    {...(view ? { booking: { label: view.booking.label } } : {})}
                   />
                 </RailCard>
 
@@ -642,6 +794,19 @@ export default async function AdminProjectDetailPage({
                   <DeleteProjectButton
                     projectId={record.id}
                     projectName={projectDisplayName(record)}
+                    {...(view
+                      ? {
+                          booking: {
+                            label: view.booking.label,
+                            // Left bare, the booking ends with it: no sessions,
+                            // or one and no notes.
+                            ends:
+                              view.sessions.length === 1 ||
+                              (view.sessions.length === 2 && !view.booking.notes.trim()),
+                            notes: !!view.booking.notes.trim(),
+                          },
+                        }
+                      : {})}
                   />
                 </RailCard>
               </aside>

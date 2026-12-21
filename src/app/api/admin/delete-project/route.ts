@@ -8,22 +8,32 @@
 // the project (502), so deleting again picks up where this one stopped. With
 // stored files and no Blob token nothing is deleted (503). The store no-ops
 // when it isn't configured.
+// A session of a booking leaves it as it goes, and a booking that leaves bare
+// (no sessions, or one session and no notes) ends with it (dissolveBooking).
+// The project is gone either way: a booking that couldn't be ended is
+// reported at warning, and the next take-out or delete ends it.
 
 export const runtime = "nodejs";
 
+import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { blobStoreHost, discardStoredFile } from "@/lib/blob";
-import { deleteClient, documentsOf } from "@/lib/clients";
+import { deleteClient, documentsOf, getClientById } from "@/lib/clients";
+import { dissolveBooking, getBooking } from "@/lib/bookings-store";
 import { isProjectFile, storeHostOf } from "@/lib/uploads";
 
+const ROUTE = "admin/delete-project";
+
 export const POST = defineRoute({
-  route: "admin/delete-project",
+  route: ROUTE,
   auth: "admin",
   schema: z.object({ projectId: z.string().min(1).max(100) }),
   rateLimit: { max: 20, windowMs: 60_000 },
   failure: { status: 500, error: "Couldn't delete. Try again." },
   run: async ({ projectId }) => {
+    // The booking it's a session of, read before anything is deleted.
+    const booking = await getBooking((await getClientById(projectId))?.bundleId, ROUTE);
     const storeHost = blobStoreHost();
     // Each stored file once, however many entries list it. With no token the
     // site's store can't be pinned, so such a file in any private Blob store counts:
@@ -41,7 +51,7 @@ export const POST = defineRoute({
     }
     for (const url of files) {
       const outcome = await discardStoredFile(url, {
-        route: "admin/delete-project",
+        route: ROUTE,
         level: "error",
         exceptProject: projectId,
       });
@@ -50,6 +60,14 @@ export const POST = defineRoute({
       }
     }
     await deleteClient(projectId);
+    if (booking) {
+      try {
+        const out = await dissolveBooking(booking.id);
+        if (out.outcome === "sql-missing") throw new Error("dissolve_booking is missing from the store");
+      } catch (err) {
+        Sentry.captureException(err, { tags: { route: ROUTE, stage: "dissolve" }, level: "warning" });
+      }
+    }
     return { ok: true };
   },
 });

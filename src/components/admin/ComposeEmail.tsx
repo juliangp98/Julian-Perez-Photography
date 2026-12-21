@@ -14,7 +14,9 @@
 // a send says when the text began as an AI draft, so it never becomes a
 // sample of Julian's own writing.
 // The panel says up front what sending the template does to the project (its
-// status, follow-up, date hold) and confirms what moved once it has gone.
+// status, follow-up, date hold, and on a booking's session the anniversary
+// email it clears on another) and confirms what moved once it has gone. A
+// template for a booking's sessions alone is listed only on one.
 // One conversation per project: once the thread has a subject, the email goes
 // as "Re: <thread subject>" (shown read-only) unless the New subject switch is
 // on, when it goes under the template's or a typed subject and starts a new
@@ -49,7 +51,13 @@ import {
 } from "@/lib/email/email-pipeline";
 import { statusTitle } from "@/lib/labels";
 import { formatHumanDate } from "@/lib/field-format";
-import { listOf, notMovedLine, planEffectsLine, type SendEffectsPlan } from "@/lib/email/send-effects";
+import {
+  anniversaryClearedLine,
+  listOf,
+  notMovedLine,
+  planEffectsLine,
+  type SendEffectsPlan,
+} from "@/lib/email/send-effects";
 import { inputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import RichTextField from "@/components/ui/fields/RichTextField";
@@ -94,6 +102,7 @@ type Moved = {
   followUpNote?: string;
   holdUntil?: string;
   followUpCleared?: boolean;
+  anniversaryCleared?: string[];
 };
 
 // What became of an address kept on the project, as the route answers it.
@@ -112,7 +121,8 @@ function movedLine(moved?: Moved): string {
     parts.push(`Follow-up on ${formatHumanDate(moved.followUpAt)}: ${moved.followUpNote}.`);
   }
   if (moved.followUpCleared) parts.push("Follow-up cleared.");
-  return parts.join(" ");
+  parts.push(anniversaryClearedLine(moved.anniversaryCleared));
+  return parts.filter(Boolean).join(" ");
 }
 
 export default function ComposeEmail({
@@ -131,6 +141,7 @@ export default function ComposeEmail({
   threadSubject,
   clientFirst = "The client",
   planningCall = "planning",
+  booking = false,
 }: {
   // Opens on this template (and AI steer), as linked from triage or the
   // project's next step.
@@ -166,6 +177,9 @@ export default function ComposeEmail({
   // Which call plans this project's shoot (planningCallFor's `kind` in
   // src/lib/project-links.ts), so the planning call's link reads its words.
   planningCall?: "timeline" | "planning";
+  // The project is a session of a booking: the templates for a booking's
+  // sessions alone (bookingOnly) are listed only then.
+  booking?: boolean;
 }) {
   const router = useRouter();
   // The tokens for one template, from the set the chips call for: the
@@ -191,7 +205,11 @@ export default function ComposeEmail({
   // The body as the chips have it: the questionnaire's wording and link
   // keyed with nobody in Cc, unkeyed with anyone.
   const following = (html: string, copied: boolean) => swapQuestionnaire(html, copied, context, unkeyedContext);
-  const initial = EMAIL_TEMPLATES.find((t) => t.id === initialTemplateId);
+  // The templates this project can send: a booking's own only on a session
+  // of one.
+  const offered = (t: EmailTemplate) => booking || !t.bookingOnly;
+  const groups = GROUPED_TEMPLATES.map((g) => ({ ...g, items: g.items.filter(offered) })).filter((g) => g.items.length);
+  const initial = EMAIL_TEMPLATES.find((t) => t.id === initialTemplateId && offered(t));
   // An email left unsent here earlier comes back as it was.
   const [{ handoff: resumedAs, draft: kept }] = useState(() => composeDraft.resume(projectId, handoff));
   // The hand-off what's typed here is kept under.
@@ -485,7 +503,7 @@ export default function ComposeEmail({
         className="text-sm"
       >
         <option value="">No template: write your own</option>
-        {GROUPED_TEMPLATES.map((g) => (
+        {groups.map((g) => (
           <optgroup key={g.stage} label={statusTitle(g.stage)}>
             {g.items.map((t) => (
               <option key={t.id} value={t.id}>

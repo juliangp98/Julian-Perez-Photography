@@ -9,7 +9,15 @@
 // rewritten by an unrelated save. A save the route refuses (a client email
 // that is another person's address on the project or the studio's own, or a
 // plan it can't keep) saves nothing, and its reason shows under Save changes.
-// Who else gets the emails is the people card's (AdminPeople).
+// Who else gets the emails is the people card's (AdminPeople). The client's
+// email is sent only when it changed, so a save from an older copy of the
+// page never writes back an address changed since.
+//
+// On a session of a booking (`booking`), the Package list also offers
+// "Included in <package>" for each package on the booking's other sessions,
+// which posts `includedIn` with no package of its own (a package of its own
+// posts an empty `includedIn`), and a changed client email, which changes on
+// every session, is confirmed first.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -42,6 +50,7 @@ type Initial = {
   partnerName?: string;
   serviceType?: string;
   package?: string;
+  includedIn?: string;
   eventDate?: string;
   guestCount?: number;
   budget?: string;
@@ -50,12 +59,17 @@ type Initial = {
 };
 type Status = "idle" | "saving" | "saved" | "error";
 
+// The Package list's value for an included package, beside the names of the
+// service's own packages.
+const INCLUDED = "included:";
+
 export default function AdminProjectEditForm({
   id,
   initial,
   planSummaryHtml = "",
   namePlaceholder,
   aiEnabled = false,
+  booking,
 }: {
   id: string;
   initial: Initial;
@@ -64,6 +78,9 @@ export default function AdminProjectEditForm({
   namePlaceholder?: string;
   // When true, offers a "Draft with AI" button on the client-facing plan summary.
   aiEnabled?: boolean;
+  // On a session of a booking: its name, and the packages its other
+  // sessions hold, which this one can be included in.
+  booking?: { label: string; included: string[] };
 }) {
   const router = useRouter();
   // A stored date that doesn't fit the native picker (legacy free text) falls
@@ -79,6 +96,7 @@ export default function AdminProjectEditForm({
     partnerName: initial.partnerName ?? "",
     serviceType: initial.serviceType ?? "",
     package: initial.package ?? "",
+    includedIn: initial.includedIn ?? "",
     eventDate: eventDateUnparseable
       ? (initial.eventDate ?? "").trim()
       : isoEventDate,
@@ -147,9 +165,39 @@ export default function AdminProjectEditForm({
   // Packages offered by the currently-selected service drive the package list.
   const currentService = services.find((s) => s.slug === v.serviceType);
   const packageOptions = currentService?.packages ?? [];
+  // On a booking, the packages this session can be included in, keeping one
+  // it names that no session holds now, so saving it unchanged still works.
+  const includedOptions = [
+    ...(booking?.included ?? []),
+    ...(v.includedIn && !booking?.included.includes(v.includedIn) ? [v.includedIn] : []),
+  ];
+  // Whether `includedIn` is sent at all: on a booking, or to clear one an
+  // older booking left behind.
+  const sendsIncluded = !!booking || !!initial.includedIn;
+
+  // One list for both kinds: the service's own packages by name, an included
+  // one by INCLUDED and its name.
+  function setPackage(value: string) {
+    setV((prev) =>
+      value.startsWith(INCLUDED)
+        ? { ...prev, package: "", includedIn: value.slice(INCLUDED.length) }
+        : { ...prev, package: value, includedIn: "" },
+    );
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    const { email, includedIn, ...rest } = v;
+    // The email goes only when it changed. On a booking it changes on every
+    // session, so that's said first.
+    const emailChanged = email.trim().toLowerCase() !== (initial.email ?? "").trim().toLowerCase();
+    if (
+      emailChanged &&
+      booking &&
+      !window.confirm(`This changes the client's email on every session of ${booking.label}.`)
+    ) {
+      return;
+    }
     setStatus("saving");
     setRefusal("");
     // The plan goes only when it changed; otherwise no plan field is sent.
@@ -161,14 +209,18 @@ export default function AdminProjectEditForm({
         body: JSON.stringify({
           id,
           fields: {
-            ...v,
+            ...rest,
+            ...(emailChanged ? { email } : {}),
+            ...(sendsIncluded ? { includedIn } : {}),
             guestCount: v.guestCount === "" ? undefined : Number(v.guestCount),
             locations: locations.filter((l) => l.label || l.address || l.notes),
             ...(sentPlan !== undefined ? { planSummaryHtml: sentPlan } : {}),
           },
         }),
       });
-      if (res.status === 422) {
+      // A refusal (422), a booking's people changed since the page loaded
+      // (409), or the bookings SQL not run yet (503) says why.
+      if (res.status === 422 || res.status === 409 || res.status === 503) {
         const json = await res.json().catch(() => null);
         if (typeof json?.error === "string") {
           setRefusal(json.error);
@@ -245,8 +297,8 @@ export default function AdminProjectEditForm({
             <SelectField
               id="a-package"
               label="Package"
-              value={v.package}
-              onChange={setStr("package")}
+              value={v.includedIn ? `${INCLUDED}${v.includedIn}` : v.package}
+              onChange={setPackage}
               disabled={!v.serviceType}
               placeholder={
                 v.serviceType ? "Select a package" : "Choose a service first"
@@ -258,6 +310,7 @@ export default function AdminProjectEditForm({
                 ...(v.package && !packageOptions.some((p) => p.name === v.package)
                   ? [v.package]
                   : []),
+                ...includedOptions.map((name) => ({ value: `${INCLUDED}${name}`, label: `Included in ${name}` })),
               ]}
             />
             {eventDateUnparseable ? (

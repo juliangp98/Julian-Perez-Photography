@@ -7,8 +7,9 @@
 // PDF, whose news is the answers coming in) or anything with no time kept.
 // The client and the partner read only about what they can see: their
 // documents, their payments and their answers. Also the thread's items,
-// messages and events merged by time, newest first. Pure, so the admin page,
-// the portal and the specs share it.
+// messages and events merged by time, newest first, from one project or from
+// a booking's sessions. Pure, so the admin page, the portal and the specs
+// share it.
 
 import type { ClientDocumentEntry, ClientRecordFull } from "./clients";
 import { statusMoves } from "./client-status";
@@ -115,17 +116,43 @@ export function threadEvents(record: ThreadEventsRecord, reader: ThreadReader): 
   return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
-// One row of the thread: a message, or an event.
-export type ThreadItem = { type: "message"; message: ClientMessage } | { type: "event"; event: ThreadEvent };
+// One row of the thread: a message, or an event. On a booking's thread each
+// row also names the session it's on (`projectId`, and `session`, its name,
+// when the booking has two or more), so rows from several sessions keep
+// apart.
+export type ThreadItem = ({ type: "message"; message: ClientMessage } | { type: "event"; event: ThreadEvent }) & {
+  projectId?: string;
+  session?: string;
+};
+
+// One project's messages (oldest first, as the thread is read) and events,
+// and on a booking the session they're on.
+export type ThreadPart = {
+  messages: ClientMessage[];
+  events: ThreadEvent[];
+  projectId?: string;
+  session?: string;
+};
 
 // The thread's rows, messages and events merged by time, newest first. The
 // messages come oldest first, as the thread is read. At the same moment an
 // event shows above the message, as if it came just after it. A time that
 // can't be read sorts as the oldest.
 export function threadItems(messages: ClientMessage[], events: ThreadEvent[]): ThreadItem[] {
+  return mergedThreadItems([{ messages, events }]);
+}
+
+// A thread read from several projects (a booking's sessions), each part's
+// rows tagged with its session, merged by time as threadItems merges one
+// project's.
+export function mergedThreadItems(parts: readonly ThreadPart[]): ThreadItem[] {
+  const tag = (p: ThreadPart) => ({
+    ...(p.projectId ? { projectId: p.projectId } : {}),
+    ...(p.session ? { session: p.session } : {}),
+  });
   const items: ThreadItem[] = [
-    ...messages.map((message): ThreadItem => ({ type: "message", message })),
-    ...events.map((event): ThreadItem => ({ type: "event", event })),
+    ...parts.flatMap((p) => p.messages.map((message): ThreadItem => ({ type: "message", message, ...tag(p) }))),
+    ...parts.flatMap((p) => p.events.map((event): ThreadItem => ({ type: "event", event, ...tag(p) }))),
   ];
   const time = (item: ThreadItem) => {
     const t = Date.parse(item.type === "message" ? item.message.sentAt : item.event.at);

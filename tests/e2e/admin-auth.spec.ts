@@ -200,7 +200,9 @@ test("admin: sign-in returns only to a studio page, keeping only that page's own
     "/admin/projects/not-an-id",
     "/ADMIN/links",
     "/admin/Links",
+    // The portal's pages are the client's: a project's and a booking's.
     `/portal/projects/${id}`,
+    `/portal/bookings/${id}`,
   ]) {
     expect(adminReturnPath(bad), JSON.stringify(bad)).toBeUndefined();
   }

@@ -11,6 +11,7 @@ import {
   type NewProjectOptions,
 } from "./support/test-store";
 import { openComposeBar } from "./support/thread";
+import { addSession, newBooking } from "./support/bookings";
 import { editor, richText, writeRich } from "./support/rich-text";
 import { services } from "../../src/lib/services-data";
 import {
@@ -700,6 +701,38 @@ test("the date check names a project already booked on the date", async ({
   await expect(theirs).toContainText(names.couple);
   await expect(taken).toContainText("Booked: E2E Booked Wedding");
   await expect(taken).not.toContainText(names.couple);
+});
+
+test("the date check names another session of the booking as theirs, never as a clash, whoever its client reads as", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const day = shiftDay(studioToday(), { days: 400 + Math.floor(Math.random() * 300) });
+  const lead = await newProject(adminRequest, "booking lead");
+  await patchProject(lead.id, { status: "in-conversation", event_date: day });
+  await newBooking(adminRequest, [lead], `E2E Call booking ${Date.now()}`);
+  // An engagement session added on the wedding's own date, already booked.
+  const engagement = await addSession(adminRequest, lead, {
+    serviceType: "engagements-couples",
+    status: "contract-signed",
+    eventDate: day,
+  });
+  const name = `E2E Call Engagement ${Date.now()}`;
+  await patchProject(engagement.id, { project_name: name });
+
+  await callTab(page, lead.id);
+  const theirs = page.getByText(/^Also theirs on this date:/);
+  const others = page.getByText(/^(This date:|Nothing else is booked or held on this date\.)/);
+  await expect(theirs).toContainText(name);
+  await expect(others).not.toContainText(name);
+
+  // The booking alone makes it theirs: with its client's address changed by
+  // hand, so no address is shared, it's still the couple's session.
+  await patchProject(engagement.id, { email: stampedAddress("call elsewhere") });
+  await callTab(page, lead.id);
+  await expect(theirs).toContainText(name);
+  await expect(others).not.toContainText(name);
 });
 
 test("the owner's inquiry email links to the call guide", async ({ request, fakes }) => {

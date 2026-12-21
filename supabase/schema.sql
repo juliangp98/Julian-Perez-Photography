@@ -18,7 +18,11 @@ create table if not exists client_records (
   status text not null default 'new-inquiry',
   service_type text,
   package text,
+  -- The booking's id (bookings.id) on a booking's session; one no bookings
+  -- row names is a one-off, grouped by older code. Written by the booking
+  -- functions below.
   bundle_id uuid,
+  -- A copy of the booking's label, written with bundle_id.
   bundle_label text,
   project_name text,
   source text default 'manual',
@@ -41,6 +45,8 @@ create table if not exists client_records (
 
 -- Columns added after the table first shipped. `create table if not exists`
 -- skips an existing table, so these bring an older one up to date.
+-- bundle_id is the booking's id and bundle_label a copy of its label (Bookings,
+-- below).
 alter table client_records add column if not exists bundle_id uuid;
 alter table client_records add column if not exists bundle_label text;
 alter table client_records add column if not exists project_name text;
@@ -497,6 +503,349 @@ alter table client_records add column if not exists questionnaire_at timestamptz
 -- Saving the plan writes it, so this runs before the code: a save made
 -- before it keeps the plan's text and drops its formatting.
 alter table client_records add column if not exists plan_summary_html text;
+
+-- Bookings: one booking, several sessions. A booking holds only what spans
+-- its sessions: its name (shown to the client), the owner's notes and when it
+-- was made. Each session is a client_records row whose bundle_id is the
+-- booking's id; it keeps its own date, status, questionnaire, mail and thread
+-- address. The client and the partner are read from the sessions, which share
+-- one pair of addresses (booking_pair), stored normalised: the client's
+-- lower-cased and trimmed, the partner's the same, or null when blank or the
+-- client's own. bundle_label stays a copy of the label, for code from before
+-- bookings. Written only through the functions below
+-- (src/lib/bookings-store.ts); each takes the booking's row lock before it
+-- reads or writes the pair. No foreign key yet: rows grouped by older code
+-- get their booking from backfill_bookings().
+create table if not exists bookings (
+  id uuid primary key default gen_random_uuid(),
+  label text not null check (char_length(btrim(label)) between 1 and 100),
+  notes text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table bookings enable row level security;
+
+-- A session a booking's package includes ("Included in <package>"), naming
+-- that package. Never written into package, which stays the session's own.
+-- Kept as written while the session is in the booking, and cleared when it
+-- leaves.
+alter table client_records add column if not exists included_in text;
+
+-- The pair a booking's sessions share: the client's and the partner's
+-- addresses, lower-cased and trimmed, blanks left out, sorted, each once.
+create or replace function booking_pair(p_email text, p_partner text)
+returns text[] language sql immutable as $$
+  select coalesce(array_agg(distinct a order by a), '{}'::text[])
+  from unnest(array[
+    nullif(lower(btrim(coalesce(p_email, ''))), ''),
+    nullif(lower(btrim(coalesce(p_partner, ''))), '')
+  ]) as a
+  where a is not null
+$$;
+
+-- Puts projects in a booking, making it when p_booking is null (named
+-- p_label), and stores each joined row's addresses normalised. A row taken
+-- from an older group (a bundle_id with no booking) leaves it, and a row of
+-- that group left alone by it is cleared, so no lone group is left behind.
+-- Refused, writing nothing: 'missing' (an id or the booking isn't there, or
+-- a new booking has no name), 'other-booking' (a project is in another
+-- booking), 'no-email' (one has no client email), 'mixed' (the projects and
+-- the booking's sessions don't share one pair).
+create or replace function join_booking(p_booking uuid, p_label text, p_ids uuid[])
+returns table (outcome text, booking_id uuid)
+language plpgsql as $$
+declare
+  v_label text;
+  v_ids uuid[] := array(select distinct unnest(p_ids));
+  v_old uuid[];
+begin
+  if p_booking is not null then
+    select b.label into v_label from bookings b where b.id = p_booking for update;
+    if not found then return query select 'missing'::text, p_booking; return; end if;
+  else
+    v_label := left(btrim(coalesce(p_label, '')), 100);
+    if v_label = '' then return query select 'missing'::text, null::uuid; return; end if;
+  end if;
+  perform 1 from client_records r
+    where r.id = any(v_ids) or (p_booking is not null and r.bundle_id = p_booking)
+    for update;
+  if (select count(*) from client_records r where r.id = any(v_ids)) <> cardinality(v_ids) then
+    return query select 'missing'::text, p_booking; return;
+  end if;
+  if exists (
+    select 1 from client_records r join bookings b on b.id = r.bundle_id
+    where r.id = any(v_ids) and r.bundle_id is distinct from p_booking
+  ) then
+    return query select 'other-booking'::text, p_booking; return;
+  end if;
+  if exists (select 1 from client_records r
+      where (r.id = any(v_ids) or (p_booking is not null and r.bundle_id = p_booking))
+        and btrim(coalesce(r.email, '')) = '') then
+    return query select 'no-email'::text, p_booking; return;
+  end if;
+  if (select count(distinct booking_pair(r.email, r.partner_email)) from client_records r
+      where r.id = any(v_ids) or (p_booking is not null and r.bundle_id = p_booking)) <> 1 then
+    return query select 'mixed'::text, p_booking; return;
+  end if;
+  -- The older groups the joined rows come from.
+  v_old := array(select distinct r.bundle_id from client_records r
+    where r.id = any(v_ids) and r.bundle_id is not null and r.bundle_id is distinct from p_booking);
+  perform 1 from client_records r where r.bundle_id = any(v_old) for update;
+  if p_booking is null then
+    insert into bookings (label) values (v_label) returning id into p_booking;
+  end if;
+  update client_records r set
+    bundle_id = p_booking,
+    bundle_label = v_label,
+    email = lower(btrim(r.email)),
+    partner_email = nullif(nullif(lower(btrim(r.partner_email)), ''), lower(btrim(r.email))),
+    updated_at = now()
+    where r.id = any(v_ids);
+  update client_records r set bundle_id = null, bundle_label = null, updated_at = now()
+    where r.bundle_id = any(v_old)
+      and (select count(*) from client_records s where s.bundle_id = r.bundle_id) = 1;
+  return query select 'joined'::text, p_booking;
+end
+$$;
+
+-- Ends a booking left bare: no sessions, or one session and no notes. Every
+-- session counts, closed ones included. A session it releases loses
+-- bundle_id, bundle_label and included_in. Answers whether it ended.
+create or replace function dissolve_booking(p_booking uuid)
+returns boolean language plpgsql as $$
+declare v_notes text; v_left int;
+begin
+  select b.notes into v_notes from bookings b where b.id = p_booking for update;
+  if not found then return false; end if;
+  select count(*) into v_left from client_records r where r.bundle_id = p_booking;
+  if v_left = 0 or (v_left = 1 and btrim(v_notes) = '') then
+    update client_records r
+      set bundle_id = null, bundle_label = null, included_in = null, updated_at = now()
+      where r.bundle_id = p_booking;
+    delete from bookings b where b.id = p_booking;
+    return true;
+  end if;
+  return false;
+end
+$$;
+
+-- Takes one session out of its booking (it loses bundle_id, bundle_label
+-- and included_in), then ends the booking if that left it bare. 'missing'
+-- when the session isn't in that booking; 'last', writing nothing, when
+-- p_keep_one is set (the portal) and it is the booking's only session.
+create or replace function leave_booking(p_id uuid, p_booking uuid, p_keep_one boolean default false)
+returns table (outcome text, dissolved boolean)
+language plpgsql as $$
+begin
+  perform 1 from bookings b where b.id = p_booking for update;
+  if not exists (select 1 from client_records r where r.id = p_id and r.bundle_id = p_booking) then
+    return query select 'missing'::text, false; return;
+  end if;
+  if p_keep_one and not exists (select 1 from client_records r
+      where r.bundle_id = p_booking and r.id <> p_id) then
+    return query select 'last'::text, false; return;
+  end if;
+  update client_records r
+    set bundle_id = null, bundle_label = null, included_in = null, updated_at = now()
+    where r.id = p_id and r.bundle_id = p_booking;
+  return query select 'left'::text, dissolve_booking(p_booking);
+end
+$$;
+
+-- Joins p_from into p_into: its sessions move with their addresses stored
+-- normalised, its notes follow p_into's after a blank line, the earlier made
+-- date is kept, and p_from ends. Both rows are locked in id order, so two
+-- merges can't wait on each other. 'mixed' when the two don't share one
+-- pair, 'notes-too-long' when the joined notes would pass 5,000 characters
+-- (the limit a save of the notes has), 'missing' when either is gone.
+create or replace function merge_bookings(p_into uuid, p_from uuid)
+returns text language plpgsql as $$
+declare v_into bookings; v_from bookings; v_notes text;
+begin
+  if p_into = p_from then return 'missing'; end if;
+  perform 1 from bookings b where b.id in (p_into, p_from) order by b.id for update;
+  select * into v_into from bookings b where b.id = p_into;
+  if not found then return 'missing'; end if;
+  select * into v_from from bookings b where b.id = p_from;
+  if not found then return 'missing'; end if;
+  perform 1 from client_records r where r.bundle_id in (p_into, p_from) for update;
+  if (select count(distinct booking_pair(r.email, r.partner_email)) from client_records r
+      where r.bundle_id in (p_into, p_from)) <> 1 then
+    return 'mixed';
+  end if;
+  v_notes := concat_ws(E'\n\n', nullif(btrim(v_into.notes), ''), nullif(btrim(v_from.notes), ''));
+  if char_length(v_notes) > 5000 then return 'notes-too-long'; end if;
+  update client_records r set
+    bundle_id = p_into,
+    bundle_label = v_into.label,
+    email = lower(btrim(r.email)),
+    partner_email = nullif(nullif(lower(btrim(r.partner_email)), ''), lower(btrim(r.email))),
+    updated_at = now()
+    where r.bundle_id = p_from;
+  update bookings b set
+    notes = v_notes,
+    created_at = least(v_into.created_at, v_from.created_at),
+    updated_at = now()
+    where b.id = p_into;
+  delete from bookings b where b.id = p_from;
+  return 'merged';
+end
+$$;
+
+-- Renames a booking and its sessions' copy of the name together.
+create or replace function rename_booking(p_id uuid, p_label text)
+returns boolean language plpgsql as $$
+begin
+  update bookings b set label = left(btrim(p_label), 100), updated_at = now() where b.id = p_id;
+  if not found then return false; end if;
+  update client_records r set bundle_label = left(btrim(p_label), 100) where r.bundle_id = p_id;
+  return true;
+end
+$$;
+
+-- Adds a session to a booking, copying the client, the partner, the phone,
+-- the partner's name and how they pay from p_from (one of its sessions) in
+-- the same statement, under the booking's lock, so the new session always
+-- carries the booking's pair. Null when p_from isn't in that booking.
+create or replace function add_booking_session(p_booking uuid, p_from uuid, p_session jsonb)
+returns uuid language plpgsql as $$
+declare v_id uuid;
+begin
+  perform 1 from bookings b where b.id = p_booking for update;
+  insert into client_records (
+    client_name, email, phone, partner_name, partner_email, payment_method,
+    service_type, package, included_in, event_date, status, source,
+    bundle_id, bundle_label, status_history)
+  select r.client_name, r.email, r.phone, r.partner_name, r.partner_email, r.payment_method,
+    p_session->>'service_type', nullif(p_session->>'package', ''),
+    nullif(p_session->>'included_in', ''), nullif(p_session->>'event_date', ''),
+    p_session->>'status', 'booking', b.id, b.label, p_session->'status_history'
+  from client_records r join bookings b on b.id = r.bundle_id
+  where r.id = p_from and b.id = p_booking
+  returning id into v_id;
+  return v_id;
+end
+$$;
+
+-- Changes one address of a booking's pair on every session, or on none,
+-- under the booking's lock. p_from becomes p_to wherever it is the client's
+-- or the partner's address, compared folded. p_from null: p_to becomes every
+-- session's partner (each had none). p_to null: the partner p_from comes off
+-- every session. Refused, writing nothing: 'cc' (p_to is on a session's Cc
+-- list), 'taken' (p_to is already in the pair), 'changed' (a session's pair
+-- no longer holds p_from, or already has a partner), 'client-elsewhere' (the
+-- partner to take off is a session's client), 'missing' (no booking or no
+-- sessions). Addresses come normalised.
+create or replace function replace_booking_address(p_booking uuid, p_from text, p_to text)
+returns text language plpgsql as $$
+begin
+  perform 1 from bookings b where b.id = p_booking for update;
+  if not found then return 'missing'; end if;
+  perform 1 from client_records r where r.bundle_id = p_booking for update;
+  if not found then return 'missing'; end if;
+  if p_to is not null and exists (select 1 from client_records r
+      where r.bundle_id = p_booking and r.cc_emails @> array[p_to]) then return 'cc'; end if;
+  if p_to is not null and exists (select 1 from client_records r
+      where r.bundle_id = p_booking and booking_pair(r.email, r.partner_email) @> array[p_to]) then
+    return 'taken';
+  end if;
+  if p_from is null then
+    if exists (select 1 from client_records r
+        where r.bundle_id = p_booking and nullif(btrim(r.partner_email), '') is not null) then
+      return 'changed';
+    end if;
+    update client_records r set partner_email = p_to, updated_at = now() where r.bundle_id = p_booking;
+    return 'done';
+  end if;
+  if exists (select 1 from client_records r
+      where r.bundle_id = p_booking and not (booking_pair(r.email, r.partner_email) @> array[p_from])) then
+    return 'changed';
+  end if;
+  if p_to is null then
+    if exists (select 1 from client_records r
+        where r.bundle_id = p_booking and lower(btrim(r.email)) = p_from) then return 'client-elsewhere'; end if;
+    update client_records r set partner_email = null, updated_at = now() where r.bundle_id = p_booking;
+    return 'done';
+  end if;
+  update client_records r set
+    email = case when lower(btrim(r.email)) = p_from then p_to else r.email end,
+    partner_email = case when lower(btrim(r.partner_email)) = p_from then p_to else r.partner_email end,
+    updated_at = now()
+  where r.bundle_id = p_booking;
+  return 'done';
+end
+$$;
+
+-- Makes a booking for each group older code made (two or more rows sharing
+-- a bundle_id, one pair, a client email on each) that has none, dated from
+-- its earliest project, and stores its rows' addresses normalised; clears
+-- bundle_id on a row no other row shares and no booking names. Groups with
+-- mixed people are left for the owner's worklist. Given ids, it acts on
+-- those groups alone (the tests, on a shared store); bare, on every group.
+-- Safe to re-run: it never touches a booking that exists, a label, or
+-- updated_at. Answers what it did, within its scope.
+create or replace function backfill_bookings(p_bundle_ids uuid[] default null)
+returns table (made int, cleared int, left_mixed int)
+language plpgsql as $$
+declare v_new uuid[]; v_cleared int; v_mixed int;
+begin
+  with added as (
+    insert into bookings (id, label, created_at)
+    select r.bundle_id,
+      left(coalesce(nullif(btrim(min(r.bundle_label)), ''), 'Booking'), 100),
+      min(r.created_at)
+    from client_records r
+    where r.bundle_id is not null
+      and (p_bundle_ids is null or r.bundle_id = any(p_bundle_ids))
+      and not exists (select 1 from bookings b where b.id = r.bundle_id)
+    group by r.bundle_id
+    having count(*) >= 2
+      and count(distinct booking_pair(r.email, r.partner_email)) = 1
+      and bool_and(btrim(coalesce(r.email, '')) <> '')
+    on conflict (id) do nothing
+    returning id
+  )
+  select coalesce(array_agg(id), '{}'::uuid[]) into v_new from added;
+  update client_records r set
+    email = lower(btrim(r.email)),
+    partner_email = nullif(nullif(lower(btrim(r.partner_email)), ''), lower(btrim(r.email)))
+  where r.bundle_id = any(v_new);
+  update client_records r set bundle_id = null, bundle_label = null
+  where r.bundle_id is not null
+    and (p_bundle_ids is null or r.bundle_id = any(p_bundle_ids))
+    and not exists (select 1 from bookings b where b.id = r.bundle_id)
+    and not exists (select 1 from client_records s where s.bundle_id = r.bundle_id and s.id <> r.id);
+  get diagnostics v_cleared = row_count;
+  select count(distinct r.bundle_id) into v_mixed from client_records r
+    where r.bundle_id is not null
+      and (p_bundle_ids is null or r.bundle_id = any(p_bundle_ids))
+      and not exists (select 1 from bookings b where b.id = r.bundle_id);
+  return query select cardinality(v_new), v_cleared, v_mixed;
+end
+$$;
+
+revoke execute on function booking_pair(text, text) from public, anon, authenticated;
+revoke execute on function join_booking(uuid, text, uuid[]) from public, anon, authenticated;
+revoke execute on function dissolve_booking(uuid) from public, anon, authenticated;
+revoke execute on function leave_booking(uuid, uuid, boolean) from public, anon, authenticated;
+revoke execute on function merge_bookings(uuid, uuid) from public, anon, authenticated;
+revoke execute on function rename_booking(uuid, text) from public, anon, authenticated;
+revoke execute on function add_booking_session(uuid, uuid, jsonb) from public, anon, authenticated;
+revoke execute on function replace_booking_address(uuid, text, text) from public, anon, authenticated;
+revoke execute on function backfill_bookings(uuid[]) from public, anon, authenticated;
+grant execute on function booking_pair(text, text) to service_role;
+grant execute on function join_booking(uuid, text, uuid[]) to service_role;
+grant execute on function dissolve_booking(uuid) to service_role;
+grant execute on function leave_booking(uuid, uuid, boolean) to service_role;
+grant execute on function merge_bookings(uuid, uuid) to service_role;
+grant execute on function rename_booking(uuid, text) to service_role;
+grant execute on function add_booking_session(uuid, uuid, jsonb) to service_role;
+grant execute on function replace_booking_address(uuid, text, text) to service_role;
+grant execute on function backfill_bookings(uuid[]) to service_role;
+
+select * from backfill_bookings();
+
+notify pgrst, 'reload schema';
 
 -- Holds a set in one statement and answers the PDF of the set it replaced,
 -- so the caller deletes it. No row back: no such project. The time is kept

@@ -204,20 +204,23 @@ function hostOfOrigin(origin: string): string | undefined {
 }
 
 // A site link's words for this project, as the thread, the plan and the
-// alerts name it (RichText, textNodes): the portal page, the questionnaire
-// (its path and this project, whatever key it carries, an older one
-// included), the inquiry, the booking page, every document through the
-// file route by its kind's words (LINK_WORDS, else its own label; a paid
-// invoice included), and the Studio's links (`studio`, studioLinks) and any
-// link Julian added at an outside address by that exact address. A site path
-// counts only on SITE_URL's host or one of `origins` (the request's own):
-// on any other host (a preview, a copy), and for another project's link or
-// a document no longer on the project, the answer is undefined, so the link
-// reads its host.
+// alerts name it (RichText, textNodes): the portal page, and on a booking's
+// session (`booking`, the id of the booking it's in, which the caller read)
+// that booking's page in the portal too, the questionnaire (its path and
+// this project, whatever key it carries, an older one included), the
+// inquiry, the page to book (/book), every document through the file route
+// by its kind's words (LINK_WORDS, else its own label; a paid invoice
+// included), and the Studio's links (`studio`, studioLinks) and any link
+// Julian added at an outside address by that exact address. A site path
+// counts only on SITE_URL's host or one of `origins` (the request's own): on
+// any other host (a preview, a copy), and for another project's or booking's
+// link or a document no longer on the project, the answer is undefined, so
+// the link reads its host.
 export function siteLinkWords(
   record: { id: string; documents?: ClientDocumentEntry[] },
   origins: readonly string[],
   studio: readonly StudioLink[] = [],
+  { booking }: { booking?: string } = {},
 ): (href: string) => string | undefined {
   const hosts = new Set(
     [SITE_URL, ...origins].map(hostOfOrigin).filter((host): host is string => !!host),
@@ -251,6 +254,7 @@ export function siteLinkWords(
     const path = u.pathname.replace(/\/+$/, "") || "/";
     const forThis = u.searchParams.get("project") === record.id;
     if (path === `/portal/projects/${record.id}`) return LINK_WORDS.portal;
+    if (booking && path === `/portal/bookings/${booking}`) return LINK_WORDS.portal;
     if (/^\/questionnaire\/[^/]+$/.test(path) && forThis) return LINK_WORDS.questionnaire;
     if (path === "/inquire" && forThis) return LINK_WORDS.inquire;
     if (path === "/book" && !u.search) return LINK_WORDS.booking;

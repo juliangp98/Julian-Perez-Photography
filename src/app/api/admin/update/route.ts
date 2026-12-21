@@ -28,6 +28,22 @@
 // Nothing here emails the client; telling them is a Compose
 // email, and the people beside the client have their own route
 // (/api/admin/people).
+//
+// On a session of a booking the client's email is every session's, since
+// the sessions share one pair of addresses: a changed one is checked against
+// every session's people (a Cc or second-photographer refusal found on
+// another session names it), then changed on all of them, wherever it is the
+// client's or the partner's, in one SQL statement (replaceBookingAddress in
+// src/lib/bookings-store.ts), and only then are the other fields saved. A
+// one-off's email is written only while the project is still outside a
+// booking (the `bundle_id` read here); one that joined a booking since is
+// read again and saved the booking's way. A session may be included in
+// another session's package (`includedIn`, the package's name): a new value
+// must name a package another session of the booking holds (an unchanged one
+// is never checked, so a session whose holder changed its package still
+// saves), and the session's own package and an included one are never both
+// kept. A pipeline email for a booking's sessions alone is refused on a
+// one-off.
 
 export const runtime = "nodejs";
 
@@ -47,7 +63,11 @@ import {
   setFollowUp,
   updateClientAdmin,
   type ClientDocumentEntry,
+  type ClientRecordFull,
 } from "@/lib/clients";
+import { BOOKING_REFUSAL, type BookingView } from "@/lib/bookings";
+import { bookingOf, replaceBookingAddress } from "@/lib/bookings-store";
+import { sessionName, sessionNames } from "@/lib/project-name";
 import { CALL_ANSWER_MAX, CALL_NOTES_MAX, SUMMARY_PART_MAX } from "@/lib/calls";
 import {
   CLIENT_STATUS_OPTIONS,
@@ -62,7 +82,7 @@ import { studioMatch, type StudioMatch } from "@/lib/email/email-helpers";
 import { isStudioAddress, PEOPLE_REFUSALS, projectPeople, type PeopleRecord } from "@/lib/project-people";
 import { OWNER_DOCUMENT_TYPES, PAYMENT_METHODS } from "@/lib/labels";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
-import { applySendEffects } from "@/lib/email/apply-send";
+import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
 import { RECAP_FOLLOW_UP_NOTE } from "@/lib/email/send-effects";
 import { notedAsSent } from "@/lib/next-step";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
@@ -88,18 +108,83 @@ const summaryPart = z.string().max(SUMMARY_PART_MAX);
 const documentId = z.string().min(1).max(100);
 const documentLabel = z.string().trim().min(1).max(200);
 
+const ROUTE = "admin/update";
+const GONE = "That project wasn't found.";
+
 // Why a new client email can't be saved on this project, or null: another
 // person's address on it (the partner, the Cc list, a second photographer,
 // read from the record it is about to change), or one of the studio's own
-// addresses or domains.
-function clientEmailRefusal(address: string, record: PeopleRecord, studio: StudioMatch): string | null {
+// addresses or domains. `session` names the project when it's another
+// session of the booking being changed.
+function clientEmailRefusal(
+  address: string,
+  record: PeopleRecord,
+  studio: StudioMatch,
+  session?: string,
+): string | null {
   const a = addressOf(address);
   const people = projectPeople(record);
   if (people.partner && addressOf(people.partner.email) === a) return PEOPLE_REFUSALS.partner;
-  if (people.cc.includes(a)) return PEOPLE_REFUSALS.cc;
-  if (people.photographers.some((p) => addressOf(p.email) === a)) return PEOPLE_REFUSALS.photographer;
+  if (people.cc.includes(a)) return session ? PEOPLE_REFUSALS.ccOn(session) : PEOPLE_REFUSALS.cc;
+  if (people.photographers.some((p) => addressOf(p.email) === a)) {
+    return session ? PEOPLE_REFUSALS.photographerOn(session) : PEOPLE_REFUSALS.photographer;
+  }
   if (isStudioAddress(a, studio)) return PEOPLE_REFUSALS.studio;
   return null;
+}
+
+// Changes the client's email on every session of a booking, `record` being
+// the one it was changed on: checked against each session's people first
+// (this one's, then the others' in order), then replaced wherever it is the
+// client's or the partner's. Null once it's done, else the refusal to answer.
+async function changeBookingEmail(
+  record: ClientRecordFull,
+  view: BookingView<ClientRecordFull>,
+  email: string,
+  studio: StudioMatch,
+): Promise<Response | null> {
+  const names = sessionNames(view.sessions);
+  for (const s of [record, ...view.sessions.filter((s) => s.id !== record.id)]) {
+    const reason = clientEmailRefusal(email, s, studio, s.id === record.id ? undefined : (names.get(s.id) ?? sessionName(s)));
+    if (reason) return apiError(422, reason);
+  }
+  const out = await replaceBookingAddress(view.booking.id, record.email ?? "", email);
+  switch (out.outcome) {
+    case "done":
+      return null;
+    case "sql-missing":
+      return apiError(503, BOOKING_REFUSAL.sqlMissing);
+    case "changed":
+      return apiError(409, BOOKING_REFUSAL.changed);
+    case "cc":
+      return apiError(422, BOOKING_REFUSAL.ccInBooking);
+    case "taken":
+      return apiError(422, BOOKING_REFUSAL.taken);
+    default:
+      return apiError(404, GONE);
+  }
+}
+
+// The package side of a save, on the project as read: a new included
+// package must name another session's own package in the booking (422
+// otherwise); an unchanged one is never checked. Answers the edits with the
+// other side cleared (an included package clears the session's own, and a
+// package of its own clears an included one), or the refusal.
+function packageSide(
+  edits: Record<string, unknown>,
+  record: ClientRecordFull,
+  view: BookingView<ClientRecordFull> | null,
+): Record<string, unknown> | Response {
+  const included = typeof edits.includedIn === "string" ? edits.includedIn.trim() : undefined;
+  if (included && included !== (record.includedIn ?? "").trim()) {
+    if (!view?.sessions.some((s) => s.id !== record.id && s.package === included)) {
+      return apiError(422, BOOKING_REFUSAL.pickIncluded);
+    }
+  }
+  if (included) return { ...edits, includedIn: included, package: "" };
+  const own = typeof edits.package === "string" && edits.package.trim();
+  if (own && (view || record.includedIn)) return { ...edits, includedIn: "" };
+  return edits;
 }
 
 const schema = z.object({
@@ -113,6 +198,9 @@ const schema = z.object({
       status: z.enum(STATUS_VALUES).optional(),
       serviceType: z.string().max(100).optional(),
       package: z.string().max(200).optional(),
+      // On a booking's session, the package of another session that
+      // includes it; "" clears it, on any project.
+      includedIn: z.string().max(200).optional(),
       eventDate: z.string().max(100).optional(),
       guestCount: z.coerce.number().int().min(0).max(1000000).optional(),
       budget: z.string().max(100).optional(),
@@ -206,7 +294,7 @@ const schema = z.object({
 });
 
 export const POST = defineRoute({
-  route: "admin/update",
+  route: ROUTE,
   auth: "admin",
   schema,
   invalid: "Invalid input.",
@@ -238,23 +326,60 @@ export const POST = defineRoute({
         ? { ...rest, planSummary: "", planSummaryHtml: null }
         : { ...rest, planSummary: cleaned.text, planSummaryHtml: cleaned.html };
     }
-    if (fields?.email !== undefined) {
-      const record = await getClientFull(id);
-      if (record && normalizeEmail(fields.email) !== normalizeEmail(record.email ?? "")) {
-        const reason = clientEmailRefusal(fields.email, record, studioMatch(await getSiteSettings()));
-        if (reason) return apiError(422, reason);
+    if (edits) {
+      // The project as it is, read for the checks a save needs (the client's
+      // email, and a package's side), with the booking it's a session of.
+      const checked =
+        fields?.email !== undefined || fields?.includedIn !== undefined || !!fields?.package?.trim();
+      let record = checked ? await getClientFull(id) : null;
+      // At most twice: a one-off whose email write found it joined a booking
+      // since it was read is read again and saved the booking's way, once.
+      for (let attempt = 0; ; attempt++) {
+        const view = record ? await bookingOf(record, ROUTE) : null;
+        let patch = edits;
+        if (record) {
+          const sided = packageSide(patch, record, view);
+          if (sided instanceof Response) return sided;
+          patch = sided;
+        }
+        const email = typeof patch.email === "string" ? patch.email : undefined;
+        const changed = !!record && email !== undefined && normalizeEmail(email) !== normalizeEmail(record.email ?? "");
+        const studio = changed ? studioMatch(await getSiteSettings()) : undefined;
+        if (record && view && email !== undefined) {
+          // A booking's session: its email changes on every session, before
+          // the other fields; an unchanged one isn't written at all.
+          const { email: _email, ...rest } = patch;
+          void _email;
+          if (changed && studio) {
+            const refused = await changeBookingEmail(record, view, email, studio);
+            if (refused) return refused;
+          }
+          await updateClientAdmin(id, rest, ROUTE);
+          break;
+        }
+        if (record && changed && studio && email !== undefined) {
+          const reason = clientEmailRefusal(email, record, studio);
+          if (reason) return apiError(422, reason);
+        }
+        const guard = record && email !== undefined ? { bundleId: record.bundleId ?? null } : undefined;
+        const out = await updateClientAdmin(id, patch, ROUTE, guard);
+        if (!out.joined) break;
+        if (attempt > 0) return apiError(409, BOOKING_REFUSAL.changed);
+        record = await getClientFull(id);
+        if (!record) return apiError(404, GONE);
       }
     }
-    if (edits) await updateClientAdmin(id, edits, "admin/update");
-    if (note && !(await addNote(id, note))) return apiError(404, "That project wasn't found.");
+    if (note && !(await addNote(id, note))) return apiError(404, GONE);
     if (sent) {
       // Moved as the send would have: the status (its move carrying the
       // note), the hold and the follow-up. With no move, the note goes alone.
       const record = await getClientFull(id);
       const template = EMAIL_TEMPLATES.find((t) => t.id === sent);
-      if (!record || !template) return apiError(404, "That project wasn't found.");
+      if (!record || !template) return apiError(404, GONE);
+      // An email for a booking's sessions is never noted on a one-off.
+      if (await bookingOnlyRefused(record, template, ROUTE)) return apiError(422, BOOKING_REFUSAL.bookingOnly);
       const note = notedAsSent(template.name);
-      const { moved, notMoved } = await applySendEffects(record, template, { note, route: "admin/update" });
+      const { moved, notMoved } = await applySendEffects(record, template, { note, route: ROUTE });
       if (!moved.status) await addNote(id, note);
       return { ok: true, moved, ...(notMoved.length ? { notMoved } : {}) };
     }
@@ -300,7 +425,7 @@ export const POST = defineRoute({
         return { ok: true, savedAt: savedAt ?? null, held, followUp: recapFollowUp };
       } catch (err) {
         Sentry.captureException(err, {
-          tags: { route: "admin/update", stage: callSummary ? "call-summary" : "call" },
+          tags: { route: ROUTE, stage: callSummary ? "call-summary" : "call" },
           level: callSummary ? undefined : "warning",
         });
         return apiError(500, "Couldn't save the notes. Try again.");
@@ -328,7 +453,7 @@ export const POST = defineRoute({
       }
     } catch (err) {
       Sentry.captureException(err, {
-        tags: { route: "admin/update", stage: "document" },
+        tags: { route: ROUTE, stage: "document" },
       });
       return apiError(500, "Couldn't save that link. Try again.");
     }
@@ -337,7 +462,7 @@ export const POST = defineRoute({
     // reported (at warning) and answered as `file`, never as a failed removal.
     const file =
       removed && deleteFile
-        ? await discardStoredFile(removed.url, { route: "admin/update", level: "warning" })
+        ? await discardStoredFile(removed.url, { route: ROUTE, level: "warning" })
         : null;
     return { ok: true, ...(file ? { file } : {}) };
   },

@@ -35,6 +35,7 @@ const SOURCE_LABEL: Record<string, string> = {
   "manual-admin": "Added manually",
   "manual-client": "Started in the portal",
   email: "Email to julian@",
+  booking: "Added to a booking",
 };
 
 export function sourceLabel(source?: string): string {

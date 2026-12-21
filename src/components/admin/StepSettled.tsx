@@ -6,14 +6,16 @@
 // list shows too: a client's message answered another way, a date hold that
 // ran out), which marks the row they share. It
 // lives as long as the project's page, so its confirmation stays on screen
-// when the next step it brings in has no such button.
+// when the next step it brings in has no such button. A review request noted
+// on a booking's session says which other sessions' anniversary emails it
+// cleared, as Compose does.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { composeDraft } from "@/components/admin/compose-draft";
-import { notMovedLine } from "@/lib/email/send-effects";
+import { anniversaryClearedLine, notMovedLine } from "@/lib/email/send-effects";
 
 export default function StepSettled({
   projectId,
@@ -33,6 +35,8 @@ export default function StepSettled({
   const key = sent ? `sent:${sent}` : handled ? `handled:${handled}` : "";
   // What a noted send couldn't move (the status, the hold, the follow-up).
   const [notMoved, setNotMoved] = useState("");
+  // Why the route refused it, when it said.
+  const [error, setError] = useState("");
   // A failure belongs to the step it was for: a new step clears it.
   const [seenKey, setSeenKey] = useState(key);
   if (key !== seenKey) {
@@ -43,6 +47,7 @@ export default function StepSettled({
   async function settle() {
     setState("saving");
     setNotMoved("");
+    setError("");
     try {
       const res = await fetch("/api/admin/update", {
         method: "POST",
@@ -51,14 +56,25 @@ export default function StepSettled({
           sent ? { id: projectId, sent } : { id: projectId, dismiss: { key: handled } },
         ),
       });
-      if (!res.ok) throw new Error("save failed");
       const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(typeof json.error === "string" ? json.error : "");
+        throw new Error("save failed");
+      }
       setNotMoved(notMovedLine("Noted", json.notMoved));
       // An email left unsent on that template has gone another way.
       if (sent) composeDraft.dropTemplate(projectId, sent);
       setSettled({
         key,
-        text: sent ? `Noted as sent.${json.moved?.followUpCleared ? " Follow-up cleared." : ""}` : "Marked handled.",
+        text: sent
+          ? [
+              "Noted as sent.",
+              json.moved?.followUpCleared ? "Follow-up cleared." : "",
+              anniversaryClearedLine(json.moved?.anniversaryCleared),
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : "Marked handled.",
       });
       setState("ok");
       router.refresh();
@@ -76,7 +92,7 @@ export default function StepSettled({
           {sent ? "Already sent" : "Mark handled"}
         </Button>
       )}
-      <FormStatus state={state} ok={settled?.text ?? "Saved."} />
+      <FormStatus state={state} ok={settled?.text ?? "Saved."} error={error || undefined} />
       {state === "ok" && notMoved && <FormStatus state="error" error={notMoved} />}
     </span>
   );

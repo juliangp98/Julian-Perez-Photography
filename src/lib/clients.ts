@@ -2,9 +2,15 @@
 //
 // One row = one PROJECT (a single service engagement); the email is the
 // PERSON. A person can have several projects (e.g. engagement + wedding, or
-// maternity + newborn), and two or more projects can be linked into a BUNDLE
-// via a shared `bundle_id` + `bundle_label`. Lead capture matches by
-// email + service so distinct services become distinct projects.
+// maternity + newborn), and projects can be the SESSIONS of one BOOKING: each
+// session's `bundle_id` is the id of its `bookings` row, and `bundle_label` a
+// copy of the booking's name. The bookings table and its SQL functions are
+// read and written only by src/lib/bookings-store.ts, which imports this
+// module and never the reverse; this module keeps every read of the projects
+// themselves, the booking's sessions included (listBookingMembers,
+// ownedBookingRows, listProjectsByPair). A `bundle_id` no booking names is a
+// one-off. Lead capture matches by email + service so distinct services
+// become distinct projects.
 //
 // PII is reached only through the service-role key — never the browser. Every
 // function gates on `isClientsStoreConfigured()` and no-ops when the store
@@ -32,7 +38,7 @@
 // quoted filter.
 
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
@@ -53,7 +59,8 @@ import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { heldPdfName, snapshotAnswers } from "@/lib/project-files";
-import { projectDisplayName } from "@/lib/project-name";
+import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
+import { answerTarget, holdTarget, sameBooking, sessionOpen, sessionOrder } from "@/lib/bookings";
 import { isRecordId } from "@/lib/record-id";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
@@ -153,8 +160,17 @@ export type ClientRecordSafe = {
   // never in the list projection or by a second photographer.
   planSummaryHtml?: string;
   documents?: ClientDocumentEntry[];
+  // The id of the booking the project is a session of, and a copy of its
+  // name. A project is in a booking only while a `bookings` row has this id
+  // (bookingOf, getBooking in src/lib/bookings-store.ts); otherwise it's a
+  // one-off, whatever these hold. A second photographer reads neither.
   bundleId?: string;
   bundleLabel?: string;
+  // On a booking's session, the package of another session that includes
+  // it ("Included in <package>"), named as written. Never in `package`, which
+  // stays the session's own. Read by the owner and the client's one-project
+  // reads, never in the list projection or by a second photographer.
+  includedIn?: string;
   projectName?: string;
   // How the client will pay (a PAYMENT_METHODS value). Shown to the client,
   // not to a second photographer.
@@ -206,11 +222,26 @@ const FULL_SELECT_EXTRA =
 // the same kind, passed to the reads that select them.
 export type ColumnFlag = { present: boolean; match: RegExp };
 type ColumnGroup = ColumnFlag & { select: string };
-// Bundles and the project name.
-const optionalGroup: ColumnGroup = {
+// The booking a project is a session of (its id and a copy of its name). A
+// second photographer's projection leaves it out.
+const bundleGroup: ColumnGroup = {
   present: true,
-  select: ", bundleId:bundle_id, bundleLabel:bundle_label, projectName:project_name",
-  match: /(bundle_id|bundle_label|project_name)/,
+  select: ", bundleId:bundle_id, bundleLabel:bundle_label",
+  match: /\b(bundle_id|bundle_label)\b/,
+};
+// The project's own name.
+const projectNameGroup: ColumnGroup = {
+  present: true,
+  select: ", projectName:project_name",
+  match: /\bproject_name\b/,
+};
+// The package of another session that includes this one: the owner's reads
+// and the client's one-project read, never the list or a second
+// photographer's.
+const includedGroup: ColumnGroup = {
+  present: true,
+  select: ", includedIn:included_in",
+  match: /\bincluded_in\b/,
 };
 // How the client will pay and the date hold: what the client sees of their
 // booking terms.
@@ -300,7 +331,9 @@ const planHtmlGroup: ColumnGroup = {
   match: /\bplan_summary_html\b/,
 };
 const COLUMN_GROUPS = [
-  optionalGroup,
+  bundleGroup,
+  projectNameGroup,
+  includedGroup,
   termsGroup,
   collaboratorGroup,
   followUpGroup,
@@ -336,7 +369,8 @@ function safeSelect(): string {
   return (
     VIEWER_SELECT_BASE +
     CLIENT_SELECT_EXTRA +
-    cols(optionalGroup) +
+    cols(bundleGroup) +
+    cols(projectNameGroup) +
     cols(termsGroup) +
     cols(peopleGroup)
   );
@@ -344,6 +378,7 @@ function safeSelect(): string {
 function fullSelect(): string {
   return (
     safeSelect() +
+    cols(includedGroup) +
     FULL_SELECT_EXTRA +
     cols(collaboratorGroup) +
     cols(followUpGroup) +
@@ -368,21 +403,24 @@ function detailSelect(): string {
 }
 // The single-project owner read — the safe projection plus the questionnaire
 // snapshot, so a signed-in client can review (and resubmit) their own answers,
-// when those answers came in, and the plan summary's HTML. Owner-gated by id +
-// email at the call site; never used for the list.
+// when those answers came in, the plan summary's HTML, and the package that
+// includes a booking's session. Owner-gated by id + email at the call site;
+// never used for the list.
 function projectForOwnerSelect(): string {
   return (
     safeSelect() +
+    cols(includedGroup) +
     ", questionnaireSnapshot:questionnaire_snapshot" +
     cols(questionnaireAtGroup) +
     cols(planHtmlGroup)
   );
 }
-// A second photographer's read: no package or payment terms. The documents
-// column is narrowed afterwards to the kinds they may see
-// (collaboratorDocuments), since it is one JSON array.
+// A second photographer's read: no package or payment terms, and nothing of
+// a booking (its id, its name or what it includes). The documents column is
+// narrowed afterwards to the kinds they may see (collaboratorDocuments),
+// since it is one JSON array.
 function collaboratorSelect(): string {
-  return VIEWER_SELECT_BASE + cols(optionalGroup);
+  return VIEWER_SELECT_BASE + cols(projectNameGroup);
 }
 function collaboratorDocuments(
   docs: ClientDocumentEntry[] | undefined,
@@ -646,10 +684,11 @@ export async function listPortalProjects(email: string): Promise<PortalProject[]
 // The single-project READ gate for the portal page: returns the record if this
 // email is an owner (the client or the partner) OR a collaborator, with the
 // viewer's role, and for an owner which of the couple they are (`viewer`). A
-// collaborator gets the narrower projection: no package, payment terms or
-// message thread, and only the links and files meant for them, plus the
-// planning answers they shoot from (without the booking ones). Distinct from
-// getProjectForEmail so WRITES (which use that) stay strictly owner-only.
+// collaborator gets the narrower projection: no package, payment terms,
+// booking or message thread, and only the links and files meant for them,
+// plus the planning answers they shoot from (without the booking ones).
+// Distinct from getProjectForEmail so WRITES (which use that) stay strictly
+// owner-only.
 export async function getProjectForViewer(
   id: string,
   email: string,
@@ -705,8 +744,9 @@ export async function getProjectForViewer(
 // What a project's stage tracker reads, for the projects a client is shown:
 // the status, the statuses in its log, whether its call was held, the kinds of
 // its links (stagesFor in client-status.ts), whether the date is still being
-// reserved (stillReserving), whether the proposal went out by email and
-// whether the shoot is past (shootPassed). The
+// reserved (stillReserving), whether the proposal went out by email,
+// whether the shoot is past (shootPassed) and the day the review request
+// went out (a booking's review session reads it). The
 // reserving test reads the templates sent on the project, from its emails
 // (`sends`, by project id, as messages.ts lists them) and its log. The log,
 // the call notes and the emails are owner-side, so only these facts leave
@@ -746,6 +786,7 @@ export async function listStageFacts(
       reserving,
       shot: shootPassed(r, today),
       proposalSent: sent.has("proposal") || sent.has("discovery-recap"),
+      ...(sent.has("review-request") ? { reviewAskedOn: sent.get("review-request") } : {}),
     });
   }
   return facts;
@@ -918,6 +959,9 @@ type FormRow = {
   source?: string | null;
   created_at?: string | null;
   project_name?: string | null;
+  // The booking it may be a session of: a session only while a `bookings`
+  // row has this id (src/lib/bookings-store.ts says).
+  bundle_id?: string | null;
 };
 const FORM_BASE = "id, email, client_name, partner_name, status, service_type, event_date, source, created_at";
 // A form's projection: FORM_BASE, the caller's own columns (`extra`), and the
@@ -925,7 +969,8 @@ const FORM_BASE = "id, email, client_name, partner_name, status, service_type, e
 const formProjection = (extra: string) => () =>
   FORM_BASE +
   extra +
-  (optionalGroup.present ? ", project_name" : "") +
+  (bundleGroup.present ? ", bundle_id" : "") +
+  (projectNameGroup.present ? ", project_name" : "") +
   (peopleGroup.present ? ", partner_email" : "");
 
 // One project by its id, through a projection; null when there's none.
@@ -1059,6 +1104,48 @@ function trustOn(
   return undefined;
 }
 
+// The booking a `bundle_id` names, or null when it names none: the booking
+// store's to say (getBooking in src/lib/bookings-store.ts), passed in by the
+// form routes and the held answers' route, since this module never reads
+// the bookings table.
+export type FindBooking = (bundleId: string) => Promise<{ id: string; label: string } | null>;
+
+// What a form's project is, as the booking rules read it: a one-off
+// (`none`), a booking's session, or `unread` when the booking couldn't be
+// read (reported at warning under the form's route and `stage`). Unread
+// counts as a session: answers are held rather than filled, and the package
+// isn't synced.
+type LandingBooking =
+  | { kind: "none" }
+  | { kind: "booking"; booking: { id: string; label: string } }
+  | { kind: "unread" };
+
+async function landingBooking(
+  bundleId: string | null | undefined,
+  findBooking: FindBooking,
+  route: string,
+  stage: string,
+): Promise<LandingBooking> {
+  if (!bundleId) return { kind: "none" };
+  try {
+    const booking = await findBooking(bundleId);
+    return booking ? { kind: "booking", booking: { id: booking.id, label: booking.label } } : { kind: "none" };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage }, level: "warning" });
+    return { kind: "unread" };
+  }
+}
+
+// A booking's session whose people differ from the rest (an address changed
+// by hand) was left out of a choice made for another session: reported at
+// warning under the caller's route, with no name or address in the event.
+export function reportBookingPair(route: string): void {
+  Sentry.captureMessage("A booking's session with other people was left out", {
+    level: "warning",
+    tags: { route, stage: "pair" },
+  });
+}
+
 // What an inquiry's capture answers: which project, whether it now holds this
 // message, whether it existed, how the submit was trusted there (`trusted`;
 // a repeat inquiry without it is the caller's to hold for the owner) and the
@@ -1076,7 +1163,10 @@ export type InquiryCapture = {
 // while a repeat inquiry for the same service updates the existing one. On
 // a match it only fills blank fields and bumps the timestamp (never clobbers
 // a curated field or an advanced status), whether or not the submit is
-// trusted. New projects start at `new-inquiry`.
+// trusted. On a booking's session (`findBooking` says) an inquiry without
+// trust writes nothing and doesn't hold its message (`messageStored`
+// false), so the caller keeps it as a repeat for the owner alone and saves
+// no assessment. New projects start at `new-inquiry`.
 export async function upsertClientFromInquiry(input: {
   name: string;
   email: string;
@@ -1091,6 +1181,8 @@ export async function upsertClientFromInquiry(input: {
   // attached there when the email is the project's client's or partner's.
   projectId?: string;
   trust?: FormTrust;
+  // Whether the project it lands on is a booking's session.
+  findBooking: FindBooking;
 }): Promise<InquiryCapture | null> {
   if (!isClientsStoreConfigured()) return null;
   const email = normalizeEmail(input.email);
@@ -1111,6 +1203,13 @@ export async function upsertClientFromInquiry(input: {
   );
 
   if (existing?.id) {
+    const trusted = trustOn(existing, byId, email, input.trust);
+    // Without trust, a booking's session is never filled in (a failed read
+    // of its booking counts as one).
+    if (!trusted) {
+      const booking = await landingBooking(existing.bundle_id, input.findBooking, "inquire", "booking");
+      if (booking.kind !== "none") return { id: existing.id, messageStored: false, existed: true, others };
+    }
     const patch: Record<string, unknown> = { updated_at: ts };
     // The partner's submit never fills the client's own name, email or
     // phone. Its name is the partner's, saved when none is yet, as the
@@ -1139,7 +1238,6 @@ export async function upsertClientFromInquiry(input: {
         existing.inquiry_message.trim() === input.message.trim());
     const { error } = await db().from(TABLE).update(patch).eq("id", existing.id);
     if (error) throw error;
-    const trusted = trustOn(existing, byId, email, input.trust);
     return { id: existing.id, messageStored, existed: true, ...(trusted ? { trusted } : {}), others };
   }
 
@@ -1306,7 +1404,7 @@ export async function listMoveTargets(addresses: readonly string[], exceptId?: s
   };
   const projection = () =>
     "id, email, status, clientName:client_name, serviceType:service_type, eventDate:event_date, updatedAt:updated_at" +
-    cols(optionalGroup) +
+    cols(projectNameGroup) +
     cols(peopleGroup);
   const theirs = plain.length
     ? await ownedRows<Row>(
@@ -1430,18 +1528,22 @@ export async function findDuplicateProject(
 // - filled: keyless onto a project with no answers: the snapshot written,
 //   the synced fields only where they were empty, the status left, the plan
 //   PDF listed;
-// - held: keyless onto a project with answers: held for the owner's review,
-//   the project unchanged but for `updated_at`, the plan PDF stored with the
-//   held answers and not listed.
+// - held: keyless onto a project with answers, or onto any session of a
+//   booking: held for the owner's review, the project unchanged but for
+//   `updated_at`, the plan PDF stored with the held answers and not listed.
 export type FormOutcome = "applied" | "filled" | "held";
 
 // What a questionnaire's capture answers: the project and what became of the
 // answers there (FormOutcome), whether the project was made for them, how
-// the submit was trusted (`trusted`), and the other open projects it could
-// have landed on. Applied over held answers, the held set it cleared
-// (`clearedHeld`: when it came, as stored, and its plan PDF, for the caller
-// to delete; the activity log says so already). Held, the plan PDF of the
-// held set these replaced (`replacedPdf`, for the caller to delete).
+// the submit was trusted (`trusted`; never on a held set), and the other
+// open projects it could have landed on. Applied over held answers, the held
+// set it cleared (`clearedHeld`: when it came, as stored, and its plan PDF,
+// for the caller to delete; the activity log says so already). Held, the
+// plan PDF of the held set these replaced (`replacedPdf`, for the caller to
+// delete). On a booking's session, the booking (`booking`); when the answers
+// went to another of its sessions than the one they landed on, the project
+// is that session, `others` are worked out again from it, and a hold there
+// names it (`heldOn`, by its name in the booking).
 export type QuestionnaireCapture = {
   id: string;
   outcome: FormOutcome;
@@ -1450,6 +1552,8 @@ export type QuestionnaireCapture = {
   others: OtherProject[];
   clearedHeld?: { at: string; pdf?: string };
   replacedPdf?: string;
+  booking?: { id: string; label: string };
+  heldOn?: { id: string; name: string };
 };
 
 // A questionnaire's read of a project: the form's columns and the synced
@@ -1475,13 +1579,20 @@ type AnswersIn = {
 // The structured answers synced onto the record so the portal and the admin
 // reflect them without re-entry, one canonical value per field (the bare
 // package name, etc.): the package, the date, the partner's name and the
-// guest count. A snapshot that isn't a JSON object syncs nothing.
-function syncedAnswers(answersJson: string, row: QRow | undefined, partnerSubmit: boolean): Record<string, unknown> {
+// guest count. On a booking's session (`booking`) the package is left out:
+// the owner sets a session's package, or the package that includes it, and
+// answers never do. A snapshot that isn't a JSON object syncs nothing.
+function syncedAnswers(
+  answersJson: string,
+  row: QRow | undefined,
+  partnerSubmit: boolean,
+  opts: { booking?: boolean } = {},
+): Record<string, unknown> {
   const a = snapshotAnswers(answersJson);
   const str = (k: string) => (typeof a[k] === "string" ? (a[k] as string).trim() : "");
   const synced: Record<string, unknown> = {};
   const pkg = str("package");
-  if (pkg && pkg !== "Still deciding") synced.package = pkg;
+  if (pkg && pkg !== "Still deciding" && !opts.booking) synced.package = pkg;
   const ed = str("eventDate");
   if (ed) synced.event_date = ed;
   const pn = str("partnerFullName");
@@ -1528,18 +1639,20 @@ function listPlanPdf(id: string, pdf: AnswersIn["pdf"]): Promise<void> {
 // the blank fields filled. The partner's submit is read from their side
 // (partnerSubmitOf). With `version` (the row's updated_at as read), it's made
 // only while the row still has that value. `answersAt` is when the answers
-// came in (questionnaire_at), now unless given. Says whether it wrote.
+// came in (questionnaire_at), now unless given. On a booking's session
+// (`booking`) the package isn't synced. Says whether it wrote.
 async function writeAnswers(
   row: QRow,
   a: AnswersIn,
   version?: { updatedAt: string | null },
   answersAt: string = nowIso(),
+  booking = false,
 ): Promise<boolean> {
   const partnerSubmit = partnerSubmitOf(row, a.email);
   const patch: Record<string, unknown> = {
     questionnaire_snapshot: a.answersJson,
     questionnaire_at: answersAt,
-    ...syncedAnswers(a.answersJson, row, partnerSubmit),
+    ...syncedAnswers(a.answersJson, row, partnerSubmit, { booking }),
     ...blankFields(row, a, partnerSubmit),
     updated_at: nowIso(),
   };
@@ -1594,7 +1707,8 @@ async function fillAnswers(row: QRow, a: AnswersIn): Promise<boolean> {
 // first, then the answers written over it, with a note in its activity log,
 // or the set put back when the write fails. Keyless, they fill a project
 // with no answers (fillAnswers), or are held (holdAnswers) when it has some
-// or gained some meanwhile. Throws when the store fails, holding included.
+// or gained some meanwhile. A booking's session is never filled
+// (attachOnBooking). Throws when the store fails, holding included.
 export async function attachQuestionnaire(input: {
   name?: string;
   email: string;
@@ -1605,6 +1719,8 @@ export async function attachQuestionnaire(input: {
   // attached there when the email is the project's client's or partner's.
   projectId?: string;
   trust?: FormTrust;
+  // Whether the project it lands on is a booking's session.
+  findBooking: FindBooking;
 }): Promise<QuestionnaireCapture | null> {
   if (!isClientsStoreConfigured()) return null;
   const email = normalizeEmail(input.email);
@@ -1646,22 +1762,10 @@ export async function attachQuestionnaire(input: {
 
   const id = existing.id;
   const trusted = trustOn(existing, byId, email, input.trust);
+  const landing = await landingBooking(existing.bundle_id, input.findBooking, "questionnaire", "hold-target");
+  if (landing.kind !== "none") return attachOnBooking(existing, byId, trusted, landing, answers, others);
   if (trusted) {
-    // A set held there is claimed before these are written, so an Accept of
-    // it that hasn't written yet finds newer answers and stands down; one
-    // held after the claim is newer than these and stays.
-    const claimed = await claimHeldSet(id);
-    try {
-      await writeAnswers(existing, answers);
-    } catch (err) {
-      if (claimed) await restoreHeld(id, claimed.held, claimed.at, "questionnaire");
-      throw err;
-    }
-    if (claimed) await noteHeld(id, heldReplacedLine(claimed.at, trusted.by), "questionnaire");
-    await moveToPlanning(existing);
-    await listPlanPdf(id, answers.pdf);
-    const clearedHeld = claimed && (claimed.held.pdf ? { at: claimed.at, pdf: claimed.held.pdf } : { at: claimed.at });
-    return { id, outcome: "applied", created: false, trusted, others, ...(clearedHeld ? { clearedHeld } : {}) };
+    return { ...(await applyTrusted(existing, trusted, answers, false)), created: false, trusted, others };
   }
   if (isBlank(existing.questionnaire_snapshot) && (await fillAnswers(existing, answers))) {
     return { id, outcome: "filled", created: false, others };
@@ -1674,11 +1778,144 @@ export async function attachQuestionnaire(input: {
   return { id, outcome: "held", created: false, others, ...(replacedPdf ? { replacedPdf } : {}) };
 }
 
+// Applies trusted answers to a project, as a trusted submit always has: a
+// set held there is claimed before these are written (writeAnswers), so an
+// Accept of it that hasn't written yet finds newer answers and stands down,
+// and one held after the claim is newer than these and stays; the claimed
+// set is put back when the write fails, or noted as replaced. Then Booked or
+// later moves to planning and the plan PDF is listed. Only this project's
+// own held set is claimed: one held on another of a booking's sessions may
+// be that session's. On a booking's session (`booking`) the package isn't
+// synced.
+async function applyTrusted(
+  row: QRow,
+  trusted: TrustedBy,
+  answers: AnswersIn,
+  booking: boolean,
+): Promise<Pick<QuestionnaireCapture, "id" | "outcome" | "clearedHeld">> {
+  const claimed = await claimHeldSet(row.id);
+  try {
+    await writeAnswers(row, answers, undefined, undefined, booking);
+  } catch (err) {
+    if (claimed) await restoreHeld(row.id, claimed.held, claimed.at, "questionnaire");
+    throw err;
+  }
+  if (claimed) await noteHeld(row.id, heldReplacedLine(claimed.at, trusted.by), "questionnaire");
+  await moveToPlanning(row);
+  await listPlanPdf(row.id, answers.pdf);
+  const clearedHeld = claimed && (claimed.held.pdf ? { at: claimed.at, pdf: claimed.held.pdf } : { at: claimed.at });
+  return { id: row.id, outcome: "applied", ...(clearedHeld ? { clearedHeld } : {}) };
+}
+
+// A booking's sessions as the questionnaire's choices read them: those with
+// the landing session's pair (sameBooking), in session order, and every
+// session's name in the booking (sessionNames over all of them). A session
+// left out is reported (reportBookingPair). A failed read is reported at
+// warning and answers undefined, so the answers are held where they landed.
+async function sessionsForAnswers(
+  landing: QRow,
+  bookingId: string,
+): Promise<{ same: ClientRecordFull[]; names: Map<string, string> } | undefined> {
+  try {
+    const sessions = sessionOrder(await listBookingMembers(bookingId));
+    const self = sessions.find((s) => s.id === landing.id) ?? {
+      email: landing.email ?? undefined,
+      partnerEmail: landing.partner_email ?? undefined,
+    };
+    const same = sameBooking(self, sessions);
+    if (same.length < sessions.length) reportBookingPair("questionnaire");
+    return { same, names: sessionNames(sessions) };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "questionnaire", stage: "hold-target" }, level: "warning" });
+    return undefined;
+  }
+}
+
+// The other open projects an alert names after the answers went to another
+// session than the one they landed on (`to`): the landing's other candidates
+// without that session, and the landing session itself while it's open.
+function othersAfterMove(landing: QRow, to: string, others: readonly OtherProject[]): OtherProject[] {
+  const rest = others.filter((o) => o.id !== to);
+  return sessionOpen(landing.status ?? undefined) ? [otherProject(landing), ...rest] : rest;
+}
+
+// Answers that landed on a booking's session, which are never filled in
+// without the session's link. Trusted by its key, or by the couple signed in
+// with the link naming this session, they're applied here, without the
+// package. Trusted by the sign-in alone, they're applied to the booking's
+// first open session of the form's service with no answers (answerTarget),
+// else held. Without trust they're held: here when the link named this
+// session, else on the session the hold picks (holdTarget), else here. A
+// held set is never trusted, so the poster's answer reads as held. Every
+// choice is made among the sessions with this session's pair
+// (sessionsForAnswers); when those can't be read (or the booking couldn't,
+// `unread`), the answers are held here.
+async function attachOnBooking(
+  landing: QRow,
+  byId: boolean,
+  trusted: TrustedBy | undefined,
+  on: Exclude<LandingBooking, { kind: "none" }>,
+  answers: AnswersIn,
+  others: OtherProject[],
+): Promise<QuestionnaireCapture> {
+  const booking = on.kind === "booking" ? on.booking : undefined;
+  const tag = booking ? { booking } : {};
+  // Trusted with the link naming this session: by its key, or signed in.
+  if (trusted && byId) {
+    return { ...(await applyTrusted(landing, trusted, answers, true)), created: false, trusted, others, ...tag };
+  }
+  let sessions = booking ? await sessionsForAnswers(landing, booking.id) : undefined;
+  const service = answers.service ?? null;
+  const today = studioToday();
+  if (trusted && sessions) {
+    const target = answerTarget(sessions.same, service, today);
+    let row: QRow | null = null;
+    if (target) {
+      try {
+        row = target.id === landing.id ? landing : await readProjectRow<QRow>(target.id, questionnaireProjection);
+      } catch (err) {
+        Sentry.captureException(err, { tags: { route: "questionnaire", stage: "hold-target" }, level: "warning" });
+        sessions = undefined;
+      }
+    }
+    if (row) {
+      const applied = await applyTrusted(row, trusted, answers, true);
+      const moved = row.id !== landing.id;
+      return {
+        ...applied,
+        created: false,
+        trusted,
+        others: moved ? othersAfterMove(landing, row.id, others) : others,
+        ...tag,
+      };
+    }
+  }
+  const holder = !byId && sessions ? holdTarget(sessions.same, service, today) : undefined;
+  const holdId = holder?.id ?? landing.id;
+  const { replacedPdf } = await holdAnswers(holdId, {
+    snapshot: answers.answersJson,
+    service,
+    pdf: answers.pdf?.url ?? null,
+  });
+  const moved = holdId !== landing.id;
+  return {
+    id: holdId,
+    outcome: "held",
+    created: false,
+    others: moved ? othersAfterMove(landing, holdId, others) : others,
+    ...tag,
+    ...(moved && holder ? { heldOn: { id: holdId, name: sessions?.names.get(holdId) ?? sessionName(holder) } } : {}),
+    ...(replacedPdf ? { replacedPdf } : {}),
+  };
+}
+
 // ── Answers held for review ──
 //
-// Keyless questionnaire answers onto a project that has answers wait in the
-// four questionnaire_pending columns until the owner accepts or discards
-// them, or the couple's own trusted answers replace them. Held and claimed
+// Keyless questionnaire answers onto a project that has answers, or onto any
+// session of a booking, wait in the four questionnaire_pending columns until
+// the owner accepts (onto that project, or onto another open session of the
+// booking for the same service) or discards them, or the couple's own
+// trusted answers for that project replace them. Held and claimed
 // through hold_answers and take_held_answers (supabase/schema.sql), one
 // statement each, so two submits, or a submit and the owner, can't cross.
 
@@ -1822,39 +2059,151 @@ const acceptProjection = formProjection(", package, guest_count, questionnaire_s
 type AcceptRow = QRow & { updated_at?: string | null };
 const ACCEPT_TRIES = 3;
 
-// A project's answers as they stand, null for none: what an Accept reads
-// before its claim, so answers written any time after the claim show as
-// different. Undefined when there's no such project. Throws when the store
-// can't be read.
-async function answersNow(id: string): Promise<string | null | undefined> {
+// A project's answers as they stand (null for none) and the booking id it
+// holds: what an Accept reads before its claim, so answers written any time
+// after the claim show as different. Undefined when there's no such project.
+// Throws when the store can't be read.
+const answersNowProjection = () => "questionnaire_snapshot" + (bundleGroup.present ? ", bundle_id" : "");
+async function answersNow(id: string): Promise<{ answers: string | null; bundleId?: string | null } | undefined> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return undefined;
-  const { data, error } = await db().from(TABLE).select("questionnaire_snapshot").eq("id", id).maybeSingle();
-  if (error) throw error;
-  return data ? ((data.questionnaire_snapshot as string | null) ?? null) : undefined;
+  const row = await readProjectRow<{ questionnaire_snapshot?: string | null; bundle_id?: string | null }>(
+    id,
+    answersNowProjection,
+  );
+  return row ? { answers: row.questionnaire_snapshot ?? null, bundleId: row.bundle_id } : undefined;
 }
 
-// Writes an accepted set's answers (writeAnswers), stamped with when the set
-// was held (`at`), only while the project's answers are still `before`, as
-// read before the claim: the row is read, then written while its updated_at
-// is still the value read, a filter that fits in the request where the
-// answers themselves might not. When the row changed meanwhile it's read
-// again. Different answers (the couple's own landed) answer null with
-// nothing written; any other change is tried again. Answers the row it wrote
-// over. Throws when the store fails, the project is gone, or the row keeps
-// changing.
+// Writes an accepted set's answers (writeAnswers) on project `id`, stamped
+// with when the set was held (`at`), only while that project's answers are
+// still `before`, as read before the claim: the row is read, then written
+// while its updated_at is still the value read, a filter that fits in the
+// request where the answers themselves might not. When the row changed
+// meanwhile it's read again. Different answers (the couple's own landed)
+// answer null with nothing written; any other change is tried again. On a
+// booking's session (`booking`) the package isn't synced. Answers the row it
+// wrote over. Throws when the store fails, the project is gone, or the row
+// keeps changing.
 async function writeAcceptedAnswers(
   id: string,
   a: AnswersIn,
   before: string | null,
   at: string,
+  booking: boolean,
 ): Promise<QRow | null> {
   for (let attempt = 0; attempt < ACCEPT_TRIES; attempt++) {
     const row = await readProjectRow<AcceptRow>(id, acceptProjection);
-    if (!row) throw new Error("The project with the held answers wasn't found.");
+    if (!row) throw new Error("The project the held answers go to wasn't found.");
     if ((row.questionnaire_snapshot ?? null) !== before) return null;
-    if (await writeAnswers(row, a, { updatedAt: row.updated_at ?? null }, at)) return row;
+    if (await writeAnswers(row, a, { updatedAt: row.updated_at ?? null }, at, booking)) return row;
   }
   throw new Error("The project kept changing while the held answers were accepted.");
+}
+
+// A claimed set as an Accept applies it, as a trusted submit of its
+// questionnaire would: the email and name from the held answers, its plan
+// PDF under its plan's label.
+function acceptedAnswers(held: HeldAnswers): AnswersIn {
+  const answers = snapshotAnswers(held.snapshot);
+  const str = (k: string) => (typeof answers[k] === "string" ? (answers[k] as string).trim() : "");
+  const label = (held.service ? planPdfFor(held.service)?.label : undefined) ?? documentTypeLabel("questionnaire-pdf");
+  return {
+    email: normalizeEmail(str("email")),
+    name: str("fullName") || undefined,
+    service: held.service,
+    answersJson: held.snapshot,
+    pdf: held.pdf ? { label, url: held.pdf } : undefined,
+  };
+}
+
+// What follows an accepted set's write, each tried and a failure reported,
+// since the claim stands once the answers are written: a booked project
+// moves to planning and the plan PDF is listed, on the project that took
+// the answers.
+async function afterAccept(row: QRow, pdf: AnswersIn["pdf"]): Promise<void> {
+  const step = async (stage: string, run: () => Promise<unknown>) => {
+    try {
+      await run();
+    } catch (err) {
+      Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage } });
+    }
+  };
+  await step("status", () => moveToPlanning(row));
+  await step("list-pdf", () => listPlanPdf(row.id, pdf));
+}
+
+// What a booking's session reads like to the choice of where a held set
+// goes (the owner's full projection carries all of it).
+type HeldTargetSession = Pick<
+  ClientRecordFull,
+  | "id"
+  | "email"
+  | "partnerEmail"
+  | "status"
+  | "serviceType"
+  | "eventDate"
+  | "projectName"
+  | "createdAt"
+  | "questionnaireSnapshot"
+  | "questionnairePendingAt"
+>;
+
+// The sessions a set held on a booking's session may be accepted onto
+// besides the holder: the booking's other open sessions of the set's service
+// with the holder's pair (sameBooking), in the order the hold picks them
+// (holdTarget, taken one at a time). `sessions` are the booking's.
+function heldTargets<S extends HeldTargetSession>(
+  holder: Pick<HeldTargetSession, "id" | "email" | "partnerEmail">,
+  sessions: readonly S[],
+  service: string | null,
+  today: string,
+): S[] {
+  let rest = sameBooking(holder, sessions).filter((s) => s.id !== holder.id);
+  const ordered: S[] = [];
+  for (let next = holdTarget(rest, service, today); next; next = holdTarget(rest, service, today)) {
+    const taken = next;
+    ordered.push(taken);
+    rest = rest.filter((s) => s.id !== taken.id);
+  }
+  return ordered;
+}
+
+// A short fingerprint of a session's answers ("" for none): Accept onto it
+// goes ahead only while its answers are still the ones the page showed.
+function answersSeen(snapshot: string | null | undefined): string {
+  return isBlank(snapshot) ? "" : createHash("sha256").update(String(snapshot)).digest("base64url").slice(0, 22);
+}
+
+// One session the held panel's "Answers for" offers: its id, its name in the
+// booking, whether it has answers already, and a fingerprint of those
+// answers as the page read them (answersSeen), which Accept posts back.
+export type HeldChoice = { id: string; name: string; answered: boolean; seen: string };
+// The panel's choices, the holder first, and the one picked to begin with.
+export type HeldChoices = { choices: HeldChoice[]; preselect: string };
+
+// What the held panel's "Answers for" offers for a set held on a booking's
+// session, with `sessions` its booking's in session order (the owner's page
+// reads them with bookingOf) and `service` the set's: the holder, then the
+// sessions Accept may put the set on (heldTargets), each named in the
+// booking (sessionNames). The holder is picked to begin with unless it's
+// closed or of another service than the set's, when the first of the
+// others is. Null when no session but the holder qualifies, and the panel
+// offers no choice.
+export function heldAnswerChoices(
+  holder: HeldTargetSession,
+  sessions: readonly HeldTargetSession[],
+  service: string | null | undefined,
+): HeldChoices | null {
+  const others = heldTargets(holder, sessions, service ?? null, studioToday());
+  if (!others.length) return null;
+  const names = sessionNames(sessions);
+  const choice = (s: HeldTargetSession): HeldChoice => ({
+    id: s.id,
+    name: names.get(s.id) ?? sessionName(s),
+    answered: !isBlank(s.questionnaireSnapshot),
+    seen: answersSeen(s.questionnaireSnapshot),
+  });
+  const holderFits = sessionOpen(holder.status) && (holder.serviceType ?? null) === (service ?? null);
+  return { choices: [choice(holder), ...others.map(choice)], preselect: holderFits ? holder.id : others[0].id };
 }
 
 // What Accept did: accepted; nothing to accept, with nothing changed
@@ -1862,42 +2211,48 @@ async function writeAcceptedAnswers(
 // in after the claim (`stale`, with the claimed set's plan PDF, `pdf`, the
 // caller's to delete if nothing lists it); or the write failed (`failed`),
 // with the set put back (`restored`) unless newer answers came in, when its
-// plan PDF (`pdf`) is the caller's to delete if nothing lists it.
+// plan PDF (`pdf`) is the caller's to delete if nothing lists it. Onto
+// another of a booking's sessions: that session can't take the set
+// (`target`, with the set's service, nothing claimed); or its answers aren't
+// the ones the page showed (`target-changed`, with its name, nothing
+// claimed), or changed after the claim (`target-changed` too), the set put
+// back on the holder, or, when newer answers are held there, its plan PDF
+// (`pdf`) the caller's to delete if nothing lists it.
 export type AcceptHeld =
   | { ok: true }
   | { ok: false; reason: "handled" }
   | { ok: false; reason: "stale"; pdf?: string }
-  | { ok: false; reason: "failed"; restored: boolean; pdf?: string };
+  | { ok: false; reason: "failed"; restored: boolean; pdf?: string }
+  | { ok: false; reason: "target"; service?: string }
+  | { ok: false; reason: "target-changed"; name: string; pdf?: string };
 
-// Accepts the set held at `at`: claims it (takeHeldAnswers), then applies
-// exactly what it claimed as a trusted submit of its questionnaire would:
-// the email and name from the held answers, the partner rule judged against
-// the project's people now, its plan PDF listed under its plan's label. The
-// answers are written only while the project's are still the ones read just
-// before the claim (writeAcceptedAnswers); when the couple's own answers
-// landed since, the set isn't applied and the log says so. A failed write is
-// reported and the set put back. Once written, the claim stands: moving a
-// booked project to planning, listing the PDF and the log's note are each
-// tried, a failure reported, and the answer is still ok. Throws only when
-// the project can't be read or the claim can't be made, with nothing
-// changed.
-export async function acceptHeldAnswers(id: string, at: string): Promise<AcceptHeld> {
-  const before = await answersNow(id);
+// Accepts the set held at `at` on project `id`: claims it (takeHeldAnswers),
+// then applies exactly what it claimed as a trusted submit of its
+// questionnaire would (acceptedAnswers), the partner rule judged against the
+// people now. The answers are written only while the project's are still the
+// ones read just before the claim (writeAcceptedAnswers); when the couple's
+// own answers landed since, the set isn't applied and the log says so. A
+// failed write is reported and the set put back. Once written, the claim
+// stands (afterAccept), and the log notes it. On a booking's session
+// (`findBooking` says; a failed read counts as one) the package isn't
+// synced. With a `target` other than the holder, the set goes onto that
+// session instead (acceptOnto), while its answers are still the ones the
+// page showed (`seen`, the choice's answersSeen, when posted). Throws only when a project or its booking
+// can't be read or the claim can't be made, with nothing changed.
+export async function acceptHeldAnswers(
+  id: string,
+  at: string,
+  onto: { target?: string; seen?: string; findBooking: FindBooking },
+): Promise<AcceptHeld> {
+  if (onto.target && onto.target !== id) return acceptOnto(id, at, onto.target, onto.seen, onto.findBooking);
+  const now = await answersNow(id);
+  const landing = await landingBooking(now?.bundleId, onto.findBooking, HELD_ROUTE, "booking");
   const held = await takeHeldAnswers(id, at);
   if (!held) return { ok: false, reason: await unclaimedReason(id) };
-  const answers = snapshotAnswers(held.snapshot);
-  const str = (k: string) => (typeof answers[k] === "string" ? (answers[k] as string).trim() : "");
-  const label = (held.service ? planPdfFor(held.service)?.label : undefined) ?? documentTypeLabel("questionnaire-pdf");
-  const accepted: AnswersIn = {
-    email: normalizeEmail(str("email")),
-    name: str("fullName") || undefined,
-    service: held.service,
-    answersJson: held.snapshot,
-    pdf: held.pdf ? { label, url: held.pdf } : undefined,
-  };
+  const accepted = acceptedAnswers(held);
   let row: QRow | null;
   try {
-    row = await writeAcceptedAnswers(id, accepted, before ?? null, at);
+    row = await writeAcceptedAnswers(id, accepted, now?.answers ?? null, at, landing.kind !== "none");
   } catch (err) {
     Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "apply" } });
     const restored = await restoreHeld(id, held, at, HELD_ROUTE);
@@ -1907,17 +2262,64 @@ export async function acceptHeldAnswers(id: string, at: string): Promise<AcceptH
     await noteHeld(id, `Answers held on ${heldDay(at)} were not accepted: newer answers came in.`, HELD_ROUTE);
     return { ok: false, reason: "stale", ...(held.pdf ? { pdf: held.pdf } : {}) };
   }
-  const written = row;
-  const step = async (stage: string, run: () => Promise<unknown>) => {
-    try {
-      await run();
-    } catch (err) {
-      Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage } });
-    }
-  };
-  await step("status", () => moveToPlanning(written));
-  await step("list-pdf", () => listPlanPdf(id, accepted.pdf));
+  await afterAccept(row, accepted.pdf);
   await noteHeld(id, `Answers held on ${heldDay(at)} accepted.`, HELD_ROUTE);
+  return { ok: true };
+}
+
+// Accept onto another of the booking's sessions (`target`). First, with
+// nothing claimed: the set shown must still be held, and the target must be
+// one of the holder's booking's other open sessions of the set's service
+// with the holder's pair (heldTargets, the panel's choices), and its answers
+// still the ones the page showed (`seen`). Then the set is
+// claimed on the holder and written on the target against the target's own
+// answers as read before the claim, without the package; a failed write or
+// the target's answers changing since put the set back on the holder. Once
+// written, the target moves to planning when booked and lists the plan PDF,
+// and each session's log notes the other. The target's own held set, if it
+// has one, stays held.
+async function acceptOnto(
+  id: string,
+  at: string,
+  target: string,
+  seen: string | undefined,
+  findBooking: FindBooking,
+): Promise<AcceptHeld> {
+  const holder = await getClientFull(id);
+  const heldAt = holder?.questionnairePendingAt;
+  if (!holder || !heldAt) return { ok: false, reason: "handled" };
+  if (Date.parse(heldAt) !== Date.parse(at)) return { ok: false, reason: "stale" };
+  const service = holder.questionnairePendingService || undefined;
+  const refused = { ok: false, reason: "target", ...(service ? { service } : {}) } as const;
+  const booking = holder.bundleId ? await findBooking(holder.bundleId) : null;
+  if (!booking) return refused;
+  const sessions = sessionOrder(await listBookingMembers(booking.id));
+  const self = sessions.find((s) => s.id === id) ?? holder;
+  const to = heldTargets(self, sessions, service ?? null, studioToday()).find((s) => s.id === target);
+  if (!to) return refused;
+  const names = sessionNames(sessions);
+  const toName = names.get(to.id) ?? sessionName(to);
+  const holderName = names.get(id) ?? sessionName(self);
+  const before = await answersNow(to.id);
+  if (seen !== undefined && seen !== answersSeen(before?.answers)) return { ok: false, reason: "target-changed", name: toName };
+  const held = await takeHeldAnswers(id, at);
+  if (!held) return { ok: false, reason: await unclaimedReason(id) };
+  const accepted = acceptedAnswers(held);
+  let row: QRow | null;
+  try {
+    row = await writeAcceptedAnswers(to.id, accepted, before?.answers ?? null, at, true);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "apply" } });
+    const restored = await restoreHeld(id, held, at, HELD_ROUTE);
+    return { ok: false, reason: "failed", restored, ...(!restored && held.pdf ? { pdf: held.pdf } : {}) };
+  }
+  if (!row) {
+    const restored = await restoreHeld(id, held, at, HELD_ROUTE);
+    return { ok: false, reason: "target-changed", name: toName, ...(!restored && held.pdf ? { pdf: held.pdf } : {}) };
+  }
+  await afterAccept(row, accepted.pdf);
+  await noteHeld(id, `Held answers accepted onto ${toName}.`, HELD_ROUTE);
+  await noteHeld(to.id, `Questionnaire answers accepted from ${holderName}.`, HELD_ROUTE);
   return { ok: true };
 }
 
@@ -2296,18 +2698,52 @@ export type PeopleAction = "set-partner" | "remove-partner" | "add-cc" | "remove
 // removed partner is null), or that nothing changed (the partner wasn't the
 // one named, the address is already there or isn't, the list is full, or the
 // address became the partner's, the client's or a Cc address meanwhile).
+// `joined`: the partner write was guarded on the project's `bundle_id` and
+// that changed since the caller read it (the project joined a booking, say),
+// so nothing was written and the caller reads the project again.
 export type PeopleWrite =
   | { changed: true; partnerEmail?: string | null; ccEmails?: string[] }
-  | { changed: false };
+  | { changed: false; joined?: true };
+
+// A partner write on a one-off is made only while the project's `bundle_id`
+// is still the one the caller read (null, or an id no booking names), since a
+// booking's sessions share their partner and change it together
+// (replaceBookingAddress in src/lib/bookings-store.ts). A PostgREST filter
+// can't ask whether a booking names an id, so the guard compares the value.
+export type BundleGuard = { bundleId: string | null };
+
+// A write's filter with the guard on `bundle_id`, when there is one and the
+// column is there.
+function withBundleGuard<Q extends { is(column: string, value: null): Q; eq(column: string, value: string): Q }>(
+  q: Q,
+  guard: BundleGuard | undefined,
+): Q {
+  if (!guard || !bundleGroup.present) return q;
+  return guard.bundleId === null ? q.is("bundle_id", null) : q.eq("bundle_id", guard.bundleId);
+}
+
+// Whether a guarded write found nothing because the project's `bundle_id`
+// is no longer the one the caller read (a deleted project hasn't moved).
+async function bundleMoved(id: string, guard: BundleGuard | undefined): Promise<boolean> {
+  if (!guard || !bundleGroup.present) return false;
+  const { data, error } = await db().from(TABLE).select("bundle_id").eq("id", id).maybeSingle();
+  if (error) throw error;
+  if (!data) return false;
+  return ((data as { bundle_id?: string | null }).bundle_id ?? null) !== guard.bundleId;
+}
 
 // Change one of the project's people. Never reads the project and never
 // refuses: the caller checks first. `set-partner` writes only while the
 // address isn't on the Cc list; `remove-partner` only while that address is
-// still the partner (the address the page showed). "missing" when the store
-// has no people columns or functions yet.
+// still the partner (the address the page showed). With `guard`, either
+// partner write is made only while the project's `bundle_id` is the one
+// given, and answers `joined` when it changed (BundleGuard). The Cc list is
+// per session, so the guard doesn't touch it. "missing" when the store has no
+// people columns or functions yet.
 export async function changePeople(
   projectId: string,
   change: { action: PeopleAction; email: string },
+  guard?: BundleGuard,
 ): Promise<PeopleWrite | "missing"> {
   if (!isClientsStoreConfigured() || !isRecordId(projectId)) return { changed: false };
   const e = normalizeEmail(change.email);
@@ -2326,10 +2762,13 @@ export async function changePeople(
     if (error) throw error;
     return Array.isArray(data) ? { changed: true, ccEmails: data as string[] } : { changed: false };
   }
-  const update = db()
-    .from(TABLE)
-    .update({ partner_email: change.action === "set-partner" ? e : null, updated_at: nowIso() })
-    .eq("id", projectId);
+  const update = withBundleGuard(
+    db()
+      .from(TABLE)
+      .update({ partner_email: change.action === "set-partner" ? e : null, updated_at: nowIso() })
+      .eq("id", projectId),
+    guard,
+  );
   const guarded =
     change.action === "set-partner"
       ? update.not("cc_emails", "cs", pgTextArray([e]))
@@ -2341,7 +2780,7 @@ export async function changePeople(
   }
   if (error) throw error;
   const row = (data as { partnerEmail?: string | null; ccEmails?: string[] | null }[] | null)?.[0];
-  if (!row) return { changed: false };
+  if (!row) return (await bundleMoved(projectId, guard)) ? { changed: false, joined: true } : { changed: false };
   return {
     changed: true,
     partnerEmail: row.partnerEmail ?? null,
@@ -2572,19 +3011,31 @@ const ADMIN_COLUMN: Record<string, string> = {
   projectName: "project_name",
   locations: "locations",
   paymentMethod: "payment_method",
+  includedIn: "included_in",
 };
+
+// What the owner's save of a project's fields did. `joined`: the save carried
+// a new client email under a guard on the project's `bundle_id` (BundleGuard),
+// and that changed since the caller read it (the project joined a booking,
+// say), so nothing was written and the caller reads the project again.
+export type AdminUpdate = { joined: boolean };
 
 // The owner's edits to one project's fields (ADMIN_COLUMN's names). The plan
 // summary's HTML is written beside its text while its column is there; a
 // store without it (a deploy ahead of its SQL) saves everything else, the
 // plan's text included, and the dropped HTML is reported under `route` at
-// warning.
+// warning. "Not chosen" and no included package are stored as no value. A
+// one-off's client email is its booking's pair once it joins one, so with
+// `guard` an edit carrying the email is made only while the project's
+// `bundle_id` is the one the caller read (a booking's sessions change it
+// together, through replaceBookingAddress in src/lib/bookings-store.ts).
 export async function updateClientAdmin(
   id: string,
   fields: Record<string, unknown>,
   route = "admin/update",
-): Promise<void> {
-  if (!isClientsStoreConfigured() || !isRecordId(id)) return;
+  guard?: BundleGuard,
+): Promise<AdminUpdate> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return { joined: false };
   const patch: Record<string, unknown> = {};
   for (const [k, col] of Object.entries(ADMIN_COLUMN)) {
     if (k in fields && fields[k] !== undefined) patch[col] = fields[k];
@@ -2592,6 +3043,9 @@ export async function updateClientAdmin(
   if (typeof patch.email === "string") patch.email = normalizeEmail(patch.email);
   // "Not chosen" is stored as no value, not an empty string.
   if (patch.payment_method === "") patch.payment_method = null;
+  if (typeof patch.included_in === "string" && !patch.included_in.trim()) patch.included_in = null;
+  // The guard is on the client's email alone.
+  const emailGuard = typeof patch.email === "string" ? guard : undefined;
   // The status moves on its own, with its activity entry (and, when it
   // closes the project, the follow-up and hold cleared) in one statement.
   const status = patch.status as string | undefined;
@@ -2605,22 +3059,25 @@ export async function updateClientAdmin(
   }
   if (Object.keys(patch).length) {
     patch.updated_at = nowIso();
-    let { error } = await db().from(TABLE).update(patch).eq("id", id);
+    const write = () => withBundleGuard(db().from(TABLE).update(patch).eq("id", id), emailGuard).select("id");
+    let { data, error } = await write();
     if ("plan_summary_html" in patch && missingColumn(error, planHtmlGroup.match)) {
       planHtmlGroup.present = false;
       dropPlanHtml(error);
-      ({ error } = await db().from(TABLE).update(patch).eq("id", id));
+      ({ data, error } = await write());
     }
     if (error) throw error;
+    if (!data?.length && (await bundleMoved(id, emailGuard))) return { joined: true };
   }
   if (status !== undefined) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const from = await currentStatus(id);
-      if (from === null || from === status) return;
-      if (await moveStatus(id, from, status, "Updated by admin", closes(from, status))) return;
+      if (from === null || from === status) return { joined: false };
+      if (await moveStatus(id, from, status, "Updated by admin", closes(from, status))) return { joined: false };
     }
     throw new Error("The status kept changing while it was being set.");
   }
+  return { joined: false };
 }
 
 // Add a dated note to the project's activity log, under the status it has
@@ -2643,126 +3100,93 @@ export async function addNote(id: string, note: string): Promise<boolean> {
   return data === true;
 }
 
-// List the full set of a person's projects (admin) — used to offer "link into
-// a bundle" choices on the project edit page. Matched by the client's address
-// alone, since a bundle never spans two clients.
-export async function listClientProjectsByEmailFull(
-  email: string,
-): Promise<ClientRecordFull[]> {
-  if (!isClientsStoreConfigured()) return [];
+// ── A booking's sessions ──
+//
+// A booking (src/lib/bookings-store.ts, which reads and writes the bookings
+// table) holds its sessions by their `bundle_id`. These read the sessions
+// themselves; whether a `bundle_id` names a booking is the store's to say, so
+// none of them treats a raw `bundle_id` as a booking. Its sessions are
+// written only through the store's SQL functions, which keep one pair of
+// addresses across them.
+
+// Every row holding this `bundle_id`, in the owner's full projection, in no
+// particular order: a booking's sessions (the store puts them in session
+// order), or, for an id no booking names, the rows older code grouped under
+// it (the booking panel names them). Empty before the bundle columns exist.
+export async function listBookingMembers(bookingId: string): Promise<ClientRecordFull[]> {
+  if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
   const { data, error } = await readWithOptionalColumns(fullSelect, (sel) =>
-    db()
-      .from(TABLE)
-      .select(sel)
-      .eq("email", normalizeEmail(email))
-      .order("updated_at", { ascending: false }),
+    db().from(TABLE).select(sel).eq("bundle_id", bookingId),
   );
   if (error) throw error;
   return (data as ClientRecordFull[] | null) ?? [];
 }
 
-// ── Bundles ──
-//
-// Projects sharing a `bundle_id` are bundled; `bundle_label` is the display
-// name (denormalized onto each row). Linking assigns a fresh shared id + label
-// to the selected projects; unlinking clears them on one project. Both the
-// client and admin paths enforce that every project in a bundle belongs to the
-// same client (one `email`), so a bundle can never span two clients. In the
-// portal the person may be the client or the partner on each project they
-// link or unlink; the partner is saved per project, so a bundle can hold
-// projects with different partners, and a partner's dashboard groups only the
-// projects they're on.
-
-async function applyBundle(
-  ids: string[],
-  bundleId: string | null,
-  label: string | null,
-): Promise<void> {
-  const { error } = await db()
+// How many sessions hold this booking id, whoever owns them: what the
+// portal's booking page compares its owned sessions with. 0 before the bundle
+// columns exist.
+export async function countBookingMembers(bookingId: string): Promise<number> {
+  if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return 0;
+  const { count, error } = await db()
     .from(TABLE)
-    .update({ bundle_id: bundleId, bundle_label: label, updated_at: nowIso() })
-    .in("id", ids);
+    .select("id", { count: "exact", head: true })
+    .eq("bundle_id", bookingId);
   if (error) throw error;
+  return count ?? 0;
 }
 
-// What linking from the portal did: linked; refused, since the projects are
-// under two different clients; or not theirs, since fewer than two of the
-// asked projects are the person's now (a partner taken off since the page
-// loaded). Nothing is written unless it linked.
-export type BundleLink = "linked" | "two-clients" | "not-theirs";
+// A session of a booking as its owner's read carries it, with when it was
+// made, which only puts the sessions in order on the server
+// (getBookingSessionsForEmail in src/lib/bookings-store.ts drops it before
+// any page sees it).
+export type OwnedSessionRow = ClientRecordSafe & { createdAt?: string };
 
-// Client: link 2+ of the signed-in person's own projects, as the client or
-// the partner. Any id they don't own is dropped, so they can't pull in
-// someone else's row, and the ones they do own must share one client email.
-export async function setBundleForEmail(
-  email: string,
-  projectIds: string[],
-  label: string,
-): Promise<BundleLink> {
-  const asked = projectIds.filter(isRecordId);
-  if (!isClientsStoreConfigured() || asked.length < 2) return "not-theirs";
+// The sessions holding this booking id that a person owns, as the client or
+// the partner (ownedRows, each tagged with which), in the client's one-project
+// projection plus when each was made. Server only: the portal reads a
+// booking's sessions through getBookingSessionsForEmail, never these rows.
+export async function ownedBookingRows(bookingId: string, email: string): Promise<Owned<OwnedSessionRow>[]> {
+  if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
   const e = normalizeEmail(email);
-  const owned = await ownedRows<{ id: string; email?: string | null }>(
-    (column) => db().from(TABLE).select("id, email").eq(column, e).in("id", asked),
+  return ownedRows<OwnedSessionRow>(
+    (column) =>
+      readWithOptionalColumns(
+        () => projectForOwnerSelect() + ", createdAt:created_at",
+        (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId).eq(column, e),
+      ),
     { partner: true },
   );
-  if (owned.length < 2) return "not-theirs";
-  if (new Set(owned.map((r) => normalizeEmail(r.email ?? ""))).size !== 1) return "two-clients";
-  await applyBundle(
-    owned.map((r) => r.id),
-    randomUUID(),
-    label.trim() || "Bundle",
-  );
-  return "linked";
 }
 
-// Client: unlink one of the signed-in person's own projects, as the client or
-// the partner. False, with nothing written, when it isn't theirs (now).
-export async function clearBundleForEmail(
-  email: string,
-  projectId: string,
-): Promise<boolean> {
-  if (!isClientsStoreConfigured() || !isRecordId(projectId)) return false;
-  const e = normalizeEmail(email);
-  const owned = await ownedRows<{ id: string }>(
-    (column) => db().from(TABLE).select("id").eq(column, e).eq("id", projectId).maybeSingle(),
-    { partner: true },
+// The projects either address of a booking's pair owns, as the client or the
+// partner, in the owner's full projection, each once, the most recently
+// changed first: what the booking panel offers to add, with the ones in
+// another booking or with another pair for it to show as such.
+export async function listProjectsByPair(pair: readonly string[]): Promise<ClientRecordFull[]> {
+  if (!isClientsStoreConfigured()) return [];
+  const addresses = [...new Set(pair.map(normalizeEmail).filter(Boolean))];
+  const lists = await Promise.all(
+    addresses.map((address) =>
+      ownedRows<ClientRecordFull>(
+        (column) =>
+          readWithOptionalColumns(fullSelect, (sel) =>
+            db().from(TABLE).select(sel).eq(column, address).order("updated_at", { ascending: false }),
+          ),
+        { partner: true },
+      ),
+    ),
   );
-  if (!owned.length) return false;
-  await applyBundle([projectId], null, null);
-  return true;
-}
-
-// Admin: link projects into a bundle. Enforces they all belong to one person.
-export async function setBundleAdmin(
-  projectIds: string[],
-  label: string,
-): Promise<void> {
-  const ids = projectIds.filter(isRecordId);
-  if (!isClientsStoreConfigured() || ids.length < 2) return;
-  const { data: rows, error } = await db()
-    .from(TABLE)
-    .select("id, email")
-    .in("id", ids);
-  if (error) throw error;
-  const emails = new Set((rows ?? []).map((r) => r.email as string));
-  if (emails.size !== 1 || (rows ?? []).length < 2) return;
-  await applyBundle(
-    (rows ?? []).map((r) => r.id as string),
-    randomUUID(),
-    label.trim() || "Bundle",
-  );
-}
-
-export async function clearBundleAdmin(projectId: string): Promise<void> {
-  if (!isClientsStoreConfigured() || !isRecordId(projectId)) return;
-  await applyBundle([projectId], null, null);
+  const byId = new Map<string, ClientRecordFull>();
+  for (const row of lists.flat()) if (!byId.has(row.id)) byId.set(row.id, untagged(row));
+  const changed = (r: ClientRecordFull) => Date.parse(r.updatedAt ?? "") || 0;
+  return [...byId.values()].sort((x, y) => changed(y) - changed(x));
 }
 
 // Permanently delete one project row (admin-only). No-ops cleanly when the
-// store isn't configured. Bundle siblings are unaffected — only this row goes,
-// and the stored files its entries point to are the caller's to deal with
-// first (documentsOf lists them).
+// store isn't configured. A booking's other sessions are unaffected — only
+// this row goes; ending a booking it leaves bare (dissolveBooking in
+// src/lib/bookings-store.ts) and the stored files its entries point to are
+// the caller's to deal with (documentsOf lists them).
 export async function deleteClient(id: string): Promise<void> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return;
   const { error } = await db().from(TABLE).delete().eq("id", id);

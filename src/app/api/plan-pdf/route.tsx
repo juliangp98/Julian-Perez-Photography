@@ -1,20 +1,24 @@
 // POST /api/plan-pdf: renders a questionnaire's plan PDF for the form's Preview
-// and Download buttons. It takes the submit route's body without the project,
-// checks the answers the same way (src/lib/questionnaire-input.ts), stores
-// nothing and sends no email.
+// and Download buttons. It takes the submit route's body (formPostBody), checks
+// the answers the same way (src/lib/questionnaire-input.ts), stores nothing
+// and sends no email. Its project and key are read only to tell a booking's
+// session's keyed form, which leaves out the package and "Related sessions"
+// and is checked without them, with the session's stored package deciding
+// the sections and the PDF (checkedAsBookingForm, bookingFormAnswers).
 
 export const runtime = "nodejs";
 
 import { apiError, defineRoute } from "@/lib/api-route";
+import { bookingFormAnswers, bookingSessionForm, checkedAsBookingForm, formPostBody } from "@/lib/form-key";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { renderPlanPdf } from "@/lib/pdf/render";
 import { getQuestionnaire } from "@/lib/questionnaires";
-import { answersProblem, questionnaireBody } from "@/lib/questionnaire-input";
+import { answersProblem } from "@/lib/questionnaire-input";
 
 export const POST = defineRoute({
   route: "plan-pdf",
   auth: "public",
-  schema: questionnaireBody.omit({ project: true }),
+  schema: formPostBody,
   // Higher than the submit route's limit, since Preview can run several times
   // while a client edits; still low enough to stop a scraper.
   rateLimit: { max: 10, windowMs: 10 * 60 * 1000 },
@@ -23,10 +27,12 @@ export const POST = defineRoute({
   failure: { status: 500, error: "Couldn't make the PDF. Try again." },
   run: async (body) => {
     const plan = planPdfFor(body.service);
-    const q = plan ? getQuestionnaire(plan.slug) : undefined;
-    if (!plan || !q) return apiError(400, "There's no plan PDF for that service.");
+    const questionnaire = plan ? getQuestionnaire(plan.slug) : undefined;
+    if (!plan || !questionnaire) return apiError(400, "There's no plan PDF for that service.");
+    const booking = await checkedAsBookingForm(body, "plan-pdf");
+    const q = booking ? bookingSessionForm(questionnaire) : questionnaire;
 
-    const answers = body.answers ?? {};
+    const answers = booking ? bookingFormAnswers(body.answers ?? {}, booking) : (body.answers ?? {});
     const problem = answersProblem(q, answers);
     if (problem) return apiError(400, problem);
 

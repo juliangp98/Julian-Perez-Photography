@@ -6,17 +6,22 @@
 // panel says when they came, links their plan PDF, reads out the answers
 // (with the questionnaire they answer), and offers Accept and Discard, each
 // asked first (/api/admin/questionnaire/held, which echoes the set's time so
-// a newer set is never acted on by mistake). After one succeeds, both stay
-// off until a different set is shown. The line after an action sits below
-// the panel and stays mounted with no set held, so it outlasts the refresh
-// that clears the panel; a success moves focus to it.
+// a newer set is never acted on by mistake). On a booking's session, "Answers
+// for" picks the session Accept puts them on: the holder, or another of the
+// booking's open sessions of their service (heldAnswerChoices in
+// src/lib/clients.ts). After one succeeds, both stay off until a different
+// set is shown. The line after an action sits below the panel and stays
+// mounted with no set held, so it outlasts the refresh that clears the
+// panel; a success moves focus to it.
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Panel from "@/components/ui/Panel";
+import SelectField from "@/components/ui/fields/SelectField";
 import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
+import type { HeldChoice, HeldChoices } from "@/lib/clients";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
 
 // One held set as the page reads it.
@@ -33,38 +38,54 @@ export type HeldSet = {
   otherService?: string;
   // Their plan PDF, through the file route.
   pdf?: { name: string; href: string };
+  // On a booking's session, where Accept may put them: the holder first,
+  // then the booking's other open sessions of their service, and the one
+  // picked to begin with (heldAnswerChoices). Absent when only the holder
+  // qualifies.
+  choices?: HeldChoices;
 };
 
 type Action = "accept" | "discard";
 
 // What each action asks first; Discard names the PDF only when the set has
-// one.
+// one, and Accept names the session when "Answers for" offers a choice.
 const ASK = {
   accept:
     "Accept these answers? They replace the project's current answers and details, and a booked project moves to planning.",
+  acceptFor: (name: string) =>
+    `Accept these answers for ${name}? They replace its current answers and details, and a booked session moves to planning.`,
   discard: "Discard these answers? They're deleted. This can't be undone.",
   discardWithPdf: "Discard these answers? They and their PDF are deleted. This can't be undone.",
 } as const;
-const DONE: Record<Action, string> = {
+const DONE = {
   accept: "Accepted. These are the project's answers now.",
+  acceptFor: (name: string) => `Accepted. These are ${name}'s answers now.`,
   discard: "Discarded. The project's answers are as they were.",
-};
+} as const;
 const FAILED = "Couldn't do that. Try again.";
+
+// A session as "Answers for" lists it.
+const choiceLabel = (c: HeldChoice) => (c.answered ? `${c.name} (has answers)` : c.name);
 
 export default function HeldAnswers({ projectId, held }: { projectId: string; held?: HeldSet }) {
   const router = useRouter();
   const [busy, setBusy] = useState<Action | null>(null);
-  // The last action that succeeded, and the set it acted on.
-  const [done, setDone] = useState<{ action: Action; at: string } | null>(null);
+  // The last action that succeeded, the set it acted on, and its line.
+  const [done, setDone] = useState<{ action: Action; at: string; line: string } | null>(null);
   const [error, setError] = useState("");
   const status = useRef<HTMLDivElement>(null);
+  // The session Accept puts the answers on, when "Answers for" offers one.
+  const choices = held?.choices;
+  const [target, setTarget] = useState(choices?.preselect ?? projectId);
   // A different set shown since (newer answers, after a refresh) clears an
-  // error about the last one.
+  // error about the last one and picks its own session to begin with.
   const [seen, setSeen] = useState(held?.at);
   if (held?.at !== seen) {
     setSeen(held?.at);
     setError("");
+    setTarget(choices?.preselect ?? projectId);
   }
+  const picked = choices?.choices.find((c) => c.id === target);
   // Settled: the set shown is the one the last success acted on.
   const settled = !!held && done?.at === held.at;
 
@@ -74,18 +95,29 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
 
   async function act(action: Action) {
     if (!held || settled) return;
-    const ask = action === "accept" ? ASK.accept : held.pdf ? ASK.discardWithPdf : ASK.discard;
+    const ask =
+      action === "accept"
+        ? picked
+          ? ASK.acceptFor(picked.name)
+          : ASK.accept
+        : held.pdf
+          ? ASK.discardWithPdf
+          : ASK.discard;
     if (!window.confirm(ask)) return;
+    const line = action === "accept" ? (picked ? DONE.acceptFor(picked.name) : DONE.accept) : DONE.discard;
+    // Onto another session only when one is picked; the holder is today's
+    // Accept.
+    const onto = action === "accept" && picked && picked.id !== projectId ? { target: picked.id, seen: picked.seen } : {};
     setBusy(action);
     setError("");
     try {
       const res = await fetch("/api/admin/questionnaire/held", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, action, at: held.at }),
+        body: JSON.stringify({ id: projectId, action, at: held.at, ...onto }),
       });
       if (res.ok) {
-        setDone({ action, at: held.at });
+        setDone({ action, at: held.at, line });
         router.refresh();
       } else {
         const answer = (await res.json().catch(() => ({}))) as { error?: string };
@@ -111,6 +143,16 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
                 <p className="mt-1 text-sm text-muted">{`They answer the ${held.otherService} questionnaire.`}</p>
               )}
             </div>
+            {choices && (
+              <SelectField
+                id="held-answers-for"
+                label="Answers for"
+                value={target}
+                onChange={setTarget}
+                options={choices.choices.map((c) => ({ value: c.id, label: choiceLabel(c) }))}
+                disabled={busy !== null || settled}
+              />
+            )}
             {held.pdf && (
               <p className="text-sm">
                 <a
@@ -155,7 +197,7 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
       <div id="held-answers-status" ref={status} tabIndex={-1} className="empty:hidden focus:outline-none">
         <FormStatus
           state={error ? "error" : done ? "ok" : "idle"}
-          ok={done ? DONE[done.action] : undefined}
+          ok={done?.line}
           error={error}
           className="block"
         />

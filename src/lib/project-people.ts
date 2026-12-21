@@ -130,7 +130,9 @@ export function threadRecipients(
 }
 
 // Why an address can't be the partner or join the Cc list. The people
-// card's route, Compose's Keep and Compose's Cc show these as they are.
+// card's route, Compose's Keep and Compose's Cc show these as they are. On a
+// booking, where the partner and the client's email are every session's, the
+// Cc and second-photographer refusals found on another session name it.
 export const PEOPLE_REFUSALS = {
   notPlain: "Enter one email address, like name@example.com.",
   noClient: "Add the client's email first.",
@@ -140,6 +142,9 @@ export const PEOPLE_REFUSALS = {
   photographer: "They have access as a second photographer. Take them off there first.",
   studio: "That's one of the studio's own addresses.",
   full: CC_FULL,
+  ccOn: (session: string) => `That address is on the Cc list of ${session}. Take it off there first.`,
+  photographerOn: (session: string) =>
+    `They have access as a second photographer on ${session}. Take them off there first.`,
 } as const;
 
 // The reason an address can't be saved as the project's partner (`role`
@@ -153,12 +158,19 @@ export const PEOPLE_REFUSALS = {
 // it again changes nothing. `count: false` skips the full-list row and
 // `photographer: false` the second-photographer row (Compose's own Cc list,
 // which the send's body caps, and which may copy a photographer once).
+// `session` names the project when it's another session of a booking than
+// the one being changed, so its Cc and second-photographer refusals say
+// where the address is.
 export function peopleRefusal(
   address: string,
   role: "partner" | "cc",
   project: PeopleRecord,
   studio: StudioMatch,
-  { count = true, photographer = true }: { count?: boolean; photographer?: boolean } = {},
+  {
+    count = true,
+    photographer = true,
+    session,
+  }: { count?: boolean; photographer?: boolean; session?: string } = {},
 ): string | null {
   if (!plainAddress(address)) return PEOPLE_REFUSALS.notPlain;
   const a = bare(address);
@@ -168,8 +180,10 @@ export function peopleRefusal(
   const partner = people.partner ? bare(people.partner.email) : "";
   if (role === "cc" && a === partner) return PEOPLE_REFUSALS.partner;
   const listed = people.cc.includes(a);
-  if (role === "partner" && listed) return PEOPLE_REFUSALS.cc;
-  if (photographer && people.photographers.some((p) => bare(p.email) === a)) return PEOPLE_REFUSALS.photographer;
+  if (role === "partner" && listed) return session ? PEOPLE_REFUSALS.ccOn(session) : PEOPLE_REFUSALS.cc;
+  if (photographer && people.photographers.some((p) => bare(p.email) === a)) {
+    return session ? PEOPLE_REFUSALS.photographerOn(session) : PEOPLE_REFUSALS.photographer;
+  }
   if (isStudioAddress(a, studio)) return PEOPLE_REFUSALS.studio;
   if (role === "cc" && count && !listed && people.cc.length >= CC_MAX) return PEOPLE_REFUSALS.full;
   return null;

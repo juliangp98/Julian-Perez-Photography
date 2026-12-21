@@ -14,6 +14,7 @@ import {
   type ClientStatus,
   type StageProject,
 } from "./client-status";
+import type { BookingStepContext } from "./bookings";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import {
   dayAgo,
@@ -92,6 +93,12 @@ export type NextStepContext = {
   questionnaire: boolean;
   // Days from the shoot to the delivered gallery, when the service says.
   turnaroundDays?: number;
+  // On a session of a booking, what the booking says about it
+  // (bookingStepContext in src/lib/bookings.ts): the welcome sent on another
+  // session, and the one review session the review and referral asks go out
+  // on. `sent` then holds those two asks as the booking's (bookingAsks).
+  // Absent on a one-off, whose steps read only its own sends.
+  booking?: BookingStepContext;
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -99,6 +106,10 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // How far ahead of the shoot planning starts: the booking welcome tells the
 // client the questionnaire comes closer to the date.
 const PLANNING_WINDOW_DAYS = 60;
+
+// What a booking's step calls the session the review waits on, should the
+// booking's context name none (it names one for every live session).
+const LAST_SESSION = "the last session";
 
 // A template's subject as a pattern, its {{tokens}} standing for any text.
 const SUBJECT_PATTERNS = EMAIL_TEMPLATES.map((t) => ({
@@ -124,10 +135,12 @@ export type SentEmail = { direction: string; template?: string; subject?: string
 // sent", written when it moved the project) and no recorded email carries
 // that template, so a step done before then isn't offered again. One the
 // owner noted as sent another way ("<template name> noted as sent") always
-// counts.
+// counts. A send the log tells of is dated by its entry (an entry with no
+// time leaves it undated, ""), and the latest day wins either way, so an ask
+// noted as sent after a booking was made counts from then.
 export function sentTemplates(
   messages: SentEmail[],
-  history: { note?: string }[] = [],
+  history: { note?: string; changedAt?: string }[] = [],
 ): Map<string, string> {
   const sent = new Map<string, string>();
   const recorded = new Set<string>();
@@ -150,7 +163,7 @@ export function sentTemplates(
     const noted = EMAIL_TEMPLATES.find((x) => h.note === notedAsSent(x.name));
     const moved = EMAIL_TEMPLATES.find((x) => h.note === `${x.name} sent`);
     const t = noted ?? (moved && !recorded.has(moved.id) ? moved : undefined);
-    if (t && !sent.has(t.id)) sent.set(t.id, "");
+    if (t) mark(t.id, h.changedAt);
   }
   return sent;
 }
@@ -180,6 +193,8 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   const first = firstName(p.clientName) ?? "the client";
   const First = first.charAt(0).toUpperCase() + first.slice(1);
   const { today, sent } = ctx;
+  // The booking this project is a session of, when it is one.
+  const ofBooking = ctx.booking;
   const status = p.status as ClientStatus | undefined;
 
   // A kind Julian adds, his own entry (a client can't stand in for it).
@@ -337,7 +352,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   const booking = (): NextStep | undefined => {
     // A booking already confirmed (the welcome went out) and set back to a
     // lead isn't asked for again, as the client's page reads it.
-    if (!has("contract") || confirmed(p, sent.has("booking-welcome"))) return undefined;
+    if (!has("contract") || bookingConfirmed(p, sent.has("booking-welcome"))) return undefined;
     if (invoices.some((d) => d.paidAt)) {
       return {
         title: "Send the booking welcome",
@@ -387,6 +402,25 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   // reply, or one outside the site) is past replying to. A snooze on Today
   // only puts it off.
   const answered = (!status || status === "new-inquiry") && (!!p.lastOutAt || byHand);
+
+  // The review and referral asks: on a booking, the booking's (sent on any
+  // of its sessions since it was made), else this project's own.
+  const askedReview = ofBooking ? ofBooking.review.asked : sent.has("review-request");
+  const askedReferral = ofBooking ? ofBooking.review.referred : sent.has("referral-ask");
+  const askReview = (): NextStep => ({
+    title: "Ask for a review",
+    action: { label: "Write the request", href: compose("review-request") },
+  });
+  // Nothing left: the anniversary email comes when its follow-up does. On a
+  // booking it's the booking's, on whichever session holds it, if one does.
+  const allDone = (): NextStep => {
+    if (!ofBooking || ofBooking.review.anniversaryHere) {
+      return { title: "All done", detail: "The anniversary email is there when the date comes around." };
+    }
+    return ofBooking.review.anniversaryOn
+      ? { title: "All done", detail: `The anniversary email is on ${ofBooking.review.anniversaryOn}.` }
+      : { title: "All done" };
+  };
 
   switch (answered ? "responded" : status) {
     case undefined:
@@ -469,8 +503,21 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       return reserving();
 
     case "contract-signed": {
-      // Set to Contract signed by hand: the welcome hasn't gone yet.
-      if (!sent.has("booking-welcome")) {
+      // Set to Contract signed by hand: the welcome hasn't gone yet. On a
+      // booking's session, the welcome is its own booking welcome or its own
+      // short "next session" email, or the booking welcome sent on another
+      // session on or after the day this one was made (sessions entered
+      // together with the package). A session added after the booking
+      // welcome went out gets the short email; with no booking welcome
+      // anywhere in the booking, the booking welcome comes first.
+      const welcomed = sent.has("booking-welcome") || sent.has("next-session") || !!ofBooking?.welcomedOn;
+      if (!welcomed) {
+        if (ofBooking?.anyWelcome) {
+          return {
+            title: "Welcome them to this session",
+            action: { label: "Write the email", href: compose("next-session") },
+          };
+        }
         return {
           title: "Send the booking welcome",
           action: { label: "Write the welcome", href: compose("booking-welcome") },
@@ -593,23 +640,53 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
           action: { label: "Send a reminder", href: compose("payment-reminder") },
         };
       }
+      // On a booking, the review is asked once, on its review session: any
+      // other session at Delivered waits for it, then is set to Complete.
+      if (ofBooking && !ofBooking.review.session) {
+        const { asked, name, waitingOn } = ofBooking.review;
+        if (!asked) {
+          return { title: `The review comes after ${waitingOn ?? name ?? LAST_SESSION}`, detail: "Set this one to Complete." };
+        }
+        return {
+          title: "Set this one to Complete",
+          detail: name ? `The review went out on ${name}.` : "The review went out.",
+        };
+      }
       // Asked for already, while the status hasn't moved to Complete.
-      if (sent.has("review-request")) {
+      if (askedReview) {
         return { title: "Review asked for", detail: "Set the status to Complete once it's in." };
       }
-      return {
-        title: "Ask for a review",
-        action: { label: "Write the request", href: compose("review-request") },
-      };
+      return askReview();
 
-    case "complete":
-      if (!sent.has("referral-ask")) {
+    case "complete": {
+      // On a booking, the review and referral asks go once, on its review
+      // session, which asks for the review here when every session got to
+      // Complete before it was asked; another session at Complete waits.
+      if (ofBooking && !ofBooking.review.session) {
+        const { asked, name, waitingOn } = ofBooking.review;
+        if (!asked) {
+          return {
+            title: "Done for now",
+            detail: `The review and referral asks come after ${waitingOn ?? name ?? LAST_SESSION}.`,
+          };
+        }
+        if (!askedReferral) {
+          return {
+            title: "Done for now",
+            detail: `The referral ask goes out on ${name ?? waitingOn ?? LAST_SESSION}.`,
+          };
+        }
+        return allDone();
+      }
+      if (ofBooking && !askedReview) return askReview();
+      if (!askedReferral) {
         return {
           title: "Ask for a referral",
           action: { label: "Write the email", href: compose("referral-ask") },
         };
       }
-      return { title: "All done", detail: "The anniversary email is there when the date comes around." };
+      return allDone();
+    }
 
     default:
       return { title: "Open the project", action: { label: "Open details", href: tab("details") } };
@@ -659,8 +736,10 @@ function bookingPosition(p: BookingProject): string | undefined {
 }
 
 // The booking is confirmed once the welcome went out, or while it last stood
-// at Contract signed (set by hand, that says so).
-const confirmed = (p: BookingProject, welcomed: boolean) => welcomed || bookingPosition(p) === "contract-signed";
+// at Contract signed (set by hand, that says so). A booking's coverage reads
+// it on each of its sessions (bookingCovered in src/lib/bookings.ts).
+export const bookingConfirmed = (p: BookingProject, welcomed: boolean) =>
+  welcomed || bookingPosition(p) === "contract-signed";
 
 // The booking isn't finished: Julian's Square contract and its invoice are on
 // the project and the booking isn't confirmed, whatever the status says (the
@@ -669,7 +748,7 @@ const confirmed = (p: BookingProject, welcomed: boolean) => welcomed || bookingP
 // for; a lone invoice on a project never booked is something else.
 function bookingOpen(p: BookingProject, welcomed: boolean): boolean {
   const docs = p.documents ?? [];
-  if (confirmed(p, welcomed)) return false;
+  if (bookingConfirmed(p, welcomed)) return false;
   const contract = julians(docs, "contract");
   const invoice = julians(docs, "invoice");
   const heldBooked = bookingPosition(p) === "booked";
@@ -687,7 +766,7 @@ export function stillReserving(
   welcomed: boolean,
   today: string,
 ): boolean {
-  if (LEAD_STATUSES.includes(p.status)) return julians(p.documents, "contract") && !confirmed(p, welcomed);
+  if (LEAD_STATUSES.includes(p.status)) return julians(p.documents, "contract") && !bookingConfirmed(p, welcomed);
   if (!bookingOpen(p, welcomed)) return false;
   if (p.documents?.some((d) => d.type === "invoice" && d.uploadedBy !== "client" && d.paidAt)) return false;
   if (p.status === "planning") return true;
@@ -773,6 +852,11 @@ export type ClientStepContext = {
   galleryLoginUrl?: string;
   // How to pay with the method chosen.
   paymentLine?: string;
+  // On a booking's session with no review ask of its own (the review goes
+  // out on the review session alone), the name of the session the booking
+  // stands at now (currentSession in src/lib/bookings.ts), while one is still
+  // open: a finished session looks ahead to it.
+  lookingForwardTo?: string;
 };
 
 export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): ClientStep | undefined {
@@ -1017,7 +1101,11 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
         title: ctx.reviewUrl ? "Leave a review" : "Thank you",
         // An invoice still open (the review asked for first) stays on the card.
         detail: [
-          ctx.reviewUrl ? "If you loved your photos, a few words help the next client find me." : "It was a joy working with you.",
+          ctx.reviewUrl
+            ? "If you loved your photos, a few words help the next client find me."
+            : ctx.lookingForwardTo
+              ? `I'm looking forward to ${ctx.lookingForwardTo}.`
+              : "It was a joy working with you.",
           owed,
         ]
           .filter(Boolean)

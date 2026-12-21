@@ -328,6 +328,23 @@ test.describe("a project's site links", () => {
     );
   });
 
+  test("on a booking's session, its booking's page reads as the portal; another booking's, or one on another host, reads its host", () => {
+    const BOOKING = "b-site-links";
+    const session = siteLinkWords({ id: ID }, ["http://localhost:3100"], [], { booking: BOOKING });
+    expect(session(`${SITE_URL}/portal/bookings/${BOOKING}`)).toBe(LINK_WORDS.portal);
+    expect(session(`http://localhost:3100/portal/bookings/${BOOKING}/`)).toBe(LINK_WORDS.portal);
+    // The session's own project address still reads as the portal.
+    expect(session(`${SITE_URL}/portal/projects/${ID}`)).toBe(LINK_WORDS.portal);
+    expect(session(`${SITE_URL}/portal/bookings/another-booking`)).toBeUndefined();
+    expect(session(`https://preview-abc.vercel.app/portal/bookings/${BOOKING}`)).toBeUndefined();
+    // A one-off names no booking page.
+    expect(words(`${SITE_URL}/portal/bookings/${BOOKING}`)).toBeUndefined();
+    const nodes = textNodes(`Here: ${SITE_URL}/portal/bookings/another-booking`, { words: session });
+    expect(serializeRich(nodes)).toBe(
+      `<p>Here: <a href="${SITE_URL}/portal/bookings/another-booking">${new URL(SITE_URL).hostname.replace(/^www\./, "")}</a></p>`,
+    );
+  });
+
   test("a Studio call whose address was cleared is left out", () => {
     const call = (url: string | null) => ({ label: "Book a call", url: url as string });
     const links = studioLinks(

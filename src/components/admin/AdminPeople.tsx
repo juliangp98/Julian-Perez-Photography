@@ -17,7 +17,9 @@ import { CC_FULL, CC_MAX } from "@/lib/people-limits";
 // a Cc address emails the client a note naming it, and the line after the
 // action says whether that note went. A refusal shows under the field it is
 // about. The invite keeps one key for the partner on the card, so a retry
-// after a failure goes once, and a new partner gets a new key.
+// after a failure goes once, and a new partner gets a new key. On a session
+// of a booking (`booking`) the partner is every session's, which the
+// partner's confirms say; the Cc list stays this session's own.
 
 type Answer = { ok: boolean; status: number; json: Record<string, unknown> };
 
@@ -44,6 +46,7 @@ export default function AdminPeople({
   partnerEmail,
   partnerName,
   ccEmails,
+  booking,
 }: {
   projectId: string;
   // How the card names the client (clientFirst in thread-mail.ts).
@@ -51,6 +54,8 @@ export default function AdminPeople({
   partnerEmail?: string;
   partnerName?: string;
   ccEmails: string[];
+  // The booking this project is a session of, by its name.
+  booking?: { label: string };
 }) {
   const router = useRouter();
   const first = clientFirst;
@@ -85,7 +90,8 @@ export default function AdminPeople({
   async function savePartner() {
     const address = partnerText.trim();
     if (!address) return;
-    const question = `Add ${address} as ${first}'s partner? They get your emails from the site with ${first} and can sign in to the client portal. ${first} gets an email naming them.`;
+    const where = booking ? ` on every session of ${booking.label}` : "";
+    const question = `Add ${address} as ${first}'s partner${where}? They get your emails from the site with ${first} and can sign in to the client portal. ${first} gets an email naming them.`;
     if (!window.confirm(question)) return;
     setBusy("partner");
     setPartnerError(undefined);
@@ -108,7 +114,10 @@ export default function AdminPeople({
 
   async function removePartner() {
     if (!partnerEmail) return;
-    if (!window.confirm(`Take ${partnerEmail} off? They stop getting your emails and can't open the portal.`)) return;
+    const question = booking
+      ? `Take ${partnerEmail} off as the partner on every session of ${booking.label}? They stop getting your emails and can't open the portal.`
+      : `Take ${partnerEmail} off? They stop getting your emails and can't open the portal.`;
+    if (!window.confirm(question)) return;
     setBusy("remove");
     setState("idle");
     const answer = await postPeople({

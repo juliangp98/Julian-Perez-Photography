@@ -17,8 +17,9 @@
 // confirms it: the alert, its preview and the owner text say it's held, the
 // alert opens the project's messages and offers no draft, its footer warns
 // that a reply may not reach whoever sent it, and the client's confirmation
-// goes off the thread. A repeat that couldn't be put on the project's thread
-// says so instead. A repeat's row keeps its
+// goes off the thread. On a booking's session, one without the link fills
+// nothing, not even blanks, and is held as a repeat. A repeat that couldn't
+// be put on the project's thread says so instead. A repeat's row keeps its
 // first alert's Resend id, so an answer to that alert after the row has moved
 // is never sent to this project's people. A repeat sent again (a retry)
 // alerts again, and that second alert's id has no column to go in. The
@@ -45,6 +46,7 @@ import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import * as Sentry from "@sentry/nextjs";
 import { sendSms } from "@/lib/sms";
 import { saveAiResult, upsertClientFromInquiry, type OtherProject, type TrustedBy } from "@/lib/clients";
+import { getBooking } from "@/lib/bookings-store";
 import { findMessageByKey, promoteHeldInquiry, recordMessage, setOwnerResendId } from "@/lib/messages";
 import { INQUIRY_CONFIRMED, KEYLESS_INQUIRY_DETAIL } from "@/lib/message-visibility";
 import { getSession } from "@/lib/auth-cookies";
@@ -164,6 +166,7 @@ export const POST = defineRoute({
         message: data.message,
         projectId: data.project || undefined,
         trust,
+        findBooking: (id) => getBooking(id, "inquire"),
       });
       projectId = filed?.id ?? null;
       messageStored = !!filed?.messageStored;

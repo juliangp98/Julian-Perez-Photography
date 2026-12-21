@@ -7,11 +7,30 @@
 // (keyFor). The key is derived from the project id and AUTH_SECRET; without
 // the secret there's no key, the form opens empty, and every submit is
 // keyless. Server-only.
+//
+// On a booking's session the keyed form is the booking's (keyedToBooking):
+// it leaves out the package and "Related sessions" (bookingSessionForm), and
+// a trusted submit's sibling links go to the booking's other services
+// (keyedBookingSessions).
 
 import "server-only";
 import { createHmac } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
-import { getClientFull, isRecordId, openProjectsByService } from "@/lib/clients";
+import { z } from "zod";
+import {
+  getClientById,
+  getClientFull,
+  isRecordId,
+  listBookingMembers,
+  normalizeEmail,
+  openProjectsByService,
+  reportBookingPair,
+} from "@/lib/clients";
+import { getBooking } from "@/lib/bookings-store";
+import { BOOKING_FORM_OMITS, answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
+import { studioToday } from "@/lib/field-format";
+import { questionnaireBody } from "@/lib/questionnaire-input";
+import { getQuestionnaire, type Questionnaire } from "@/lib/questionnaires";
 import { secretMatches } from "@/lib/secret-match";
 
 export function formKey(projectId: string): string | undefined {
@@ -35,20 +54,24 @@ export function keyFor(projectId: string | undefined, key: string | undefined): 
   return formKeyMatches(projectId, key) ? projectId : null;
 }
 
+// A sibling's keyed form link: its project and key, by service.
+export type SiblingLinks = Record<string, { project: string; key: string }>;
+
 // A keyed form link's project and key, for each of `services` the address has
 // an open project of, as its client or its partner (openProjectsByService):
-// what a trusted submit's bundle siblings link to. A service with no such
+// what a trusted submit's bundle siblings link to on a one-off (a booking's
+// session links its own, keyedBookingSessions). A service with no such
 // project, or no key (no AUTH_SECRET), is left out. Empty when the store
 // can't be read (reported at warning).
 export async function keyedOpenProjects(
   email: string,
   services: readonly string[],
   route: string,
-): Promise<Record<string, { project: string; key: string }>> {
+): Promise<SiblingLinks> {
   if (!services.length) return {};
   try {
     const found = await openProjectsByService(email, services);
-    const links: Record<string, { project: string; key: string }> = {};
+    const links: SiblingLinks = {};
     for (const [service, project] of Object.entries(found)) {
       const key = formKey(project);
       if (key) links[service] = { project, key };
@@ -58,6 +81,128 @@ export async function keyedOpenProjects(
     Sentry.captureException(err, { tags: { route, stage: "siblings" }, level: "warning" });
     return {};
   }
+}
+
+// What a trusted submit on a booking's session links to next: each of the
+// booking's other services with a questionnaire, keyed to its first open
+// session with no answers (answerTarget, the order the answers go in), in
+// session order. Only sessions with the answering session's pair
+// (sameBooking; one left out is reported) and owned by the trusting address
+// count. A service whose sessions all have answers gets no link, and the
+// form's own service none (a second session's answers come nearer its
+// date). Empty when the sessions can't be read (reported at warning).
+export async function keyedBookingSessions(
+  input: { bookingId: string; sessionId: string; service: string; email: string },
+  route: string,
+): Promise<SiblingLinks> {
+  try {
+    const sessions = sessionOrder(await listBookingMembers(input.bookingId));
+    const self = sessions.find((s) => s.id === input.sessionId);
+    if (!self) return {};
+    const same = sameBooking(self, sessions);
+    if (same.length < sessions.length) reportBookingPair(route);
+    const email = normalizeEmail(input.email);
+    const owned = same.filter((s) => [s.email, s.partnerEmail].some((a) => !!a && normalizeEmail(a) === email));
+    const today = studioToday();
+    const links: SiblingLinks = {};
+    for (const s of owned) {
+      const service = s.serviceType;
+      if (!service || service === input.service || Object.hasOwn(links, service) || !getQuestionnaire(service)) continue;
+      const target = answerTarget(owned, service, today);
+      const key = target ? formKey(target.id) : undefined;
+      if (target && key) links[service] = { project: target.id, key };
+    }
+    return links;
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "siblings" }, level: "warning" });
+    return {};
+  }
+}
+
+// A booking's session's keyed form, as its page and its checks read it: the
+// package the owner stored on the session, if any. The form never asks for
+// it (BOOKING_FORM_OMITS), yet sections and plan PDFs show or hide by it, so
+// the page, the submit and the plan PDF all go by this stored value when the
+// answers carry no package (bookingFormAnswers).
+export type BookingForm = { package?: string };
+
+// The keyed project as the booking form reads it: whether it is a session of
+// a booking, and its stored package. Null when the read fails (reported at
+// warning as `booking-form`).
+async function keyedSession(id: string, route: string): Promise<{ inBooking: boolean; package?: string } | null> {
+  try {
+    const project = await getClientById(id);
+    const inBooking = !!project?.bundleId && !!(await getBooking(project.bundleId, route));
+    return { inBooking, ...(project?.package?.trim() ? { package: project.package } : {}) };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "booking-form" }, level: "warning" });
+    return null;
+  }
+}
+
+// Whether a form's link is a booking's session's keyed link (the key is the
+// project's and the project is a session of a booking), with the session's
+// stored package. Null for any other link, and when the read fails.
+export async function keyedToBooking(
+  projectId: string | undefined,
+  key: string | undefined,
+  route: string,
+): Promise<BookingForm | null> {
+  const id = keyFor(projectId, key);
+  if (!id) return null;
+  const read = await keyedSession(id, route);
+  return read?.inBooking ? { package: read.package } : null;
+}
+
+// The fields BOOKING_FORM_OMITS names, as a set.
+const OMITTED = new Set(BOOKING_FORM_OMITS);
+
+// A questionnaire as a booking's session's keyed form shows it, and as its
+// submit and plan PDF are checked: without the fields BOOKING_FORM_OMITS
+// names, and without a section they leave empty.
+export function bookingSessionForm(q: Questionnaire): Questionnaire {
+  const sections = q.sections
+    .map((section) => ({ ...section, fields: section.fields.filter((f) => !OMITTED.has(f.id)) }))
+    .filter((section) => section.fields.length > 0);
+  return { ...q, sections };
+}
+
+// The answers a booking's session's keyed form is checked and its plan PDF
+// drawn with: the client's own, with the session's stored package when they
+// carry none, so the sections a package shows or hides are the ones the
+// client saw. A page from before the session joined its booking still asked
+// for the package, and the client's pick decided what it showed, so a posted
+// package stands. Neither is saved with the answers or synced onto a
+// booking's session (syncedAnswers).
+export function bookingFormAnswers(
+  answers: Record<string, string | string[]>,
+  form: BookingForm,
+): Record<string, string | string[]> {
+  const posted = answers.package;
+  if ((typeof posted === "string" && posted.trim()) || !form.package) return answers;
+  return { ...answers, package: form.package };
+}
+
+// What a questionnaire submit or plan PDF request posts (questionnaireBody),
+// with `bookingForm`: true when the form opened as a booking's session's
+// keyed form and left out what bookingSessionForm leaves out.
+export const formPostBody = questionnaireBody.extend({ bookingForm: z.boolean().optional() });
+
+// How a submit or plan PDF request is checked: as a booking's session's keyed
+// form (bookingSessionForm, with bookingFormAnswers) when the link is a
+// booking's session's (keyedToBooking), or when the form said so with a key
+// good for its project. The form's own word covers a session taken out of
+// its booking since the page loaded, and a failed read; the package isn't
+// synced on a booking's session anyway. Null for any other request.
+export async function checkedAsBookingForm(
+  post: { project?: string; key?: string; bookingForm?: boolean },
+  route: string,
+): Promise<BookingForm | null> {
+  const id = keyFor(post.project, post.key);
+  if (!id) return null;
+  const read = await keyedSession(id, route);
+  if (read?.inBooking || post.bookingForm === true) return { package: read?.package };
+  return null;
 }
 
 // What a form opens with for this project: the client's name, email, phone,

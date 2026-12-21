@@ -88,20 +88,21 @@ test("cross-prefill: multi-select (checkbox) answers round-trip via repeated par
   // A checkbox answer rides along as repeated query keys (?purpose=a&purpose=b);
   // the receiving form must restore ALL of them, not just the first. Portraiture's
   // "What are these photos for?" is the shallowest checkbox — prefill the earlier
-  // sections so we can advance straight to it.
+  // sections so we can advance straight to it. The package and the date are
+  // never taken from the query, so both are answered on the way.
   const params = new URLSearchParams();
   params.set("fullName", "Checkbox Test");
   params.set("email", "checkbox@example.com");
   params.set("phone", "(703) 555-2468");
   params.set("bookingStatus", "I'm already booked, let's plan");
-  params.set("package", "Undecided");
-  params.set("eventDate", "2027-03-03");
   params.append("purpose", "LinkedIn / professional");
   params.append("purpose", "Print / wall art");
   await page.goto(`/questionnaire/portraiture?${params.toString()}`);
 
   // Advance: Your details → Booking status → What the session is for.
   await page.getByRole("button", { name: /Next →/ }).click();
+  await page.getByLabel(/Which package are you booked into/).selectOption("Still deciding");
+  await page.getByLabel("Date of your event / session").fill("03/03/2027");
   await page.getByRole("button", { name: /Next →/ }).click();
 
   await expect(

@@ -3,7 +3,9 @@
 // the compose UI). `{{token}}` placeholders are filled from the project; a
 // token without a value (and a free-form `[bracket]` prompt) is left visible,
 // and Compose won't send while anything in brackets remains. A line holding
-// only an optional token (OPTIONAL_TOKENS) is left out when it has no value.
+// only an optional token (OPTIONAL_TOKENS) is left out when it has no value,
+// and a paragraph holding a line of only an optional paragraph token
+// (OPTIONAL_PARAGRAPH_TOKENS) is left out whole.
 // Links are tokens, never "attached": an email from the site carries no
 // attachments. Compose fills each link token as a marker that becomes a
 // named link (src/lib/email/link-markers.ts), so a link mostly sits on its
@@ -26,6 +28,7 @@ export const EMAIL_TOKENS = [
   "bookingUrl",
   "discoveryCallUrl",
   "reviewUrl",
+  "galleryReviewUrl",
   "proposalUrl",
   "contractUrl",
   "invoiceUrl",
@@ -51,6 +54,14 @@ export type EmailToken = (typeof EMAIL_TOKENS)[number];
 // project has no value for them: the questionnaire line while it isn't back
 // before the shoot, and how to pay while an invoice is open.
 export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "paymentInstructions"];
+
+// Tokens a template puts on a line of their own at the end of a paragraph
+// that exists for them, so with no value the whole paragraph is left out:
+// the gallery email's review ask, which only the review session's carries
+// (the ask goes once per booking). An optional token above keeps its line
+// alone, since `{{paymentInstructions}}` shares its paragraph with the
+// invoice link.
+export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = ["galleryReviewUrl"];
 
 // The most a steer for Draft with AI may say: the draft's prompt is sized
 // for it (src/app/api/admin/draft-email/route.ts).
@@ -85,6 +96,9 @@ export type EmailTemplate = {
   // moves to (one a template for an earlier stage or the call summary set),
   // which it settles; one set by hand, or by a later stage, stays.
   settlesFollowUp?: boolean;
+  // For a booking's sessions alone (src/lib/bookings.ts): Compose lists it
+  // only on one, and the send and Already sent refuse it on a one-off.
+  bookingOnly?: boolean;
 };
 
 // The full set, ordered along the communication pipeline (new inquiry →
@@ -297,6 +311,27 @@ Julian`,
     settlesFollowUp: true,
   },
   {
+    // A session added to a booking after its booking welcome went out: the
+    // short welcome to that session. It moves nothing.
+    id: "next-session",
+    name: "Your next session",
+    stage: "contract-signed",
+    subject: "Your {{serviceNoun}} is on the calendar",
+    body: `Hi {{firstName}},
+
+Your {{serviceNoun}} on {{eventDate}} is on my calendar, as part of your booking with me.
+
+{{questionnaireNudge}}
+
+Everything for your booking is in one place, this session included:
+{{portalUrl}}
+
+Feel free to reply anytime with questions.
+
+Julian`,
+    bookingOnly: true,
+  },
+  {
     id: "planning-kickoff",
     name: "Planning kickoff",
     stage: "planning",
@@ -429,8 +464,10 @@ Your {{projectName}} gallery is ready! You can view, download and share your pho
 
 [A favorite moment or two from the day.] Enjoy them!
 
-If you'd like prints or an album, just reply and I'd be happy to help. And if you have a minute to spare, a few words from you really make a difference to a small business like mine:
-{{reviewUrl}}
+If you'd like prints or an album, just reply and I'd be happy to help.
+
+And if you have a minute to spare, a few words from you really make a difference to a small business like mine:
+{{galleryReviewUrl}}
 
 Thank you,
 Julian`,
@@ -536,21 +573,28 @@ Julian`,
   },
 ];
 
-// Substitute `{{token}}` with a value from the context. A line holding only
-// an optional token with no value is left out, with the blank line around it;
-// any other token without a value is left as a visible `[token]` so Julian
-// fills it in.
+// Substitute `{{token}}` with a value from the context. A paragraph with a
+// line holding only an optional paragraph token with no value is left out
+// whole, and a line holding only an optional token with no value is left
+// out, with the blank line around it; any other token without a value is
+// left as a visible `[token]` so Julian fills it in.
 export function fillTemplate(
   text: string,
   ctx: Record<string, string | undefined>,
 ): string {
   const optional = new Set<string>(OPTIONAL_TOKENS);
+  const paragraphs = new Set<string>(OPTIONAL_PARAGRAPH_TOKENS);
+  // The token a line holds alone, when it holds one with no value.
+  const emptyAlone = (line: string, among: Set<string>) => {
+    const only = line.trim().match(/^\{\{(\w+)\}\}$/)?.[1];
+    return !!only && among.has(only) && !ctx[only]?.trim();
+  };
   const kept = text
+    .split(/\n[ \t]*\n/)
+    .filter((paragraph) => !paragraph.split("\n").some((line) => emptyAlone(line, paragraphs)))
+    .join("\n\n")
     .split("\n")
-    .filter((line) => {
-      const only = line.trim().match(/^\{\{(\w+)\}\}$/)?.[1];
-      return !(only && optional.has(only) && !ctx[only]?.trim());
-    })
+    .filter((line) => !emptyAlone(line, optional))
     .join("\n")
     .replace(/\n{3,}/g, "\n\n");
   return kept.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {

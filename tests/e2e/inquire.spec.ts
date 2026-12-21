@@ -3,6 +3,7 @@ import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
 import { opened, openRow, rowOn, threadStatus } from "./support/thread";
+import { newBooking } from "./support/bookings";
 import {
   newProject,
   patchProject,
@@ -464,6 +465,163 @@ test.describe("a repeat inquiry without the project's link", () => {
     const text = String(ownerAlert(await fakes.calls("resend"))?.body?.text);
     expect(text.split("\n")[0]).toBe(`Also open for this address: ${label}`);
     expect(String(ownerAlert(await fakes.calls("resend"))?.body?.html)).toContain(`Also open for this address: ${label}`);
+  });
+});
+
+// An inquiry that lands on a booking's session without the project's link or
+// the couple's sign-in fills nothing there, not even an empty field, whether
+// or not the session holds a first message: it's a held repeat on the
+// session's thread for the owner alone, and its assessment isn't saved. With
+// the link, or signed in, it fills what's empty as on any project. A service
+// the booking has no session of starts a project of its own, outside it.
+test.describe("an inquiry on a booking's session", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const HELD =
+    "This inquiry came without the project's link, so it's held for you only. If it's theirs, confirm it on the project's thread.";
+  const KEYLESS = "It came without the project's link, so it's shown to you only.";
+  // What an inquiry could fill on a session, and what saving its assessment
+  // would change.
+  const FILLABLE = "phone, budget, event_date, inquiry_message, updated_at, ai_results";
+
+  let sent = 0;
+  // `request` is `keyless` for a submit with no sign-in, or the portal page's
+  // own request for one signed in as the client.
+  const inquire = (request: APIRequestContext, data: Record<string, unknown>) =>
+    request.post("/api/inquire", {
+      headers: { "x-forwarded-for": `10.250.${Math.floor(Math.random() * 250)}.${1 + (++sent % 250)}` },
+      data: { name: "Avery Lane", hp_company: "", ...data },
+    });
+  const inquiries = async (projectId: string) =>
+    (await readMessages(projectId, "direction, kind, status, status_detail, body_text, from_addr")).filter(
+      (m) => m.kind === "inquiry",
+    );
+  const assessment = (summary: string) =>
+    JSON.stringify({
+      summary,
+      fit: "good",
+      fitReason: "A core service.",
+      urgency: "medium",
+      urgencyReason: "The date is a while off.",
+      keyDetails: ["Booked already"],
+    });
+
+  // The client's booking: a wedding that came with a first message and has no
+  // phone or budget yet, and an engagement added to it with no message.
+  async function weddingBooking(adminRequest: APIRequestContext, tag: string) {
+    const email = stampedAddress(tag);
+    const wedding = await newProject(adminRequest, `${tag} wedding`, { eventDate: "2030-06-01", email });
+    await patchProject(wedding.id, { inquiry_message: "Our first note to you.", phone: null, budget: null });
+    const engagement = await newProject(adminRequest, `${tag} engagement`, {
+      serviceType: "engagements-couples",
+      eventDate: "2030-03-01",
+      email,
+    });
+    await newBooking(adminRequest, [wedding, engagement], `E2E ${tag} ${Date.now()}`);
+    return { email, wedding, engagement };
+  }
+
+  test("without the link it's a held repeat on the session, with or without a first message there: nothing filled and no assessment saved", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const { email, wedding, engagement } = await weddingBooking(adminRequest, "Inquire booking held");
+    await fakes.script({
+      replies: [assessment("Asking about the wedding timeline."), assessment("Asking about the engagement shoot.")],
+    });
+    for (const [session, service, message] of [
+      [wedding, "weddings", "Can we start the wedding an hour earlier?"],
+      [engagement, "engagements-couples", "Could the engagement shoot be downtown?"],
+    ] as const) {
+      const before = await readProject(session.id, FILLABLE);
+      const res = await inquire(keyless, {
+        email,
+        service,
+        message,
+        phone: "(703) 555-0123",
+        budget: "$4,000",
+        eventDate: "2030-09-09",
+      });
+      expect(res.status(), service).toBe(200);
+      // Nothing written on the session: no empty field filled, its message
+      // and its time as they were, and no assessment saved.
+      expect(await readProject(session.id, FILLABLE), service).toEqual(before);
+      expect(await inquiries(session.id), service).toEqual([
+        { direction: "in", kind: "inquiry", status: "unverified", status_detail: KEYLESS, body_text: message, from_addr: email },
+      ]);
+      const text = String(ownerAlert(await fakes.calls("resend"))?.body?.text);
+      expect(text.split("\n")[0], service).toBe(HELD);
+      // Assessed for the alert all the same.
+      expect(text, service).toContain("AI assessment: ");
+      expect(text, service).toContain(`/admin/projects/${session.id}?tab=messages`);
+      expect(await lastContact(session.id), service).toEqual({ last_in_at: null, last_held_at: null });
+    }
+    // No project of its own either.
+    const { data } = await testStore()!.from("client_records").select("id").eq("email", email);
+    expect((data ?? []).map((r) => r.id).sort()).toEqual([wedding.id, engagement.id].sort());
+  });
+
+  test("with the project's link, or from the client signed in, it fills what's empty, as on any project", async ({
+    adminRequest,
+    keyless,
+    portalPage,
+    fakes,
+  }) => {
+    const { email, wedding, engagement } = await weddingBooking(adminRequest, "Inquire booking trusted");
+    await fakes.script({ replies: [assessment("Asking to add a second shooter."), assessment("An engagement shoot in spring.")] });
+
+    const keyed = await inquire(keyless, {
+      email,
+      service: "weddings",
+      message: "Sent with the link.",
+      phone: "(703) 555-0123",
+      budget: "$4,000",
+      project: wedding.id,
+      key: formKeyFor(wedding.id),
+    });
+    expect(keyed.status()).toBe(200);
+    // The empty fields filled; the first message kept, and the repeat on the
+    // thread as the client writing.
+    expect(await readProject(wedding.id, "phone, budget, inquiry_message")).toEqual({
+      phone: "(703) 555-0123",
+      budget: "$4,000",
+      inquiry_message: "Our first note to you.",
+    });
+    expect((await inquiries(wedding.id)).map((m) => [m.body_text, m.status])).toEqual([["Sent with the link.", "received"]]);
+
+    const signedIn = (await portalPage(email)).request;
+    const message = "Sent while signed in, about the engagement.";
+    expect((await inquire(signedIn, { email, service: "engagements-couples", message })).status()).toBe(200);
+    const { inquiry_message: stored, ai_results: saved } = await readProject(engagement.id, "inquiry_message, ai_results");
+    expect(stored).toBe(message);
+    expect(saved).toHaveProperty("triage");
+    expect(await inquiries(engagement.id)).toEqual([]);
+  });
+
+  test("a service the booking has no session of starts a project of its own, outside the booking", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const { email, wedding, engagement } = await weddingBooking(adminRequest, "Inquire booking new service");
+    const message = "We're expecting in the spring. Could you do a newborn session too?";
+    expect((await inquire(keyless, { email, service: "newborn", message })).status()).toBe(200);
+    const { data } = await testStore()!
+      .from("client_records")
+      .select("id, service_type, status, bundle_id, bundle_label, inquiry_message")
+      .eq("email", email);
+    const made = (data ?? []).filter((r) => r.id !== wedding.id && r.id !== engagement.id);
+    expect(made).toEqual([
+      expect.objectContaining({
+        service_type: "newborn",
+        status: "new-inquiry",
+        bundle_id: null,
+        bundle_label: null,
+        inquiry_message: message,
+      }),
+    ]);
+    for (const session of [wedding, engagement]) expect(await inquiries(session.id)).toEqual([]);
   });
 });
 
