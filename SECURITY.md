@@ -197,9 +197,38 @@ suspected of being exposed, and as part of a quarterly audit.
       both when adding fields, mark a new link kind `collaborator: false`
       unless a second photographer needs it, and
       mark a new questionnaire field `booking: true` when it is about the
-      tier, an add-on or a bundle. What is withheld is the package the client
+      tier, an add-on or another session. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
       coverage, so the tier can sometimes be worked out from them.
+- [ ] Bookings (`src/lib/bookings-store.ts`, the only reader and writer of
+      the `bookings` table). The table has RLS on and no policies, and its
+      functions (`booking_pair`, `backfill_bookings`, `join_booking`,
+      `leave_booking`, `dissolve_booking`, `merge_bookings`,
+      `rename_booking`, `add_booking_session`, `replace_booking_address`)
+      are executable by the service role alone. A project is a booking's
+      session only when its `bundle_id` names a `bookings` row; a
+      `bundle_id` with no row (a group older code made, which may hold two
+      clients) is read as a one-off everywhere, so a group with mixed people
+      is never read as one. Every session of a booking has the same pair of
+      addresses: the functions that put a project in a booking take the
+      booking's row lock and refuse or copy so the pair holds, a change of
+      either address goes through `replace_booking_address` on every session
+      at once, and a one-off's own address writes compare the `bundle_id`
+      they read, so a project that joined a booking meanwhile is never
+      written the one-off way. A read across sessions that picks one for
+      another (where held answers go, a keyed sibling link, the anniversary
+      clearing) re-checks each session's pair (`sameBooking`) and leaves out
+      one that differs, with a warning. The booking page
+      (`/portal/bookings/<id>`) reads only the sessions the signed-in person
+      owns (`getBookingSessionsForEmail`, through `ownedRows`) and answers
+      anyone else, a second photographer included, 404, so it says nothing
+      about whether a booking exists. Second photographers never read a
+      booking: their projection (`collaboratorSelect()`) carries no
+      `bundle_id`, `bundle_label` or `included_in`, and their page runs no
+      booking read. Client grouping (`/api/portal/booking`) is limited to the
+      requester's own open leads with no contract or invoice, refused whole
+      when any asked project fails a check, never ends a booking, and is
+      noted on each session it changes and emailed to the owner.
 - [ ] A client or partner can file an upload only as a timeline, a moodboard
       or a general file, and only an upload: `/api/portal/attach-document`
       accepts only an address in the site's own Blob store under `portal/`,
@@ -234,8 +263,8 @@ suspected of being exposed, and as part of a quarterly audit.
       cookies are httpOnly, Secure and SameSite, signed with `AUTH_SECRET`.
 - [ ] A sign-in link may carry the page to open once signed in, and only
       a page from an allowlist in `src/lib/auth.ts`. The portal's
-      (`portalReturnPath`) is the projects list, one project's page or a
-      file link. The studio's (`adminReturnPath`) is the board, a project
+      (`portalReturnPath`) is the projects list, one project's page, one
+      booking's page or a file link. The studio's (`adminReturnPath`) is the board, a project
       (with its tab, Compose template, link entry and thread filter, an
       unknown filter dropped), View as client,
       Content (with its tab and guide service), Links, or a file link; its

@@ -4,10 +4,11 @@ import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
 import { advanceToLastSection, completeQuestionnaire, satisfyVisible } from "./support/questionnaire";
+import { newBooking } from "./support/bookings";
 import { newProject, patchProject, readProject, stampedAddress, testStore } from "./support/test-store";
 import { fileAnswerProblem, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
 import { fileKey } from "../../src/lib/uploads";
-import { projectDisplayName } from "../../src/lib/project-name";
+import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 
 // Coverage for /api/questionnaire. The honeypot, a missing or unknown service,
 // missing required fields and a file answer that isn't one of the form's own
@@ -31,9 +32,12 @@ import { projectDisplayName } from "../../src/lib/project-name";
 // the confirmation goes to the partner alone. Without the link, the address's
 // open projects are ranked the forms' way (the service's, not lost, their own
 // before the partner's, Booked or later, newest), so the partner's answers
-// reach the couple's project. The check that submitted answers name only the
-// form's own uploads (fileAnswerProblem) is checked without a server at the
-// end.
+// reach the couple's project. On a booking's session answers without the
+// session's link are always held, on the session the hold picks, and the
+// session's keyed link takes them without the package (the describe block
+// "a booking's sessions" says how). The check that submitted answers name only
+// the form's own uploads (fileAnswerProblem) is checked without a server at
+// the end.
 
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 const HELD_ROUTE = "/api/admin/questionnaire/held";
@@ -1035,6 +1039,610 @@ test.describe("where answers without the link land", () => {
     } finally {
       await testStore()!.from("client_records").delete().eq("email", wedding.email);
     }
+  });
+});
+
+// A booking's sessions are never filled in without a session's link. Answers
+// whose link named no session (or named one the address doesn't own) are held
+// on the session the hold picks among the booking's open sessions of the
+// form's service with the landing session's people: no answers and nothing
+// held first, then no answers, then answers and nothing held, then any; within
+// each, upcoming soonest first, then undated, then past. With no such session
+// they're held where they landed, and a link that named a session holds them
+// there. Signed in without a session's link, they're applied to the first
+// open session with no answers in that order, else held, and the poster's
+// answer then reads as held. Keyed, they're applied on the session without the
+// package, and its keyed form is checked without the package and "Related
+// sessions". A session whose people were changed by hand is never chosen.
+// Accept puts a held set on its holder, or on another open session of the
+// set's service in the same booking with the same people, and refuses any
+// other with nothing claimed. Each test makes its own booking on its own
+// address through the owner's route (support/bookings.ts), with sessions made
+// in the order given: a form whose link names no session lands on the newest
+// of its service, since none is Booked.
+test.describe("a booking's sessions", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  // What the owner's alert opens with for a set held on a booking's session,
+  // word for word.
+  const BOOKING_HELD =
+    "These answers came without the session's link, so they're held. On a booking they're never filled in without it. Accept them onto the right session, or Discard them.";
+  // What Accept answers for a target that isn't one of the holder's booking's
+  // open portrait sessions with its people.
+  const PICK_PORTRAIT = "Pick one of this booking's open portrait sessions.";
+  const PACKAGE_LABEL = getQuestionnaire("weddings")!
+    .sections.flatMap((s) => s.fields)
+    .find((f) => f.id === "package")!.label;
+  // A day this many years from now, so an upcoming session stays upcoming and
+  // a past one past whenever the suite runs.
+  const inYears = (years: number, monthDay: string) => `${new Date().getFullYear() + years}-${monthDay}`;
+  const nothing = { questionnaire_snapshot: null, ...NOTHING_HELD };
+  const answersAndHeld = (id: string) => readProject(id, `questionnaire_snapshot, ${HELD}`);
+  const snapshotOf = async (id: string) => (await readProject(id, "questionnaire_snapshot")).questionnaire_snapshot;
+
+  // A session as a test seeds it: its service and day, and the status and
+  // answers it's given once it's in the booking.
+  type SessionSeed = { service: string; date: string; status?: string; answers?: string };
+
+  // One client's booking of these sessions, made in the order given, each a
+  // project on the client's own new address, named by the booking `tag`.
+  // Answers the address, the booking's name and the sessions in that order.
+  async function seedBooking(request: APIRequestContext, tag: string, seeds: readonly SessionSeed[]) {
+    const email = stampedAddress(tag);
+    const sessions: (Awaited<ReturnType<typeof newProject>> & SessionSeed)[] = [];
+    for (const [i, seed] of seeds.entries()) {
+      const p = await newProject(request, `${tag} ${i + 1}`, { serviceType: seed.service, eventDate: seed.date, email });
+      sessions.push({ ...p, ...seed });
+    }
+    const label = `E2E ${tag} ${Date.now()}`;
+    await newBooking(request, sessions, label);
+    for (const s of sessions) {
+      const columns = { ...(s.status ? { status: s.status } : {}), ...(s.answers ? { questionnaire_snapshot: s.answers } : {}) };
+      if (Object.keys(columns).length) await patchProject(s.id, columns);
+    }
+    return { email, label, sessions };
+  }
+
+  // A session's name in its booking. Every seeded session has its own day,
+  // so none is numbered.
+  const nameIn = (s: SessionSeed) => sessionName({ serviceType: s.service, eventDate: s.date });
+
+  // A project's name as the alert's "Also open" line gives it.
+  async function displayName(id: string): Promise<string> {
+    const r = (await readProject(id, "project_name, client_name, service_type, event_date")) as Record<string, string | null>;
+    return projectDisplayName({
+      projectName: r.project_name ?? undefined,
+      clientName: r.client_name ?? undefined,
+      serviceType: r.service_type ?? undefined,
+      eventDate: r.event_date ?? undefined,
+    });
+  }
+
+  // The owner's newest alert's notes: the lines its text opens with, before
+  // its link to the project, blank lines left out.
+  async function alertNotes(fakes: Fakes): Promise<string[]> {
+    const lines = String((await lastAlert(fakes))?.body?.text).split("\n");
+    const end = lines.findIndex((line) => line.startsWith("Open the project: "));
+    expect(end, "the alert links no project").toBeGreaterThan(-1);
+    return lines.slice(0, end).filter(Boolean);
+  }
+
+  // The weddings questionnaire from the project's keyed link, with no package
+  // answered, as a booking's session's keyed form sends it.
+  function withoutPackage(p: { id: string; name: string; email: string }) {
+    const form = weddings(p.id, { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" }, formKeyFor(p.id));
+    delete form.answers.package;
+    return form;
+  }
+
+  const accept = (ctx: APIRequestContext, id: string, at: unknown, target?: string) =>
+    ctx.post(HELD_ROUTE, { data: { id, action: "accept", at, ...(target ? { target } : {}) } });
+
+  test("questionnaire: keyless answers on a booking are held on the soonest upcoming session of the service with nothing, the landing one included, and the alert says where; a second set goes to the next", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const { email, label, sessions } = await seedBooking(adminRequest, "Booking hold", [
+      { service: "portraiture", date: inYears(5, "06-01") },
+      { service: "portraiture", date: inYears(4, "08-01") },
+      // The newest of the service, where the answers land.
+      { service: "portraiture", date: inYears(6, "01-01") },
+      // Sooner still, but another service's.
+      { service: "weddings", date: inYears(4, "07-01") },
+    ]);
+    const [later, soonest, landing, wedding] = sessions;
+    const set = (vibe: string) => portraiture(email, "", { answers: { vibe } });
+
+    expect(await (await submit(keyless, set("E2E first set"))).json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(soonest.id)).questionnaire_pending)).toContain("E2E first set");
+    for (const s of [later, landing, wedding]) expect(await answersAndHeld(s.id), s.date).toEqual(nothing);
+    expect(await snapshotOf(soonest.id)).toBeNull();
+    const alert = await lastAlert(fakes);
+    expect(String(alert?.body?.subject)).toMatch(/^\[Held for review\] New questionnaire: /);
+    expect(String(alert?.body?.text)).toContain(`/admin/projects/${soonest.id}#held-answers`);
+    // Where it's held, and the others open for the address: the landing
+    // session named, the one holding it left out.
+    expect(await alertNotes(fakes)).toEqual([
+      BOOKING_HELD,
+      `Held on ${nameIn(soonest)} in ${label}.`,
+      `Also open for this address: ${await displayName(landing.id)}, ${await displayName(later.id)}`,
+    ]);
+
+    // A second set goes to the next session with nothing held; the first stays.
+    expect(await (await submit(keyless, set("E2E second set"))).json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(later.id)).questionnaire_pending)).toContain("E2E second set");
+    expect(String((await heldSet(soonest.id)).questionnaire_pending)).toContain("E2E first set");
+    expect(await answersAndHeld(landing.id)).toEqual(nothing);
+    expect(await alertNotes(fakes)).toEqual([
+      BOOKING_HELD,
+      `Held on ${nameIn(later)} in ${label}.`,
+      `Also open for this address: ${await displayName(landing.id)}, ${await displayName(soonest.id)}`,
+    ]);
+  });
+
+  test("questionnaire: when every open session of the service has answers, keyless sets are held one per session, soonest upcoming first, none replacing another, and a hold elsewhere says only where", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const { email, label, sessions } = await seedBooking(adminRequest, "Booking answered", [
+      { service: "portraiture", date: inYears(4, "08-01"), answers: EARLIER },
+      // Sooner and with no answers, but lost: not one of the booking's open
+      // sessions.
+      { service: "portraiture", date: inYears(4, "01-01"), status: "lost" },
+      { service: "portraiture", date: inYears(5, "08-01"), answers: EARLIER },
+    ]);
+    const [soonest, lost, landing] = sessions;
+    const set = (vibe: string) => portraiture(email, "", { answers: { vibe } });
+
+    expect(await (await submit(keyless, set("E2E first set"))).json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(soonest.id)).questionnaire_pending)).toContain("E2E first set");
+    expect(await answersAndHeld(lost.id)).toEqual(nothing);
+    // An answered session's hold gives no reason, only where.
+    expect(await alertNotes(fakes)).toEqual([
+      BOOKING_HELD,
+      `Held on ${nameIn(soonest)} in ${label}.`,
+      `Also open for this address: ${await displayName(landing.id)}, ${await displayName(lost.id)}`,
+    ]);
+
+    // The second set goes to the other answered session (here, the landing
+    // one), and the first stays where it is.
+    expect(await (await submit(keyless, set("E2E second set"))).json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(landing.id)).questionnaire_pending)).toContain("E2E second set");
+    expect(String((await heldSet(soonest.id)).questionnaire_pending)).toContain("E2E first set");
+    expect(await alertNotes(fakes)).toEqual([
+      BOOKING_HELD,
+      `Also open for this address: ${await displayName(soonest.id)}, ${await displayName(lost.id)}`,
+    ]);
+    for (const s of [soonest, landing]) expect(await snapshotOf(s.id)).toBe(EARLIER);
+    expect(await answersAndHeld(lost.id)).toEqual(nothing);
+  });
+
+  test("questionnaire: a keyless set held on a past session of a booking says where, and no more", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const { email, label, sessions } = await seedBooking(adminRequest, "Booking past", [
+      { service: "portraiture", date: inYears(-5, "03-01") },
+      { service: "portraiture", date: inYears(5, "03-01"), answers: EARLIER },
+    ]);
+    const [past, landing] = sessions;
+    expect(await (await submit(keyless, portraiture(email, ""))).json()).toEqual(NEUTRAL);
+    expect((await heldSet(past.id)).questionnaire_pending).toBeTruthy();
+    expect(await heldSet(landing.id)).toEqual(NOTHING_HELD);
+    expect(await alertNotes(fakes)).toEqual([
+      BOOKING_HELD,
+      `Held on ${nameIn(past)} in ${label}.`,
+      `Also open for this address: ${await displayName(landing.id)}`,
+    ]);
+  });
+
+  test("questionnaire: with no open session of the form's service in the booking, keyless answers are held where they landed", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const { email, sessions } = await seedBooking(adminRequest, "Booking none open", [
+      { service: "weddings", date: inYears(4, "06-01") },
+      // The address's only portrait session, lost: where the form lands, and
+      // not one of the booking's open sessions.
+      { service: "portraiture", date: inYears(4, "05-01"), status: "lost" },
+    ]);
+    const [wedding, lost] = sessions;
+    expect(await (await submit(keyless, portraiture(email, ""))).json()).toEqual(NEUTRAL);
+    expect((await heldSet(lost.id)).questionnaire_pending).toBeTruthy();
+    expect(await snapshotOf(lost.id)).toBeNull();
+    expect(await answersAndHeld(wedding.id)).toEqual(nothing);
+    expect(await alertNotes(fakes)).toEqual([BOOKING_HELD]);
+    expect(String((await lastAlert(fakes))?.body?.text)).toContain(`/admin/projects/${lost.id}#held-answers`);
+  });
+
+  test("questionnaire: keyless answers whose link named a booking's session are held on that session, never filled", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const { email, sessions } = await seedBooking(adminRequest, "Booking named", [
+      { service: "portraiture", date: inYears(4, "08-01") },
+      { service: "portraiture", date: inYears(5, "08-01") },
+    ]);
+    const [soonest, named] = sessions;
+    const res = await submit(keyless, portraiture(email, named.id, { answers: { vibe: "E2E named session" } }));
+    expect(await res.json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(named.id)).questionnaire_pending)).toContain("E2E named session");
+    expect(await snapshotOf(named.id)).toBeNull();
+    expect(await answersAndHeld(soonest.id)).toEqual(nothing);
+    expect(await alertNotes(fakes)).toEqual([BOOKING_HELD]);
+    expect(String((await lastAlert(fakes))?.body?.text)).toContain(`/admin/projects/${named.id}#held-answers`);
+  });
+
+  test("questionnaire: a session whose people were changed by hand is never where a booking's answers are held or applied, or where a sibling link goes", async ({
+    adminRequest,
+    keyless,
+    portalPage,
+  }) => {
+    test.slow();
+    const { email, sessions } = await seedBooking(adminRequest, "Booking pair", [
+      // The soonest of the service, and a maternity session: their partner is
+      // changed by hand below.
+      { service: "portraiture", date: inYears(4, "02-01") },
+      { service: "maternity", date: inYears(4, "03-01") },
+      { service: "newborn", date: inYears(4, "04-01") },
+      { service: "portraiture", date: inYears(5, "01-01") },
+    ]);
+    const [changed, changedMaternity, newborn, landing] = sessions;
+    const partner = stampedAddress("booking pair partner");
+    for (const s of [changed, changedMaternity]) await patchProject(s.id, { partner_email: partner });
+
+    // Keyless: held on the one portrait session left with the client's people.
+    expect(await (await submit(keyless, portraiture(email, ""))).json()).toEqual(NEUTRAL);
+    expect((await heldSet(landing.id)).questionnaire_pending).toBeTruthy();
+    expect(await answersAndHeld(changed.id)).toEqual(nothing);
+
+    // Signed in: applied there too, and the thank-you's links name the
+    // newborn session, never the changed maternity one.
+    const client = (await portalPage(email)).request;
+    const res = await submit(client, portraiture(email, "", { answers: { vibe: "E2E signed in" } }));
+    expect(await res.json()).toEqual({
+      ok: true,
+      attachedToProject: false,
+      siblings: { newborn: { project: newborn.id, key: formKeyFor(newborn.id) } },
+      booking: true,
+    });
+    expect(String(await snapshotOf(landing.id))).toContain("E2E signed in");
+    for (const s of [changed, changedMaternity]) expect(await answersAndHeld(s.id), s.service).toEqual(nothing);
+  });
+
+  test("questionnaire: signed in with no project's link, answers on a booking are applied to the soonest upcoming session of the service with none", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    test.slow();
+    const { email, sessions } = await seedBooking(adminRequest, "Booking signed in", [
+      { service: "portraiture", date: inYears(4, "02-01"), answers: EARLIER },
+      { service: "portraiture", date: inYears(5, "06-01") },
+      { service: "portraiture", date: inYears(4, "08-01") },
+      // The newest, where the answers land.
+      { service: "portraiture", date: inYears(6, "01-01") },
+    ]);
+    const [answered, later, soonest, landing] = sessions;
+    const client = (await portalPage(email)).request;
+    const res = await submit(client, portraiture(email, "", { answers: { vibe: "E2E signed in" } }));
+    expect(await res.json()).toEqual({ ok: true, attachedToProject: false, siblings: {}, booking: true });
+    expect(String(await snapshotOf(soonest.id))).toContain("E2E signed in");
+    expect(await answersAndHeld(soonest.id)).toMatchObject(NOTHING_HELD);
+    expect(await snapshotOf(answered.id)).toBe(EARLIER);
+    for (const s of [later, landing]) expect(await answersAndHeld(s.id), s.date).toEqual(nothing);
+  });
+
+  test("questionnaire: signed in with no project's link, when every session of the service has answers, the answers are held and the answer reads as held: no sibling links and no emailed plan", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    test.slow();
+    const { email, label, sessions } = await seedBooking(adminRequest, "Booking signed in held", [
+      { service: "weddings", date: inYears(4, "06-01"), answers: EARLIER },
+      { service: "weddings", date: inYears(5, "06-01"), answers: EARLIER },
+      // A session a trusted submit's answer would link to.
+      { service: "engagements-couples", date: inYears(4, "03-01") },
+    ]);
+    const [soonest, landing, engagement] = sessions;
+    const client = (await portalPage(email)).request;
+    const res = await submit(client, weddings(undefined, { fullName: soonest.name, email, partnerFullName: "Sam Lane" }));
+    expect(await res.json()).toEqual(NEUTRAL);
+    expect((await heldSet(soonest.id)).questionnaire_pending).toBeTruthy();
+    for (const s of [soonest, landing]) expect(await snapshotOf(s.id)).toBe(EARLIER);
+    expect(await heldSet(landing.id)).toEqual(NOTHING_HELD);
+    expect(await answersAndHeld(engagement.id)).toEqual(nothing);
+    expect((await alertNotes(fakes)).slice(0, 2)).toEqual([BOOKING_HELD, `Held on ${nameIn(soonest)} in ${label}.`]);
+    // The confirmation goes without the plan.
+    const confirmations = sendsTo(await fakes.calls("resend"), email).filter((c) =>
+      String(c.body?.subject).startsWith("Thanks for your"),
+    );
+    expect(confirmations).toHaveLength(1);
+    expect(confirmations[0].body?.attachments ?? []).toEqual([]);
+  });
+
+  test("questionnaire: signed in, a link naming someone else's project counts as no link: the answers go to the booking's next session with none, else are held, never over the landing session's answers", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    test.slow();
+    const { email, sessions } = await seedBooking(adminRequest, "Booking refused link", [
+      { service: "portraiture", date: inYears(4, "08-01") },
+      // The newest, where the answers land, with answers of its own.
+      { service: "portraiture", date: inYears(5, "08-01"), answers: EARLIER },
+    ]);
+    const [open, landing] = sessions;
+    const stranger = await newProject(adminRequest, "Booking refused link stranger", { serviceType: "portraiture" });
+    const client = (await portalPage(email)).request;
+
+    // Each keeps the open session's day, which applied answers write.
+    const first = await submit(client, portraiture(email, stranger.id, { answers: { vibe: "E2E first", eventDate: open.date } }));
+    expect(await first.json()).toEqual({ ok: true, attachedToProject: false, siblings: {}, booking: true });
+    expect(String(await snapshotOf(open.id))).toContain("E2E first");
+
+    // Every session of the service has answers now: held, the answer as held.
+    const second = await submit(client, portraiture(email, stranger.id, { answers: { vibe: "E2E second", eventDate: open.date } }));
+    expect(await second.json()).toEqual(NEUTRAL);
+    expect(String((await heldSet(open.id)).questionnaire_pending)).toContain("E2E second");
+    expect(String(await snapshotOf(open.id))).toContain("E2E first");
+    expect(await answersAndHeld(landing.id)).toEqual({ questionnaire_snapshot: EARLIER, ...NOTHING_HELD });
+    expect(await answersAndHeld(stranger.id)).toEqual(nothing);
+  });
+
+  test("questionnaire: sent with a booking's session's key, a Booked session takes the answers and moves to Planning, its package unchanged", async ({
+    request,
+    adminRequest,
+  }) => {
+    test.slow();
+    const { email, sessions } = await seedBooking(adminRequest, "Booking keyed", [
+      { service: "weddings", date: inYears(4, "06-01"), status: "booked" },
+      { service: "engagements-couples", date: inYears(4, "03-01") },
+    ]);
+    const [wedding, engagement] = sessions;
+    await patchProject(wedding.id, { package: "E2E Session Package" });
+    const res = await submit(
+      request,
+      weddings(
+        wedding.id,
+        { fullName: wedding.name, email, partnerFullName: "Sam Lane", package: "E2E Answer Package" },
+        formKeyFor(wedding.id),
+      ),
+    );
+    expect(await res.json()).toEqual({
+      ok: true,
+      attachedToProject: true,
+      planEmailed: true,
+      siblings: { "engagements-couples": { project: engagement.id, key: formKeyFor(engagement.id) } },
+      booking: true,
+    });
+    expect(await readProject(wedding.id, "package, status")).toEqual({ package: "E2E Session Package", status: "planning" });
+    expect(String(await snapshotOf(wedding.id))).toContain("E2E Answer Package");
+  });
+
+  test("questionnaire: a booking's session's keyed link takes answers without the package; a one-off's still needs one", async ({
+    request,
+    adminRequest,
+  }) => {
+    const { sessions } = await seedBooking(adminRequest, "Booking form", [
+      { service: "weddings", date: inYears(4, "06-01") },
+      { service: "engagements-couples", date: inYears(4, "03-01") },
+    ]);
+    const [wedding] = sessions;
+    const oneOff = await newProject(adminRequest, "Booking form one-off");
+
+    const refused = await submit(request, withoutPackage(oneOff));
+    expect(refused.status()).toBe(400);
+    expect((await refused.json()).error).toBe(`Missing required field: ${PACKAGE_LABEL}`);
+
+    const res = await submit(request, withoutPackage(wedding));
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, attachedToProject: true, booking: true });
+    expect(JSON.parse(String(await snapshotOf(wedding.id)))).not.toHaveProperty("package");
+  });
+
+  test("questionnaire: a booking's session's keyed form and its plan are checked by the session's stored package, unless the answers carry one", async ({
+    request,
+    adminRequest,
+  }) => {
+    const { sessions } = await seedBooking(adminRequest, "Booking form package", [
+      { service: "weddings", date: inYears(4, "06-01") },
+      { service: "engagements-couples", date: inYears(4, "03-01") },
+    ]);
+    const [wedding] = sessions;
+    const gettingReady = getQuestionnaire("weddings")!
+      .sections.flatMap((s) => s.fields)
+      .find((f) => f.id === "gettingReady")!.label;
+    // The answers a Mini wedding's form sends: no getting-ready answer, a
+    // question only a full wedding is asked.
+    const mini = (answers: Record<string, string> = {}) => {
+      const form = withoutPackage(wedding);
+      delete form.answers.gettingReady;
+      return { ...form, answers: { ...form.answers, ...answers } };
+    };
+
+    // With no package stored, the full wedding's sections are asked.
+    const full = await submit(request, mini());
+    expect(full.status()).toBe(400);
+    expect((await full.json()).error).toBe(`Missing required field: ${gettingReady}`);
+
+    await patchProject(wedding.id, { package: "Mini" });
+    // A posted package stands: a page from before the booking asked for it.
+    const posted = await submit(request, mini({ package: "Silver" }));
+    expect(posted.status()).toBe(400);
+    expect((await posted.json()).error).toMatch(/^Missing required field: /);
+    // The plan PDF, from its own address so the route's limit isn't shared.
+    const plan = await request.post("/api/plan-pdf", {
+      data: { ...mini(), bookingForm: true },
+      headers: { "x-forwarded-for": `10.253.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` },
+    });
+    expect(plan.status(), await plan.text()).toBe(200);
+
+    const res = await submit(request, mini());
+    expect(res.status(), await res.text()).toBe(200);
+    const saved = JSON.parse(String(await snapshotOf(wedding.id)));
+    expect(saved).not.toHaveProperty("package");
+    expect(saved).not.toHaveProperty("gettingReady");
+    expect((await readProject(wedding.id, "package")).package).toBe("Mini");
+  });
+
+  test("questionnaire: the keyed booking form's answers are taken without the package after its session left the booking, since the form says what it showed", async ({
+    request,
+    adminRequest,
+  }) => {
+    const { sessions } = await seedBooking(adminRequest, "Booking taken out", [
+      { service: "weddings", date: inYears(4, "06-01") },
+      { service: "engagements-couples", date: inYears(4, "03-01") },
+    ]);
+    const [wedding] = sessions;
+    const out = await adminRequest.post("/api/admin/booking", { data: { action: "unlink", projectId: wedding.id } });
+    expect(out.status(), await out.text()).toBe(200);
+    expect(await out.json()).toEqual({ ok: true, dissolved: true });
+    expect((await readProject(wedding.id, "bundle_id")).bundle_id).toBeNull();
+
+    // A one-off's keyed link now: without the form's word, the package is
+    // asked for.
+    const refused = await submit(request, withoutPackage(wedding));
+    expect(refused.status()).toBe(400);
+    expect((await refused.json()).error).toBe(`Missing required field: ${PACKAGE_LABEL}`);
+
+    const res = await submit(request, { ...withoutPackage(wedding), bookingForm: true });
+    expect(res.status(), await res.text()).toBe(200);
+    const reply = await res.json();
+    expect(reply).toMatchObject({ ok: true, attachedToProject: true });
+    expect(reply).not.toHaveProperty("booking");
+    expect(await snapshotOf(wedding.id)).toBeTruthy();
+  });
+
+  test("questionnaire: a keyed submit on one session leaves a set held on another session as it is", async ({
+    request,
+    adminRequest,
+    keyless,
+  }) => {
+    const { email, sessions } = await seedBooking(adminRequest, "Booking keyed beside held", [
+      { service: "portraiture", date: inYears(4, "08-01") },
+      { service: "portraiture", date: inYears(5, "08-01") },
+    ]);
+    const [holding, keyed] = sessions;
+    expect(await (await submit(keyless, portraiture(email, ""))).json()).toEqual(NEUTRAL);
+    const held = await heldSet(holding.id);
+    expect(held.questionnaire_pending).toBeTruthy();
+
+    const res = await submit(request, portraiture(email, keyed.id, { key: formKeyFor(keyed.id), answers: { vibe: "E2E keyed" } }));
+    expect(await res.json()).toEqual({ ok: true, attachedToProject: true, siblings: {}, booking: true });
+    expect(String(await snapshotOf(keyed.id))).toContain("E2E keyed");
+    expect(await heldSet(keyed.id)).toEqual(NOTHING_HELD);
+    expect(await heldSet(holding.id)).toEqual(held);
+  });
+
+  test("questionnaire: Accept onto a session of another booking, another service, a closed one or one whose people differ is refused with nothing claimed; onto an open one of the service it goes there", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    test.slow();
+    const { email, label, sessions } = await seedBooking(adminRequest, "Booking accept refused", [
+      { service: "portraiture", date: inYears(4, "05-01") },
+      { service: "weddings", date: inYears(4, "06-01") },
+      { service: "portraiture", date: inYears(4, "07-01"), status: "complete" },
+      { service: "portraiture", date: inYears(4, "08-01") },
+      { service: "portraiture", date: inYears(4, "09-01") },
+    ]);
+    const [holder, wedding, closed, changed, open] = sessions;
+    await patchProject(changed.id, { partner_email: stampedAddress("booking accept partner") });
+    // The same client's other booking.
+    const elsewhere = await newProject(adminRequest, "Booking accept refused elsewhere", {
+      serviceType: "portraiture",
+      eventDate: inYears(4, "10-01"),
+      email,
+    });
+    await newBooking(adminRequest, [elsewhere], `${label} later`);
+
+    // Named by its link, so held on the holder.
+    expect(await (await submit(keyless, portraiture(email, holder.id))).json()).toEqual(NEUTRAL);
+    const held = await heldSet(holder.id);
+    for (const target of [elsewhere, wedding, closed, changed]) {
+      const res = await accept(adminRequest, holder.id, held.questionnaire_pending_at, target.id);
+      expect(res.status(), target.name).toBe(422);
+      expect((await res.json()).error, target.name).toBe(PICK_PORTRAIT);
+      expect(await answersAndHeld(target.id), target.name).toEqual(nothing);
+    }
+    expect(await heldSet(holder.id)).toEqual(held);
+
+    const onto = await accept(adminRequest, holder.id, held.questionnaire_pending_at, open.id);
+    expect(onto.status(), await onto.text()).toBe(200);
+    expect(await snapshotOf(open.id)).toBe(held.questionnaire_pending);
+    expect(await answersAndHeld(holder.id)).toEqual(nothing);
+  });
+
+  test("questionnaire: Accept onto another session whose answers changed since the page read them is refused, with nothing claimed", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const { email, sessions } = await seedBooking(adminRequest, "Booking accept seen", [
+      { service: "portraiture", date: inYears(4, "05-01") },
+      { service: "portraiture", date: inYears(4, "06-01") },
+    ]);
+    const [holder, target] = sessions;
+    expect(await (await submit(keyless, portraiture(email, holder.id))).json()).toEqual(NEUTRAL);
+    const held = await heldSet(holder.id);
+
+    // The page read the target with no answers (`seen` ""); the client's own
+    // came in since.
+    const own = JSON.stringify({ vibe: "E2E the client's own" });
+    await patchProject(target.id, { questionnaire_snapshot: own });
+    const res = await adminRequest.post(HELD_ROUTE, {
+      data: { id: holder.id, action: "accept", at: held.questionnaire_pending_at, target: target.id, seen: "" },
+    });
+    expect(res.status()).toBe(409);
+    expect((await res.json()).error).toBe(`${nameIn(target)} has new answers. Reload the page.`);
+    expect(await snapshotOf(target.id)).toBe(own);
+    expect(await heldSet(holder.id)).toEqual(held);
+  });
+
+  test("questionnaire: Accept with no target, or with the holding session as its target, puts the answers on the holder, closed or of another service, without the package", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    test.slow();
+    const { email, sessions } = await seedBooking(adminRequest, "Booking accept holder", [
+      { service: "portraiture", date: inYears(4, "05-01") },
+      { service: "portraiture", date: inYears(5, "05-01") },
+      { service: "weddings", date: inYears(4, "06-01") },
+    ]);
+    const [portrait, later, wedding] = sessions;
+    await patchProject(portrait.id, { package: "E2E Session Package" });
+    const hold = async (on: { id: string }, vibe: string) => {
+      const res = await submit(keyless, portraiture(email, on.id, { answers: { vibe, package: "E2E Answer Package" } }));
+      expect(await res.json()).toEqual(NEUTRAL);
+      return (await heldSet(on.id)).questionnaire_pending_at;
+    };
+
+    // No target.
+    const first = await accept(adminRequest, portrait.id, await hold(portrait, "E2E no target"));
+    expect(first.status(), await first.text()).toBe(200);
+    expect(String(await snapshotOf(portrait.id))).toContain("E2E no target");
+    expect((await readProject(portrait.id, "package")).package).toBe("E2E Session Package");
+
+    // The holder as the target, closed since its set was held.
+    const at = await hold(portrait, "E2E holder closed");
+    await patchProject(portrait.id, { status: "complete" });
+    const second = await accept(adminRequest, portrait.id, at, portrait.id);
+    expect(second.status(), await second.text()).toBe(200);
+    expect(String(await snapshotOf(portrait.id))).toContain("E2E holder closed");
+    expect(await heldSet(portrait.id)).toEqual(NOTHING_HELD);
+
+    // Portrait answers whose link named the wedding are held there: the
+    // wedding as the target takes them.
+    const third = await accept(adminRequest, wedding.id, await hold(wedding, "E2E other service"), wedding.id);
+    expect(third.status(), await third.text()).toBe(200);
+    expect(String(await snapshotOf(wedding.id))).toContain("E2E other service");
+    expect(await answersAndHeld(later.id)).toEqual(nothing);
   });
 });
 

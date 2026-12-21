@@ -1,7 +1,9 @@
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { formKeyFor as key } from "./support/auth-secret";
-import { newProject, patchProject } from "./support/test-store";
+import { newBooking } from "./support/bookings";
+import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
 import { sentTo } from "./support/inbound";
+import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { editor, richLinks, richText } from "./support/rich-text";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 
@@ -15,13 +17,18 @@ import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 // words LINK_WORDS gives it (with a capital where it starts a line) going to
 // the token's address. The body is read as the text the server stores for it
 // (richText: "words: address" alone on a line, "words (address)" beside other
-// words) and as its links (richLinks), never as the editor's own text.
+// words) and as its links (richLinks), never as the editor's own text. A
+// booking's session's keyed link opens the booking's form, which leaves out
+// the package and "Related sessions" and says so when it posts.
 
 // The questionnaire line's words before its link, to the couple alone.
 const KEYED_NUDGE =
   "When you have a few minutes, there's one thing that helps me prepare, and it's already filled in with what I have:";
 
 const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The questionnaire's package question, by its label.
+const PACKAGE_QUESTION = /Which package are you booked into/;
 
 // The questionnaire's address with the project's key, whatever the origin.
 const keyedForm = (id: string) => new RegExp(`/questionnaire/weddings\\?project=${id}&key=${key(id)}$`);
@@ -58,6 +65,122 @@ test.describe("form links against the test store", () => {
     // An older link's own fields still prefill.
     await page.goto(`/questionnaire/weddings?project=${p.id}&fullName=Older+Link`);
     await expect(page.getByLabel("Your full name")).toHaveValue("Older Link");
+  });
+
+  test("a booking's session's keyed link opens the form without the package or Related sessions, and its answers go in without them", async ({
+    adminRequest,
+    page,
+  }) => {
+    test.slow();
+    const email = stampedAddress("form booking");
+    const engagement = await newProject(adminRequest, `Form booking engagement ${Date.now()}`, {
+      serviceType: "engagements-couples",
+      eventDate: "2030-03-01",
+      email,
+    });
+    const wedding = await newProject(adminRequest, `Form booking wedding ${Date.now()}`, { eventDate: "2030-06-01", email });
+    await newBooking(adminRequest, [engagement, wedding], `E2E Form booking ${Date.now()}`);
+    const oneOff = await newProject(adminRequest, `Form one-off engagement ${Date.now()}`, { serviceType: "engagements-couples" });
+    const bookingStatus = page.getByText(/^Are you already booked, or still exploring\?/).first();
+    const keyedLink = (id: string) =>
+      `/questionnaire/engagements-couples?${new URLSearchParams({ project: id, key: key(id), phone: "(703) 555-0177" })}`;
+    // The keyed link fills the first section (the details), so Next opens the
+    // second: the booking status.
+    const toBookingStatus = async () => {
+      await page.getByRole("button", { name: /Next →/ }).click();
+      await expect(bookingStatus).toBeVisible();
+    };
+
+    // A one-off's keyed form asks for the package beside the booking status.
+    await page.goto(keyedLink(oneOff.id));
+    await toBookingStatus();
+    await expect(page.getByLabel(PACKAGE_QUESTION)).toBeVisible();
+
+    // The session's keyed form: the same section without it, and no "Related
+    // sessions" at the end.
+    await page.goto(keyedLink(engagement.id));
+    await expect(page.getByLabel("Your full name")).toHaveValue(engagement.name);
+    await toBookingStatus();
+    await expect(page.getByLabel(PACKAGE_QUESTION)).toHaveCount(0);
+    await advanceToLastSection(page);
+    await expect(page.getByRole("heading", { name: "Related sessions" })).toHaveCount(0);
+    await satisfyVisible(page);
+    const submitted = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/api/questionnaire" && r.request().method() === "POST",
+    );
+    await page.getByRole("button", { name: "Submit questionnaire" }).click();
+    const res = await submitted;
+    expect(res.status(), await res.text()).toBe(200);
+    const posted = res.request().postDataJSON() as { project?: string; key?: string; bookingForm?: boolean; answers: object };
+    expect(posted).toMatchObject({ project: engagement.id, key: key(engagement.id), bookingForm: true });
+    expect(posted.answers).not.toHaveProperty("package");
+    expect(posted.answers).not.toHaveProperty("bundleInterest");
+    expect(await res.json()).toMatchObject({ ok: true, attachedToProject: true, booking: true });
+    await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+    expect((await readProject(engagement.id, "questionnaire_snapshot")).questionnaire_snapshot).toBeTruthy();
+  });
+
+  test("a booking's session's keyed form shows its stored package's sections, and a draft's package from the public form never steers it", async ({
+    adminRequest,
+    page,
+  }) => {
+    test.slow();
+    // Each wedding in a booking of its own client, beside an engagement.
+    const bookedWedding = async (tag: string) => {
+      const email = stampedAddress(`form package ${tag}`);
+      const engagement = await newProject(adminRequest, `Form package ${tag} engagement ${Date.now()}`, {
+        serviceType: "engagements-couples",
+        eventDate: "2030-03-01",
+        email,
+      });
+      const wedding = await newProject(adminRequest, `Form package ${tag} wedding ${Date.now()}`, {
+        eventDate: "2030-06-01",
+        email,
+      });
+      await newBooking(adminRequest, [engagement, wedding], `E2E Form package ${tag} ${Date.now()}`);
+      return { ...wedding, email };
+    };
+    const keyedLink = (id: string) =>
+      `/questionnaire/weddings?${new URLSearchParams({
+        project: id,
+        key: key(id),
+        phone: "(703) 555-0177",
+        partnerFullName: "E2E Partner",
+        bookingStatus: "I'm already booked, let's plan",
+      })}`;
+    const submitAll = async () => {
+      await advanceToLastSection(page);
+      await satisfyVisible(page);
+      const submitted = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/api/questionnaire" && r.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Submit questionnaire" }).click();
+      const res = await submitted;
+      expect(res.status(), await res.text()).toBe(200);
+      return (res.request().postDataJSON() as { answers: Record<string, unknown> }).answers;
+    };
+
+    // A Mini wedding: the form asks what a Mini asks, with no getting-ready
+    // question, and posts no package.
+    const mini = await bookedWedding("mini");
+    await patchProject(mini.id, { package: "Mini" });
+    await page.goto(keyedLink(mini.id));
+    const asMini = await submitAll();
+    expect(asMini).not.toHaveProperty("gettingReady");
+    expect(asMini).not.toHaveProperty("package");
+
+    // No package stored, and the public form's draft (same address) said
+    // Mini: the form still asks the full wedding's questions, as the submit
+    // checks them.
+    const full = await bookedWedding("draft");
+    await page.addInitScript(
+      ([k, v]) => window.localStorage.setItem(k, v),
+      ["questionnaire-draft-weddings", JSON.stringify({ email: full.email, package: "Mini" })] as const,
+    );
+    await page.goto(keyedLink(full.id));
+    const asFull = await submitAll();
+    expect(asFull).toHaveProperty("gettingReady");
+    expect(asFull).not.toHaveProperty("package");
   });
 
   test("a project with no service gets an inquiry link the same way", async ({ adminRequest, portalPage, page }) => {

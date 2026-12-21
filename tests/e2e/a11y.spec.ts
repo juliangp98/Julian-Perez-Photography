@@ -1,13 +1,17 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test as signedIn, hasTestStore } from "./support/fixtures";
-import { newProject } from "./support/test-store";
+import { newProject, patchProject, stampedAddress } from "./support/test-store";
+import { newBooking } from "./support/bookings";
 import { editor } from "./support/rich-text";
+import { shiftDay, studioToday } from "../../src/lib/field-format";
 
 // Automated a11y smoke test covering the highest-stakes public surfaces, and,
 // signed in, the four screens that write in the rich-text field (Compose, the
 // portal's message box, the plan summary and the journal draft), each scanned
-// with its editor mounted. Anything in the `disableRules` array is a
+// with its editor mounted, and a booking: its page in the portal, and its
+// sessions and panel on the owner's project page. Anything in the
+// `disableRules` array is a
 // deliberate, documented exception. Revisit each time the brand or layout
 // evolves.
 //
@@ -18,16 +22,26 @@ import { editor } from "./support/rich-text";
 //   placements manually.
 // - `region`: the carousel/marquee sections on the home page aren't
 //   wrapped in a landmark. Low-priority cleanup, not a blocker.
+//
+// A page that repeats its pieces (a booking's page, one section per session)
+// is also scanned with two best-practice rules the WCAG tags leave out:
+// `landmark-unique` (no two landmarks share a name) and `heading-order` (no
+// heading skips a level).
 
 const DISABLE_RULES = ["color-contrast", "region"];
 
 async function runAxe(
   page: import("@playwright/test").Page,
   exclude?: string,
+  also: string[] = [],
 ) {
-  let builder = new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa"])
-    .disableRules(DISABLE_RULES);
+  let builder = new AxeBuilder({ page }).options({
+    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa"] },
+    rules: Object.fromEntries([
+      ...DISABLE_RULES.map((rule) => [rule, { enabled: false }]),
+      ...also.map((rule) => [rule, { enabled: true }]),
+    ]),
+  });
   // Skip a selector's subtree — used to drop a cross-origin third-party embed
   // we don't own from the scan.
   if (exclude) builder = builder.exclude(exclude);
@@ -183,6 +197,56 @@ signedIn.describe("signed in, with the writing field's editor mounted", () => {
       await page.goto(`/admin/projects/${p.id}?tab=details`);
       const plan = await editor(page, "Plan summary");
       await expect(plan).toHaveAccessibleName("Plan summary");
+      const results = await runAxe(page);
+      expect(results.violations).toEqual([]);
+    });
+
+    // A couple's wedding and engagement session as one booking, each with a
+    // link of Julian's, so every piece of a session's section is drawn.
+    async function bookedCouple(adminRequest: import("@playwright/test").APIRequestContext, tag: string) {
+      const partner = { email: stampedAddress(`a11y ${tag} partner`), name: "Sam Lane" };
+      const wedding = await newProject(adminRequest, `A11y ${tag} wedding`, {
+        eventDate: shiftDay(studioToday(), { months: 7 }),
+        partner,
+      });
+      const engagement = await newProject(adminRequest, `A11y ${tag} engagement`, {
+        email: wedding.email,
+        serviceType: "engagements-couples",
+        partner,
+      });
+      for (const p of [wedding, engagement]) {
+        await patchProject(p.id, {
+          documents: [
+            { id: "p", type: "proposal", label: "Proposal", url: "https://links.example.com/proposal", uploadedBy: "julian" },
+          ],
+        });
+      }
+      const label = "Wedding + Engagement";
+      const id = await newBooking(adminRequest, [wedding, engagement], label);
+      return { id, label, wedding, engagement };
+    }
+
+    signedIn("a11y: a booking's page in the portal has no violations, unique landmarks and heading order included", async ({
+      adminRequest,
+      portalPage,
+    }) => {
+      const b = await bookedCouple(adminRequest, "booking page");
+      const page = await portalPage(b.wedding.email);
+      await page.goto(`/portal/bookings/${b.id}`);
+      await editor(page.getByRole("region", { name: "Messages", exact: true }), "Write to Julian");
+      const results = await runAxe(page, undefined, ["landmark-unique", "heading-order"]);
+      expect(results.violations).toEqual([]);
+    });
+
+    signedIn("a11y: a booking session's header and its booking panel on the Details tab have no violations", async ({
+      adminRequest,
+      adminPage: page,
+    }) => {
+      const b = await bookedCouple(adminRequest, "booking panel");
+      await page.goto(`/admin/projects/${b.wedding.id}?tab=details`);
+      await expect(page.getByRole("navigation", { name: `Sessions in ${b.label}` })).toBeVisible();
+      await expect(page.locator("#booking").getByLabel("Booking name")).toHaveValue(b.label);
+      await editor(page, "Plan summary");
       const results = await runAxe(page);
       expect(results.violations).toEqual([]);
     });

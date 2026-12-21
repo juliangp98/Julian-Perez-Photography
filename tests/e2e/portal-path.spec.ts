@@ -488,10 +488,11 @@ test("client next step: a stored contract or invoice opens through the file rout
   });
 });
 
-test("sign-in returns only to the projects list, a project page or one of its files", () => {
+test("sign-in returns only to the projects list, a project page, a booking page or one of a project's files", () => {
   const id = "0f0e3c1a-1111-4222-8333-444455556666";
   const key = "0123456789abcdef";
   expect(portalReturnPath(`/portal/projects/${id}`)).toBe(`/portal/projects/${id}`);
+  expect(portalReturnPath(`/portal/bookings/${id}`)).toBe(`/portal/bookings/${id}`);
   expect(portalReturnPath("/portal/dashboard")).toBe("/portal/dashboard");
   expect(portalReturnPath(`/files/${id}/${key}`)).toBe(`/files/${id}/${key}`);
   for (const bad of [
@@ -506,6 +507,15 @@ test("sign-in returns only to the projects list, a project page or one of its fi
     "/portal/verify",
     "/portal/projects/not-an-id",
     "/PORTAL/dashboard",
+    // A booking's page only by its id, as written: no other segment, query
+    // or fragment.
+    "/portal/bookings/not-an-id",
+    "/portal/bookings",
+    `/portal/bookings/${id}/`,
+    `/portal/bookings/${id}/x`,
+    `/portal/bookings/${id}?tab=links`,
+    `/portal/bookings/${id}#session-${id}`,
+    `/PORTAL/bookings/${id}`,
     // A file only by the route's own pattern.
     `/files/${id}/${key}?download=1`,
     `/files/${id}/${key}/x`,
@@ -546,6 +556,8 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   });
   const page = await portalPage(p.email);
   await page.goto(`/portal/projects/${p.id}`);
+  // A project in no booking keeps its own page.
+  await expect(page).toHaveURL(new RegExp(`/portal/projects/${p.id}$`));
   const next = page.getByRole("region", { name: "Your next step" });
   await expect(next.getByRole("heading", { name: "Book a discovery call" })).toBeVisible();
   await expect(page.getByText(/^Step 1 of 10: Inquiry$/)).toBeVisible();
@@ -1103,7 +1115,7 @@ test.describe("the partner and the Cc list in the portal", () => {
     expect(scan.violations).toEqual([]);
   });
 
-  test("a partner who is also a client sees their own projects first, each opens in its own role, and the bundle card won't join them", async ({
+  test("a partner who is also a client sees their own projects first, each opens in its own role, and grouping them into one booking is refused", async ({
     adminRequest,
     portalPage,
   }) => {
@@ -1133,17 +1145,24 @@ test.describe("the partner and the Cc list in the portal", () => {
     await expect(theirs.getByLabel("Phone")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Update your details" })).toHaveCount(0);
 
-    // The two are under different clients: the bundle card shows why, and
-    // nothing is linked.
+    // The two have different people on them: the grouping panel offers both
+    // open leads, says why they can't share a booking, and groups nothing.
     await page.goto("/portal/dashboard");
-    await page.getByRole("button", { name: "Link projects into a bundle" }).click();
     const boxes = page.getByRole("checkbox");
     await expect(boxes).toHaveCount(2);
-    for (const box of await boxes.all()) await box.check();
-    await page.getByPlaceholder("Bundle name (e.g. Wedding + Engagement)").fill("Both weddings");
-    await page.getByRole("button", { name: "Link selected" }).click();
-    await expect(page.getByText("These projects are under two different clients, so they can't be linked.")).toBeVisible();
-    await expect(page.getByText("Linked.", { exact: true })).toHaveCount(0);
+    const groupThem = page.getByRole("button", { name: "Group them", exact: true });
+    await expect(async () => {
+      for (const box of await boxes.all()) await box.check();
+      await page.getByLabel("Booking name").fill("Both weddings");
+      await expect(groupThem).toBeEnabled({ timeout: 1_000 });
+    }).toPass({ timeout: 30_000 });
+    await groupThem.click();
+    await expect(
+      page.getByText(
+        "These projects have different people on them, so they can't be grouped here. Write to me and I'll sort it out.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByText("Grouped into Both weddings.", { exact: true })).toHaveCount(0);
     expect((await readProject(own.id, "bundle_id")).bundle_id).toBeNull();
     expect((await readProject(couple.id, "bundle_id")).bundle_id).toBeNull();
   });

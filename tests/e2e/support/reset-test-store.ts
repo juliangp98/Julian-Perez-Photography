@@ -1,4 +1,34 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { putSetting, testStore } from "./test-store";
+
+// How many bookings one reset reads, and how many ids go in one filter. A
+// run clears at most this many; the next run takes the rest.
+const BOOKINGS_PER_RESET = 1000;
+const IDS_PER_FILTER = 100;
+
+// Deletes the bookings made before `cutoff` that no project names. A store
+// without the bookings table (its SQL not run yet) has nothing to clear.
+async function clearOrphanBookings(db: SupabaseClient, cutoff: string) {
+  const { data, error } = await db
+    .from("bookings")
+    .select("id")
+    .lt("created_at", cutoff)
+    .order("created_at")
+    .limit(BOOKINGS_PER_RESET);
+  if (error?.code === "PGRST205" || error?.code === "42P01") return;
+  if (error) throw new Error(`Resetting the test store failed: ${error.message}`);
+  const ids = ((data ?? []) as { id: string }[]).map((r) => r.id);
+  for (let i = 0; i < ids.length; i += IDS_PER_FILTER) {
+    const chunk = ids.slice(i, i + IDS_PER_FILTER);
+    const named = await db.from("client_records").select("bundle_id").in("bundle_id", chunk);
+    if (named.error) throw new Error(`Resetting the test store failed: ${named.error.message}`);
+    const held = new Set(((named.data ?? []) as { bundle_id: string }[]).map((r) => r.bundle_id));
+    const orphans = chunk.filter((id) => !held.has(id));
+    if (!orphans.length) continue;
+    const gone = await db.from("bookings").delete().in("id", orphans);
+    if (gone.error) throw new Error(`Resetting the test store failed: ${gone.error.message}`);
+  }
+}
 
 // Runs once before the suite (globalSetup), so once in each CI shard. With the
 // test store configured, it clears what earlier runs left behind:
@@ -16,7 +46,11 @@ import { putSetting, testStore } from "./test-store";
 //   once they're as old as the projects above;
 // - alt-text overrides saved for the e2e-only image path (/portfolio/e2e/),
 //   whatever their age: no spec reads one back, so clearing one that another
-//   shard just saved changes nothing it checks.
+//   shard just saved changes nothing it checks;
+// - bookings no project names any more, once they're as old as the projects
+//   above, after those go (a booking has no address of its own to match, and
+//   no foreign key takes it with its sessions). One a project still names is
+//   never touched, whatever its age.
 // Specs don't depend on an empty store: each creates the records it asserts on,
 // and the cron spec settles the stored AI model choice and clears the day's
 // morning-email claim itself.
@@ -34,6 +68,7 @@ export default async function resetTestStore() {
     const { error } = await step;
     if (error) throw new Error(`Resetting the test store failed: ${error.message}`);
   }
+  await clearOrphanBookings(db, cutoff);
   // The run's model choice starts as the daily job picks it from the fake
   // catalogue, so every shard's app has a fallback model from its first AI
   // request, as it had when every run shared one choice. The cron spec moves

@@ -1,12 +1,15 @@
+import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { uniqueFile } from "./support/blob";
-import { newProject, patchProject, testStore } from "./support/test-store";
+import { newBooking, readBooking } from "./support/bookings";
+import { newProject, patchProject, readProject, testStore } from "./support/test-store";
 
 // Admin project deletion (/api/admin/delete-project). Owner-gated and
 // rate-limited. The well-formed delete names an id no project has, so it
 // answers `ok: true` without removing anything, with or without a store. A
 // project's stored files going with it is checked in project-files.spec.ts;
-// the plan PDF of answers held for review going with it is checked here.
+// the plan PDF of answers held for review going with it is checked here, and
+// so is a session leaving its booking, or ending it, as it goes.
 
 test("delete-project: rejects an unauthenticated request", async ({ request }) => {
   const res = await request.post("/api/admin/delete-project", {
@@ -75,4 +78,108 @@ test("delete-project: the plan PDF of answers held for review goes with the proj
     .filter((c) => c.path === "/blob/delete")
     .flatMap((c) => (c.body?.urls as string[] | undefined) ?? []);
   expect(deletes).toEqual([held]);
+});
+
+// ── A session of a booking ──
+//
+// Deleting a session takes it out of its booking, and a booking it leaves
+// bare (no sessions, or one session and no notes) ends with it
+// (dissolve_booking). The danger zone says which before anything goes.
+
+const BOOKING = "/api/admin/booking";
+
+// Two projects of one client, made into a booking named per run, with the
+// owner's notes on it when given.
+async function twoSessions(request: APIRequestContext, tag: string, notes = "") {
+  const first = await newProject(request, `Delete ${tag} first`);
+  const second = await newProject(request, `Delete ${tag} second`, { email: first.email });
+  const label = `E2E Delete ${tag} ${Date.now()}`;
+  const bookingId = await newBooking(request, [first, second], label);
+  if (notes) await saveNotes(request, bookingId, notes);
+  return { first, second, label, bookingId };
+}
+
+async function saveNotes(request: APIRequestContext, bookingId: string, notes: string) {
+  const res = await request.post(BOOKING, { data: { action: "notes", bookingId, notes } });
+  expect(res.status(), await res.text()).toBe(200);
+}
+
+const membership = async (id: string) => readProject(id, "bundle_id, bundle_label, included_in");
+
+test.describe("deleting a session of a booking", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("one of two sessions with no notes: the other becomes a one-off and the booking ends", async ({
+    adminRequest,
+  }) => {
+    const b = await twoSessions(adminRequest, "bare");
+    const res = await adminRequest.post("/api/admin/delete-project", { data: { projectId: b.first.id } });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(await projectExists(b.first.id)).toBe(false);
+    expect(await membership(b.second.id)).toEqual({ bundle_id: null, bundle_label: null, included_in: null });
+    expect(await readBooking(b.bookingId)).toBeNull();
+  });
+
+  test("one of two sessions with notes: the booking stays, with the other session and its notes", async ({
+    adminRequest,
+  }) => {
+    const b = await twoSessions(adminRequest, "noted", "Album to follow in the spring.");
+    const res = await adminRequest.post("/api/admin/delete-project", { data: { projectId: b.first.id } });
+    expect(res.status()).toBe(200);
+    expect(await projectExists(b.first.id)).toBe(false);
+    expect(await membership(b.second.id)).toEqual({ bundle_id: b.bookingId, bundle_label: b.label, included_in: null });
+    expect(await readBooking(b.bookingId)).toMatchObject({ label: b.label, notes: "Album to follow in the spring." });
+  });
+
+  test("the danger zone says a session leaves its booking, or that the booking ends with it and its notes go", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const warning = page.locator("p").filter({ hasText: "This permanently deletes" });
+    const open = async (id: string) => {
+      await page.goto(`/admin/projects/${id}?tab=details`);
+      await page.getByRole("button", { name: "Delete project" }).click();
+      await expect(warning).toBeVisible();
+    };
+
+    // Two sessions and notes: the other session keeps the booking.
+    const kept = await twoSessions(adminRequest, "leaves", "Notes that keep it.");
+    await open(kept.first.id);
+    await expect(warning).toContainText(`It can’t be undone. It leaves ${kept.label}. Type DELETE to confirm.`);
+    await expect(warning).not.toContainText("ends with it");
+
+    // Two sessions and no notes: the booking ends, with no notes to name.
+    const bare = await twoSessions(adminRequest, "ends");
+    await open(bare.first.id);
+    await expect(warning).toContainText(`It can’t be undone. ${bare.label} ends with it. Type DELETE to confirm.`);
+    await expect(warning).not.toContainText("Its notes are deleted.");
+
+    // A one-off says nothing of a booking.
+    const single = await newProject(adminRequest, "Delete one-off");
+    await open(single.id);
+    await expect(warning).toContainText("It can’t be undone. Type DELETE to confirm.");
+  });
+
+  test("the only session of a booking with notes: the warning says the booking and its notes go, and deleting it ends the booking", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const only = await newProject(adminRequest, "Delete only session");
+    const label = `E2E Delete only ${Date.now()}`;
+    const bookingId = await newBooking(adminRequest, [only], label);
+    await saveNotes(adminRequest, bookingId, "The owner's notes on the booking.");
+
+    await page.goto(`/admin/projects/${only.id}?tab=details`);
+    await page.getByRole("button", { name: "Delete project" }).click();
+    const warning = page.locator("p").filter({ hasText: "This permanently deletes" });
+    await expect(warning).toContainText(
+      `It can’t be undone. ${label} ends with it. Its notes are deleted. Type DELETE to confirm.`,
+    );
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(page).toHaveURL(/\/admin\/projects(\?.*)?$/);
+    expect(await projectExists(only.id)).toBe(false);
+    expect(await readBooking(bookingId)).toBeNull();
+  });
 });

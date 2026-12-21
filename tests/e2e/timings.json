@@ -27,10 +27,6 @@
     "seconds": 0,
     "tests": 6
   },
-  "bundle-api.spec.ts": {
-    "seconds": 9,
-    "tests": 10
-  },
   "client-galleries.spec.ts": {
     "seconds": 1,
     "tests": 1

@@ -18,7 +18,9 @@ export function testStore(): SupabaseClient | null {
 }
 
 // Set columns on one project row directly, any column by its name
-// (plan_summary_html among them, which seedPlan writes beside its text).
+// (plan_summary_html among them, which seedPlan writes beside its text, and
+// included_in, the package that includes a booking's session). A booking's
+// own rows and its sessions' membership go through support/bookings.ts.
 export async function patchProject(id: string, columns: Record<string, unknown>) {
   const db = testStore();
   if (!db) throw new Error("The test store isn't configured (.env.test).");

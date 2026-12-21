@@ -2,19 +2,24 @@ import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { formKeyFor } from "./support/auth-secret";
+import { newBooking } from "./support/bookings";
 import { newProject, patchProject, stampedAddress } from "./support/test-store";
 import { serviceNoun } from "../../src/lib/project-name";
 
-// A6/C4 — every bundled service's questionnaire ends with the same generated
-// "Related sessions" prompt, listing the OTHER services in its bundle group.
+// Every bundled service's questionnaire ends with the same generated
+// "Related sessions" prompt, listing the other services in its bundle group.
 // To reach that final section without coupling to the exact schema, the shared
-// details are prefilled via URL and a generic filler satisfies whatever
-// required date / radio gates each intermediate section has, then advances.
-// The thank-you then offers each sibling's questionnaire with the answers it
-// also asks for carried in its address. After a trusted submit (the project's
-// key), a sibling the address has an open project for links to that project's
-// keyed form, which opens with what the project knows and carries no package;
-// after a keyless one the links are plain.
+// details are prefilled via the address and a generic filler satisfies
+// whatever required date / radio gates each intermediate section has, then
+// advances. The thank-you then offers each sibling's questionnaire with the
+// answers it also asks for carried in its address, never the package or the
+// date (each names this session's), and the page never prefills either from
+// an address, an older link's included. After a trusted submit (the
+// project's key), a sibling the address has an open project for links to
+// that project's keyed form, which opens with what the project knows; after a
+// keyless one the links are plain. On a booking's session the thank-you links
+// only the booking's other services, each to its first open session with no
+// answers, under "Your other sessions".
 
 test("questionnaire: a bundled service ends with the consistent bundle prompt", async ({
   page,
@@ -25,7 +30,6 @@ test("questionnaire: a bundled service ends with the consistent bundle prompt", 
     email: "bundle-prompt@example.com",
     phone: "(703) 555-7777",
     bookingStatus: "I'm already booked, let's plan",
-    package: "Still deciding",
   });
   await page.goto(`/questionnaire/maternity?${params.toString()}`);
 
@@ -72,7 +76,7 @@ async function siblingLink(page: Page, service: string): Promise<URL> {
   return new URL(href!, "http://localhost");
 }
 
-test("questionnaire: a keyless submit's sibling links carry the answers as before, with no project or key", async ({
+test("questionnaire: a keyless submit's sibling links carry the answers as before, with no project or key, and never the package or the date", async ({
   page,
 }) => {
   test.slow();
@@ -81,24 +85,44 @@ test("questionnaire: a keyless submit's sibling links carry the answers as befor
     email: stampedAddress("bundle keyless"),
     phone: "(703) 555-7777",
     bookingStatus: "I'm already booked, let's plan",
-    package: "Still deciding",
   });
   await page.goto(`/questionnaire/maternity?${params.toString()}`);
   const reply = await submitWalked(page);
   expect(reply).not.toHaveProperty("siblings");
+  await expect(page.getByText("Booking more than one session?", { exact: true })).toBeVisible();
 
   const link = await siblingLink(page, "newborn");
   expect(link.pathname).toBe("/questionnaire/newborn");
   expect(link.searchParams.has("project")).toBe(false);
   expect(link.searchParams.has("key")).toBe(false);
   expect(link.searchParams.get("fullName")).toBe("Bundle Keyless");
-  expect(link.searchParams.get("package")).toBe("Still deciding");
+  // The package and the date are this session's, so neither rides along.
+  expect(link.searchParams.has("package")).toBe(false);
+  expect(link.searchParams.has("eventDate")).toBe(false);
   // Contact details never ride in an address.
   expect(link.searchParams.has("email")).toBe(false);
   expect(link.searchParams.has("phone")).toBe(false);
 });
 
-test("questionnaire: after a trusted submit, the sibling the address has open links to its project's keyed form, which prefers the project's details and carries no package", async ({
+test("questionnaire: an older link carrying the package and the date prefills neither, and its other answers still prefill", async ({
+  page,
+}) => {
+  const params = new URLSearchParams({
+    fullName: "Bundle Older Link",
+    email: stampedAddress("bundle older link"),
+    phone: "(703) 555-7777",
+    bookingStatus: "I'm already booked, let's plan",
+    package: "Still deciding",
+    eventDate: "2030-05-05",
+  });
+  await page.goto(`/questionnaire/maternity?${params.toString()}`);
+  await expect(page.getByLabel("Your full name")).toHaveValue("Bundle Older Link");
+  await page.getByRole("button", { name: /Next →/ }).click();
+  await expect(page.getByLabel(/Which package are you booked into/)).toHaveValue("");
+  await expect(page.locator("input#eventDate")).toHaveValue("");
+});
+
+test("questionnaire: after a trusted submit, the sibling the address has open links to its project's keyed form, which prefers the project's details and carries no package or date", async ({
   page,
   adminRequest,
 }) => {
@@ -131,10 +155,14 @@ test("questionnaire: after a trusted submit, the sibling the address has open li
   expect(keyed.searchParams.get("key")).toBe(formKeyFor(newborn.id));
   expect(keyed.searchParams.get("fullName")).toBe(maternity.name);
   expect(keyed.searchParams.has("package")).toBe(false);
-  // A sibling with no project of the address's links as before.
+  expect(keyed.searchParams.has("eventDate")).toBe(false);
+  // A sibling with no project of the address's links as before, with neither
+  // the package nor the date either.
   const plain = await siblingLink(page, "family-portraits");
   expect(plain.searchParams.has("project")).toBe(false);
   expect(plain.searchParams.has("key")).toBe(false);
+  expect(plain.searchParams.has("package")).toBe(false);
+  expect(plain.searchParams.has("eventDate")).toBe(false);
 
   // Its page opens with the newborn project's details over the carried ones,
   // and no package, even one put in its address.
@@ -145,4 +173,71 @@ test("questionnaire: after a trusted submit, the sibling the address has open li
   await expect(page.getByLabel("Phone number")).toHaveValue("(703) 555-0123");
   await page.getByRole("button", { name: /Next →/ }).click();
   await expect(page.getByLabel(/Which package are you booked into/)).toHaveValue("");
+});
+
+test("questionnaire: after a trusted submit on a booking's session, the thank-you links each of the booking's other services to its first session with no answers, and nothing else", async ({
+  page,
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.slow();
+  const email = stampedAddress("bundle booking");
+  // Days a few years ahead, so every session stays upcoming whenever the
+  // suite runs.
+  const year = new Date().getFullYear();
+  const session = (tag: string, serviceType: string, eventDate: string) =>
+    newProject(adminRequest, `Bundle booking ${tag}`, { serviceType, eventDate, email });
+  const maternity = await session("maternity", "maternity", `${year + 4}-02-01`);
+  const newbornLater = await session("newborn later", "newborn", `${year + 5}-03-01`);
+  const newbornSoon = await session("newborn soon", "newborn", `${year + 4}-12-01`);
+  // Its bundle sibling, but answered already: no link.
+  const family = await session("family", "family-portraits", `${year + 5}-06-01`);
+  await patchProject(family.id, { questionnaire_snapshot: JSON.stringify({ fullName: family.name }) });
+  // Outside the maternity bundle, but in the booking: a link.
+  const portrait = await session("portrait", "portraiture", `${year + 5}-09-01`);
+  await newBooking(adminRequest, [maternity, newbornLater, newbornSoon, family, portrait], `E2E Bundle booking ${Date.now()}`);
+  // The address's newborn one-off, sooner than either session, outside the
+  // booking: never linked from it.
+  const outside = await session("newborn outside", "newborn", `${year + 4}-06-01`);
+
+  const params = new URLSearchParams({
+    project: maternity.id,
+    key: formKeyFor(maternity.id),
+    phone: "(703) 555-7777",
+    bookingStatus: "I'm already booked, let's plan",
+  });
+  await page.goto(`/questionnaire/maternity?${params.toString()}`);
+  await expect(page.getByLabel("Your full name")).toHaveValue(maternity.name);
+  const reply = await submitWalked(page);
+  expect(reply).toEqual({
+    ok: true,
+    attachedToProject: true,
+    siblings: {
+      newborn: { project: newbornSoon.id, key: formKeyFor(newbornSoon.id) },
+      portraiture: { project: portrait.id, key: formKeyFor(portrait.id) },
+    },
+    booking: true,
+  });
+
+  await expect(page.getByText("Your other sessions", { exact: true })).toBeVisible();
+  await expect(page.getByText("Booking more than one session?")).toHaveCount(0);
+  // The two links and no others: every one keyed, none from the bundle group
+  // outside the booking.
+  await expect(page.getByRole("link", { name: /^Continue planning your / })).toHaveCount(2);
+  const newborn = await siblingLink(page, "newborn");
+  const portraitLink = await siblingLink(page, "portraiture");
+  for (const [link, to] of [
+    [newborn, newbornSoon],
+    [portraitLink, portrait],
+  ] as const) {
+    expect(link.searchParams.get("project")).toBe(to.id);
+    expect(link.searchParams.get("key")).toBe(formKeyFor(to.id));
+    expect(link.searchParams.get("project")).not.toBe(outside.id);
+    expect(link.searchParams.get("fullName")).toBe(maternity.name);
+    expect(link.searchParams.has("package")).toBe(false);
+    expect(link.searchParams.has("eventDate")).toBe(false);
+  }
+  expect(newborn.pathname).toBe("/questionnaire/newborn");
+  expect(portraitLink.pathname).toBe("/questionnaire/portraiture");
+  await expect(page.getByRole("link", { name: /^Continue planning your family/ })).toHaveCount(0);
 });

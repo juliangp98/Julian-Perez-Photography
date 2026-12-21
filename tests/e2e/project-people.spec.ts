@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, hasTestStore, magicLinkFor, type FakeCall } from "./support/fixtures";
 import { ADMIN, ALERTS, INBOUND_DOMAIN, JULIAN, OWNER, headersOf, sentTo, toOf } from "./support/inbound";
+import { newBooking } from "./support/bookings";
 import {
   newProject,
   patchProject,
@@ -22,7 +23,9 @@ import { getQuestionnaire, missingRequired, type Field } from "../../src/lib/que
 // with the project's reply address as Reply-To and no row on the thread. Also
 // what two changes at once leave behind, and the card in the browser: each
 // change confirmed first, the server's reason shown, the fields' accessible
-// descriptions and where focus goes when a Cc address is taken off. Every
+// descriptions and where focus goes when a Cc address is taken off. On a
+// booking's sessions the partner is every session's, the refusals name the
+// session they were found on, and the Cc list stays each session's. Every
 // partner and Cc address is stamped per run. Sentry is off in the suite, so
 // its warnings aren't asserted here.
 
@@ -984,5 +987,164 @@ test.describe("the people card", () => {
     const calls = await fakes.calls("resend");
     expect(sentTo(calls, before)).toEqual([]);
     expect(sentTo(calls, now)).toEqual([]);
+  });
+});
+
+// ── A booking's sessions ──
+//
+// The sessions of a booking share one pair of addresses, so the partner is
+// every session's: set, changed or taken off on all of them in one write, or
+// on none, after the address is checked against every session's people. The
+// client's notice still goes once, on the session the change was made on,
+// and each session gets the note. The Cc list stays each session's own.
+
+const CHANGED = "The client or partner changed since this page loaded. Reload the page.";
+
+// Two projects of one client made into a booking named per run, each
+// session named per run, with the partner given seeded on both first.
+async function bookedPair(request: APIRequestContext, tag: string, opts: { partner?: string } = {}) {
+  const people = opts.partner ? { partner: { email: opts.partner } } : {};
+  const first = await newProject(request, `People ${tag} first`, people);
+  const second = await newProject(request, `People ${tag} second`, { email: first.email, ...people });
+  const stamp = Date.now();
+  const names = { first: `E2E ${tag} Wedding ${stamp}`, second: `E2E ${tag} Engagement ${stamp}` };
+  await patchProject(first.id, { project_name: names.first });
+  await patchProject(second.id, { project_name: names.second });
+  const label = `E2E People ${tag} ${stamp}`;
+  await newBooking(request, [first, second], label);
+  return { first, second, names, label };
+}
+
+test.describe("the people route on a booking's sessions", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("a partner address on another session's Cc list, or a second photographer there, is refused naming that session, and nothing is written or sent", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const b = await bookedPair(adminRequest, "Elsewhere");
+    const planner = stampedAddress("planner");
+    await seedPeople(b.second.id, { cc: [planner] });
+    const photographer = stampedAddress("photographer");
+    const granted = await adminRequest.post("/api/admin/collaborators", {
+      data: { action: "add", projectId: b.second.id, email: photographer, sendInvite: false },
+    });
+    expect(granted.status(), await granted.text()).toBe(200);
+
+    expect(await post(adminRequest, b.first.id, "set-partner", planner)).toEqual(
+      refused(`That address is on the Cc list of ${b.names.second}. Take it off there first.`),
+    );
+    expect(await post(adminRequest, b.first.id, "set-partner", photographer)).toEqual(
+      refused(`They have access as a second photographer on ${b.names.second}. Take them off there first.`),
+    );
+    expect(await stored(b.first.id)).toEqual({ partner: null, cc: [] });
+    expect(await stored(b.second.id)).toEqual({ partner: null, cc: [planner] });
+    for (const id of [b.first.id, b.second.id]) expect(await peopleNotes(id)).toEqual([]);
+    expect(sends(await fakes.calls("resend"))).toEqual([]);
+  });
+
+  test("taking the partner off clears it on every session, and is refused naming the session where that address is the client", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const partner = stampedAddress("partner");
+    const b = await bookedPair(adminRequest, "Off", { partner });
+    expect(await post(adminRequest, b.second.id, "remove-partner", partner)).toEqual(saved(null, [], "none"));
+    for (const id of [b.first.id, b.second.id]) {
+      expect(await stored(id)).toEqual({ partner: null, cc: [] });
+      expect(await peopleNotes(id)).toEqual([`Partner email removed (${partner}).`]);
+    }
+    expect(sends(await fakes.calls("resend"))).toEqual([]);
+
+    // Swapped roles: one person is the client on one session and the partner
+    // on the other, so they can't come off as the partner.
+    const other = stampedAddress("swapped");
+    const wedding = await newProject(adminRequest, "People Swapped wedding", { partner: { email: other } });
+    const engagement = await newProject(adminRequest, "People Swapped engagement", {
+      email: other,
+      partner: { email: wedding.email },
+    });
+    const engagementName = `E2E Swapped Engagement ${Date.now()}`;
+    await patchProject(engagement.id, { project_name: engagementName });
+    await newBooking(adminRequest, [wedding, engagement], `E2E People Swapped ${Date.now()}`);
+    expect(await post(adminRequest, wedding.id, "remove-partner", other)).toEqual({
+      status: 422,
+      body: { error: `${other} is the client on ${engagementName}. Change that session's client first.` },
+    });
+    expect(await stored(wedding.id)).toEqual({ partner: other, cc: [] });
+    expect(await stored(engagement.id)).toEqual({ partner: wedding.email, cc: [] });
+    for (const id of [wedding.id, engagement.id]) expect(await peopleNotes(id)).toEqual([]);
+  });
+
+  test("when the sessions' people no longer agree (one changed since it was read), the partner change answers 409 and writes nothing", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const b = await bookedPair(adminRequest, "Changed");
+    const elsewhere = stampedAddress("changed partner");
+    // Another session's partner set outside this change, after the session
+    // it's made on was read as having none.
+    await patchProject(b.second.id, { partner_email: elsewhere });
+    expect(await post(adminRequest, b.first.id, "set-partner", stampedAddress("partner"))).toEqual({
+      status: 409,
+      body: { error: CHANGED },
+    });
+    expect(await stored(b.first.id)).toEqual({ partner: null, cc: [] });
+    expect(await stored(b.second.id)).toEqual({ partner: elsewhere, cc: [] });
+    for (const id of [b.first.id, b.second.id]) expect(await peopleNotes(id)).toEqual([]);
+    expect(sends(await fakes.calls("resend"))).toEqual([]);
+  });
+
+  test("a Cc address added on one session is on that session's list alone", async ({ adminRequest }) => {
+    const b = await bookedPair(adminRequest, "Cc");
+    const planner = stampedAddress("planner");
+    expect(await post(adminRequest, b.first.id, "add-cc", planner)).toEqual(saved(null, [planner]));
+    expect(await stored(b.first.id)).toEqual({ partner: null, cc: [planner] });
+    expect(await stored(b.second.id)).toEqual({ partner: null, cc: [] });
+    expect(await peopleNotes(b.first.id)).toEqual([`Cc added: ${planner}.`]);
+    expect(await peopleNotes(b.second.id)).toEqual([]);
+  });
+});
+
+test.describe("the people card on a booking's session", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("the partner's confirms name the booking, and the partner is set and taken off on every session, with one notice filed on the session it was set on", async ({
+    adminPage: page,
+    fakes,
+  }) => {
+    const b = await bookedPair(page.request, "Card Booking");
+    const partner = stampedAddress("partner");
+    await page.goto(details(b.first.id));
+    const card = peopleCard(page);
+    await partnerField(card).fill(partner);
+    const accepted = answerConfirm(page, true);
+    await card.getByRole("button", { name: "Save partner" }).click();
+    expect(await accepted).toBe(
+      `Add ${partner} as E2E's partner on every session of ${b.label}? They get your emails from the site with E2E and can sign in to the client portal. E2E gets an email naming them.`,
+    );
+    await expect(card.getByRole("status")).toHaveText("Added. E2E was emailed about it.");
+    for (const id of [b.first.id, b.second.id]) {
+      expect(await stored(id)).toEqual({ partner, cc: [] });
+      expect(await peopleNotes(id)).toEqual([`Partner email set to ${partner}.`]);
+    }
+    // One notice to the client, on the thread of the session it was set on.
+    expect(sentTo(sends(await fakes.calls("resend")), b.first.email)).toHaveLength(1);
+    expect(await readMessages(b.first.id, "direction, kind, to_addr")).toEqual([
+      { direction: "out", kind: "update", to_addr: b.first.email },
+    ]);
+    expect(await readMessages(b.second.id, "id")).toEqual([]);
+
+    const off = answerConfirm(page, true);
+    await card.getByRole("button", { name: "Remove", exact: true }).click();
+    expect(await off).toBe(
+      `Take ${partner} off as the partner on every session of ${b.label}? They stop getting your emails and can't open the portal.`,
+    );
+    await expect(card.getByText(partner, { exact: true })).toHaveCount(0);
+    for (const id of [b.first.id, b.second.id]) {
+      expect(await stored(id)).toEqual({ partner: null, cc: [] });
+      expect(await peopleNotes(id)).toEqual([`Partner email set to ${partner}.`, `Partner email removed (${partner}).`]);
+    }
+    expect(sends(await fakes.calls("resend"))).toHaveLength(1);
   });
 });
