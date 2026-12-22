@@ -35,6 +35,7 @@ import {
   startThread,
   VERIFIED,
 } from "./support/inbound";
+import { newBooking } from "./support/bookings";
 import { GMAIL_AUTOMATIC_DETAIL, gmailKey } from "../../src/lib/email/gmail-match";
 import { mailHash } from "../../src/lib/email/inbound";
 import { visibleToClient } from "../../src/lib/message-visibility";
@@ -642,6 +643,47 @@ test.describe("Julian's mail from Gmail", () => {
     await addMessage(pb.id, { direction: "out", kind: "compose", subject: "Venue walkthrough" });
     expect((await fileTo(planner, "Re: Venue walkthrough"))?.project_id).toBe(pb.id);
     expect(await fileTo(planner, "Hello")).toBeNull();
+  });
+
+  // Edge row: Julian's Gmail send to the client with no thread ids.
+  test("on a booking, a send to the client with no thread ids files on the current session, not the one updated last", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const a = await newProject(adminRequest, "gmail booking current", { eventDate: "2027-03-06" });
+    const b = await newProject(adminRequest, "gmail booking later", { email: a.email, eventDate: "2027-09-04" });
+    await newBooking(adminRequest, [a, b], "E2E Gmail booking");
+    await patchProject(b.id, { updated_at: new Date(Date.now() + 60_000).toISOString() });
+    // The later session's own subject doesn't pull it there: the booking's
+    // sessions are one candidate.
+    await addMessage(b.id, { direction: "out", kind: "compose", subject: "Wedding day plans" });
+
+    const sent = mail("Re: Wedding day plans");
+    const [copy] = await gmailSend(fakes, sent, [a.email]);
+    await fileCopy(adminRequest, copy);
+    expect((await rowOf(sent.gmailId))?.project_id).toBe(a.id);
+  });
+
+  // Edge row: the same planner through Gmail filing (Julian's send to them).
+  test("a send to a planner on two sessions' Cc lists files on the current one of those two, never the booking's current session", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const planner = stampedAddress("gmail booking planner");
+    const a = await newProject(adminRequest, "gmail list delivered", { eventDate: "2027-02-06", cc: [planner] });
+    const b = await newProject(adminRequest, "gmail list planning", { email: a.email, eventDate: "2027-06-05", cc: [planner] });
+    // The booking's current session, with the planner on no list of it.
+    const c = await newProject(adminRequest, "gmail list unlisted", { email: a.email, eventDate: "2027-01-09" });
+    await newBooking(adminRequest, [a, b, c], "E2E Gmail list booking");
+    await patchProject(a.id, { status: "delivered", updated_at: new Date(Date.now() + 60_000).toISOString() });
+    await patchProject(b.id, { status: "planning" });
+    await patchProject(c.id, { status: "planning" });
+
+    // No subject matches: two one-offs' lists would be anyone's guess.
+    const sent = mail("The floor plan");
+    const [copy] = await gmailSend(fakes, sent, [planner]);
+    await fileCopy(adminRequest, copy);
+    expect((await rowOf(sent.gmailId))?.project_id).toBe(b.id);
   });
 
   test("a planner on one list and another project's client: the first copy that matches places the row, the other added", async ({

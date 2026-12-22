@@ -7,20 +7,31 @@
 // either way. Nothing is ever sent in answer. Each outcome names its reason
 // for the Worker's log. Server-only.
 //
-// The project, after the filing address and the Message-IDs it answers (a
-// row's own, the id Julian's Gmail holds for it, or any copy of his mail from
-// Gmail, read where the row is now, so a reply follows a moved message): the
-// sender's open project, their own before one they're the partner on; then a
-// project whose client or partner is copied in (an open project whose Cc list
-// holds the sender before any other, and never by the sender's own address);
-// then the project whose Cc list holds the sender, when exactly one open one
-// does (or, with none open, exactly one lost one); then the sender's newest
-// project of any status, their own before one they're the partner on.
-// Someone on several open Cc lists, or only on closed projects' lists, isn't
-// filed (cc-list), and someone on a Cc list is never a new inquiry. A sender
-// whose address isn't a plain one (plainAddress) is never looked up itself:
-// it files only by the filing address, a Message-ID, or a client or partner
-// it copies in, and otherwise never starts anything (no-sender).
+// The project, after the filing address and the Message-IDs it answers (its
+// In-Reply-To alone first, so a reply files on the session it answers, then
+// any of them; each a row's own, the id Julian's Gmail holds for it, or any
+// copy of his mail from Gmail, read where the row is now, so a reply follows
+// a moved message): the sender's open project, their own before one they're
+// the partner on; then a project whose client or partner is copied in (an
+// open project whose Cc list holds the sender before any other, and never by
+// the sender's own address); then the project whose Cc list holds the
+// sender, when exactly one open one does (or, with none open, exactly one
+// lost one); then the sender's newest project of any status, their own before
+// one they're the partner on. Someone on several open Cc lists, or only on
+// closed projects' lists, isn't filed (cc-list), and someone on a Cc list is
+// never a new inquiry. A sender whose address isn't a plain one
+// (plainAddress) is never looked up itself: it files only by the filing
+// address, a Message-ID, or a client or partner it copies in, and otherwise
+// never starts anything (no-sender).
+//
+// A booking's sessions count as one project wherever someone's open project
+// or a Cc list chooses (collapseForFiling in src/lib/email/gmail-filing.ts,
+// as Gmail filing takes them): the current one of the sessions that matched,
+// so mail with no ids files on where the booking stands rather than on the
+// session updated last. On the Cc lists that is the current one of the
+// sessions whose list holds the sender, never of the whole booking, so a
+// planner never reads as a stranger where the mail files, and a booking's
+// lists count as one list.
 
 import "server-only";
 import { createHash } from "node:crypto";
@@ -39,12 +50,11 @@ import {
 import {
   findProjectByMessageIds,
   findProjectByReplyToken,
-  getThreadProject,
   hasMailRow,
+  listThreadSessions,
   newestThreadProjectFor,
   openThreadProjectFor,
   recordMessage,
-  threadProjectForSender,
   type MessageAttachment,
   type ThreadProject,
 } from "@/lib/messages";
@@ -76,8 +86,10 @@ import {
 import { capReached, inquiryProblem, INQUIRY_CAP } from "./inquiry-filter";
 import { cleanMailHtml } from "./mail-html";
 import { studioMatch } from "./email-helpers";
+import { collapseForFiling, listedProjects } from "./gmail-filing";
+import { rankForFiling } from "./gmail-match";
 import { ownerAddress } from "./notify";
-import { isCouple, projectPeople } from "@/lib/project-people";
+import { isCouple, personFor, projectPeople } from "@/lib/project-people";
 
 export type DirectMail = {
   // The sender's address, and their name as the site keeps it.
@@ -207,6 +219,25 @@ const inquiryText = (mail: DirectMail) => (stripQuoted(mail.text) || mail.text).
 const UNVERIFIED = "The sender couldn't be verified, so it's only shown to you.";
 const TOO_LARGE = "Over 4 MB, so only its text is kept here. The whole email, attachments included, is in your Gmail.";
 
+// The route the filing's reads are reported under.
+const ROUTE = "email/direct";
+
+// Someone's open project (openThreadProjectFor: their own, then one they're
+// the partner on, their lost leads after), or, when it is a booking's
+// session, the current one of the booking's sessions they are the client or
+// the partner on and that mail still finds (rankForFiling), taken as one at
+// its place (collapseForFiling). Null when they have none.
+async function openSession(address: string): Promise<ThreadProject | null> {
+  const first = await openThreadProjectFor(address);
+  if (!first?.bundleId) return first;
+  const theirs = (await listThreadSessions(first.bundleId)).flatMap((s) => {
+    const role = s.id === first.id ? undefined : personFor(address, projectPeople(s));
+    return role === "client" || role === "partner" ? [{ ...s, matchedBy: role }] : [];
+  });
+  if (!theirs.length) return first;
+  return (await collapseForFiling([first, ...rankForFiling(theirs)], ROUTE))[0] ?? first;
+}
+
 export async function fileDirectMail(mail: DirectMail): Promise<DirectOutcome> {
   const settings = await getSiteSettings();
   const recipients = [...mail.to, ...mail.cc];
@@ -233,12 +264,16 @@ export async function fileDirectMail(mail: DirectMail): Promise<DirectOutcome> {
   if (thread?.mode === "log") project = await findProjectByReplyToken(thread.token);
   if (!project) {
     const ids = [...messageIds(mail.inReplyTo), ...messageIds(mail.references).slice(-20)];
-    project = await findProjectByMessageIds(ids);
+    project = await findProjectByMessageIds(ids, { first: mail.inReplyTo });
   }
-  // The sender's open project: their own, then one they're the partner on.
-  if (!project) project = await openThreadProjectFor(mail.from);
-  // The sender's place on Cc lists, read once for the steps below.
+  // The sender's open project: their own, then one they're the partner on;
+  // on a booking, the current one of its sessions that are theirs.
+  if (!project) project = await openSession(mail.from);
+  // The sender's place on Cc lists, read once for the steps below, and the
+  // open lists' projects, read once when a step asks.
   const lists = project ? undefined : await ccProjectsFor(mail.from);
+  let openRead: Promise<ThreadProject[]> | undefined;
+  const openListed = () => (openRead ??= listedProjects(lists?.open ?? []));
   // The addresses copied in that may be a project's client or partner: not
   // the studio's, and not the sender's own, which is looked up as the
   // sender's (copied in, a past client's own address would find their closed
@@ -247,24 +282,29 @@ export async function fileDirectMail(mail: DirectMail): Promise<DirectOutcome> {
   if (!project && lists?.open.length && copied.length && recipients.length <= 5) {
     // Someone on an open project's Cc list writing with that project's client
     // or partner copied in: that project, where the couple may see it, over
-    // any other project of the client's.
-    const listed = await Promise.all(lists.open.map((id) => getThreadProject(id)));
-    project = listed.find((p) => !!p && copied.some((r) => isCouple(r, projectPeople(p)))) ?? null;
+    // any other project of the client's. On a booking, the current one of its
+    // sessions whose list holds the sender.
+    const theirs = (await openListed()).filter((p) => copied.some((r) => isCouple(r, projectPeople(p))));
+    project = (await collapseForFiling(theirs, ROUTE))[0] ?? null;
   }
   if (!project && recipients.length <= 5) {
     // Someone writing with a project's client or partner copied in: on that
     // project's thread, for Julian only.
     for (const r of copied) {
-      project = await threadProjectForSender(r);
+      project = (await openSession(r)) ?? (await newestThreadProjectFor(r));
       if (project) break;
     }
   }
   // The sender's place on Cc lists: one open project's list, or, with none
-  // open, one lost one's. On several open lists it's anyone's guess.
-  if (!project && lists && lists.open.length > 1) return { filed: false, reason: "cc-list" };
-  if (!project && lists) {
-    const only = lists.open.length === 1 ? lists.open[0] : lists.lost.length === 1 ? lists.lost[0] : undefined;
-    if (only) project = await getThreadProject(only);
+  // open, one lost one's, a booking's sessions' lists counting as one. On
+  // several open lists it's anyone's guess.
+  if (!project && lists && (lists.open.length || lists.lost.length)) {
+    const listed = await collapseForFiling(
+      lists.open.length ? await openListed() : await listedProjects(lists.lost),
+      ROUTE,
+    );
+    if (listed.length === 1) project = listed[0];
+    else if (lists.open.length > 1) return { filed: false, reason: "cc-list" };
   }
   // A past client's note: their newest project of any status, their own
   // before one they're the partner on.

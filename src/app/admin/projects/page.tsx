@@ -67,7 +67,10 @@ function nextLine(r: ClientRecordFull, today: string): string | null {
 
 function ProjectCard({ r, today }: { r: BoardRow; today: string }) {
   const next = nextLine(r, today);
-  const contact = contactLine(r.lastInAt, r.lastOutAt, today);
+  // On a booking's session, the booking's last contact, the same on each of
+  // its sessions' cards.
+  const last = r.booking ?? r;
+  const contact = contactLine(last.lastInAt, last.lastOutAt, today);
   const group = groupLabel(r);
   return (
     <Panel className="hover:border-foreground transition">
@@ -109,15 +112,17 @@ export default async function AdminProjectsPage({
   const serviceFilter = sp.service ?? "";
 
   const [clients, catalog] = await Promise.all([listClients(), getServices()]);
-  // Each project with its booking. A failed read of the bookings leaves the
-  // board as it was before them, with no pills.
+  const today = studioToday();
+  // Each project with its booking, and each booking's session with the
+  // booking's last contact as of today (the day Today's rows are worked out
+  // for). A failed read of the bookings leaves the board as it was before
+  // them: no pills, and each card and Today row reading its own contact.
   let all: BoardRow[] = clients;
   try {
-    all = await attachBookings(clients, "admin/projects");
+    all = await attachBookings(clients, "admin/projects", { today });
   } catch (err) {
     Sentry.captureException(err, { tags: { route: "admin/projects", stage: "bookings" }, level: "warning" });
   }
-  const today = studioToday();
 
   // Today: what needs the owner now, from every project, whatever the filters.
   const rows = todayListFor(all, catalog, today);

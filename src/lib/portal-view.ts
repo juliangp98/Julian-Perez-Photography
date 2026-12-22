@@ -11,10 +11,12 @@
 // own read of the project (getThreadProject), which holds the Cc list the
 // portal's projection never carries; the list is used only to choose and
 // label the rows, on the server. On a booking each session's thread is read
-// the same way and the rows merged (bookingThreadItems). Which links in the
-// thread and the plan are the site's own (siteLinkWords) is worked out here
-// too, from the record, the Studio's links and the request's origin, as the
-// owner's page does. Server-only.
+// the same way and the rows merged (bookingThreadItems), each session's
+// answers to a people notice judged against the notices of every session
+// with its pair of addresses. Which links in the thread and the plan are the
+// site's own (siteLinkWords) is worked out here too, from the record, the
+// Studio's links and the request's origin, as the owner's page does.
+// Server-only.
 
 import "server-only";
 import { headers } from "next/headers";
@@ -26,7 +28,14 @@ import {
   type PortalViewer,
   type PortalViewerRole,
 } from "@/lib/clients";
-import { getThreadProject, listProjectMessages, listSentEmails, type ClientMessage } from "@/lib/messages";
+import {
+  getThreadProject,
+  listProjectMessages,
+  listSentEmails,
+  listThreadRowsOf,
+  type ClientMessage,
+} from "@/lib/messages";
+import { CLIENT_VISIBLE, peopleNotices, type PeopleNotices } from "@/lib/message-visibility";
 import { projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { studioAddresses } from "@/lib/email/email-helpers";
 import { shootStage, type StageProject } from "@/lib/client-status";
@@ -70,15 +79,38 @@ export async function portalStageFacts(
 // The couple's thread on a project: its people as the thread reads them (the
 // client, the partner, the Cc list and the second photographers), or, when
 // that read finds no project, the record's own (the client and the partner,
-// with no Cc list), and the rows the reader may see. For the partner, the
-// client's answers to the people notices stay out (listProjectMessages).
+// with no Cc list), and the rows the reader may see. An answer to a people
+// notice stays out of the other one's view (listProjectMessages): the notices
+// are `notices` when given (a booking's, bookingNotices), else the project's
+// own.
 async function coupleThread(
   record: ClientRecordSafe,
   as: PortalViewer["as"],
+  notices?: PeopleNotices,
 ): Promise<{ people: ProjectPeople; messages: ClientMessage[] }> {
   const people = projectPeople((await getThreadProject(record.id)) ?? record);
-  const messages = await listProjectMessages(record.id, { clientView: { people, viewer: as }, html: true });
+  const messages = await listProjectMessages(record.id, {
+    clientView: { people, viewer: as, ...(notices ? { notices } : {}) },
+    html: true,
+  });
   return { people, messages };
+}
+
+// The people notices each of a booking's sessions reads its answers against
+// (peopleNotices), by session id: those sent on any of the sessions with its
+// pair of addresses (sameBooking), from the rows the couple may see, so an
+// answer on one session to a notice sent on another stays out of the other
+// one's view too. One read of the sessions' rows. Empty with fewer than two
+// sessions: one alone reads its own rows' notices, as a one-off does.
+async function bookingNotices(records: readonly ClientRecordSafe[]): Promise<Map<string, PeopleNotices>> {
+  if (records.length < 2) return new Map();
+  const rows = (await listThreadRowsOf(records.map((r) => r.id))).filter((r) => CLIENT_VISIBLE.includes(r.status));
+  return new Map(
+    records.map((record) => {
+      const pair = new Set(sameBooking(record, records).map((s) => s.id));
+      return [record.id, peopleNotices(rows.filter((r) => !!r.projectId && pair.has(r.projectId)))];
+    }),
+  );
 }
 
 // The address a page was asked for at ("https://host"), for the links it
@@ -201,13 +233,15 @@ export async function clientViewProps(record: ClientRecordSafe, viewerRole: Port
 
 // A booking's thread as one of the couple reads it: each session's rows and
 // events (coupleThread, threadEvents), each in the reader's own role on that
-// session, tagged with the session and, with two or more sessions, its name,
-// and merged by time (mergedThreadItems). Also each session's people, for
-// naming its rows.
+// session, against the notices of the sessions with its pair
+// (bookingNotices), tagged with the session and, with two or more sessions,
+// its name, and merged by time (mergedThreadItems). Also each session's
+// people, for naming its rows.
 export async function bookingThreadItems(
   sessions: readonly { record: ClientRecordSafe; as: MatchedBy; name?: string }[],
 ): Promise<{ items: ThreadItem[]; people: Map<string, ProjectPeople> }> {
-  const threads = await Promise.all(sessions.map((s) => coupleThread(s.record, s.as)));
+  const notices = await bookingNotices(sessions.map((s) => s.record));
+  const threads = await Promise.all(sessions.map((s) => coupleThread(s.record, s.as, notices.get(s.record.id))));
   const named = sessions.length >= 2;
   return {
     items: mergedThreadItems(

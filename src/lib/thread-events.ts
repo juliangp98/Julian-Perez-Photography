@@ -14,7 +14,7 @@
 import type { ClientDocumentEntry, ClientRecordFull } from "./clients";
 import { statusMoves } from "./client-status";
 import { clientFirst, partnerFirst } from "./email/thread-mail";
-import { studioDayEnd, studioDayOf } from "./field-format";
+import { normalizeEmail, studioDayEnd, studioDayOf } from "./field-format";
 import { documentType, documentTypeLabel, statusTitle } from "./labels";
 import type { ClientMessage } from "./messages";
 
@@ -53,6 +53,26 @@ function labelOf(d: EventDocument): string {
 // The first letter of a line in capitals, for a name that fell back to an
 // address or to "the client".
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+// A booking's session as the owner's thread reads its events: the couple as
+// the session the thread is read from has them (`asked`), so one person reads
+// one way on every row. Who is the client can differ between a booking's
+// sessions; where it does, whose upload each document was is turned to match.
+export function asCoupleOf<R extends ThreadEventsRecord>(session: R, asked: ThreadEventsRecord): R {
+  const same = (a?: string, b?: string) => !!a && !!b && normalizeEmail(a) === normalizeEmail(b);
+  const swapped = same(session.email, asked.partnerEmail) && !same(session.email, asked.email);
+  const other = { client: "partner", partner: "client" } as const;
+  return {
+    ...session,
+    email: asked.email,
+    clientName: asked.clientName,
+    partnerEmail: asked.partnerEmail,
+    partnerName: asked.partnerName,
+    ...(swapped
+      ? { documents: session.documents?.map((d) => (d.uploadedAs ? { ...d, uploadedAs: other[d.uploadedAs] } : d)) }
+      : {}),
+  };
+}
 
 // The events on a project's thread for one reader, oldest first.
 //   - A document with its upload time (uploadedAt): Julian's (uploadedBy

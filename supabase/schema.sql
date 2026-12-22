@@ -525,6 +525,10 @@ create table if not exists bookings (
 );
 alter table bookings enable row level security;
 
+-- What an AI tool worked out for a booking, by kind (today the thread
+-- summary across its sessions). Owner-only, like the rest of the row.
+alter table bookings add column if not exists ai_results jsonb not null default '{}'::jsonb;
+
 -- A session a booking's package includes ("Included in <package>"), naming
 -- that package. Never written into package, which stays the session's own.
 -- Kept as written while the session is in the booking, and cleared when it
@@ -610,7 +614,9 @@ $$;
 
 -- Ends a booking left bare: no sessions, or one session and no notes. Every
 -- session counts, closed ones included. A session it releases loses
--- bundle_id, bundle_label and included_in. Answers whether it ended.
+-- bundle_id, bundle_label and included_in, and the thread summary it saved
+-- before it joined, so its next summary reads its own thread afresh.
+-- Answers whether it ended.
 create or replace function dissolve_booking(p_booking uuid)
 returns boolean language plpgsql as $$
 declare v_notes text; v_left int;
@@ -620,7 +626,8 @@ begin
   select count(*) into v_left from client_records r where r.bundle_id = p_booking;
   if v_left = 0 or (v_left = 1 and btrim(v_notes) = '') then
     update client_records r
-      set bundle_id = null, bundle_label = null, included_in = null, updated_at = now()
+      set bundle_id = null, bundle_label = null, included_in = null,
+        ai_results = coalesce(r.ai_results, '{}'::jsonb) - 'thread-summary', updated_at = now()
       where r.bundle_id = p_booking;
     delete from bookings b where b.id = p_booking;
     return true;
@@ -629,8 +636,9 @@ begin
 end
 $$;
 
--- Takes one session out of its booking (it loses bundle_id, bundle_label
--- and included_in), then ends the booking if that left it bare. 'missing'
+-- Takes one session out of its booking (it loses bundle_id, bundle_label,
+-- included_in and the thread summary it saved before it joined), then ends
+-- the booking if that left it bare. 'missing'
 -- when the session isn't in that booking; 'last', writing nothing, when
 -- p_keep_one is set (the portal) and it is the booking's only session.
 create or replace function leave_booking(p_id uuid, p_booking uuid, p_keep_one boolean default false)
@@ -646,7 +654,8 @@ begin
     return query select 'last'::text, false; return;
   end if;
   update client_records r
-    set bundle_id = null, bundle_label = null, included_in = null, updated_at = now()
+    set bundle_id = null, bundle_label = null, included_in = null,
+      ai_results = coalesce(r.ai_results, '{}'::jsonb) - 'thread-summary', updated_at = now()
     where r.id = p_id and r.bundle_id = p_booking;
   return query select 'left'::text, dissolve_booking(p_booking);
 end
@@ -824,6 +833,19 @@ begin
 end
 $$;
 
+-- Saves one kind of a booking's AI results without touching the others
+-- (save_ai_result's twin). False when the booking is gone, with nothing
+-- saved.
+create or replace function save_booking_ai_result(p_id uuid, p_kind text, p_result jsonb)
+returns boolean language plpgsql as $$
+begin
+  update bookings
+  set ai_results = jsonb_set(coalesce(ai_results, '{}'::jsonb), array[p_kind], p_result)
+  where id = p_id;
+  return found;
+end
+$$;
+
 revoke execute on function booking_pair(text, text) from public, anon, authenticated;
 revoke execute on function join_booking(uuid, text, uuid[]) from public, anon, authenticated;
 revoke execute on function dissolve_booking(uuid) from public, anon, authenticated;
@@ -833,6 +855,7 @@ revoke execute on function rename_booking(uuid, text) from public, anon, authent
 revoke execute on function add_booking_session(uuid, uuid, jsonb) from public, anon, authenticated;
 revoke execute on function replace_booking_address(uuid, text, text) from public, anon, authenticated;
 revoke execute on function backfill_bookings(uuid[]) from public, anon, authenticated;
+revoke execute on function save_booking_ai_result(uuid, text, jsonb) from public, anon, authenticated;
 grant execute on function booking_pair(text, text) to service_role;
 grant execute on function join_booking(uuid, text, uuid[]) to service_role;
 grant execute on function dissolve_booking(uuid) to service_role;
@@ -842,6 +865,7 @@ grant execute on function rename_booking(uuid, text) to service_role;
 grant execute on function add_booking_session(uuid, uuid, jsonb) to service_role;
 grant execute on function replace_booking_address(uuid, text, text) to service_role;
 grant execute on function backfill_bookings(uuid[]) to service_role;
+grant execute on function save_booking_ai_result(uuid, text, jsonb) to service_role;
 
 select * from backfill_bookings();
 

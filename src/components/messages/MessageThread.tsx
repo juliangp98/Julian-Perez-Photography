@@ -1,9 +1,11 @@
 import { formatDateTime } from "@/lib/field-format";
 import type { ClientMessage, MessageKind, MessageStatus } from "@/lib/messages";
+import { bookingPair, samePair } from "@/lib/bookings";
 import type { MoveTarget } from "@/lib/clients";
 import type { SiteWords } from "@/lib/rich-text";
 import {
   addressOf,
+  askedPeople,
   canConfirm,
   canMove,
   canRelease,
@@ -15,12 +17,14 @@ import {
   moveNoun,
   movesTo,
   needsAttention,
+  peopleAt,
   recipientLabels,
   recipientTitle,
   releaseTarget,
   senderLabel,
   visibleToClient,
   WENT_OUT,
+  type PeopleFor,
 } from "@/lib/message-visibility";
 import type { ThreadItem } from "@/lib/thread-events";
 import { firstName } from "@/lib/project-name";
@@ -71,6 +75,18 @@ import ThreadStatus from "./ThreadStatus";
 // (movesTo, from the owner's `targets`), and mail someone sent here also New
 // project (canStartProject). What those actions did shows on one status line
 // above the thread (ThreadStatus), which outlasts the refresh.
+//
+// On a booking's session the owner's thread holds every session's rows
+// whose pair is the page's (listBookingMessages in
+// src/lib/booking-thread.ts), with `owner.people` a RowPeople: each row is
+// judged, its links read and its Cc and second photographers named by its
+// own session's people, while the client and the partner are named by the
+// page's session's (so a person whose role differs by session carries one
+// name throughout). Confirm, Release and Move act on the row's own session,
+// Move's list leaves that session out, and moving within the booking keeps
+// an answer to the row's alert going (`bookingId`, MoveTarget's). Reply
+// opens Compose on the session that holds the answer (`replyHref`) when
+// it's another session.
 //
 // The couple see only what passed between them (the server already filters
 // that), with no actions and no badges: "You" on the reader's own rows, the
@@ -134,7 +150,7 @@ type People = Pick<ThreadPeople, "client" | "partner" | "cc"> & Partial<Pick<Thr
 
 // Who a held message's confirm button names: the client's or the partner's
 // first name, a second photographer's name or address, a Cc person's
-// address.
+// address (`people` as the owner's thread names them, namedBy).
 function heldSender(m: ClientMessage, people: ThreadPeople): string {
   const from = addressOf(m.fromAddr ?? "");
   const role = personFor(from, people);
@@ -159,6 +175,13 @@ function ownerSender(m: ClientMessage, people: People, clientLabel: string): str
   const from = addressOf(m.fromAddr ?? "");
   if (role === "cc") return `${from} (Cc)`;
   return from.includes("@") ? from : senderLabel(m.fromAddr);
+}
+
+// The people the owner's thread names a row by: its own session's Cc list and
+// second photographers, with the client and the partner as the page's
+// session has them (`asked`), so one person reads one way on every row.
+function namedBy<P extends People>(row: P, asked: Pick<ThreadPeople, "client" | "partner">): P {
+  return { ...row, client: asked.client, partner: asked.partner };
 }
 
 // Who wrote an incoming row, as one of the couple reads it: "You" for their
@@ -222,32 +245,58 @@ export default function MessageThread({
   // A thread of several projects: each row's project's words, in place of
   // `words`.
   wordsOf?: (projectId: string) => SiteWords | undefined;
-  // For the owner's view: the project, its people (the client, the partner,
-  // the Cc list and the second photographers) and the time the page was
-  // drawn, for the release and confirm buttons and the badges, and the
-  // projects a message can move to (listMoveTargets; Move shows only when
-  // they were read).
-  owner?: { projectId: string; people: ThreadPeople; now: number; targets?: MoveTarget[] };
+  // For the owner's view: the page's project, its people (the client, the
+  // partner, the Cc list and the second photographers; on a booking's
+  // thread a RowPeople, each row's session's) and the time the page was
+  // drawn, for the release and confirm buttons and the badges; the projects
+  // a message can move to (readMoveTargets; Move shows only when they were
+  // read); on a booking's session the booking's id (`bookingId`), and the
+  // address of Compose on the session that holds the answer when it isn't
+  // this one (`replyHref`).
+  owner?: {
+    projectId: string;
+    people: PeopleFor<ThreadPeople>;
+    now: number;
+    targets?: MoveTarget[];
+    bookingId?: string;
+    replyHref?: string;
+  };
 }) {
-  const onePeople: People = owner?.people ?? peopleProp ?? { client: { email: clientEmail ?? "" } };
+  // The page's session's people, which name the client and the partner on
+  // the owner's thread.
+  const asked = owner ? askedPeople(owner.people) : undefined;
+  const onePeople: People = asked ?? peopleProp ?? { client: { email: clientEmail ?? "" } };
   // A row's people and words: its own project's on a thread of several.
-  const peopleAt = (projectId?: string) => (projectId && peopleOf?.(projectId)) || onePeople;
+  const rowPeople = (m: ClientMessage, projectId?: string): People =>
+    owner ? peopleAt(owner.people, m) : (projectId && peopleOf?.(projectId)) || onePeople;
   const wordsAt = (projectId?: string) => (projectId && wordsOf ? wordsOf(projectId) : wordsProp);
   // Whether the couple's view has the people to draw a To and Cc line from.
   const peopleGiven = !!peopleProp || !!peopleOf;
-  // Every target as the Move list shows it, once, for the rows that can go
-  // anywhere; a portal post or an inquiry gets its writer's alone.
+  // The projects a row can move to: never its own session, and for a portal
+  // post or an inquiry its writer's alone. A target in the page's booking
+  // with the page's pair of addresses is marked: an answer to the row's alert
+  // still goes once it's there (movedTo in src/lib/email/relay.ts).
   const targets = owner?.targets;
-  const everywhere: MoveOption[] | undefined = targets?.map((t) => ({ id: t.id, label: t.label }));
-  const moveOptions = (m: ClientMessage): MoveOption[] => {
-    const fits = (targets ?? []).filter((t) => movesTo(m, t));
-    return everywhere && fits.length === everywhere.length ? everywhere : fits.map((t) => ({ id: t.id, label: t.label }));
-  };
+  const pair = bookingPair(asked?.client.email, asked?.partner?.email);
+  const moveOptions = (m: ClientMessage): MoveOption[] =>
+    (targets ?? [])
+      .filter((t) => t.id !== m.projectId && movesTo(m, t))
+      .map((t) => ({
+        id: t.id,
+        label: t.label,
+        ...(owner?.bookingId && t.bookingId === owner.bookingId && samePair(bookingPair(t.email, t.partnerEmail), pair)
+          ? { inBooking: true }
+          : {}),
+      }));
   // The newest message shown starts open.
   const newestId = items.find((item) => item.type === "message")?.message.id;
 
   const row = (m: ClientMessage, projectId?: string, session?: string) => {
-    const people = peopleAt(projectId);
+    const people = rowPeople(m, projectId);
+    // How the owner's thread names this row's people (namedBy).
+    const named = asked ? namedBy(people, asked) : people;
+    // The session the row is on, which its actions post.
+    const on = m.projectId || owner?.projectId || "";
     const words = wordsAt(projectId);
     const fromStudio = m.direction === "out";
     // Incoming mail the couple's portal doesn't show, and his own mail
@@ -263,7 +312,7 @@ export default function MessageThread({
         : "Julian"
       : viewer === "client"
         ? coupleSender(m, people, viewerEmail)
-        : ownerSender(m, people, clientLabel);
+        : ownerSender(m, named, clientLabel);
     // The couple's view draws the line once it's given the project's
     // people, so a name is never read from a client-only stand-in.
     const recipients =
@@ -271,19 +320,21 @@ export default function MessageThread({
         ? recipientLabels(
             m.toAddr,
             m.ccAddr,
-            people,
+            named,
             viewer === "owner" ? "owner" : { email: viewerEmail ?? "" },
             studio,
             recipientTitle(m.kind),
           )
         : undefined;
+    // Release, Confirm and the badge, each judged on the row's own session
+    // (by its people, and against the session it's on).
     const target = owner && fromStudio && m.kind === "relay" ? releaseTarget(m, owner.people, studio) : undefined;
     const status = STATUS[m.status];
-    const releasable = !!owner && canRelease(m, owner.now, owner.people, owner.projectId);
+    const releasable = !!owner && canRelease(m, owner.now, owner.people);
     const confirmable = !!owner && canConfirm(m, owner.people);
     // A status that needs the owner is drawn as a Badge in place of its
     // muted label, so it never shows twice.
-    const attention = !!owner && needsAttention(m, owner.people, owner.now, owner.projectId);
+    const attention = !!owner && needsAttention(m, owner.people, owner.now);
     const isReply = !!owner && replyId === m.id;
     const body = messageBody(m, words);
     const when = formatDateTime(m.sentAt);
@@ -324,29 +375,29 @@ export default function MessageThread({
             while the row can be released or confirmed. */}
         {viewer === "owner" && owner && target && (
           <ReleaseHeldReply
-            projectId={owner.projectId}
+            projectId={on}
             messageId={m.id}
-            who={peopleNames(owner.people, target.to, target.cc)}
+            who={peopleNames(named, target.to, target.cc)}
             notTo={target.notTo}
             active={releasable}
           />
         )}
         {viewer === "owner" && owner && !fromStudio && CONFIRMABLE_KINDS.includes(m.kind) && (
           <ConfirmHeldMessage
-            projectId={owner.projectId}
+            projectId={on}
             messageId={m.id}
-            who={heldSender(m, owner.people)}
+            who={heldSender(m, { ...named, photographers: named.photographers ?? [] })}
             active={confirmable}
           />
         )}
         {viewer === "owner" && isReply && (
           <div className="mt-3">
-            <ReplyButton />
+            <ReplyButton href={owner?.replyHref} />
           </div>
         )}
         {viewer === "owner" && owner && targets && canMove(m) && (
           <MoveMessage
-            projectId={owner.projectId}
+            projectId={on}
             messageId={m.id}
             noun={moveNoun(m.kind)}
             targets={moveOptions(m)}

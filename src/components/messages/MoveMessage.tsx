@@ -6,8 +6,9 @@ import FormStatus from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
 import { useThreadStatus } from "./ThreadStatus";
 
-// A project a message can move to, as the Move list shows it.
-export type MoveOption = { id: string; label: string };
+// A project a message can move to, as the Move list shows it, and whether
+// it's another session of the booking the message is on (`inBooking`).
+export type MoveOption = { id: string; label: string; inBooking?: boolean };
 
 // Moves one message on Julian's view of a thread to another project, or
 // starts a new project from it (/api/admin/messages/move). "Move" opens the
@@ -16,7 +17,9 @@ export type MoveOption = { id: string; label: string };
 // button; mail someone sent here also offers "New project from this
 // message" (`sender`). Each asks first, and on a row that had an alert in
 // Julian's Gmail (`alerted`: a reply, a portal post, an inquiry) the
-// question adds that an answer to that alert won't be sent. After it the
+// question adds that an answer to that alert won't be sent, unless it moves
+// to another session of its booking (`inBooking`), where an answer still
+// goes. `projectId` is the session the message is on. After it the
 // line says where the message went, with a link there ("Open it"), and the
 // row's Move buttons hide. On a thread with a status line (ThreadStatus) the
 // line goes there, which takes focus and reads it out; elsewhere it shows in
@@ -58,9 +61,10 @@ export default function MoveMessage({
     if (done && !status) doneRef.current?.focus();
   }, [done, status]);
 
-  // The question's last line on a row that had an alert.
-  const alertLine = (where: string) =>
-    alerted ? ` If you answer its alert in Gmail, your answer won't be sent. Write from ${where}.` : "";
+  // The question's last line on a row that had an alert, when it leaves its
+  // booking.
+  const alertLine = (where: string, inBooking = false) =>
+    alerted && !inBooking ? ` If you answer its alert in Gmail, your answer won't be sent. Write from ${where}.` : "";
 
   async function post(target: string, question: string, line: (label?: string) => string, kind: "move" | "new") {
     if (!window.confirm(question)) return;
@@ -89,7 +93,7 @@ export default function MoveMessage({
     const what = noun.charAt(0).toLowerCase() + noun.slice(1);
     void post(
       target.id,
-      `Move this ${what} to ${target.label}?${alertLine(target.label)}`,
+      `Move this ${what} to ${target.label}?${alertLine(target.label, target.inBooking)}`,
       (label) => `Moved to ${label ?? target.label}. Write from there.`,
       "move",
     );

@@ -9,7 +9,9 @@
 import "server-only";
 import * as Sentry from "@sentry/nextjs";
 import { claimDay, releaseDay } from "@/lib/app-settings";
-import { listClients } from "@/lib/clients";
+import type { BookingTag } from "@/lib/bookings";
+import { attachBookings } from "@/lib/bookings-store";
+import { listClients, type ClientRecordFull } from "@/lib/clients";
 import { getServices } from "@/lib/content";
 import { emailOwner } from "@/lib/email/notify";
 import { deliversAsAddressed } from "@/lib/email/send";
@@ -18,6 +20,7 @@ import { morningEmail } from "@/lib/today";
 import { todayListFor } from "@/lib/today-list";
 
 const CLAIM = "morning-email";
+const ROUTE = "cron/keepalive";
 
 export type MorningResult = "sent" | "nothing-to-do" | "already-sent";
 
@@ -26,7 +29,16 @@ export type MorningResult = "sent" | "nothing-to-do" | "already-sent";
 export async function sendMorningEmail(): Promise<MorningResult> {
   const today = studioToday();
   const [records, services] = await Promise.all([listClients(), getServices()]);
-  const email = morningEmail(todayListFor(records, services, today), today);
+  // Each project with its booking's last contact, as the board reads them. A
+  // failed read of the bookings leaves the rows as the sessions' own, so the
+  // email still goes.
+  let tagged: (ClientRecordFull & BookingTag)[] = records;
+  try {
+    tagged = await attachBookings(records, ROUTE, { today });
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: ROUTE, stage: "morning-email-bookings" }, level: "warning" });
+  }
+  const email = morningEmail(todayListFor(tagged, services, today), today);
   if (!email) return "nothing-to-do";
 
   const guarded = deliversAsAddressed();
@@ -42,7 +54,7 @@ export async function sendMorningEmail(): Promise<MorningResult> {
       } catch (releaseErr) {
         // The day stays taken: one email can be missed, none doubled.
         Sentry.captureException(releaseErr, {
-          tags: { route: "cron/keepalive", stage: "morning-email-release" },
+          tags: { route: ROUTE, stage: "morning-email-release" },
           level: "warning",
         });
       }

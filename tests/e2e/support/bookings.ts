@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
-import { patchProject, testStore } from "./test-store";
+import { newProject, patchProject, seededSummary, stampedAddress, testStore, type SummarySeed } from "./test-store";
+import type { SavedThreadSummary } from "../../../src/lib/ai/thread-summary";
+import { shiftDay, studioToday } from "../../../src/lib/field-format";
+import { projectDisplayName, sessionName } from "../../../src/lib/project-name";
 
-// The one home of the specs' booking helpers: making a booking and adding a
-// session through the owner's own route (/api/admin/booking, as the
-// signed-in adminRequest), seeding a group the way older code made one (a
-// raw `bundle_id` that no booking names), running the backfill, and calling
-// a booking's SQL functions straight on the test store (supabase/schema.sql),
-// with the service role, as src/lib/bookings-store.ts does.
+// The one home of the specs' booking helpers: making a booking, adding a
+// session, and linking projects in or taking one out through the owner's own
+// route (/api/admin/booking, as the signed-in adminRequest), seeding a group
+// the way older code made one (a raw `bundle_id` that no booking names),
+// running the backfill, calling a booking's SQL functions straight on the
+// test store (supabase/schema.sql), with the service role, as
+// src/lib/bookings-store.ts does, and seeding and reading the thread summary
+// a booking keeps.
 //
 // The test store is shared by every shard, every local run and every other
 // branch, so each helper touches only the rows a test names: the backfill is
@@ -41,11 +46,75 @@ export async function newBooking(
   if (!made.ok()) throw new Error(`Making the test booking failed (${await refusal(made)}).`);
   const { bookingId } = (await made.json()) as { bookingId?: string };
   if (!bookingId) throw new Error("Making the test booking answered no booking id.");
-  if (rest.length) {
-    const linked = await request.post(ROUTE, { data: { action: "link", bookingId, projectIds: rest } });
-    if (!linked.ok()) throw new Error(`Adding projects to the test booking failed (${await refusal(linked)}).`);
-  }
+  if (rest.length) await linkProjects(request, bookingId, rest);
   return bookingId;
+}
+
+// "Add projects": puts these projects in the booking through the owner's
+// route. Throws when the route refuses.
+export async function linkProjects(
+  request: APIRequestContext,
+  bookingId: string,
+  projects: readonly (string | { id: string })[],
+): Promise<void> {
+  const linked = await request.post(ROUTE, { data: { action: "link", bookingId, projectIds: projects.map(idOf) } });
+  if (!linked.ok()) throw new Error(`Adding projects to the test booking failed (${await refusal(linked)}).`);
+}
+
+// "Take out": takes a session out of its booking through the owner's route,
+// and answers whether that ended the booking. Throws when the route refuses.
+export async function takeOut(request: APIRequestContext, project: string | { id: string }): Promise<boolean> {
+  const res = await request.post(ROUTE, { data: { action: "unlink", projectId: idOf(project) } });
+  if (!res.ok()) throw new Error(`Taking the test session out failed (${await refusal(res)}).`);
+  return ((await res.json()) as { dissolved?: boolean }).dissolved === true;
+}
+
+// One session of a test booking: the project as newProject answers it, its
+// day, its name inside the booking (`session`, sessionNames') and the
+// project's own name (`title`, projectDisplayName's), as the pages show them.
+export type TestSession = Awaited<ReturnType<typeof newProject>> & { day: string; session: string; title: string };
+
+// One client's engagement (a hundred days out) and wedding (two hundred) in a
+// booking named `label`, so the engagement comes first in session order.
+// `engagement` and `wedding` set columns on each before they join: a status,
+// or the people when the two hold them in different roles (the pair of
+// addresses must still match).
+export async function engagementAndWedding(
+  request: APIRequestContext,
+  tag: string,
+  {
+    label = `E2E ${tag} booking`,
+    engagement = {},
+    wedding = {},
+  }: { label?: string; engagement?: Record<string, unknown>; wedding?: Record<string, unknown> } = {},
+): Promise<{ id: string; label: string; engagement: TestSession; wedding: TestSession }> {
+  const email = stampedAddress(`${tag} client`);
+  const make = async (
+    kind: string,
+    serviceType: string,
+    days: number,
+    columns: Record<string, unknown>,
+  ): Promise<TestSession> => {
+    const day = shiftDay(studioToday(), { days });
+    const p = await newProject(request, `${tag} ${kind}`, { email, serviceType, eventDate: day });
+    if (Object.keys(columns).length) await patchProject(p.id, columns);
+    const given = columns as { email?: string; client_name?: string; project_name?: string };
+    const name = given.client_name ?? p.name;
+    const named = { clientName: name, projectName: given.project_name, serviceType, eventDate: day };
+    return {
+      ...p,
+      email: given.email ?? p.email,
+      name,
+      day,
+      session: sessionName(named),
+      title: projectDisplayName(named),
+    };
+  };
+  const made = {
+    wedding: await make("wedding", "weddings", 200, wedding),
+    engagement: await make("engagement", "engagements-couples", 100, engagement),
+  };
+  return { id: await newBooking(request, [made.wedding, made.engagement], label), label, ...made };
 }
 
 // What "Add a session" takes, as the route's add-session action does. The
@@ -116,6 +185,7 @@ export type BookingFunction =
   | "rename_booking"
   | "add_booking_session"
   | "replace_booking_address"
+  | "save_booking_ai_result"
   | "backfill_bookings";
 
 // Calls one of a booking's SQL functions with the service role, its
@@ -147,4 +217,31 @@ export async function readBooking(
     .maybeSingle();
   if (error) throw new Error(`Reading the test booking failed: ${error.message}`);
   return (data as { id: string; label: string; notes: string; created_at: string; updated_at: string } | null) ?? null;
+}
+
+// The thread summary a booking keeps (its ai_results["thread-summary"]), or
+// undefined when it has none or there's no such booking.
+export async function bookingSummary(id: string): Promise<SavedThreadSummary | undefined> {
+  const db = testStore();
+  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  const { data, error } = await db.from("bookings").select("ai_results").eq("id", id).maybeSingle();
+  if (error) throw new Error(`Reading the test booking's summary failed: ${error.message}`);
+  return (data?.ai_results as Record<string, SavedThreadSummary> | null | undefined)?.["thread-summary"];
+}
+
+// Writes a saved thread summary straight onto a booking, as the AI route
+// saves one: it read these sessions, and covers their messages (seededSummary
+// says which, and what it reads as).
+export async function seedBookingSummary(
+  id: string,
+  sessions: readonly (string | { id: string })[],
+  opts: SummarySeed = {},
+): Promise<void> {
+  const ids = sessions.map(idOf);
+  const saved = await seededSummary(ids, opts);
+  await callBookingFunction("save_booking_ai_result", {
+    p_id: id,
+    p_kind: "thread-summary",
+    p_result: { ...saved, through: { ...saved.through, sessions: ids } },
+  });
 }

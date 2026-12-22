@@ -9,6 +9,7 @@ import {
   stampedAddress,
   testStore,
 } from "./support/test-store";
+import { newBooking } from "./support/bookings";
 import { cloudflareAuth, rawEmail } from "./support/mime";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 import { freshMessageId, seedEmailInquiry } from "./support/inbound";
@@ -1667,6 +1668,67 @@ test.describe("with the test store", () => {
       await expect(rowOf(portal, shared)).toContainText(planner);
       await expect(portal.getByText(florist)).toHaveCount(0);
       await expect(portal.getByText(caterer)).toHaveCount(0);
+    });
+
+    // A booking of one client: `delivered` and `planning` with the planner on
+    // their Cc lists, and `current`, earliest in session order and still in
+    // planning, so the booking's current session, with the planner on no list
+    // of it. The delivered one is updated last.
+    const listedBooking = async (request: APIRequestContext, tag: string, planner: string) => {
+      const delivered = await newProject(request, `${tag} delivered`, { eventDate: "2027-02-06", cc: [planner] });
+      const { email } = delivered;
+      const planning = await newProject(request, `${tag} planning`, { email, eventDate: "2027-06-05", cc: [planner] });
+      const current = await newProject(request, `${tag} current`, { email, eventDate: "2027-01-09" });
+      await newBooking(request, [delivered, planning, current], `E2E ${tag}`);
+      await patchProject(planning.id, { status: "planning" });
+      await patchProject(current.id, { status: "planning" });
+      await patchProject(delivered.id, { status: "delivered", updated_at: later(60_000) });
+      return { delivered, planning, current };
+    };
+
+    // Edge row: the client's mail to julian@ with no ids.
+    test("a booking client's email with no ids files on the current session, not the one updated last", async ({
+      request,
+      adminRequest,
+    }) => {
+      const current = await newProject(adminRequest, "Direct booking current", { eventDate: "2027-03-06" });
+      const after = await newProject(adminRequest, "Direct booking later", { email: current.email, eventDate: "2027-09-04" });
+      await newBooking(adminRequest, [current, after], "E2E Direct booking");
+      await patchProject(after.id, { updated_at: later(60_000) });
+      const res = await (
+        await deliver(request, rawEmail({ from: current.email, to: JULIAN, text: "Can we move the start to two o'clock?" }))
+      ).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: current.id });
+      expect(await directRows(after.id)).toEqual([]);
+    });
+
+    // Edge rows: a planner on A's and B's Cc lists, mail to julian@; the same
+    // planner when the booking's current session C isn't on their lists.
+    test("a planner on two sessions' Cc lists files on the current one of those two, not dropped and never on an unlisted session", async ({
+      request,
+      adminRequest,
+    }) => {
+      const planner = person("booking planner");
+      const { delivered, planning, current } = await listedBooking(adminRequest, "Direct cc booking", planner);
+      const res = await (await deliver(request, rawEmail({ from: planner, to: JULIAN, text: "The floor plan is ready." }))).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: planning.id });
+      expect(await directRows(current.id)).toEqual([]);
+      expect(await directRows(delivered.id)).toEqual([]);
+    });
+
+    // Edge row: a planner writing to julian@ with the client copied in.
+    test("a planner copying the booking's client files on the current one of the sessions whose Cc list holds them", async ({
+      request,
+      adminRequest,
+    }) => {
+      const planner = person("booking planner copying");
+      const { delivered, planning, current } = await listedBooking(adminRequest, "Direct cc copy booking", planner);
+      const res = await (
+        await deliver(request, rawEmail({ from: planner, to: JULIAN, cc: [planning.email], text: "Copying you on the run sheet." }))
+      ).json();
+      expect(res).toMatchObject({ filed: true, reason: "filed", projectId: planning.id });
+      expect(await directRows(current.id)).toEqual([]);
+      expect(await directRows(delivered.id)).toEqual([]);
     });
 
     // A quoted local part can carry a filter's or an array's syntax, which a

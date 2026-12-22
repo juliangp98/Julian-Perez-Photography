@@ -4,8 +4,9 @@
 // sent (a stage email written from Gmail, say), which notes it in the log and
 // moves the project on as sending it would, or Mark handled (a step the Today
 // list shows too: a client's message answered another way, a date hold that
-// ran out), which marks the row they share. It
-// lives as long as the project's page, so its confirmation stays on screen
+// ran out), which marks the row they share, on the project it's on
+// (`handledOn`: on a booking's session, the session that holds the answer).
+// It lives as long as the project's page, so its confirmation stays on screen
 // when the next step it brings in has no such button. A review request noted
 // on a booking's session says which other sessions' anniversary emails it
 // cleared, as Compose does.
@@ -21,12 +22,15 @@ export default function StepSettled({
   projectId,
   sent,
   handled,
+  handledOn,
 }: {
   projectId: string;
   // The template sent another way.
   sent?: string;
   // The Today row key the step shares.
   handled?: string;
+  // The project that row is on, when it isn't this one.
+  handledOn?: string;
 }) {
   const router = useRouter();
   const [state, setState] = useState<"idle" | "saving" | "ok" | "error">("idle");
@@ -53,7 +57,7 @@ export default function StepSettled({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          sent ? { id: projectId, sent } : { id: projectId, dismiss: { key: handled } },
+          sent ? { id: projectId, sent } : { id: handledOn ?? projectId, dismiss: { key: handled } },
         ),
       });
       const json = await res.json().catch(() => ({}));

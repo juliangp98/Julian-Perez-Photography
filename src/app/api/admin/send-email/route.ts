@@ -5,8 +5,9 @@
 // address checked first (peopleRefusal: not the client's, the partner's or
 // the studio's own; a second photographer may be copied once, never kept);
 // a refusal names the address and nothing is sent. With anyone in Cc the
-// body's form links lose the project's key (withoutFormKey), so the forms
-// open empty for everyone on it, and the answer says so (`unkeyed`). The
+// body's form links lose the project's key, and on a booking's session every
+// session's key (withoutSessionKeys in src/lib/email/booking-mail.ts), so the
+// forms open empty for everyone on it, and the answer says so (`unkeyed`). The
 // owner gets a copy where his alerts go (ownerAddress), and the response says
 // whether it left and why not. Once it has gone, the template it started from
 // moves the project on: its status, its next follow-up, the date hold
@@ -22,14 +23,21 @@
 // people SQL not run yet) or a failed save is reported per address in
 // `kept`, and never undoes the send.
 //
-// One conversation per project: when the thread has a subject (threadSubject
-// in src/lib/email/thread-mail.ts), the email goes as "Re: <thread subject>"
+// One conversation per project, or per booking on a booking's session (the
+// thread read across its sessions, readThreadRows in
+// src/lib/booking-thread.ts): when the thread has a subject (threadSubject in
+// src/lib/email/thread-mail.ts), the email goes as "Re: <thread subject>"
 // and the typed subject is ignored, unless `newSubject` starts a new
 // conversation under the typed one. With no thread subject, the typed subject
 // is required. The thread is read once, at send time, so a subject that
 // appeared after the page was drawn wins, and the response carries the
-// subject that went. A send Resend already took under the same key with
-// another body answers that it may have gone already, with no failed row.
+// subject that went. The email still goes from the session: its reply
+// address, its people, its Cc list and the row it records. A thread that
+// can't be read sends nothing (503) when no subject was typed, or when the
+// email carries a Cc on a project with a booking id, whose other sessions'
+// form keys only that read names. A send Resend already took under the same
+// key with another body answers that it may have gone already, with no
+// failed row.
 //
 // The body comes as HTML from Compose's editor (`bodyHtml`). The server
 // cleans it (cleanWrittenHtml, with Compose's limits) and derives its text,
@@ -51,11 +59,9 @@ import { getClientFull } from "@/lib/clients";
 import { parseRich, refusalMessage, RICH_LIMITS } from "@/lib/rich-text";
 import { getSiteSettings } from "@/lib/content";
 import { normalizeEmail } from "@/lib/field-format";
-import { formKey } from "@/lib/form-key";
-import { listThreadRows, type ThreadRead } from "@/lib/messages";
+import { readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import { CC_MAX } from "@/lib/people-limits";
 import { peopleRefusal, projectPeople, threadRecipients } from "@/lib/project-people";
-import { withoutFormKey } from "@/lib/project-links";
 import { EMAIL_TEMPLATES, unfilledParts } from "@/lib/email/email-pipeline";
 import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
 import { BOOKING_REFUSAL } from "@/lib/bookings";
@@ -64,6 +70,7 @@ import { sendEmail, EmailError, describeEmailFailure, type SendResult } from "@/
 import { peopleNames, threadSubject } from "@/lib/email/thread-mail";
 import { studioMatch } from "@/lib/email/email-helpers";
 import { mailHash } from "@/lib/email/inbound";
+import { withoutSessionKeys } from "@/lib/email/booking-mail";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { savePeople } from "@/lib/email/people-change";
 import {
@@ -166,27 +173,31 @@ export const POST = defineRoute({
     }
     const recipients = threadRecipients(people, { cc: copied });
 
-    // The thread, read once: its subject decides what this email goes under,
-    // and sendEmail builds the reply headers from the same read. Without it
-    // the email goes under the typed subject, and sendEmail reads the thread
-    // itself; with no subject typed (Compose showed the thread's, read-only),
-    // nothing goes and the answer says to try again.
-    let thread: ThreadRead | undefined;
+    // The thread, read once (across the session's booking): its subject
+    // decides what this email goes under, and sendEmail builds the reply
+    // headers from the same read. Without it the email goes under the typed
+    // subject, and sendEmail reads the thread itself. Nothing goes, and the
+    // answer says to try again, with no subject typed (Compose showed the
+    // thread's, read-only), or with a Cc on a project that may be a booking's
+    // session, whose other sessions' form keys are unknown without the read.
+    let thread: BookingThreadRead | undefined;
     try {
-      thread = await listThreadRows(projectId);
+      thread = await readThreadRows(projectId, { route: "admin/send-email" });
     } catch (err) {
       Sentry.captureException(err, { tags: { route: "admin/send-email", stage: "thread-rows" }, level: "warning" });
     }
-    const current = thread ? threadSubject(thread.rows, thread.people) : undefined;
+    const current = thread ? threadSubject(thread.rows, thread.rowPeople) : undefined;
     const onThread = !newSubject && !!current;
     const own = typed?.trim() ?? "";
-    if (!thread && !newSubject && !own) {
+    if (!thread && ((!newSubject && !own) || (recipients.cc.length > 0 && !!record.bundleId))) {
       return apiError(503, "Couldn't read the thread, so nothing was sent. Try again.");
     }
     if (!onThread && !own) return apiError(422, "Write a subject first.");
-    // With anyone in Cc, the project's form links go without their key, in
-    // the HTML (where "&amp;" separates a link's parameters) and the text.
-    const keyless = (value: string) => (recipients.cc.length ? withoutFormKey(value, formKey(projectId)) : value);
+    // With anyone in Cc, the form links of the project and of every session
+    // the thread read go without their key, in the HTML (where "&amp;"
+    // separates a link's parameters) and the text.
+    const keyless = (value: string) =>
+      recipients.cc.length ? withoutSessionKeys(value, [projectId, ...(thread?.sessions ?? [])]) : value;
     const given = written?.text ?? body ?? "";
     const text = keyless(given);
     const cleanHtml = written && keyless(written.html);

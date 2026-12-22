@@ -18,6 +18,14 @@
 // the thread summary reads, what a row's body draws (messageBody) and its
 // one-line snippet. Pure, so the views, the last-contact rules, the thread
 // mail and the specs share it.
+//
+// On a booking (src/lib/booking-thread.ts) a thread holds the rows of every
+// session, so the rules that take a project's people also take a RowPeople:
+// each row is judged by its own session's people (a Cc person on one session
+// is a stranger on another, and each session's founding row is its own),
+// while what depends on whose mailbox it is or who is the client reads the
+// asked session (RowPeople's `asked` and `session`). Called with one people
+// object, every rule answers as it does for a one-off.
 
 import type { ShowKey } from "./admin-tabs";
 import {
@@ -85,8 +93,50 @@ export const INQUIRY_CONFIRMED = {
 // email to julian@ started, the key its founding row holds (foundingKey).
 export type VisibilityPeople = Pick<ThreadPeople, "client" | "partner" | "cc"> & { foundingKey?: string };
 
-type Sender = Pick<ClientMessage, "direction" | "channel" | "kind" | "fromAddr">;
-type Recipients = Pick<ClientMessage, "toAddr" | "ccAddr">;
+// What a RowPeople reads of a row: the session it's on.
+export type PeopleRow = { projectId?: string };
+
+// The people of a thread read across a booking's sessions: a function from a
+// row to its own session's people, carrying the asked session (the page's,
+// or the one a send goes from): its id (`session`) and its people (`asked`).
+// A row with no session, or one on a session it doesn't know, reads as the
+// asked session's.
+export type RowPeople<P extends VisibilityPeople = VisibilityPeople> = ((row: PeopleRow) => P) & {
+  readonly session: string;
+  readonly asked: P;
+};
+
+// One project's people, or a RowPeople.
+export type PeopleFor<P extends VisibilityPeople = VisibilityPeople> = P | RowPeople<P>;
+
+export function isRowPeople<P extends VisibilityPeople>(people: PeopleFor<P>): people is RowPeople<P> {
+  return typeof people === "function";
+}
+
+// The people a row is judged by: its own session's.
+export function peopleAt<P extends VisibilityPeople>(people: PeopleFor<P>, row: PeopleRow): P {
+  return isRowPeople(people) ? people(row) : (people as P);
+}
+
+// The asked session's people: the one object, or a RowPeople's `asked`.
+export function askedPeople<P extends VisibilityPeople>(people: PeopleFor<P>): P {
+  return isRowPeople(people) ? people.asked : (people as P);
+}
+
+// A RowPeople from the asked session (its id and people) and each other
+// session's people by id.
+export function peopleBySession<P extends VisibilityPeople>(
+  session: string,
+  asked: P,
+  others: ReadonlyMap<string, P> = new Map(),
+): RowPeople<P> {
+  const at = (row: PeopleRow): P =>
+    row.projectId && row.projectId !== session ? (others.get(row.projectId) ?? asked) : asked;
+  return Object.assign(at, { session, asked });
+}
+
+type Sender = Pick<ClientMessage, "direction" | "channel" | "kind" | "fromAddr"> & PeopleRow;
+type Recipients = Pick<ClientMessage, "toAddr" | "ccAddr"> & PeopleRow;
 
 // The addresses in a To or Cc value ("Avery <a@x.com>, b@y.com").
 export function addressesIn(value?: string): string[] {
@@ -96,32 +146,38 @@ export function addressesIn(value?: string): string[] {
 // Whether an incoming message is the couple's own: a portal post, a repeat
 // inquiry or mail whose sender (its fromAddr: a portal post's poster, a
 // repeat inquiry's form email) is the client's or the partner's address.
-export function fromClient(m: Sender, people: VisibilityPeople): boolean {
-  return m.direction === "in" && isCouple(m.fromAddr, people);
+export function fromClient(m: Sender, people: PeopleFor): boolean {
+  return m.direction === "in" && isCouple(m.fromAddr, peopleAt(people, m));
 }
 
 // Whether a message's To or Cc names the client or the partner.
-export function reachedCouple(m: Recipients, people: VisibilityPeople): boolean {
-  return [...addressesIn(m.toAddr), ...addressesIn(m.ccAddr)].some((a) => isCouple(a, people));
+export function reachedCouple(m: Recipients, people: PeopleFor): boolean {
+  const p = peopleAt(people, m);
+  return [...addressesIn(m.toAddr), ...addressesIn(m.ccAddr)].some((a) => isCouple(a, p));
 }
 
-// The client's answers to the people notices (the project's `update` rows),
-// so the partner's portal can leave them out: each notice's Message-ID and
-// its subject as two are compared (subjectKey). Built once per read.
-export type PeopleNotices = { ids: string[]; subjects: string[] };
+// The people notices (`update` rows: the project's, or every session's on a
+// booking), so the couple's portal can leave out an answer to one: each
+// notice's Message-ID and its subject as two are compared (subjectKey), and,
+// when any notice recorded them, the addresses the notices went to (`to`).
+// Built once per read.
+export type PeopleNotices = { ids: string[]; subjects: string[]; to?: string[] };
 export function peopleNotices(
-  rows: readonly Pick<ClientMessage, "direction" | "kind" | "messageId" | "subject">[],
+  rows: readonly (Pick<ClientMessage, "direction" | "kind" | "messageId" | "subject"> &
+    Partial<Pick<ClientMessage, "toAddr">>)[],
 ): PeopleNotices {
   const notices = rows.filter((r) => r.direction === "out" && r.kind === "update");
+  const to = [...new Set(notices.flatMap((r) => addressesIn(r.toAddr)))];
   return {
     ids: [...new Set(notices.map((r) => cleanMessageId(r.messageId)).filter((id): id is string => !!id))],
     subjects: [...new Set(notices.map((r) => subjectKey(r.subject)).filter(Boolean))],
+    ...(to.length ? { to } : {}),
   };
 }
 
-// Who reads the portal when it isn't the client: the partner, with the
-// project's people notices.
-export type PortalReader = { as: "partner"; notices: PeopleNotices };
+// Who of the couple reads the portal (their role on the row's session), with
+// the people notices.
+export type PortalReader = { as: "client" | "partner"; notices: PeopleNotices };
 
 // Whether the couple sees a message in the portal. Never an owner-only row
 // (OWNER_ONLY_KINDS). Otherwise a status the client may see, and then:
@@ -129,24 +185,32 @@ export type PortalReader = { as: "partner"; notices: PeopleNotices };
 // list that named the client or the partner; outgoing, Julian's mail filed
 // from outside the site (FILED_OUT_KINDS) only when it named the client or
 // the partner, and anything else he or the site sent.
-// For the partner (`reader`), the client's own answer to a people notice (by
-// In-Reply-To, or by its subject as a confirmation's is matched) stays out:
-// it's the client's to the studio. An old filed message with no recipient
-// recorded stays hidden rather than guessed.
+// With a `reader`, an answer to a people notice (by In-Reply-To, or by its
+// subject as a confirmation's is matched) stays out of the other one's view:
+// the client's own, from the partner's (it's the client's to the studio),
+// and any answer from an address a notice went to, from whoever else reads,
+// so the answer stays its writer's whichever role they have on the session
+// it landed on. An old filed message with no recipient recorded stays hidden
+// rather than guessed.
 export function visibleToClient(
   m: Sender & Pick<ClientMessage, "status"> & Recipients & Partial<Pick<ClientMessage, "inReplyTo" | "subject">>,
-  people: VisibilityPeople,
+  people: PeopleFor,
   reader?: PortalReader,
 ): boolean {
+  const p = peopleAt(people, m);
   if (!CLIENT_VISIBLE.includes(m.status) || OWNER_ONLY_KINDS.includes(m.kind)) return false;
-  if (m.direction === "out") return !FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, people);
-  const who = personFor(m.fromAddr, people);
-  const shown = who === "client" || who === "partner" || (who === "cc" && reachedCouple(m, people));
-  if (!shown || reader?.as !== "partner" || who !== "client") return shown;
+  if (m.direction === "out") return !FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, p);
+  const who = personFor(m.fromAddr, p);
+  const shown = who === "client" || who === "partner" || (who === "cc" && reachedCouple(m, p));
+  if (!shown || !reader) return shown;
   const answersNotice =
     messageIds(m.inReplyTo).some((id) => reader.notices.ids.includes(id)) ||
     (!!subjectKey(m.subject) && reader.notices.subjects.includes(subjectKey(m.subject)));
-  return !answersNotice;
+  if (!answersNotice) return true;
+  if (reader.as === "partner" && who === "client") return false;
+  const sender = addressOf(m.fromAddr ?? "");
+  const viewer = addressOf((reader.as === "partner" ? p.partner?.email : p.client.email) ?? "");
+  return !(reader.notices.to?.includes(sender) && sender !== viewer);
 }
 
 // Whether a message is mail from the client's or the partner's address that
@@ -155,12 +219,12 @@ export function visibleToClient(
 // and the drafter read it. Matches last_held_at in the client_last_contact
 // view.
 export function heldFromClient(
-  m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr">,
-  people: VisibilityPeople,
+  m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr"> & PeopleRow,
+  people: PeopleFor,
 ): boolean {
   if (m.direction !== "in" || m.status !== "unverified") return false;
   if (m.kind !== "reply" && m.kind !== "direct") return false;
-  return isCouple(m.fromAddr, people);
+  return isCouple(m.fromAddr, peopleAt(people, m));
 }
 
 // What Julian writes and the site sends that can count as him writing, and
@@ -181,7 +245,7 @@ export function wentOut(m: Pick<ClientMessage, "direction" | "kind" | "status">)
 // received it.
 export function wentOutWritten(
   m: Pick<ClientMessage, "direction" | "kind" | "status"> & Recipients,
-  people: VisibilityPeople,
+  people: PeopleFor,
 ): boolean {
   return wentOut(m) && (!FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, people));
 }
@@ -191,9 +255,14 @@ export function wentOutWritten(
 // key for that email (foundingKey, from the record's source_mail_id). It is
 // the inquiry, not the client writing. With no foundingKey (a form inquiry, a
 // project from before the key was kept) no row is. A row moved here keeps
-// the key of the project it was filed on, so it never is.
-export function isFoundingRow(m: Partial<Pick<ClientMessage, "idempotencyKey">>, people: VisibilityPeople): boolean {
-  return !!people.foundingKey && m.idempotencyKey === people.foundingKey;
+// the key of the project it was filed on, so it never is. On a booking each
+// session's founding row is its own (the row's session's foundingKey).
+export function isFoundingRow(
+  m: Partial<Pick<ClientMessage, "idempotencyKey">> & PeopleRow,
+  people: PeopleFor,
+): boolean {
+  const { foundingKey } = peopleAt(people, m);
+  return !!foundingKey && m.idempotencyKey === foundingKey;
 }
 
 // Whether a message is part of the conversation with the couple: their own
@@ -209,7 +278,7 @@ export function isConversation(
   m: Pick<ClientMessage, "direction" | "channel" | "kind" | "status" | "fromAddr"> &
     Recipients &
     Partial<Pick<ClientMessage, "idempotencyKey">>,
-  people: VisibilityPeople,
+  people: PeopleFor,
 ): boolean {
   if (m.direction !== "in") return wentOutWritten(m, people);
   return m.status === "received" && fromClient(m, people) && !isFoundingRow(m, people);
@@ -220,7 +289,7 @@ export function isConversation(
 // julian@ that reached the client or the partner (an owner-only row that
 // went to them, wentOutWritten). They received its words, though the row
 // stays his alone on the thread.
-function readBackToCouple(m: ClientMessage, people: VisibilityPeople): boolean {
+function readBackToCouple(m: ClientMessage, people: PeopleFor): boolean {
   return visibleToClient(m, people) || (OWNER_ONLY_KINDS.includes(m.kind) && wentOutWritten(m, people));
 }
 
@@ -230,7 +299,7 @@ function readBackToCouple(m: ClientMessage, people: VisibilityPeople): boolean {
 // The AI prompts (src/lib/ai/project-context.ts) and replyTarget read it.
 export function conversation(
   messages: ClientMessage[],
-  people: VisibilityPeople,
+  people: PeopleFor,
   { clientView = false }: { clientView?: boolean } = {},
 ): ClientMessage[] {
   return messages.filter(
@@ -250,11 +319,16 @@ type HeldRow = Pick<ClientMessage, "direction" | "channel" | "kind" | "status" |
 // and the next step. A Cc person's mail the couple was copied on and a
 // people notice don't end the wait. The owner checks it before anything
 // answers them: the drafter's plain reply and the thread's Reply wait while
-// there is one.
-export function heldNewest<R extends HeldRow>(rows: readonly R[], people: VisibilityPeople): R | undefined {
-  const newest = rows.filter((r) => fromClient(r, people)).at(-1);
+// there is one. Held mail stays on its session: with a RowPeople only the
+// asked session's rows are read, so a held email on one session is never
+// held on another, and nothing written on another ends its wait.
+export function heldNewest<R extends HeldRow>(rows: readonly R[], people: PeopleFor): R | undefined {
+  const own = isRowPeople(people)
+    ? rows.filter((r) => !r.projectId || r.projectId === people.session)
+    : rows;
+  const newest = own.filter((r) => fromClient(r, people)).at(-1);
   if (!newest || !heldFromClient(newest, people)) return undefined;
-  const seen = rows.filter((r) => isConversation(r, people)).at(-1);
+  const seen = own.filter((r) => isConversation(r, people)).at(-1);
   return !seen || Date.parse(newest.sentAt) > Date.parse(seen.sentAt) ? newest : undefined;
 }
 
@@ -268,7 +342,7 @@ export function heldNewest<R extends HeldRow>(rows: readonly R[], people: Visibi
 // (/api/admin/draft-email) and the thread's Reply share it.
 export function replyTarget(
   messages: ClientMessage[],
-  people: VisibilityPeople,
+  people: PeopleFor,
   { whileHeld = false }: { whileHeld?: boolean } = {},
 ): ClientMessage | undefined {
   const last = conversation(messages, people, { clientView: true }).at(-1);
@@ -290,13 +364,15 @@ export const RECEIVED_FILES_DAYS = 30;
 // it was held) goes to the client. A hold for others from before the people
 // rule (its detail promised "Release sends it to <first> only.") goes to the
 // client's current address alone. `studio` (studioAddresses) and the thread
-// addresses are never named in `notTo`.
+// addresses are never named in `notTo`. Judged by the row's own session's
+// people.
 export type ReleaseTarget = { to: string[]; cc: string[]; notTo: string[] };
 export function releaseTarget(
   m: Recipients & Pick<ClientMessage, "statusDetail">,
-  people: VisibilityPeople,
+  peopleFor: PeopleFor,
   studio: readonly string[] = [],
 ): ReleaseTarget {
+  const people = peopleAt(peopleFor, m);
   const client = addressOf(people.client.email);
   const toClient = client.includes("@") ? [client] : [];
   if (m.statusDetail?.includes(ALERT_FRAGMENTS.releaseSends)) return { to: toClient, cc: [], notTo: [] };
@@ -316,16 +392,18 @@ export function releaseTarget(
 // the release route share it): his reply from Gmail, held (out, `unverified`,
 // kind relay), on the given project when one is named, with someone it was
 // held for still on the project (releaseTarget), and, when it carries files,
-// received within the days Resend keeps them.
+// received within the days Resend keeps them. With a RowPeople the row is
+// judged on its own session, whatever `projectId` says: the people are its
+// session's.
 export function canRelease(
   m: Pick<ClientMessage, "direction" | "status" | "kind" | "projectId" | "attachments" | "sentAt" | "statusDetail"> &
     Recipients,
   now: Date | number,
-  people: VisibilityPeople,
+  people: PeopleFor,
   projectId?: string,
 ): boolean {
   if (m.direction !== "out" || m.status !== "unverified" || m.kind !== "relay") return false;
-  if (projectId !== undefined && m.projectId !== projectId) return false;
+  if (projectId !== undefined && !isRowPeople(people) && m.projectId !== projectId) return false;
   if (!releaseTarget(m, people).to.length) return false;
   if (!m.attachments?.length) return true;
   return new Date(now).getTime() - Date.parse(m.sentAt) <= RECEIVED_FILES_DAYS * 86_400_000;
@@ -347,16 +425,16 @@ export const CONFIRMABLE_KINDS: MessageKind[] = ["reply", "direct", "inquiry"];
 // email. A row held as a stranger's (STRANGER_DETAIL) is never confirmed,
 // whatever its `singleSender` says, since a stranger's From fields were never
 // counted; so mail from before an address joined the project stays held. The
-// stored From is never re-checked.
+// stored From is never re-checked. Judged by the row's own session's people.
 export function canConfirm(
-  m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr" | "singleSender" | "statusDetail">,
-  people: ThreadPeople,
+  m: Pick<ClientMessage, "direction" | "status" | "kind" | "fromAddr" | "singleSender" | "statusDetail"> & PeopleRow,
+  people: PeopleFor<ThreadPeople>,
 ): boolean {
   if (m.direction !== "in" || m.status !== "unverified") return false;
   if (!CONFIRMABLE_KINDS.includes(m.kind)) return false;
   if (m.statusDetail?.includes(STRANGER_DETAIL)) return false;
   if (m.kind === "reply" && m.singleSender !== true) return false;
-  return personFor(m.fromAddr, people) !== undefined;
+  return personFor(m.fromAddr, peopleAt(people, m)) !== undefined;
 }
 
 // A second photographer as the owner's thread names them: the display name
@@ -384,7 +462,8 @@ const MAX_LABELS = 5;
 // their bare address, never a header's display name. Past five names a list
 // ends "and N more". `toTitle` names the first list (recipientTitle: "Sent
 // to" on a gmail row, whose recipients are all in To). Undefined when nothing
-// is left (a portal post, an old row with no recipients recorded).
+// is left (a portal post, an old row with no recipients recorded). `people`
+// are the row's own session's (peopleAt), on a thread across a booking.
 export function recipientLabels(
   toAddr: string | undefined,
   ccAddr: string | undefined,
@@ -493,12 +572,20 @@ const TROUBLE: MessageStatus[] = ["bounced", "complained", "failed", "delayed"];
 // files are past RECEIVED_FILES_DAYS, or nobody it was held for is left),
 // which never went, so he writes it again in Compose; and a send that
 // bounced, was marked as spam, wasn't sent or is delayed. Other held rows (a
-// stranger's, mail filed from Gmail) wait for nothing.
-export function needsAttention(m: ClientMessage, people: ThreadPeople, now: number, projectId: string): boolean {
+// stranger's, mail filed from Gmail) wait for nothing. Each row on its own
+// session: with a RowPeople (or no `projectId`) the row's own project is the
+// one it's judged on, never the page's.
+export function needsAttention(
+  m: ClientMessage,
+  people: PeopleFor<ThreadPeople>,
+  now: number,
+  projectId?: string,
+): boolean {
   if (TROUBLE.includes(m.status)) return true;
   if (m.status !== "unverified") return false;
-  if (canConfirm(m, people) || canRelease(m, now, people, projectId)) return true;
-  return m.direction === "out" && m.kind === "relay" && m.projectId === projectId;
+  const on = isRowPeople(people) || projectId === undefined ? m.projectId : projectId;
+  if (canConfirm(m, people) || canRelease(m, now, people, on)) return true;
+  return m.direction === "out" && m.kind === "relay" && m.projectId === on;
 }
 
 // What a held reply of Julian's reads once Release has sent it on: its held
@@ -525,7 +612,13 @@ const AUTOMATIC_KINDS: MessageKind[] = ["confirmation", "update"];
 //     forwarded (dropped: the site's own mail and auto-replies, the couple's
 //     included), other than a reply Release sent;
 //   - attention: needsAttention.
-export function inShow(m: ClientMessage, key: ShowKey, people: ThreadPeople, now: number, projectId: string): boolean {
+export function inShow(
+  m: ClientMessage,
+  key: ShowKey,
+  people: PeopleFor<ThreadPeople>,
+  now: number,
+  projectId?: string,
+): boolean {
   switch (key) {
     case "client":
       return fromClient(m, people) && m.status !== "dropped";
@@ -543,12 +636,13 @@ export function inShow(m: ClientMessage, key: ShowKey, people: ThreadPeople, now
 // Whether the thread summary reads a row: mail in that was received, from
 // anyone (the couple, the Cc list, a vendor, a second photographer), and
 // Julian's written mail that went out (wentOut), his Gmail sends included.
-// Never the founding row, which is the inquiry. Held, dropped, bounced,
-// complained and not-sent rows stay out, as do the site's confirmations and
-// people notices, whose news the thread's events carry.
+// Never the founding row, which is the inquiry (each session's own, on a
+// booking). Held, dropped, bounced, complained and not-sent rows stay out, as
+// do the site's confirmations and people notices, whose news the thread's
+// events carry.
 export function summaryRow(
-  m: Pick<ClientMessage, "direction" | "kind" | "status"> & Partial<Pick<ClientMessage, "idempotencyKey">>,
-  people: VisibilityPeople,
+  m: Pick<ClientMessage, "direction" | "kind" | "status"> & Partial<Pick<ClientMessage, "idempotencyKey">> & PeopleRow,
+  people: PeopleFor,
 ): boolean {
   if (isFoundingRow(m, people)) return false;
   return (m.direction === "in" && m.status === "received") || wentOut(m);

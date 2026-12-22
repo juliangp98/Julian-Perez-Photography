@@ -15,7 +15,10 @@
 //
 // Portal code reads a booking through getBooking, listBookings and
 // getBookingSessionsForEmail alone, never bookingOf, which reads the owner's
-// projection.
+// projection. What the AI tools saved for a booking (its thread summary) is
+// read only when an owner's read asks for it (getBooking's `aiResults`,
+// bookingOf). A store without the column reads the booking without it, noted
+// once and reported at warning.
 
 import "server-only";
 import * as Sentry from "@sentry/nextjs";
@@ -34,21 +37,32 @@ import {
   BOOKING_LABEL_MAX,
   BOOKING_NOTES_MAX,
   addedEntry,
+  bookingContact,
+  bookingPair,
+  contactOn,
   currentSession,
   sessionOrder,
+  type BookingAiKind,
+  type BookingAiResults,
+  type BookingContactOn,
   type BookingRow,
   type BookingTag,
   type BookingView,
+  type ContactSession,
 } from "@/lib/bookings";
 import { listSentEmails } from "@/lib/messages";
-import { missingFunction, missingTable } from "@/lib/missing-column";
+import { missingColumn, missingFunction, missingTable } from "@/lib/missing-column";
 import { sentTemplates } from "@/lib/next-step";
+import { sessionName, sessionNames } from "@/lib/project-name";
+import { studioToday } from "@/lib/field-format";
 
 const TABLE = "bookings";
 const ROW_SELECT = "id, label, notes, createdAt:created_at";
+const AI_SELECT = ", aiResults:ai_results";
 const TABLE_NAME = /\bbookings\b/;
+const AI_COLUMN = /\bai_results\b/;
 const FUNCTIONS =
-  /\b(join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address)\b/;
+  /\b(join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address|save_booking_ai_result)\b/;
 
 // The route a read is tagged with when its caller names none.
 const STORE_ROUTE = "bookings";
@@ -74,16 +88,46 @@ function tableMissing(error: StoreError, route: string): boolean {
 
 const usable = () => isClientsStoreConfigured() && tablePresent;
 
+// Off once a read found the AI results column missing, for the rest of the
+// process: the booking is then read without it, and the summary saves on the
+// session (its route reports that).
+let aiColumnPresent = true;
+
+// Whether an error says the AI results column is missing; the first time,
+// it's noted and reported at warning under the caller's route.
+function aiColumnMissing(error: StoreError, route: string): boolean {
+  if (!missingColumn(error, AI_COLUMN)) return false;
+  if (aiColumnPresent) {
+    aiColumnPresent = false;
+    Sentry.captureException(error, { tags: { route, stage: "booking-summary" }, level: "warning" });
+  }
+  return true;
+}
+
 // ── Reads ──
 
 // One booking by its id, or null: no such row, an id that isn't one, or no
-// table yet.
-export async function getBooking(id: string | null | undefined, route = STORE_ROUTE): Promise<BookingRow | null> {
+// table yet. With `aiResults` (an owner's read), what the AI tools saved for
+// it too, while the store has the column.
+export async function getBooking(
+  id: string | null | undefined,
+  route = STORE_ROUTE,
+  { aiResults = false }: { aiResults?: boolean } = {},
+): Promise<BookingRow | null> {
   if (!id || !isRecordId(id) || !usable()) return null;
-  const { data, error } = await db().from(TABLE).select(ROW_SELECT).eq("id", id).maybeSingle();
+  const read = () =>
+    db()
+      .from(TABLE)
+      .select(ROW_SELECT + (aiResults && aiColumnPresent ? AI_SELECT : ""))
+      .eq("id", id)
+      .maybeSingle();
+  let { data, error } = await read();
   if (tableMissing(error, route)) return null;
+  if (aiColumnMissing(error, route)) ({ data, error } = await read());
   if (error) throw error;
-  return (data as BookingRow | null) ?? null;
+  const row = (data as BookingRow | null) ?? null;
+  if (!row || !aiResults) return row;
+  return { ...row, aiResults: row.aiResults ?? {} };
 }
 
 // Ids per read, so a long list never makes an address too long to send.
@@ -118,7 +162,7 @@ export async function bookingOf(
   record: { bundleId?: string | null },
   route = STORE_ROUTE,
 ): Promise<BookingView<ClientRecordFull> | null> {
-  const booking = await getBooking(record.bundleId, route);
+  const booking = await getBooking(record.bundleId, route, { aiResults: true });
   if (!booking) return null;
   const sessions = sessionOrder(await listBookingMembers(booking.id));
   const sends = await listSentEmails(sessions.map((s) => s.id));
@@ -126,13 +170,33 @@ export async function bookingOf(
   return { booking, sessions, sent };
 }
 
+// What attachBookings reads of a row: its id and `bundle_id`, and for the
+// booking's last contact, its pair, status, when each side last wrote, its
+// marks, and what names and orders it as a session.
+export type BookingTagRecord = ContactSession & {
+  bundleId?: string;
+  email?: string;
+  partnerEmail?: string;
+  projectName?: string;
+  serviceType?: string;
+  eventDate?: string;
+  createdAt?: string;
+};
+
 // Tags rows (the board's, listClients()) with their booking (BookingTag),
 // from one read of the bookings their `bundle_id`s name: `booking` on a
 // session, and `rawGroup` on a row whose `bundle_id` no booking names while
 // two or more of these rows hold it. A lone raw `bundle_id` tags nothing.
-export async function attachBookings<T extends { id: string; bundleId?: string }>(
+// A session's `booking` carries the booking's last contact (bookingContact
+// over the view's values of the sessions among these rows that share its
+// pair, so a session whose pair was broken by hand counts alone, as on its
+// page), as that session reads it (contactOn), the holder named as the
+// booking names its sessions. `today` is the studio's day the marks are read
+// on (the day Today's rows are worked out for).
+export async function attachBookings<T extends { id: string } & BookingTagRecord>(
   records: readonly T[],
   route = STORE_ROUTE,
+  { today = studioToday() }: { today?: string } = {},
 ): Promise<(T & BookingTag)[]> {
   const bookings = await listBookings(
     records.map((r) => r.bundleId),
@@ -140,9 +204,37 @@ export async function attachBookings<T extends { id: string; bundleId?: string }
   );
   const held = new Map<string, number>();
   for (const r of records) if (r.bundleId) held.set(r.bundleId, (held.get(r.bundleId) ?? 0) + 1);
+  // Each booking's sessions among these rows, in session order.
+  const members = new Map<string, T[]>();
+  for (const r of records) {
+    if (!r.bundleId || !bookings.has(r.bundleId)) continue;
+    members.set(r.bundleId, [...(members.get(r.bundleId) ?? []), r]);
+  }
+  const contacts = new Map<string, BookingContactOn>();
+  for (const list of members.values()) {
+    const ordered = sessionOrder(list);
+    const names = sessionNames(ordered);
+    const byPair = new Map<string, T[]>();
+    for (const s of ordered) {
+      const pair = bookingPair(s.email, s.partnerEmail).join(" ");
+      byPair.set(pair, [...(byPair.get(pair) ?? []), s]);
+    }
+    for (const group of byPair.values()) {
+      const contact = bookingContact(group, today);
+      if (!contact) continue;
+      const holder = group.find((s) => s.id === contact.holderId);
+      const holderName = names.get(contact.holderId) ?? (holder ? sessionName(holder) : "");
+      for (const s of group) contacts.set(s.id, contactOn(s.id, contact, holderName));
+    }
+  }
+  // Each session's contact; one no group above held would read its own
+  // values, as a session alone does.
+  const contactOf = (r: T): BookingContactOn =>
+    contacts.get(r.id) ??
+    contactOn(r.id, bookingContact([r], today) ?? { holderId: r.id, replyHidden: false }, sessionName(r));
   return records.map((r): T & BookingTag => {
     const booking = r.bundleId ? bookings.get(r.bundleId) : undefined;
-    if (booking) return { ...r, booking: { id: booking.id, label: booking.label } };
+    if (booking) return { ...r, booking: { id: booking.id, label: booking.label, ...contactOf(r) } };
     const raw = !!r.bundleId && (held.get(r.bundleId) ?? 0) >= 2;
     return { ...r, ...(raw ? { rawGroup: true } : {}) };
   });
@@ -377,6 +469,25 @@ export async function replaceBookingAddress(
   return {
     outcome: pick(res.data, ["done", "cc", "taken", "changed", "client-elsewhere", "missing"] as const, "missing"),
   };
+}
+
+export type SaveAiOutcome = { outcome: "saved" | "missing" } | SqlMissing;
+
+// Saves one kind of what the AI tools worked out for a booking
+// (save_booking_ai_result), leaving its other kinds as they are. `missing`
+// for an id that isn't one, and for a booking that ended meanwhile, with
+// nothing saved; `sql-missing` when the store lacks the function
+// or the column (the caller then saves on the session, and reports it).
+export async function saveBookingAiResult<K extends BookingAiKind>(
+  bookingId: string,
+  kind: K,
+  result: NonNullable<BookingAiResults[K]>,
+): Promise<SaveAiOutcome> {
+  if (!isClientsStoreConfigured() || !ids([bookingId])) return MISSING;
+  const { data, error } = await db().rpc("save_booking_ai_result", { p_id: bookingId, p_kind: kind, p_result: result });
+  if (missingFunction(error, FUNCTIONS) || missingColumn(error, AI_COLUMN)) return SQL_MISSING;
+  if (error) throw error;
+  return data === true ? { outcome: "saved" } : MISSING;
 }
 
 export type NotesOutcome = { outcome: "saved" | "missing" | "invalid" } | SqlMissing;

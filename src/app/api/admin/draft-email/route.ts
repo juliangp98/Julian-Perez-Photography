@@ -25,9 +25,20 @@
 // as julian@ included: only he sees those on the thread, but the couple
 // received their words. With `cc` (Compose has someone in Cc), the tokens are the
 // unkeyed set (emailTokens with keyed: false), so the draft's form links
-// carry no key and its questionnaire lines don't promise a filled-in form.
-// On a booking's session, the gallery email asks for a review only on the
-// booking's review session (galleryAsksReview), as Compose fills it.
+// carry no key (no session's key, on a booking) and its questionnaire lines
+// don't promise a filled-in form. On a booking's session, the gallery email
+// asks for a review only on the booking's review session
+// (galleryAsksReview), as Compose fills it.
+//
+// On a booking's session the conversation is the booking's one conversation
+// (src/lib/booking-thread.ts): the thread, the message answered and the
+// reply's subject come from every session, each line naming its session
+// when two or more were read, and the writer labels from this session's
+// people. A failed read of the booking fails the draft as a failed read of
+// the thread does. What stays this session's own: the facts (with a line
+// naming the booking's sessions), the inquiry rules (its first email out),
+// and the held check (its own rows, as its held step reads them). No session
+// of the booking lends a voice sample.
 //
 // Links reach the prompt as markers ("[[proposal]]"), never as addresses. A
 // registry built for each request (src/lib/email/link-markers.ts) holds the
@@ -48,7 +59,6 @@ import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getClientFull } from "@/lib/clients";
-import { formKey } from "@/lib/form-key";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
 import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
 import { bookingOf } from "@/lib/bookings-store";
@@ -69,23 +79,27 @@ import {
   type OwnLinks,
 } from "@/lib/email/link-markers";
 import { MARKER_PATTERN, RICH_LIMITS, isSafeHref } from "@/lib/rich-text";
-import { openInvoice, planningCallFor, projectLinks, thankYouCalls, withoutFormKey } from "@/lib/project-links";
+import { withoutSessionKeys } from "@/lib/email/booking-mail";
+import { openInvoice, planningCallFor, projectLinks, thankYouCalls } from "@/lib/project-links";
 import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { heldUntil, holdUntilFor } from "@/lib/email/send-effects";
 import { formatHumanDate, studioToday } from "@/lib/field-format";
 import { generateText, aiEnabled, aiModel } from "@/lib/ai/ai";
 import { buildVoiceSystemPrompt, cut, quoted } from "@/lib/ai/ai-voice";
 import { pickVoiceSamples, voiceSection } from "@/lib/ai/voice-samples";
-import { listOwnerWriting, listProjectMessages, listThreadRows, type ThreadRead } from "@/lib/messages";
+import { listOwnerWriting } from "@/lib/messages";
+import { listBookingMessages, readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import { heldNewest, type VisibilityPeople } from "@/lib/message-visibility";
 import { clientFirst, partnerFirst, threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
 import { personFor, projectPeople } from "@/lib/project-people";
 import {
+  bareName,
   conversation,
   conversationLines,
   fromPartner,
   projectAnswers,
   projectFacts,
+  promptBooking,
   replyTarget,
   withoutContacts,
 } from "@/lib/ai/project-context";
@@ -97,6 +111,8 @@ import { linkParts, neutraliseLinks } from "@/lib/linkify";
 import { parseDraft } from "@/lib/ai/draft-reply";
 import { portfolioLines, portfolioUrl, turnaroundLine } from "@/lib/services-data";
 import { firstName, projectDisplayName } from "@/lib/project-name";
+
+const ROUTE = "admin/draft-email";
 
 const schema = z.object({
   projectId: z.string().min(1),
@@ -161,14 +177,15 @@ function registerNamed(registry: LinkRegistry, name: string, url: string | undef
   return key;
 }
 
-// The thread's light read. Best effort: without it a reply's subject comes
-// from clientSubject and the held check is skipped (a held message's text
+// The thread's light read, across the booking on a booking's session. Best
+// effort: without it a reply's subject comes from clientSubject (over the
+// booking's messages) and the held check is skipped (a held message's text
 // is never in the client's view the prompt is built from either way).
-async function readThread(projectId: string): Promise<ThreadRead | null> {
+async function readThread(projectId: string): Promise<BookingThreadRead | null> {
   try {
-    return await listThreadRows(projectId);
+    return await readThreadRows(projectId, { route: ROUTE });
   } catch (err) {
-    Sentry.captureException(err, { tags: { route: "admin/draft-email", stage: "thread-rows" }, level: "warning" });
+    Sentry.captureException(err, { tags: { route: ROUTE, stage: "thread-rows" }, level: "warning" });
     return null;
   }
 }
@@ -181,7 +198,7 @@ function heldBy(row: ThreadRow, people: VisibilityPeople): string {
 }
 
 export const POST = defineRoute({
-  route: "admin/draft-email",
+  route: ROUTE,
   auth: "admin",
   schema,
   rateLimit: { max: 20, windowMs: 60_000 },
@@ -204,26 +221,32 @@ export const POST = defineRoute({
     // conversation (conversation with clientView): their own writing and what
     // Julian sent them, his emails from Gmail that reached them included,
     // never mail filed from anyone else or held back. And the thread's light
-    // read, for its subject and for a held reply.
-    const [messages, read] = await Promise.all([listProjectMessages(record.id), readThread(record.id)]);
-    // The couple's newest email is held: a reply waits until the owner has
-    // checked it, unless a template or a steer says what to write.
-    const held = !template && !steer && read ? heldNewest(read.rows, people) : undefined;
+    // read, for its subject and for a held reply. On a booking's session both
+    // are the booking's, each row judged by its own session's people
+    // (`rowPeople`, whose asked people are this record's).
+    const [thread, read] = await Promise.all([listBookingMessages(record, { route: ROUTE }), readThread(record.id)]);
+    const { messages, rowPeople } = thread;
+    // The couple's newest email on this session is held: a reply waits until
+    // the owner has checked it, unless a template or a steer says what to
+    // write. Held mail stays on its session (heldNewest reads the asked
+    // session's rows alone).
+    const held = !template && !steer && read ? heldNewest(read.rows, rowPeople) : undefined;
     if (held) return { ok: true, drafted: false, reason: "held", who: heldBy(held, people) };
-    const talk = conversation(messages, people, { clientView: true });
+    const talk = conversation(messages, rowPeople, { clientView: true });
     // The client's message is the one being answered while nothing of
     // Julian's that went to the couple has come after it, his emails from
     // Gmail included, as Today reads it (isConversation), and the thread's
     // Reply sits on the same row (replyTarget). A held newest message
     // stopped a plain reply above; a template or a steer still answers the
     // couple's last received one.
-    const answering = replyTarget(messages, people, { whileHeld: true });
+    const answering = replyTarget(messages, rowPeople, { whileHeld: true });
     // A reply with no template, nothing to answer and no steer has nothing to
     // say: a first inquiry still waiting has its own template (which moves
     // the project on), and once Julian has answered what the client wrote,
-    // a reply needs a steer or a template.
+    // a reply needs a steer or a template. The inquiry waits on this
+    // session's own first email out, as Today reads it.
     if (!template && !answering && !steer) {
-      const firstOut = talk.find((m) => m.direction === "out")?.sentAt;
+      const firstOut = talk.find((m) => m.projectId === record.id && m.direction === "out")?.sentAt;
       const clientWrote = !!record.inquiryMessage?.trim() || talk.some((m) => m.direction === "in");
       const reason =
         record.inquiryMessage?.trim() && inquiryWaiting({ ...record, lastOutAt: firstOut })
@@ -236,8 +259,15 @@ export const POST = defineRoute({
 
     const origin = originOf(req);
     const today = studioToday();
-    // On a booking's session, whether its gallery email asks for the review.
-    const view = record.bundleId ? await bookingOf(record, "admin/draft-email") : null;
+    // On a booking's session, whether its gallery email asks for the review,
+    // and the booking as the prompt names it (two or more sessions read).
+    const view = record.bundleId ? await bookingOf(record, ROUTE) : null;
+    const named = promptBooking(view, thread.sessions);
+    // Every session of the booking: none lends a voice sample, and with a Cc
+    // none's form key stays on a link.
+    const sessionIds = [
+      ...new Set([record.id, ...thread.sessions, ...(read?.sessions ?? []), ...(view?.sessions.map((s) => s.id) ?? [])]),
+    ];
     const [filled, settings, service, portfolios] = await Promise.all([
       emailTokens(record, origin, { keyed: !data.cc, reviewSession: galleryAsksReview(record, view) }),
       getSiteSettings(),
@@ -270,14 +300,13 @@ export const POST = defineRoute({
     for (const page of portfolios) registerNamed(registry, page.title, portfolioUrl(page.slug), "portfolio");
 
     // An address Julian wrote, settled before it's registered: with a Cc,
-    // without the form's key; without one, the bare questionnaire address as
-    // the keyed one. Any other is kept as written.
-    const key = data.cc ? formKey(record.id) : undefined;
+    // without any session's form key; without one, the bare questionnaire
+    // address as the keyed one. Any other is kept as written.
     const keyedQuestionnaireUrl = data.cc ? undefined : filled.questionnaireUrl;
     const bareQuestionnaireUrl = projectLinks(record, origin).questionnaireBareUrl;
     const settle = (href: string) =>
       data.cc
-        ? withoutFormKey(href, key)
+        ? withoutSessionKeys(href, sessionIds)
         : keyedQuestionnaireUrl && href === bareQuestionnaireUrl
           ? keyedQuestionnaireUrl
           : href;
@@ -302,7 +331,7 @@ export const POST = defineRoute({
     const tokenKey = (token: string) => markersIn(tokens[token] ?? "")[0];
 
     // ── The project, at the client tier ──
-    const facts = projectFacts(record, "client", { withPlan: false });
+    const facts = projectFacts(record, "client", { withPlan: false, booking: named });
     if (planText) facts.push(`Plan summary (the client sees it in their portal): ${planText}`);
     if (tokens.packagePrice) facts.push(`Package price: ${siteText(tokens.packagePrice)}`);
     if (tokens.packageInclusions) facts.push(`What the package includes:\n${siteText(tokens.packageInclusions)}`);
@@ -385,23 +414,28 @@ export const POST = defineRoute({
       questionnaire.push(link.length ? "Planning questionnaire: not back yet. Its link:" : "Planning questionnaire: not back yet.", ...link);
     }
 
-    const thread = conversationLines(
+    const lines = conversationLines(
       messages.filter((m) => m !== answering),
-      people,
-      { count: 6, each: CAP.message, clientView: true },
+      rowPeople,
+      { count: 6, each: CAP.message, clientView: true, booking: named },
     );
-    // A reply to the partner's message answers them, in an email to both.
-    const toPartner = !!answering && fromPartner(answering, people);
+    // A reply to the partner's message answers them, in an email to both
+    // (the partner as this session names them).
+    const toPartner = !!answering && fromPartner(answering, rowPeople);
     const partnerName = firstName(people.partner?.name);
+    // On a booking of two or more sessions, with the session they wrote on, as
+    // the lines above it name theirs.
+    const on = named?.sessions.find((s) => s.id === answering?.projectId)?.name;
+    const where = on ? `, on ${bareName(on)}` : "";
     const answeringHeading = toPartner
-      ? `The partner's message being answered${partnerName ? ` (${withoutMarkers(partnerName)})` : ""}:`
-      : "The client's message being answered:";
+      ? `The partner's message being answered${partnerName ? ` (${withoutMarkers(partnerName)})` : ""}${where}:`
+      : `The client's message being answered${where}:`;
     // A reply keeps the conversation's subject, so it stays one conversation
     // in the client's inbox and in Julian's Gmail: "Re: <thread subject>".
     // With none yet, the answered message's (or the newest one's), without
     // its "Re:", else the project's name. The site's own label on a repeat
     // inquiry isn't a subject to answer under.
-    const current = read ? threadSubject(read.rows, read.people) : undefined;
+    const current = read ? threadSubject(read.rows, read.rowPeople) : undefined;
     const subjectFrom = answering ?? talk.at(-1);
     const replySubject = current
       ? `Re: ${current}`
@@ -412,9 +446,10 @@ export const POST = defineRoute({
         );
 
     // ── The prompt ──
-    // Julian's own recent emails, so drafts sound more like him over time. A
-    // store hiccup just means a draft without examples.
-    const samples = pickVoiceSamples(await listOwnerWriting(record.id).catch(() => []));
+    // Julian's own recent emails, so drafts sound more like him over time,
+    // never from this booking's sessions. A store hiccup just means a draft
+    // without examples.
+    const samples = pickVoiceSamples(await listOwnerWriting(sessionIds).catch(() => []));
     const prompt = [
       template
         ? `Write the "${template.name}" email for this client.`
@@ -460,7 +495,7 @@ export const POST = defineRoute({
         : []),
       "",
       "The conversation so far, oldest first:",
-      quoted(thread),
+      quoted(lines),
       ...(answering?.bodyText?.trim()
         ? ["", answeringHeading, quoted(cut(withoutContacts(answering.bodyText), CAP.answering))]
         : []),
@@ -510,7 +545,7 @@ export const POST = defineRoute({
     if (misses || invented) {
       Sentry.captureMessage("A draft's links didn't all resolve", {
         level: "warning",
-        tags: { route: "admin/draft-email", stage: "links" },
+        tags: { route: ROUTE, stage: "links" },
         extra: { markers: misses, addresses: invented },
       });
     }
@@ -522,7 +557,7 @@ export const POST = defineRoute({
       Sentry.captureMessage("The cleaner refused a draft", {
         level: "warning",
         tags: {
-          route: "admin/draft-email",
+          route: ROUTE,
           stage: "draft-clean",
           refused: clean.refused,
           ...(clean.refused === "too-long" ? { over: clean.over } : {}),

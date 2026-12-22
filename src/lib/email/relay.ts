@@ -60,7 +60,16 @@
 // (relayNodes). An answer with no text part is checked for a quoted alert by
 // its HTML's links as well as its text. His answer to the alert of a
 // message that has moved to another project since is never relayed to this
-// project's people. Julian's alerts carry an HTML part beside their text.
+// project's people, unless it moved to another session of this project's
+// booking with the same pair of addresses, whose couple is the same. Julian's
+// alerts carry an HTML part beside their text.
+//
+// On a booking's session the conversation is the booking's (readThreadRows
+// in src/lib/booking-thread.ts): a relay and an alert take their subject,
+// Julian's ids and the people notices from every session's rows, while the
+// reply address, the people a relay goes to and the row it records stay the
+// session's. On a booking of two or more sessions an alert opens with a line
+// naming its session (sessionLine in src/lib/email/booking-mail.ts).
 
 import { createHash } from "node:crypto";
 import { Resend, type WebhookEventPayload } from "resend";
@@ -68,11 +77,13 @@ import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
 import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { addNote, getClientFull, type ClientRecordSafe } from "@/lib/clients";
-import { formKey } from "@/lib/form-key";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import { isTransient, TransientError, withRetry } from "@/lib/retry";
 import { projectDisplayName, threadLabel } from "@/lib/project-name";
-import { siteLinkWords, studioLinks, withoutFormKey } from "@/lib/project-links";
+import { siteLinkWords, studioLinks } from "@/lib/project-links";
+import { bookingPair, samePair } from "@/lib/bookings";
+import { getBooking } from "@/lib/bookings-store";
+import { readThreadRows } from "@/lib/booking-thread";
 import { personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
 import {
   addressesIn,
@@ -94,7 +105,6 @@ import {
   getMessage,
   getThreadProject,
   listMissingOwnerIds,
-  listThreadRows,
   listUnsettledSends,
   noteDelivery,
   noteMessageId,
@@ -124,6 +134,7 @@ import {
   type NotificationLine,
 } from "./email-templates";
 import { listOf } from "./send-effects";
+import { sessionLine, withoutSessionKeys } from "./booking-mail";
 import { fileGmailSend } from "./gmail-filing";
 import { gmailIdOf, gmailKey, sentHeaders } from "./gmail-match";
 import { cleanMailHtml } from "./mail-html";
@@ -1132,7 +1143,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
 
   // The message it answers moved to another project after its alert went:
   // the people here aren't the ones it was for.
-  const moved = await movedTo(project.id, mail.inReplyTo);
+  const moved = await movedTo(project, mail.inReplyTo, "email/webhook");
   if (moved) {
     if (!(await fail(`Not sent: ${movedAnswer(moved)}`))) return;
     reasons.notSent = `It wasn't sent: ${movedAnswer(moved)}`;
@@ -1237,12 +1248,34 @@ async function fileOwnerMail(row: NewMessage, mail: ReceivedMail, believed: bool
 // The project the message an answer names (its In-Reply-To: an alert's
 // Message-ID, which the row it was about keeps) is on now, when that isn't
 // the project the answer reached; undefined otherwise. A reply follows a
-// moved row (findProjectByMessageIds reads where it is now).
-async function movedTo(projectId: string, inReplyTo: string | undefined): Promise<ThreadProject | undefined> {
+// moved row (findProjectByMessageIds reads where it is now, its In-Reply-To
+// first). A row moved to another session of the project's booking with the
+// same pair of addresses counts as not moved: the couple it was for is the
+// one the answer reaches (sameCouple). `route` tags the booking's read.
+async function movedTo(
+  project: Pick<ThreadProject, "id" | "bundleId" | "email" | "partnerEmail">,
+  inReplyTo: string | undefined,
+  route: string,
+): Promise<ThreadProject | undefined> {
   const ids = messageIds(inReplyTo);
   if (!ids.length) return undefined;
-  const found = await findProjectByMessageIds(ids);
-  return found && found.id !== projectId ? found : undefined;
+  const found = await findProjectByMessageIds(ids, { first: inReplyTo });
+  if (!found || found.id === project.id) return undefined;
+  return (await sameCouple(project, found, route)) ? undefined : found;
+}
+
+// Whether two projects are sessions of one booking with one pair of
+// addresses: the same `bundle_id`, which a booking names (a group with no
+// booking row is no booking), and the same pair (bookingPair), so a session
+// whose pair was changed by hand is another couple's.
+async function sameCouple(
+  a: Pick<ThreadProject, "bundleId" | "email" | "partnerEmail">,
+  b: Pick<ThreadProject, "bundleId" | "email" | "partnerEmail">,
+  route: string,
+): Promise<boolean> {
+  if (!a.bundleId || a.bundleId !== b.bundleId) return false;
+  if (!samePair(bookingPair(a.email, a.partnerEmail), bookingPair(b.email, b.partnerEmail))) return false;
+  return !!(await getBooking(a.bundleId, route));
 }
 
 // Why an answer to a moved message didn't go, after "Not sent: " or "It
@@ -1482,14 +1515,19 @@ export type RelayFiles = LoadedFiles;
 // (relayNodes). It goes To the client and the partner and Cc the Cc list
 // (threadRecipients), less those in `reached` (who had his email directly),
 // or to the To and Cc a release names (`recipients`); with nobody left in To,
-// nothing is sent or recorded (null). With anyone in Cc, the project's form
-// links lose their key (withoutFormKey), in the email and on its row, its
-// text and HTML alike. `key` is the send's idempotency key (relay-<mail
-// key>, or release-<held id>): a row already holding it means it went, so
-// nothing is sent or recorded again.
-// It goes as "Re: <thread subject>"; with none yet, under Julian's own
-// subject, unless that answers one of the site's alerts, when it is
-// "Re: <project label>". The row is out / relay / sent, with its To and Cc,
+// nothing is sent or recorded (null). With anyone in Cc, the form links lose
+// their key (withoutSessionKeys): the project's, and on a booking every
+// session's, since another session's keyed link can sit in the conversation;
+// in the email and on its row, its text and HTML alike. `key` is the send's
+// idempotency key (relay-<mail key>, or release-<held id>): a row already
+// holding it means it went, so nothing is sent or recorded again.
+// It goes as "Re: <thread subject>", the subject read across the session's
+// booking (readThreadRows, whose read the send's headers are built from
+// too); with none yet, under Julian's own subject, unless that answers one
+// of the site's alerts, when it is "Re: <project label>". A thread that
+// can't be read is thrown, so nothing goes under a subject of the session's
+// own. `route` tags the read's reports (the webhook's unless given). The row
+// is out / relay / sent, with its To and Cc,
 // `ownerMessageId` (his original), `bodyHtml` (his own email's, cleaned,
 // never the template's) and the files it carried; Resend answering
 // that the key went already with another body counts as sent, recorded with
@@ -1514,19 +1552,20 @@ export async function relayToClient(
     reached?: string[];
     // Exactly who it goes to, for a release (releaseTarget).
     recipients?: { to: string[]; cc: string[] };
+    route?: string;
   },
 ): Promise<{ resendId: string | null; repeated: boolean; to: string[]; cc: string[] } | null> {
   const { to, cc } = relay.recipients ?? threadRecipients(threadPeople(project), { reached: relay.reached });
   if (!to.length) return null;
   if (await findMessageByKey(project.id, relay.key)) return { resendId: null, repeated: true, to, cc };
-  const rows = await listThreadRows(project.id);
-  const current = threadSubject(rows.rows, rows.people);
+  const rows = await readThreadRows(project.id, { route: relay.route ?? "email/webhook" });
+  const current = threadSubject(rows.rows, rows.rowPeople);
   const subject = current ? `Re: ${current}` : clientSubject(relay.ownerSubject, undefined, threadLabel(project));
-  // The form key stays with the couple: links sent to a Cc open empty, and
+  // The form keys stay with the couple: links sent to a Cc open empty, and
   // the row's text and HTML keep none either.
-  const hiddenKey = cc.length ? formKey(project.id) : undefined;
-  const body = withoutFormKey(relay.body, hiddenKey);
-  const bodyHtml = relay.bodyHtml ? withoutFormKey(relay.bodyHtml, hiddenKey) : undefined;
+  const keyless = (value: string) => (cc.length ? withoutSessionKeys(value, [project.id, ...rows.sessions]) : value);
+  const body = keyless(relay.body);
+  const bodyHtml = relay.bodyHtml ? keyless(relay.bodyHtml) : undefined;
   const html = await render(
     BrandedEmailLayout({ preview: subject, children: PipelineEmailTemplate({ nodes: relayNodes(body, bodyHtml) }) }),
   );
@@ -1584,6 +1623,9 @@ export type ReleaseOutcome =
   | { kind: "released"; row: KeyedMessage | null; repeated: boolean }
   | { kind: "refused"; status: 409 | 422; error: string };
 
+// The route a release's reads report under (the owner's Release button).
+const RELEASE_ROUTE = "admin/messages";
+
 // Sends a held reply of Julian's (the Release button): his reply held as
 // unverified, or for files Resend refused. A reply already released answers
 // as released, sending nothing. It goes only to the people it was held for
@@ -1592,16 +1634,18 @@ export type ReleaseOutcome =
 // list. A row with no To recorded goes to the client, and a hold for others
 // from before the people rule to the client's current address alone, as its
 // detail promised. One answering the alert of a message that has moved to
-// another project since, with none of its To left, or one still quoting an
-// alert, is refused (409). Its files are listed again (their links last an
-// hour); past Resend's 30 days, or when one still can't go, it is refused
-// (422). It is relayed with the held copy's Message-ID as Julian's (and the
-// held copy's note about an image left out of the body), and the held copy
-// then reads "Sent after review.", also when an earlier press sent it but
-// couldn't mark it. Its kept HTML names its links and stays on the row that
-// goes, and the alert check reads that HTML's links too (ownHrefs). A
-// failure to list, download or send is thrown; one that may clear on its own
-// as a network failure, so the answer says to try again.
+// another project since (another session of its booking with the same pair
+// of addresses doesn't count: movedTo), with none of its To left, or one
+// still quoting an alert, is refused (409). Its files are listed again
+// (their links last an hour); past Resend's 30 days, or when one still can't
+// go, it is refused (422). It is relayed with the held copy's Message-ID as
+// Julian's (and the held copy's note about an image left out of the body),
+// and the held copy then reads "Sent after review.", also when an earlier
+// press sent it but couldn't mark it. Its kept HTML names its links and
+// stays on the row that goes, and the alert check reads that HTML's links
+// too (ownHrefs). A failure to list, download or send is thrown; one that
+// may clear on its own as a network failure, so the answer says to try
+// again.
 export async function releaseHeldReply(messageId: string, projectId?: string): Promise<ReleaseOutcome> {
   const held = await getMessage(messageId, { html: true });
   if (!held || held.direction !== "out" || held.kind !== "relay") return { kind: "not-found" };
@@ -1615,7 +1659,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
   if (held.status !== "unverified") return { kind: "not-found" };
   const project = await getThreadProject(held.projectId);
   if (!project) return { kind: "not-found" };
-  const moved = await movedTo(held.projectId, held.inReplyTo);
+  const moved = await movedTo(project, held.inReplyTo, RELEASE_ROUTE);
   if (moved) return { kind: "refused", status: 409, error: `Not sent: ${movedAnswer(moved)}` };
   const people = threadPeople(project);
   const target = releaseTarget(held, people);
@@ -1668,6 +1712,7 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
     files,
     note: held.statusDetail?.includes(ALERT_FRAGMENTS.imageSkipped) ? ALERT_FRAGMENTS.imageSkipped : undefined,
     recipients: { to: target.to, cc: target.cc },
+    route: RELEASE_ROUTE,
   });
   await setMessageStatus(held.id, "dropped", RELEASED_DETAIL);
   return { kind: "released", row: await findMessageByKey(held.projectId, key), repeated: false };
@@ -1734,8 +1779,10 @@ export type AlertMessage = {
 
 // The address a people notice named, when a message answers one: its
 // In-Reply-To is the notice's Message-ID, or its subject (prefixes
-// stripped) is the notice's, as the partner's portal reads these
-// (peopleNotices in src/lib/message-visibility.ts). Undefined otherwise.
+// stripped) is the notice's, as the couple's portal reads these
+// (peopleNotices in src/lib/message-visibility.ts). On a booking the rows
+// are every session's, so an answer on one session to a notice sent on
+// another is told too. Undefined otherwise.
 function noticeAnswered(rows: ThreadRow[], m: Pick<AlertMessage, "inReplyTo" | "subject">): string | undefined {
   const ids = messageIds(m.inReplyTo);
   const key = subjectKey(m.subject);
@@ -1748,7 +1795,13 @@ function noticeAnswered(rows: ThreadRow[], m: Pick<AlertMessage, "inReplyTo" | "
 }
 
 // Tells Julian about a message on a project's thread. It reads the thread
-// once, for the subject, his ids and the people's names:
+// once (across the session's booking, readThreadRows), for the subject, his
+// ids, the people notices and the people's names (the session's own). A
+// thread that can't be read is thrown, as the alert's people come from that
+// read. On a booking of two or more sessions, the couple's alerts and a
+// second photographer's open with a line of their own naming the session
+// ("Session: <name>, in <label>.", sessionLine), above the first line or the
+// `intro` that replaces it:
 //   - the couple's conversation (the client's or the partner's reply, a Cc
 //     person's, held or not, and a portal post) goes as "Re: <thread
 //     subject>" (with none: the sender's own subject, or "Re: <project
@@ -1760,7 +1813,7 @@ function noticeAnswered(rows: ThreadRow[], m: Pick<AlertMessage, "inReplyTo" | "
 //     they shouldn't get the answer;
 //   - a second photographer's goes as "<name> (second photographer) on
 //     <project label>: <their subject>", threaded under their earlier alerts
-//     only, with Reply-To their stored address;
+//     on this session only, with Reply-To their stored address;
 //   - a stranger's goes as "[Held for review] <their subject>", with no
 //     Reply-To and no thread headers.
 // Names come from the record, never the email (alertFromName); a Cc person
@@ -1781,8 +1834,12 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
   const written = m.bodyHtml ? parseRich(m.bodyHtml) : [];
   const hasMessage = written.length > 0 || !!m.body.trim();
   const linkRecord = hasMessage ? alertLinkRecord(project, route) : Promise.resolve(undefined);
-  const [settings, read] = await Promise.all([getSiteSettings(), listThreadRows(project.id)]);
+  const [settings, read] = await Promise.all([getSiteSettings(), readThreadRows(project.id, { route })]);
   const { people } = read;
+  // The session's line, on a booking of two or more; a stranger's alert
+  // names the project as it always has.
+  const atSession =
+    m.audience.to === "stranger" ? Promise.resolve(undefined) : sessionLine(project.id, read.booking, route);
   const label = threadLabel(project);
   const first = clientFirst(people.client);
   const audience = m.audience;
@@ -1848,12 +1905,15 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
       : `${name}${ALERT_FRAGMENTS.secondPhotographer}${label}. ${ALERT_FRAGMENTS.notTheClient}`;
     lastLine = `${ALERT_FRAGMENTS.replyGoesTo}${name} only.`;
     replyTo = photographer.email;
+    // Their earlier alerts on this session alone: a booking's other sessions
+    // are threads of their own for them.
+    const sessionRows = read.sessions.length > 1 ? read.rows.filter((r) => r.projectId === project.id) : read.rows;
     headers = threadHeaders(
-      threadReferences(read.rows, { to: "photographer", email: photographer.email, senderId: m.messageId }, people),
+      threadReferences(sessionRows, { to: "photographer", email: photographer.email, senderId: m.messageId }, people),
     );
     fromName = alertFromName(name, held);
   } else {
-    const current = threadSubject(read.rows, people);
+    const current = threadSubject(read.rows, read.rowPeople);
     const own = stripSubjectPrefixes(m.subject);
     const emailed = audience.to !== "portal" && !!own && !answersAlert(m.subject);
     subject = `Re: ${current ?? (emailed ? own : label)}`;
@@ -1882,13 +1942,15 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
     // the webhook's retry sends it again; the portal and confirmed-files
     // paths report it.
     replyTo = await projectReplyAddress(project.id, route, { rethrow: true });
-    headers = threadHeaders(threadReferences(read.rows, { to: "owner", senderId: m.messageId }, people));
+    headers = threadHeaders(threadReferences(read.rows, { to: "owner", senderId: m.messageId }, read.rowPeople));
     fromName = alertFromName(name, held);
   }
+  const above = await atSession;
 
   const threadUrl = `${m.origin}/admin/projects/${project.id}?tab=messages`;
   const text = (filesLine: string | undefined) =>
     [
+      ...(above ? [above] : []),
       m.intro ?? firstLine,
       ...(m.body ? ["", m.body] : []),
       ...(filesLine ? ["", filesLine] : []),
@@ -1911,6 +1973,7 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
     alertHtml(
       subject,
       [
+        ...(above ? [above] : []),
         m.intro ?? firstLine,
         ...(message ? [message] : []),
         ...(filesLine ? [filesLine] : []),
