@@ -99,7 +99,7 @@ import { buildVoiceSystemPrompt, cut, quoted } from "@/lib/ai/ai-voice";
 import { pickVoiceSamples, samplesThatFit, voiceSection } from "@/lib/ai/voice-samples";
 import { listOwnerWriting } from "@/lib/messages";
 import { listBookingMessages, readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
-import { heldNewest, type VisibilityPeople } from "@/lib/message-visibility";
+import { clientAlone, heldNewest, type VisibilityPeople } from "@/lib/message-visibility";
 import { clientFirst, partnerFirst, threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
 import { personFor, projectPeople } from "@/lib/project-people";
 import {
@@ -261,7 +261,11 @@ export const POST = defineRoute({
     // are the booking's, each row judged by its own session's people
     // (`rowPeople`, whose asked people are this record's).
     const [thread, read] = await Promise.all([listBookingMessages(record, { route: ROUTE }), readThread(record.id)]);
-    const { messages, rowPeople } = thread;
+    const { rowPeople } = thread;
+    // A draft the partner or a Cc will read never draws on an email that was
+    // for the client alone.
+    const messages =
+      people.partner || data.cc ? thread.messages.filter((m) => !clientAlone(m.template)) : thread.messages;
     // The couple's newest email on this session is held: a reply waits until
     // the owner has checked it, unless a template or a steer says what to
     // write. Held mail stays on its session (heldNewest reads the asked
@@ -398,12 +402,12 @@ export const POST = defineRoute({
     if (tokens.holdUntil) facts.push(`Date held for the client until: ${tokens.holdUntil}`);
 
     // ── What the draft may link, each key listed once with its words ──
-    // The project's links, the discovery call while it's ahead, and the
-    // thank-you calls once the agreement is signed.
+    // The project's links, the discovery call and the packages while a
+    // booking is ahead, and the thank-you calls once the agreement is signed.
     const rank = statusRank(record.status);
     const linkKeys = [
       ...["portalUrl", "proposalUrl", "contractUrl", "timelineUrl", "highlightsUrl", "galleryUrl", "reviewUrl", "bookingUrl"].map(tokenKey),
-      rank < statusRank("booked") ? tokenKey("discoveryCallUrl") : undefined,
+      ...(rank < statusRank("booked") ? ["discoveryCallUrl", "packagesUrl"].map(tokenKey) : []),
       ...(rank >= statusRank("contract-signed") ? calls : []),
     ];
     // Money: only while the payment the email names has its invoice. One with
@@ -418,7 +422,8 @@ export const POST = defineRoute({
     );
     // The questionnaire: back, or still to come while the shoot is ahead.
     const answers = projectAnswers(record, { tier: "client" });
-    const askQuestionnaire = !answers && !!values.questionnaireNudge && !template?.closesAs;
+    const askQuestionnaire =
+      !answers && !!values.questionnaireNudge && !template?.closesAs && !clientAlone(template?.id);
     const questionnaireKey = askQuestionnaire ? tokenKey("questionnaireUrl") : undefined;
     // The guide's template, as the client would get it.
     const guide = template ? siteText(fillTemplate(template.body, tokens)) : "";

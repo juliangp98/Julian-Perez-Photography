@@ -119,6 +119,7 @@ export const LINK_WORDS = {
   "planning-call": "the planning call",
   "timeline-call": "the timeline call",
   "sample-gallery": "a gallery of my work",
+  packages: "my packages",
   inquire: "the inquiry form",
   "sign-in": "sign in here",
 } as const;

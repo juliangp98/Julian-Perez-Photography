@@ -14,7 +14,9 @@
 // (applySendEffects in src/lib/email/apply-send.ts). The response says what
 // moved, a review request's anniversary email cleared from the booking's
 // other sessions included. A template for a booking's sessions alone
-// (bookingOnly) is refused on a one-off with 422, and nothing goes.
+// (bookingOnly) is refused on a one-off with 422, and nothing goes; so is one
+// for the client alone (clientAlone) with a partner on file or anyone in Cc,
+// or under the thread's subject.
 //
 // `keep` names Cc addresses to save on the project once the email has gone,
 // each through savePeople (src/lib/email/people-change.ts) under its own key
@@ -63,6 +65,7 @@ import { readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import { CC_MAX } from "@/lib/people-limits";
 import { peopleRefusal, projectPeople, threadRecipients } from "@/lib/project-people";
 import { EMAIL_TEMPLATES, unfilledParts } from "@/lib/email/email-pipeline";
+import { clientAlone, CLIENT_ALONE_REFUSAL } from "@/lib/message-visibility";
 import { applySendEffects, bookingBeforeSend, bookingOnlyRefused } from "@/lib/email/apply-send";
 import { BOOKING_REFUSAL } from "@/lib/bookings";
 import { ownerAddress } from "@/lib/email/notify";
@@ -172,6 +175,8 @@ export const POST = defineRoute({
       if (reason) return apiError(422, `${a}: ${reason}`);
     }
     const recipients = threadRecipients(people, { cc: copied });
+    const alone = clientAlone(template?.id);
+    if (alone && recipients.to.length + recipients.cc.length > 1) return apiError(422, CLIENT_ALONE_REFUSAL.people);
 
     // The thread, read once (across the session's booking): its subject
     // decides what this email goes under, and sendEmail builds the reply
@@ -189,6 +194,7 @@ export const POST = defineRoute({
     const current = thread ? threadSubject(thread.rows, thread.rowPeople) : undefined;
     const onThread = !newSubject && !!current;
     const own = typed?.trim() ?? "";
+    if (alone && onThread) return apiError(422, CLIENT_ALONE_REFUSAL.subject);
     if (!thread && ((!newSubject && !own) || (recipients.cc.length > 0 && !!record.bundleId))) {
       return apiError(503, "Couldn't read the thread, so nothing was sent. Try again.");
     }

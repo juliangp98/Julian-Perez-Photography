@@ -1321,6 +1321,12 @@ test.describe("with the test store", () => {
         words: LINK_WORDS["timeline-call"],
       },
     ];
+    cases.push({
+      template: "inquiry-reply",
+      marker: "packages",
+      link: `${SITE_URL}/services/weddings`,
+      words: LINK_WORDS.packages,
+    });
     for (const c of cases) {
       expect(c.link, c.template).toMatch(/^https?:\/\//);
       const p = await newProject(request, `Draft keeps ${c.template}`);

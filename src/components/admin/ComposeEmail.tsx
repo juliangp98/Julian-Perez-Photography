@@ -74,6 +74,7 @@ import {
 } from "@/lib/email/link-markers";
 import { normalizeEmail } from "@/lib/field-format";
 import { CC_FULL, CC_MAX } from "@/lib/people-limits";
+import { clientAlone } from "@/lib/message-visibility";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
 import FormStatus from "@/components/ui/FormStatus";
@@ -208,8 +209,8 @@ export default function ComposeEmail({
   // keyed with nobody in Cc, unkeyed with anyone.
   const following = (html: string, copied: boolean) => swapQuestionnaire(html, copied, context, unkeyedContext);
   // The templates this project can send: a booking's own only on a session
-  // of one.
-  const offered = (t: EmailTemplate) => booking || !t.bookingOnly;
+  // of one, and one for the client alone only with no partner to read it.
+  const offered = (t: EmailTemplate) => (booking || !t.bookingOnly) && (toNames.length < 2 || !clientAlone(t.id));
   const groups = GROUPED_TEMPLATES.map((g) => ({ ...g, items: g.items.filter(offered) })).filter((g) => g.items.length);
   const initial = EMAIL_TEMPLATES.find((t) => t.id === initialTemplateId && offered(t));
   // An email left unsent here earlier comes back as it was.
@@ -256,8 +257,9 @@ export default function ComposeEmail({
   // Whether the text began as an AI draft: the send records it, so the
   // drafter never takes it for Julian's own writing.
   const [aiDrafted, setAiDrafted] = useState(kept?.aiDrafted ?? false);
-  // The New subject switch, kept with the email.
-  const [newSubject, setNewSubject] = useState(kept?.newSubject ?? false);
+  // The New subject switch, kept with the email, and on from the start for
+  // one that never goes under the thread's subject.
+  const [newSubject, setNewSubject] = useState(kept?.newSubject ?? clientAlone(initial?.id));
   // The subject the last send went under, when it wasn't the one shown here
   // (the conversation's moved since the page was drawn).
   const [sentAs, setSentAs] = useState("");
@@ -332,7 +334,7 @@ export default function ComposeEmail({
     setKeepAs(handoff);
     newVersion();
     setAiDrafted(false);
-    setNewSubject(false);
+    setNewSubject(clientAlone(id));
     const t = EMAIL_TEMPLATES.find((x) => x.id === id);
     const filled = t ? fillFor(t, chips.length > 0) : undefined;
     setSubject(filled?.subject ?? "");

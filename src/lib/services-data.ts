@@ -1868,6 +1868,7 @@ export function showsWork(p: Pick<PortfolioCategory, "hidden" | "images" | "vide
 }
 
 export const portfolioUrl = (slug: string) => `${SITE_URL}/portfolio/${slug}`;
+export const serviceUrl = (slug: string) => `${SITE_URL}/services/${slug}`;
 
 // The portfolio pages a draft may link for a client who asked to see work:
 // the service's sample gallery first, then up to `more` other pages with work

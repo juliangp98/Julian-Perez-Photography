@@ -58,6 +58,7 @@ export const LINK_TOKENS = {
   discoveryCallUrl: "discovery-call",
   planningCallUrl: "planning-call",
   sampleGalleryUrl: "sample-gallery",
+  packagesUrl: "packages",
   inquireUrl: "inquire",
 } as const satisfies Record<string, LinkWordsKey>;
 

@@ -221,7 +221,7 @@ test.describe("form links against the test store", () => {
     await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name }) });
     await page.reload();
     const back = await editor(page, "Email body");
-    await expect.poll(() => richText(back)).toContain("It was so nice connecting today");
+    await expect.poll(() => richText(back)).toContain("It was so great talking today");
     expect(await richText(back)).not.toContain("one thing that helps me prepare");
     expect(await richText(back)).not.toMatch(/\n\n\n/);
     expect((await richLinks(back)).filter((l) => l.href.includes("/questionnaire/"))).toEqual([]);
@@ -350,6 +350,6 @@ test.describe("form links against the test store", () => {
     await page.goto(`/admin/projects/${p.id}?compose=inquiry-reply#compose`);
     await editor(page, "Email body");
     await page.getByRole("button", { name: "Send to client" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Fill these in first: [A line or two answering something specific they shared.]." })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Fill these in first: [A line or two answering something specific they shared.], [Whether the date is free, and a package that would suit them.]." })).toBeVisible();
   });
 });

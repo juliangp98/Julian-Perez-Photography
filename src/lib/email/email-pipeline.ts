@@ -41,6 +41,7 @@ export const EMAIL_TOKENS = [
   "packageInclusions",
   "addOns",
   "sampleGalleryUrl",
+  "packagesUrl",
   "retainerPercent",
   "holdUntil",
   "retainer",
@@ -65,13 +66,15 @@ export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "pa
 // that exists for them, so with no value the whole paragraph is left out:
 // the gallery email's review ask, which only the review session's carries
 // (the ask goes once per booking), the link to a proposal, which a project
-// may never have, the add-ons, which most don't, and a booking's list of
-// payments still to come and of the sessions it reserves, which a one-off
-// never has. An optional token above keeps its line alone, since
+// may never have, the link to the service's packages, which a service hidden
+// from the site has no page for, the add-ons, which most don't have, and a
+// booking's list of payments still to come and of the sessions it reserves,
+// which a one-off never has. An optional token above keeps its line alone, since
 // `{{paymentInstructions}}` shares its paragraph with the invoice link.
 export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = [
   "galleryReviewUrl",
   "proposalUrl",
+  "packagesUrl",
   "addOns",
   "paymentSchedule",
   "bookedSessions",
@@ -139,12 +142,17 @@ export const EMAIL_TEMPLATES: EmailTemplate[] = [
     subject: "Your {{serviceNoun}} inquiry",
     body: `Hi {{firstName}},
 
-Thanks for all the details about your {{serviceNoun}}!
+Thanks so much for reaching out, and for all the details about your {{serviceNoun}}! [A line or two answering something specific they shared.]
 
-[A line or two answering something specific they shared.]
+[Whether the date is free, and a package that would suit them.]
+
+If you'd like a look at pricing before we talk:
+{{packagesUrl}}
 
 The easiest next step is a quick 15-20 minute call, so I can hear what you have in mind and answer any questions. You can grab a time at the link below:
 {{discoveryCallUrl}}
+
+If it feels like a good fit, I'll send over the agreement and invoice to lock in your date, and we'll plan the rest together from there.
 
 {{questionnaireNudge}}
 
@@ -160,13 +168,13 @@ Julian`,
     subject: "About your {{serviceNoun}} date",
     body: `Hi {{firstName}},
 
-Thanks so much for thinking of me for your {{serviceNoun}}. Unfortunately I'm already booked on {{eventDate}}, so I won't be able to photograph it.
+Thanks so much for thinking of me for your {{serviceNoun}}! Unfortunately I'm already booked on {{eventDate}}, so I won't be able to photograph it.
 
-[Optional: I'm glad to recommend a couple of photographers I trust for your date. Just say so and I'll send their details.]
+[Optional: I'm happy to recommend a couple of photographers I trust for your date. Just say so and I'll send their details.]
 
-If your plans change, feel free to reach out again. I'd love to work with you another time.
+If your plans change, feel free to reach out again. I'd love to work with you another time!
 
-All the best,
+Thanks,
 Julian`,
     closesAs: "archived",
   },
@@ -177,7 +185,7 @@ Julian`,
     subject: "A quick call about your {{serviceNoun}}",
     body: `Hi {{firstName}},
 
-Following up on my last email, I'd love to hear more about your {{serviceNoun}}. A quick 15-20 minute call is the easiest way for me to answer your questions.
+Just wanted to follow up on my last email, since I'd love to hear more about your {{serviceNoun}}. A quick 15-20 minute call is the easiest way for me to answer your questions.
 
 You can pick any time that works here:
 {{discoveryCallUrl}}
@@ -188,6 +196,7 @@ If none of the times there work, just reply with a couple that suit you and I'll
 
 Hope to chat soon!
 
+Thanks,
 Julian`,
     advancesTo: "responded",
     followUp: { days: 3, note: "Follow up on the call invite" },
@@ -199,9 +208,9 @@ Julian`,
     subject: "So good talking, {{firstName}}: your {{eventDate}} {{serviceNoun}}",
     body: `Hi {{firstName}},
 
-It was so nice connecting today, and thanks so much for walking me through your plans for your {{serviceNoun}} on {{eventDate}} at {{venue}}. [One line calling back to something they said on the call.]
+It was so great talking today, and thanks so much for walking me through your plans for your {{serviceNoun}} on {{eventDate}} at {{venue}}. [One line calling back to something they said on the call.]
 
-From everything you shared, [2 or 3 of their priorities], I think we'd be a great fit, and I'd love to photograph it.
+From everything you shared, [2 or 3 of their priorities], I think we'd be a great fit, and I'd love to photograph it!
 
 Based on our conversation, I'd recommend {{packageName}} ({{packagePrice}}):
 {{packageInclusions}}
@@ -222,7 +231,9 @@ Take your time, and feel free to reply anytime with questions. I'm always happy 
 
 {{questionnaireNudge}}
 
-Looking forward to hopefully being part of your day,
+Looking forward to hopefully being part of your day!
+
+Thanks,
 Julian`,
     advancesTo: "proposal-sent",
     holdsDate: true,
@@ -259,6 +270,7 @@ If you have any questions, feel free to reply here or grab a time to talk:
 
 Let me know what you think!
 
+Thanks,
 Julian`,
     advancesTo: "proposal-sent",
     holdsDate: true,
@@ -276,16 +288,17 @@ Julian`,
     subject: "Following up on your quote",
     body: `Hi {{firstName}},
 
-Just wanted to check that my last email about {{projectName}} reached you, and see if any questions have come up.
+Hope you've been well! No rush at all, just wanted to float my last email about {{projectName}} back to the top of your inbox in case it got buried, and see if any questions have come up.
 
 Here it is again:
 {{proposalUrl}}
 
-Choosing a photographer takes time, so no rush at all. Your date is held for you until {{holdUntil}}. If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:
+I know choosing a photographer takes time, so your date is held for you until {{holdUntil}}. If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:
 {{discoveryCallUrl}}
 
 {{questionnaireNudge}}
 
+Thanks,
 Julian`,
     followUp: { days: 7, note: "Last check-in on the quote" },
     formerly: {
@@ -301,11 +314,13 @@ Julian`,
     subject: "Two steps to reserve {{eventDate}}",
     body: `Hi {{firstName}},
 
-That's great news. I'm really glad you'd like to go ahead! Two quick things to reserve your date:
+That's so great to hear, I'm really excited to work with you!! Two quick things to lock in your date:
 
 Sign here: {{contractUrl}}
 Pay the {{retainer}}: {{invoiceUrl}}
 {{paymentInstructions}}
+
+Give the agreement a read before you sign, and if anything isn't clear, just ask.
 
 Once both are in, the date is yours and we can start planning. You'll find everything in one place as we go:
 {{portalUrl}}
@@ -317,6 +332,7 @@ After the retainer, that leaves:
 
 If anything comes up, just let me know!
 
+Thanks,
 Julian`,
     advancesTo: "booked",
     followUp: { days: 3, note: "Check the agreement and retainer came in" },
@@ -328,7 +344,7 @@ Julian`,
     subject: "Payment due {{invoiceDueDate}} for {{paymentFor}}",
     body: `Hi {{firstName}},
 
-Just a quick reminder that your {{paymentName}} for {{paymentFor}} is due on {{invoiceDueDate}}.
+Hope you've been well! Just a quick reminder that your {{paymentName}} for {{paymentFor}} is due on {{invoiceDueDate}}.
 
 You can pay here:
 {{invoiceUrl}}
@@ -338,7 +354,9 @@ If you have any questions about the invoice, let me know.
 
 {{questionnaireNudge}}
 
-Thank you,
+I appreciate it!
+
+Thanks,
 Julian`,
   },
   {
@@ -348,7 +366,7 @@ Julian`,
     subject: "You're booked for {{eventDate}}",
     body: `Hi {{firstName}},
 
-It's official. I'm photographing {{projectName}}! Thanks so much for choosing me, and for sending back the agreement and retainer.
+It's official, I'm photographing {{projectName}}!! Thanks so much for choosing me, and for getting the agreement and retainer back to me.
 
 You're booked for:
 {{bookedSessions}}
@@ -361,8 +379,9 @@ Still to pay:
 
 {{questionnaireNudge}}
 
-Feel free to reply anytime with questions. Looking forward to working together!
+I'll be in touch closer to the time so we can plan everything together. Until then, feel free to reply anytime with questions. Looking forward to working with you!
 
+Thanks,
 Julian`,
     advancesTo: "contract-signed",
     settlesFollowUp: true,
@@ -378,7 +397,7 @@ Julian`,
     subject: "Your {{serviceNoun}} is on the calendar",
     body: `Hi {{firstName}},
 
-Your {{serviceNoun}} on {{eventDate}} is on my calendar, as part of your booking with me.
+Your {{serviceNoun}} on {{eventDate}} is locked in on my calendar, as part of your booking with me. I'm really looking forward to it!
 
 {{questionnaireNudge}}
 
@@ -387,6 +406,7 @@ Everything for your booking is in one place, this session included:
 
 Feel free to reply anytime with questions.
 
+Thanks,
 Julian`,
     confirmsCovered: true,
     bookingOnly: true,
@@ -398,7 +418,7 @@ Julian`,
     subject: "Planning your {{serviceNoun}}",
     body: `Hi {{firstName}},
 
-Your {{serviceNoun}} is getting close, so it's time to plan!
+Hope you've been well! Your {{serviceNoun}} is getting close, so it's time to plan.
 
 When you have a few minutes, could you fill out a form for me? It covers your timeline, the shots you care about most, the key people, and any details you want me to catch.
 {{questionnaireLead}} {{questionnaireUrl}}
@@ -411,6 +431,7 @@ And for everything else:
 
 Let me know if you have any questions!
 
+Thanks,
 Julian`,
     advancesTo: "planning",
     followUp: { days: 7, note: "Check the questionnaire came back" },
@@ -424,6 +445,8 @@ Julian`,
 
 When you have a few minutes, finishing the form helps me arrive prepared for your {{serviceNoun}}.
 {{questionnaireLead}} {{questionnaireUrl}}
+
+It's completely fine if you don't have every detail yet. Just answer what you can for now, and we'll fill in the rest together.
 
 Once it's in, we can plan the day together:
 {{planningCallUrl}}
@@ -454,8 +477,64 @@ Once it's all set, go ahead and share it with your other vendors so everyone's w
 
 Looking forward to the day!
 
+Thanks,
 Julian`,
     advancesTo: "scheduled",
+  },
+  {
+    id: "session-prep",
+    name: "Session prep (what to wear, where to meet)",
+    stage: "scheduled",
+    subject: "Getting ready for {{eventDate}}",
+    body: `Hi {{firstName}},
+
+I'm really looking forward to your {{serviceNoun}} on {{eventDate}}! A few things to help you get ready:
+
+Where to meet: [the spot, how to find it and when to be there]
+What to wear: [a few ideas, and colors that suit the place]
+What to bring: [layers, props or anything that means something to you]
+How it'll go: [how long we have, and what we'll start with]
+
+If you're stuck between a couple of outfits, send me photos and I'm happy to help you pick. And if you'd rather talk it through:
+{{planningCallUrl}}
+
+Afterwards, your gallery will be ready within [how long].
+
+{{questionnaireNudge}}
+
+See you soon!
+
+Thanks,
+Julian`,
+  },
+  {
+    // The plan for a surprise proposal, to the one asking and nobody else
+    // (CLIENT_ALONE in src/lib/message-visibility.ts). Its subject gives
+    // nothing away on a phone someone else can see.
+    id: "surprise-plan",
+    name: "Surprise proposal plan",
+    stage: "scheduled",
+    subject: "Details for {{eventDate}}",
+    body: `Hi {{firstName}},
+
+I'm really excited for you!! Here's the plan for {{eventDate}}, so all you have to think about is the question:
+
+Where to stand: [the exact spot, how to recognize it and which way you each face]
+Your cue: [what tells you it's time]
+Where I'll be: [where I'll wait, out of sight]
+If it rains: [plan]
+
+I'll get there early. If you can, share your location with me from your phone that day, so I can see you're on the way. I won't call or text while you're together unless you write first, so nothing gives it away.
+
+After you ask, take all the time you want. I'll come over once you've had a moment, introduce myself, and we'll take some portraits of the two of you.
+
+Your gallery will be ready within [how long].
+
+If you'd like to go over all of it once more before the day:
+{{planningCallUrl}}
+
+Thanks,
+Julian`,
   },
   {
     id: "week-of",
@@ -464,17 +543,20 @@ Julian`,
     subject: "Final details for {{eventDate}}",
     body: `Hi {{firstName}},
 
-Your day is almost here! A few final notes:
+Your day is almost here!! A few final notes:
 
-Start time and first location: [details]
-Anything you should know: [details]
+Start time and where to meet: [details]
+What to bring: [details]
 Weather backup: [plan]
+Anything else to know: [details]
 
 If anything has changed, just reply and let me know. Otherwise, enjoy the day and leave the photos to me.
 
 {{questionnaireNudge}}
 
-See you soon,
+See you soon!
+
+Thanks,
 Julian`,
     advancesTo: "scheduled",
   },
@@ -492,6 +574,7 @@ Your photos are in editing now, and you can expect [a sneak peek within X days /
 
 Looking forward to sharing them with you!
 
+Thanks,
 Julian`,
     advancesTo: "editing",
   },
@@ -509,6 +592,7 @@ The full gallery is on its way. [Optional: feel free to share these, and tag me 
 
 Hope you love them!
 
+Thanks,
 Julian`,
     advancesTo: "editing",
   },
@@ -519,17 +603,19 @@ Julian`,
     subject: "Your {{projectName}} gallery is ready",
     body: `Hi {{firstName}},
 
-Your {{projectName}} gallery is ready! You can view, download and share your photos here:
+Your {{projectName}} gallery is ready!! You can view, download and share your photos here:
 {{galleryUrl}}
 
-[A favorite moment or two from the day.] Enjoy them!
+[A favorite moment or two from the day.] I'd save a copy in at least two places, so they're always safe.
 
 If you'd like prints or an album, just reply and I'd be happy to help.
 
 And if you have a minute to spare, a few words from you really make a difference to a small business like mine:
 {{galleryReviewUrl}}
 
-Thank you,
+Hope you love them!
+
+Thanks,
 Julian`,
     advancesTo: "delivered",
   },
@@ -547,8 +633,9 @@ If you'd like some of your photos on paper, I'd love to help with prints, wall a
 You can order fine-art prints right here:
 {{galleryUrl}}
 
-For a custom album, just reply and I'll walk you through it.
+For a custom album, just reply and I'll walk you through it!
 
+Thanks,
 Julian`,
   },
   {
@@ -558,14 +645,14 @@ Julian`,
     subject: "Would you leave a review?",
     body: `Hi {{firstName}},
 
-I really enjoyed photographing your {{serviceNoun}}!
+I really enjoyed photographing your {{serviceNoun}}, and thanks again for trusting me with it!
 
 If you have a couple of minutes, would you mind writing a few words about working together? Most of my clients find me through people like you, and a review helps them decide. Here's the link:
 {{reviewUrl}}
 
-No pressure either way.
+No pressure either way!
 
-Thank you,
+Thanks,
 Julian`,
     advancesTo: "complete",
     followUp: { monthsAfterEvent: 11, note: "Anniversary email" },
@@ -581,7 +668,9 @@ Hope you're well! I really enjoyed working with you on {{projectName}}. If a fri
 
 [Optional: as a thank-you, I can offer you and them (incentive).]
 
-Thanks either way,
+Thanks so much either way!
+
+Best,
 Julian`,
   },
   {
@@ -596,7 +685,7 @@ Happy anniversary! I was thinking back to {{projectName}}: [a memory from the da
 If you'd like new portraits, an anniversary session or family photos, I'd love to photograph you again. You can get started at the link below whenever you're ready:
 {{bookingUrl}}
 
-All the best,
+Best,
 Julian`,
   },
   {
@@ -606,13 +695,14 @@ Julian`,
     subject: "Checking in about your {{serviceNoun}}",
     body: `Hi {{firstName}},
 
-Hope you're well! Just wanted to check in about your {{serviceNoun}}. If you're still looking for a photographer, I'd love to help. And if your plans have changed, no worries at all.
+Hope you've been well! Just wanted to check in about your {{serviceNoun}}. If you're still looking for a photographer, I'd love to help. And if your plans have changed, no worries at all.
 
 [Optional: a line picking up where we left off.]
 
 If now's a good time, reply here or grab a time:
 {{discoveryCallUrl}}
 
+Thanks,
 Julian`,
     followUp: { days: 7, note: "Last check-in, then close the lead" },
   },
@@ -623,11 +713,13 @@ Julian`,
     subject: "Thanks for considering me",
     body: `Hi {{firstName}},
 
-Thanks so much for considering me for your {{serviceNoun}}. I understand you've chosen another photographer, and I hope the day and the lead-up to it go really well.
+Thanks for letting me know, and for considering me for your {{serviceNoun}}! I hope the day and the lead-up to it go really well.
 
-If anything changes, or you'd like photos later on (engagement, family, an anniversary), you're always welcome to reach out. And if you ever need a recommendation, I'd be happy to point you to someone good.
+If anything changes down the road, you're always welcome to reach out. The same goes for photos later on (engagement, family, an anniversary). And if you ever need a recommendation, I'd be happy to point you to someone good.
 
-All the best,
+Take care!
+
+Thanks,
 Julian`,
     closesAs: "declined",
   },

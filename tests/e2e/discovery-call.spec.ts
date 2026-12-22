@@ -482,7 +482,7 @@ test("a recap left unsent opens afresh once the summary changes", async ({ admin
   await expect(page).toHaveURL(/compose=discovery-recap/);
   const recap = await editor(page, "Email body");
   // The template's own fill, not the email left unsent.
-  await expect.poll(() => richText(recap)).toContain("It was so nice connecting today");
+  await expect.poll(() => richText(recap)).toContain("It was so great talking today");
   expect(await richText(recap)).not.toContain("My own words about the garden");
 });
 
