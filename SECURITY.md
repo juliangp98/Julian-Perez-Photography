@@ -194,8 +194,8 @@ suspected of being exposed, and as part of a quarterly audit.
       single-project reads: the couple's own answers in full, and for a second
       photographer only the answers about the shoot (`shootAnswers()`). A
       second photographer reads a narrower projection
-      (`collaboratorSelect()`): no package, payment method or partner's
-      address (`partner_email`), and only the links and files whose kind is
+      (`collaboratorSelect()`): no package, add-ons (`add_ons`), payment
+      method or partner's address (`partner_email`), and only the links and files whose kind is
       marked for them in `DOCUMENT_TYPES`. Keep internal-only columns out of
       both when adding fields, mark a new link kind `collaborator: false`
       unless a second photographer needs it, and
@@ -203,6 +203,12 @@ suspected of being exposed, and as part of a quarterly audit.
       tier, an add-on or another session. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
       coverage, so the tier can sometimes be worked out from them.
+- [ ] A project's add-ons (`client_records.add_ons`) carry prices, so they're
+      read only by the owner and by the client's or partner's one-project
+      read (`projectForOwnerSelect()`), never by the list (`safeSelect()`) or a
+      second photographer. They're written only through the owner's
+      `/api/admin/update`, by `add_add_on` and `remove_add_on`, which the
+      service role alone may execute.
 - [ ] Bookings (`src/lib/bookings-store.ts`, the only reader and writer of
       the `bookings` table). The table has RLS on and no policies, and its
       functions (`booking_pair`, `backfill_bookings`, `join_booking`,

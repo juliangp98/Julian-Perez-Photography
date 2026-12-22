@@ -45,7 +45,8 @@ import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 // body and the plan summary are rich text: each is read as the text the
 // server stores (richText) and its links (richLinks), written by typing
 // (writeRich), and a filled body is edited in place (appendRich,
-// replaceInRich) so its named links stay. On a booking's session, the
+// replaceInRich) so its named links stay. The Details tab's add-ons are added
+// and removed there, then read where the client sees them. On a booking's session, the
 // checklist reads the booking's coverage and the review asked once for the
 // booking, and the held panel picks the session Accept puts a set on.
 
@@ -2568,6 +2569,82 @@ test("details: the people card sits above second photographer access, its fields
   // With the plan's editor mounted: a textbox named by the form's own label.
   await editor(page, "Plan summary");
   expect(await axeViolations(page)).toEqual([]);
+});
+
+test("details: an add-on is picked from the service's list or written, needs a name, comes off again, and reads in the client's view and the recap", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "add-ons");
+  await page.goto(`${p.page}?tab=details`);
+  const card = page.getByRole("heading", { name: "Add-ons", level: 2 }).locator("xpath=..");
+  const list = card.getByLabel("Add-on", { exact: true });
+  const name = card.getByLabel("Name", { exact: true });
+  const price = card.getByLabel("Price (optional)", { exact: true });
+  const add = card.getByRole("button", { name: "Add", exact: true });
+  const rows = card.getByRole("listitem");
+  await expect(card.getByText("The client sees these with their price. Bill them on an invoice.")).toBeVisible();
+  await expect(rows).toHaveCount(0);
+
+  // The service's own add-ons, by name and price, then one of his own.
+  const options = await list.getByRole("option").allTextContents();
+  expect(options.at(-1)).toBe("Something else");
+  const [listedName, listedPrice] = options[1].split(" · ");
+  await expect(async () => {
+    await list.selectOption({ index: 1 });
+    await expect(name).toHaveValue(listedName, { timeout: 2_000 });
+  }).toPass();
+  await expect(price).toHaveValue(listedPrice);
+  // Both stay his to change.
+  await price.fill("$123 as agreed");
+  await add.click();
+  await expect(card.getByText("Added.")).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText(`${listedName} · $123 as agreed`);
+  await expect(name).toHaveValue("");
+  await expect(price).toHaveValue("");
+
+  // "Something else" clears what a listed one filled in.
+  await list.selectOption({ index: 1 });
+  await expect(name).toHaveValue(listedName);
+  await list.selectOption({ label: "Something else" });
+  await expect(name).toHaveValue("");
+  await expect(price).toHaveValue("");
+  await add.click();
+  await expect(card.getByText("Name the add-on first.")).toBeVisible();
+  await expect(name).toBeFocused();
+  await expect(rows).toHaveCount(1);
+
+  // One of his own. Its brackets are words, never a detail left to fill in.
+  await name.fill("Guest book [linen]");
+  await add.click();
+  await expect(rows).toHaveCount(2);
+  expect(await axeViolations(page)).toEqual([]);
+
+  // The client's view and the recap, each with its price.
+  await page.goto(`${p.page}/client`);
+  const seen = page.getByText("Add-ons", { exact: true }).locator("xpath=..").getByRole("listitem");
+  await expect(seen).toHaveText([`${listedName}, $123 as agreed`, "Guest book [linen]"]);
+  await page.goto(`${p.page}?compose=discovery-recap#compose`);
+  const body = await emailBody(page);
+  await expect.poll(() => richText(body)).toContain("With these added:");
+  await expect.poll(() => richText(body)).toContain(`- ${listedName}, $123 as agreed\n- Guest book (linen)`);
+
+  // Off again from the keyboard, by the button that names it. The focus goes
+  // to the next row's, then to the Name box once none is left.
+  await page.goto(`${p.page}?tab=details`);
+  const remove = (of: string) => card.getByRole("button", { name: `Remove ${of}`, exact: true });
+  await expect(async () => {
+    if (await remove(`${listedName}, $123 as agreed`).count()) await remove(`${listedName}, $123 as agreed`).press("Enter", { timeout: 2_000 });
+    await expect(card.getByText("Removed.")).toBeVisible({ timeout: 5_000 });
+  }).toPass();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Guest book [linen]");
+  await expect(remove("Guest book [linen]")).toBeFocused();
+  await remove("Guest book [linen]").press("Enter");
+  await expect(rows).toHaveCount(0);
+  await expect(name).toBeFocused();
 });
 
 // ── The plan summary ──

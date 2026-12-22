@@ -36,6 +36,7 @@ import {
 } from "../../src/lib/email/send-effects";
 import { emailMoney, moneyTokens, paperLinks, retainerFact } from "../../src/lib/email/money-tokens";
 import { sessionOrder, type BookingMoney, type BookingPayment, type BookingView } from "../../src/lib/bookings";
+import { addOnText } from "../../src/lib/add-ons";
 import { projectDisplayName } from "../../src/lib/project-name";
 import { fileHref } from "../../src/lib/uploads";
 import { CLIENT_STATUS_OPTIONS } from "../../src/lib/client-status";
@@ -226,6 +227,22 @@ test("with no proposal link, the paragraph for it is left out and nothing is lef
   }
 });
 
+test("the quote emails list the add-ons after what the package includes, and leave their paragraph out with none", () => {
+  expect(addOnText({ name: "Second photographer", price: "$400" })).toBe("Second photographer, $400");
+  expect(addOnText({ name: "Second photographer" })).toBe("Second photographer");
+  const using = EMAIL_TEMPLATES.filter((t) => t.body.includes("{{addOns}}")).map((t) => t.id);
+  expect(using).toEqual(["discovery-recap", "proposal"]);
+  for (const id of using) {
+    const filled = (addOns?: string) =>
+      fillTemplate(template(id).body, { packageInclusions: "- Eight hours", addOns, proposalUrl: "https://links.example.com/pr" });
+    expect(filled("- Second photographer, $400\n- Album"), id).toContain(
+      "- Eight hours\n\nWith these added:\n- Second photographer, $400\n- Album\n\nHere's everything in full:",
+    );
+    expect(filled(), id).toContain("- Eight hours\n\nHere's everything in full:");
+    expect(unfilledParts(filled()), id).not.toContain("[addOns]");
+  }
+});
+
 test("every template says, without a project, what sending it does", () => {
   // The Content page lists these beside each template.
   const expected: [string, string][] = [
@@ -396,6 +413,7 @@ function allTokens(keyed = true): Record<string, string | undefined> {
     packageName: "Silver",
     packagePrice: "$2,800",
     packageInclusions: "- Eight hours\n- A second shooter",
+    addOns: "- Second photographer, $400",
     retainerPercent: "30",
     retainer: "30% retainer",
     paymentName: "second payment of $980",
@@ -991,7 +1009,7 @@ test("every template on a one-off, and on a booking with no money, fills word fo
       return body.replace(now, was);
     }, t.body),
   });
-  const money = ["contractUrl", "invoiceUrl", "invoiceDueDate", "packageName", "packagePrice", "packageInclusions"];
+  const money = ["contractUrl", "invoiceUrl", "invoiceDueDate", "packageName", "packagePrice", "packageInclusions", "addOns"];
   const added = ["retainer", "paymentName", "paymentFor", "paymentSchedule", "bookedSessions"];
 
   for (const { project, percent = 30, was } of cases) {
@@ -1218,6 +1236,34 @@ test("the package and price a booking sets: a missing half stays in brackets, an
   expect(recap({ packageName: "Premium" }, shared.map((s) => ({ ...s, package: "Premium" }))).packageInclusions).toBeUndefined();
   expect(recap({ packageName: "Premium" }, [{ ...shared[0], package: "Premium" }, shared[1]]).packageInclusions).toBe("- Ten hours");
   expect(recap({ packageName: "Made to order" }).packageInclusions).toBeUndefined();
+});
+
+test("a quote for the whole booking lists the add-ons of every session it covers, each naming its session, and any other quote its own session's alone", () => {
+  const photographer = { id: "a", name: "Second photographer", price: "$400" };
+  const hour = { id: "b", name: "Extra hour [golden]", price: "$150" };
+  const album = { id: "c", name: "Album" };
+  const from = (sessions: MoneySession[], money?: BookingMoney, id = "wedding") => tokensFrom(moneyView(sessions, money), id).addOns;
+  const lead = (over: Partial<MoneySession> = {}) => wedding({ status: "in-conversation", package: "Silver", addOns: [photographer], ...over });
+
+  // A one-off, and a booking whose price the email doesn't name.
+  expect(tokensOf(lead(), null).addOns).toBe("- Second photographer, $400");
+  expect(tokensOf(lead({ addOns: [] }), null).addOns).toBeUndefined();
+  expect(from([lead(), engagement({ addOns: [hour] })])).toBe("- Second photographer, $400");
+
+  // The booking's price: both sessions', in session order, brackets round.
+  expect(from([lead(), engagement({ addOns: [hour] })], booked())).toBe(
+    `- Extra hour (golden), $150 (${ENGAGEMENT_ON})\n- Second photographer, $400 (${WEDDING_ON})`,
+  );
+  // Only this session has any: there's nothing to tell apart.
+  expect(from([lead(), engagement()], booked())).toBe("- Second photographer, $400");
+  // Only another has: still in the quote, and named.
+  expect(from([lead({ addOns: undefined }), engagement({ addOns: [album] })], booked())).toBe(`- Album (${ENGAGEMENT_ON})`);
+  // One finished or closed isn't what the quote is for.
+  for (const status of ["delivered", "complete", "archived"]) {
+    expect(from([lead(), engagement({ status, addOns: [hour] })], booked()), status).toBe("- Second photographer, $400");
+  }
+  // Someone else on a session: the booking's price isn't named, nor its add-ons.
+  expect(from([lead(), engagement({ partnerEmail: "other@example.com", addOns: [hour] })], booked())).toBe("- Second photographer, $400");
 });
 
 test("a lead's quote names the booking's price until the booking is under way, and then its own package", () => {

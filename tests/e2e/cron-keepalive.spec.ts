@@ -235,6 +235,13 @@ test.describe("the daily run against the test store", () => {
     expect(tried).toEqual(["openai/gpt-oss-120b", "qwen/qwen3-32b"]);
   });
 
+  // As many add-ons as a project holds, each as long as one can be.
+  const longestAddOns = Array.from({ length: 20 }, (_, i) => ({
+    id: `add-on-${i}`,
+    name: `Add-on ${i} `.padEnd(120, "x"),
+    price: `$${i} `.padEnd(60, "y"),
+  }));
+
   // The email drafter's largest request (/api/admin/draft-email). It's tested
   // here rather than with the drafter (draft-email.spec.ts) because it needs
   // the daily run's choice of models, and the daily run moves state every
@@ -284,6 +291,7 @@ test.describe("the daily run against the test store", () => {
         { id: "prop-w", type: "proposal", label: "Proposal", url: `https://docs.example.com/${"p".repeat(1000)}`, uploadedBy: "julian" },
       ],
       payment_method: "zelle",
+      add_ons: longestAddOns,
     });
     for (let i = 0; i < 9; i++) {
       await addMessage(p.id, {
@@ -324,6 +332,10 @@ test.describe("the daily run against the test store", () => {
       expect(sent).toContain("[[proposal]]");
       expect(sent).not.toContain("docs.example.com");
       expect(sent).not.toContain(htmlSentinel);
+      // The add-ons as whole lines, the rest counted in brackets that hold
+      // the send, and in the guide alone.
+      expect(sent).toMatch(/With these added:\n(- Add-on \d+ x+, \$\d+ y+\n)+- \[\d+ more add-ons\]\n/);
+      expect(sent).not.toContain("- Add-ons:");
     }
 
     // The same project in a booking of three sessions with every payment it
@@ -368,7 +380,28 @@ test.describe("the daily run against the test store", () => {
       expect(sent).toMatch(/After the retainer, that leaves:\n(- Payment \d+ x+: \$999,999\.99, due September 25, 2099\n)+- \[\d+ more payments\]\n/);
       expect(sent).not.toContain("square.example.com");
       expect(sent).toContain("- Booking total: $999,999.99");
+      // This template lists none, so they're a fact, whole ones and a count.
+      expect(sent).toMatch(/- Add-ons: (Add-on \d+ x+ \(\$\d+ y+\); )+and \d+ more\n/);
       expect(sent).not.toContain("nnnnn");
+    }
+
+    // The booking's recap, the longest of all: every session's add-ons, each
+    // naming its session, still whole lines and a count.
+    for (const other of more) await patchProject(other.id, { add_ons: longestAddOns });
+    const beforeRecap = (await fakes.calls("ai")).length;
+    await fakes.script({ tooLarge: ["openai/gpt-oss-120b"], replies: ["Subject: A note\n\nHi,\n\nThanks for the details.\n\nJulian"] });
+    const recap = await adminRequest.post("/api/admin/draft-email", {
+      data: { projectId: p.id, templateId: "discovery-recap", instructions: steer },
+    });
+    expect((await recap.json()).drafted).toBe(true);
+    const recapped = (await fakes.calls("ai")).slice(beforeRecap).filter((c) => c.path === "/chat/completions");
+    expect(recapped).toHaveLength(2);
+    for (const call of recapped) {
+      const messages = (call.body?.messages ?? []) as { content: string }[];
+      expect(messages.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(17_800);
+      expect(messages.map((m) => m.content).join("\n")).toMatch(
+        /With these added:\n(- Add-on \d+ x+, \$\d+ y+ \([^)\n]+\)\n)+- \[\d+ more add-ons\]\n/,
+      );
     }
   });
 
@@ -399,6 +432,7 @@ test.describe("the daily run against the test store", () => {
           },
         },
       },
+      add_ons: longestAddOns,
       // Many shared files, each an event the prompt lists.
       documents: Array.from({ length: 30 }, (_, i) => ({
         id: `doc-${i}`,

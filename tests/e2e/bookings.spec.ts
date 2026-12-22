@@ -1744,15 +1744,17 @@ test.describe("the booking functions and the backfill on the store", () => {
     expect(await membersOf(twoBooking)).toEqual([wedding.id, engagement.id].sort());
   });
 
-  test("leave_booking clears the session's group, its copy of the name and its included package", async ({ adminRequest }) => {
+  test("leave_booking clears the session's group, its copy of the name and its included package, and keeps its add-ons", async ({ adminRequest }) => {
     const { wedding, engagement } = await weddingAndEngagement(adminRequest, "leave included");
     const booking = await newBooking(adminRequest, [wedding, engagement], stamp("leave included"));
     expect((await post(adminRequest, { action: "notes", bookingId: booking, notes: "Keep this booking." })).status()).toBe(200);
-    await patchProject(engagement.id, { included_in: "Silver" });
+    const addOns = [{ id: "album", name: "Album", price: "$350" }];
+    await patchProject(engagement.id, { included_in: "Silver", add_ons: addOns });
     expect(await callBookingFunction("leave_booking", { p_id: engagement.id, p_booking: booking, p_keep_one: false })).toEqual([
       { outcome: "left", dissolved: false },
     ]);
     expect(await groupOf(engagement.id)).toEqual({ bundle_id: null, bundle_label: null, included_in: null });
+    expect((await readProject(engagement.id, "add_ons"))?.add_ons).toEqual(addOns);
     expect(await membersOf(booking)).toEqual([wedding.id]);
   });
 

@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { newProject as createProject, patchProject } from "./support/test-store";
+import { newProject as createProject, patchProject, readProject } from "./support/test-store";
 import { uniqueFile } from "./support/blob";
 import { editor, richLinks } from "./support/rich-text";
 import { fileHref } from "../../src/lib/uploads";
@@ -14,6 +14,8 @@ import { fileHref } from "../../src/lib/uploads";
 // A stored file on the admin pages opens through the file route, never at its
 // Blob address. The portal shows the client every entry and how they're paying,
 // never the budget; a second photographer sees neither money nor paperwork.
+// The project's add-ons go through the same route: the client sees them with
+// their prices, and a second photographer's page never holds them.
 // Compose's hand-off fills the link in as a named link, read from the Email
 // body's links (richLinks).
 
@@ -71,6 +73,60 @@ test("admin update: accepts an add when authenticated, and refuses a change to, 
     data: { id: "p1", fields: { paymentMethod: "barter" } },
   });
   expect(unknown.status()).toBe(400);
+});
+
+test("admin update: an add-on needs the owner's session, a name and a project that's there", async ({
+  keyless,
+  adminRequest,
+}) => {
+  const post = (as: APIRequestContext, data: Record<string, unknown>) =>
+    as.post("/api/admin/update", { data: { id: "p1", ...data } });
+  const album = { addAddOn: { name: "Album", price: "$350" } };
+  expect((await post(keyless, album)).status()).toBe(401);
+  expect((await post(keyless, { removeAddOnId: "a1" })).status()).toBe(401);
+
+  for (const name of ["", "   "]) {
+    const unnamed = await post(adminRequest, { addAddOn: { name, price: "$350" } });
+    expect(unnamed.status()).toBe(422);
+    expect((await unnamed.json()).error).toBe("Name the add-on first.");
+  }
+  // Longer than a name or a price may be.
+  expect((await post(adminRequest, { addAddOn: { name: "n".repeat(121) } })).status()).toBe(400);
+  expect((await post(adminRequest, { addAddOn: { name: "Album", price: "1".repeat(61) } })).status()).toBe(400);
+  // No project has the id "p1".
+  for (const change of [album, { removeAddOnId: "a1" }]) {
+    const gone = await post(adminRequest, change);
+    expect(gone.status()).toBe(404);
+    expect((await gone.json()).error).toBe("That project wasn't found.");
+  }
+});
+
+test("add-ons: a project holds up to 20, two added at once included, and one already off can be taken off again", async ({
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "add-on limit");
+  const held = Array.from({ length: 19 }, (_, i) => ({ id: `a${i}`, name: `Add-on ${i}`, price: "$25 each" }));
+  await patchProject(p.id, { add_ons: held });
+  const add = (name: string) =>
+    adminRequest.post("/api/admin/update", { data: { id: p.id, addAddOn: { name } } });
+
+  // The last place goes to one of the two.
+  const both = await Promise.all([add("One"), add("Other")]);
+  expect(both.map((r) => r.status()).sort()).toEqual([200, 422]);
+  const refused = both.find((r) => r.status() === 422)!;
+  expect((await refused.json()).error).toBe("A session holds up to 20 add-ons.");
+  const saved = ((await readProject(p.id, "add_ons"))?.add_ons ?? []) as { id: string; name: string; price?: string }[];
+  expect(saved).toHaveLength(20);
+  expect(saved.slice(0, 19)).toEqual(held);
+  // No price given, none kept.
+  expect(Object.keys(saved[19]).sort()).toEqual(["id", "name"]);
+
+  // Taken off, then again from a page that hasn't caught up.
+  await p.update({ removeAddOnId: "a3" });
+  await p.update({ removeAddOnId: "a3" });
+  const left = ((await readProject(p.id, "add_ons"))?.add_ons ?? []) as { id: string }[];
+  expect(left.map((a) => a.id)).toEqual(saved.map((a) => a.id).filter((id) => id !== "a3"));
 });
 
 // A fresh wedding project for one test, with the address its client signs in
@@ -294,6 +350,8 @@ async function bookedProject(adminRequest: APIRequestContext, tag: string) {
   await p.update({ addDocument: { type: "invoice", label: "Retainer invoice", url: link("retainer"), dueAt: "2027-06-01" } });
   await p.update({ addDocument: { type: "timeline", label: "Day-of timeline", url: link("timeline") } });
   await p.update({ addDocument: { type: "gallery", label: "Gallery", url: link("gallery") } });
+  await p.update({ addAddOn: { name: "Linen album", price: "$275 as agreed" } });
+  await p.update({ addAddOn: { name: "Drone footage" } });
   return p;
 }
 
@@ -323,6 +381,9 @@ test("portal: the client sees their links, the invoice's due date and how they'r
   await expect(page.getByText(howToPay, { exact: true })).toBeVisible();
   await expect(next).toContainText(howToPay);
   await expect(page.getByText("Silver", { exact: true })).toBeVisible();
+  // The add-ons, in the order they were added, each with its price if it has one.
+  const addOns = page.getByText("Add-ons", { exact: true }).locator("xpath=..").getByRole("listitem");
+  await expect(addOns).toHaveText(["Linen album, $275 as agreed", "Drone footage"]);
 
   await expect(page.getByText("Budget")).toHaveCount(0);
   await expect(page.getByText("$3,000")).toHaveCount(0);
@@ -378,13 +439,26 @@ test("portal: a second photographer sees the timeline, not the money or the pape
     "Paying by",
     "Zelle",
     "Retainer invoice",
+    "Add-ons",
+    "Linen album",
+    "$275",
+    "Drone footage",
   ]) {
     await expect(page.getByText(hidden), hidden).toHaveCount(0);
   }
   await expect(page.getByRole("link", { name: /View your gallery/ })).toHaveCount(0);
   // The same holds for what the page was sent, not only what it draws.
   const html = await page.content();
-  for (const hidden of ["$3,000", "Silver", "already booked", link("retainer"), link("gallery")]) {
+  for (const hidden of [
+    "$3,000",
+    "Silver",
+    "already booked",
+    link("retainer"),
+    link("gallery"),
+    "Linen album",
+    "$275",
+    "Drone footage",
+  ]) {
     expect(html, hidden).not.toContain(hidden);
   }
 });

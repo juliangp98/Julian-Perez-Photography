@@ -1291,6 +1291,8 @@ test.describe("a session's project address, sign-in and the dashboard", () => {
       data: { action: "add", projectId: c.wedding.id, email: second, sendInvite: false },
     });
     expect(shared.status()).toBe(200);
+    const album = { id: "album", name: "Sentinel album", price: "$275 as agreed" };
+    await patchProject(c.wedding.id, { add_ons: [album] });
 
     const page = await portalPage(second);
     await page.goto(`/portal/projects/${c.wedding.id}`);
@@ -1300,6 +1302,15 @@ test.describe("a session's project address, sign-in and the dashboard", () => {
     const html = await page.content();
     expect(html).not.toContain(label);
     expect(html).not.toContain(id);
+    expect(html).not.toContain(album.name);
+    expect(html).not.toContain(album.price);
+
+    // The client's booking page lists it with its price, on its session alone.
+    const theirs = await portalPage(c.email);
+    await theirs.goto(`/portal/bookings/${id}`);
+    const listed = `${album.name}, ${album.price}`;
+    await expect(sectionOf(theirs, c.wedding.id).getByText(listed, { exact: true })).toHaveCount(1);
+    await expect(theirs.getByText(listed, { exact: true })).toHaveCount(1);
   });
 
   test("sign-in lands on the booking when everything the person owns is in it, else on the list, and a link's own page wins", async ({

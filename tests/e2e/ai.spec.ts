@@ -155,6 +155,8 @@ test("ai: the plan summary is a draft for the form, built without private detail
   await patchProject(id, {
     budget: "$4,500",
     referral: "venue",
+    // A second photographer reads the plan, and never the add-ons.
+    add_ons: [{ id: "a", name: "ADD-ON-SENTINEL", price: "$275" }],
     // A private note in the activity log.
     status_history: [{ kind: "note", status: "new-inquiry", note: "Prefers texts", changedAt: new Date().toISOString() }],
     // The questionnaire opens with the client's contact details, and asks
@@ -209,6 +211,8 @@ test("ai: the plan summary is a draft for the form, built without private detail
     "LOGISTICS-SENTINEL",
     "ACTIONS-SENTINEL",
     "NOTES-SENTINEL",
+    "ADD-ON-SENTINEL",
+    "$275",
   ]) {
     expect(prompt, hidden).not.toContain(hidden);
   }
