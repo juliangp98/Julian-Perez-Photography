@@ -75,6 +75,7 @@ import DeleteProjectButton from "@/components/admin/DeleteProjectButton";
 import AdminCollaborators from "@/components/admin/AdminCollaborators";
 import AdminPeople from "@/components/admin/AdminPeople";
 import AdminProjectLinks from "@/components/admin/AdminProjectLinks";
+import AdminAddOns from "@/components/admin/AdminAddOns";
 import ActivityLog from "@/components/admin/ActivityLog";
 import CallTab from "@/components/admin/CallTab";
 import FollowUpEditor from "@/components/admin/FollowUpEditor";
@@ -903,6 +904,14 @@ export default async function AdminProjectDetailPage({
                   </div>
                 </RailCard>
 
+                <RailCard title="Add-ons">
+                  <AdminAddOns
+                    projectId={record.id}
+                    addOns={record.addOns ?? []}
+                    offered={(service?.addOns ?? []).map((a) => ({ name: a.name, price: a.price }))}
+                  />
+                </RailCard>
+
                 {panel && (
                   <div id="booking" className="scroll-mt-8">
                     <RailCard title="Booking">
@@ -935,7 +944,7 @@ export default async function AdminProjectDetailPage({
                     Grant a second photographer read-only portal access to this
                     project: details, dates, the timeline and shared files, and
                     the planning answers about the shoot. Never the budget, the
-                    package they chose, how they&rsquo;re paying, or the quote,
+                    package and add-ons they chose, how they&rsquo;re paying, or the quote,
                     contract and invoices. Per project; remove anytime.
                   </p>
                   <AdminCollaborators

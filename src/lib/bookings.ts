@@ -20,6 +20,7 @@
 // lost or declined (Complete is live), the same set as CLIENT_STATUS_TERMINAL
 // leaves out.
 
+import type { ProjectAddOn } from "./add-ons";
 import type { SavedThreadSummary } from "./ai/thread-summary";
 import { holdsMoney, retainerOf } from "./booking-money";
 import { CLIENT_STATUS_TERMINAL, statusRank, type ClientStatus } from "./client-status";
@@ -94,6 +95,7 @@ export type BookingSession = {
   serviceType?: string;
   package?: string;
   includedIn?: string;
+  addOns?: ProjectAddOn[];
   eventDate?: string;
   projectName?: string;
   clientName?: string;

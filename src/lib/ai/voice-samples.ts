@@ -37,6 +37,15 @@ export function pickVoiceSamples(rows: { bodyText: string; names: string[] }[]):
     .map((r) => redactForStyle(r.bodyText, r.names).slice(0, MAX_CHARS));
 }
 
+// The first of the samples a request has room for: they are the one part it
+// can go without, so the last goes first while `size`, the request's length
+// with the ones kept, is over `max`.
+export function samplesThatFit(samples: string[], size: (kept: string[]) => number, max: number): string[] {
+  let kept = samples;
+  while (kept.length && size(kept) > max) kept = kept.slice(0, -1);
+  return kept;
+}
+
 // The prompt section, or nothing when there's no history yet.
 export function voiceSection(samples: string[]): string[] {
   if (!samples.length) return [];

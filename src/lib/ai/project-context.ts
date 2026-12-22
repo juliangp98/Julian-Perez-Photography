@@ -41,6 +41,7 @@ import type { BookingMoney, BookingSession, BookingView } from "@/lib/bookings";
 import { paidCents, paidUnpriced, paymentOrder } from "@/lib/booking-money";
 import { paymentLine, typedText } from "@/lib/email/money-tokens";
 import { formatDollars } from "@/lib/money";
+import type { ProjectAddOn } from "@/lib/add-ons";
 import { askedPeople, conversation, isConversation, type PeopleFor } from "@/lib/message-visibility";
 import { daysUntil, formatEventDate } from "@/lib/field-format";
 import { firstName, projectDisplayName, serviceNoun, sessionName, sessionNames } from "@/lib/project-name";
@@ -96,24 +97,32 @@ function sessionsFact(booking: PromptBooking, tier: ContextTier, theirs: (text: 
   return `Sessions in ${theirs(booking.label)}: ${parts.join("; ")}`;
 }
 
-// The most the line of a booking's payments still to come carries, and the
-// most of its credit's note.
-const PAYMENTS_FACT_MAX = 400;
+// The most a list in the facts carries (a booking's payments still to come,
+// the project's add-ons), and the most of a booking's credit's note.
+const LIST_FACT_MAX = 400;
 const CREDIT_NOTE_FACT_MAX = 160;
 
-// The payments still to come, in the order they're asked for: each whole, or
-// counted at the end when the line has no room for it, never one cut short.
-function paymentsFact(money: BookingMoney): string | undefined {
-  const lines = paymentOrder(money.payments).map(paymentLine);
-  if (!lines.length) return undefined;
+// A list as one fact: each item whole, or counted at the end when the line
+// has no room for it, never one cut short.
+function listFact(label: string, items: string[]): string | undefined {
+  if (!items.length) return undefined;
   const line = (shown: number) => {
-    const more = lines.length - shown;
-    return `Booking payments still to come: ${[...lines.slice(0, shown), ...(more ? [`and ${more} more`] : [])].join("; ")}`;
+    const more = items.length - shown;
+    return `${label}: ${[...items.slice(0, shown), ...(more ? [`and ${more} more`] : [])].join("; ")}`;
   };
-  let shown = lines.length;
-  while (shown > 1 && line(shown).length > PAYMENTS_FACT_MAX) shown--;
+  let shown = items.length;
+  while (shown > 1 && line(shown).length > LIST_FACT_MAX) shown--;
   return line(shown);
 }
+
+// The payments still to come, in the order they're asked for.
+const paymentsFact = (money: BookingMoney) =>
+  listFact("Booking payments still to come", paymentOrder(money.payments).map(paymentLine));
+
+// The project's add-ons, each with its price in words. Typed text goes in on
+// one line with no square brackets (typedText).
+const addOnsFact = (addOns: readonly ProjectAddOn[] = []) =>
+  listFact("Add-ons", addOns.map((a) => typedText(a.price ? `${a.name} (${a.price})` : a.name)));
 
 // What a booking holds of its own, as facts: its package, its total and its
 // credit, and its payments still to come; for Julian alone, also the plan
@@ -145,13 +154,22 @@ export function projectFacts(
   // booking's session, `booking` (promptBooking) adds the line naming its
   // sessions, and `money` the booking's own terms and payments, the payments
   // still to come left out without `withPayments` (a prompt that lists them
-  // already).
+  // already). The project's add-ons and their prices go in only with
+  // `withAddOns`: the plan summary a draft becomes is read by a second
+  // photographer, who never sees them.
   {
     withPlan = true,
+    withAddOns = false,
     booking,
     money,
     withPayments = true,
-  }: { withPlan?: boolean; booking?: PromptBooking; money?: BookingMoney; withPayments?: boolean } = {},
+  }: {
+    withPlan?: boolean;
+    withAddOns?: boolean;
+    booking?: PromptBooking;
+    money?: BookingMoney;
+    withPayments?: boolean;
+  } = {},
 ): string[] {
   const noun = serviceNoun(record.serviceType)?.toLowerCase();
   const days = daysUntil(record.eventDate);
@@ -172,6 +190,7 @@ export function projectFacts(
     `Venue / location: ${venue != null ? theirs(venue) : "not provided"}`,
     record.guestCount != null && `Guest count: ${record.guestCount}`,
     record.package && `Package: ${record.package}`,
+    withAddOns && addOnsFact(record.addOns),
     tier === "client"
       ? record.status &&
         CLIENT_STATUS_CLIENT_LABEL[record.status as ClientStatus] &&

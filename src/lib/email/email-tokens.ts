@@ -94,8 +94,8 @@ export async function emailTokens(
     galleryUrl: links.galleryUrl,
     timelineUrl: links.timelineUrl,
     // The contract, the payment the email names, the package (the
-    // project's own, as its service offers it, or the booking's) and what a
-    // booking has still to come.
+    // project's own, as its service offers it, or the booking's), the add-ons
+    // beside it and what a booking has still to come.
     ...moneyTokens(record, booking, money, { origin, services, retainerPercent: service?.retainerPercent }),
     // Booking terms: a gallery of the work (Studio's sample gallery, else the
     // service's portfolio page), the retainer, and the date hold that's running.

@@ -39,6 +39,7 @@ export const EMAIL_TOKENS = [
   "packageName",
   "packagePrice",
   "packageInclusions",
+  "addOns",
   "sampleGalleryUrl",
   "retainerPercent",
   "holdUntil",
@@ -64,13 +65,14 @@ export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "pa
 // that exists for them, so with no value the whole paragraph is left out:
 // the gallery email's review ask, which only the review session's carries
 // (the ask goes once per booking), the link to a proposal, which a project
-// may never have, and a booking's list of payments still to come and of the
-// sessions it reserves, which a one-off never has. An optional token above
-// keeps its line alone, since `{{paymentInstructions}}` shares its paragraph
-// with the invoice link.
+// may never have, the add-ons, which most don't, and a booking's list of
+// payments still to come and of the sessions it reserves, which a one-off
+// never has. An optional token above keeps its line alone, since
+// `{{paymentInstructions}}` shares its paragraph with the invoice link.
 export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = [
   "galleryReviewUrl",
   "proposalUrl",
+  "addOns",
   "paymentSchedule",
   "bookedSessions",
 ];
@@ -204,6 +206,9 @@ From everything you shared, [2 or 3 of their priorities], I think we'd be a grea
 Based on our conversation, I'd recommend {{packageName}} ({{packagePrice}}):
 {{packageInclusions}}
 
+With these added:
+{{addOns}}
+
 Here's everything in full:
 {{proposalUrl}}
 
@@ -235,6 +240,9 @@ As promised, here are the details for {{projectName}} on {{eventDate}}.
 
 For what you described, I'd recommend {{packageName}} ({{packagePrice}}):
 {{packageInclusions}}
+
+With these added:
+{{addOns}}
 
 Here's everything in full:
 {{proposalUrl}}
