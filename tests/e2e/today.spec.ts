@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import {
@@ -10,6 +10,8 @@ import {
   testStore,
   type NewProjectOptions,
 } from "./support/test-store";
+import { newBooking } from "./support/bookings";
+import { bookingContact, contactOn } from "../../src/lib/bookings";
 import { groupTodayRows, morningEmail, todayRows, type TodayProject, type TodayServiceTerms } from "../../src/lib/today";
 import {
   dayAgo,
@@ -1079,4 +1081,252 @@ test("answers held for review are on the board for an open and an archived proje
     questionnaire_pending_at: openAt,
   });
   await expect(task(`review-shut-${stamp}`)).toHaveCount(1);
+});
+
+// ── A booking's last contact ──
+// The sessions of a booking are one conversation: the reply row shows once, on
+// the session that holds the answer, and every other row stays its session's
+// own.
+
+// Two sessions as the pure rules read them, in session order, each carrying
+// the booking's contact the way attachBookings sets it.
+const bookedRows = (sessions: (TodayProject & { status: string })[]) => {
+  const contact = bookingContact(sessions, TODAY)!;
+  return todayRows(
+    sessions.map((s) => ({ ...s, booking: contactOn(s.id, contact, "Session") })),
+    TODAY,
+    terms(),
+  );
+};
+
+// Edge row: the holder archived, lost or declined.
+test("a booking's reply row moves to the current session when the one the client wrote on is closed", () => {
+  for (const status of ["archived", "lost", "declined"]) {
+    const rows = bookedRows([
+      { id: "a", name: "A", status, lastInAt: "2026-11-23T15:00:00Z" },
+      { id: "b", name: "B", status: "planning" },
+    ]);
+    expect(rows.map((r) => `${r.projectId}:${r.rule}`), status).toEqual(["b:reply"]);
+  }
+});
+
+// Edge row: a grouped lead nothing went to.
+test("a grouped lead nothing went to keeps its own inquiry row, whichever session the couple wrote on", () => {
+  const lead = { id: "a", name: "A", status: "new-inquiry" };
+  const booked = { id: "b", name: "B", status: "planning", lastInAt: "2026-11-23T15:00:00Z" };
+  expect(bookedRows([lead, booked]).map((r) => `${r.projectId}:${r.rule}`).sort()).toEqual(["a:inquiry", "b:reply"]);
+  // The couple wrote on the lead too, earlier, and Julian answered on the
+  // other session alone: nothing has gone out on the lead.
+  const wrote = { ...lead, lastInAt: "2026-11-22T15:00:00Z" };
+  const answered = { ...booked, lastOutAt: "2026-11-24T15:00:00Z" };
+  expect(bookedRows([wrote, answered]).map((r) => `${r.projectId}:${r.rule}`)).toEqual(["a:inquiry"]);
+});
+
+test("a mark settles a grouped lead's inquiry only when it's on a message written on that lead", () => {
+  const rows = (sessions: Parameters<typeof bookedRows>[0]) => bookedRows(sessions).map((r) => `${r.projectId}:${r.rule}`);
+  const at = "2026-11-22T15:00:00Z";
+  const later = "2026-11-23T15:00:00Z";
+  const lead = { id: "a", name: "A", status: "new-inquiry" };
+
+  // The lead holds the answer only because the other session is archived, and
+  // the message marked handled was written there: the lead still waits.
+  const thanked = { id: "b", name: "B", status: "archived", lastInAt: at, todayDismissed: { [`reply:${at}`]: "handled" } };
+  expect(rows([lead, thanked])).toEqual(["a:inquiry"]);
+
+  // Its own message handled, or snoozed past today: it stays settled when
+  // either side then writes on the other session.
+  for (const mark of ["handled", "2026-12-24"]) {
+    const settled = { ...lead, lastInAt: at, todayDismissed: { [`reply:${at}`]: mark } };
+    const other = { id: "b", name: "B", status: "planning" };
+    expect(rows([settled, other]), mark).toEqual([]);
+    expect(rows([settled, { ...other, lastInAt: later }]), mark).toEqual(["b:reply"]);
+    expect(rows([settled, { ...other, lastOutAt: later }]), mark).toEqual([]);
+  }
+});
+
+test("a lost lead writing back shows when every session of its booking is closed", () => {
+  const back = {
+    id: "a",
+    name: "A",
+    status: "lost",
+    lastInAt: "2026-11-22T15:00:00Z",
+    statusHistory: [
+      { status: "new-inquiry", changedAt: "2026-10-01T15:00:00Z" },
+      { status: "lost", changedAt: "2026-11-01T15:00:00Z" },
+    ],
+  };
+  for (const status of ["declined", "archived"]) {
+    const rows = bookedRows([back, { id: "b", name: "B", status }]);
+    expect(rows.map((r) => `${r.projectId}:${r.rule}`), status).toEqual(["a:reply"]);
+  }
+});
+
+// A booking of two sessions of one client on the test store, both past the
+// inquiry, `first` the earlier in session order.
+const bookedPair = async (request: APIRequestContext, tag: string) => {
+  const first = await newTodayProject(request, `${tag}-first`, { eventDate: "2027-03-06" });
+  const second = await newTodayProject(request, `${tag}-second`, { email: first.email, eventDate: "2027-09-04" });
+  await newBooking(request, [first, second], `E2E Today booking ${tag}`);
+  await patchProject(first.id, { status: "planning" });
+  await patchProject(second.id, { status: "planning" });
+  return { first: first.id, second: second.id };
+};
+
+// A session's block on the board's Today list, its reply row and its card.
+const boardOf = (page: Page) => {
+  const list = page.getByRole("region", { name: "Today" });
+  const block = (tag: string) => list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` });
+  return {
+    list,
+    block,
+    reply: (tag: string) => block(tag).getByRole("listitem").filter({ hasText: "not answered yet" }),
+    card: (id: string) => page.locator(`a[href="/admin/projects/${id}"]`).filter({ hasText: /wrote/ }),
+    open: async () => {
+      await page.goto("/admin/projects");
+      await expect(list).toBeVisible();
+    },
+  };
+};
+
+// Edge rows: the client wrote on the engagement, Julian answered on the
+// wedding; the client writes again on the wedding; the board's contact line on
+// each session's card.
+test("an answer on one session settles the booking, and the next message is one row on its own session", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const tag = `booking-answer-${Date.now()}`;
+  const { first, second } = await bookedPair(adminRequest, tag);
+  const board = boardOf(page);
+  const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+  await addMessage(first, { direction: "in", sentAt: later(-60_000) });
+  await addMessage(second, { direction: "out", sentAt: later(0) });
+  await board.open();
+  await expect(board.block(`${tag}-first`)).toHaveCount(0);
+  await expect(board.block(`${tag}-second`)).toHaveCount(0);
+  // Each card reads the booking's two sides, though each session holds one.
+  for (const id of [first, second]) await expect(board.card(id)).toContainText("Client wrote today, you today");
+
+  await addMessage(second, { direction: "in", sentAt: later(1000) });
+  await board.open();
+  await expect(board.reply(`${tag}-second`)).toHaveCount(1);
+  await expect(board.reply(`${tag}-second`).getByRole("link", { name: "Reply" })).toHaveAttribute(
+    "href",
+    `/admin/projects/${second}?tab=messages#compose`,
+  );
+  await expect(board.block(`${tag}-first`)).toHaveCount(0);
+});
+
+// Edge row: the client wrote on both sessions at the same moment.
+test("messages at the same moment put the booking's row on the earlier session", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const tag = `booking-tie-${Date.now()}`;
+  const { first, second } = await bookedPair(adminRequest, tag);
+  const sentAt = new Date().toISOString();
+  await addMessage(second, { direction: "in", sentAt });
+  await addMessage(first, { direction: "in", sentAt });
+  const board = boardOf(page);
+  await board.open();
+  await expect(board.reply(`${tag}-first`)).toHaveCount(1);
+  await expect(board.block(`${tag}-second`)).toHaveCount(0);
+});
+
+// Edge rows: the client writes on a Complete engagement while the wedding is
+// in Planning (Today's row); marked handled, then the holder is archived.
+test("a Complete session the client wrote on keeps the row, and a handled one stays hidden when it is archived", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const tag = `booking-handled-${Date.now()}`;
+  const { first } = await bookedPair(adminRequest, tag);
+  await patchProject(first, { status: "complete" });
+  await addMessage(first, { direction: "in" });
+  const board = boardOf(page);
+  await board.open();
+  const row = board.reply(`${tag}-first`);
+  await expect(row.getByRole("link", { name: "Reply" })).toHaveAttribute(
+    "href",
+    `/admin/projects/${first}?tab=messages#compose`,
+  );
+  await expect(board.block(`${tag}-second`)).toHaveCount(0);
+
+  // Pressed again until the page is live, so the press reaches it.
+  await expect(async () => {
+    if (await row.count()) await row.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    await expect(row).toHaveCount(0, { timeout: 3_000 });
+  }).toPass();
+  await patchProject(first, { status: "archived" });
+  await board.open();
+  await expect(board.block(`${tag}-first`)).toHaveCount(0);
+  await expect(board.block(`${tag}-second`)).toHaveCount(0);
+});
+
+// Edge row: the holder archived, lost or declined, on the board.
+test("an archived session's unanswered message shows on the booking's current session", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const tag = `booking-closed-${Date.now()}`;
+  const { first, second } = await bookedPair(adminRequest, tag);
+  await addMessage(first, { direction: "in" });
+  await patchProject(first, { status: "archived" });
+  const board = boardOf(page);
+  await board.open();
+  await expect(board.reply(`${tag}-second`).getByRole("link", { name: "Reply" })).toHaveAttribute(
+    "href",
+    `/admin/projects/${second}?tab=messages#compose`,
+  );
+  await expect(board.block(`${tag}-first`)).toHaveCount(0);
+});
+
+// Edge row: a session whose pair was broken by hand.
+test("a session whose partner was changed by hand counts alone, on the board and the page", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const tag = `booking-pair-${Date.now()}`;
+  const { first, second } = await bookedPair(adminRequest, tag);
+  await patchProject(second, { partner_email: stampedAddress("today broken pair") });
+  await addMessage(first, { direction: "in", sentAt: new Date(Date.now() - 60_000).toISOString() });
+  await addMessage(second, { direction: "out" });
+  const board = boardOf(page);
+  await board.open();
+  await expect(board.reply(`${tag}-first`)).toHaveCount(1);
+  await expect(board.card(first)).toContainText("Client wrote today");
+  await expect(board.card(first)).not.toContainText("you today");
+  await expect(board.card(second)).toContainText("You wrote today");
+  await expect(board.card(second)).not.toContainText("Client wrote");
+  await page.goto(`/admin/projects/${first}`);
+  await expect(page.getByText(/Client wrote today/)).toBeVisible();
+  await expect(page.getByText(/Client wrote today, you/)).toHaveCount(0);
+  await page.goto(`/admin/projects/${second}`);
+  await expect(page.getByText(/You wrote today/)).toBeVisible();
+  await expect(page.getByText(/Client wrote/)).toHaveCount(0);
+});
+
+// Edge row: a held email on the engagement, then Julian writes on the wedding.
+test("a held email stays on its session after an answer on another", async ({ adminRequest, adminPage: page }) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const tag = `booking-held-${Date.now()}`;
+  const { first, second } = await bookedPair(adminRequest, tag);
+  await addMessage(first, {
+    direction: "in",
+    status: "unverified",
+    singleSender: true,
+    sentAt: new Date(Date.now() - 60_000).toISOString(),
+  });
+  await addMessage(second, { direction: "out" });
+  const board = boardOf(page);
+  await board.open();
+  const held = board.block(`${tag}-first`).getByRole("listitem").filter({ hasText: "reply is held" });
+  await expect(held.getByRole("link", { name: "Open" })).toHaveAttribute("href", `/admin/projects/${first}?tab=messages`);
+  await expect(board.block(`${tag}-second`)).toHaveCount(0);
 });

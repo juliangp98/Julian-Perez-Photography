@@ -245,27 +245,27 @@ export async function addMessage(
   return (data as { id: string }).id;
 }
 
-// Writes a saved thread summary (ai_results["thread-summary"]) straight onto
-// a project, as the AI route saves one, keeping the project's other saved AI
-// results. It covers `ids`, by default every message on the project now
-// (held and dropped rows included, as the store holds them, so the panel may
-// read "Changed since this summary."), so the Messages tab neither makes one
-// itself nor counts a row as newer. `through` names the
-// newest of the rows it covers (by sent_at) and `left` how many of them it
-// couldn't read (0 unless given); the result is a short placeholder unless
-// `result` names its parts. Its basis is the ids', as the route's would be.
-// For tests that need a saved summary: the tab's own first run is already
-// kept out of every test unless it turns `summaryAutoRun` on (fixtures.ts).
-export async function seedSummary(
-  projectId: string,
-  opts: { ids?: string[]; result?: Partial<ThreadSummaryResult>; left?: number } = {},
-): Promise<void> {
+// What a seeded thread summary covers and says (seededSummary).
+export type SummarySeed = { ids?: string[]; result?: Partial<ThreadSummaryResult>; left?: number };
+
+// A saved thread summary of these projects' messages, as the AI route saves
+// one. It covers `ids`, by default every message on the projects now (held
+// and dropped rows included, as the store holds them, so the panel may read
+// "Changed since this summary."), so the Messages tab neither makes one
+// itself nor counts a row as newer. `through` names the newest of the rows it
+// covers (by sent_at) and `left` how many of them it couldn't read (0 unless
+// given); the result is a short placeholder unless `result` names its parts.
+// Its basis is the ids', as the route's would be.
+export async function seededSummary(
+  projectIds: readonly string[],
+  opts: SummarySeed = {},
+): Promise<SavedThreadSummary> {
   const db = testStore();
   if (!db) throw new Error("The test store isn't configured (.env.test).");
   const rows: { id: string; sent_at: string }[] = [];
   if (!opts.ids || opts.ids.length) {
     const read = db.from("client_messages").select("id, sent_at");
-    const { data, error } = await (opts.ids ? read.in("id", opts.ids) : read.eq("project_id", projectId));
+    const { data, error } = await (opts.ids ? read.in("id", opts.ids) : read.in("project_id", [...projectIds]));
     if (error) throw new Error(`Reading the test thread for its summary failed: ${error.message}`);
     rows.push(...((data ?? []) as { id: string; sent_at: string }[]));
   }
@@ -273,7 +273,7 @@ export async function seedSummary(
   const ids = opts.ids ?? rows.map((r) => r.id);
   const newest = rows.at(-1);
   const at = new Date().toISOString();
-  const saved: SavedThreadSummary = {
+  return {
     result: {
       standing: "A summary seeded by the test suite.",
       decided: [],
@@ -292,12 +292,22 @@ export async function seedSummary(
       left: opts.left ?? 0,
     },
   };
-  const { error: saveError } = await db.rpc("save_ai_result", {
+}
+
+// Writes a saved thread summary (ai_results["thread-summary"], seededSummary)
+// straight onto a project, keeping the project's other saved AI results. A
+// booking's goes through seedBookingSummary (support/bookings.ts). For tests
+// that need a saved summary: the tab's own first run is already kept out of
+// every test unless it turns `summaryAutoRun` on (fixtures.ts).
+export async function seedSummary(projectId: string, opts: SummarySeed = {}): Promise<void> {
+  const db = testStore();
+  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  const { error } = await db.rpc("save_ai_result", {
     p_id: projectId,
     p_kind: "thread-summary",
-    p_result: saved,
+    p_result: await seededSummary([projectId], opts),
   });
-  if (saveError) throw new Error(`Seeding the thread summary failed: ${saveError.message}`);
+  if (error) throw new Error(`Seeding the thread summary failed: ${error.message}`);
 }
 
 // Read columns of one message row directly, by its id.

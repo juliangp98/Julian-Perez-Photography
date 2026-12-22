@@ -193,16 +193,26 @@ export type Thread = SeededPeople & {
 // before the opening, so the opening goes To the client and the partner with
 // the Cc list, and no notice goes to the client. Pass stamped addresses
 // (stampedAddress in test-store.ts), never fixed ones. The result carries
-// them as stored: `partner` when one was given, `cc` ([] when none).
+// them as stored: `partner` when one was given, `cc` ([] when none). `email`,
+// `serviceType` and `eventDate` make a second project of one client, as a
+// booking's sessions are; the client's address is a fresh one, the service
+// weddings and the date unset unless given.
 export async function startThread(
   request: APIRequestContext,
   fakes: Pick<Fakes, "calls">,
-  opts: PeopleSeed & { clientName?: string; opening?: string | null } = {},
+  opts: PeopleSeed & {
+    clientName?: string;
+    opening?: string | null;
+    email?: string;
+    serviceType?: string;
+    eventDate?: string;
+  } = {},
 ): Promise<Thread> {
-  const email = `e2e-thread-${Date.now()}@example.com`;
+  const email = opts.email ?? `e2e-thread-${Date.now()}@example.com`;
   const name = opts.clientName ?? "E2E Thread";
+  const { serviceType = "weddings", eventDate } = opts;
   const created = await request.post("/api/admin/create-project", {
-    data: { email, clientName: name, serviceType: "weddings", force: true },
+    data: { email, clientName: name, serviceType, ...(eventDate ? { eventDate } : {}), force: true },
   });
   const { id } = (await created.json()) as { id: string };
   expect(id, `creating the thread's project failed (${created.status()})`).toBeTruthy();
@@ -218,8 +228,9 @@ export async function startThread(
   });
   expect(sent.status(), await sent.text()).toBe(200);
   const { id: resendId } = (await sent.json()) as { id: string };
-  const [call] = sentTo(await fakes.calls("resend"), email);
-  const replyAddress = String(call.body?.reply_to);
+  // Found by its id: another project of the client's may have written first.
+  const call = sentTo(await fakes.calls("resend"), email).find((c) => responseId(c) === resendId);
+  const replyAddress = String(call?.body?.reply_to);
   const token = replyAddress.match(/^reply\+([a-z0-9]+)@/)?.[1];
   expect(token, "the opening send had no reply address").toBeTruthy();
   expect((await readProject(id, "reply_token")).reply_token).toBe(token);

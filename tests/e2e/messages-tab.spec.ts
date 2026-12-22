@@ -2,18 +2,31 @@ import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext, Locator, Page, Request, Response } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import {
+  addSession,
+  bookingSummary,
+  engagementAndWedding,
+  linkProjects,
+  readBooking,
+  seedBookingSummary,
+  takeOut,
+} from "./support/bookings";
+import {
   addMessage,
   newProject,
   patchMessage,
   patchProject,
+  readMessage,
+  readMessageByKey,
   readProject,
   seedSummary,
   stampedAddress,
   type NewProjectOptions,
 } from "./support/test-store";
 import { JULIAN, seedEmailInquiry } from "./support/inbound";
-import { act, opened, openComposeBar, openRow, rowOn, thread, threadStatus } from "./support/thread";
+import { act, FIRST_BUILD, opened, openComposeBar, openRow, rowOn, thread, threadStatus } from "./support/thread";
 import { appendRich, editor, holdEditor, preMountBox, richHtml, richText, writeRich } from "./support/rich-text";
+import { formatEventDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import { LINK_WORDS } from "../../src/lib/labels";
 import { projectDisplayName } from "../../src/lib/project-name";
 import { RELEASED_DETAIL, SNIPPET_CHARS, snippetOf, STRANGER_DETAIL } from "../../src/lib/message-visibility";
 import { parseRich, textOf } from "../../src/lib/rich-text";
@@ -26,8 +39,11 @@ import { shouldAutoRun, type SavedThreadSummary, type ThreadSummaryResult } from
 // thread for what Confirm, Release and Move did, Reply on the message a reply
 // answers, the `?show=` filters, Compose behind its "Write email" bar, and
 // the rail with the AI thread summary and the filing address. The portal and
-// View as client read the same rows and events in the couple's words. The
-// pure rules behind a row's closed line and the summary's first run are
+// View as client read the same rows and events in the couple's words. On a
+// booking's session the tab is the booking's one conversation: every
+// session's rows and events, each naming its session and acted on there, with
+// Reply on the session that holds the answer and one summary for them all.
+// The pure rules behind a row's closed line and the summary's first run are
 // checked directly at the end.
 //
 // Each test makes its own projects and reads only their rows, and its own
@@ -81,6 +97,8 @@ const lineOne = (row: Locator) => row.locator("summary > span > span").first();
 const lineTwo = (row: Locator) => row.locator("summary > span > span").nth(1);
 const badge = (row: Locator) => row.locator("summary .rounded-full");
 const replyButton = (row: Locator) => opened(row).getByRole("button", { name: "Reply", exact: true });
+// The same Reply on a booking's session whose answer goes from another one.
+const replyLink = (row: Locator) => opened(row).getByRole("link", { name: "Reply", exact: true });
 const openStates = (page: Page) =>
   page.locator("#thread-messages > li > details").evaluateAll((ds) => ds.map((d) => (d as HTMLDetailsElement).open));
 
@@ -98,6 +116,52 @@ async function drawn(page: Page, tags: readonly string[]): Promise<string[]> {
     return tags.find((t) => message.includes(t)) ?? "(another message)";
   });
 }
+
+// The session each row names after its time, top to bottom, among a booking's
+// session names ("" for a row that names none of them).
+const sessionsDrawn = (page: Page, sessions: readonly string[]) =>
+  page.locator("#thread-messages > li").evaluateAll(
+    (items, names) =>
+      items.map((li) => {
+        const face = (li.querySelector(":scope > details > summary") ?? li).textContent ?? "";
+        return names.filter((name) => face.includes(` · ${name}`)).join(" and ");
+      }),
+    [...sessions],
+  );
+
+// Opens a row's Move list, pressed again until the page answers, and gives
+// the list.
+async function openMove(row: Locator): Promise<Locator> {
+  const toggle = opened(row).getByRole("button", { name: "Move", exact: true, expanded: false });
+  const list = opened(row).getByRole("combobox", { name: "Move to" });
+  await expect(async () => {
+    if (await toggle.count()) await toggle.click({ timeout: 2_000 });
+    await expect(list).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+  return list;
+}
+
+// Picks a project in a row's open Move list and presses Move, answers the
+// question it asks (`yes` or not), and gives the question.
+async function askMove(page: Page, row: Locator, to: string, yes: boolean): Promise<string> {
+  await opened(row).getByRole("combobox", { name: "Move to" }).selectOption(to);
+  const asked = new Promise<string>((resolve) => {
+    page.once("dialog", (dialog) => {
+      resolve(dialog.message());
+      void (yes ? dialog.accept() : dialog.dismiss());
+    });
+  });
+  await opened(row).getByRole("button", { name: "Move", exact: true }).click();
+  return asked;
+}
+
+// A project's rows on the board's Today list, found by its page's address.
+const todayRowsOf = (page: Page, id: string) =>
+  page
+    .getByRole("region", { name: "Today" })
+    .getByRole("listitem")
+    .filter({ has: page.locator(`a[href="${pageOf(id)}"]`) })
+    .getByRole("listitem");
 
 // Waits until the page runs scripts: "Expand all" shows only then, on a
 // thread of two message rows or more.
@@ -257,6 +321,21 @@ const chatsSince = async (fakes: Fakes, since: number): Promise<FakeCall[]> =>
 const contentsOf = (call: FakeCall) => (call.body?.messages ?? []) as { role: string; content: string }[];
 const promptOf = (call: FakeCall | undefined) =>
   call ? (contentsOf(call).find((m) => m.role === "user")?.content ?? "") : "";
+
+// Asks the AI route for a project's thread summary, as Update does, with
+// `standing` as the model's answer, and gives what the model was sent.
+async function summaryPromptFor(
+  request: APIRequestContext,
+  fakes: Fakes,
+  id: string,
+  standing: string,
+): Promise<string> {
+  const since = (await fakes.calls("ai")).length;
+  await fakes.script({ replies: [summaryAnswer(standing)] });
+  const res = await request.post(AI_ROUTE, { data: { projectId: id, kind: "thread-summary" }, ...FIRST_BUILD });
+  expect(res.status(), await res.text()).toBe(200);
+  return promptOf((await chatsSince(fakes, since))[0]);
+}
 
 async function axe(page: Page, include?: string) {
   let builder = new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]);
@@ -612,15 +691,8 @@ test.describe("with the test store", () => {
 
       await page.goto(tabOf(p.id));
       const row = rowOn(page, "MOVE-ROW");
-      const toggle = opened(row).getByRole("button", { name: "Move", exact: true, expanded: false });
-      const list = opened(row).getByRole("combobox", { name: "Move to" });
-      await expect(async () => {
-        if (await toggle.count()) await toggle.click({ timeout: 2_000 });
-        await expect(list).toBeVisible({ timeout: 2_000 });
-      }).toPass({ timeout: 60_000 });
-      await list.selectOption(q.id);
-      page.once("dialog", (dialog) => void dialog.accept());
-      await opened(row).getByRole("button", { name: "Move", exact: true }).click();
+      await openMove(row);
+      await askMove(page, row, q.id, true);
 
       const line = threadStatus(page);
       const label = projectDisplayName({ clientName: q.name, serviceType: "weddings" });
@@ -1872,6 +1944,673 @@ test.describe("with the test store", () => {
         await expect(summaryCard(page).getByText("No summary yet.")).toBeVisible();
         expect(posts).toHaveLength(0);
         expect(await chatsSince(fakes, since)).toHaveLength(0);
+      });
+    });
+  });
+
+  // ── A booking's sessions ──
+
+  // A booking's sessions share one conversation: every session's tab holds
+  // every session's rows and events, each on its own session for what its
+  // buttons do, and the summary is the booking's.
+  test.describe("A booking's sessions", () => {
+    // Edge row: a booking session's tab.
+    test("either session's tab holds every session's messages and events by time, each naming its session and each drawn once, and the filters run across them", async ({
+      adminRequest: request,
+      adminPage: page,
+      baseURL,
+    }) => {
+      const b = await engagementAndWedding(request, "Booking tab", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      const { engagement, wedding } = b;
+      const portal = `${new URL(baseURL!).origin}${portalOf(engagement.id)}`;
+      // The same two events on both sessions, under the same ids.
+      const shared = (n: number) => ({
+        id: "proposal",
+        type: "proposal",
+        label: "Proposal",
+        url: "https://links.example.com/proposal",
+        uploadedBy: "julian",
+        uploadedAt: at(n),
+      });
+      await patchProject(engagement.id, { questionnaire_at: at(2), documents: [shared(4)] });
+      await patchProject(wedding.id, { questionnaire_at: at(6), documents: [shared(8)] });
+      const add = (id: string, tag: string, n: number, incoming: boolean, more = "") =>
+        addMessage(id, {
+          direction: incoming ? "in" : "out",
+          toAddr: incoming ? JULIAN : wedding.email,
+          body: `${tag} A message on the booking.${more}`,
+          sentAt: at(n),
+        });
+      await add(engagement.id, "TAB-ENG-ASK", 1, true, ` Our page is ${portal}`);
+      await add(wedding.id, "TAB-WED-ASK", 3, true);
+      await add(engagement.id, "TAB-ENG-ANSWER", 5, false);
+      await add(wedding.id, "TAB-WED-ANSWER", 7, false);
+
+      const tags = ["TAB-ENG-ASK", "TAB-WED-ASK", "TAB-ENG-ANSWER", "TAB-WED-ANSWER"];
+      const answers = "Questionnaire answers came in";
+      const E = engagement.session;
+      const W = wedding.session;
+      const rows: [string, string][] = [
+        ["Shared: Proposal", W],
+        ["TAB-WED-ANSWER", W],
+        [answers, W],
+        ["TAB-ENG-ANSWER", E],
+        ["Shared: Proposal", E],
+        ["TAB-WED-ASK", W],
+        [answers, E],
+        ["TAB-ENG-ASK", E],
+      ];
+      // React says so in the console (in development) when two rows share a
+      // key, and may then draw one twice or leave one behind.
+      const keyWarnings: string[] = [];
+      page.on("console", (m) => {
+        if (/same key/i.test(m.text())) keyWarnings.push(m.text());
+      });
+
+      for (const on of [wedding, engagement]) {
+        await page.goto(tabOf(on.id));
+        await expect.poll(() => drawn(page, tags), on.session).toEqual(rows.map(([text]) => text));
+        expect(await sessionsDrawn(page, [E, W]), on.session).toEqual(rows.map(([, session]) => session));
+        // The name follows the row's time, before its status.
+        await expect(lineOne(rowOn(page, "TAB-ENG-ASK"))).toContainText(`M · ${E} · Received`);
+        // A row's links read by its own session's words, on either tab.
+        await openRow(rowOn(page, "TAB-ENG-ASK"));
+        await expect(
+          opened(rowOn(page, "TAB-ENG-ASK")).getByRole("link", { name: LINK_WORDS.portal, exact: true }),
+        ).toHaveAttribute("href", portal);
+
+        await filters(page).getByRole("link", { name: "From the client (2)", exact: true }).click();
+        await expect.poll(() => drawn(page, tags), on.session).toEqual(["TAB-WED-ASK", "TAB-ENG-ASK"]);
+        await expect(filters(page).getByRole("link", { name: "From Julian (2)", exact: true })).toBeVisible();
+        await filters(page).getByRole("link", { name: "All", exact: true }).click();
+        await expect.poll(() => drawn(page, tags), on.session).toEqual(rows.map(([text]) => text));
+      }
+      expect(keyWarnings).toEqual([]);
+    });
+
+    // Edge row: swapped roles.
+    test("with the two people's roles swapped between the sessions, each carries one name on every row, as the page's session has them", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const avery = stampedAddress("roles avery");
+      const sam = stampedAddress("roles sam");
+      const { engagement, wedding } = await engagementAndWedding(request, "Booking roles", {
+        wedding: { status: "planning", email: avery, client_name: "Avery Lane", partner_email: sam, partner_name: "Sam Reed" },
+        engagement: { status: "planning", email: sam, client_name: "Sam Reed", partner_email: avery, partner_name: "Avery Lane" },
+      });
+      await addMessage(engagement.id, {
+        direction: "out",
+        toAddr: `${sam}, ${avery}`,
+        body: "ROLES-JULIAN The gallery is on its way.",
+        sentAt: at(1),
+      });
+      const wrote = (id: string, from: string, tag: string, n: number) =>
+        addMessage(id, { direction: "in", fromAddr: from, toAddr: JULIAN, body: `${tag} A question.`, sentAt: at(n) });
+      await wrote(wedding.id, `Avery Lane <${avery}>`, "ROLES-AVERY-WED", 2);
+      await wrote(engagement.id, `Avery Lane <${avery}>`, "ROLES-AVERY-ENG", 3);
+      await wrote(engagement.id, `Sam Reed <${sam}>`, "ROLES-SAM-ENG", 4);
+      await wrote(wedding.id, `Sam Reed <${sam}>`, "ROLES-SAM-WED", 5);
+
+      const reads: { on: string; averyAs: string; samAs: string }[] = [
+        { on: wedding.id, averyAs: "Avery Lane · Reply", samAs: "Sam (partner) · Reply" },
+        { on: engagement.id, averyAs: "Avery (partner) · Reply", samAs: "Sam Reed · Reply" },
+      ];
+      for (const { on, averyAs, samAs } of reads) {
+        await page.goto(tabOf(on));
+        for (const tag of ["ROLES-AVERY-WED", "ROLES-AVERY-ENG"]) await expect(lineOne(rowOn(page, tag)), tag).toContainText(averyAs);
+        for (const tag of ["ROLES-SAM-WED", "ROLES-SAM-ENG"]) await expect(lineOne(rowOn(page, tag)), tag).toContainText(samAs);
+        await expect(lineTwo(rowOn(page, "ROLES-JULIAN"))).toContainText("To: Sam, Avery · ROLES-JULIAN");
+      }
+    });
+
+    // Edge row: Confirm or Release on another session's row.
+    test("Confirm and Release on another session's rows act on the session each is on", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const { engagement, wedding } = await engagementAndWedding(request, "Booking held rows", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      const held = await addMessage(engagement.id, {
+        direction: "in",
+        status: "unverified",
+        singleSender: true,
+        toAddr: JULIAN,
+        subject: "Start time",
+        body: "ACROSS-HELD Can we start at two?",
+        sentAt: at(1),
+      });
+      const relay = await addMessage(engagement.id, {
+        direction: "out",
+        kind: "relay",
+        status: "unverified",
+        toAddr: engagement.email,
+        subject: "Re: Start time",
+        body: "ACROSS-RELAY Two works for me.",
+        sentAt: at(2),
+      });
+      await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: "ACROSS-NEWEST A note.", sentAt: at(3) });
+      const acted: { action: string; projectId: string; messageId: string }[] = [];
+      page.on("request", (r) => {
+        if (r.method() === "POST" && new URL(r.url()).pathname === "/api/admin/messages") acted.push(r.postDataJSON());
+      });
+
+      await page.goto(tabOf(wedding.id));
+      const confirm = opened(rowOn(page, "ACROSS-HELD")).getByRole("button", { name: "It's from E2E" });
+      await expect(confirm).toBeVisible();
+      await expect(async () => {
+        if (await confirm.count()) await confirm.click({ timeout: 2_000 });
+        await expect(threadStatus(page)).toHaveText("Confirmed.", { timeout: 5_000 });
+      }).toPass({ timeout: 60_000 });
+      await expect(lineOne(rowOn(page, "ACROSS-HELD"))).toContainText("Received");
+      expect(await readMessage(held, "project_id, status")).toEqual({ project_id: engagement.id, status: "received" });
+
+      const release = opened(rowOn(page, "ACROSS-RELAY")).getByRole("button", { name: "Release to E2E" });
+      await expect(async () => {
+        if (await release.count()) await release.click({ timeout: 2_000 });
+        await expect(threadStatus(page)).toHaveText("Sent to E2E.", { timeout: 5_000 });
+      }).toPass({ timeout: 60_000 });
+      // What went is recorded on the engagement, from the held copy there.
+      expect(await readMessageByKey(`release-${relay}`, "project_id, status")).toEqual({
+        project_id: engagement.id,
+        status: "sent",
+      });
+
+      expect(acted).toContainEqual({ action: "confirm", projectId: engagement.id, messageId: held });
+      expect(acted).toContainEqual({ action: "release", projectId: engagement.id, messageId: relay });
+      expect(acted.filter((a) => a.projectId !== engagement.id)).toEqual([]);
+    });
+
+    // Edge rows: Move on another session's row; Move between two sessions of
+    // a booking.
+    test("Move leaves out the row's own session and offers the page's, and warns about an answer from Gmail only when the message leaves the booking", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const b = await engagementAndWedding(request, "Booking move", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      const { engagement, wedding } = b;
+      const titled = (p: { name: string }) => projectDisplayName({ clientName: p.name, serviceType: "weddings" });
+      const outside = await newProject(request, "Booking move outside", { email: wedding.email });
+      // A session whose partner was changed by hand: another couple's now, so
+      // an answer wouldn't follow the message there either.
+      const apart = await newProject(request, "Booking move apart", { email: wedding.email });
+      await linkProjects(request, b.id, [apart]);
+      await patchProject(apart.id, { partner_email: stampedAddress("booking move apart") });
+      const row = await addMessage(engagement.id, {
+        direction: "in",
+        toAddr: JULIAN,
+        subject: "A question",
+        body: "SHIFT-ENG Do you travel?",
+        sentAt: at(1),
+      });
+      await addMessage(wedding.id, { direction: "in", toAddr: JULIAN, body: "SHIFT-WED What time is sunset?", sentAt: at(2) });
+
+      await page.goto(tabOf(wedding.id));
+      const offered = async (tag: string) => {
+        await openRow(rowOn(page, tag));
+        const list = await openMove(rowOn(page, tag));
+        return list.locator("option").evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value));
+      };
+      const onWedding = await offered("SHIFT-WED");
+      expect(onWedding).toContain(engagement.id);
+      expect(onWedding).not.toContain(wedding.id);
+      const onEngagement = await offered("SHIFT-ENG");
+      expect(onEngagement).toContain(wedding.id);
+      expect(onEngagement).not.toContain(engagement.id);
+
+      const warned = (title: string) =>
+        `Move this email to ${title}? If you answer its alert in Gmail, your answer won't be sent. Write from ${title}.`;
+      const moving = rowOn(page, "SHIFT-ENG");
+      expect(await askMove(page, moving, outside.id, false)).toBe(warned(titled(outside)));
+      expect(await askMove(page, moving, apart.id, false)).toBe(warned(titled(apart)));
+      expect(await askMove(page, moving, wedding.id, true)).toBe(`Move this email to ${wedding.title}?`);
+      await expect(threadStatus(page)).toContainText(`Moved to ${wedding.title}. Write from there.`);
+      expect((await readMessage(row, "project_id"))?.project_id).toBe(wedding.id);
+    });
+
+    // Edge row: Reply when the client's newest message is on another session.
+    test("Reply on another session's row goes to that session with its Compose open", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const { engagement, wedding } = await engagementAndWedding(request, "Booking reply", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      await addMessage(wedding.id, { direction: "in", toAddr: JULIAN, body: "HOLDER-WED-ASK Is June open?", sentAt: at(1) });
+      await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: "HOLDER-WED-ANSWER It is.", sentAt: at(2) });
+      await addMessage(engagement.id, { direction: "in", toAddr: JULIAN, body: "HOLDER-ENG-ASK Where do we meet?", sentAt: at(3) });
+
+      await page.goto(tabOf(wedding.id));
+      const reply = replyLink(rowOn(page, "HOLDER-ENG-ASK"));
+      await expect(reply).toHaveAttribute("href", `${tabOf(engagement.id)}#compose`);
+      await expect(thread(page).getByRole("link", { name: "Reply", exact: true })).toHaveCount(1);
+      await expect(thread(page).getByRole("button", { name: "Reply", exact: true })).toHaveCount(0);
+      await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
+      await reply.click();
+      await expect(page).toHaveURL(new RegExp(`/admin/projects/${engagement.id}\\?tab=messages#compose$`));
+      await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "true");
+      await mountedBody(page);
+      // There, the answer goes from this page.
+      await expect(replyButton(rowOn(page, "HOLDER-ENG-ASK"))).toBeVisible();
+    });
+
+    // Edge row: the client writes on a Complete engagement while the wedding
+    // is in Planning.
+    test("a client writing on a Complete engagement: the wedding's Answer step, Today's row and Reply all open the engagement", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const { engagement, wedding } = await engagementAndWedding(request, "Booking complete", {
+        engagement: { status: "complete" },
+        wedding: { status: "planning" },
+      });
+      await addMessage(wedding.id, { direction: "in", toAddr: JULIAN, body: "PRINTS-WED-ASK Is June open?", sentAt: at(1) });
+      await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: "PRINTS-WED-ANSWER It is.", sentAt: at(2) });
+      await addMessage(engagement.id, { direction: "in", toAddr: JULIAN, body: "PRINTS-ENG-ASK Could we order prints?", sentAt: at(3) });
+      const answering = `${tabOf(engagement.id)}#compose`;
+
+      await page.goto(tabOf(wedding.id));
+      await expect(nextStep(page)).toContainText("Answer E2E");
+      await expect(nextStep(page)).toContainText(`Session: ${engagement.session}.`);
+      await expect(nextStep(page).getByRole("link", { name: "Write a reply" })).toHaveAttribute("href", answering);
+      await expect(replyLink(rowOn(page, "PRINTS-ENG-ASK"))).toHaveAttribute("href", answering);
+
+      await page.goto("/admin/projects");
+      const row = todayRowsOf(page, engagement.id);
+      await expect(row).toHaveText([/^E2E wrote (today|yesterday), not answered yet/]);
+      await expect(row.getByRole("link", { name: "Reply", exact: true })).toHaveAttribute("href", answering);
+      await expect(todayRowsOf(page, wedding.id)).toHaveCount(0);
+
+      await page.goto(tabOf(engagement.id));
+      await expect(nextStep(page)).toContainText("Answer E2E");
+      await expect(nextStep(page)).not.toContainText("Session:");
+      await expect(replyButton(rowOn(page, "PRINTS-ENG-ASK"))).toBeVisible();
+    });
+
+    // Edge row: a held email on A, before and after Julian writes on B (the
+    // drafter's side is in draft-email.spec.ts).
+    test("a held email stays its own session's: its check step and Today row stand while the other session is answered, and the other never shows it as its step", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const { engagement, wedding } = await engagementAndWedding(request, "Booking held step", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      await addMessage(engagement.id, { direction: "out", toAddr: engagement.email, body: "ASIDE-ENG-NOTE A first note.", sentAt: at(1) });
+      await addMessage(wedding.id, { direction: "in", toAddr: JULIAN, body: "ASIDE-WED-ASK Is June open?", sentAt: at(2) });
+      await addMessage(engagement.id, {
+        direction: "in",
+        status: "unverified",
+        singleSender: true,
+        toAddr: JULIAN,
+        body: "ASIDE-ENG-HELD One more thing.",
+        sentAt: at(3),
+      });
+      const anyReply = (role: "link" | "button") => thread(page).getByRole(role, { name: "Reply", exact: true });
+
+      // The held step on the engagement, with no Reply, and its row on Today.
+      const engagementHeld = async (when: string) => {
+        await page.goto(tabOf(engagement.id));
+        await expect(nextStep(page), when).toContainText("Check E2E's held reply");
+        await expect(opened(rowOn(page, "ASIDE-ENG-HELD")).getByRole("button", { name: "It's from E2E" }), when).toBeVisible();
+        await expect(anyReply("link"), when).toHaveCount(0);
+        await expect(anyReply("button"), when).toHaveCount(0);
+        await page.goto("/admin/projects");
+        await expect(todayRowsOf(page, engagement.id), when).toHaveText([/^E2E's reply is held, check it's theirs/]);
+      };
+
+      await engagementHeld("before Julian writes on the wedding");
+      await expect(todayRowsOf(page, wedding.id)).toHaveText([/^E2E wrote (today|yesterday), not answered yet/]);
+      await page.goto(tabOf(wedding.id));
+      await expect(nextStep(page)).toContainText("Answer E2E");
+      await expect(nextStep(page)).not.toContainText("held reply");
+      await expect(replyButton(rowOn(page, "ASIDE-WED-ASK"))).toBeVisible();
+
+      await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: "ASIDE-WED-ANSWER It is.", sentAt: at(4) });
+      await engagementHeld("after Julian writes on the wedding");
+      await expect(todayRowsOf(page, wedding.id)).toHaveCount(0);
+      await page.goto(tabOf(wedding.id));
+      await expect(rowOn(page, "ASIDE-WED-ANSWER")).toBeVisible();
+      await expect(nextStep(page)).not.toContainText("Answer E2E");
+      await expect(nextStep(page)).not.toContainText("held reply");
+      await expect(anyReply("link")).toHaveCount(0);
+      await expect(anyReply("button")).toHaveCount(0);
+    });
+
+    // Edge row: a template sent on another session.
+    test("a template sent on one session counts for its next step and checklist alone", async ({
+      adminRequest: request,
+      adminPage: page,
+    }) => {
+      const documents = [
+        { id: "contract", type: "contract", label: "Contract", url: "https://sign.example.com/contract", uploadedBy: "julian" },
+        { id: "retainer", type: "invoice", label: "Retainer invoice", url: "https://pay.example.com/retainer", uploadedBy: "julian" },
+      ];
+      const { engagement, wedding } = await engagementAndWedding(request, "Booking templates", {
+        engagement: { status: "booked", documents },
+        wedding: { status: "booked", documents },
+      });
+      for (const templateId of ["contract-deposit", "timeline-details"]) {
+        const res = await request.post("/api/admin/send-email", {
+          data: { projectId: wedding.id, templateId, subject: "Your wedding", body: "Hi,\n\nA note.\n\nJulian" },
+          ...FIRST_BUILD,
+        });
+        expect(res.status(), await res.text()).toBe(200);
+      }
+      const timeline = (state: "done" | "not yet") =>
+        page.getByRole("listitem").filter({ hasText: `Timeline details sent: ${state}` });
+
+      await page.goto(pageOf(wedding.id));
+      await expect(nextStep(page)).toContainText("Waiting on the signed contract and retainer");
+      await expect(timeline("done")).toBeVisible();
+
+      await page.goto(pageOf(engagement.id));
+      await expect(nextStep(page)).toContainText("Send the contract and retainer");
+      await expect(timeline("not yet")).toBeVisible();
+      // Its own tab shows the wedding's sends all the same.
+      await page.goto(tabOf(engagement.id));
+      const sends = page.locator("#thread-messages > li").filter({ has: page.locator("details") });
+      await expect(sends).toHaveCount(2);
+      await expect(sends.filter({ hasText: ` · ${wedding.session}` })).toHaveCount(2);
+    });
+
+    // Edge row: a booking whose earliest-dated session was added later.
+    test("the summary: a session added later with an earlier date doesn't replace the first-made session's inquiry and call, and the facts are the current session's", async ({
+      adminRequest: request,
+      fakes,
+    }) => {
+      const callOf = (background: string) => ({
+        discovery: { summary: { background, event: "", priorities: "", logistics: "", actions: "" } },
+      });
+      const wedding = await newProject(request, "Booking first made", { eventDate: shiftDay(studioToday(), { days: 200 }) });
+      await patchProject(wedding.id, {
+        status: "planning",
+        inquiry_message: "FIRST-INQUIRY We are planning a fall wedding.",
+        calls: callOf("FIRST-CALL They met in college."),
+      });
+      // Complete, so the wedding is the current session.
+      const engagement = await addSession(request, wedding, {
+        serviceType: "engagements-couples",
+        status: "complete",
+        eventDate: shiftDay(studioToday(), { days: 100 }),
+        label: "E2E first made booking",
+      });
+      await patchProject(engagement.id, {
+        inquiry_message: "LATER-INQUIRY We would like an engagement session.",
+        calls: callOf("LATER-CALL They want the waterfront."),
+      });
+      await addMessage(engagement.id, { direction: "in", toAddr: JULIAN, body: "LATER-ROW Where do we meet?", sentAt: at(1) });
+
+      let prompt = await summaryPromptFor(request, fakes, engagement.id, "FIRST-MADE-STANDING They want to meet.");
+      expect(prompt).toContain("LATER-ROW Where do we meet?");
+      expect(prompt).toContain("FIRST-INQUIRY We are planning a fall wedding.");
+      expect(prompt).toContain("FIRST-CALL They met in college.");
+      expect(prompt).not.toContain("LATER-INQUIRY");
+      expect(prompt).not.toContain("LATER-CALL");
+      expect(prompt).toContain("- Service: wedding\n");
+
+      // Each is the first that has one: with no call on the wedding, the
+      // engagement's is read beside the wedding's inquiry.
+      await patchProject(wedding.id, { calls: {} });
+      prompt = await summaryPromptFor(request, fakes, wedding.id, "FIRST-MADE-STANDING They want to meet.");
+      expect(prompt).toContain("FIRST-INQUIRY We are planning a fall wedding.");
+      expect(prompt).toContain("LATER-CALL They want the waterfront.");
+      expect(prompt).not.toContain("LATER-INQUIRY");
+    });
+
+    test("the summary with the two people's roles swapped between the sessions: the client in its facts is the client on every line, whichever tab asked", async ({
+      adminRequest: request,
+      fakes,
+    }) => {
+      const avery = stampedAddress("summary avery");
+      const sam = stampedAddress("summary sam");
+      // The engagement comes first, so it is the current session: the facts
+      // are its, with Sam the client.
+      const { engagement, wedding } = await engagementAndWedding(request, "Booking summary roles", {
+        wedding: { status: "planning", email: avery, client_name: "Avery Lane", partner_email: sam, partner_name: "Sam Reed" },
+        engagement: { status: "planning", email: sam, client_name: "Sam Reed", partner_email: avery, partner_name: "Avery Lane" },
+      });
+      await addMessage(wedding.id, { direction: "in", fromAddr: avery, toAddr: JULIAN, body: "SUM-AVERY A question.", sentAt: at(1) });
+      await addMessage(engagement.id, { direction: "in", fromAddr: sam, toAddr: JULIAN, body: "SUM-SAM Another.", sentAt: at(2) });
+
+      for (const on of [wedding, engagement]) {
+        const prompt = await summaryPromptFor(request, fakes, on.id, "ROLES-STANDING They have questions.");
+        expect(prompt, on.session).toContain("Client: Sam Reed");
+        const head = (tag: string) => prompt.slice(0, prompt.indexOf(tag)).split("\n").slice(-4).join("\n");
+        expect(head("SUM-SAM"), on.session).toContain("Client");
+        expect(head("SUM-AVERY"), on.session).toContain("Partner (Avery)");
+      }
+    });
+
+    test("a session whose pair was changed by hand neither shows nor replaces the booking's summary", async ({
+      adminRequest: request,
+      fakes,
+    }) => {
+      const { id, engagement, wedding } = await engagementAndWedding(request, "Booking summary apart", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      for (const [on, tag] of [[engagement, "APART-ENG"], [wedding, "APART-WED"]] as const) {
+        await addMessage(on.id, { direction: "in", toAddr: JULIAN, body: `${tag} A question.`, sentAt: at(1) });
+      }
+      await summaryPromptFor(request, fakes, engagement.id, "APART-BOTH They have two questions.");
+      const saved = await bookingSummary(id);
+      expect(JSON.stringify(saved)).toContain("APART-BOTH");
+
+      await patchProject(wedding.id, { partner_email: stampedAddress("summary someone else") });
+      const prompt = await summaryPromptFor(request, fakes, wedding.id, "APART-ALONE One question.");
+      expect(prompt).toContain("APART-WED");
+      expect(prompt).not.toContain("APART-ENG");
+      expect(prompt).not.toContain("APART-BOTH");
+      expect(await bookingSummary(id)).toEqual(saved);
+      expect(JSON.stringify((await readProject(wedding.id, "ai_results")).ai_results)).toContain("APART-ALONE");
+    });
+
+    // Edge row: a session linked into a summarized booking of more than 40 rows.
+    test("the summary: past forty rows a booking's is brought up to date, and once a session is linked in the next one reads afresh", async ({
+      adminRequest: request,
+      adminPage: page,
+      fakes,
+    }) => {
+      test.slow();
+      const b = await engagementAndWedding(request, "Booking joined", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      const { engagement, wedding } = b;
+      await addMany(wedding.id, 40, (i) => ({
+        direction: i % 2 ? "out" : "in",
+        ...(i % 2 ? { toAddr: wedding.email } : { fromAddr: wedding.email, toAddr: JULIAN }),
+        body: `JOINED-EARLIER-${String(i).padStart(2, "0")} An earlier message.`,
+        sentAt: at(i + 10),
+      }));
+      await addMessage(engagement.id, { direction: "in", toAddr: JULIAN, body: "JOINED-EARLIER-ENG An earlier question.", sentAt: at(55) });
+      await seedBookingSummary(b.id, [wedding, engagement], { result: { standing: "JOINED-LAST-SUMMARY Where it stood." } });
+
+      // The same sessions as the last one read: only the new row is read.
+      await addMessage(engagement.id, { direction: "in", toAddr: JULIAN, body: "JOINED-NEW A new question.", sentAt: at(60) });
+      const update = await summaryPromptFor(request, fakes, engagement.id, "JOINED-UPDATED Brought up to date.");
+      expect(update).toContain("The last summary, written from the earlier messages:");
+      expect(update).toContain("JOINED-LAST-SUMMARY Where it stood.");
+      expect(update).toContain("JOINED-NEW A new question.");
+      expect(update).not.toContain("JOINED-EARLIER-");
+      expect((await bookingSummary(b.id))?.result.standing).toBe("JOINED-UPDATED Brought up to date.");
+
+      const late = await newProject(request, "Booking joined family", { email: wedding.email, serviceType: "family-portraits" });
+      await addMessage(late.id, { direction: "in", toAddr: JULIAN, body: "JOINED-HISTORY From before it joined.", sentAt: at(1) });
+      await linkProjects(request, b.id, [late]);
+
+      await page.goto(tabOf(wedding.id));
+      await expect(summaryCard(page)).toContainText("JOINED-UPDATED Brought up to date.");
+      await expect(coveredLine(page)).toContainText("Changed since this summary.");
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [summaryAnswer("JOINED-AFRESH Read afresh.")] });
+      expect((await pressUpdate(page)).status()).toBe(200);
+      const afresh = promptOf((await chatsSince(fakes, since))[0]);
+      expect(afresh).toContain("The messages on the thread, oldest first:");
+      expect(afresh).toContain("JOINED-HISTORY From before it joined.");
+      expect(afresh).toContain("JOINED-EARLIER-00 An earlier message.");
+      expect(afresh).toContain("JOINED-NEW A new question.");
+      expect(afresh).not.toContain("The last summary");
+      expect(afresh).not.toContain("JOINED-UPDATED");
+      await expect(summaryCard(page)).toContainText("JOINED-AFRESH Read afresh.");
+      await expect(coveredLine(page)).not.toContainText("Changed since this summary.");
+      const { through } = (await bookingSummary(b.id))!;
+      expect([...(through.sessions ?? [])].sort()).toEqual([wedding.id, engagement.id, late.id].sort());
+    });
+
+    // Edge row: a session taken out, or left by a dissolve.
+    test("the summary: a session's own from before its booking never shows, in the booking or after it, and the next one reads its thread afresh", async ({
+      adminRequest: request,
+      adminPage: page,
+      fakes,
+    }) => {
+      test.slow();
+      const { id, engagement, wedding } = await engagementAndWedding(request, "Booking left", {
+        engagement: { status: "planning" },
+        wedding: { status: "planning" },
+      });
+      const both = [
+        { p: engagement, tag: "ENG" },
+        { p: wedding, tag: "WED" },
+      ];
+      // Past forty rows on each, so a summary kept from before would be
+      // brought up to date rather than read afresh.
+      for (const { p, tag } of both) {
+        await addMany(p.id, 41, (i) => ({
+          direction: i % 2 ? "out" : "in",
+          ...(i % 2 ? { toAddr: p.email } : { fromAddr: p.email, toAddr: JULIAN }),
+          body: `LEFT-${tag}-${String(i).padStart(2, "0")} An earlier message.`,
+          sentAt: at(i + 1),
+        }));
+        await seedSummary(p.id, { result: { standing: `LEFT-BEFORE-${tag} Where it stood.` } });
+      }
+      for (const { p } of both) {
+        await page.goto(tabOf(p.id));
+        await expect(summaryCard(page).getByText("No summary yet.")).toBeVisible();
+        await expect(summaryCard(page)).not.toContainText("LEFT-BEFORE-");
+      }
+
+      // Taking the engagement out leaves the wedding alone, which ends the
+      // booking: one session taken out, one left by the dissolve.
+      expect(await takeOut(request, engagement)).toBe(true);
+      expect(await readBooking(id)).toBeNull();
+      for (const { p, tag } of both) {
+        expect(await savedSummary(p.id), tag).toBeUndefined();
+        await page.goto(tabOf(p.id));
+        await expect(summaryCard(page).getByText("No summary yet.")).toBeVisible();
+        const since = (await fakes.calls("ai")).length;
+        await fakes.script({ replies: [summaryAnswer(`LEFT-AFRESH-${tag} Read afresh.`)] });
+        expect((await pressUpdate(page)).status(), tag).toBe(200);
+        const prompt = promptOf((await chatsSince(fakes, since))[0]);
+        expect(prompt, tag).toContain("The messages on the thread, oldest first:");
+        expect(prompt, tag).toContain(`LEFT-${tag}-00 An earlier message.`);
+        expect(prompt, tag).not.toContain(`LEFT-${tag === "ENG" ? "WED" : "ENG"}-`);
+        expect(prompt, tag).not.toContain("The last summary");
+        expect(prompt, tag).not.toContain("LEFT-BEFORE-");
+        await expect(summaryCard(page)).toContainText(`LEFT-AFRESH-${tag} Read afresh.`);
+        expect((await savedSummary(p.id))?.result.standing, tag).toBe(`LEFT-AFRESH-${tag} Read afresh.`);
+      }
+    });
+
+    test.describe("the first summary, made by the tab", () => {
+      test.use({ summaryAutoRun: true });
+
+      // Edge row: the summary on either session.
+      test("the summary: made on one session's tab from every session's messages and events, it's saved on the booking and shows on the other's", async ({
+        adminRequest: request,
+        adminPage: page,
+        fakes,
+      }) => {
+        const b = await engagementAndWedding(request, "Booking summary", {
+          engagement: { status: "delivered", questionnaire_at: at(2) },
+          wedding: { status: "planning" },
+        });
+        const { engagement, wedding } = b;
+        const ids = [
+          await addMessage(engagement.id, { direction: "in", toAddr: JULIAN, body: "SHARED-ENG Where do we meet?", sentAt: at(1) }),
+          await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: "SHARED-WED It starts at four.", sentAt: at(3) }),
+          await addMessage(wedding.id, { direction: "in", toAddr: JULIAN, body: "SHARED-LAST Four is perfect.", sentAt: at(4) }),
+        ];
+        const since = (await fakes.calls("ai")).length;
+        await fakes.script({ replies: [summaryAnswer("SHARED-STANDING The wedding starts at four.")] });
+        const posts = summaryPosts(page);
+        const answered = summaryAnswered(page);
+
+        await page.goto(tabOf(wedding.id));
+        expect((await answered).status()).toBe(200);
+        await expect(summaryCard(page)).toContainText("SHARED-STANDING The wedding starts at four.");
+        await expect(coveredLine(page)).toHaveText(/^Through .+, 3 messages\.$/);
+        const covered = (await coveredLine(page).textContent()) ?? "";
+        const calls = await chatsSince(fakes, since);
+        expect(calls).toHaveLength(1);
+        const prompt = promptOf(calls[0]);
+        for (const body of ["SHARED-ENG Where do we meet?", "SHARED-WED It starts at four.", "SHARED-LAST Four is perfect."]) {
+          expect(prompt).toContain(body);
+        }
+        // Each session by its name, its date and Julian's own status title,
+        // and its events under its name.
+        expect(prompt).toContain(
+          `- Sessions in ${b.label}: ${engagement.session}, ${formatEventDate(engagement.day)}, Delivered; ` +
+            `${wedding.session}, ${formatEventDate(wedding.day)}, Planning\n`,
+        );
+        expect(prompt).toContain(`: ${engagement.session}: Questionnaire answers came in`);
+
+        const saved = await bookingSummary(b.id);
+        expect(saved?.result.standing).toBe("SHARED-STANDING The wedding starts at four.");
+        expect([...(saved?.through.ids ?? [])].sort()).toEqual([...ids].sort());
+        expect([...(saved?.through.sessions ?? [])].sort()).toEqual([engagement.id, wedding.id].sort());
+        for (const p of [engagement, wedding]) expect(await savedSummary(p.id), p.session).toBeUndefined();
+
+        await page.goto(tabOf(engagement.id));
+        await hydrated(page);
+        await expect(summaryCard(page)).toContainText("SHARED-STANDING The wedding starts at four.");
+        await expect(coveredLine(page)).toHaveText(covered);
+        expect(posts).toHaveLength(1);
+        expect(await chatsSince(fakes, since)).toHaveLength(1);
+      });
+
+      // Edge row: the summary on either session (one auto-run for the booking).
+      test("the summary: a first run that failed on one session's tab isn't made again on the other's in that browser tab", async ({
+        adminRequest: request,
+        adminPage: page,
+        fakes,
+      }) => {
+        const { id, engagement, wedding } = await engagementAndWedding(request, "Booking summary fails", {
+          engagement: { status: "planning" },
+          wedding: { status: "planning" },
+        });
+        await addMessage(engagement.id, { direction: "in", toAddr: JULIAN, body: "ONCE-ENG Where do we meet?", sentAt: at(1) });
+        await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: "ONCE-WED It starts at four.", sentAt: at(2) });
+        const since = (await fakes.calls("ai")).length;
+        await fakes.script({ replies: ["This is not a summary at all."] });
+        const posts = summaryPosts(page);
+        const answered = summaryAnswered(page);
+
+        await page.goto(tabOf(wedding.id));
+        expect((await answered).status()).toBe(502);
+        await expect(summaryCard(page).getByRole("alert")).toHaveText(BAD_ANSWER);
+        expect(await bookingSummary(id)).toBeUndefined();
+
+        await page.goto(tabOf(engagement.id));
+        await hydrated(page);
+        await expect(summaryCard(page).getByText("No summary yet.")).toBeVisible();
+        // A reload gives a second run every chance to start.
+        await page.reload();
+        await hydrated(page);
+        await expect(summaryCard(page).getByText("No summary yet.")).toBeVisible();
+        expect(posts).toHaveLength(1);
+        expect(await chatsSince(fakes, since)).toHaveLength(1);
       });
     });
   });

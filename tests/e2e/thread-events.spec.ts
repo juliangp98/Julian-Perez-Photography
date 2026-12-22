@@ -1,9 +1,12 @@
 import { test, expect } from "@playwright/test";
 import type { ThreadPeople } from "../../src/lib/email/thread-mail";
 import {
+  canRelease,
+  heldNewest,
   inShow,
   messageBody,
   needsAttention,
+  peopleBySession,
   RECEIVED_FILES_DAYS,
   RELEASED_DETAIL,
   replyTarget,
@@ -16,6 +19,8 @@ import {
 import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "../../src/lib/admin-tabs";
 import type { ClientMessage } from "../../src/lib/messages";
 import {
+  asCoupleOf,
+  mergedThreadItems,
   threadEvents,
   threadItems,
   type ThreadEvent,
@@ -470,5 +475,93 @@ test.describe("which message a reply answers", () => {
     const latest = fromAvery("2026-12-02T12:00:00.000Z");
     const planner = msg("2026-12-03T12:00:00.000Z", { direction: "in", kind: "reply", status: "received", fromAddr: PLANNER });
     expect(replyTarget([founding, latest, planner], WITH_FOUNDING)?.id).toBe(latest.id);
+  });
+});
+
+// On a booking the tab holds every session's rows: each is judged by its own
+// session's people, and a held email is its session's alone. The rows above,
+// with one people object, read as before.
+test.describe("a booking's thread", () => {
+  const NOW = Date.parse("2026-12-10T12:00:00.000Z");
+  const at = "2026-12-09T12:00:00.000Z";
+  const OTHER = "0f0e3c1a-1111-4222-8333-444455557777";
+  // The planner is on the page's session's Cc list alone; the other session
+  // began as an emailed inquiry.
+  const page: ThreadPeople = { ...PEOPLE };
+  const other = { ...PEOPLE, cc: [], foundingKey: FOUNDING_KEY };
+  const onPage = peopleBySession<ThreadPeople>(PROJECT, page, new Map([[OTHER, other]]));
+  const onOther = peopleBySession<ThreadPeople>(OTHER, other, new Map([[PROJECT, page]]));
+  const under = (m: ClientMessage) => SHOW_KEYS.filter((key) => inShow(m, key, onPage, NOW, PROJECT));
+
+  // Edge row: "A Cc person on one session writing on another".
+  test("what needs the owner, and each filter, are read on the row's own session", () => {
+    const held = msg(at, { direction: "in", kind: "reply", status: "unverified", singleSender: true, fromAddr: PLANNER });
+    expect(needsAttention(held, onPage, NOW, PROJECT)).toBe(true);
+    expect(under(held)).toEqual(["others", "attention"]);
+    const there = { ...held, projectId: OTHER };
+    expect(needsAttention(there, onPage, NOW, PROJECT)).toBe(false);
+    expect(under(there)).toEqual(["others"]);
+
+    // A held reply of Julian's on another session can be released from here.
+    const relay = msg(at, { kind: "relay", status: "unverified", projectId: OTHER });
+    expect(canRelease(relay, NOW, onPage, PROJECT)).toBe(true);
+    expect(needsAttention(relay, onPage, NOW, PROJECT)).toBe(true);
+    expect(canRelease(relay, NOW, page, PROJECT)).toBe(false);
+  });
+
+  // Edge row: "The second session's emailed inquiry, read with the first".
+  test("the summary leaves out each session's own founding row", () => {
+    const founding = fromAvery(at, { kind: "direct", idempotencyKey: FOUNDING_KEY, projectId: OTHER });
+    expect(summaryRow(founding, onPage)).toBe(false);
+    expect(summaryRow({ ...founding, projectId: PROJECT }, onPage)).toBe(true);
+    expect(summaryRow(fromAvery(at, { projectId: OTHER }), onPage)).toBe(true);
+  });
+
+  // Edge row: "heldNewest with a held email on A, before and after Julian
+  // writes on B".
+  test("Reply waits on the session with the held email, and answers the booking's newest message on another", () => {
+    const held = fromAvery("2026-12-02T12:00:00.000Z", { status: "unverified", singleSender: true });
+    const answer = msg("2026-12-03T12:00:00.000Z", { projectId: OTHER });
+    for (const rows of [[held], [held, answer]]) {
+      expect(heldNewest(rows, onPage)?.id).toBe(held.id);
+      expect(heldNewest(rows, onOther)).toBeUndefined();
+      expect(replyTarget(rows, onPage)).toBeUndefined();
+    }
+    const wrote = fromAvery("2026-12-04T12:00:00.000Z", { projectId: OTHER });
+    expect(replyTarget([held, answer, wrote], onPage)).toBeUndefined();
+    expect(replyTarget([held, answer, wrote], onOther)?.id).toBe(wrote.id);
+  });
+
+  test("another session's events name the couple as the thread's own session has them, roles swapped or not", () => {
+    const at = "2026-12-01T12:00:00.000Z";
+    const upload = (uploadedAs: "client" | "partner", label: string) =>
+      ({ id: label, label, type: "moodboard", uploadedBy: "client", uploadedAs, uploadedAt: at }) as const;
+    const asked = { email: "avery@example.com", clientName: "Avery Lane", partnerEmail: "sam@example.com", partnerName: "Sam Reed" };
+    const documents = [upload("client", "One"), upload("partner", "Two")];
+    const texts = (session: Parameters<typeof asCoupleOf>[0]) =>
+      threadEvents(asCoupleOf(session, asked), "owner").map((e) => e.text).sort();
+
+    // Sam is the client there, so the client's upload is Sam's.
+    const swapped = { email: " Sam@Example.com", clientName: "S. Reed", partnerEmail: "avery@example.com", partnerName: "Avery" };
+    expect(texts({ ...swapped, documents })).toEqual(["Avery uploaded Two", "Sam (partner) uploaded One"]);
+    expect(texts({ ...asked, clientName: "A. Lane", documents })).toEqual(["Avery uploaded One", "Sam (partner) uploaded Two"]);
+  });
+
+  // Edge row: "A booking session's tab" (the merge; the tab itself is
+  // messages-tab.spec.ts).
+  test("every session's messages and events merge by time, each tagged with its session", () => {
+    const first = fromAvery("2026-12-01T12:00:00.000Z", { projectId: OTHER });
+    const second = msg("2026-12-03T12:00:00.000Z");
+    const event = (when: string): ThreadEvent => ({ id: "move-0", at: when, text: "Moved to Booked" });
+    const items = mergedThreadItems([
+      { projectId: PROJECT, session: "Wedding", messages: [second], events: [event("2026-12-02T12:00:00.000Z")] },
+      { projectId: OTHER, session: "Engagement", messages: [first], events: [event("2026-12-04T12:00:00.000Z")] },
+    ]);
+    expect(items.map((i) => [i.type === "message" ? i.message.id : i.event.text, i.projectId, i.session])).toEqual([
+      ["Moved to Booked", OTHER, "Engagement"],
+      [second.id, PROJECT, "Wedding"],
+      ["Moved to Booked", PROJECT, "Wedding"],
+      [first.id, OTHER, "Engagement"],
+    ]);
   });
 });

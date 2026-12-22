@@ -42,13 +42,17 @@ import {
   canRelease,
   CONFIRMABLE_KINDS,
   FILED_OUT_KINDS,
+  heldFromClient,
+  heldNewest,
   isConversation,
   isFoundingRow,
   KEYLESS_INQUIRY_DETAIL,
+  peopleBySession,
   peopleNotices,
   reachedCouple,
   releaseTarget,
   STRANGER_DETAIL,
+  summaryRow,
   visibleToClient,
   wentOut,
   wentOutWritten,
@@ -1197,5 +1201,179 @@ test.describe("what the couple sees and what counts as the conversation", () => 
     expect(reachedCouple({ toAddr: '"Smith, Ann" <ANN@x.com>; b@y.com' }, ann)).toBe(true);
     expect(reachedCouple({ toAddr: "joann@x.com" }, ann)).toBe(false);
     expect(reachedCouple({ toAddr: "Riverside Venue <events@venue.test>" }, ann)).toBe(false);
+  });
+});
+
+// A booking's sessions are one conversation: the thread holds every session's
+// rows and a RowPeople judges each by its own session's people, while whose
+// mailbox an id is in, and who is the client, read the asked session (the one
+// a send goes from). The rows above, with one people object, read as before.
+test.describe("across a booking", () => {
+  const WEDDING = "wedding-session";
+  const ENGAGEMENT = "engagement-session";
+  const FOUNDING = "mail-founding-engagement";
+  const PAIR = { client: PEOPLE.client, partner: PEOPLE.partner, photographers: [] };
+  // The planner is on the wedding's Cc list alone, and the engagement began
+  // as an emailed inquiry.
+  const wedding: ThreadPeople = { ...PAIR, cc: [PLANNER] };
+  const engagement: ThreadPeople & { foundingKey: string } = { ...PAIR, cc: [], foundingKey: FOUNDING };
+  const onWedding = peopleBySession<ThreadPeople>(WEDDING, wedding, new Map([[ENGAGEMENT, engagement]]));
+  const onEngagement = peopleBySession<ThreadPeople>(ENGAGEMENT, engagement, new Map([[WEDDING, wedding]]));
+  const on = (projectId: string, minute: number, m: Partial<ThreadRow>) => row(minute, { projectId, ...m });
+  const theirs = { ...fromAvery, status: "received" as const };
+
+  // Edge row: "threadSubject over two sessions' rows".
+  test("one subject for the booking: its first, moved for both by a New-subject Compose on either", () => {
+    const rows = [
+      on(ENGAGEMENT, 1, { subject: "Your engagement proposal" }),
+      on(WEDDING, 2, { kind: "relay", subject: "Your wedding proposal" }),
+      on(WEDDING, 3, { ...theirs, subject: "Re: Your wedding proposal" }),
+    ];
+    for (const people of [onWedding, onEngagement]) expect(threadSubject(rows, people)).toBe("Your engagement proposal");
+    for (const session of [WEDDING, ENGAGEMENT]) {
+      const moved = [...rows, on(session, 4, { subject: "Timeline for May" })];
+      for (const people of [onWedding, onEngagement]) expect(threadSubject(moved, people), session).toBe("Timeline for May");
+    }
+  });
+
+  // Edge row: "A Cc person on one session writing on another".
+  test("a Cc person on one session is a stranger on another", () => {
+    const planner = {
+      direction: "in" as const,
+      kind: "direct" as const,
+      status: "received" as const,
+      fromAddr: PLANNER,
+      toAddr: JULIAN,
+      ccAddr: CLIENT,
+    };
+    const here = on(WEDDING, 1, { ...planner, subject: "Flowers", messageId: "w@plans.test" });
+    const there = on(ENGAGEMENT, 2, { ...planner, subject: "Park permit", messageId: "e@plans.test" });
+    for (const people of [onWedding, onEngagement]) {
+      expect(visibleToClient(here, people)).toBe(true);
+      expect(visibleToClient(there, people)).toBe(false);
+      expect(threadIds([here, there], { to: "client" }, people)).toEqual(["w@plans.test"]);
+      expect(threadIds([here, there], { to: "owner" }, people)).toEqual(["w@plans.test"]);
+    }
+    const held = { ...there, kind: "reply" as const, status: "unverified" as const, singleSender: true };
+    expect(canConfirm(held, onWedding)).toBe(false);
+    expect(canConfirm({ ...held, projectId: WEDDING }, onWedding)).toBe(true);
+    // One people object, the wedding's, would have taken it for hers.
+    expect(visibleToClient(there, wedding)).toBe(true);
+  });
+
+  // Edge row: "The second session's emailed inquiry, read with the first".
+  test("each session's founding row is its own: another session's inquiry isn't the client writing", () => {
+    const founding = on(ENGAGEMENT, 2, {
+      ...theirs,
+      kind: "direct",
+      subject: "Engagement photos?",
+      idempotencyKey: FOUNDING,
+    });
+    for (const people of [onWedding, onEngagement]) {
+      expect(isFoundingRow(founding, people)).toBe(true);
+      expect(isConversation(founding, people)).toBe(false);
+      expect(summaryRow(founding, people)).toBe(false);
+    }
+    expect(isConversation(founding, wedding)).toBe(true);
+  });
+
+  // Edge row: "threadReferences for a send on one session when the client
+  // last wrote on another".
+  test("a send answers what the client wrote on another session, with at most 10 ids across both", () => {
+    const rows = [
+      ...[1, 2, 3, 4, 5, 6].flatMap((i) => [
+        on(WEDDING, i * 2, { messageId: `w${i}@site.test` }),
+        on(ENGAGEMENT, i * 2 + 1, { messageId: `e${i}@site.test` }),
+      ]),
+      on(ENGAGEMENT, 30, { ...theirs, messageId: "latest@client.test", ownerMessageId: "alert@site.test" }),
+    ];
+    const refs = threadReferences(rows, { to: "client" }, onWedding);
+    expect(refs.inReplyTo).toBe("latest@client.test");
+    expect(refs.references).toHaveLength(10);
+    expect(refs.references[0]).toBe("w1@site.test");
+    expect(refs.references.at(-1)).toBe("latest@client.test");
+    expect(refs.references).toEqual(expect.arrayContaining(["w6@site.test", "e6@site.test", "alert@site.test"]));
+    // Julian's alert names his ids from both sessions too.
+    const alert = threadReferences(rows, { to: "owner", senderId: "next@client.test" }, onWedding);
+    expect(alert.inReplyTo).toBe("alert@site.test");
+    expect(alert.references).toEqual(expect.arrayContaining(["w6@site.test", "e6@site.test"]));
+    expect(alert.references).toHaveLength(10);
+  });
+
+  // Edge row: "With a Cc, a row from the client's own mailbox on either
+  // session".
+  test("with a Cc, the client's own ids from either session stay out", () => {
+    const rows = [
+      on(WEDDING, 1, { messageId: "w@site.test" }),
+      on(ENGAGEMENT, 2, { ...theirs, messageId: "e-reply@client.test", ownerMessageId: "e-alert@site.test" }),
+      on(ENGAGEMENT, 3, { messageId: "e@site.test" }),
+      on(WEDDING, 4, { ...theirs, kind: "direct", messageId: "w-mail@client.test" }),
+    ];
+    const refs = threadReferences(rows, { to: "client", cc: true }, onWedding);
+    const ids = [refs.inReplyTo, ...refs.references];
+    expect(ids).not.toContain("e-reply@client.test");
+    expect(ids).not.toContain("w-mail@client.test");
+    expect(refs.references).toEqual(expect.arrayContaining(["w@site.test", "e-alert@site.test", "e@site.test"]));
+    expect(threadReferences(rows, { to: "client" }, onWedding).inReplyTo).toBe("w-mail@client.test");
+  });
+
+  // Edge row: "Swapped roles (A's client is B's partner): a send on A after
+  // the person wrote on B".
+  test("swapped roles: In-Reply-To is judged by the sending session's client", () => {
+    const AVERY: ThreadPeople = { client: { email: CLIENT }, partner: { email: PARTNER }, photographers: [] };
+    const JORDAN: ThreadPeople = { client: { email: PARTNER }, partner: { email: CLIENT }, photographers: [] };
+    const fromA = peopleBySession<ThreadPeople>("a", AVERY, new Map([["b", JORDAN]]));
+    const fromB = peopleBySession<ThreadPeople>("b", JORDAN, new Map([["a", AVERY]]));
+    const rows = [
+      on("b", 1, { toAddr: PARTNER, messageId: "c@site.test" }),
+      on("b", 2, { ...theirs, toAddr: REPLY, messageId: "avery@client.test" }),
+      on("b", 3, {
+        direction: "in",
+        kind: "reply",
+        status: "received",
+        fromAddr: PARTNER,
+        toAddr: REPLY,
+        messageId: "jordan@partner.test",
+      }),
+    ];
+    expect(threadReferences(rows, { to: "client" }, fromA).inReplyTo).toBe("avery@client.test");
+    expect(threadReferences(rows, { to: "client" }, fromB).inReplyTo).toBe("jordan@partner.test");
+  });
+
+  // The partner's portal matches a notice's answer by who the notice went to,
+  // whichever role the writer has on the session the answer landed on.
+  test("swapped roles: an answer to a notice stays out of the other one's portal", () => {
+    const AVERY: ThreadPeople = { client: { email: CLIENT }, partner: { email: PARTNER }, photographers: [] };
+    const notices = peopleNotices([
+      { direction: "out", kind: "update", messageId: "<n@site.test>", subject: "I added you", toAddr: PARTNER },
+    ]);
+    expect(notices.to).toEqual([PARTNER]);
+    const answer = {
+      direction: "in" as const,
+      channel: "email" as const,
+      kind: "reply" as const,
+      status: "received" as const,
+      fromAddr: PARTNER,
+      inReplyTo: "<n@site.test>",
+    };
+    // Read where the writer is the partner: the client doesn't see it, the
+    // writer does.
+    expect(visibleToClient(answer, AVERY, { as: "client", notices })).toBe(false);
+    expect(visibleToClient(answer, AVERY, { as: "partner", notices })).toBe(true);
+  });
+
+  // Edge row: "heldNewest with a held email on A, before and after Julian
+  // writes on B".
+  test("a held email stays its own session's: nothing on another ends the wait, and it's held nowhere else", () => {
+    const held = on(WEDDING, 2, { ...fromAvery, status: "unverified", singleSender: true });
+    const before = [on(WEDDING, 1, {}), held];
+    const after = [...before, on(ENGAGEMENT, 3, {}), on(ENGAGEMENT, 4, theirs)];
+    for (const rows of [before, after]) {
+      expect(heldNewest(rows, onWedding)?.id).toBe(held.id);
+      expect(heldNewest(rows, onEngagement)).toBeUndefined();
+    }
+    expect(heldFromClient(held, onEngagement)).toBe(true);
+    // One people object over the same rows would have ended the wait.
+    expect(heldNewest(after, wedding)).toBeUndefined();
   });
 });

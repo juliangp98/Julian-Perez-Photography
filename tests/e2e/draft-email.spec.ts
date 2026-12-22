@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
+import { engagementAndWedding } from "./support/bookings";
 import {
   addMessage,
   newProject,
@@ -15,6 +16,7 @@ import {
 import { seedEmailInquiry } from "./support/inbound";
 import { opened, openComposeBar, rowOn, SEND_WAIT } from "./support/thread";
 import { editor, replaceInRich, richText } from "./support/rich-text";
+import { formatEventDate } from "../../src/lib/field-format";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
@@ -51,6 +53,10 @@ import { LINK_WORDS } from "../../src/lib/labels";
 // marker a named link, a capital where a line, a sentence or the subject
 // starts, and anything else ("[[unknown]]", an address it wasn't given)
 // "[link]", which Compose won't send.
+//
+// On a booking's session the conversation is the booking's one conversation,
+// each line naming its session, while the inquiry's wait and a held email
+// stay the session's own.
 //
 // No project has the id "p1", so a well-formed signed-in request is accepted
 // but no-ops (`drafted: false`) without calling a provider.
@@ -94,11 +100,17 @@ async function asNewest<T>(rowIds: string[], run: () => Promise<T>): Promise<T> 
   }
 }
 
-// A prompt without its voice samples: Julian's mail to other clients may
-// carry any template's wording, so a check that a phrase is absent reads the
-// rest.
-const withoutSamples = (prompt: string) =>
-  prompt.replace(/Emails Julian actually sent other clients recently[\s\S]*?(?=\nRules for this draft:)/, "");
+// A prompt's voice samples, and a prompt without them: Julian's mail to
+// other clients may carry any template's wording, so a check that a phrase is
+// absent reads the rest.
+const SAMPLES = /Emails Julian actually sent other clients recently[\s\S]*?(?=\nRules for this draft:)/;
+const samplesOf = (prompt: string) => prompt.match(SAMPLES)?.[0] ?? "";
+const withoutSamples = (prompt: string) => prompt.replace(SAMPLES, "");
+
+// The conversation's lines in a prompt, without the message being answered,
+// which has a heading of its own.
+const conversationOf = (prompt: string) =>
+  prompt.match(/The conversation so far, oldest first:\n"""\n([\s\S]*?)\n"""/)?.[1] ?? "";
 
 // What the route answers: no draft (with a reason, for a reply), or the
 // draft's subject, its text and its cleaned HTML.
@@ -1514,5 +1526,223 @@ test.describe("with the test store", () => {
     expect(prompt).toContain("There's no message of theirs to answer.");
     expect(prompt).not.toContain("The client's message being answered");
     expect(prompt).not.toContain("VENUE-GMAIL-SENTINEL");
+  });
+
+  // ── A booking's sessions ──
+
+  // Edge row: a draft on a booking session.
+  test("a draft on a booking's session reads every session's lines, each naming its session with no brackets, and the facts name the sessions by the stages the client sees", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const { label, engagement, wedding } = await engagementAndWedding(request, "Draft booking", {
+      engagement: { status: "delivered" },
+      wedding: { status: "contract-signed" },
+    });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(engagement.id, { direction: "in", body: "ENG-CLIENT-1 where do we meet", sentAt: at(1) });
+    await addMessage(engagement.id, { direction: "out", body: "ENG-JULIAN-2 at the waterfront", sentAt: at(2) });
+    await addMessage(wedding.id, { direction: "out", subject: "The wedding day", body: "WED-JULIAN-3 it starts at four", sentAt: at(3) });
+    await addMessage(wedding.id, { direction: "in", body: "WED-CLIENT-4 four is perfect", sentAt: at(4) });
+    await addMessage(engagement.id, { direction: "in", body: "ENG-CLIENT-5 can we order prints", sentAt: at(5) });
+
+    for (const on of [wedding, engagement]) {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      const drafted = await ask(request, { projectId: on.id });
+      // The booking's one subject, from the wedding's Compose email.
+      expect(drafted, on.session).toMatchObject({ drafted: true, subject: "Re: The wedding day" });
+      const [prompt] = await promptsSince(fakes, since);
+      expect(conversationOf(prompt), on.session).toBe(
+        [
+          `Client, on ${engagement.session}: ENG-CLIENT-1 where do we meet`,
+          `Julian, on ${engagement.session}: ENG-JULIAN-2 at the waterfront`,
+          `Julian, on ${wedding.session}: WED-JULIAN-3 it starts at four`,
+          `Client, on ${wedding.session}: WED-CLIENT-4 four is perfect`,
+        ].join("\n\n"),
+      );
+      expect(conversationOf(prompt), on.session).not.toMatch(/[[\]]/);
+      // The answered message names its session too.
+      expect(prompt, on.session).toContain(
+        `The client's message being answered, on ${engagement.session}:\n"""\nENG-CLIENT-5 can we order prints\n"""`,
+      );
+      expect(prompt, on.session).toContain(
+        `- Sessions in ${label}: ${engagement.session}, ${formatEventDate(engagement.day)}, Gallery delivered; ` +
+          `${wedding.session}, ${formatEventDate(wedding.day)}, Booked\n`,
+      );
+    }
+  });
+
+  // Edge row: a draft on a booking session (the inquiry rules on the page's
+  // session).
+  test("a session's inquiry waits on its own first email, whatever was written on the booking's other session", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const { engagement, wedding } = await engagementAndWedding(request, "Draft booking inquiry", {
+      engagement: { status: "planning" },
+      wedding: { status: "new-inquiry", inquiry_message: "Are you free next fall?" },
+    });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(engagement.id, { direction: "in", body: "Where do we meet?", sentAt: at(1) });
+    await addMessage(engagement.id, { direction: "out", body: "At the waterfront.", sentAt: at(2) });
+    const since = (await fakes.calls("ai")).length;
+    const reason = async (id: string) => (await ask(request, { projectId: id })).reason;
+    expect(await reason(wedding.id)).toBe("inquiry");
+    expect(await reason(engagement.id)).toBe("answered");
+    // Written on the wedding itself, its inquiry has had its answer.
+    await addMessage(wedding.id, { direction: "out", body: "I am, and I would love to.", sentAt: at(3) });
+    expect(await reason(wedding.id)).toBe("answered");
+    expect(await promptsSince(fakes, since)).toEqual([]);
+  });
+
+  // Edge row: a draft on a booking session (no voice sample from any session).
+  test("none of a booking's sessions lends a draft on another a voice sample", async ({ adminRequest: request, fakes }) => {
+    const { engagement, wedding } = await engagementAndWedding(request, "Draft booking voice", {
+      engagement: { status: "planning" },
+      wedding: { status: "planning" },
+    });
+    // Stamped, since an earlier run's samples can still be in the store; in
+    // letters, since a prompt leaves out anything that reads as a phone number.
+    const stamp = String(Date.now()).replace(/\d/g, (d) => "ABCDEFGHIJ"[Number(d)]);
+    const [engSample, wedSample] = [`ENGSAMPLE${stamp}`, `WEDSAMPLE${stamp}`];
+    const long =
+      "Thanks for walking me through the day. I'll be there an hour before the ceremony to scout the light, and I'll send the plan over by the end of the week.";
+    const rows = [
+      await addMessage(engagement.id, { direction: "out", toAddr: engagement.email, body: `${engSample} ${long}` }),
+      await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: `${wedSample} ${long}` }),
+    ];
+    const other = await newProject(request, "Draft booking voice other");
+    const samples = await asNewest(rows, async () => {
+      const read: Record<string, string> = {};
+      for (const id of [engagement.id, wedding.id, other.id]) {
+        const since = (await fakes.calls("ai")).length;
+        await fakes.script({ replies: [REPLY] });
+        expect((await ask(request, { projectId: id, templateId: "proposal-follow-up" })).drafted).toBe(true);
+        read[id] = samplesOf((await promptsSince(fakes, since))[0]);
+      }
+      return read;
+    });
+    for (const id of [engagement.id, wedding.id]) {
+      expect(samples[id]).not.toContain(engSample);
+      expect(samples[id]).not.toContain(wedSample);
+    }
+    // Both are samples for another client's project.
+    expect(samples[other.id]).toContain(engSample);
+    expect(samples[other.id]).toContain(wedSample);
+  });
+
+  // Edge row: a booking label or session name holding "[[portal]]".
+  test("a booking's name and its sessions' names holding [[portal]] form no marker, and no bracket of theirs reaches the conversation's lines", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const { engagement, wedding } = await engagementAndWedding(request, "Draft booking markers", {
+      label: "Our [[portal]] booking",
+      engagement: { status: "planning", project_name: "The [[portal]] shoot" },
+      wedding: { status: "planning", project_name: "[[proposal]] day [venue]" },
+    });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(engagement.id, { direction: "in", body: "NAMED-1 a question", sentAt: at(1) });
+    await addMessage(wedding.id, { direction: "out", body: "NAMED-2 an answer", sentAt: at(2) });
+    await addMessage(wedding.id, { direction: "in", body: "NAMED-3 the newest", sentAt: at(3) });
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await ask(request, { projectId: wedding.id })).drafted).toBe(true);
+    const [prompt] = await promptsSince(fakes, since);
+    expect(conversationOf(prompt)).toBe(
+      ["Client, on The portal shoot: NAMED-1 a question", "Julian, on proposal day venue: NAMED-2 an answer"].join("\n\n"),
+    );
+    // The facts keep the names' words, their brackets single.
+    expect(prompt).toContain(
+      `- Sessions in Our [portal] booking: The [portal] shoot, ${formatEventDate(engagement.day)}, Planning your day; ` +
+        `[proposal] day [venue], ${formatEventDate(wedding.day)}, Planning your day\n`,
+    );
+    // The one "[[portal]]" is the site's own, in the list of links, and no
+    // proposal is on the project.
+    expect(prompt).toContain(`- [[portal]] reads "${LINK_WORDS.portal}"`);
+    const outsideTheList = withoutSamples(prompt)
+      .split("\n")
+      .filter((line) => !line.startsWith("- [["))
+      .join("\n");
+    expect(outsideTheList).not.toContain("[[portal]]");
+    expect(withoutSamples(prompt)).not.toContain("[[proposal]]");
+  });
+
+  // Edge row: swapped roles in a draft.
+  test("with the two people's roles swapped between the sessions, a draft labels each one way on every line, as the page's session has them", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const avery = stampedAddress("draft roles avery");
+    const sam = stampedAddress("draft roles sam");
+    const { engagement, wedding } = await engagementAndWedding(request, "Draft booking roles", {
+      wedding: { status: "planning", email: avery, client_name: "Avery Lane", partner_email: sam, partner_name: "Sam Reed" },
+      engagement: { status: "planning", email: sam, client_name: "Sam Reed", partner_email: avery, partner_name: "Avery Lane" },
+    });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(wedding.id, { direction: "in", fromAddr: avery, body: "AVERY-WED-1 a question", sentAt: at(1) });
+    await addMessage(engagement.id, { direction: "in", fromAddr: avery, body: "AVERY-ENG-2 another one", sentAt: at(2) });
+    await addMessage(wedding.id, { direction: "in", fromAddr: sam, body: "SAM-WED-3 a note of mine", sentAt: at(3) });
+    await addMessage(engagement.id, { direction: "in", fromAddr: sam, body: "SAM-ENG-4 the newest", sentAt: at(4) });
+
+    const reads = [
+      { on: wedding, averyAs: "Client", samAs: "Partner (Sam)", answering: `The partner's message being answered (Sam), on ${engagement.session}:`, toPartner: true },
+      { on: engagement, averyAs: "Partner (Avery)", samAs: "Client", answering: `The client's message being answered, on ${engagement.session}:`, toPartner: false },
+    ];
+    for (const { on, averyAs, samAs, answering, toPartner } of reads) {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId: on.id })).drafted, on.session).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      expect(conversationOf(prompt), on.session).toBe(
+        [
+          `${averyAs}, on ${wedding.session}: AVERY-WED-1 a question`,
+          `${averyAs}, on ${engagement.session}: AVERY-ENG-2 another one`,
+          `${samAs}, on ${wedding.session}: SAM-WED-3 a note of mine`,
+        ].join("\n\n"),
+      );
+      expect(prompt, on.session).toContain(`${answering}\n"""\nSAM-ENG-4 the newest\n"""`);
+      expect(prompt.includes(PARTNER_RULE), on.session).toBe(toPartner);
+    }
+  });
+
+  // Edge row: a held email on A, before and after Julian writes on B (the
+  // page's side is in messages-tab.spec.ts).
+  test("a held email holds a reply back on its own session alone: the other drafts, or doesn't, as the booking's newest message says", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const { engagement, wedding } = await engagementAndWedding(request, "Draft booking held", {
+      engagement: { status: "planning" },
+      wedding: { status: "planning" },
+    });
+    const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
+    await addMessage(engagement.id, { direction: "out", body: "A first note.", sentAt: at(1) });
+    await addMessage(wedding.id, { direction: "in", body: "WED-ASK-SENTINEL Is June open?", sentAt: at(2) });
+    await addMessage(engagement.id, {
+      direction: "in",
+      status: "unverified",
+      singleSender: true,
+      body: "HELD-SENTINEL One more thing.",
+      sentAt: at(3),
+    });
+    const held = { ok: true, drafted: false, reason: "held", who: "E2E" };
+    let since = (await fakes.calls("ai")).length;
+    expect(await ask(request, { projectId: engagement.id })).toEqual(held);
+    expect(await promptsSince(fakes, since)).toEqual([]);
+    await fakes.script({ replies: [REPLY] });
+    expect((await ask(request, { projectId: wedding.id })).drafted).toBe(true);
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain(
+      `The client's message being answered, on ${wedding.session}:\n"""\nWED-ASK-SENTINEL Is June open?\n"""`,
+    );
+    expect(prompt).not.toContain("HELD-SENTINEL");
+
+    await addMessage(wedding.id, { direction: "out", body: "It is.", sentAt: at(4) });
+    since = (await fakes.calls("ai")).length;
+    expect(await ask(request, { projectId: engagement.id })).toEqual(held);
+    expect(await ask(request, { projectId: wedding.id })).toEqual({ ok: true, drafted: false, reason: "answered" });
+    expect(await promptsSince(fakes, since)).toEqual([]);
   });
 });

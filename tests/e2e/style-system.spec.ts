@@ -146,14 +146,16 @@ test("no route loading boundaries", () => {
 // ── Bookings ──
 //
 // The bookings table and its functions are read and written in
-// bookings-store.ts alone, which imports clients.ts and never the reverse.
+// bookings-store.ts alone, which imports clients.ts and messages.ts and never
+// the reverse; a thread across a booking's sessions is read by
+// booking-thread.ts, which messages.ts never imports either.
 // Portal code reads a booking through getBooking, listBookings and
 // getBookingSessionsForEmail, never bookingOf (the owner's projection). The
 // bundle routes and helpers that bookings replaced stay gone.
 
 const BOOKINGS_STORE = "src/lib/bookings-store.ts";
 const BOOKING_FUNCTIONS =
-  /["'](join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address|backfill_bookings|booking_pair)["']/;
+  /["'](join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address|save_booking_ai_result|backfill_bookings|booking_pair)["']/;
 
 test("bookings are read and written in bookings-store.ts alone, and the bundle code stays gone", () => {
   expect(offenders(/\.from\(\s*["'`]bookings["'`]\s*\)/, [BOOKINGS_STORE])).toEqual([]);
@@ -162,6 +164,7 @@ test("bookings are read and written in bookings-store.ts alone, and the bundle c
   expect(store).toMatch(/["']bookings["']/);
   expect(store).toMatch(BOOKING_FUNCTIONS);
   expect(fileAt("src/lib/clients.ts").code).not.toMatch(/["'](?:@\/lib\/|\.\/)bookings-store["']/);
+  expect(fileAt("src/lib/messages.ts").code).not.toMatch(/["'](?:@\/lib\/|\.\/)(bookings-store|booking-thread)["']/);
   const portal = files.filter((f) => /^src\/(app\/portal|components\/portal)\//.test(f.path));
   expect(portal.map((f) => f.path)).toContain("src/app/portal/bookings/[id]/page.tsx");
   expect(portal.filter((f) => /\bbookingOf\b/.test(f.code)).map((f) => f.path)).toEqual([]);

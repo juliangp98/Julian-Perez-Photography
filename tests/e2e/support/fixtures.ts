@@ -164,7 +164,8 @@ export const test = base.extend<{
   // any test that opens the tab. So, unless a test turns this on
   // (test.use({ summaryAutoRun: true })), every page reads as if this tab
   // had already made one: the sessionStorage marker ThreadSummary checks
-  // (thread-summary-auto:<projectId>) is always there.
+  // (thread-summary-auto:<projectId>, or booking-<id> for a booking's) is
+  // always there.
   summaryAutoRun: [false, { option: true }],
   context: async ({ context, summaryAutoRun }, provide) => {
     if (!summaryAutoRun) {

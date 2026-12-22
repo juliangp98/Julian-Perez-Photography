@@ -186,7 +186,10 @@ suspected of being exposed, and as part of a quarterly audit.
       `ai_results`, which only the owner's one-project read
       (`detailSelect()`) selects: it is never in the portal's projection,
       the project list or the second photographer's read, and the summary
-      is not read into any other prompt. The questionnaire snapshot is held
+      is not read into any other prompt. A booking's summary is saved in
+      the booking's own `ai_results`, which only the owner's read of a
+      booking (`bookingOf`) asks for; the portal's `getBooking` never
+      selects it. The questionnaire snapshot is held
       out of the project list and added by the
       single-project reads: the couple's own answers in full, and for a second
       photographer only the answers about the shoot (`shootAnswers()`). A
@@ -204,8 +207,8 @@ suspected of being exposed, and as part of a quarterly audit.
       the `bookings` table). The table has RLS on and no policies, and its
       functions (`booking_pair`, `backfill_bookings`, `join_booking`,
       `leave_booking`, `dissolve_booking`, `merge_bookings`,
-      `rename_booking`, `add_booking_session`, `replace_booking_address`)
-      are executable by the service role alone. A project is a booking's
+      `rename_booking`, `add_booking_session`, `replace_booking_address`,
+      `save_booking_ai_result`) are executable by the service role alone. A project is a booking's
       session only when its `bundle_id` names a `bookings` row; a
       `bundle_id` with no row (a group older code made, which may hold two
       clients) is read as a one-off everywhere, so a group with mixed people
@@ -218,7 +221,8 @@ suspected of being exposed, and as part of a quarterly audit.
       written the one-off way. A read across sessions that picks one for
       another (where held answers go, a keyed sibling link, the anniversary
       clearing) re-checks each session's pair (`sameBooking`) and leaves out
-      one that differs, with a warning. The booking page
+      one that differs, with a warning, and so does the thread read across
+      sessions (below). The booking page
       (`/portal/bookings/<id>`) reads only the sessions the signed-in person
       owns (`getBookingSessionsForEmail`, through `ownedRows`) and answers
       anyone else, a second photographer included, 404, so it says nothing
@@ -323,7 +327,10 @@ suspected of being exposed, and as part of a quarterly audit.
       in Cc (Compose, a relay, a release) carries the form links without it
       (`withoutFormKey` in `src/lib/project-links.ts`, on Compose's cleaned
       HTML as well as its text, so an `&amp;key=` in an href can't slip
-      past), since a key sent to a Cc address could never be taken back.
+      past), since a key sent to a Cc address could never be taken back. On
+      a booking's session every session's key comes off
+      (`withoutSessionKeys` in `src/lib/email/booking-mail.ts`), and Compose
+      sends nothing with a Cc when the sessions can't be read.
       The drafter's prompt carries the questionnaire as a marker
       (`[[questionnaire]]`), never the form's address; the address it
       resolves to is chosen for the request, keyed only with no Cc. The
@@ -494,6 +501,25 @@ suspected of being exposed, and as part of a quarterly audit.
       alerts, a relay, the thread subject) only as one line (`oneLine` in
       `send.ts`), so it can't add a header; the second photographer's alerts
       and the thread subject also drop its reply prefixes.
+- [ ] Mail threads across a booking's sessions only through the booking
+      predicate. `src/lib/booking-thread.ts` is the one read that puts
+      several projects' messages together for mail, the owner's thread and
+      the AI tools: a session counts only while a `bookings` row has its
+      `bundle_id` and its pair of addresses is the asked session's, and one
+      whose pair differs is left out and reported (stage `pair`), so one
+      couple's Message-IDs and subjects never reach another's mail. Each row
+      is judged with its own session's people (`RowPeople` in
+      `src/lib/message-visibility.ts`): a Cc person on one session is a
+      stranger on another, held mail stays on its session, and a send goes
+      only to its own session's people and Cc list. A reply files on the
+      session its In-Reply-To names, before any other id it carries. Mail
+      with no ids from someone on a booking's Cc lists files only on a
+      session whose list holds them. The owner's answer to the alert of a
+      message that moved is relayed only when it moved within the booking,
+      between sessions with the same pair. In the couple's portal, an answer
+      to a people notice sent on any session stays out of the other one's
+      view. A read of the booking that fails sends nothing under a subject
+      or ids taken from one session alone.
 - [ ] Site mail never passes as the owner's writing. The marker header
       (`X-JPP-Sent-By`, in any value or position) still drops mail that
       carries it, so a loop through a forwarding rule stops there, but its
