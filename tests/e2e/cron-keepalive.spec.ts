@@ -25,6 +25,7 @@ import {
   testStore,
   type PeopleSeed,
 } from "./support/test-store";
+import { bookingMoney, newBooking } from "./support/bookings";
 import {
   ALERTS,
   freshMessageId,
@@ -245,6 +246,7 @@ test.describe("the daily run against the test store", () => {
     request,
     fakes,
   }) => {
+    test.slow();
     await runCron(request); // main openai/gpt-oss-120b, fallback qwen/qwen3-32b
     const p = await newProject(adminRequest, "Draft worst case");
     const long = (tag: string, n: number) => `${tag} ${"a long line of text ".repeat(Math.ceil(n / 20))}`.slice(0, n);
@@ -322,6 +324,51 @@ test.describe("the daily run against the test store", () => {
       expect(sent).toContain("[[proposal]]");
       expect(sent).not.toContain("docs.example.com");
       expect(sent).not.toContain(htmlSentinel);
+    }
+
+    // The same project in a booking of three sessions with every payment it
+    // can hold, each with a name as long as one can be: its contract email
+    // lists them, whole lines as far as they fit and the rest counted in
+    // brackets, a detail to fill in that holds the send.
+    const more = [];
+    for (const serviceType of ["engagements-couples", "maternity"]) {
+      more.push(await newProject(adminRequest, `Draft worst case ${serviceType}`, { email: p.email, serviceType }));
+    }
+    const booking = await newBooking(adminRequest, [p, ...more], `E2E worst case booking ${Date.now()}`);
+    const addedAt = new Date().toISOString();
+    await bookingMoney(booking, {
+      contract_url: "https://square.example.com/contract",
+      payments: Array.from({ length: 24 }, (_, i) => ({
+        id: `worst-${i}`,
+        kind: i ? ("payment" as const) : ("retainer" as const),
+        label: `Payment ${i} `.padEnd(80, "x"),
+        amountCents: 99_999_999,
+        dueAt: "2099-09-25",
+        url: `https://square.example.com/${i}`,
+        addedAt,
+      })),
+      plan: "total",
+      package_name: "Platinum",
+      total_cents: 99_999_999,
+      credit_cents: 99_999_999,
+      credit_note: "n".repeat(500),
+    });
+    const before = (await fakes.calls("ai")).length;
+    await fakes.script({ tooLarge: ["openai/gpt-oss-120b"], replies: ["Subject: A note\n\nHi,\n\nThanks for the details.\n\nJulian"] });
+    const booked = await adminRequest.post("/api/admin/draft-email", {
+      data: { projectId: p.id, templateId: "contract-deposit", instructions: steer },
+    });
+    expect((await booked.json()).drafted).toBe(true);
+    const asked = (await fakes.calls("ai")).slice(before).filter((c) => c.path === "/chat/completions");
+    expect(asked).toHaveLength(2);
+    for (const call of asked) {
+      const messages = (call.body?.messages ?? []) as { content: string }[];
+      expect(messages.reduce((n, m) => n + m.content.length, 0)).toBeLessThanOrEqual(17_800);
+      const sent = messages.map((m) => m.content).join("\n");
+      expect(sent).toMatch(/After the retainer, that leaves:\n(- Payment \d+ x+: \$999,999\.99, due September 25, 2099\n)+- \[\d+ more payments\]\n/);
+      expect(sent).not.toContain("square.example.com");
+      expect(sent).toContain("- Booking total: $999,999.99");
+      expect(sent).not.toContain("nnnnn");
     }
   });
 

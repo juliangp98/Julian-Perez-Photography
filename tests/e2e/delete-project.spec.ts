@@ -1,7 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { uniqueFile } from "./support/blob";
-import { newBooking, readBooking } from "./support/bookings";
+import { bookingMoney, newBooking, readBooking, readBookingMoney } from "./support/bookings";
 import { newProject, patchProject, readProject, testStore } from "./support/test-store";
 
 // Admin project deletion (/api/admin/delete-project). Owner-gated and
@@ -83,8 +83,10 @@ test("delete-project: the plan PDF of answers held for review goes with the proj
 // ── A session of a booking ──
 //
 // Deleting a session takes it out of its booking, and a booking it leaves
-// bare (no sessions, or one session and no notes) ends with it
-// (dissolve_booking). The danger zone says which before anything goes.
+// bare (no sessions, or one session with no notes and no contract, payments
+// or terms) ends with it (dissolve_booking). The danger zone says which
+// before anything goes, and the last session of a booking that holds any of
+// those is deleted only from a page that said so.
 
 const BOOKING = "/api/admin/booking";
 
@@ -181,5 +183,85 @@ test.describe("deleting a session of a booking", () => {
     await expect(page).toHaveURL(/\/admin\/projects(\?.*)?$/);
     expect(await projectExists(only.id)).toBe(false);
     expect(await readBooking(bookingId)).toBeNull();
+  });
+
+  test("one of two sessions of a booking with a payment and no notes: the booking stays with the other", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const b = await twoSessions(adminRequest, "paid for");
+    const payments = [{ id: "r1", kind: "retainer" as const, label: "Retainer", addedAt: new Date().toISOString() }];
+    await bookingMoney(b.bookingId, { payments });
+    await page.goto(`/admin/projects/${b.first.id}?tab=details`);
+    await page.getByRole("button", { name: "Delete project" }).click();
+    const warning = page.locator("p").filter({ hasText: "This permanently deletes" });
+    await expect(warning).toContainText(`It can’t be undone. It leaves ${b.label}. Type DELETE to confirm.`);
+    const res = await adminRequest.post("/api/admin/delete-project", { data: { projectId: b.first.id } });
+    expect(res.status()).toBe(200);
+    expect(await membership(b.second.id)).toEqual({ bundle_id: b.bookingId, bundle_label: b.label, included_in: null });
+    expect((await readBookingMoney(b.bookingId))!.payments).toEqual(payments);
+  });
+
+  test("the last session of a booking with a contract, payments and terms: the warning names what goes, and deleting it ends the booking", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const only = await newProject(adminRequest, "Delete last with money");
+    const label = `E2E Delete money ${Date.now()}`;
+    const bookingId = await newBooking(adminRequest, [only], label);
+    await saveNotes(adminRequest, bookingId, "The owner's notes on the booking.");
+    await bookingMoney(bookingId, {
+      contract_url: "https://links.example.com/contract",
+      payments: [{ id: "r1", kind: "retainer", label: "Retainer", addedAt: new Date().toISOString() }],
+      plan: "total",
+      package_name: "Silver",
+      total_cents: 280_000,
+      credit_cents: 25_000,
+    });
+
+    await page.goto(`/admin/projects/${only.id}?tab=details`);
+    await page.getByRole("button", { name: "Delete project" }).click();
+    const warning = page.locator("p").filter({ hasText: "This permanently deletes" });
+    await expect(warning).toContainText(
+      `It can’t be undone. ${label} ends with it. That deletes its notes, contract link, payment records, plan, package, total and credit. Type DELETE to confirm.`,
+    );
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    await page.getByRole("button", { name: "Delete permanently" }).click();
+    await expect(page).toHaveURL(/\/admin\/projects(\?.*)?$/);
+    expect(await projectExists(only.id)).toBe(false);
+    expect(await readBooking(bookingId)).toBeNull();
+  });
+
+  test("deleting the last session from a page that said it only leaves the booking is refused, and nothing is deleted", async ({
+    adminRequest,
+    adminPage: page,
+    fakes,
+  }) => {
+    const b = await twoSessions(adminRequest, "stale");
+    const file = uniqueFile("client-plans/", "wedding-day-plan.pdf");
+    await fakes.seedBlob({ url: file });
+    await patchProject(b.first.id, {
+      documents: [{ id: "pl", type: "questionnaire-pdf", label: "Wedding Day Plan", url: file, uploadedBy: "julian" }],
+    });
+    await bookingMoney(b.bookingId, { total_cents: 280_000 });
+    await page.goto(`/admin/projects/${b.first.id}?tab=details`);
+    await page.getByRole("button", { name: "Delete project" }).click();
+    const warning = page.locator("p").filter({ hasText: "This permanently deletes" });
+    await expect(warning).toContainText(`It leaves ${b.label}.`);
+
+    // The other session is taken out meanwhile, so this one is the last.
+    const out = await adminRequest.post(BOOKING, { data: { action: "unlink", projectId: b.second.id } });
+    expect(await out.json()).toEqual({ ok: true, dissolved: false });
+
+    await page.getByLabel("Type DELETE to confirm").fill("DELETE");
+    const answered = page.waitForResponse((r) => r.url().endsWith("/api/admin/delete-project"));
+    await page.getByRole("button", { name: "Delete permanently" }).click();
+    expect((await answered).status()).toBe(409);
+    await expect(
+      page.getByRole("alert").filter({ hasText: `${b.label} changed since this page loaded. Reload the page.` }),
+    ).toBeVisible();
+    expect(await projectExists(b.first.id)).toBe(true);
+    expect(await readBookingMoney(b.bookingId)).toMatchObject({ total_cents: 280_000 });
+    expect((await fakes.blobs()).map((f) => f.url)).toContain(file);
   });
 });

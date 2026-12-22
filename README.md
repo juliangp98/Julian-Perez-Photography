@@ -62,6 +62,8 @@ src/
 │   ├── recording.ts           # Which pages analytics may count, and what a counted hit's addresses keep
 │   ├── messages.ts            # Project message threads (client_messages)
 │   ├── booking-thread.ts      # A thread read across a booking's sessions, as one conversation
+│   ├── booking-money.ts       # A booking's payments, totals and the words for what it holds
+│   ├── money.ts               # The one parse and format of an amount
 │   ├── copy-rules.json        # Banned phrases for visible text, checked by npm run lint
 │   ├── email/                 # sendEmail(), templates, layouts, inbound relay and webhook handling
 │   ├── ai/                    # Model choice, request client, brand voice, voice samples, concierge knowledge base
@@ -411,7 +413,21 @@ a booking is one page (`/portal/bookings/<id>`), with a section per session
 and one Messages section that reads every session's thread; a session's own
 address sends its owners there, and the menu shows the booking as one card
 with a line per session. The client or the partner can group their own
-projects into a booking from the menu while none of them is booked yet.
+projects into a booking from the menu while none of them is booked yet and
+the booking holds no contract or payments of its own.
+
+One contract and one retainer can cover a whole booking. The booking panel's
+**Contract and payments** keeps the contract link, the payments, the plan
+(with a package, a total and a credit), and how they'll pay, and moves a
+contract or invoice up from a session. These are links, amounts and dates on
+the booking's own row: nothing is charged, and a stored PDF stays on its
+session (`src/lib/booking-money.ts` has the sums, `bookingPaper` in
+`src/lib/bookings.ts` says whose contract and retainer a session reads). The
+sessions sharing them are asked once. The booking welcome moves those still at
+Booked to Contract signed, and marking a payment paid moves nothing. A client
+or partner who owns every session sees the contract, payments, package, total and credit
+at the top of the booking page, never the credit's note or a balance.
+
 Clicking a project opens its page: the
 client's one next step, with a button when there's something to do (`clientNextStep` in
 `src/lib/next-step.ts`), the same stage tracker the admin page shows, links and
@@ -466,7 +482,9 @@ select; the portal uses the list only on the server, to choose and label the
 thread's rows. The stage
 tracker's facts come from `listStageFacts`, which reads the status history,
 the event date and the calls on the server, with the emails sent that
-`portalStageFacts` reads and passes in, and returns only the statuses, the
+`portalStageFacts` reads and passes in, and, for a booking's session, the
+booking's contract and retainer (read only for someone who owns every session),
+and returns only the statuses, whether the booking is confirmed, the
 discovery call's held date, the kinds of links on the project, whether the
 date is still being reserved, whether the quote went out by email and
 whether the shoot is past. The
@@ -493,7 +511,8 @@ may differ by session), checked in SQL: the functions that put a project in a
 booking take the booking's row lock and refuse projects with other people, and
 a change of either address changes every session in one statement. Client
 grouping applies the same gate and more: every project asked must be the
-requester's own open lead with no contract or invoice, a selection touching
+requester's own open lead with no contract or invoice, a booking touched must
+hold no contract, payment or terms of its own (checked again under its lock), a selection touching
 two bookings or other people is refused whole (projects no longer theirs
 404), the portal never ends a booking, and each grouping is noted on the
 session and emailed to Julian. A Cc'd address never signs in: the sign-in lookup reads the client,

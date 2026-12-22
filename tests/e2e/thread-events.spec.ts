@@ -20,6 +20,7 @@ import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "../../src/lib/admin-tabs";
 import type { ClientMessage } from "../../src/lib/messages";
 import {
   asCoupleOf,
+  bookingEvents,
   mergedThreadItems,
   threadEvents,
   threadItems,
@@ -277,6 +278,37 @@ test.describe("events on the thread", () => {
       questionnaireAt: undefined,
     };
     for (const reader of ["owner", "client", "partner"] as const) expect(threadEvents(record, reader), reader).toEqual([]);
+  });
+
+  test("a booking's own contract and paid payments read as a session's do, on no session; an unpaid one, and a booking with neither, make no event", () => {
+    const payment = { kind: "payment" as const, label: "Second payment", addedAt: "2026-11-10T15:00:00.000Z" };
+    const money = {
+      contractUrl: "https://square.example.com/contract",
+      contractAddedAt: "2026-11-10T15:00:00.000Z",
+      payments: [
+        { ...payment, id: "r", kind: "retainer" as const, label: "Retainer", paidAt: "2026-11-20" },
+        { ...payment, id: "p" },
+      ],
+    };
+    for (const reader of ["owner", "client", "partner"] as const) {
+      expect(bookingEvents(money, reader), reader).toEqual([
+        {
+          id: "doc-booking-contract",
+          at: "2026-11-10T15:00:00.000Z",
+          text: reader === "owner" ? "Shared: Contract" : "I shared Contract",
+        },
+        { id: "paid-r", at: "2026-11-21T04:59:59.999Z", text: "Invoice paid: Retainer", dayOnly: true },
+      ]);
+      expect(bookingEvents(undefined, reader), reader).toEqual([]);
+      expect(bookingEvents({ payments: [] }, reader), reader).toEqual([]);
+    }
+    const mail = msg("2026-11-15T15:00:00.000Z");
+    const items = mergedThreadItems([
+      { messages: [mail], events: [], projectId: PROJECT, session: "Wedding on 10/9/2027" },
+      { messages: [], events: bookingEvents(money, "owner") },
+    ]);
+    expect(lines(items)).toEqual(["Invoice paid: Retainer", `message ${mail.id}`, "Shared: Contract"]);
+    expect(items.map((i) => i.session)).toEqual([undefined, "Wedding on 10/9/2027", undefined]);
   });
 });
 

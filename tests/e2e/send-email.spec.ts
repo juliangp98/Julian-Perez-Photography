@@ -42,11 +42,13 @@ import {
 import { htmlOf, openComposeBar, SEND_WAIT } from "./support/thread";
 import { editor, replaceInRich, richLinks, richText, writeRich } from "./support/rich-text";
 import { uniqueFile } from "./support/blob";
+import { addSession, bookingMoney, engagementAndWedding } from "./support/bookings";
 import { formKeyFor } from "./support/auth-secret";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { mailHash } from "../../src/lib/email/inbound";
 import { unfilledParts } from "../../src/lib/email/email-pipeline";
 import { fileKey } from "../../src/lib/uploads";
+import type { BookingPayment } from "../../src/lib/bookings";
 
 // Owner-composed pipeline emails (/api/admin/send-email). The owner picks a
 // stage template on a project, it prefills, they edit, then send. The recipient
@@ -776,6 +778,202 @@ async function notesOn(projectId: string): Promise<string[]> {
 const savedCc = async (projectId: string) => (await readProject(projectId, "cc_emails")).cc_emails;
 
 const STUDIO_OWN = "That's one of the studio's own addresses.";
+
+test.describe("a booking with its own contract and payments", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const added = "2026-12-01T17:00:00.000Z";
+  const RETAINER: BookingPayment = {
+    id: "r",
+    kind: "retainer",
+    label: "Retainer",
+    amountCents: 84_000,
+    url: "https://square.example.com/r",
+    paidAt: "2026-12-05",
+    addedAt: added,
+  };
+  const SECOND: BookingPayment = {
+    id: "p",
+    kind: "payment",
+    label: "Second payment",
+    amountCents: 98_000,
+    dueAt: "2099-06-01",
+    url: "https://square.example.com/p",
+    addedAt: added,
+  };
+  const statusOf = async (id: string) => (await readProject(id, "status")).status;
+  const lastNote = async (id: string) =>
+    ((await readProject(id, "status_history")).status_history as { status?: string; note?: string }[]).at(-1);
+
+  test("the booking welcome moves the sessions at Booked with it, settles their earlier follow-ups and leaves a lead, and Compose says so before and after", async ({
+    adminRequest: request,
+    adminPage: page,
+    fakes,
+  }) => {
+    const settled = { follow_up_at: "2099-01-05", follow_up_note: "Check the agreement and retainer came in" };
+    const b = await engagementAndWedding(request, "Welcome money", {
+      wedding: { status: "booked", ...settled },
+      engagement: { status: "booked", ...settled },
+    });
+    const lead = await addSession(request, b.wedding, { serviceType: "maternity", status: "in-conversation" });
+    const own = { follow_up_at: "2099-01-06", follow_up_note: "Follow up on the quote" };
+    await patchProject(lead.id, own);
+    // Its questionnaire moved this one on already: it isn't named as moving,
+    // and the follow-up an earlier stage left on it goes too.
+    const planning = await addSession(request, b.wedding, { serviceType: "family-portraits", status: "planning" });
+    await patchProject(planning.id, { ...own, follow_up_note: "Follow up on the proposal" });
+    const archived = await addSession(request, b.wedding, { serviceType: "newborn", status: "booked" });
+    await patchProject(archived.id, { status: "archived" });
+    await bookingMoney(b.id, { contract_url: "https://square.example.com/c", contract_added_at: added, payments: [RETAINER, SECOND] });
+
+    await page.goto(`/admin/projects/${b.wedding.id}?compose=booking-welcome#compose`);
+    const panel = page.locator("#compose");
+    await expect(panel).toContainText(
+      `Sending this moves the project to Contract signed and clears the follow-up it settles. ` +
+        `It moves ${b.engagement.session} to Contract signed too. ` +
+        `${lead.name} stays at In conversation. Set it to Booked first if this covers it.`,
+    );
+    const body = await editor(panel, "Email body");
+    await expect.poll(() => richText(body)).toContain("You're booked for:");
+    const text = await richText(body);
+    for (const name of [b.engagement.session, b.wedding.session, planning.name]) expect(text).toContain(`- ${name}\n`);
+    expect(text).toContain("Still to pay:\n- Second payment: $980, due June 1, 2099");
+    expect(text).not.toContain(lead.name);
+    expect(text).not.toContain(archived.name);
+    await expect(panel).not.toContainText(`${archived.name} stays at`);
+    await fillPrompts(body);
+    await page.getByRole("button", { name: "Send to client" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Sent to the client." })).toContainText(
+      `${b.engagement.session} moved to Contract signed too.`,
+      SEND_WAIT,
+    );
+
+    expect(await statusOf(b.wedding.id)).toBe("contract-signed");
+    expect(await statusOf(b.engagement.id)).toBe("contract-signed");
+    expect(await statusOf(lead.id)).toBe("in-conversation");
+    expect(await statusOf(archived.id)).toBe("archived");
+    expect(await lastNote(b.engagement.id)).toMatchObject({ note: `Booking welcome sent on ${b.wedding.session}` });
+    expect(await statusOf(planning.id)).toBe("planning");
+    for (const id of [b.wedding.id, b.engagement.id, planning.id]) {
+      expect(await readProject(id, "follow_up_at, follow_up_note"), id).toEqual({ follow_up_at: null, follow_up_note: null });
+    }
+    expect(await readProject(lead.id, "follow_up_at, follow_up_note")).toEqual(own);
+    // One email went: the other sessions moved with it, and none was sent to.
+    expect(sentTo(await fakes.calls("resend"), b.wedding.email)).toHaveLength(1);
+  });
+
+  test("a welcome noted as sent another way moves them too, and a session with its own contract moves alone", async ({
+    adminRequest: request,
+  }) => {
+    const money = { contract_url: "https://square.example.com/c", contract_added_at: added, payments: [RETAINER] };
+    const noted = await engagementAndWedding(request, "Welcome noted", {
+      wedding: { status: "booked" },
+      engagement: { status: "booked" },
+    });
+    const lead = await addSession(request, noted.wedding, { serviceType: "maternity", status: "in-conversation" });
+    const archived = await addSession(request, noted.wedding, { serviceType: "newborn", status: "booked" });
+    await patchProject(archived.id, { status: "archived" });
+    await bookingMoney(noted.id, money);
+    const res = await request.post("/api/admin/update", { data: { id: noted.wedding.id, sent: "booking-welcome" } });
+    expect(res.status()).toBe(200);
+    expect((await res.json()).moved).toMatchObject({ status: "contract-signed", alsoMoved: [noted.engagement.session] });
+    expect(await statusOf(noted.engagement.id)).toBe("contract-signed");
+    expect(await lastNote(noted.engagement.id)).toMatchObject({ note: `Booking welcome sent on ${noted.wedding.session}` });
+    expect(await statusOf(lead.id)).toBe("in-conversation");
+    expect(await statusOf(archived.id)).toBe("archived");
+
+    const own = await engagementAndWedding(request, "Welcome own", {
+      wedding: { status: "booked" },
+      engagement: {
+        status: "booked",
+        documents: [{ id: "own-c", type: "contract", label: "Contract", url: "https://square.example.com/own", uploadedBy: "julian" }],
+      },
+    });
+    await bookingMoney(own.id, money);
+    const alone = await (await send(request, own.engagement.id, "booking-welcome")).json();
+    expect(alone.moved.status).toBe("contract-signed");
+    expect(alone.moved.alsoMoved).toBeUndefined();
+    expect(await statusOf(own.wedding.id)).toBe("booked");
+  });
+
+  test("a welcome from a finished session with its own contract moves nobody else, as the booking stood before it went", async ({
+    adminRequest: request,
+  }) => {
+    const b = await engagementAndWedding(request, "Welcome finished", {
+      wedding: { status: "booked" },
+      engagement: {
+        status: "delivered",
+        documents: [{ id: "own-c", type: "contract", label: "Contract", url: "https://square.example.com/own", uploadedBy: "julian" }],
+      },
+    });
+    await bookingMoney(b.id, { payments: [RETAINER] });
+    const res = await send(request, b.engagement.id, "booking-welcome");
+    expect(res.status(), await res.text()).toBe(200);
+    const json = await res.json();
+    expect(json.sent).toBe(true);
+    expect(json.moved?.alsoMoved).toBeUndefined();
+    expect(json.notMoved).toBeUndefined();
+    expect(await statusOf(b.wedding.id)).toBe("booked");
+  });
+
+  test("a reminder opened for one payment names it, links it and says how they're paying, and one opened for a paid payment names the next", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const b = await engagementAndWedding(request, "Reminder money", { wedding: { status: "contract-signed", payment_method: "zelle" } });
+    const later: BookingPayment = { ...SECOND, id: "l", label: "Final payment", amountCents: 60_000, dueAt: "2099-09-01", url: "https://square.example.com/l" };
+    await bookingMoney(b.id, { payments: [RETAINER, SECOND, later] });
+    for (const [pay, words, url] of [
+      ["l", "your final payment of $600", later.url],
+      ["r", "your second payment of $980", SECOND.url],
+    ]) {
+      await page.goto(`/admin/projects/${b.wedding.id}?compose=payment-reminder&pay=${pay}#compose`);
+      const body = await editor(page.locator("#compose"), "Email body");
+      await expect.poll(() => richText(body), pay).toContain(`${words} for ${b.label}`);
+      expect((await richLinks(body)).map((l) => l.href), pay).toContain(url);
+      expect(await richText(body), pay).toContain("Pay by Zelle.");
+    }
+  });
+
+  test("the contract email on a booking paying by Zelle names the booking's retainer and carries the Zelle line", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const b = await engagementAndWedding(request, "Contract Zelle", { wedding: { status: "booked", payment_method: "zelle" } });
+    const unpaid: BookingPayment = { ...RETAINER, paidAt: undefined };
+    await bookingMoney(b.id, { contract_url: "https://square.example.com/c", payments: [unpaid, SECOND] });
+    await page.goto(`/admin/projects/${b.wedding.id}?compose=contract-deposit#compose`);
+    const body = await editor(page.locator("#compose"), "Email body");
+    await expect.poll(() => richText(body)).toContain("Pay the retainer of $840 for your whole booking:");
+    expect((await richLinks(body)).map((l) => l.href)).toContain(unpaid.url);
+    expect(await richText(body)).toContain("Pay by Zelle.");
+  });
+
+  test("on a one-off with two open invoices, a reminder opened for each names that one", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const p = await newProject(request, "two invoices");
+    const invoice = (id: string, label: string, dueAt: string) => ({
+      id,
+      type: "invoice",
+      label,
+      url: `https://square.example.com/${id}`,
+      dueAt,
+      uploadedBy: "julian",
+    });
+    const invoices = [invoice("first", "Retainer", "2099-02-01"), invoice("then", "Balance", "2099-03-01")];
+    await patchProject(p.id, { status: "contract-signed", documents: invoices });
+    for (const own of invoices) {
+      await page.goto(`/admin/projects/${p.id}?compose=payment-reminder&pay=${own.id}#compose`);
+      const body = await editor(page.locator("#compose"), "Email body");
+      await expect.poll(() => richText(body), own.id).toContain(formatHumanDate(own.dueAt));
+      const links = (await richLinks(body)).map((l) => l.href);
+      expect(links, own.id).toContain(own.url);
+      expect(links, own.id).not.toContain(invoices.find((other) => other !== own)!.url);
+    }
+  });
+});
 
 test.describe("the people on the email", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");

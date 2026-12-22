@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { engagementAndWedding } from "./support/bookings";
+import { bookingMoney, engagementAndWedding } from "./support/bookings";
 import {
   addMessage,
   newProject,
@@ -1571,6 +1571,120 @@ test.describe("with the test store", () => {
           `${wedding.session}, ${formatEventDate(wedding.day)}, Booked\n`,
       );
     }
+  });
+
+  test("a booking's own contract and payments reach a draft as its terms, amounts and markers, never the credit's note or a paid amount, and a draft opened for one payment names that one", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const { id, label, wedding } = await engagementAndWedding(request, "Draft money", {
+      wedding: { status: "booked", payment_method: "zelle" },
+      engagement: { status: "booked" },
+    });
+    const added = new Date().toISOString();
+    await bookingMoney(id, {
+      contract_url: "https://square.example.com/contract",
+      payments: [
+        { id: "r", kind: "retainer", label: "Retainer", amountCents: 100_000, dueAt: "2099-01-15", url: "https://square.example.com/r", addedAt: added },
+        { id: "p", kind: "payment", label: "Second payment", amountCents: 98_000, dueAt: "2099-06-01", url: "https://square.example.com/p", addedAt: added },
+        { id: "a", kind: "payment", label: "Album deposit", amountCents: 45_600, paidAt: "2026-12-01", addedAt: added },
+        { id: "b", kind: "payment", label: "Travel", paidAt: "2026-12-02", addedAt: added },
+      ],
+      package_name: "Silver",
+      total_cents: 280_000,
+      credit_cents: 30_000,
+      credit_note: "CREDIT-NOTE for the owner alone",
+    });
+    const promptFor = async (data: Record<string, unknown>) => {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId: wedding.id, ...data })).drafted).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      expect(prompt).not.toContain("CREDIT-NOTE");
+      expect(prompt).not.toContain("$456");
+      expect(prompt).not.toContain("square.example.com");
+      expect(prompt).not.toContain("Paid on the booking so far");
+      expect(withoutSamples(prompt)).not.toMatch(/\d% retainer/);
+      expect(prompt).toContain("Never add or subtract amounts, and never state a balance or what is left to pay.");
+      return prompt;
+    };
+
+    const contract = await promptFor({ templateId: "contract-deposit" });
+    expect(contract).toContain("Pay the retainer of $1,000 for your whole booking: [[invoice]]");
+    expect(contract).toContain("After the retainer, that leaves:\n- Second payment: $980, due June 1, 2099");
+    expect(contract).toContain("- Booking package: Silver\n- Booking total: $2,800\n- Booking credit: $300\n");
+    expect(contract).toContain("- Retainer to book: $1,000 for the whole booking");
+    expect(contract).toContain(`Payment (an invoice is open):\n- [[invoice]] reads "${LINK_WORDS.invoice}"\n- Invoice due: January 15, 2099`);
+    expect(contract).toContain("The booking's total covers every session: never give it as one session's price.");
+
+    const reminder = await promptFor({ templateId: "payment-reminder", pay: "p" });
+    expect(reminder).toContain(`your second payment of $980 for ${label} is due on June 1, 2099`);
+    expect(reminder).toContain("- Invoice due: June 1, 2099");
+    expect(reminder).toContain(
+      "- Booking payments still to come: Retainer: $1,000, due January 15, 2099; Second payment: $980, due June 1, 2099",
+    );
+
+    // Once the retainer is paid, no draft names one to book.
+    await bookingMoney(id, {
+      payments: [{ id: "r", kind: "retainer", label: "Retainer", amountCents: 100_000, paidAt: "2026-12-10", addedAt: added }],
+    });
+    const settled = await promptFor({ templateId: "discovery-recap" });
+    expect(settled).not.toContain("- Retainer to book:");
+    expect(settled).not.toContain("Payment (an invoice is open)");
+    expect(settled).not.toContain("$1,000");
+
+    // A payment with no link yet is still to come, not an open invoice.
+    await bookingMoney(id, {
+      payments: [
+        { id: "r", kind: "retainer", label: "Retainer", amountCents: 100_000, paidAt: "2026-12-10", addedAt: added },
+        { id: "p", kind: "payment", label: "Second payment", amountCents: 98_000, dueAt: "2099-06-01", addedAt: added },
+      ],
+    });
+    const unlinked = await promptFor({ instructions: "Say the gallery is nearly ready." });
+    expect(unlinked).toContain("- Booking payments still to come: Second payment: $980, due June 1, 2099");
+    for (const open of ["Payment (an invoice is open)", "- Invoice due:", "[[invoice]]"]) expect(unlinked).not.toContain(open);
+  });
+
+  test("a reminder left and come back to drafts again for the payment it was opened for", async ({
+    adminRequest: request,
+    adminPage: page,
+    fakes,
+  }) => {
+    const b = await engagementAndWedding(request, "Draft kept payment", { wedding: { status: "contract-signed" } });
+    const added = new Date().toISOString();
+    const due = (id: string, label: string, amountCents: number, dueAt: string) => ({
+      id,
+      kind: "payment" as const,
+      label,
+      amountCents,
+      dueAt,
+      url: `https://square.example.com/${id}`,
+      addedAt: added,
+    });
+    await bookingMoney(b.id, {
+      payments: [due("p", "Second payment", 98_000, "2099-06-01"), due("l", "Final payment", 60_000, "2099-09-01")],
+    });
+    await page.goto(`/admin/projects/${b.wedding.id}?compose=payment-reminder&pay=l#compose`);
+    const panel = page.locator("#compose");
+    const body = await editor(panel, "Email body");
+    await expect.poll(() => richText(body)).toContain("your final payment of $600");
+    await replaceInRich(body, "Just a quick reminder", "A small reminder");
+
+    // Away to another tab and back by the tab's own link, which names no payment.
+    const tabs = page.getByRole("navigation", { name: "Project" });
+    await tabs.getByRole("link", { name: "Details", exact: true }).click();
+    await expect(page.locator("#a-guests")).toBeVisible();
+    await tabs.getByRole("link", { name: "Messages", exact: true }).click();
+    const kept = await editor(panel, "Email body");
+    await expect.poll(() => richText(kept)).toContain("A small reminder");
+
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: ["Subject: A payment\n\nHi E2E,\n\nAI-REMINDER for the last one.\n\nJulian"] });
+    await panel.getByRole("button", { name: "Draft with AI" }).click();
+    await expect.poll(() => richText(kept), { timeout: 60_000 }).toContain("AI-REMINDER");
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("your final payment of $600");
+    expect(prompt).not.toContain("your second payment of $980");
   });
 
   // Edge row: a draft on a booking session (the inquiry rules on the page's

@@ -208,7 +208,12 @@ suspected of being exposed, and as part of a quarterly audit.
       functions (`booking_pair`, `backfill_bookings`, `join_booking`,
       `leave_booking`, `dissolve_booking`, `merge_bookings`,
       `rename_booking`, `add_booking_session`, `replace_booking_address`,
-      `save_booking_ai_result`) are executable by the service role alone. A project is a booking's
+      `save_booking_ai_result`, `booking_holds_money`,
+      `join_booking_as_client`, `set_booking_contract`,
+      `add_booking_payment`, `patch_booking_payment`,
+      `remove_booking_payment`, `set_booking_terms`,
+      `set_booking_payment_method`, `move_to_booking`,
+      `confirm_booking_sessions`) are executable by the service role alone. A project is a booking's
       session only when its `bundle_id` names a `bookings` row; a
       `bundle_id` with no row (a group older code made, which may hold two
       clients) is read as a one-off everywhere, so a group with mixed people
@@ -233,6 +238,19 @@ suspected of being exposed, and as part of a quarterly audit.
       requester's own open leads with no contract or invoice, refused whole
       when any asked project fails a check, never ends a booking, and is
       noted on each session it changes and emailed to the owner.
+- [ ] A booking's contract, payments and terms (columns on `bookings`) are
+      written only through the owner's `/api/admin/booking`, each by one SQL
+      function that takes the booking's row lock first. It takes web links
+      alone (`webUrl`), never a stored file (`isStoredFileLink`). Money is
+      read only when a read asks for it, and the portal asks as `"client"`,
+      which never selects `credit_note`. The portal's pages read and show none
+      of it unless the reader owns every session of the booking, as its client or
+      partner (`ownsEverySession` in `src/lib/portal-view.ts`), and sends the
+      page finished words, not the row: no balance and no plan name. No
+      booking money goes into an email on a session whose booking has other
+      people on it (`emailMoney`). Second photographers read no booking.
+      Grouping a booking that holds money is refused on the route's own read
+      (made only to check that) and again under the lock (`join_booking_as_client`, `leave_booking`).
 - [ ] A client or partner can file an upload only as a timeline, a moodboard
       or a general file, and only an upload: `/api/portal/attach-document`
       accepts only an address in the site's own Blob store under `portal/`,

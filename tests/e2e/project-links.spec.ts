@@ -44,21 +44,28 @@ test("admin update: a link must be a web address, of a kind Julian can add", asy
   }
 });
 
-test("admin update: accepts an add, a change and a removal when authenticated", async ({
+test("admin update: accepts an add when authenticated, and refuses a change to, or removal of, an entry nobody lists", async ({
   adminRequest: request,
 }) => {
   // No project has this id, so nothing changes, but the route accepts each shape.
   for (const change of [
     { addDocument: { type: "invoice", label: "Retainer", url: link("invoice"), dueAt: "2027-06-01" } },
-    { patchDocument: { id: "abc", paidAt: "2027-05-20" } },
-    { patchDocument: { id: "abc", paidAt: null } },
-    { removeDocumentId: "abc" },
     { fields: { paymentMethod: "zelle" } },
     { fields: { paymentMethod: "" } },
   ]) {
     const res = await request.post("/api/admin/update", { data: { id: "p1", ...change } });
     expect(res.status(), JSON.stringify(change)).toBe(200);
     expect((await res.json()).ok).toBe(true);
+  }
+  // Removed, or moved up to its booking, since the page loaded.
+  for (const change of [
+    { patchDocument: { id: "abc", paidAt: "2027-05-20" } },
+    { patchDocument: { id: "abc", paidAt: null } },
+    { removeDocumentId: "abc" },
+  ]) {
+    const res = await request.post("/api/admin/update", { data: { id: "p1", ...change } });
+    expect(res.status(), JSON.stringify(change)).toBe(404);
+    expect((await res.json()).error).toBe("That link isn't on the session any more. Reload the page.");
   }
   const unknown = await request.post("/api/admin/update", {
     data: { id: "p1", fields: { paymentMethod: "barter" } },
