@@ -572,6 +572,38 @@ test.describe("with the test store", () => {
       ]);
     });
 
+    // The browser reports a closed dialog a moment after it closes, so both
+    // happen in one step here: the report always comes with the next one open.
+    test("Mod-K pressed the moment the link dialog closes opens it again, and it stays open", async ({
+      adminRequest,
+      portalPage,
+    }) => {
+      const { page, box } = await portalBox(adminRequest, portalPage, "link reopened");
+      const added = linkDialog(page, "Add a link");
+      await writeRich(box, "Call ");
+      await page.keyboard.press("ControlOrMeta+k");
+      await added.getByLabel("Address", { exact: true }).fill("example.com");
+      await added.getByLabel("Words", { exact: true }).fill("the site");
+      const closed = await added.getByRole("button", { name: "Save", exact: true }).evaluate(async (save: HTMLElement) => {
+        const dialog = save.closest("dialog")!;
+        const reported = new Promise<void>((done) => dialog.addEventListener("close", () => done(), { once: true }));
+        save.click();
+        const wasClosed = !dialog.open;
+        const mac = /Mac/.test(navigator.platform);
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }),
+        );
+        await reported;
+        return wasClosed;
+      });
+      expect(closed).toBe(true);
+      await expect(added).toBeVisible();
+      await expect(added.getByLabel("Address", { exact: true })).toHaveValue("");
+      await added.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(added).toBeHidden();
+      await expect.poll(() => richLinks(box)).toEqual([{ words: "the site", href: "https://example.com" }]);
+    });
+
     test("a click on the plan summary's label puts the cursor in its editor", async ({ adminRequest, adminPage: page }) => {
       const p = await newProject(adminRequest, "Writing label click");
       const box = await openPlan(page, p.id);
