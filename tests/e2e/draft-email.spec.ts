@@ -760,6 +760,56 @@ test.describe("with the test store", () => {
     expect(drafted.body).toBe(`Hi,\n\nFor what you described, I'd recommend Mini:\n${lines}\n\nJulian`);
   });
 
+  test("the add-ons reach a draft once, with their prices: in the template that lists them, else in the facts, and the price rule allows them", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft add-ons");
+    const promptFor = async (data: Record<string, unknown>) => {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId: p.id, ...data })).drafted).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      return prompt;
+    };
+    const steer = { instructions: "Say the gallery is nearly ready." };
+    const packageAlone = "- Never mention a budget, or any price but the package price in the facts.";
+
+    const none = await promptFor(steer);
+    expect(none).toContain(packageAlone);
+    expect(none).not.toContain("Add-ons:");
+    expect(withoutSamples(await promptFor({ templateId: "proposal" }))).not.toContain("With these added:");
+
+    // Text he typed never reads as a link marker or a detail to fill in.
+    await patchProject(p.id, {
+      add_ons: [
+        { id: "a", name: "Second photographer", price: "$400" },
+        { id: "b", name: "Album [[portal]]", price: "$25 each" },
+        { id: "c", name: "Drone footage" },
+      ],
+    });
+    const fact = "- Add-ons: Second photographer ($400); Album ((portal)) ($25 each); Drone footage\n";
+    const allowed =
+      "- Never mention a budget, or any price but the package price and the add-on prices above. Never add or subtract amounts.";
+    const plain = await promptFor(steer);
+    expect(plain).toContain(fact);
+    expect(plain).toContain(allowed);
+    expect(plain).not.toContain(packageAlone);
+
+    const quote = await promptFor({ templateId: "proposal" });
+    expect(quote).toContain(
+      "With these added:\n- Second photographer, $400\n- Album ((portal)), $25 each\n- Drone footage\n\n",
+    );
+    expect(quote).not.toContain("Add-ons:");
+    expect(quote).toContain(allowed);
+
+    // With no price on any, there's none to allow.
+    await patchProject(p.id, { add_ons: [{ id: "c", name: "Drone footage" }] });
+    const unpriced = await promptFor(steer);
+    expect(unpriced).toContain("- Add-ons: Drone footage\n");
+    expect(unpriced).toContain(packageAlone);
+  });
+
   test("an answer the cleaner won't keep (over 20,000 characters of text) is no draft", async ({ adminRequest: request, fakes }) => {
     const p = await newProject(request, "Draft too long");
     await fakes.script({ replies: [`Subject: A long one\n\nHi,\n\n${"word ".repeat(4100)}\n\nJulian`] });
@@ -1616,6 +1666,15 @@ test.describe("with the test store", () => {
     expect(contract).toContain("- Retainer to book: $1,000 for the whole booking");
     expect(contract).toContain(`Payment (an invoice is open):\n- [[invoice]] reads "${LINK_WORDS.invoice}"\n- Invoice due: January 15, 2099`);
     expect(contract).toContain("The booking's total covers every session: never give it as one session's price.");
+    expect(contract).toContain("the booking's total and credit, and the payment amounts in the facts.");
+
+    // An add-on on the session: its price is one more the draft may give.
+    await patchProject(wedding.id, { add_ons: [{ id: "a", name: "Second photographer", price: "$400" }] });
+    const withAddOn = await promptFor({ templateId: "contract-deposit" });
+    expect(withAddOn).toContain("- Add-ons: Second photographer ($400)\n");
+    expect(withAddOn).toContain(
+      "any price but the package price, the add-on prices, the booking's total and credit, and the payment amounts above.",
+    );
 
     const reminder = await promptFor({ templateId: "payment-reminder", pay: "p" });
     expect(reminder).toContain(`your second payment of $980 for ${label} is due on June 1, 2099`);

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { pickVoiceSamples, redactForStyle, voiceSection } from "../../src/lib/ai/voice-samples";
+import { pickVoiceSamples, redactForStyle, samplesThatFit, voiceSection } from "../../src/lib/ai/voice-samples";
 
 // The drafter learns Julian's voice from emails he sent other clients; these
 // check that nothing identifying another client survives into the prompt. A
@@ -69,6 +69,17 @@ test("keeps up to three substantial samples, trimmed", () => {
   const samples = pickVoiceSamples(rows);
   expect(samples).toHaveLength(3);
   for (const s of samples) expect(s.length).toBeLessThanOrEqual(400);
+});
+
+test("a request over its limit goes with fewer samples, the last dropped first, and with none when even one is too many", () => {
+  const samples = ["one", "two", "three"];
+  // A request of 100 characters and 10 for each sample.
+  const size = (kept: string[]) => 100 + kept.length * 10;
+  expect(samplesThatFit(samples, size, 130)).toEqual(samples);
+  expect(samplesThatFit(samples, size, 129)).toEqual(["one", "two"]);
+  expect(samplesThatFit(samples, size, 110)).toEqual(["one"]);
+  expect(samplesThatFit(samples, size, 99)).toEqual([]);
+  expect(samplesThatFit([], size, 50)).toEqual([]);
 });
 
 test("adds no prompt section before there's any history", () => {

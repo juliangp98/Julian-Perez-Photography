@@ -15,12 +15,15 @@
 // prompt has said so, a file the site stored for the project
 // (src/lib/uploads.ts) is deleted from storage too, unless another project
 // still lists it; the answer's `file` says what happened to it, and the
-// removal stands either way. A change to, or removal of, an entry the project no longer lists
-// (removed, or moved up to its booking, since the page loaded) answers 404. A
-// changed client email is refused (422, nothing from that save written) when
-// it is the partner's, on the Cc list, a second photographer's on this
-// project, or one of the studio's own addresses; an unchanged one is never
-// checked, so an older row that disagrees still saves its other fields. The
+// removal stands either way. A change to, or removal of, an entry the project
+// no longer lists (removed, or moved up to its booking, since the page loaded)
+// answers 404. An add-on is added (`addAddOn`, its price in words) or taken
+// off (`removeAddOnId`): one with no name, or past what a project holds, is
+// refused (422), and a store without the add-ons SQL answers 503. A changed
+// client email is refused (422, nothing from that save written) when it is the
+// partner's, on the Cc list, a second photographer's on this project, or one
+// of the studio's own addresses; an unchanged one is never checked, so an
+// older row that disagrees still saves its other fields. The
 // plan summary comes as the editor's HTML (`planSummaryHtml`, sent only when
 // the plan changed), cleaned here with the plan's limits: the HTML is kept
 // beside the text derived from it, an empty plan clears both, and a refusal
@@ -53,7 +56,9 @@ import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { blobStoreHost, discardStoredFile } from "@/lib/blob";
+import { ADD_ON_NAME_MAX, ADD_ON_PRICE_MAX, ADD_ON_REFUSAL } from "@/lib/add-ons";
 import {
+  addAddOn,
   addDocument,
   addNote,
   advanceStatus,
@@ -61,6 +66,7 @@ import {
   dismissToday,
   documentsOf,
   patchDocument,
+  removeAddOn,
   removeDocument,
   saveCall,
   setFollowUp,
@@ -234,6 +240,14 @@ const schema = z.object({
   // one the site stored for the project. A tab whose prompt didn't say so
   // leaves it out, and the removal only unlinks.
   deleteFile: z.literal(true).optional(),
+  // An add-on agreed on beside the package. A blank name is refused in words.
+  addAddOn: z
+    .object({
+      name: z.string().trim().max(ADD_ON_NAME_MAX),
+      price: z.string().trim().max(ADD_ON_PRICE_MAX).optional(),
+    })
+    .optional(),
+  removeAddOnId: z.string().min(1).max(100).optional(),
   // The discovery call's notes as typed: only the answers that changed, the
   // question each was typed under, the save they were typed against, and the
   // open copy of the Call tab they came from with its count of saves.
@@ -302,6 +316,8 @@ export const POST = defineRoute({
     addDocument: add,
     removeDocumentId,
     deleteFile,
+    addAddOn: addOn,
+    removeAddOnId,
     patchDocument: patch,
     call,
     callSummary,
@@ -426,6 +442,22 @@ export const POST = defineRoute({
           level: callSummary ? undefined : "warning",
         });
         return apiError(500, "Couldn't save the notes. Try again.");
+      }
+    }
+
+    if (addOn || removeAddOnId) {
+      if (addOn && !addOn.name) return apiError(422, ADD_ON_REFUSAL.unnamed);
+      try {
+        const outcomes = [
+          ...(addOn ? [await addAddOn(id, addOn)] : []),
+          ...(removeAddOnId ? [await removeAddOn(id, removeAddOnId)] : []),
+        ];
+        if (outcomes.includes("sql-missing")) return apiError(503, ADD_ON_REFUSAL.sqlMissing);
+        if (outcomes.includes("missing")) return apiError(404, GONE);
+        if (outcomes.includes("full")) return apiError(422, ADD_ON_REFUSAL.full);
+      } catch (err) {
+        Sentry.captureException(err, { tags: { route: ROUTE, stage: "add-on" } });
+        return apiError(500, "Couldn't save that add-on. Try again.");
       }
     }
 

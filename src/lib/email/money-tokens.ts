@@ -11,6 +11,7 @@
 // every token reads the project's own. Julian's own pages and alerts name the
 // booking's links by paperLinks.
 
+import { addOnText, type ProjectAddOn } from "../add-ons";
 import { nextPayment, paymentOrder } from "../booking-money";
 import {
   bookingPaper,
@@ -132,6 +133,28 @@ export function emailMoney(
   };
 }
 
+// The add-ons an email from this session lists after the package: its own,
+// and where it quotes the whole booking's price, those of the other sessions
+// that price is for (a lead or one under way, not one whose quote is its
+// own), so the quote leaves none out. Once another session has any, each
+// names its session (`on`).
+export function quotedAddOns(
+  session: BookingSession,
+  view: BookingView | null | undefined,
+  { quotesBooking }: Pick<EmailMoney, "quotesBooking">,
+): (ProjectAddOn & { on?: string })[] {
+  const own = session.addOns ?? [];
+  if (!view || !quotesBooking) return own;
+  const covered = view.sessions.filter(
+    (s) =>
+      s.addOns?.length &&
+      (s.id === session.id || ((openLead(s.status) || sessionUnderway(s.status)) && !quotesItsOwn(s, view))),
+  );
+  if (covered.every((s) => s.id === session.id)) return own;
+  const names = sessionNames(view.sessions);
+  return covered.flatMap((s) => (s.addOns ?? []).map((a) => ({ ...a, on: names.get(s.id) ?? sessionName(s) })));
+}
+
 // The booking's own links by the words the templates give them, for Julian's
 // pages and alerts (siteLinkWords' `bookingLinks`): its contract, wherever
 // the booking's paper has it, and its payments' invoices.
@@ -204,6 +227,7 @@ export type MoneyToken = Extract<
   | "packageName"
   | "packagePrice"
   | "packageInclusions"
+  | "addOns"
   | "retainer"
   | "paymentName"
   | "paymentFor"
@@ -260,6 +284,10 @@ export function moneyTokens(
     invoiceUrl: ofBooking ? ofBooking.url : href(session.id, payment?.url),
     invoiceDueDate: formatHumanDate(payment?.dueAt) || undefined,
     ...packageTokens,
+    addOns:
+      quotedAddOns(session, view, { quotesBooking })
+        .map((a) => `- ${typedText(a.on ? `${addOnText(a)} (${a.on})` : addOnText(a))}`)
+        .join("\n") || undefined,
     retainer: retainer
       ? ofBooking?.id === retainer.id
         ? `${["retainer", amount(retainer.amountCents)].filter(Boolean).join(" of ")} for your whole booking`

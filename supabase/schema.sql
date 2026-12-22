@@ -180,6 +180,35 @@ grant execute on function add_document(uuid, jsonb) to service_role;
 grant execute on function remove_document(uuid, text) to service_role;
 grant execute on function patch_document(uuid, text, jsonb) to service_role;
 
+-- Add-ons on a session, billed on an ordinary invoice: a list of {id, name,
+-- price}, the price as agreed, in words. The client sees them; a second
+-- photographer's read never selects them.
+alter table client_records add column if not exists add_ons jsonb not null default '[]'::jsonb check (jsonb_typeof(add_ons) = 'array');
+
+create or replace function add_add_on(p_id uuid, p_item jsonb)
+returns text language plpgsql as $$
+begin
+  update client_records r set add_ons = r.add_ons || jsonb_build_array(p_item), updated_at = now()
+    where r.id = p_id and jsonb_array_length(r.add_ons) < 20;
+  if found then return 'added'; end if;
+  return case when exists (select 1 from client_records r where r.id = p_id) then 'full' else 'missing' end;
+end
+$$;
+
+create or replace function remove_add_on(p_id uuid, p_item_id text)
+returns boolean language plpgsql as $$
+begin
+  update client_records r set updated_at = now(), add_ons = coalesce((select jsonb_agg(d order by ord)
+      from jsonb_array_elements(r.add_ons) with ordinality as t(d, ord)
+      where d->>'id' is distinct from p_item_id), '[]'::jsonb)
+    where r.id = p_id;
+  return found;
+end
+$$;
+
+revoke execute on function add_add_on(uuid, jsonb), remove_add_on(uuid, text) from public, anon, authenticated;
+grant execute on function add_add_on(uuid, jsonb), remove_add_on(uuid, text) to service_role;
+
 -- Entries saved before ids existed get one. The release before this one keeps
 -- adding entries without an id until the new one is live, so this file is run
 -- once more right after that deploy.

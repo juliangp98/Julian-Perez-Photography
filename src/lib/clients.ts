@@ -70,6 +70,7 @@ import {
   type SentBySession,
 } from "@/lib/bookings";
 import { isRecordId } from "@/lib/record-id";
+import type { ProjectAddOn } from "@/lib/add-ons";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
 const TABLE = "client_records";
@@ -179,6 +180,10 @@ export type ClientRecordSafe = {
   // stays the session's own. Read by the owner and the client's one-project
   // reads, never in the list projection or by a second photographer.
   includedIn?: string;
+  // What was agreed on beside the package, each with its price in words. Read
+  // by the owner and the client's one-project reads, never in the list
+  // projection or by a second photographer.
+  addOns?: ProjectAddOn[];
   projectName?: string;
   // How the client will pay (a PAYMENT_METHODS value). Shown to the client,
   // not to a second photographer.
@@ -250,6 +255,13 @@ const includedGroup: ColumnGroup = {
   present: true,
   select: ", includedIn:included_in",
   match: /\bincluded_in\b/,
+};
+// The project's add-ons with their prices: the owner's reads and the
+// client's one-project read, never the list or a second photographer's.
+const addOnsGroup: ColumnGroup = {
+  present: true,
+  select: ", addOns:add_ons",
+  match: /\badd_ons\b/,
 };
 // How the client will pay and the date hold: what the client sees of their
 // booking terms.
@@ -342,6 +354,7 @@ const COLUMN_GROUPS = [
   bundleGroup,
   projectNameGroup,
   includedGroup,
+  addOnsGroup,
   termsGroup,
   collaboratorGroup,
   followUpGroup,
@@ -387,6 +400,7 @@ function fullSelect(): string {
   return (
     safeSelect() +
     cols(includedGroup) +
+    cols(addOnsGroup) +
     FULL_SELECT_EXTRA +
     cols(collaboratorGroup) +
     cols(followUpGroup) +
@@ -411,22 +425,23 @@ function detailSelect(): string {
 }
 // The single-project owner read — the safe projection plus the questionnaire
 // snapshot, so a signed-in client can review (and resubmit) their own answers,
-// when those answers came in, the plan summary's HTML, and the package that
-// includes a booking's session. Owner-gated by id + email at the call site;
-// never used for the list.
+// when those answers came in, the plan summary's HTML, the package that
+// includes a booking's session, and the project's add-ons. Owner-gated by
+// id + email at the call site; never used for the list.
 function projectForOwnerSelect(): string {
   return (
     safeSelect() +
     cols(includedGroup) +
+    cols(addOnsGroup) +
     ", questionnaireSnapshot:questionnaire_snapshot" +
     cols(questionnaireAtGroup) +
     cols(planHtmlGroup)
   );
 }
-// A second photographer's read: no package or payment terms, and nothing of
-// a booking (its id, its name or what it includes). The documents column is
-// narrowed afterwards to the kinds they may see (collaboratorDocuments),
-// since it is one JSON array.
+// A second photographer's read: no package, add-ons or payment terms, and
+// nothing of a booking (its id, its name or what it includes). The documents
+// column is narrowed afterwards to the kinds they may see
+// (collaboratorDocuments), since it is one JSON array.
 function collaboratorSelect(): string {
   return VIEWER_SELECT_BASE + cols(projectNameGroup);
 }
@@ -2648,6 +2663,41 @@ export async function patchDocument(
     p_patch: patch,
   });
   if (error) throw error;
+}
+
+// The SQL functions behind add-ons, by the names a store without them reports.
+// One that answers proves the column is there, so reads that went without it
+// take it up again.
+const ADD_ON_FUNCTIONS = /\b(add_add_on|remove_add_on)\b/;
+
+// Put one add-on on a project, at the end of its list: `full` when it holds
+// as many as it may, `missing` when there's no such project, `sql-missing`
+// when the store lacks the function. The count is checked by the statement
+// that adds, so two added at once can't pass the limit.
+export async function addAddOn(
+  id: string,
+  item: Omit<ProjectAddOn, "id">,
+): Promise<"added" | "full" | "missing" | "sql-missing"> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return "missing";
+  const entry: ProjectAddOn = { id: randomUUID(), name: item.name, ...(item.price ? { price: item.price } : {}) };
+  const { data, error } = await db().rpc("add_add_on", { p_id: id, p_item: entry });
+  if (missingFunction(error, ADD_ON_FUNCTIONS)) return "sql-missing";
+  if (error) throw error;
+  addOnsGroup.present = true;
+  return data === "added" || data === "full" ? data : "missing";
+}
+
+// Take one add-on off a project. One that's already off reads as removed.
+export async function removeAddOn(
+  id: string,
+  addOnId: string,
+): Promise<"removed" | "missing" | "sql-missing"> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return "missing";
+  const { data, error } = await db().rpc("remove_add_on", { p_id: id, p_item_id: addOnId });
+  if (missingFunction(error, ADD_ON_FUNCTIONS)) return "sql-missing";
+  if (error) throw error;
+  addOnsGroup.present = true;
+  return data === true ? "removed" : "missing";
 }
 
 // Grant a second photographer read access to one project. Keeps the rich

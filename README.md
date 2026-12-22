@@ -428,6 +428,13 @@ Booked to Contract signed, and marking a payment paid moves nothing. A client
 or partner who owns every session sees the contract, payments, package, total and credit
 at the top of the booking page, never the credit's note or a balance.
 
+Any project can hold **add-ons** (`src/lib/add-ons.ts`): what was agreed on
+beside the package, picked from the service's list in Studio or written on the
+Details tab's card, each with its price in words. The client sees them on the
+project's page, or in the session's section of the booking page, and in the
+recap or proposal email. A second photographer never does, and they're billed on
+an ordinary invoice.
+
 Clicking a project opens its page: the
 client's one next step, with a button when there's something to do (`clientNextStep` in
 `src/lib/next-step.ts`), the same stage tracker the admin page shows, links and

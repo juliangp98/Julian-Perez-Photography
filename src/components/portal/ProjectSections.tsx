@@ -45,6 +45,7 @@ import { autoProjectName } from "@/lib/project-name";
 import { serviceTitle } from "@/lib/services-data";
 import { preparingForShoot, type ClientStep } from "@/lib/next-step";
 import { fileHref } from "@/lib/uploads";
+import { addOnText } from "@/lib/add-ons";
 import { parseRich, planHtmlOf, textNodes, type SiteWords } from "@/lib/rich-text";
 
 export type Placement = { scope?: string; level?: 2 | 3; name?: string };
@@ -341,6 +342,7 @@ export function PlanPanel({
   const planNodes = plan ? (planHtml ? parseRich(planHtml) : textNodes(plan, { words })) : [];
   const hasDates = !!record.secondaryDates?.length;
   const hasLocations = !!record.locations?.length;
+  const addOns = record.addOns ?? [];
   // The partner reads the client as their partner, as the note assistant does.
   const other = asPartner ? record.clientName : record.partnerName;
   const facts = [
@@ -352,7 +354,7 @@ export function PlanPanel({
     holdUntil && { label: "Date held until", value: formatHumanDate(holdUntil) },
     !payingAbove && record.paymentMethod && { label: "Paying by", value: paymentMethodLabel(record.paymentMethod) },
   ].filter((f): f is { label: string; value: string } => !!f && !!f.value);
-  if (!facts.length && !plan && !hasDates && !hasLocations) return null;
+  if (!facts.length && !plan && !hasDates && !hasLocations && !addOns.length) return null;
   const headingId = scoped("plan-heading", scope);
   return (
     <section aria-labelledby={headingId}>
@@ -366,6 +368,16 @@ export function PlanPanel({
             <Detail key={f.label} label={f.label} value={f.value} />
           ))}
           {hasDates && <Detail label="Other dates" value={formatOtherDates(record.secondaryDates)} preLine />}
+        </div>
+      )}
+      {addOns.length > 0 && (
+        <div className="mt-5">
+          <div className="text-xs uppercase tracking-[0.18em] text-muted">Add-ons</div>
+          <ul className="mt-1 space-y-1 text-sm">
+            {addOns.map((a) => (
+              <li key={a.id}>{addOnText(a)}</li>
+            ))}
+          </ul>
         </div>
       )}
       {paymentLine && !payingAbove && <p className="mt-4 text-sm text-muted">{paymentLine}</p>}
