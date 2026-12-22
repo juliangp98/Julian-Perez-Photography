@@ -1134,20 +1134,27 @@ export async function addGmailCopy(
 ): Promise<{ projectId: string } | "taken" | "missing" | null> {
   if (!isClientsStoreConfigured() || !key || !copy.resendId) return null;
   if (!has("copyIds")) return "missing";
-  const { data, error } = await db().rpc("add_gmail_copy", {
-    p_key: key,
-    p_resend_id: copy.resendId,
-    p_message_id: copy.messageId?.trim() || null,
-    p_address: copy.address?.trim() || null,
-  });
-  if (missingFunction(error, /\badd_gmail_copy\b/) || missingColumn(error, laterColumns.copyIds.match)) {
-    laterColumns.copyIds.present = false;
-    return "missing";
-  }
-  if (error) throw error;
-  const row = (Array.isArray(data) ? data[0] : data) as { project_id?: string } | null | undefined;
-  if (row?.project_id) return { projectId: row.project_id };
-  return (await findSendByKey(key)) ? "taken" : null;
+  const add = async (): Promise<{ projectId: string } | "missing" | null> => {
+    const { data, error } = await db().rpc("add_gmail_copy", {
+      p_key: key,
+      p_resend_id: copy.resendId,
+      p_message_id: copy.messageId?.trim() || null,
+      p_address: copy.address?.trim() || null,
+    });
+    if (missingFunction(error, /\badd_gmail_copy\b/) || missingColumn(error, laterColumns.copyIds.match)) {
+      laterColumns.copyIds.present = false;
+      return "missing";
+    }
+    if (error) throw error;
+    const row = (Array.isArray(data) ? data[0] : data) as { project_id?: string } | null | undefined;
+    return row?.project_id ? { projectId: row.project_id } : null;
+  };
+  const added = await add();
+  if (added) return added;
+  if (!(await findSendByKey(key))) return null;
+  // The row may have been written after the add looked for it, by another copy
+  // filed at the same moment. It is there now, so a second add is the answer.
+  return (await add()) ?? "taken";
 }
 
 // Turns the gmail row under a key into the row a thread address filed (a
