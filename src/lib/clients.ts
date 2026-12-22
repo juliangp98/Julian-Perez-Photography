@@ -175,7 +175,7 @@ export type ClientRecordSafe = {
   // How the client will pay (a PAYMENT_METHODS value). Shown to the client,
   // not to a second photographer.
   paymentMethod?: string;
-  // The day a held date opens again (`yyyy-MM-dd`), while a proposal is out.
+  // The day a held date opens again (`yyyy-MM-dd`), while a quote is out.
   // Shown to the client, not to a second photographer.
   holdUntil?: string;
   // The questionnaire answers (JSON keyed by field id). Selected ONLY by the
@@ -744,7 +744,7 @@ export async function getProjectForViewer(
 // What a project's stage tracker reads, for the projects a client is shown:
 // the status, the statuses in its log, whether its call was held, the kinds of
 // its links (stagesFor in client-status.ts), whether the date is still being
-// reserved (stillReserving), whether the proposal went out by email,
+// reserved (stillReserving), whether the quote went out by email,
 // whether the shoot is past (shootPassed) and the day the review request
 // went out (a booking's review session reads it). The
 // reserving test reads the templates sent on the project, from its emails

@@ -249,7 +249,7 @@ export const serviceCategory = defineType({
       title: "Sample gallery link",
       type: "url",
       description:
-        "A full gallery for this service to send a prospect with a proposal. The service page doesn't show it, but like everything in this dataset it isn't private.",
+        "A full gallery for this service to send a prospect with a quote. The service page doesn't show it, but like everything in this dataset it isn't private.",
     }),
     defineField({
       name: "retainerPercent",
@@ -264,7 +264,7 @@ export const serviceCategory = defineType({
       title: "Date hold (days)",
       type: "number",
       description:
-        "How many days a date is held after a proposal goes out, e.g. 7.",
+        "How many days a date is held after a quote goes out, e.g. 7.",
       validation: (r) => r.min(0).max(365).integer(),
     }),
     defineField({

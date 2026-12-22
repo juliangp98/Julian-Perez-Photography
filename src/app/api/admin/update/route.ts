@@ -4,14 +4,14 @@
 // remove one, or change one, like an invoice marked paid), or the discovery
 // call's notes: an autosave of answers and notes, or the summary saved after
 // the call. The summary's first save moves a lead to In conversation and,
-// before a proposal has gone out, sets a follow-up to send the recap, then
-// marks the call held; saving it again changes only the summary. An autosave
-// names the save it was typed against and the open copy it came from, and is
-// refused (409) when another copy saved the notes since. It also takes a
-// follow-up set, moved or cleared (from the project page or the Today list),
-// a Today row marked handled or snoozed, a dated note for the activity log,
-// and a pipeline email noted as sent another way. Removing an entry takes it
-// off the project. With `deleteFile`, which the Links tab sends once its
+// before a quote has gone out, sets a follow-up to send the recap, or the
+// contract and invoice, then marks the call held; saving it again changes only
+// the summary. An autosave names the save it was typed against and the open
+// copy it came from, and is refused (409) when another copy saved the notes
+// since. It also takes a follow-up set, moved or cleared (from the project page
+// or the Today list), a Today row marked handled or snoozed, a dated note for
+// the activity log, and a pipeline email noted as sent another way. Removing an
+// entry takes it off the project. With `deleteFile`, which the Links tab sends once its
 // prompt has said so, a file the site stored for the project
 // (src/lib/uploads.ts) is deleted from storage too, unless another project
 // still lists it; the answer's `file` says what happened to it, and the

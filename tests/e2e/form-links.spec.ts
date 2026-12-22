@@ -221,7 +221,7 @@ test.describe("form links against the test store", () => {
     await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name }) });
     await page.reload();
     const back = await editor(page, "Email body");
-    await expect.poll(() => richText(back)).toContain("Here's everything in full:");
+    await expect.poll(() => richText(back)).toContain("It was so nice connecting today");
     expect(await richText(back)).not.toContain("one thing that helps me prepare");
     expect(await richText(back)).not.toMatch(/\n\n\n/);
     expect((await richLinks(back)).filter((l) => l.href.includes("/questionnaire/"))).toEqual([]);
@@ -267,25 +267,25 @@ test.describe("form links against the test store", () => {
     expect(text).not.toMatch(new RegExp(`(?:^|\\n)${esc(proposal)}`));
   });
 
-  test("a link token with no value shows as [proposalUrl] text, not a link, and the send is blocked", async ({
+  test("a link token with no value shows as [contractUrl] text, not a link, and the send is blocked", async ({
     adminRequest,
     adminPage: page,
     fakes,
   }) => {
     const p = await newProject(adminRequest, `No link ${Date.now()}`);
-    await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
+    await page.goto(`/admin/projects/${p.id}?compose=contract-deposit#compose`);
     const body = await editor(page, "Email body");
-    await expect.poll(() => richText(body)).toContain("\nHere's everything in full:\n[proposalUrl]\n");
-    expect((await richLinks(body)).map((l) => l.words)).not.toContain("Your proposal");
+    await expect.poll(() => richText(body)).toContain("Sign here: [contractUrl]\n");
+    expect((await richLinks(body)).map((l) => l.words)).not.toContain("the agreement");
 
     await page.getByRole("button", { name: "Send to client" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Fill these in first: " })).toContainText("[proposalUrl]");
+    await expect(page.getByRole("alert").filter({ hasText: "Fill these in first: " })).toContainText("[contractUrl]");
     // The route refuses the same in the HTML Compose posts.
     const res = await adminRequest.post("/api/admin/send-email", {
-      data: { projectId: p.id, subject: "Your proposal", bodyHtml: "<p>Here's everything in full:<br>[proposalUrl]</p>" },
+      data: { projectId: p.id, subject: "Your contract", bodyHtml: "<p>Sign here:<br>[contractUrl]</p>" },
     });
     expect(res.status()).toBe(422);
-    expect((await res.json()).error).toBe("Fill these in first: [proposalUrl].");
+    expect((await res.json()).error).toBe("Fill these in first: [contractUrl].");
     expect(sentTo(await fakes.calls("resend"), p.email)).toEqual([]);
   });
 

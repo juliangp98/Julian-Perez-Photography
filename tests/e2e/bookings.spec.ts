@@ -1459,7 +1459,7 @@ test.describe("adding a session", () => {
     expect(bookedRow.status_history[0].note).toBe(`Added to ${label}`);
   });
 
-  test("not covered: nothing is picked, the help says why, an empty pick is refused, and a Proposal sent pick starts there", async ({
+  test("not covered: nothing is picked, the help says why, an empty pick is refused, and a Quote sent pick starts there", async ({
     adminRequest,
     adminPage: page,
   }) => {

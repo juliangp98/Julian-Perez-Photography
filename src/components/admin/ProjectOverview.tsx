@@ -1,9 +1,10 @@
 // The project page's Overview tab: what matters at the stage the project is
 // in. A lead shows the inquiry with its assessment, the call summary, and the
-// proposal with its date hold. A booked project shows what's done toward the
-// shoot, then the questionnaire with its prep brief. After the shoot, what's
-// done toward delivery. What came earlier stays below, folded. Answers held
-// for review head the questionnaire at any stage. Server-rendered.
+// quote: the date hold, and the proposal's link when there is one. A booked
+// project shows what's done toward the shoot, then the questionnaire with its
+// prep brief. After the shoot, what's done toward delivery. What came earlier
+// stays below, folded. Answers held for review head the questionnaire at any
+// stage. Server-rendered.
 //
 // On a session of a booking (`booking`, bookingStepContext in
 // src/lib/bookings.ts), a session at Contract signed or later without a
@@ -22,12 +23,7 @@ import InquiryTriage from "@/components/admin/ai/InquiryTriage";
 import PrepBrief from "@/components/admin/ai/PrepBrief";
 import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
 import { SUMMARY_PARTS } from "@/lib/calls";
-import {
-  CLIENT_STATUS_TERMINAL,
-  lastOpenStatus,
-  statusRank,
-  type ClientStatus,
-} from "@/lib/client-status";
+import { lastOpenStatus, statusRank } from "@/lib/client-status";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { BookingStepContext } from "@/lib/bookings";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
@@ -94,7 +90,6 @@ export default function ProjectOverview({
   const page = `/admin/projects/${record.id}`;
   // A closed project shows the stage it stopped at.
   const rank = statusRank(lastOpenStatus(record));
-  const closed = CLIENT_STATUS_TERMINAL.includes(record.status as ClientStatus);
   const phase = rank < statusRank("booked") ? "lead" : rank < statusRank("shot") ? "booked" : "after";
 
   const docs = record.documents ?? [];
@@ -185,12 +180,12 @@ export default function ProjectOverview({
         <div className="min-w-0 space-y-6">
           {call}
           <Panel>
-            <h2 className="font-serif text-xl">Proposal</h2>
+            <h2 className="font-serif text-xl">Quote</h2>
             <dl className="mt-4 space-y-3 text-sm">
-              <div>
-                <dt className="text-xs uppercase tracking-[0.18em] text-muted">Proposal link</dt>
-                <dd className="mt-1">
-                  {proposal ? (
+              {proposal && (
+                <div>
+                  <dt className="text-xs uppercase tracking-[0.18em] text-muted">Proposal link</dt>
+                  <dd className="mt-1">
                     <a
                       href={fileHref(record.id, proposal.url)}
                       target="_blank"
@@ -199,15 +194,9 @@ export default function ProjectOverview({
                     >
                       {proposal.label}
                     </a>
-                  ) : closed ? (
-                    <span className="text-muted">None</span>
-                  ) : (
-                    <Link href={`${page}?tab=links`} className="underline underline-offset-4 hover:text-accent">
-                      Add one in Links &amp; files
-                    </Link>
-                  )}
-                </dd>
-              </div>
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt className="text-xs uppercase tracking-[0.18em] text-muted">Date held until</dt>
                 <dd className="mt-1">{holdUntil ? formatHumanDate(holdUntil) : <span className="text-muted">No hold running</span>}</dd>

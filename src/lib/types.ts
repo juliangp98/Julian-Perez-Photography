@@ -109,7 +109,7 @@ export type ServiceCategory = {
   // render them; the dataset they live in is public all the same. All optional.
   sampleGalleryUrl?: string; // A full gallery to send a prospect.
   retainerPercent?: number; // Share of the total that reserves the date.
-  holdDays?: number; // How long a date is held after a proposal.
+  holdDays?: number; // How long a date is held after a quote.
   turnaroundDays?: number; // Days from the shoot to the delivered gallery.
 };
 

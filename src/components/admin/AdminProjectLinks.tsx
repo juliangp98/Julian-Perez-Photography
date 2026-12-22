@@ -173,8 +173,8 @@ export default function AdminProjectLinks({
     <div>
       {documents.length === 0 ? (
         <p className="text-sm text-muted">
-          Nothing here yet. Add the proposal, contract, invoice, highlights or
-          gallery link below and the client finds it in their portal.
+          Nothing here yet. Add the contract, invoice, highlights or gallery
+          link below and the client finds it in their portal.
         </p>
       ) : (
         <ul className="space-y-2">

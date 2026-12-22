@@ -108,7 +108,7 @@ function rowsFor(
   const rank = statusRank(p.status);
   const closed = isClosed(p.status);
   const first = firstName(p.clientName) ?? "The client";
-  // Booked by phone, or a yes before the proposal's hold ran out.
+  // Booked by phone, or a yes before the date's hold ran out.
   const booked = hasOwnContract(p.documents);
 
   // A follow-up that's due, on any project (a closed lead's last check-in too).
@@ -262,7 +262,7 @@ export function hiddenByMark(mark: string | undefined, today: string): boolean {
 }
 
 // Whether a Square contract of Julian's is on the project: a lead with one
-// said yes, so it's past the inquiry reply and the proposal's follow-ups (the
+// said yes, so it's past the inquiry reply and the quote's follow-ups (the
 // project page's next step reads it the same way).
 export function hasOwnContract(docs?: { type?: string; uploadedBy?: string }[]): boolean {
   return !!docs?.some((d) => d.type === "contract" && d.uploadedBy !== "client");

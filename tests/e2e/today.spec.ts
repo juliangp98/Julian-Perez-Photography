@@ -1201,7 +1201,7 @@ test("an answer on one session settles the booking, and the next message is one 
   const board = boardOf(page);
   const later = (ms: number) => new Date(Date.now() + ms).toISOString();
 
-  await addMessage(first, { direction: "in", sentAt: later(-60_000) });
+  await addMessage(first, { direction: "in", sentAt: later(0) });
   await addMessage(second, { direction: "out", sentAt: later(0) });
   await board.open();
   await expect(board.block(`${tag}-first`)).toHaveCount(0);
@@ -1295,7 +1295,7 @@ test("a session whose partner was changed by hand counts alone, on the board and
   const tag = `booking-pair-${Date.now()}`;
   const { first, second } = await bookedPair(adminRequest, tag);
   await patchProject(second, { partner_email: stampedAddress("today broken pair") });
-  await addMessage(first, { direction: "in", sentAt: new Date(Date.now() - 60_000).toISOString() });
+  await addMessage(first, { direction: "in" });
   await addMessage(second, { direction: "out" });
   const board = boardOf(page);
   await board.open();

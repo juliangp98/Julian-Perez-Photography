@@ -62,6 +62,18 @@ test("the booking welcome settles an earlier stage's follow-up, never one set by
     plan("booking-welcome", { status: "booked", followUpAt: "2026-12-01", followUpNote: "Send the recap and proposal" })
       .clearFollowUp,
   ).toBe(true);
+  // The notes as they are set now, and the last check-in as it was before.
+  for (const followUpNote of [
+    "Follow up on the quote",
+    "Last check-in on the quote",
+    "Last check-in on the proposal",
+    "Send the recap, or the contract and invoice",
+  ]) {
+    expect(
+      plan("booking-welcome", { status: "booked", followUpAt: "2026-12-01", followUpNote }).clearFollowUp,
+      followUpNote,
+    ).toBe(true);
+  }
   expect(
     plan("booking-welcome", { status: "booked", followUpAt: "2026-12-01", followUpNote: "Ask about the album" }).clearFollowUp,
   ).toBeUndefined();
@@ -76,15 +88,15 @@ test("the booking welcome settles an earlier stage's follow-up, never one set by
 test("a status only moves forward, and a closed project stays closed", () => {
   expect(plan("inquiry-reply", { status: "proposal-sent" }).advanceTo).toBeUndefined();
   expect(plan("proposal", { status: "lost" })).toEqual({
-    followUp: { at: "2026-12-01", note: "Follow up on the proposal" },
+    followUp: { at: "2026-12-01", note: "Follow up on the quote" },
   });
 });
 
-test("a proposal holds the date for the service's hold days, once", () => {
+test("a quote holds the date for the service's hold days, once", () => {
   expect(plan("discovery-recap", { status: "in-conversation" }, 7)).toEqual({
     advanceTo: "proposal-sent",
     hold: "2026-12-02",
-    followUp: { at: "2026-12-01", note: "Follow up on the proposal" },
+    followUp: { at: "2026-12-01", note: "Follow up on the quote" },
   });
   // A hold that's running is left alone, and none starts without hold days or
   // once the date is being reserved.
@@ -108,7 +120,7 @@ test("the hold a template names is the running one, or the one sending would sta
 test("an email names only a hold that's running or that sending it starts", () => {
   const at = (id: string, project: Parameters<typeof planSendEffects>[1]) =>
     holdUntilFor(template(id), project, { today: TODAY, holdDays: 7 });
-  // A proposal starts one when none is running.
+  // A quote starts one when none is running.
   expect(at("proposal", { status: "in-conversation" })).toBe("2026-12-02");
   // The follow-up starts none, so it names only a running one.
   expect(at("proposal-follow-up", { status: "proposal-sent", holdUntil: "2026-12-10" })).toBe("2026-12-10");
@@ -189,15 +201,32 @@ test("the proposal emails carry the real links rather than placeholders for them
   expect(template("review-request").body).toContain("{{reviewUrl}}");
 });
 
+test("with no proposal link, the paragraph for it is left out and nothing is left to fill for it", () => {
+  const cases: [string, string][] = [
+    ["discovery-recap", "Here's everything in full:"],
+    ["proposal", "Here's everything in full:"],
+    ["proposal-follow-up", "Here it is again:"],
+  ];
+  for (const [id, lead] of cases) {
+    const without = fillTemplate(template(id).body, { proposalUrl: undefined });
+    expect(without, id).not.toContain(lead);
+    expect(without, id).not.toContain("proposalUrl");
+    expect(without, id).not.toContain("\n\n\n");
+    expect(unfilledParts(without), id).not.toContain("[proposalUrl]");
+    const linked = fillTemplate(template(id).body, { proposalUrl: "https://links.example.com/pr" });
+    expect(linked, id).toContain(`\n\n${lead}\nhttps://links.example.com/pr\n\n`);
+  }
+});
+
 test("every template says, without a project, what sending it does", () => {
   // The Content page lists these beside each template.
   const expected: [string, string][] = [
     ["inquiry-reply","Sending this moves the project forward to Responded and sets a follow-up 3 days later (“Follow up on the inquiry reply”)."],
     ["not-available","Sending this closes the project as Archived and clears its follow-up and date hold."],
     ["discovery-invite","Sending this moves the project forward to Responded and sets a follow-up 3 days later (“Follow up on the call invite”)."],
-    ["discovery-recap","Sending this moves the project forward to Proposal sent, holds the date for the service's hold days and sets a follow-up 6 days later (“Follow up on the proposal”)."],
-    ["proposal","Sending this moves the project forward to Proposal sent, holds the date for the service's hold days and sets a follow-up 6 days later (“Follow up on the proposal”)."],
-    ["proposal-follow-up","Sending this sets a follow-up 7 days later (“Last check-in on the proposal”)."],
+    ["discovery-recap","Sending this moves the project forward to Quote sent, holds the date for the service's hold days and sets a follow-up 6 days later (“Follow up on the quote”)."],
+    ["proposal","Sending this moves the project forward to Quote sent, holds the date for the service's hold days and sets a follow-up 6 days later (“Follow up on the quote”)."],
+    ["proposal-follow-up","Sending this sets a follow-up 7 days later (“Last check-in on the quote”)."],
     ["contract-deposit","Sending this moves the project forward to Booked and sets a follow-up 3 days later (“Check the agreement and retainer came in”)."],
     ["payment-reminder","Sending this leaves the project as it is."],
     ["booking-welcome","Sending this moves the project forward to Contract signed and clears a follow-up an earlier stage set (not one you set yourself)."],
@@ -511,7 +540,9 @@ test("each link stays on its own line after a lead-in ending in a colon, and the
     ["discovery-recap", "\nHere's everything in full:\n{{proposalUrl}}\n"],
     ["discovery-recap", "\nAnd to see how I'd tell your story, have a look here:\n{{sampleGalleryUrl}}\n"],
     ["discovery-recap", " I'm always happy to talk again too:\n{{discoveryCallUrl}}\n"],
-    ["proposal", "\nAs promised, here's everything for {{projectName}} on {{eventDate}}:\n{{proposalUrl}}\n"],
+    ["proposal", "\nAs promised, here are the details for {{projectName}} on {{eventDate}}.\n"],
+    ["proposal", "\nHere's everything in full:\n{{proposalUrl}}\n"],
+    ["proposal-follow-up", "\nHere it is again:\n{{proposalUrl}}\n"],
     ["proposal", "\nTo help you picture the day, have a look here too:\n{{sampleGalleryUrl}}\n"],
     ["proposal", " reply here or grab a time to talk:\n{{discoveryCallUrl}}\n"],
     ["proposal-follow-up", " I'd be happy to find a time:\n{{discoveryCallUrl}}\n"],
@@ -609,8 +640,8 @@ test("a venue or project name holding [[contract]] fills as the text [contract],
     expect(unfilledParts(text), id).toContain("[proposal]");
   }
   expect(textOf(parseRich(filledBody(template("discovery-recap").body, tokens)))).toContain("at The [contract] Barn.");
-  expect(textOf(parseRich(filledBody(template("proposal").body, tokens)))).toContain("everything for [ portal ] party on");
-  expect(filledSubject(template("proposal").subject, tokens)).toBe("Your proposal for [ portal ] party");
+  expect(textOf(parseRich(filledBody(template("proposal").body, tokens)))).toContain("the details for [ portal ] party on");
+  expect(filledSubject(template("proposal").subject, tokens)).toBe("Your quote for [ portal ] party");
 });
 
 test("brackets in the text the server derives are named, a link's words in brackets and an address with brackets included", () => {

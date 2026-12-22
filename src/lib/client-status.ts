@@ -53,7 +53,7 @@ export const CLIENT_STATUS_OPTIONS: { value: ClientStatus; title: string }[] = [
   { value: "new-inquiry", title: "New inquiry" },
   { value: "responded", title: "Responded" },
   { value: "in-conversation", title: "In conversation" },
-  { value: "proposal-sent", title: "Proposal sent" },
+  { value: "proposal-sent", title: "Quote sent" },
   { value: "booked", title: "Booked" },
   { value: "contract-signed", title: "Contract signed" },
   { value: "planning", title: "Planning" },
@@ -72,7 +72,7 @@ export const CLIENT_STATUS_CLIENT_LABEL: Record<ClientStatus, string> = {
   "new-inquiry": "Inquiry received",
   responded: "In touch",
   "in-conversation": "In conversation",
-  "proposal-sent": "Proposal sent",
+  "proposal-sent": "Quote sent",
   // The agreement and retainer are out, then the booking welcome confirms
   // the booking (or the status is set to Contract signed by hand).
   booked: "Reserving your date",
@@ -98,9 +98,10 @@ export function statusRank(status: string | undefined): number {
 // ── Stages ──
 //
 // The path every project follows, one list for both sides (the admin project
-// page and the client's portal page): each stage covers the statuses listed. The call and the proposal are passed over when a
-// project moved on without them (a small session booked straight away), so a
-// tracker never shows a step nobody took.
+// page and the client's portal page): each stage covers the statuses listed.
+// The call and the quote are passed over when a project moved on without them
+// (one booked straight from the call, or from the inquiry), so a tracker never
+// shows a step nobody took.
 export type StageKey =
   | "inquiry"
   | "call"
@@ -116,7 +117,7 @@ export type StageKey =
 export const STAGES: { key: StageKey; label: string; statuses: ClientStatus[] }[] = [
   { key: "inquiry", label: "Inquiry", statuses: ["new-inquiry", "responded"] },
   { key: "call", label: "Call", statuses: ["in-conversation"] },
-  { key: "proposal", label: "Proposal", statuses: ["proposal-sent"] },
+  { key: "proposal", label: "Quote", statuses: ["proposal-sent"] },
   { key: "reserving", label: "Reserving your date", statuses: ["booked"] },
   { key: "booked", label: "Booked", statuses: ["contract-signed"] },
   { key: "planning", label: "Planning", statuses: ["planning"] },
@@ -140,8 +141,8 @@ export type StageProject = {
   // booking was done: stillReserving in src/lib/next-step.ts): their tracker
   // and status read Reserving your date.
   reserving?: boolean;
-  // The proposal (or the recap that carries it) went out by email, whether
-  // or not its link is on the project.
+  // The quote went out by email (the recap after a call, or the one without),
+  // whether or not a proposal link is on the project.
   proposalSent?: boolean;
   // The shoot is past while the status still reads as before it
   // (shootPassed): their status reads Captured and their tracker moves to
@@ -174,7 +175,7 @@ export function reachedStatus(p: StageProject): string | undefined {
 }
 
 // What a second photographer's tracker reads: where the shoot stands from
-// the booking on, without the sales steps (a call, a proposal) or how the
+// the booking on, without the sales steps (a call, a quote) or how the
 // booking itself stands. Before the booking (or closed before it) there's
 // no stage to show them: no status, so no tracker and a neutral badge.
 export function shootStage(p: StageProject): StageProject {

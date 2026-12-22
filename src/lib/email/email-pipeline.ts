@@ -58,10 +58,10 @@ export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "pa
 // Tokens a template puts on a line of their own at the end of a paragraph
 // that exists for them, so with no value the whole paragraph is left out:
 // the gallery email's review ask, which only the review session's carries
-// (the ask goes once per booking). An optional token above keeps its line
-// alone, since `{{paymentInstructions}}` shares its paragraph with the
-// invoice link.
-export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = ["galleryReviewUrl"];
+// (the ask goes once per booking), and the link to a proposal, which a
+// project may never have. An optional token above keeps its line alone,
+// since `{{paymentInstructions}}` shares its paragraph with the invoice link.
+export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = ["galleryReviewUrl", "proposalUrl"];
 
 // The most a steer for Draft with AI may say: the draft's prompt is sized
 // for it (src/app/api/admin/draft-email/route.ts).
@@ -99,6 +99,11 @@ export type EmailTemplate = {
   // For a booking's sessions alone (src/lib/bookings.ts): Compose lists it
   // only on one, and the send and Already sent refuse it on a one-off.
   bookingOnly?: boolean;
+  // The words a renamed template used before. The activity log keeps a
+  // template's name, an older email its subject and a project its follow-up
+  // note, so each stored one still reads as this template's (sentTemplates
+  // in src/lib/next-step.ts, planSendEffects in send-effects.ts).
+  formerly?: { name?: string; subject?: string; note?: string };
 };
 
 // The full set, ordered along the communication pipeline (new inquiry →
@@ -167,7 +172,7 @@ Julian`,
   },
   {
     id: "discovery-recap",
-    name: "Recap and proposal (after the call)",
+    name: "Recap and quote (after the call)",
     stage: "in-conversation",
     subject: "So good talking, {{firstName}}: your {{eventDate}} {{serviceNoun}}",
     body: `Hi {{firstName}},
@@ -196,20 +201,23 @@ Looking forward to hopefully being part of your day,
 Julian`,
     advancesTo: "proposal-sent",
     holdsDate: true,
-    followUp: { days: 6, note: "Follow up on the proposal" },
+    followUp: { days: 6, note: "Follow up on the quote" },
+    formerly: { name: "Recap and proposal (after the call)", note: "Follow up on the proposal" },
   },
   {
     id: "proposal",
-    name: "Proposal (no call)",
+    name: "Quote (no call)",
     stage: "proposal-sent",
-    subject: "Your proposal for {{projectName}}",
+    subject: "Your quote for {{projectName}}",
     body: `Hi {{firstName}},
 
-As promised, here's everything for {{projectName}} on {{eventDate}}:
-{{proposalUrl}}
+As promised, here are the details for {{projectName}} on {{eventDate}}.
 
 For what you described, I'd recommend {{packageName}} ({{packagePrice}}):
 {{packageInclusions}}
+
+Here's everything in full:
+{{proposalUrl}}
 
 To help you picture the day, have a look here too:
 {{sampleGalleryUrl}}
@@ -226,16 +234,23 @@ Let me know what you think!
 Julian`,
     advancesTo: "proposal-sent",
     holdsDate: true,
-    followUp: { days: 6, note: "Follow up on the proposal" },
+    followUp: { days: 6, note: "Follow up on the quote" },
+    formerly: {
+      name: "Proposal (no call)",
+      subject: "Your proposal for {{projectName}}",
+      note: "Follow up on the proposal",
+    },
   },
   {
     id: "proposal-follow-up",
-    name: "Proposal follow-up",
+    name: "Quote follow-up",
     stage: "proposal-sent",
-    subject: "Following up on your proposal",
+    subject: "Following up on your quote",
     body: `Hi {{firstName}},
 
-Just wanted to check that my proposal for {{projectName}} reached you, and see if any questions have come up. Here it is again:
+Just wanted to check that my last email about {{projectName}} reached you, and see if any questions have come up.
+
+Here it is again:
 {{proposalUrl}}
 
 Choosing a photographer takes time, so no rush at all. Your date is held for you until {{holdUntil}}. If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:
@@ -244,7 +259,12 @@ Choosing a photographer takes time, so no rush at all. Your date is held for you
 {{questionnaireNudge}}
 
 Julian`,
-    followUp: { days: 7, note: "Last check-in on the proposal" },
+    followUp: { days: 7, note: "Last check-in on the quote" },
+    formerly: {
+      name: "Proposal follow-up",
+      subject: "Following up on your proposal",
+      note: "Last check-in on the proposal",
+    },
   },
   {
     id: "contract-deposit",

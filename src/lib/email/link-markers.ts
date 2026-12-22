@@ -114,10 +114,10 @@ function swapWhole(text: string, from: string, to: string): string {
 }
 
 // The values fillTemplate fills with: each link token as its marker
-// ("[[proposal]]", or undefined with no usable address, so the template
-// shows "[proposalUrl]"), the questionnaire line with its marker (in place
-// of the address, if it holds that), and every other value through
-// withoutMarkers.
+// ("[[contract]]", or undefined with no usable address, so the template
+// shows "[contractUrl]" or leaves an optional paragraph out), the
+// questionnaire line with its marker (in place of the address, if it holds
+// that), and every other value through withoutMarkers.
 export function linkTokens(tokens: TokenSet): Record<string, string | undefined> {
   const links = tokenLinks(tokens);
   const questionnaire = links.find((l) => l.token === "questionnaireUrl");

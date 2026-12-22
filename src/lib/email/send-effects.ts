@@ -32,19 +32,24 @@ export type SendEffectsProject = {
   followUpNote?: string;
 };
 
-// The follow-up the call summary's first save sets.
-export const RECAP_FOLLOW_UP_NOTE = "Send the recap and proposal";
+// The follow-up the call summary's first save sets, and the note it set
+// before, which a project may still hold.
+export const RECAP_FOLLOW_UP_NOTE = "Send the recap, or the contract and invoice";
+const FORMER_RECAP_FOLLOW_UP_NOTE = "Send the recap and proposal";
 
 // The notes of the follow-ups the pipeline set before a status: the call
-// summary's, and those of templates for an earlier stage. A template that
-// settles them can tell them from one set by hand, or by a later stage.
+// summary's, and those of templates for an earlier stage, each in its words
+// now and before (`formerly`). A template that settles them can tell them
+// from one set by hand, or by a later stage.
 function earlierFollowUps(before: ClientStatus): Set<string> {
   const rank = statusRank(before);
   return new Set([
     RECAP_FOLLOW_UP_NOTE,
+    FORMER_RECAP_FOLLOW_UP_NOTE,
     ...EMAIL_TEMPLATES.flatMap((t) => {
       const r = statusRank(t.stage);
-      return t.followUp && r >= 0 && r < rank ? [t.followUp.note] : [];
+      if (!t.followUp || r < 0 || r >= rank) return [];
+      return [t.followUp.note, ...(t.formerly?.note ? [t.formerly.note] : [])];
     }),
   ]);
 }
@@ -89,7 +94,7 @@ const isClosed = (status?: string) =>
   CLIENT_STATUS_TERMINAL.includes(status as ClientStatus);
 
 // The day a project's date is held until: the hold that's running (today or
-// later), or the one a proposal sent today would start (today plus the
+// later), or the one a quote sent today would start (today plus the
 // service's hold days). A hold only applies before the date is being reserved,
 // so a project at "booked" or later, or a closed one, has none.
 export function heldUntil(

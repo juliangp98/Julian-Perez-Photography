@@ -283,7 +283,7 @@ function packageLine(record: ClientRecordSafe): string | undefined {
   return record.includedIn?.trim() ? `Included in ${record.includedIn.trim()}` : undefined;
 }
 
-// The plan and the project's facts at a glance. Before a proposal the plan
+// The plan and the project's facts at a glance. Before a quote the plan
 // isn't settled yet, so only the facts show; it goes by how far the project
 // has come, as the tracker does (a closed one by the last stage it reached).
 // Nothing at all when there's nothing to show.
