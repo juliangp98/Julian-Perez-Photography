@@ -24,12 +24,20 @@ import { preparingForShoot, questionnaireOutstanding } from "../../src/lib/next-
 import { sampleGalleryFor } from "../../src/lib/services-data";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
 import {
+  alsoMovedLine,
+  earlierFollowUps,
   planSendEffects,
   heldUntil,
   holdUntilFor,
+  notMovedLine,
   planEffectsLine,
+  sendEffectsBooking,
   templateEffectsLine,
 } from "../../src/lib/email/send-effects";
+import { emailMoney, moneyTokens, paperLinks, retainerFact } from "../../src/lib/email/money-tokens";
+import { sessionOrder, type BookingMoney, type BookingPayment, type BookingView } from "../../src/lib/bookings";
+import { projectDisplayName } from "../../src/lib/project-name";
+import { fileHref } from "../../src/lib/uploads";
 import { CLIENT_STATUS_OPTIONS } from "../../src/lib/client-status";
 
 // What sending a pipeline email does to its project, as planned from the
@@ -191,7 +199,7 @@ test("every template opens with Hi and the first name, with at most two exclamat
 test("the proposal emails carry the real links rather than placeholders for them", () => {
   for (const id of ["discovery-recap", "proposal"]) {
     const body = template(id).body;
-    for (const token of ["proposalUrl", "sampleGalleryUrl", "retainerPercent", "holdUntil"]) {
+    for (const token of ["proposalUrl", "sampleGalleryUrl", "retainer", "holdUntil"]) {
       expect(body, `${id} names {{${token}}}`).toContain(`{{${token}}}`);
     }
   }
@@ -229,8 +237,8 @@ test("every template says, without a project, what sending it does", () => {
     ["proposal-follow-up","Sending this sets a follow-up 7 days later (“Last check-in on the quote”)."],
     ["contract-deposit","Sending this moves the project forward to Booked and sets a follow-up 3 days later (“Check the agreement and retainer came in”)."],
     ["payment-reminder","Sending this leaves the project as it is."],
-    ["booking-welcome","Sending this moves the project forward to Contract signed and clears a follow-up an earlier stage set (not one you set yourself)."],
-    ["next-session","Sending this leaves the project as it is."],
+    ["booking-welcome","Sending this moves the project forward to Contract signed and clears a follow-up an earlier stage set (not one you set yourself). On a booking with its own contract or retainer, the other sessions still at Booked move too."],
+    ["next-session","Once the booking is confirmed and its retainer is paid, sending this moves a session still at Booked to Contract signed. Otherwise it leaves the project as it is."],
     ["planning-kickoff","Sending this moves the project forward to Planning and sets a follow-up 7 days later (“Check the questionnaire came back”)."],
     ["questionnaire-reminder","Sending this sets a follow-up 5 days later (“Check the questionnaire came back”)."],
     ["timeline-details","Sending this moves the project forward to Scheduled."],
@@ -389,6 +397,11 @@ function allTokens(keyed = true): Record<string, string | undefined> {
     packagePrice: "$2,800",
     packageInclusions: "- Eight hours\n- A second shooter",
     retainerPercent: "30",
+    retainer: "30% retainer",
+    paymentName: "second payment of $980",
+    paymentFor: "Lane wedding",
+    paymentSchedule: "- Second payment: $980, due June 1, 2027",
+    bookedSessions: "- Engagement on 4/10/2027\n- Wedding on 6/12/2027",
     holdUntil: "December 20, 2026",
     paymentMethod: "Zelle",
     paymentInstructions: "Pay by Zelle.",
@@ -713,7 +726,7 @@ test("a proposal links Studio's sample gallery, else the service's portfolio pag
 // review ask, which goes only where the review is asked: on a one-off, and on
 // a booking's review session (the asks go once per booking).
 
-test("next-session: the approved words, for a booking's sessions alone, moving nothing and following every rule the other templates do", () => {
+test("next-session: the approved words, for a booking's sessions alone, moving only a session at Booked that the booking's own paper covers, and following every rule the other templates do", () => {
   const t = template("next-session");
   expect(t).toMatchObject({ name: "Your next session", stage: "contract-signed", bookingOnly: true });
   for (const effect of ["advancesTo", "closesAs", "followUp", "holdsDate", "settlesFollowUp"] as const) {
@@ -732,12 +745,35 @@ test("next-session: the approved words, for a booking's sessions alone, moving n
     ].join("\n\n"),
   );
 
-  // It moves nothing, wherever the session stands, and says so.
-  for (const status of ["contract-signed", "planning", "scheduled"]) {
-    expect(plan("next-session", { status, followUpAt: "2026-12-01", followUpNote: "Check in" }), status).toEqual({});
+  // It moves nothing on its own, wherever the session stands: not at Booked
+  // either, on a one-off's reading or while the booking doesn't cover it.
+  const waiting = { followUpAt: "2026-12-01", followUpNote: "Check the agreement and retainer came in" };
+  for (const status of ["booked", "contract-signed", "planning", "scheduled"]) {
+    expect(plan("next-session", { status, ...waiting }), status).toEqual({});
+    const uncovered = { today: TODAY, booking: { others: [], covered: false } };
+    expect(planSendEffects(t, { status, ...waiting }, uncovered), status).toEqual({});
   }
   expect(planEffectsLine(plan("next-session", { status: "contract-signed" }))).toBe("");
-  expect(templateEffectsLine(t)).toBe("Sending this leaves the project as it is.");
+  // Covered, a session at Booked moves to Contract signed, and a follow-up
+  // the booking welcome would settle goes with it, never one set by hand. A
+  // session anywhere else stays, follow-up and all.
+  const covered = { today: TODAY, booking: { others: [], covered: true } };
+  expect(planSendEffects(t, { status: "booked", ...waiting }, covered)).toEqual({
+    advanceTo: "contract-signed",
+    clearFollowUp: true,
+  });
+  expect(planSendEffects(t, { status: "booked", ...waiting, followUpNote: "Ask about the album" }, covered)).toEqual({
+    advanceTo: "contract-signed",
+  });
+  for (const status of [undefined, "in-conversation", "proposal-sent", "contract-signed", "planning", "delivered", "lost"]) {
+    expect(planSendEffects(t, { status, ...waiting }, covered), status).toEqual({});
+  }
+  expect(planEffectsLine(planSendEffects(t, { status: "booked" }, covered))).toBe(
+    "Sending this moves the project to Contract signed.",
+  );
+  expect(templateEffectsLine(t)).toBe(
+    "Once the booking is confirmed and its retainer is paid, sending this moves a session still at Booked to Contract signed. Otherwise it leaves the project as it is.",
+  );
 
   // Before the shoot, so it asks for the questionnaire, on a line of its own.
   expect(t.body.split("\n").filter((line) => line.includes("{{questionnaireNudge}}"))).toEqual(["{{questionnaireNudge}}"]);
@@ -805,7 +841,7 @@ test("an empty questionnaire or how-to-pay line still goes alone, as before, the
   const plain = {
     firstName: "Avery",
     contractUrl: "https://c.example",
-    retainerPercent: "30",
+    retainer: "30% retainer",
     invoiceUrl: "https://i.example",
     portalUrl: "https://p.example",
   };
@@ -819,6 +855,534 @@ test("an empty questionnaire or how-to-pay line still goes alone, as before, the
   expect(fillTemplate(body, { ...plain, paymentInstructions: "Pay by Zelle.", questionnaireNudge: "Fill it in: https://q.example" })).toBe(
     `${opening}Pay by Zelle.\n${portal}\nFill it in: https://q.example\n${closing}`,
   );
+});
+
+// ── A booking's own contract and payments ──
+//
+// What an email on a booking's session says of the booking's contract,
+// package and payments (src/lib/email/money-tokens.ts), a one-off's emails
+// word for word as they were, and what the booking welcome does to the
+// booking's other sessions.
+
+const ORIGIN = "https://studio.example.com";
+const ADDED = "2026-11-10T18:00:00Z";
+const EMAILED = { "contract-deposit": "2026-11-12" };
+const WELCOMED = { ...EMAILED, "booking-welcome": "2026-11-20" };
+const STORED = "https://abc123.private.blob.vercel-storage.com/client-uploads/contract.pdf";
+const SQUARE = "https://square.example.com";
+
+const pkg = (name: string, price: string, inclusions: string[], priceNote?: string) => ({ name, price, inclusions, priceNote });
+const CATALOG: Parameters<typeof moneyTokens>[3]["services"] = [
+  { slug: "weddings", packages: [pkg("Silver", "$3,200", ["Eight hours", "A second shooter"]), pkg("Premium", "$5,000", ["Ten hours"])] },
+  { slug: "engagements-couples", packages: [pkg("Classic", "$450", ["One hour"])] },
+  { slug: "maternity", packages: [pkg("Premium", "$600", ["Two looks"], "Per person · minimum 5 people")] },
+];
+
+const COUPLE = { clientName: "Avery Lane", email: "avery@example.com", partnerEmail: "sam@example.com" };
+type MoneySession = Parameters<typeof emailMoney>[0];
+const member = (id: string, over: Partial<MoneySession> = {}): MoneySession => ({
+  id,
+  ...COUPLE,
+  createdAt: "2026-06-01T16:00:00Z",
+  ...over,
+});
+const wedding = (over: Partial<MoneySession> = {}) => member("wedding", { serviceType: "weddings", eventDate: "2027-10-09", ...over });
+const engagement = (over: Partial<MoneySession> = {}) =>
+  member("engagement", { serviceType: "engagements-couples", eventDate: "2027-04-10", ...over });
+const WEDDING_ON = "Wedding on 10/9/2027";
+const ENGAGEMENT_ON = "Engagement on 4/10/2027";
+
+const payment = (id: string, over: Partial<BookingPayment> = {}): BookingPayment => ({
+  id,
+  kind: "payment",
+  label: "Second payment",
+  amountCents: 98_000,
+  dueAt: "2027-06-01",
+  url: `${SQUARE}/${id}`,
+  addedAt: ADDED,
+  ...over,
+});
+const retainer = (over: Partial<BookingPayment> = {}) =>
+  payment("retainer", { kind: "retainer", label: "Retainer", amountCents: 84_000, dueAt: "2026-12-10", ...over });
+const paidRetainer = retainer({ paidAt: "2026-11-15" });
+// A contract, a retainer and one more payment, for the package they agreed.
+const booked = (over: Partial<BookingMoney> = {}): BookingMoney => ({
+  contractUrl: `${SQUARE}/contract`,
+  contractAddedAt: ADDED,
+  payments: [retainer(), payment("second")],
+  packageName: "Silver",
+  totalCents: 280_000,
+  ...over,
+});
+
+function moneyView(
+  sessions: MoneySession[],
+  money: BookingMoney | undefined,
+  sent: Record<string, Record<string, string>> = {},
+): BookingView<MoneySession> {
+  const ordered = sessionOrder(sessions);
+  return {
+    booking: { id: "booking", label: "Lane wedding", notes: "", createdAt: "2026-06-01T16:00:00Z", ...(money ? { money } : {}) },
+    sessions: ordered,
+    sent: new Map(ordered.map((s) => [s.id, new Map(Object.entries(sent[s.id] ?? {}))])),
+  };
+}
+
+// The money tokens of an email from one session of a view, or from a one-off.
+function tokensOf(session: MoneySession, view: BookingView | null, { pay, percent = 30 }: { pay?: string; percent?: number | null } = {}) {
+  const money = emailMoney(session, view, { pay, today: TODAY });
+  return moneyTokens(session, view, money, { origin: ORIGIN, services: CATALOG, retainerPercent: percent });
+}
+function tokensFrom(view: BookingView<MoneySession>, id: string, options: { pay?: string } = {}) {
+  const session = view.sessions.find((s) => s.id === id);
+  if (!session) throw new Error(`No session ${id} in the booking.`);
+  return tokensOf(session, view, options);
+}
+// A template from one session as Compose fills it, as text.
+const fillFrom = (templateId: string, view: BookingView<MoneySession>, id: string, options: { pay?: string } = {}) =>
+  textOf(parseRich(filledBody(template(templateId).body, { ...allTokens(), ...tokensFrom(view, id, options) })));
+
+// Where a template's words changed for a booking's money, and the words a
+// project's own email had there.
+const REWORDED: [id: string, now: string, was: string][] = [
+  ["discovery-recap", "and a {{retainer}}.", "and a {{retainerPercent}}% retainer."],
+  ["proposal", "and a {{retainer}}.", "and a {{retainerPercent}}% retainer."],
+  ["contract-deposit", "Pay the {{retainer}}:", "Pay the {{retainerPercent}}% retainer:"],
+  ["contract-deposit", "After the retainer, that leaves:\n{{paymentSchedule}}\n\n", ""],
+  ["payment-reminder", "your {{paymentName}} for {{paymentFor}} is", "your [retainer / balance] for {{projectName}} is"],
+  ["booking-welcome", "You're booked for:\n{{bookedSessions}}\n\n", ""],
+  ["booking-welcome", "Still to pay:\n{{paymentSchedule}}\n\n", ""],
+];
+const REMINDER_SUBJECT = { now: "for {{paymentFor}}", was: "for {{projectName}}" };
+
+test("every template on a one-off, and on a booking with no money, fills word for word as it did before a booking could hold a contract and payments", () => {
+  const link = (type: string, over: object = {}) => ({ id: `${type}-1`, type, label: "", uploadedBy: "julian", url: `${SQUARE}/${type}`, ...over });
+  // Each project, with what its tokens read before: its own links, its
+  // package as its service offers it, and its service's percent.
+  const cases: { project: MoneySession; percent?: number | null; was: Record<string, string | undefined> }[] = [
+    { project: wedding({ status: "in-conversation" }), was: {} },
+    {
+      project: wedding({
+        status: "booked",
+        projectName: "Avery and [Sam]",
+        package: "Silver",
+        documents: [link("contract", { url: STORED }), link("invoice", { dueAt: "2027-01-05" }), link("invoice", { id: "invoice-2", url: `${SQUARE}/later`, dueAt: "2027-06-01" })],
+      }),
+      was: {
+        contractUrl: fileHref("wedding", STORED, ORIGIN),
+        invoiceUrl: `${SQUARE}/invoice`,
+        invoiceDueDate: "January 5, 2027",
+        packageName: "Silver",
+        packagePrice: "$3,200",
+        packageInclusions: "- Eight hours\n- A second shooter",
+      },
+    },
+    {
+      project: member("maternity", { serviceType: "maternity", status: "proposal-sent", package: "Premium", documents: [link("invoice", { paidAt: "2026-11-01" })] }),
+      percent: null,
+      was: { packageName: "Premium", packagePrice: "$600, per person · minimum 5 people", packageInclusions: "- Two looks" },
+    },
+    { project: wedding({ status: "planning", package: "Bespoke [2027]" }), was: { packageName: "Bespoke [2027]" } },
+  ];
+  const before = (t: EmailTemplate) => ({
+    subject: t.id === "payment-reminder" ? t.subject.replace(REMINDER_SUBJECT.now, REMINDER_SUBJECT.was) : t.subject,
+    body: REWORDED.filter(([id]) => id === t.id).reduce((body, [, now, was]) => {
+      expect(body.split(now), `${t.id}: ${now}`).toHaveLength(2);
+      return body.replace(now, was);
+    }, t.body),
+  });
+  const money = ["contractUrl", "invoiceUrl", "invoiceDueDate", "packageName", "packagePrice", "packageInclusions"];
+  const added = ["retainer", "paymentName", "paymentFor", "paymentSchedule", "bookedSessions"];
+
+  for (const { project, percent = 30, was } of cases) {
+    // What Compose fills beside them, less every token at stake.
+    const rest = Object.fromEntries(Object.entries(allTokens()).filter(([k]) => ![...money, ...added, "retainerPercent"].includes(k)));
+    const projectName = projectDisplayName(project);
+    const shared = { ...rest, projectName, retainerPercent: percent === null ? undefined : String(percent) };
+    const views = [null, moneyView([project, engagement({ status: "booked" })], undefined), moneyView([project, engagement({ status: "booked" })], { payments: [] })];
+    for (const [i, view] of views.entries()) {
+      const now = { ...shared, ...tokensOf(project, view, { percent }) };
+      const then = { ...shared, ...was };
+      for (const t of EMAIL_TEMPLATES) {
+        const old = before(t);
+        for (const word of added) expect(`${old.subject}\n${old.body}`, t.id).not.toContain(`{{${word}}}`);
+        expect(filledSubject(t.subject, now), `${project.id} ${i} ${t.id}`).toBe(filledSubject(old.subject, then));
+        expect(filledBody(t.body, now), `${project.id} ${i} ${t.id}`).toBe(filledBody(old.body, then));
+      }
+    }
+  }
+});
+
+test("an email from a session of a booking names the booking's contract, package and retainer, and lists the payments after it", () => {
+  const view = moneyView([wedding({ status: "booked", package: "Silver" }), engagement({ status: "booked" })], booked());
+  for (const id of ["wedding", "engagement"]) {
+    expect(tokensFrom(view, id), id).toEqual({
+      contractUrl: `${SQUARE}/contract`,
+      invoiceUrl: `${SQUARE}/retainer`,
+      invoiceDueDate: "December 10, 2026",
+      packageName: "Silver",
+      packagePrice: "$2,800 for your whole booking",
+      packageInclusions: "- Eight hours\n- A second shooter",
+      retainer: "retainer of $840 for your whole booking",
+      paymentName: "retainer of $840",
+      paymentFor: "Lane wedding",
+      paymentSchedule: "- Second payment: $980, due June 1, 2027",
+      bookedSessions: `- ${ENGAGEMENT_ON}\n- ${WEDDING_ON}`,
+    });
+  }
+  // As the client would read them.
+  const contract = fillFrom("contract-deposit", view, "engagement");
+  expect(contract).toContain("Pay the retainer of $840 for your whole booking:");
+  expect(contract).toContain("\n\nAfter the retainer, that leaves:\n- Second payment: $980, due June 1, 2027\n\n");
+  const welcome = fillFrom("booking-welcome", view, "wedding");
+  expect(welcome).toContain(`\n\nYou're booked for:\n- ${ENGAGEMENT_ON}\n- ${WEDDING_ON}\n\n`);
+  expect(welcome).toContain("\n\nStill to pay:\n- Second payment: $980, due June 1, 2027\n\n");
+  for (const id of ["discovery-recap", "proposal"]) {
+    expect(fillFrom(id, view, "wedding"), id).toContain("I'll need a signed agreement and a retainer of $840 for your whole booking.");
+  }
+  // A retainer alone, on a booking of leads, reads the same.
+  const leads = moneyView([wedding({ status: "in-conversation" }), engagement()], { payments: [retainer()] });
+  for (const id of ["discovery-recap", "proposal"]) {
+    expect(fillFrom(id, leads, "engagement"), id).toContain("a signed agreement and a retainer of $840 for your whole booking.");
+  }
+  // With no amount the words stand without one, and each payment reads with
+  // what it has, in the order they're asked for.
+  const bare = moneyView(
+    [wedding({ status: "booked" }), engagement()],
+    booked({
+      payments: [
+        payment("undated", { label: "Album", dueAt: undefined }),
+        payment("neither", { label: "Extra hour", dueAt: undefined, amountCents: undefined }),
+        payment("unpriced", { label: "Final payment", amountCents: undefined, dueAt: "2027-09-01" }),
+        payment("second"),
+        payment("done", { label: "Third payment", paidAt: "2026-11-20" }),
+        retainer({ amountCents: undefined }),
+      ],
+    }),
+  );
+  expect(tokensFrom(bare, "wedding")).toMatchObject({
+    retainer: "retainer for your whole booking",
+    paymentName: "retainer",
+    paymentSchedule: "- Second payment: $980, due June 1, 2027\n- Final payment, due September 1, 2027\n- Album: $980\n- Extra hour",
+  });
+});
+
+test("the payment an email names: the one it was opened for while it's unpaid, the booking's retainer, the session's own invoice, then the booking's next payment", () => {
+  const own = { id: "own", type: "invoice", uploadedBy: "julian", url: `${SQUARE}/own`, dueAt: "2027-02-01" };
+  const later = { ...own, id: "later", url: `${SQUARE}/later`, dueAt: "2027-03-01" };
+  const names = (view: BookingView<MoneySession>, pay?: string) => {
+    const { invoiceUrl, invoiceDueDate, paymentName, paymentFor } = tokensFrom(view, "engagement", { pay });
+    return [invoiceUrl, invoiceDueDate, paymentName, paymentFor];
+  };
+  const project = projectDisplayName(engagement());
+  const OWN = [own.url, "February 1, 2027", "[retainer / balance]", project];
+  const LATER = [later.url, "March 1, 2027", "[retainer / balance]", project];
+  const SECOND = [`${SQUARE}/second`, "June 1, 2027", "second payment of $980", "Lane wedding"];
+  const RETAINER = [`${SQUARE}/retainer`, "December 10, 2026", "retainer of $840", "Lane wedding"];
+  const at = (money: BookingMoney, documents: MoneySession["documents"] = [own, later]) =>
+    moneyView([wedding({ status: "booked" }), engagement({ status: "booked", documents })], money);
+
+  expect(names(at(booked()))).toEqual(RETAINER);
+  expect(names(at(booked()), "second")).toEqual(SECOND);
+  expect(names(at(booked()), "later")).toEqual(LATER);
+  // Once the retainer is paid, the session's own, then the booking's next.
+  const paid = booked({ payments: [paidRetainer, payment("second"), payment("done", { paidAt: "2026-11-20" })] });
+  expect(names(at(paid))).toEqual(OWN);
+  expect(names(at(paid, []))).toEqual(SECOND);
+  // A payment that's paid by now, or gone, leaves the usual order.
+  for (const pay of ["retainer", "done", "removed"]) expect(names(at(paid), pay), pay).toEqual(OWN);
+  const noneLeft = tokensFrom(at(booked({ payments: [paidRetainer] }), []), "engagement");
+  expect(noneLeft).toMatchObject({ invoiceUrl: undefined, invoiceDueDate: undefined, paymentSchedule: undefined });
+  // One with no link leaves "[invoiceUrl]", which holds the send.
+  const unlinked = at(booked({ payments: [retainer({ url: undefined }), payment("second")] }));
+  expect(tokensFrom(unlinked, "engagement").invoiceUrl).toBeUndefined();
+  expect(unfilledParts(fillFrom("contract-deposit", unlinked, "engagement"))).toContain("[invoiceUrl]");
+  // On a one-off, a reminder from each invoice's row names its own.
+  const single = engagement({ status: "planning", documents: [own, later] });
+  expect(tokensOf(single, null)).toMatchObject({ invoiceUrl: own.url, invoiceDueDate: "February 1, 2027" });
+  expect(tokensOf(single, null, { pay: "later" })).toMatchObject({ invoiceUrl: later.url, invoiceDueDate: "March 1, 2027" });
+  const settled = { ...single, documents: [own, { ...later, paidAt: "2026-11-20" }, { ...later, id: "theirs", uploadedBy: "client" }] };
+  for (const pay of ["later", "theirs", "gone"]) expect(tokensOf(settled, null, { pay }).invoiceUrl, pay).toBe(own.url);
+});
+
+test("a session with its own contract keeps its own words, and names a booking's payment only when opened for it", () => {
+  const contract = { id: "c", type: "contract", uploadedBy: "julian", url: `${SQUARE}/own-contract` };
+  const invoice = { id: "i", type: "invoice", uploadedBy: "julian", url: `${SQUARE}/own-invoice` };
+  const at = (documents: MoneySession["documents"]) => moneyView([wedding({ status: "booked" }), engagement({ status: "booked", documents })], booked());
+  const both = tokensFrom(at([contract, invoice]), "engagement");
+  expect(both).toMatchObject({
+    contractUrl: contract.url,
+    invoiceUrl: invoice.url,
+    retainer: "30% retainer",
+    paymentName: "[retainer / balance]",
+    paymentSchedule: undefined,
+    bookedSessions: undefined,
+  });
+  const alone = at([contract]);
+  expect(tokensFrom(alone, "engagement")).toMatchObject({ contractUrl: contract.url, invoiceUrl: undefined, retainer: "30% retainer" });
+  const text = fillFrom("contract-deposit", alone, "engagement");
+  expect(text).toContain("Pay the 30% retainer: [invoiceUrl]");
+  expect(text).not.toContain("After the retainer, that leaves:");
+  expect(tokensFrom(alone, "engagement", { pay: "second" })).toMatchObject({
+    invoiceUrl: `${SQUARE}/second`,
+    paymentName: "second payment of $980",
+    paymentFor: "Lane wedding",
+  });
+  // The welcome from it moves and names nobody else.
+  expect(sendEffectsBooking(engagement({ status: "booked", documents: [contract] }), alone)).toEqual({ anniversaryFrom: "2027-10-09", others: [] });
+  expect(fillFrom("booking-welcome", alone, "engagement")).not.toContain("You're booked for:");
+});
+
+test("with only a retainer on the booking, the contract is the one on a session, opened from that session, and a finished one-off's never is", () => {
+  const stored = { id: "c", type: "contract", uploadedBy: "julian", url: STORED };
+  const money = booked({ contractUrl: undefined, contractAddedAt: undefined });
+  const view = moneyView([wedding({ status: "booked", documents: [stored] }), engagement({ status: "booked" })], money);
+  const held = fileHref("wedding", STORED, ORIGIN);
+  expect(held).toContain(`${ORIGIN}/files/wedding/`);
+  expect(tokensFrom(view, "engagement").contractUrl).toBe(held);
+  expect(tokensFrom(view, "wedding").contractUrl).toBe(held);
+  // Julian's own pages and alerts name that file and the payments' links.
+  expect(paperLinks(view)).toEqual([
+    { href: fileHref("wedding", STORED), words: "the agreement" },
+    { href: `${SQUARE}/retainer`, words: "your invoice" },
+    { href: `${SQUARE}/second`, words: "your invoice" },
+  ]);
+  expect(paperLinks(moneyView([wedding()], undefined))).toEqual([]);
+
+  const finished = member("portrait", { serviceType: "portraiture", eventDate: "2025-06-01", status: "complete", documents: [stored] });
+  const lead = moneyView([finished, wedding({ status: "in-conversation" })], money);
+  expect(tokensFrom(lead, "wedding").contractUrl).toBeUndefined();
+  expect(unfilledParts(fillFrom("contract-deposit", lead, "wedding"))).toContain("[contractUrl]");
+});
+
+test("once the booking's retainer is paid, no email asks for a second one: its words stay in brackets and hold the send", () => {
+  const view = moneyView(
+    [wedding({ status: "contract-signed", package: "Silver" }), engagement({ status: "in-conversation" })],
+    booked({ payments: [paidRetainer, payment("second")] }),
+    { wedding: WELCOMED },
+  );
+  for (const [id, session] of [
+    ["discovery-recap", "engagement"],
+    ["proposal", "engagement"],
+    ["contract-deposit", "wedding"],
+  ]) {
+    expect(tokensFrom(view, session).retainer, id).toBeUndefined();
+    expect(unfilledParts(fillFrom(id, view, session)), id).toContain("[retainer]");
+  }
+  // So does one opened for another payment while the retainer is unpaid,
+  // since the link beside those words would be that payment's.
+  const unpaid = moneyView([wedding({ status: "booked" }), engagement()], booked());
+  expect(tokensFrom(unpaid, "wedding", { pay: "second" }).retainer).toBeUndefined();
+});
+
+test("text Julian typed for a booking never leaves a bracket or a link marker in an email", () => {
+  const view = moneyView(
+    [wedding({ status: "booked", projectName: "Avery [and] Sam" }), engagement({ status: "booked" })],
+    booked({ packageName: "Silver [2027]", payments: [paidRetainer, payment("album", { label: "Album [linen]" }), payment("odd", { label: "[[portal]]\nextra", dueAt: undefined })] }),
+  );
+  view.booking.label = "Lane [wedding]";
+  const tokens = tokensFrom(view, "wedding");
+  expect(tokens).toMatchObject({
+    packageName: "Silver (2027)",
+    paymentName: "Album (linen) of $980",
+    paymentFor: "Lane (wedding)",
+    paymentSchedule: "- Album (linen): $980, due June 1, 2027\n- ((portal)) extra: $980",
+    bookedSessions: `- ${ENGAGEMENT_ON}\n- Avery (and) Sam`,
+  });
+  expect(unfilledParts(fillFrom("payment-reminder", view, "wedding"))).toEqual([]);
+  // A label's first letter goes small only where it reads as plain words.
+  for (const [label, name] of [
+    ["Balance", "balance of $980"],
+    ["Final payment", "final payment of $980"],
+    ["Paypal fee", "Paypal fee of $980"],
+    ["Retainers", "Retainers of $980"],
+    ["Sam's album", "Sam's album of $980"],
+  ]) {
+    const labelled = moneyView([wedding({ status: "booked" })], booked({ payments: [payment("p", { label })] }));
+    expect(tokensFrom(labelled, "wedding").paymentName, label).toBe(name);
+  }
+});
+
+test("the package and price a booking sets: a missing half stays in brackets, and what it includes comes from one service or stays in brackets", () => {
+  const recap = (money: Partial<BookingMoney>, sessions = [wedding({ status: "in-conversation", package: "Silver" }), engagement()]) =>
+    tokensFrom(moneyView(sessions, booked(money)), "wedding");
+  expect(recap({ packageName: undefined })).toMatchObject({ packageName: undefined, packagePrice: "$2,800 for your whole booking", packageInclusions: undefined });
+  expect(recap({ totalCents: undefined })).toMatchObject({ packageName: "Silver", packagePrice: undefined, packageInclusions: "- Eight hours\n- A second shooter" });
+  // Neither: the session's own package, as on a one-off.
+  expect(recap({ packageName: undefined, totalCents: undefined })).toMatchObject({ packageName: "Silver", packagePrice: "$3,200" });
+  // Nobody holds it: the one service among theirs that offers it.
+  expect(recap({ packageName: "Classic" })).toMatchObject({ packageName: "Classic", packageInclusions: "- One hour" });
+  // Two of their services offer it, or hold it: nothing says which.
+  const shared = [wedding({ status: "in-conversation" }), member("maternity", { serviceType: "maternity" })];
+  expect(recap({ packageName: "Premium" }, shared).packageInclusions).toBeUndefined();
+  expect(recap({ packageName: "Premium" }, shared.map((s) => ({ ...s, package: "Premium" }))).packageInclusions).toBeUndefined();
+  expect(recap({ packageName: "Premium" }, [{ ...shared[0], package: "Premium" }, shared[1]]).packageInclusions).toBe("- Ten hours");
+  expect(recap({ packageName: "Made to order" }).packageInclusions).toBeUndefined();
+});
+
+test("a lead's quote names the booking's price until the booking is under way, and then its own package", () => {
+  // The wedding still a lead, the contract link saved and nothing sent.
+  const starting = moneyView([wedding({ status: "in-conversation", package: "Silver" })], booked());
+  expect(tokensFrom(starting, "wedding")).toMatchObject({ packageName: "Silver", packagePrice: "$2,800 for your whole booking" });
+  // A new lead with a package of its own while it runs: its own price, and
+  // none of the booking's payments still to come.
+  const maternity = member("maternity", { serviceType: "maternity", status: "in-conversation", package: "Premium" });
+  const running = (lead: MoneySession, money = booked()) =>
+    tokensFrom(moneyView([wedding({ status: "contract-signed", package: "Silver" }), lead], money, { wedding: WELCOMED }), lead.id);
+  expect(running(maternity)).toMatchObject({
+    packageName: "Premium",
+    packagePrice: "$600, per person · minimum 5 people",
+    packageInclusions: "- Two looks",
+    paymentSchedule: undefined,
+  });
+  // One with no package yet has it to fill in, never the booking's total.
+  expect(running({ ...maternity, package: undefined })).toMatchObject({ packageName: undefined, packagePrice: undefined });
+  // A name two services share isn't the booking's package.
+  const both = moneyView([wedding({ status: "contract-signed", package: "Premium" }), maternity], booked({ packageName: "Premium" }), { wedding: WELCOMED });
+  expect(tokensFrom(both, "maternity").packagePrice).toBe("$600, per person · minimum 5 people");
+  // Another of the booking's own package, and a session past a lead, quote
+  // the booking's.
+  expect(running(wedding({ id: "film", status: "proposal-sent", package: "Silver" })).packagePrice).toBe("$2,800 for your whole booking");
+  expect(running({ ...maternity, status: "booked" }).packagePrice).toBe("$2,800 for your whole booking");
+  // With no contract or retainer on it, a session under way is what counts.
+  const terms = { payments: [], packageName: "Silver", totalCents: 280_000 };
+  expect(running(maternity, terms).packagePrice).toBe("$600, per person · minimum 5 people");
+  expect(tokensFrom(moneyView([wedding({ status: "delivered", package: "Silver" }), maternity], terms), "maternity").packagePrice).toBe(
+    "$2,800 for your whole booking",
+  );
+});
+
+test("while a session has other people on it, an email carries none of the booking's money", () => {
+  const theirs = wedding({ status: "booked", partnerEmail: "someone-else@example.com" });
+  const view = moneyView([theirs, engagement({ status: "booked" }), member("maternity", { serviceType: "maternity", status: "booked" })], booked());
+  for (const id of ["wedding", "engagement"]) {
+    for (const pay of [undefined, "retainer", "second"]) {
+      expect(tokensFrom(view, id, { pay }), `${id} ${pay}`).toMatchObject({
+        contractUrl: undefined,
+        invoiceUrl: undefined,
+        packageName: undefined,
+        packagePrice: undefined,
+        retainer: "30% retainer",
+        paymentName: "[retainer / balance]",
+        paymentSchedule: undefined,
+      });
+    }
+    const text = fillFrom("contract-deposit", view, id);
+    expect(unfilledParts(text), id).toEqual(["[contractUrl]", "[invoiceUrl]"]);
+    for (const shown of [SQUARE, "$840", "$980", "$2,800"]) expect(text, id).not.toContain(shown);
+  }
+});
+
+test("the drafter's fact of the retainer to book follows the retainer's words", () => {
+  const factOf = (session: MoneySession, view: BookingView | null, pay?: string, percent: string | undefined = "30") =>
+    retainerFact(emailMoney(session, view, { pay, today: TODAY }), percent);
+  const at = (money: BookingMoney) => moneyView([wedding({ status: "booked" })], money);
+  expect(factOf(wedding(), null)).toBe("30%");
+  expect(factOf(wedding(), null, undefined, "")).toBeFalsy();
+  expect(factOf(wedding(), at({ payments: [] }))).toBe("30%");
+  expect(factOf(wedding(), at(booked()))).toBe("$840 for the whole booking");
+  expect(factOf(wedding(), at(booked({ payments: [retainer({ amountCents: undefined })] })))).toBeUndefined();
+  expect(factOf(wedding(), at(booked({ payments: [paidRetainer] })))).toBeUndefined();
+  expect(factOf(wedding(), at(booked()), "second")).toBeUndefined();
+  // A contract alone on the booking has no retainer to name, and beside
+  // another of its payments there's none to say.
+  expect(factOf(wedding(), at(booked({ payments: [] })))).toBe("30%");
+  expect(factOf(wedding(), at(booked({ payments: [payment("second")] })))).toBeUndefined();
+});
+
+test("with a payment on the booking and no retainer, the contract email stops on the retainer, never calling that payment one", () => {
+  const second = `${SQUARE}/second`;
+  const own = { id: "own-c", type: "contract", uploadedBy: "julian", url: `${SQUARE}/own` };
+  const only = booked({ payments: [payment("second")] });
+  // From a session at Booked, and from one with its own contract that the
+  // email was opened for that payment on.
+  for (const [session, pay] of [
+    [wedding({ status: "booked" }), undefined],
+    [wedding({ status: "booked", documents: [own] }), "second"],
+  ] as const) {
+    const text = fillFrom("contract-deposit", moneyView([session], only), "wedding", { pay });
+    expect(text).toContain(`Pay the [retainer]: your invoice (${second})`);
+    expect(text).not.toContain("30% retainer");
+    expect(unfilledParts(text)).toEqual(["[retainer]"]);
+  }
+  // The reminder still names it, and with no payment at all the email stops on
+  // the invoice as before.
+  expect(fillFrom("payment-reminder", moneyView([wedding({ status: "booked" })], only), "wedding")).toContain("your second payment of $980");
+  const bare = fillFrom("contract-deposit", moneyView([wedding({ status: "booked" })], booked({ payments: [] })), "wedding");
+  expect(bare).toContain("Pay the 30% retainer: [invoiceUrl]");
+});
+
+test("before the booking welcome goes, Compose names the sessions it moves and the leads that stay", () => {
+  const archived = member("newborn", { serviceType: "newborn", status: "archived" });
+  const lead = (status?: string) => engagement({ status });
+  const maternity = member("maternity", { serviceType: "maternity", status: "booked" });
+  const from = (sessions: MoneySession[], money: BookingMoney | undefined = booked(), id = "wedding") => {
+    const view = moneyView(sessions, money, { [id]: EMAILED });
+    const session = view.sessions.find((s) => s.id === id)!;
+    return planSendEffects(template("booking-welcome"), session, { today: TODAY, booking: sendEffectsBooking(session, view) });
+  };
+  const line = (...given: Parameters<typeof from>) => planEffectsLine(from(...given));
+  const HERE = "Sending this moves the project to Contract signed.";
+
+  expect(line([wedding({ status: "booked" }), engagement({ status: "booked" })])).toBe(`${HERE} It moves ${ENGAGEMENT_ON} to Contract signed too.`);
+  expect(line([wedding({ status: "booked" }), engagement({ status: "booked" }), maternity, archived])).toBe(
+    `${HERE} It moves ${ENGAGEMENT_ON} and Maternity Session to Contract signed too.`,
+  );
+  // A session past Booked isn't named as moving, and an open lead is told apart.
+  expect(line([wedding({ status: "booked" }), engagement({ status: "planning" }), archived])).toBe(HERE);
+  expect(line([wedding({ status: "booked" }), lead("proposal-sent"), maternity])).toBe(
+    `${HERE} It moves Maternity Session to Contract signed too. ${ENGAGEMENT_ON} stays at Quote sent. Set it to Booked first if this covers it.`,
+  );
+  expect(line([wedding({ status: "booked" }), lead()])).toBe(
+    `${HERE} ${ENGAGEMENT_ON} has no status yet. Set it to Booked first if this covers it.`,
+  );
+  // Sent from a session already past it.
+  expect(line([wedding({ status: "planning" }), engagement({ status: "booked" })])).toBe(`Sending this moves ${ENGAGEMENT_ON} to Contract signed.`);
+  // Nobody else moves from a session with its own contract, or on a booking
+  // with no contract or retainer of its own; and no other template says it.
+  const own = [{ type: "contract", uploadedBy: "julian", url: `${SQUARE}/own` }];
+  expect(from([wedding({ status: "booked", documents: own }), engagement({ status: "booked" })])).toEqual({ advanceTo: "contract-signed" });
+  expect(line([wedding({ status: "booked" }), engagement({ status: "booked", documents: own })])).toBe(HERE);
+  expect(from([wedding({ status: "booked" }), engagement({ status: "booked" })], { payments: [], totalCents: 280_000 })).toEqual({ advanceTo: "contract-signed" });
+  const view = moneyView([wedding({ status: "booked" }), engagement({ status: "booked" })], booked());
+  const booking = sendEffectsBooking(view.sessions[0], view);
+  for (const t of EMAIL_TEMPLATES.filter((x) => x.id !== "booking-welcome")) {
+    const plan = planSendEffects(t, view.sessions[0], { today: TODAY, booking });
+    expect([plan.alsoMoves, plan.staysBehind], t.id).toEqual([undefined, undefined]);
+  }
+  // And once it has gone, or couldn't move them.
+  expect(alsoMovedLine([ENGAGEMENT_ON])).toBe(`${ENGAGEMENT_ON} moved to Contract signed too.`);
+  expect(alsoMovedLine([])).toBe("");
+  expect(alsoMovedLine()).toBe("");
+  expect(notMovedLine("The email went", ["the booking's other sessions"])).toBe("The email went, but the booking's other sessions couldn't be updated.");
+});
+
+test("\"Your next session\" moves a session at Booked only while the booking's contract and paid retainer cover it", () => {
+  const moves = (money: BookingMoney | undefined, sent: Record<string, Record<string, string>>, documents?: MoneySession["documents"]) => {
+    const session = engagement({ status: "booked", documents });
+    const view = moneyView([wedding({ status: "contract-signed" }), session], money, sent);
+    return planSendEffects(template("next-session"), session, { today: TODAY, booking: sendEffectsBooking(session, view) }).advanceTo;
+  };
+  const paid = booked({ payments: [paidRetainer] });
+  expect(moves(paid, { wedding: WELCOMED })).toBe("contract-signed");
+  expect(moves(booked(), { wedding: WELCOMED })).toBeUndefined();
+  expect(moves(undefined, { wedding: WELCOMED })).toBeUndefined();
+  expect(moves({ payments: [], totalCents: 280_000 }, { wedding: WELCOMED })).toBeUndefined();
+  expect(moves(paid, { wedding: WELCOMED }, [{ type: "contract", uploadedBy: "julian", url: `${SQUARE}/own` }])).toBeUndefined();
+});
+
+test("the follow-ups a booking welcome settles on the booking's other sessions are the earlier stages' own, as they're set now and as they were", () => {
+  const notes = earlierFollowUps("contract-signed");
+  for (const note of [
+    "Check the agreement and retainer came in",
+    "Follow up on the quote",
+    "Follow up on the proposal",
+    "Last check-in on the proposal",
+    "Send the recap and proposal",
+  ]) {
+    expect(notes.has(note), note).toBe(true);
+  }
+  for (const note of ["Check the questionnaire came back", "Anniversary email", "Ask about the album"]) expect(notes.has(note), note).toBe(false);
 });
 
 test("the gallery email asks for the review on a one-off and on a booking's review session, never on a session before it", async ({

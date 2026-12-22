@@ -44,8 +44,10 @@ export default defineConfig({
   // Sentry client bundle); warm requests are sub-second.
   timeout: 120_000,
   // The same headroom for what a page shows after an action, which can wait on
-  // a compile in dev; the production build in CI is quick.
-  expect: { timeout: CI ? 5_000 : 15_000 },
+  // a compile in dev. The production build in CI is quick but for the projects
+  // board, which draws every project: with the last half hour's test projects
+  // on it (2,400 after two runs), CI's runners take over 5 seconds.
+  expect: { timeout: CI ? 10_000 : 15_000 },
   // One worker: the fake providers keep one shared record of calls, and specs
   // assert on it. CI splits the suite across runners instead, each with its
   // own app and fakes, and hands each the spec files it runs in E2E_FILES

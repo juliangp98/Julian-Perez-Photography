@@ -1,13 +1,18 @@
 // A booking as one of its couple sees it in the portal: its name, a list of
 // its sessions and its messages to jump to, then one section per session in
-// session order, then the booking's messages. Each section (`session-<id>`,
-// named by its heading) holds the session's name, its date or "Date to be
-// set", the package that includes it, its status, and every piece of a
-// project's page (ProjectSections) for that session, read in the role the
-// person has on it: the client on one session can be the partner on
-// another. Every piece's id carries the session, its heading sits one level
-// below the session's, and its region's name ends with the session's name,
-// so no two of the page's regions share a name.
+// session order, then the booking's messages. When the booking has a contract
+// or payments of its own, they come first, in the list and on the page
+// (BookingPaperwork), and what they ask for is asked there once: a session's
+// section only points to it. Only a reader who owns every session has them
+// (`paperwork`); for anyone else the page reads as if there were none.
+//
+// Each section (`session-<id>`, named by its heading) holds the session's
+// name, its date or "Date to be set", the package that includes it, its
+// status, and every piece of a project's page (ProjectSections) for that
+// session, read in the role the person has on it: the client on one session
+// can be the partner on another. Every piece's id carries the session, its
+// heading sits one level below the session's, and its region's name ends
+// with the session's name, so no two of the page's regions share a name.
 //
 // One thread for the booking (bookingThreadItems): every session's rows,
 // each named after its time by its session when there are two or more, with
@@ -17,6 +22,7 @@
 // actions that leave the site. Server-rendered.
 
 import MessageThread from "@/components/messages/MessageThread";
+import BookingPaperwork, { PAPERWORK_TITLE } from "@/components/portal/BookingPaperwork";
 import ProjectSections, { MessagesSection, ViewerBanner } from "@/components/portal/ProjectSections";
 import { shownLabel } from "@/lib/client-status";
 import { formatEventDate } from "@/lib/field-format";
@@ -24,6 +30,7 @@ import type { BookingViewProps } from "@/lib/portal-view";
 
 export default function PortalBookingView({
   booking,
+  paperwork,
   sessions,
   currentId,
   items,
@@ -45,6 +52,13 @@ export default function PortalBookingView({
 
       <nav aria-label="On this page" className="mt-6">
         <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+          {paperwork && (
+            <li>
+              <a href="#payments" className="underline underline-offset-4 hover:text-accent">
+                {PAPERWORK_TITLE}
+              </a>
+            </li>
+          )}
           {sessions.map((s) => (
             <li key={s.record.id}>
               <a href={`#session-${s.record.id}`} className="underline underline-offset-4 hover:text-accent">
@@ -61,6 +75,8 @@ export default function PortalBookingView({
       </nav>
 
       <div className="mt-10 space-y-16">
+        {paperwork && <BookingPaperwork paperwork={paperwork} preview={preview} />}
+
         {sessions.map((s) => {
           const id = s.record.id;
           const includedIn = s.record.includedIn?.trim();
@@ -92,6 +108,7 @@ export default function PortalBookingView({
                 next={s.next}
                 holdUntil={s.holdUntil}
                 paymentLine={s.paymentLine}
+                payingAbove={!!paperwork?.payingBy}
                 questionnaireUrl={s.questionnaireUrl}
                 inquireUrl={s.inquireUrl}
                 dayOfContact={s.dayOfContact}

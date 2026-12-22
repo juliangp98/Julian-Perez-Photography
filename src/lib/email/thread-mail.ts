@@ -37,7 +37,7 @@ import {
 } from "../message-visibility";
 import { firstName } from "../project-name";
 import { isCouple, personFor, threadRecipients } from "../project-people";
-import { listOf } from "./send-effects";
+import { listOf } from "../field-format";
 import {
   addressOf,
   ALERT_FRAGMENTS,

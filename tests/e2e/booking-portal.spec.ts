@@ -10,29 +10,39 @@ import {
   stampedAddress,
   type NewProjectOptions,
 } from "./support/test-store";
-import { addSession, newBooking, readBooking, runBackfill, seedBundle } from "./support/bookings";
+import {
+  addSession,
+  bookingMoney,
+  callBookingFunction,
+  newBooking,
+  readBooking,
+  runBackfill,
+  seedBundle,
+} from "./support/bookings";
 import { OWNER, sentTo } from "./support/inbound";
 import { openRow, rowOn, textOf, thread } from "./support/thread";
 import { editor, noRichBox, richLinks, writeRich } from "./support/rich-text";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import { projectDisplayName, sessionName } from "../../src/lib/project-name";
-import { formatEventDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import type { BookingPayment } from "../../src/lib/bookings";
+import { formatEventDate, formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { fileHref } from "../../src/lib/uploads";
 import { CLIENT_STATUS_CLIENT_LABEL } from "../../src/lib/client-status";
-import { LINK_WORDS } from "../../src/lib/labels";
+import { BOOKING_PLANS, LINK_WORDS, paymentMethodLabel } from "../../src/lib/labels";
 import { serviceTitle } from "../../src/lib/services-data";
 
 // A booking as its couple meet it in the portal: one page for the booking
 // (/portal/bookings/<id>), with a section for each session they own, in
 // session order and named as the owner's pages name them, each piece of a
-// project's page inside it named for its session; the project address of a
-// session, which sends its owners to that section; sign-in, which lands on
-// the booking when every project a person owns is in it; the dashboard's
-// card for each booking; the owner's View as client; the booking's one
-// message box, filed on the session that's current when a message is sent;
-// a client or partner grouping their own open leads into a booking, or taking
-// one out (/api/portal/booking); and a second photographer, who never reads a
-// booking. Every test makes its own projects on its own addresses, its own
+// project's page inside it named for its session; the booking's own contract
+// and payments at the top of it, for whoever owns every session and no one
+// else; the project address of a session, which sends its owners to that
+// section; sign-in, which lands on the booking when every project a person
+// owns is in it; the dashboard's card for each booking; the owner's View as
+// client; the booking's one message box, filed on the session that's current
+// when a message is sent; a client or partner grouping their own open leads
+// into a booking, or taking one out (/api/portal/booking); and a second
+// photographer, who never reads a booking. Every test makes its own projects on its own addresses, its own
 // bookings through the owner's route (support/bookings.ts), and reads back
 // only its own rows and its own provider calls. The one backfill passes its
 // own group's id.
@@ -731,6 +741,472 @@ test.describe("the booking's message box", () => {
   });
 });
 
+// A payment on a booking, and its retainer, as the store holds them.
+const payment = (id: string, label: string, over: Partial<BookingPayment> = {}): BookingPayment => ({
+  id,
+  kind: "payment",
+  label,
+  addedAt: hoursAgo(1),
+  ...over,
+});
+const RETAINER_URL = "https://pay.example.com/booking-retainer";
+const retainer = (over: Partial<BookingPayment> = {}): BookingPayment =>
+  payment("retainer", "Retainer", { kind: "retainer", amountCents: 84_000, url: RETAINER_URL, ...over });
+const CONTRACT_URL = "https://sign.example.com/booking-contract";
+
+// The booking's own contract and payments at the top of its page, the one
+// thing they ask for next, and the step of a session.
+const PAPERWORK = "Contract and payments";
+const paperwork = (page: Page) => region(page, PAPERWORK);
+const paperworkStep = (page: Page) => region(page, "Next step for contract and payments");
+const stepOf = (page: Page, session: { name: string }) => region(page, `Next step for ${session.name}`);
+
+test.describe("a booking's own contract and payments on its page", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("they come first, on the page and in the list to jump to, and ask once: a session's section points up to them", async ({
+    adminRequest,
+    adminPage,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money page");
+    for (const s of [c.wedding, c.engagement]) await patchProject(s.id, { status: "booked" });
+    await patchProject(c.wedding.id, { payment_method: "zelle" });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    const [due, paid] = [daysFromNow(5), daysFromNow(-2)];
+    await bookingMoney(id, {
+      contract_url: CONTRACT_URL,
+      payments: [
+        retainer({ dueAt: due }),
+        payment("second", "Second payment", { amountCents: 98_000, paidAt: paid, url: "https://pay.example.com/second" }),
+        payment("extra", "Extra hour"),
+      ],
+      plan: "per-session",
+      package_name: "Silver",
+      total_cents: 280_000,
+      credit_cents: 30_000,
+      credit_note: "SENTINEL-NOTE from an earlier album",
+    });
+
+    const page = await portalPage(c.email);
+    await page.goto(`/portal/bookings/${id}`);
+    const jump = page.getByRole("navigation", { name: "On this page" }).getByRole("link");
+    await expect(jump).toHaveText([PAPERWORK, c.engagement.name, c.wedding.name, "Messages"]);
+    await expect(jump.first()).toHaveAttribute("href", "#payments");
+    expect(
+      await page.locator("#payments").evaluate((panel) =>
+        [...document.querySelectorAll('section[id^="session-"]')].every(
+          (s) => !!(panel.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING),
+        ),
+      ),
+    ).toBe(true);
+
+    // Headed as a session is, with everything in it a level below.
+    const panel = paperwork(page);
+    await expect(panel.getByRole("heading", { level: 2 })).toHaveText(PAPERWORK);
+    await expect(panel.getByRole("heading", { level: 3 })).toHaveText([
+      "Sign your contract and pay the retainer",
+      "Contract",
+      "Payments",
+    ]);
+    const step = paperworkStep(page);
+    await expect(step).toContainText(`The retainer is due ${formatHumanDate(due)}.`);
+    await expect(step).toContainText("Your dates are reserved once both are in.");
+    await expect(step.getByRole("link", { name: "Sign the contract" })).toHaveAttribute("href", CONTRACT_URL);
+    await expect(step.getByRole("link", { name: "Pay the retainer" })).toHaveAttribute("href", RETAINER_URL);
+
+    // What they booked, the contract, and each payment by its name.
+    for (const words of ["Silver", "$2,800", "$300", paymentMethodLabel("zelle")]) {
+      await expect(panel.getByText(words, { exact: true })).toBeVisible();
+    }
+    await expect(panel.getByRole("link", { name: "Your contract" })).toHaveAttribute("href", CONTRACT_URL);
+    const rows = panel.getByRole("listitem");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(1)).toContainText(`$840 · Due ${formatHumanDate(due)}`);
+    await expect(rows.nth(2).getByRole("link", { name: /^Second payment/ })).toHaveAttribute(
+      "href",
+      "https://pay.example.com/second",
+    );
+    await expect(rows.nth(2)).toContainText(`$980 · Paid ${formatHumanDate(paid)}`);
+    // With no invoice yet it's listed all the same, with nothing to open.
+    await expect(rows.nth(3)).toContainText("Extra hour");
+    await expect(rows.nth(3)).toContainText("Not paid yet");
+    await expect(rows.nth(3).getByRole("link")).toHaveCount(0);
+    await expect(panel.getByText("Each session is invoiced on its own, in its section below.", { exact: true })).toBeVisible();
+
+    // The ask is on the page once; each section's step goes up to it.
+    await expect(page.getByRole("link", { name: "Sign the contract" })).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Pay the retainer" })).toHaveCount(1);
+    for (const s of [c.engagement, c.wedding]) {
+      const own = stepOf(page, s);
+      await expect(own.getByRole("heading", { name: "Reserving your date" })).toBeVisible();
+      await expect(own).toContainText("Your contract and retainer are at the top of this page.");
+      await expect(own.getByRole("link")).toHaveText(["Go to contract and payments"]);
+    }
+    await stepOf(page, c.wedding).getByRole("link").click();
+    await expect(page).toHaveURL(/#payments$/);
+    await expect(panel.getByRole("heading", { level: 2 })).toBeInViewport();
+    const names = await regionNames(page);
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+
+    // The thread has the contract and the payment, on no session.
+    const messages = region(page, "Messages");
+    await expect(messages.getByText("I shared Contract", { exact: true })).toBeVisible();
+    await expect(messages.getByText("Invoice paid: Second payment", { exact: true })).toBeVisible();
+
+    // The credit's note is Julian's alone, and so are the plan's name and
+    // what's left of the total ($2,800 less the $300 credit and the $980 paid).
+    const html = await page.content();
+    for (const kept of ["SENTINEL-NOTE", ...BOOKING_PLANS.map((p) => p.label), "$1,520"]) {
+      expect(html, kept).not.toContain(kept);
+    }
+
+    // View as client draws the same, less the button that stays on the page.
+    await adminPage.goto(`/admin/projects/${c.wedding.id}/client`);
+    await expect(paperworkStep(adminPage).getByRole("link", { name: "Sign the contract" })).toHaveAttribute("href", CONTRACT_URL);
+    await expect(paperwork(adminPage).getByRole("listitem")).toHaveCount(4);
+    await expect(stepOf(adminPage, c.wedding).getByRole("heading", { name: "Reserving your date" })).toBeVisible();
+    await expect(adminPage.getByRole("link", { name: "Go to contract and payments" })).toHaveCount(0);
+    expect(await adminPage.content()).not.toContain("SENTINEL-NOTE");
+  });
+
+  test("a total alone, or payments and a credit, beside a wedding that holds its own contract and retainer: the facts, and the wedding does the asking", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money facts");
+    await patchProject(c.wedding.id, {
+      status: "booked",
+      documents: [
+        { id: "c", type: "contract", label: "Contract", url: "https://sign.example.com/wedding", uploadedBy: "julian" },
+        { id: "i", type: "invoice", label: "Retainer", url: "https://pay.example.com/wedding", uploadedBy: "julian" },
+      ],
+    });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, { total_cents: 280_000 });
+    const page = await portalPage(c.email);
+    const wedding = stepOf(page, c.wedding);
+
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperwork(page).getByText("$2,800", { exact: true })).toBeVisible();
+    await expect(paperwork(page).getByRole("heading", { level: 3 })).toHaveCount(0);
+    await expect(paperworkStep(page)).toHaveCount(0);
+    await expect(wedding.getByRole("link", { name: "Sign the contract" })).toHaveAttribute(
+      "href",
+      "https://sign.example.com/wedding",
+    );
+
+    const due = daysFromNow(20);
+    await bookingMoney(id, {
+      total_cents: null,
+      credit_cents: 30_000,
+      payments: [payment("second", "Second payment", { amountCents: 98_000, dueAt: due, url: "https://pay.example.com/second" })],
+    });
+    await page.reload();
+    await expect(paperwork(page).getByText("$300", { exact: true })).toBeVisible();
+    await expect(paperworkStep(page).getByRole("heading", { name: "Your next payment" })).toBeVisible();
+    await expect(paperworkStep(page)).toContainText(`Second payment, $980, is due ${formatHumanDate(due)}.`);
+    await expect(paperworkStep(page).getByRole("link")).toHaveText(["Pay the invoice"]);
+    await expect(paperwork(page).getByRole("heading", { level: 3, name: "Contract", exact: true })).toHaveCount(0);
+    await expect(wedding.getByRole("link", { name: "Pay the retainer" })).toBeVisible();
+  });
+
+  test("with every session a lead, the contract is asked for at the top and no section promises one; taken off, the promise is back and nothing is asked", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money leads");
+    for (const s of [c.wedding, c.engagement]) await patchProject(s.id, { status: "in-conversation" });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, { contract_url: CONTRACT_URL, package_name: "Silver" });
+    const promise = "When you're ready to book, I'll send your contract and the invoice for the retainer.";
+    const page = await portalPage(c.email);
+
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperworkStep(page).getByRole("heading", { name: "Sign your contract", exact: true })).toBeVisible();
+    for (const s of [c.engagement, c.wedding]) {
+      await expect(stepOf(page, s).getByRole("heading", { name: "We're working out the details" })).toBeVisible();
+    }
+    await expect(page.getByText(promise)).toHaveCount(0);
+
+    await bookingMoney(id, { contract_url: null, contract_added_at: null });
+    await page.reload();
+    await expect(paperwork(page).getByText("Silver", { exact: true })).toBeVisible();
+    await expect(paperworkStep(page)).toHaveCount(0);
+    await expect(page.getByText(promise)).toHaveCount(2);
+  });
+
+  test("a retainer alone while every session is a lead, and a payment left open once every session closed: listed, never asked for", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money unasked");
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, { payments: [retainer({ dueAt: daysFromNow(5) })] });
+    const page = await portalPage(c.email);
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperwork(page).getByRole("link", { name: /^Retainer/ })).toHaveAttribute("href", RETAINER_URL);
+    await expect(paperworkStep(page)).toHaveCount(0);
+
+    await patchProject(c.wedding.id, { status: "archived" });
+    await patchProject(c.engagement.id, { status: "lost" });
+    await bookingMoney(id, {
+      contract_url: CONTRACT_URL,
+      payments: [payment("late", "Balance", { dueAt: daysFromNow(-9), url: "https://pay.example.com/balance" })],
+    });
+    await page.reload();
+    await expect(paperwork(page).getByRole("link", { name: /^Balance/ })).toBeVisible();
+    await expect(paperwork(page).getByRole("link", { name: "Your contract" })).toHaveAttribute("href", CONTRACT_URL);
+    await expect(paperworkStep(page)).toHaveCount(0);
+  });
+
+  test("the payment asked for is the first that can be paid now: never one with no link, an undated one before a far-off one, an overdue one as overdue", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money next");
+    for (const s of [c.wedding, c.engagement]) await patchProject(s.id, { status: "contract-signed" });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    const late = daysFromNow(-3);
+    const second = (over: Partial<BookingPayment>) => payment("second", "Second payment", { amountCents: 98_000, ...over });
+    await bookingMoney(id, { payments: [second({ dueAt: late })] });
+    const page = await portalPage(c.email);
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperwork(page).getByRole("listitem")).toContainText(`$980 · Due ${formatHumanDate(late)}`);
+    await expect(paperworkStep(page)).toHaveCount(0);
+
+    await bookingMoney(id, {
+      payments: [
+        second({ dueAt: daysFromNow(120), url: "https://pay.example.com/second" }),
+        payment("extra", "Extra hour", { amountCents: 40_000, url: "https://pay.example.com/extra" }),
+      ],
+    });
+    await page.reload();
+    await expect(paperworkStep(page).getByRole("heading", { name: "Your next payment" })).toBeVisible();
+    await expect(paperworkStep(page)).toContainText("Extra hour, $400, is ready to pay.");
+    await expect(paperworkStep(page).getByRole("link", { name: "Pay the invoice" })).toHaveAttribute(
+      "href",
+      "https://pay.example.com/extra",
+    );
+
+    await bookingMoney(id, { payments: [second({ dueAt: late, url: "https://pay.example.com/second" })] });
+    await page.reload();
+    await expect(paperworkStep(page).getByRole("heading", { name: "A payment is overdue" })).toBeVisible();
+    await expect(paperworkStep(page)).toContainText(`Second payment, $980, was due ${formatHumanDate(late)}.`);
+  });
+
+  test("how it's paid, alone, draws nothing: the page reads as it does with no money", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money plan alone");
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, { plan: "total" });
+    const page = await portalPage(c.email);
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(page.getByRole("navigation", { name: "On this page" }).getByRole("link")).toHaveText([
+      c.engagement.name,
+      c.wedding.name,
+      "Messages",
+    ]);
+    await expect(page.locator("#payments")).toHaveCount(0);
+  });
+
+  test("the couple's one way to pay is said at the top for every session; two ways stay with their sessions", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money method");
+    await patchProject(c.wedding.id, { payment_method: "zelle" });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, { total_cents: 280_000 });
+    const page = await portalPage(c.email);
+    const glance = (s: { name: string }) => region(page, `At a glance for ${s.name}`);
+
+    // The engagement has none, so Zelle is the only one.
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperwork(page).getByText("Paying by", { exact: true })).toBeVisible();
+    await expect(paperwork(page).getByText(paymentMethodLabel("zelle"), { exact: true })).toBeVisible();
+    await expect(page.getByText("Paying by", { exact: true })).toHaveCount(1);
+
+    await patchProject(c.engagement.id, { payment_method: "cash" });
+    await page.reload();
+    await expect(paperwork(page).getByText("$2,800", { exact: true })).toBeVisible();
+    await expect(paperwork(page).getByText("Paying by", { exact: true })).toHaveCount(0);
+    await expect(glance(c.wedding).getByText(paymentMethodLabel("zelle"), { exact: true })).toBeVisible();
+    await expect(glance(c.engagement).getByText(paymentMethodLabel("cash"), { exact: true })).toBeVisible();
+  });
+
+  test("a contract that's a PDF on one session opens from the top through that session, and once the retainer is in no section asks for anything", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money pdf");
+    for (const s of [c.wedding, c.engagement]) await patchProject(s.id, { status: "booked" });
+    const file = uniqueFile("portal/", "contract.pdf");
+    await patchProject(c.wedding.id, {
+      documents: [{ id: "c", type: "contract", label: "Contract", url: file, uploadedBy: "julian" }],
+    });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, { payments: [retainer()] });
+    const page = await portalPage(c.email);
+
+    await page.goto(`/portal/bookings/${id}`);
+    const opens = fileHref(c.wedding.id, file);
+    await expect(paperworkStep(page).getByRole("link", { name: "Sign the contract" })).toHaveAttribute("href", opens);
+    await expect(paperwork(page).getByRole("link", { name: "Your contract" })).toHaveAttribute("href", opens);
+    await expect(stepOf(page, c.engagement).getByRole("heading", { name: "Reserving your date" })).toBeVisible();
+
+    await bookingMoney(id, { payments: [retainer({ paidAt: studioToday() })] });
+    await page.reload();
+    await expect(paperworkStep(page)).toContainText("Thank you. Your booking confirmation is on its way.");
+    for (const s of [c.engagement, c.wedding]) {
+      const own = stepOf(page, s);
+      await expect(own.getByRole("heading", { name: "Your retainer is in" })).toBeVisible();
+      await expect(own).toContainText("It covers this session too. I'll confirm it by email.");
+      await expect(own.getByRole("link")).toHaveCount(0);
+    }
+  });
+
+  test("a session set to Booked after the booking welcome went reads that the retainer covers it, and asks for nothing", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money late booked");
+    await patchProject(c.wedding.id, { status: "booked" });
+    await patchProject(c.engagement.id, { status: "in-conversation" });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, {
+      contract_url: CONTRACT_URL,
+      contract_added_at: hoursAgo(2),
+      payments: [retainer({ paidAt: studioToday() })],
+    });
+    const noted = await adminRequest.post("/api/admin/update", { data: { id: c.wedding.id, sent: "booking-welcome" } });
+    expect(noted.status()).toBe(200);
+    await patchProject(c.engagement.id, { status: "booked" });
+
+    const page = await portalPage(c.email);
+    await page.goto(`/portal/bookings/${id}`);
+    const own = stepOf(page, c.engagement);
+    await expect(own.getByRole("heading", { name: "Your retainer is in" })).toBeVisible();
+    await expect(own).toContainText("It covers this session too. I'll confirm it by email.");
+    await expect(own.getByRole("link")).toHaveCount(0);
+    await expect(paperworkStep(page)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Sign the contract" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Pay the retainer" })).toHaveCount(0);
+  });
+
+  test("whoever owns only some of the sessions sees no contract, payment or amount, and the page and the list read each session by its own paperwork", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money pair broken");
+    // Planning, with the booking's contract and retainer still open.
+    await patchProject(c.wedding.id, { status: "planning" });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, {
+      contract_url: CONTRACT_URL,
+      payments: [
+        retainer({ amountCents: 184_000, dueAt: daysFromNow(5) }),
+        payment("second", "SENTINEL-PAYMENT", { amountCents: 198_700, paidAt: daysFromNow(-1), url: "https://pay.example.com/second" }),
+      ],
+      package_name: "SENTINEL-PACKAGE",
+      total_cents: 281_300,
+      credit_cents: 130_900,
+    });
+    await patchProject(c.engagement.id, { partner_email: stampedAddress("booking money pair other") });
+    const line = (page: Page) => page.locator(`a[href="/portal/bookings/${id}#session-${c.wedding.id}"]`);
+
+    let page = await portalPage(c.partner);
+    for (const address of [`/portal/bookings/${id}`, "/portal/dashboard"]) {
+      await page.goto(address);
+      const html = await page.content();
+      for (const kept of ["SENTINEL-", CONTRACT_URL, "pay.example.com", "$1,840", "$1,987", "$2,813", "$1,309"]) {
+        expect(html, `${kept} on ${address}`).not.toContain(kept);
+      }
+    }
+    await expect(line(page)).toContainText(CLIENT_STATUS_CLIENT_LABEL.planning);
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(page.locator("#payments")).toHaveCount(0);
+    await expect(sectionOf(page, c.wedding.id)).toContainText(CLIENT_STATUS_CLIENT_LABEL.planning);
+    await expect(page.getByText("I shared Contract")).toHaveCount(0);
+
+    // The client still owns both, so the booking's paperwork is theirs to
+    // read, and the wedding is still being reserved in both places.
+    page = await portalPage(c.email);
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperworkStep(page).getByRole("link", { name: "Sign the contract" })).toBeVisible();
+    await expect(sectionOf(page, c.wedding.id)).toContainText(CLIENT_STATUS_CLIENT_LABEL.booked);
+    await page.goto("/portal/dashboard");
+    await expect(line(page)).toContainText(CLIENT_STATUS_CLIENT_LABEL.booked);
+
+    // With the contract on the wedding instead, the top of the page follows
+    // the session that has it, though the engagement comes first.
+    await bookingMoney(id, { contract_url: null });
+    await patchProject(c.engagement.id, { status: "booked" });
+    await patchProject(c.wedding.id, {
+      status: "booked",
+      documents: [{ id: "c1", type: "contract", label: "Contract", url: "https://sign.example.com/on-the-wedding", uploadedBy: "julian" }],
+    });
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperworkStep(page).getByRole("link", { name: "Sign the contract" })).toHaveAttribute(
+      "href",
+      "https://sign.example.com/on-the-wedding",
+    );
+  });
+
+  test("a session put straight into Planning is asked for the overdue payment, and one that stood at Booked for what its reservation still needs", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money straight to planning");
+    await patchProject(c.wedding.id, { status: "planning" });
+    const id = await newBooking(adminRequest, [c.wedding], LABEL);
+    await bookingMoney(id, {
+      contract_url: CONTRACT_URL,
+      contract_added_at: hoursAgo(1),
+      payments: [payment("second", "Second payment", { amountCents: 98_000, dueAt: daysFromNow(-2), url: "https://pay.example.com/second" })],
+    });
+    const page = await portalPage(c.email);
+    await page.goto(`/portal/bookings/${id}`);
+    await expect(paperworkStep(page)).toContainText("A payment is overdue");
+    await expect(paperworkStep(page).getByRole("link", { name: "Pay the invoice" })).toHaveAttribute("href", "https://pay.example.com/second");
+
+    await patchProject(c.wedding.id, { status_history: [{ status: "booked", changedAt: hoursAgo(3) }, { status: "planning", changedAt: hoursAgo(2) }] });
+    await page.reload();
+    await expect(paperworkStep(page)).toContainText("The invoice for the retainer is on its way");
+    await expect(paperworkStep(page).getByRole("link", { name: "Sign the contract" })).toBeVisible();
+  });
+
+  test("a second photographer on a session gets no payment, amount or link of the booking's", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "money shooter");
+    await patchProject(c.wedding.id, { status: "booked" });
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    await bookingMoney(id, {
+      contract_url: CONTRACT_URL,
+      payments: [retainer({ label: "SENTINEL-RETAINER", amountCents: 184_000 })],
+      package_name: "SENTINEL-PACKAGE",
+      total_cents: 281_300,
+    });
+    const second = stampedAddress("booking money shooter");
+    const shared = await adminRequest.post("/api/admin/collaborators", {
+      data: { action: "add", projectId: c.wedding.id, email: second, sendInvite: false },
+    });
+    expect(shared.status()).toBe(200);
+    const page = await portalPage(second);
+    for (const address of [`/portal/projects/${c.wedding.id}`, "/portal/dashboard"]) {
+      await page.goto(address);
+      const html = await page.content();
+      for (const kept of ["SENTINEL-", CONTRACT_URL, RETAINER_URL, "$1,840", "$2,813"]) {
+        expect(html, `${kept} on ${address}`).not.toContain(kept);
+      }
+    }
+  });
+});
+
 test.describe("a session's project address, sign-in and the dashboard", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
@@ -1019,6 +1495,42 @@ test.describe("grouping in the portal", () => {
       expect(await groupOf(p.id), p.name).toEqual({ bundle_id: null, bundle_label: null });
     }
     for (const p of [inBooked, beside]) expect((await groupOf(p.id)).bundle_id).toBe(theirs);
+  });
+
+  test("a booking of leads with only a plan on it can't be grouped from here: 422, it isn't offered, and the write refuses it under its own lock", async ({
+    adminRequest,
+    portalRequest,
+    portalPage,
+  }) => {
+    const c = await couple(adminRequest, "group money");
+    const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
+    const loose = await newProject(adminRequest, "group money family", {
+      email: c.email,
+      serviceType: "family-portraits",
+      partner: { email: c.partner, name: "Sam Lane" },
+    });
+    await bookingMoney(id, { plan: "total" });
+    const client = await portalRequest(c.email);
+    for (const data of [
+      { action: "join", projectIds: [loose.id, c.wedding.id] },
+      { action: "leave", projectId: c.engagement.id },
+    ]) {
+      const res = await group(client, data);
+      expect(res.status(), data.action).toBe(422);
+      expect(await res.json()).toEqual({ error: NOT_GROUPABLE });
+    }
+    // Money added between the route's read and its write.
+    expect(await callBookingFunction("join_booking_as_client", { p_booking: id, p_ids: [loose.id] })).toEqual([
+      { outcome: "money", booking_id: id },
+    ]);
+    expect(await groupOf(loose.id)).toEqual({ bundle_id: null, bundle_label: null });
+    for (const s of [c.wedding, c.engagement]) expect((await groupOf(s.id)).bundle_id).toBe(id);
+
+    const page = await portalPage(c.email);
+    await page.goto("/portal/dashboard");
+    await expect(page.getByRole("article", { name: LABEL })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Take out / })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Group your projects" })).toHaveCount(0);
   });
 
   test("projects in two bookings can't be grouped: 422, and each stays in its own", async ({

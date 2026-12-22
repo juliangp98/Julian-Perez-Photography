@@ -1,7 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type Fakes } from "./support/fixtures";
-import { addSession, callBookingFunction, newBooking, readBooking, runBackfill, seedBundle } from "./support/bookings";
+import {
+  addSession,
+  bookingMoney,
+  callBookingFunction,
+  engagementAndWedding,
+  linkProjects,
+  newBooking,
+  readBooking,
+  runBackfill,
+  seedBundle,
+  takeOut,
+  type MoneyColumns,
+} from "./support/bookings";
 import { newProject, patchProject, readProject, seedPeople, stampedAddress, testStore } from "./support/test-store";
 import { openComposeBar } from "./support/thread";
 import {
@@ -12,13 +24,18 @@ import {
   bookingAsks,
   bookingCovered,
   bookingPair,
+  bookingPaper,
   bookingStepContext,
   currentSession,
   holdTarget,
   reviewSession,
   sameBooking,
+  sessionLive,
   sessionOrder,
+  sessionUnderway,
   waitingOn,
+  type BookingMoney,
+  type BookingPayment,
   type BookingSession,
   type BookingView,
 } from "../../src/lib/bookings";
@@ -30,8 +47,17 @@ import {
   planSendEffects,
   sendEffectsBooking,
 } from "../../src/lib/email/send-effects";
-import { shiftDay, studioToday } from "../../src/lib/field-format";
-import { notedAsSent, ownerNextStep, sentTemplates, type NextStep } from "../../src/lib/next-step";
+import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import {
+  clientNextStep,
+  clientPaymentsStep,
+  notedAsSent,
+  ownerNextStep,
+  sentTemplates,
+  type ClientStepProject,
+  type NextStep,
+} from "../../src/lib/next-step";
+import { paperworkChecks } from "../../src/lib/paperwork-checks";
 import { projectDisplayName, sessionName, sessionNames } from "../../src/lib/project-name";
 import { PEOPLE_REFUSALS } from "../../src/lib/project-people";
 import { todayRows } from "../../src/lib/today";
@@ -43,7 +69,8 @@ import { todayRows } from "../../src/lib/today";
 // - the rules, worked out from sessions alone: session order and names, the
 //   current session, the review session and what it waits on, coverage, the
 //   asks across a booking, its anniversary, the pair, where held answers go,
-//   and the owner's next step on a session;
+//   and the owner's next step on a session, the checklist and the client's
+//   steps with them, on a booking with its own contract and payments too;
 // - the SQL functions and the backfill on the test store, called with the
 //   service role through support/bookings.ts;
 // - the owner's booking route, its refusals, and the bundle routes it retired;
@@ -535,6 +562,704 @@ test("an ask from before the booking doesn't count; one noted as sent after the 
   view = viewOf(sessions, { w: Object.fromEntries(own) });
   expect(stepOn(view, "w", AFTER).title).toBe("Ask for a referral");
   expect(bookingStepContext(view.sessions[0], view).review.asked).toBe(true);
+});
+
+// ── The steps on a booking's own contract, retainer and payments ──
+
+const MONEY_ADDED = noon("2026-06-05");
+const retainerOn = (over: Partial<BookingPayment> = {}): BookingPayment => ({
+  id: "r1",
+  kind: "retainer",
+  label: "Retainer",
+  amountCents: 84_000,
+  url: "https://sq.example/r",
+  dueAt: "2026-07-05",
+  addedAt: MONEY_ADDED,
+  ...over,
+});
+const paymentOn = (over: Partial<BookingPayment> = {}): BookingPayment => ({
+  id: "p2",
+  kind: "payment",
+  label: "Second payment",
+  amountCents: 98_000,
+  url: "https://sq.example/p2",
+  dueAt: "2027-09-01",
+  addedAt: MONEY_ADDED,
+  ...over,
+});
+const PAID_RETAINER = retainerOn({ paidAt: "2026-06-10" });
+// The contract link and the retainer, both on the booking.
+const both = (over: Partial<BookingMoney> = {}): BookingMoney => ({
+  contractUrl: "https://sq.example/c",
+  contractAddedAt: MONEY_ADDED,
+  payments: [retainerOn()],
+  ...over,
+});
+const moneyView = (sessions: BookingSession[], money: BookingMoney, sent: Sent = {}): BookingView => {
+  const view = viewOf(sessions, sent);
+  return { ...view, booking: { ...view.booking, money } };
+};
+const weddingAt = (status: string | undefined, over: Partial<BookingSession> = {}) => session("w", { ...WEDDING, status, ...over });
+const engagementAt = (status: string | undefined, over: Partial<BookingSession> = {}) =>
+  session("e", { ...ENGAGEMENT, status, ...over });
+// The contract email, then the booking welcome, sent since the contract was added.
+const EMAILED = { "contract-deposit": "2026-06-06" };
+const WELCOMED = { ...EMAILED, "booking-welcome": "2026-06-11" };
+const LEADS = ["new-inquiry", "responded", "in-conversation", "proposal-sent"];
+const page = (id: string) => `/admin/projects/${id}`;
+const openBooking = (id: string) => ({ label: "Open the booking", href: `${page(id)}?tab=details#booking-money` });
+const composeOn = (id: string, template: string) => `${page(id)}?compose=${template}#compose`;
+const remindOn = (id: string, pay: string) => ({
+  label: "Send a reminder",
+  href: `${page(id)}?compose=payment-reminder&pay=${pay}#compose`,
+});
+
+test("next step: a session at Booked reads the booking's own contract and retainer, row by row", () => {
+  const step = (money: BookingMoney, sent: Sent = {}, today = BEFORE) =>
+    stepOn(moneyView([weddingAt("booked"), engagementAt("booked")], money, sent), "e", today);
+
+  expect(step({ payments: [retainerOn()] })).toEqual({
+    title: "Add the contract",
+    detail: "The retainer is on the booking. One email sends them both.",
+    action: openBooking("e"),
+  });
+  expect(step({ payments: [PAID_RETAINER] })).toEqual({
+    title: "Add the contract",
+    detail: "The retainer is paid.",
+    action: openBooking("e"),
+  });
+  // Set to Booked once the booking was welcomed and its retainer paid.
+  const covered = moneyView([weddingAt("contract-signed"), engagementAt("booked")], both({ payments: [PAID_RETAINER] }), {
+    w: WELCOMED,
+  });
+  expect(stepOn(covered, "e", BEFORE)).toEqual({
+    title: "Welcome them to this session",
+    action: { label: "Write the email", href: composeOn("e", "next-session") },
+    once: "next-session",
+  });
+  expect(step(both({ payments: [] }))).toEqual({
+    title: "Add the retainer",
+    detail: "The contract is on the booking. One email sends them both.",
+    action: openBooking("e"),
+  });
+  expect(step(both({ payments: [PAID_RETAINER] }), { w: EMAILED })).toEqual({
+    title: "Send the booking welcome",
+    detail: "The retainer is paid.",
+    action: { label: "Write the welcome", href: composeOn("e", "booking-welcome") },
+    once: "booking-welcome",
+  });
+  expect(step(both({ payments: [retainerOn({ url: undefined })] }))).toEqual({
+    title: "Add the retainer's link",
+    detail: "The email with the contract needs it.",
+    action: openBooking("e"),
+  });
+  expect(step(both())).toEqual({
+    title: "Send the contract and retainer",
+    action: { label: "Write the email", href: composeOn("e", "contract-deposit") },
+    once: "contract-deposit",
+  });
+  // The email went from the other session: neither asks for it again.
+  expect(step(both(), { w: EMAILED })).toEqual({
+    title: "Waiting on the signed contract and retainer",
+    detail: "It's due July 5, 2026. Mark it paid on the booking when it comes in.",
+    action: openBooking("e"),
+  });
+  expect(step(both(), { w: EMAILED }, "2026-07-05").detail).toBe(
+    "It's due today. Mark it paid on the booking when it comes in.",
+  );
+  expect(step(both({ payments: [retainerOn({ dueAt: undefined })] }), { w: EMAILED }).detail).toBe(
+    "Mark it paid on the booking when it comes in.",
+  );
+  expect(step(both(), { w: EMAILED }, "2026-07-06")).toEqual({
+    title: "The retainer is overdue",
+    detail: "It was due July 5, 2026.",
+    action: remindOn("e", "r1"),
+  });
+});
+
+test("next step: only the booking's retainer decides, a contract on one session is in for all, and a new address is sent again", () => {
+  const invoice = (over = {}) => ({ type: "invoice", uploadedBy: "julian", ...over });
+  // A session's own invoice, paid or not, says nothing about the retainer.
+  for (const documents of [[invoice({ paidAt: "2026-06-08" })], [invoice()]]) {
+    const at = (payment: BookingPayment) =>
+      stepOn(moneyView([weddingAt("booked", { documents })], both({ payments: [payment] }), { w: EMAILED }), "w", BEFORE).title;
+    expect(at(retainerOn())).toBe("Waiting on the signed contract and retainer");
+    expect(at(PAID_RETAINER)).toBe("Send the booking welcome");
+  }
+  // The contract a PDF on the wedding: in for both, until the wedding leaves.
+  const pdf = moneyView([weddingAt("booked", { documents: [CONTRACT] }), engagementAt("booked")], { payments: [retainerOn()] });
+  for (const id of ["w", "e"]) expect(stepOn(pdf, id, BEFORE).title, id).toBe("Send the contract and retainer");
+  expect(stepOn(moneyView([engagementAt("booked")], { payments: [retainerOn()] }), "e", BEFORE).title).toBe("Add the contract");
+  // A session with its own contract beside the booking's keeps its own steps.
+  const own = moneyView([weddingAt("contract-signed"), engagementAt("booked", { documents: [CONTRACT] })], both(), { w: WELCOMED });
+  expect(stepOn(own, "e", BEFORE)).toMatchObject({
+    title: "Add the Square contract and invoice",
+    action: { href: `${page("e")}?tab=links` },
+  });
+  // The contract's address changed since the email went.
+  const changed = (payment: BookingPayment) =>
+    stepOn(
+      moneyView([weddingAt("booked")], both({ contractAddedAt: noon("2026-06-20"), payments: [payment] }), { w: EMAILED }),
+      "w",
+      BEFORE,
+    ).title;
+  expect(changed(retainerOn())).toBe("Send the contract and retainer");
+  expect(changed(PAID_RETAINER)).toBe("Send the booking welcome");
+  // The contract alone moved up from a booked one-off: no second retainer.
+  const moved = moneyView(
+    [weddingAt("planning", { statusHistory: [{ status: "contract-signed" }] }), engagementAt("booked")],
+    both({ payments: [] }),
+    { w: WELCOMED },
+  );
+  expect(stepOn(moved, "e", BEFORE).title).toBe("Welcome them to this session");
+  // A finished one-off's old contract isn't the booking's.
+  const old = session("p", { serviceType: "portraiture", eventDate: "2025-06-01", status: "complete", documents: [CONTRACT] });
+  expect(stepOn(moneyView([old, weddingAt("booked")], { payments: [retainerOn()] }), "w", BEFORE).title).toBe("Add the contract");
+  // A booking that holds other terms alone changes no step.
+  const terms: BookingMoney = { payments: [], plan: "total", packageName: "Silver", totalCents: 280_000 };
+  const bare = [weddingAt("contract-signed", { documents: [CONTRACT] }), engagementAt("booked")];
+  expect(stepOn(moneyView(bare, terms), "e", BEFORE)).toEqual(stepOn(viewOf(bare), "e", BEFORE));
+});
+
+test("next step: past Booked, the booking's paperwork comes first only until it's welcomed", () => {
+  const wasBooked = { statusHistory: [{ status: "booked" }, { status: "planning" }] };
+  const planning = (money: BookingMoney, sent: Sent = {}, over: Partial<BookingSession> = {}) =>
+    stepOn(moneyView([weddingAt("booked"), engagementAt("planning", over)], money, sent), "e", BEFORE).title;
+  expect(planning(both({ payments: [PAID_RETAINER] }), { w: EMAILED })).toBe("Send the booking welcome");
+  expect(planning(both(), { w: EMAILED })).toBe("Waiting on the signed contract and retainer");
+  expect(planning(both({ payments: [PAID_RETAINER] }), { w: WELCOMED })).toBe("Add the timeline");
+  // The retainer alone counts only for a session that last stood at Booked.
+  expect(planning({ payments: [PAID_RETAINER] })).toBe("Add the timeline");
+  expect(planning({ payments: [PAID_RETAINER] }, {}, wasBooked)).toBe("Add the contract");
+
+  // At Scheduled, up to the shoot.
+  const view = moneyView([weddingAt("booked"), engagementAt("scheduled")], both(), { w: EMAILED });
+  expect(stepOn(view, "e", BEFORE).title).toBe("Waiting on the signed contract and retainer");
+  expect(stepOn(view, "e", "2027-03-02").title).toBe("Send the thank-you");
+});
+
+test("next step: with nothing added anywhere on a booking, every step that asks for paperwork opens the booking", () => {
+  const nothing: BookingMoney = { payments: [] };
+  const held = { calls: { discovery: { heldAt: "2026-06-03T15:00:00Z" } } } as Partial<BookingSession>;
+  const view = moneyView(
+    [
+      weddingAt("booked"),
+      engagementAt("proposal-sent"),
+      session("c", { serviceType: "newborn", status: "in-conversation" }),
+      session("h", { serviceType: "portraiture", status: "responded", ...held }),
+    ],
+    nothing,
+    { e: { proposal: "2026-06-04" } },
+  );
+  expect(stepOn(view, "w", BEFORE)).toEqual({
+    title: "Add the contract and retainer",
+    detail: "They cover all of Lane wedding, and one email sends them both.",
+    action: openBooking("w"),
+  });
+  expect(stepOn(view, "e", BEFORE)).toEqual({
+    title: "Waiting on Avery's answer",
+    detail: "When they say yes, add the contract and retainer on the booking.",
+    action: openBooking("e"),
+  });
+  expect(stepOn(view, "c", BEFORE)).toEqual({
+    title: "Add the contract and retainer",
+    detail: "They cover all of Lane wedding. Or send a quote first, with a package and price.",
+    action: openBooking("c"),
+  });
+  expect(stepOn(view, "h", BEFORE)).toEqual({
+    title: "Add the contract and retainer",
+    detail: "They cover all of Lane wedding. Or send the recap first, with a package and price.",
+    action: openBooking("h"),
+  });
+  // Quote sent with neither email gone reads the default step too.
+  expect(stepOn(moneyView([engagementAt("proposal-sent")], nothing), "e", BEFORE).title).toBe("Add the contract and retainer");
+  // With a proposal link, its email, as on a one-off.
+  const quoted = moneyView([engagementAt("in-conversation", { documents: [{ type: "proposal", uploadedBy: "julian" }] })], nothing);
+  expect(stepOn(quoted, "e", BEFORE)).toMatchObject({ title: "Send the proposal", action: { href: composeOn("e", "proposal") } });
+});
+
+test("next step: a booking of leads asks to send the contract once, then each waits or is set to Booked", () => {
+  const quoted = { proposal: "2026-06-02" };
+  // Nothing sent: every lead, whatever its status, has the paperwork's step.
+  for (const status of LEADS) {
+    const view = moneyView([weddingAt(status), engagementAt("proposal-sent")], both(), { e: quoted });
+    for (const id of ["w", "e"]) expect(stepOn(view, id, BEFORE).title, `${status} ${id}`).toBe("Send the contract and retainer");
+    expect(stepOn(moneyView([weddingAt(status)], both({ payments: [] })), "w", BEFORE).title, status).toBe("Add the retainer");
+  }
+  // Two at Booked, emailed from one: neither asks again.
+  const booked = moneyView([weddingAt("booked"), engagementAt("booked")], both(), { w: EMAILED });
+  for (const id of ["w", "e"]) expect(stepOn(booked, id, BEFORE).title, id).toBe("Waiting on the signed contract and retainer");
+  // Emailed from one of the leads: one whose quote went waits, one with none
+  // is only its status away.
+  const view = moneyView([weddingAt("booked"), engagementAt("proposal-sent"), session("c", { serviceType: "newborn", status: "in-conversation" })], both(), {
+    w: EMAILED,
+    e: quoted,
+  });
+  expect(stepOn(view, "e", BEFORE)).toEqual({
+    title: "Waiting on Avery's answer",
+    detail: "When they say yes, set this session to Booked. Lane wedding's contract and retainer cover it.",
+  });
+  expect(stepOn(view, "c", BEFORE)).toEqual({
+    title: "Set this session to Booked",
+    detail:
+      "When they say yes, Lane wedding's contract and retainer cover it. Or send a quote first, with a package and price.",
+  });
+  // The earlier steps of a lead stay its own.
+  const others = moneyView([weddingAt("booked"), engagementAt("new-inquiry"), session("r", { serviceType: "newborn", status: "responded" })], both(), {
+    w: EMAILED,
+  });
+  expect(stepOn(others, "e", BEFORE).title).toBe("Reply to the inquiry");
+  expect(stepOn(others, "r", BEFORE).title).toBe("Invite them to a discovery call");
+});
+
+test("next step: a retainer alone on a booking of leads sends each one's contract to the booking", () => {
+  const alone: BookingMoney = { payments: [retainerOn()] };
+  const lead = (status: string, money = alone, sent: Sent = {}) =>
+    stepOn(moneyView([engagementAt(status)], money, sent), "e", BEFORE);
+  expect(lead("new-inquiry").title).toBe("Reply to the inquiry");
+  expect(lead("responded").title).toBe("Invite them to a discovery call");
+  expect(lead("in-conversation")).toEqual({
+    title: "Add the contract",
+    detail:
+      "The retainer is on the booking. One email sends them both. Or send a quote first, with a package and price.",
+    action: openBooking("e"),
+  });
+  // Paid: no quote is offered, since its email asks for a retainer.
+  expect(lead("in-conversation", { payments: [PAID_RETAINER] })).toEqual({
+    title: "Add the contract",
+    detail: "The retainer is paid.",
+    action: openBooking("e"),
+  });
+  expect(lead("proposal-sent", alone, { e: { proposal: "2026-06-04" } })).toEqual({
+    title: "Waiting on Avery's answer",
+    detail: "When they say yes, add the contract on the booking.",
+    action: openBooking("e"),
+  });
+});
+
+test("next step: a lead in conversation while its booking is under way", () => {
+  const lead = (money: BookingMoney, over: Partial<BookingSession> = {}, weddingOver: Partial<BookingSession> = {}) =>
+    stepOn(moneyView([weddingAt("booked", weddingOver), engagementAt("in-conversation", over)], money, { w: EMAILED }), "e", BEFORE);
+  const held = { calls: { discovery: { heldAt: "2026-06-03T15:00:00Z" } } } as Partial<BookingSession>;
+  expect(lead(both(), held)).toEqual({
+    title: "Set this session to Booked",
+    detail:
+      "When they say yes, Lane wedding's contract and retainer cover it. Or send the recap first, with a package and price.",
+  });
+  expect(lead(both({ payments: [PAID_RETAINER] }))).toEqual({
+    title: "Set this session to Booked",
+    detail: "When they say yes, Lane wedding's contract and retainer cover it.",
+  });
+  // Payments to come and no retainer: the quote's email has none to name.
+  expect(lead(both({ payments: [paymentOn()] })).detail).toBe("When they say yes, Lane wedding's contract and retainer cover it.");
+  expect(lead(both({ payments: [] })).detail).toMatch(/Or send a quote first, with a package and price\.$/);
+  expect(lead(both(), { documents: [{ type: "proposal", uploadedBy: "julian" }] }).title).toBe("Send the proposal");
+  // The paperwork still on the wedding, and none on the booking: its own.
+  expect(lead({ payments: [] }, {}, { documents: [CONTRACT] })).toEqual({
+    title: "Add the contract and invoice",
+    detail: "Or send a quote first, with a package and price.",
+    action: { label: "Add a link", href: `${page("e")}?tab=links` },
+  });
+});
+
+test("next step: a lead another session's package includes only needs its status set once the booking is under way", () => {
+  const included = { includedIn: "Premium" };
+  const only = {
+    title: "Set this session to Booked",
+    detail: "It's included in Premium, and Lane wedding's contract and retainer cover it.",
+  };
+  for (const status of LEADS) {
+    const at = (over: Partial<BookingSession> = {}) =>
+      moneyView([weddingAt("contract-signed"), engagementAt(status, { ...included, ...over })], both({ payments: [PAID_RETAINER] }), {
+        w: WELCOMED,
+        e: { proposal: "2026-06-02" },
+      });
+    expect(stepOn(at(), "e", BEFORE), status).toEqual(only);
+    // Before a hold that ran out and a follow-up that's due.
+    expect(stepOn(at({ holdUntil: "2026-06-20", followUpAt: "2026-06-20" } as Partial<BookingSession>), "e", BEFORE), status).toEqual(only);
+    // After an unanswered message.
+    expect(stepOn(at({ lastInAt: noon("2026-06-30") } as Partial<BookingSession>), "e", BEFORE).title, status).toBe("Answer Avery");
+  }
+  // Nothing under way yet: it asks to send the contract, as any lead does.
+  expect(stepOn(moneyView([engagementAt("in-conversation", included)], both()), "e", BEFORE).title).toBe(
+    "Send the contract and retainer",
+  );
+});
+
+test("next step: the review session waits on the booking's payments, and no other session does", () => {
+  const paper = both({ payments: [PAID_RETAINER, paymentOn()] });
+  const step = (money: BookingMoney, id = "w", today = AFTER, over: Partial<BookingSession> = {}) =>
+    stepOn(
+      moneyView([engagementAt("delivered", { documents: [GALLERY] }), weddingAt("delivered", { documents: [GALLERY], ...over })], money, {
+        e: GALLERY_SENT,
+        w: { ...GALLERY_SENT, ...WELCOMED },
+      }),
+      id,
+      today,
+    );
+  expect(step(paper)).toEqual({
+    title: "Waiting on the booking's payments",
+    detail: "Second payment is due September 1, 2027.",
+    action: remindOn("w", "p2"),
+  });
+  expect(step(paper, "w", "2027-09-02")).toEqual({
+    title: "A booking payment is overdue",
+    detail: "Second payment was due September 1, 2027.",
+    action: remindOn("w", "p2"),
+  });
+  const { url: _url, ...unlinked } = paymentOn();
+  void _url;
+  const { dueAt: _due, ...undated } = paymentOn();
+  void _due;
+  expect(step(both({ payments: [PAID_RETAINER, unlinked] }))).toEqual({
+    title: "Waiting on the booking's payments",
+    detail: "Second payment is due September 1, 2027. It has no link yet.",
+    action: openBooking("w"),
+  });
+  expect(step(both({ payments: [PAID_RETAINER, undated] }))).toEqual({
+    title: "Waiting on the booking's payments",
+    detail: "Second payment isn't paid yet. Give it a due day to send a reminder.",
+    action: openBooking("w"),
+  });
+  // The engagement isn't held back, and paid, the review is asked for.
+  expect(step(paper, "e")).toEqual({ title: `The review comes after ${WEDDING_NAME}`, detail: "Set this one to Complete." });
+  expect(step(both({ payments: [PAID_RETAINER, paymentOn({ paidAt: "2027-07-30" })] })).title).toBe("Ask for a review");
+  // The same with the contract and retainer on the session itself; its own
+  // invoice comes first, and its reminder names it.
+  const invoice = (over = {}) => ({ id: "own1", type: "invoice", uploadedBy: "julian", ...over });
+  const alone: BookingMoney = { payments: [paymentOn()] };
+  expect(step(alone, "w", AFTER, { documents: [GALLERY, CONTRACT, invoice({ paidAt: "2026-06-10" })] }).title).toBe(
+    "Waiting on the booking's payments",
+  );
+  expect(step(alone, "w", AFTER, { documents: [GALLERY, CONTRACT, invoice({ dueAt: "2027-07-15" })] })).toEqual({
+    title: "The final invoice is overdue",
+    detail: "It was due July 15, 2027.",
+    action: remindOn("w", "own1"),
+  });
+  // While the wedding is still being planned the engagement waits on it, and
+  // the booking's payments aren't its concern.
+  const early = moneyView([engagementAt("delivered", { documents: [GALLERY] }), weddingAt("planning")], paper, {
+    e: GALLERY_SENT,
+    w: WELCOMED,
+  });
+  expect(stepOn(early, "e", AFTER).title).toBe(`The review comes after ${WEDDING_NAME}`);
+});
+
+test("the checklist reads the booking's contract, retainer and payments, and a booking without them reads as before", () => {
+  const checks = (view: BookingView, id: string, today = BEFORE) => {
+    const s = view.sessions.find((x) => x.id === id)!;
+    return paperworkChecks(s, { status: s.status, today, booking: bookingStepContext(s, view) });
+  };
+  let view = moneyView([weddingAt("booked"), engagementAt("booked")], both());
+  expect(checks(view, "e").contract).toEqual({ label: "Contract added", done: true, detail: "On Lane wedding" });
+  expect(checks(view, "e").retainer).toEqual({ label: "Retainer paid", done: false, detail: "Due July 5, 2026, on Lane wedding" });
+  view = moneyView([weddingAt("booked")], { payments: [PAID_RETAINER] });
+  expect(checks(view, "w").contract).toEqual({ label: "Contract added", done: false });
+  expect(checks(view, "w").retainer).toEqual({ label: "Retainer paid", done: true, detail: "Paid June 10, 2026, on Lane wedding" });
+  view = moneyView([weddingAt("booked")], both({ payments: [] }));
+  expect(checks(view, "w").retainer).toEqual({ label: "Retainer paid", done: false, detail: "No retainer yet" });
+
+  // After the shoot: the session the review waits on names the booking
+  // payment still open, at Editing and at Delivered, beside its own paid one.
+  const invoice = (over = {}) => ({ type: "invoice", uploadedBy: "julian", ...over });
+  const paid = { documents: [GALLERY, invoice({ paidAt: "2027-07-01" })] };
+  const label = "Invoices paid";
+  for (const status of ["editing", "delivered"]) {
+    view = moneyView([engagementAt("delivered", paid), weddingAt(status, paid)], both({ payments: [PAID_RETAINER, paymentOn()] }), {
+      w: WELCOMED,
+    });
+    expect(checks(view, "w", AFTER).invoices, status).toEqual({
+      label,
+      done: false,
+      detail: "Second payment on Lane wedding. Due September 1, 2027",
+    });
+    expect(checks(view, "e", AFTER).invoices, status).toEqual({ label, done: true, detail: "Paid" });
+  }
+  // Its own unpaid one comes first.
+  view = moneyView([weddingAt("editing", { documents: [invoice({ dueAt: "2027-08-15" })] })], both({ payments: [PAID_RETAINER, paymentOn()] }));
+  expect(checks(view, "w", AFTER).invoices).toEqual({ label, done: false, detail: "Due August 15, 2027" });
+  // An invoice per session: one delivered with none, and one the package
+  // includes; on one total, the booking covers it.
+  const perSession = both({ payments: [PAID_RETAINER], plan: "per-session" });
+  view = moneyView([engagementAt("delivered"), weddingAt("editing")], perSession, { w: WELCOMED });
+  expect(checks(view, "e", AFTER).invoices).toEqual({ label, done: false, detail: "No invoice yet" });
+  view = moneyView([engagementAt("delivered", { includedIn: "Premium" }), weddingAt("editing")], perSession, { w: WELCOMED });
+  expect(checks(view, "e", AFTER).invoices).toEqual({ label, done: true, detail: "Covered by Lane wedding" });
+  view = moneyView([engagementAt("delivered"), weddingAt("editing")], both({ payments: [PAID_RETAINER], plan: "total" }), { w: WELCOMED });
+  expect(checks(view, "e", AFTER).invoices).toEqual({ label, done: true, detail: "Covered by Lane wedding" });
+
+  // No contract, payment or plan on the booking: coverage, as ever, and a
+  // one-off its own.
+  view = viewOf([weddingAt("contract-signed", { documents: [CONTRACT] }), engagementAt("contract-signed")]);
+  const cover = { done: true, detail: "Covered by Lane wedding" };
+  expect(checks(view, "e")).toEqual({
+    contract: { label: "Contract added", ...cover },
+    retainer: { label: "Retainer paid", ...cover },
+    invoices: { label, ...cover },
+  });
+  const one = (documents: BookingSession["documents"]) => paperworkChecks({ documents }, { status: "planning", today: BEFORE });
+  expect(one([])).toEqual({
+    contract: { label: "Contract added", done: false },
+    retainer: { label: "Retainer paid", done: false, detail: "No invoice yet" },
+    invoices: { label, done: false, detail: "No invoice yet" },
+  });
+  expect(one([CONTRACT, invoice({ paidAt: "2026-06-10" })])).toMatchObject({
+    contract: { done: true },
+    retainer: { done: true },
+    invoices: { done: true, detail: "Paid" },
+  });
+});
+
+test("the client's step in a section points to the booking's contract and payments at the top", () => {
+  const TOP = {
+    title: "Reserving your date",
+    detail: "Your contract and retainer are at the top of this page.",
+    action: { label: "Go to contract and payments", href: "#payments" },
+  };
+  const IN = { title: "Your retainer is in", detail: "It covers this session too. I'll confirm it by email." };
+  const on = (view: BookingView, id: string, over: Partial<ClientStepProject> = {}) => {
+    const s = view.sessions.find((x) => x.id === id)!;
+    return clientNextStep({ ...s, ...over } as ClientStepProject, { today: BEFORE, paper: bookingPaper(s, view) });
+  };
+  const sessions = [weddingAt("booked"), engagementAt("booked")];
+  expect(on(moneyView(sessions, both()), "e")).toEqual(TOP);
+  expect(on(moneyView(sessions, both({ payments: [PAID_RETAINER] })), "e")).toEqual(IN);
+  // The retainer paid with no contract in yet still points up.
+  expect(on(moneyView(sessions, { payments: [PAID_RETAINER] }), "e")).toEqual(TOP);
+  // No retainer: in once the booking is confirmed.
+  expect(on(moneyView(sessions, both({ payments: [] })), "e")).toEqual(TOP);
+  expect(on(moneyView(sessions, both({ payments: [] }), { w: WELCOMED }), "e")).toEqual(IN);
+  // Set to Booked after the welcome: nothing is asked.
+  const after = moneyView([weddingAt("contract-signed"), engagementAt("booked")], both({ payments: [PAID_RETAINER] }), { w: WELCOMED });
+  expect(on(after, "e")).toEqual(IN);
+  // Moved to Planning before the booking was done, and once it is.
+  const planning = moneyView([weddingAt("booked"), engagementAt("planning")], both());
+  expect(on(planning, "e", { reserving: true })).toEqual(TOP);
+  expect(on(planning, "e")?.title).toBe("Your timeline is on its way");
+
+  // A lead isn't promised a contract that's in, and is while it isn't.
+  const promise = "When you're ready to book, I'll send your contract and the invoice for the retainer.";
+  const lead = (money: BookingMoney) => on(moneyView([engagementAt("in-conversation")], money), "e");
+  expect(lead(both())).toEqual({ title: "We're working out the details" });
+  expect(lead({ payments: [retainerOn()] })).toEqual({ title: "We're working out the details", detail: promise });
+  expect(lead({ payments: [] })).toEqual({ title: "We're working out the details", detail: promise });
+
+  // Before they've talked, a contract that's in stands in for the call, until
+  // the booking has started without this session.
+  const call = { discoveryCallUrl: "https://cal.example.com/call" };
+  const early = (status: string, money: BookingMoney, sent: Sent = {}) => {
+    const view = moneyView([weddingAt("in-conversation"), engagementAt(status)], money, sent);
+    const s = view.sessions.find((x) => x.id === "e")!;
+    return clientNextStep(s as ClientStepProject, { today: BEFORE, paper: bookingPaper(s, view), ...call })?.title;
+  };
+  for (const status of ["new-inquiry", "responded"]) {
+    expect(early(status, both()), status).toBe("We're working out the details");
+    expect(early(status, both(), { w: EMAILED }), status).toBe("Book a discovery call");
+    expect(early(status, { payments: [retainerOn()] }), status).toBe("Book a discovery call");
+  }
+});
+
+test("the client's step for the booking's contract and payments: the reservation, then the first payment that can be paid now", () => {
+  const LINE = "Pay by Zelle.";
+  const panel = (view: BookingView, today = BEFORE) => {
+    const live = view.sessions.filter((s) => sessionLive(s.status));
+    const paper = live.map((s) => bookingPaper(s, view)).find(Boolean);
+    const sharing = live.filter((s) => paper?.sharing.includes(s.id));
+    return clientPaymentsStep(
+      {
+        statuses: view.sessions.map((s) => s.status),
+        paper,
+        sharing,
+        contractHref: paper?.contract ? "https://sq.example/c" : undefined,
+        underway: sharing.filter((s) => sessionUnderway(s.status)).length,
+        payments: view.booking.money?.payments ?? [],
+      },
+      { today, paymentLine: LINE },
+    );
+  };
+  const sign = { label: "Sign the contract", href: "https://sq.example/c", external: true };
+  // Closed, or every one a lead with no contract in: none.
+  expect(panel(moneyView([weddingAt("declined"), engagementAt("archived")], both()))).toBeUndefined();
+  for (const status of LEADS) {
+    expect(panel(moneyView([weddingAt(status)], { payments: [retainerOn()] })), status).toBeUndefined();
+  }
+  // The reservation, in the one-off's words.
+  expect(panel(moneyView([weddingAt("in-conversation")], both()))).toEqual({
+    title: "Sign your contract and pay the retainer",
+    detail: `The retainer is due July 5, 2026. ${LINE} Your date is reserved once both are in.`,
+    action: sign,
+    secondary: { label: "Pay the retainer", href: "https://sq.example/r", external: true },
+  });
+  expect(panel(moneyView([weddingAt("booked"), engagementAt("booked")], both()))?.detail).toMatch(
+    /Your dates are reserved once both are in\.$/,
+  );
+  // A retainer with no link is still on its way.
+  expect(panel(moneyView([weddingAt("booked")], both({ payments: [retainerOn({ url: undefined })] })))).toEqual({
+    title: "Sign your contract",
+    detail: "The invoice for the retainer is on its way.",
+    action: sign,
+  });
+  expect(panel(moneyView([weddingAt("booked")], both({ payments: [PAID_RETAINER] })))).toMatchObject({
+    title: "Your retainer is in",
+    detail: "Thank you. Your booking confirmation is on its way.",
+  });
+  expect(panel(moneyView([weddingAt("booked")], { payments: [retainerOn()] }))).toMatchObject({
+    title: "Your contract is on its way",
+    secondary: { label: "Pay the retainer" },
+  });
+
+  // Confirmed: the first payment that can be paid.
+  const later = (payments: BookingPayment[], today = "2027-08-10") =>
+    panel(moneyView([weddingAt("planning")], both({ payments: [PAID_RETAINER, ...payments] }), { w: WELCOMED }), today);
+  const pay = { label: "Pay the invoice", href: "https://sq.example/p2", external: true };
+  expect(later([paymentOn()])).toEqual({
+    title: "Your next payment",
+    detail: `Second payment, $980, is due September 1, 2027. ${LINE}`,
+    action: pay,
+  });
+  expect(later([paymentOn()], "2027-09-01")?.detail).toBe(`Second payment, $980, is due today. ${LINE}`);
+  expect(later([paymentOn()], "2027-09-02")).toEqual({
+    title: "A payment is overdue",
+    detail: `Second payment, $980, was due September 1, 2027. ${LINE}`,
+    action: pay,
+  });
+  // 30 days ahead, and not a day before.
+  expect(later([paymentOn()], "2027-08-02")?.title).toBe("Your next payment");
+  expect(later([paymentOn()], "2027-08-01")).toBeUndefined();
+  // No amount is left out; one with no link is never the step.
+  expect(later([paymentOn({ amountCents: undefined })])?.detail).toBe(`Second payment is due September 1, 2027. ${LINE}`);
+  expect(later([paymentOn({ url: undefined })], "2027-09-02")).toBeUndefined();
+  const extra = paymentOn({ id: "x", label: "Extra hour", amountCents: 40_000, dueAt: undefined, url: "https://sq.example/x" });
+  expect(later([paymentOn({ dueAt: "2028-01-01" }), extra])).toEqual({
+    title: "Your next payment",
+    detail: `Extra hour, $400, is ready to pay. ${LINE}`,
+    action: { ...pay, href: "https://sq.example/x" },
+  });
+  expect(later([])).toBeUndefined();
+
+  // Never confirmed (set by hand with no welcome, or the contract's link
+  // changed after it): the reservation is asked for up to the shoot, and past
+  // it only what's left to pay.
+  const signed = { statusHistory: [{ status: "contract-signed" }] };
+  const replaced = both({ contractAddedAt: noon("2026-08-01"), payments: [PAID_RETAINER, paymentOn()] });
+  const OVERDUE = { title: "A payment is overdue", action: pay };
+  const ON_ITS_WAY = { title: "Your retainer is in", detail: "Thank you. Your booking confirmation is on its way." };
+  for (const status of ["delivered", "complete"]) {
+    const by = (money: BookingMoney, sent: Sent = {}) =>
+      panel(moneyView([engagementAt("complete", signed), weddingAt(status, signed)], money, sent), "2027-09-02");
+    expect(by(both({ payments: [PAID_RETAINER, paymentOn()] })), status).toMatchObject(OVERDUE);
+    expect(by(replaced, { w: WELCOMED }), status).toMatchObject(OVERDUE);
+    expect(by(both({ payments: [PAID_RETAINER] })), status).toBeUndefined();
+    expect(by(both({ payments: [] })), status).toBeUndefined();
+    // An unpaid retainer is an invoice to pay by then, not a date to reserve.
+    expect(by(both()), status).toMatchObject({ title: "A payment is overdue", action: { href: "https://sq.example/r" } });
+  }
+  const unconfirmed = (status: string, today: string) =>
+    panel(moneyView([weddingAt(status)], both({ payments: [PAID_RETAINER, paymentOn({ dueAt: "2027-02-01" })] })), today);
+  expect(unconfirmed("planning", "2027-02-02")).toMatchObject(ON_ITS_WAY);
+  expect(unconfirmed("scheduled", WEDDING.eventDate)).toMatchObject(ON_ITS_WAY);
+  expect(unconfirmed("scheduled", shiftDay(WEDDING.eventDate, { days: 1 }))?.title).toBe("A payment is overdue");
+  expect(unconfirmed("editing", "2027-09-02")?.title).toBe("A payment is overdue");
+
+  // Set by hand to Planning, or Scheduled, and never at Booked: a contract or
+  // a paid retainer alone is no booking left open, as on the owner's step, so
+  // the page promises neither the other piece nor a confirmation. One that did
+  // stand at Booked is still asked for both.
+  const stood = { statusHistory: [{ status: "booked" }] };
+  const lone = [both({ payments: [paymentOn()] }), { payments: [PAID_RETAINER, paymentOn()] }];
+  const onItsWay = [/invoice for the retainer is on its way/, /contract is on its way/];
+  for (const status of ["planning", "scheduled"]) {
+    lone.forEach((money, i) => {
+      const at = (over = {}, today = "2027-02-01") =>
+        panel(moneyView([weddingAt(status, over)], { ...money, payments: money.payments.map((p) => (p.paidAt ? p : { ...p, dueAt: "2027-01-05" })) }), today);
+      expect(at(), `${status} ${i}`).toMatchObject(OVERDUE);
+      const open = at(stood);
+      expect(`${open?.title}. ${open?.detail}`, `${status} ${i}, once at Booked`).toMatch(onItsWay[i]);
+    });
+  }
+
+  // A new lead beside a session past its shoot, never confirmed: what's owed,
+  // as without the lead.
+  for (const payments of [[retainerOn({ url: undefined }), paymentOn()], [paymentOn()]]) {
+    const past = [weddingAt("editing", stood), weddingAt("scheduled", stood)];
+    for (const wedding of past) {
+      const beside = (lead: BookingSession[]) => panel(moneyView([wedding, ...lead], both({ payments })), "2027-09-02");
+      expect(beside([]), wedding.status).toMatchObject(OVERDUE);
+      expect(beside([engagementAt("responded")]), `${wedding.status} beside a lead`).toMatchObject(OVERDUE);
+    }
+  }
+
+  // Every session still a lead once the contract email has gone: both are
+  // still asked for, at the top and on the owner's step.
+  const leads = moneyView([weddingAt("in-conversation"), engagementAt("proposal-sent")], both(), { w: EMAILED });
+  expect(panel(leads)?.title).toBe("Sign your contract and pay the retainer");
+  expect(stepOn(leads, "w", BEFORE).title).toBe("Set this session to Booked");
+
+  // A finished one-off brought in, with its own contract or none on file: a
+  // lead beside it isn't asked for a retainer before its contract, and is
+  // asked for both once that's in.
+  for (const documents of [[CONTRACT], []]) {
+    for (const old of ["delivered", "complete"]) {
+      const beside = (status: string, money: BookingMoney, today = BEFORE) =>
+        panel(moneyView([engagementAt(old, { documents }), weddingAt(status)], money), today);
+      const which = `${old}, ${documents.length} contracts`;
+      for (const status of LEADS) {
+        expect(beside(status, { payments: [retainerOn()] }), `${which}, ${status}`).toBeUndefined();
+        expect(beside(status, both())?.title, `${which}, ${status}`).toBe("Sign your contract and pay the retainer");
+      }
+      // Its other payments are still asked for.
+      expect(beside("in-conversation", { payments: [retainerOn(), paymentOn()] }, "2027-09-02"), which).toMatchObject(OVERDUE);
+      expect(beside("booked", { payments: [retainerOn()] })?.title, which).toBe("Your contract is on its way");
+    }
+  }
+  // A lead added once a booking set by hand was delivered: what's owed first.
+  expect(
+    panel(
+      moneyView([weddingAt("delivered", signed), engagementAt("responded")], both({ payments: [PAID_RETAINER, paymentOn()] })),
+      "2027-09-02",
+    ),
+  ).toMatchObject(OVERDUE);
+});
+
+test("next step: a finished one-off reads its own papers, and a booking's lead beside it doesn't count its contract or old emails", () => {
+  const old = session("p", { serviceType: "portraiture", eventDate: "2025-06-01", status: "complete", documents: [CONTRACT] });
+  // Its emails went out years before the booking was made.
+  const years = { p: { "contract-deposit": "2023-05-01", "booking-welcome": "2023-05-02" } };
+  const view = (status: string, money: BookingMoney) => moneyView([old, weddingAt(status)], money, years);
+  const alone: BookingMoney = { payments: [retainerOn()] };
+  expect(bookingPaper(view("booked", alone).sessions.find((s) => s.id === "p")!, view("booked", alone))).toBeUndefined();
+
+  // A retainer alone: the lead keeps its own steps, but for the default one.
+  expect(stepOn(view("responded", alone), "w", BEFORE).title).toBe("Invite them to a discovery call");
+  expect(stepOn(view("in-conversation", alone), "w", BEFORE)).toEqual({
+    title: "Add the contract",
+    detail: "The retainer is on the booking. One email sends them both. Or send a quote first, with a package and price.",
+    action: openBooking("w"),
+  });
+  expect(stepOn(view("booked", alone), "w", BEFORE)).toEqual({
+    title: "Add the contract",
+    detail: "The retainer is on the booking. One email sends them both.",
+    action: openBooking("w"),
+  });
+  // A new contract on the booking too: it's sent, lead or Booked.
+  for (const status of ["in-conversation", "booked"]) {
+    expect(stepOn(view(status, both()), "w", BEFORE).title, status).toBe("Send the contract and retainer");
+  }
+});
+
+test("next step: a contract and retainer moved up from a booked one-off ask for nothing again", () => {
+  const uploaded = noon("2026-03-01");
+  const money = both({ contractAddedAt: uploaded, payments: [retainerOn({ addedAt: uploaded, paidAt: "2026-03-10" })] });
+  const wedding = weddingAt("planning", { statusHistory: [{ status: "contract-signed" }] });
+  // The emails went before the booking was made, after the papers were added.
+  const sent = { w: { "contract-deposit": "2026-03-02", "booking-welcome": "2026-03-11" } };
+  const view = moneyView([wedding, engagementAt("booked")], money, sent);
+  expect(stepOn(view, "e", BEFORE)).toEqual({
+    title: "Welcome them to this session",
+    action: { label: "Write the email", href: composeOn("e", "next-session") },
+    once: "next-session",
+  });
+  expect(stepOn(view, "w", BEFORE).title).not.toMatch(/contract|retainer|welcome/i);
 });
 
 test("a review request on a booking plans the booking's anniversary and says which other session's it clears", () => {
@@ -1995,7 +2720,7 @@ test.describe("the project page and the board", () => {
     const asked = answerConfirm(page);
     await panel.getByRole("button", { name: `Join it into ${renamed}` }).click();
     expect(await asked).toBe(
-      `Join ${otherLabel} into ${renamed}? Its sessions move here, its notes are added to these, and ${otherLabel} ends.`,
+      `Join ${otherLabel} into ${renamed}? Its sessions, contract and payments move here, its notes are added to these, and ${otherLabel} ends.`,
     );
     await expect(lineAfter(`Join it into ${renamed}`)).toHaveText("Joined.");
     await expect(sessions.getByRole("link", { name: "Family Session" })).toBeVisible();
@@ -2094,6 +2819,171 @@ test.describe("next steps and the checklist on a booking's sessions", () => {
     await page.goto(overview(engagement.id));
     await expect(nextStep(page)).toContainText("Set this one to Complete");
     await expect(nextStep(page)).toContainText(`The review went out on ${weddingName}.`);
+  });
+});
+
+test.describe("a booking's own contract and retainer on the project pages", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const link = (path: string) => `https://links.example.com/${path}`;
+  // The retainer as the booking stores it, due a month out.
+  const retainer = (over: Partial<BookingPayment> = {}): BookingPayment => ({
+    id: "r1",
+    kind: "retainer",
+    label: "Retainer",
+    amountCents: 84_000,
+    url: link("retainer"),
+    dueAt: inDays(30),
+    addedAt: new Date().toISOString(),
+    ...over,
+  });
+  const opens = async (page: Page, id: string) => {
+    await expect(nextStep(page).getByRole("link", { name: "Open the booking" })).toHaveAttribute("href", openBooking(id).href);
+  };
+
+  test("with nothing added the step opens the booking's panel; once both are on it, one session's email settles the other", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const b = await engagementAndWedding(adminRequest, "paper steps", {
+      label: stamp("paper steps"),
+      wedding: { status: "booked" },
+      engagement: { status: "booked" },
+    });
+    for (const id of [b.wedding.id, b.engagement.id]) {
+      await page.goto(overview(id));
+      await expect(nextStep(page)).toContainText("Add the contract and retainer");
+      await expect(nextStep(page)).toContainText(`They cover all of ${b.label}, and one email sends them both.`);
+      await opens(page, id);
+    }
+
+    await bookingMoney(b.id, { contract_url: link("contract"), payments: [retainer()] });
+    await page.goto(overview(b.engagement.id));
+    await expect(nextStep(page)).toContainText("Send the contract and retainer");
+
+    await page.goto(overview(b.wedding.id));
+    await nextStep(page).getByRole("button", { name: "Already sent" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toBeVisible();
+
+    await page.goto(overview(b.engagement.id));
+    await expect(nextStep(page)).toContainText("Waiting on the signed contract and retainer");
+    await expect(nextStep(page)).toContainText(
+      `It's due ${formatHumanDate(inDays(30))}. Mark it paid on the booking when it comes in.`,
+    );
+    await opens(page, b.engagement.id);
+  });
+
+  test("a session added once the retainer is paid and before the welcome has no start picked, and the welcome moves it with the rest", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const b = await engagementAndWedding(adminRequest, "paper added", {
+      label: stamp("paper added"),
+      wedding: { status: "booked" },
+      engagement: { status: "booked" },
+    });
+    await bookingMoney(b.id, { contract_url: link("contract"), payments: [retainer({ paidAt: studioToday() })] });
+    await page.goto(details(b.wedding.id));
+    const status = panelOf(page).locator("#add-session-status");
+    await expect(status).toHaveValue("");
+    await expect(status).toHaveAccessibleDescription("Nothing in this booking is confirmed yet, so pick where it starts.");
+
+    const added = await addSession(adminRequest, b.wedding, { serviceType: "family-portraits", status: "booked" });
+    expect(added.covered).toBe(false);
+    const res = await adminRequest.post("/api/admin/update", { data: { id: b.wedding.id, sent: "booking-welcome" } });
+    expect(res.status(), await res.text()).toBe(200);
+    for (const id of [b.wedding.id, b.engagement.id, added.id]) {
+      expect((await readProject(id, "status")).status, id).toBe("contract-signed");
+    }
+  });
+
+  test("a session set to Booked after the welcome asks for its own short email, and noting it moves it to Contract signed", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const welcome = EMAIL_TEMPLATES.find((t) => t.id === "booking-welcome")!.name;
+    const added = `${inDays(-5)}T17:00:00Z`;
+    const b = await engagementAndWedding(adminRequest, "paper welcomed", {
+      label: stamp("paper welcomed"),
+      wedding: {
+        status: "contract-signed",
+        status_history: [{ status: "contract-signed", changedAt: `${inDays(-1)}T17:00:00Z`, kind: "note", note: notedAsSent(welcome) }],
+      },
+      engagement: { status: "booked" },
+    });
+    await bookingMoney(b.id, {
+      contract_url: link("contract"),
+      contract_added_at: added,
+      payments: [retainer({ addedAt: added, paidAt: inDays(-2) })],
+    });
+    await page.goto(overview(b.engagement.id));
+    await expect(nextStep(page)).toContainText("Welcome them to this session");
+    await expect(nextStep(page).getByRole("link", { name: "Write the email" })).toHaveAttribute(
+      "href",
+      composeOn(b.engagement.id, "next-session"),
+    );
+    await nextStep(page).getByRole("button", { name: "Already sent" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toBeVisible();
+    await expect(nextStep(page)).not.toContainText("Welcome them to this session");
+    expect((await readProject(b.engagement.id, "status")).status).toBe("contract-signed");
+  });
+
+  test("a contract held as a file on one session counts for both, and taking that session out asks for the contract again", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const b = await engagementAndWedding(adminRequest, "paper held", {
+      label: stamp("paper held"),
+      wedding: { status: "booked", documents: [doc("c1", "contract")] },
+      engagement: { status: "booked" },
+    });
+    await bookingMoney(b.id, { payments: [retainer()] });
+    for (const id of [b.wedding.id, b.engagement.id]) {
+      await page.goto(overview(id));
+      await expect(nextStep(page)).toContainText("Send the contract and retainer");
+    }
+
+    expect(await takeOut(adminRequest, b.wedding)).toBe(false);
+    await page.goto(overview(b.engagement.id));
+    await expect(nextStep(page)).toContainText("Add the contract");
+    await expect(nextStep(page)).toContainText("The retainer is on the booking. One email sends them both.");
+    await opens(page, b.engagement.id);
+  });
+
+  test("any one of the contract, payments, plan, package, total or credit keeps a booking that's left with one session", async ({
+    adminRequest,
+  }) => {
+    const b = await engagementAndWedding(adminRequest, "paper kept", { label: stamp("paper kept") });
+    const none: MoneyColumns = {
+      contract_url: null,
+      contract_added_at: null,
+      payments: [],
+      plan: null,
+      package_name: null,
+      total_cents: null,
+      credit_cents: null,
+      credit_note: null,
+    };
+    const each: Partial<MoneyColumns>[] = [
+      { contract_url: link("contract") },
+      { payments: [retainer()] },
+      { plan: "per-session" },
+      { package_name: "Silver" },
+      { total_cents: 280_000 },
+      { credit_cents: 25_000 },
+    ];
+    for (const column of each) {
+      const name = Object.keys(column)[0];
+      await bookingMoney(b.id, { ...none, ...column });
+      expect(await takeOut(adminRequest, b.engagement), name).toBe(false);
+      expect(await readBooking(b.id), name).not.toBeNull();
+      expect((await readProject(b.wedding.id, "bundle_id")).bundle_id, name).toBe(b.id);
+      await linkProjects(adminRequest, b.id, [b.engagement]);
+    }
+    // With none of them and no notes, it ends.
+    await bookingMoney(b.id, none);
+    expect(await takeOut(adminRequest, b.engagement)).toBe(true);
+    expect(await readBooking(b.id)).toBeNull();
   });
 });
 

@@ -470,7 +470,9 @@ export default function RichTextEditor({
           cancelLink();
         }}
         onClose={() => {
-          if (linkOpen.current) cancelLink();
+          // The browser sends this a moment after a close, by when the dialog
+          // may be open for the next link.
+          if (linkOpen.current && !dialog.current?.open) cancelLink();
         }}
         className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-5 text-foreground shadow-lg backdrop:bg-foreground/40"
       >

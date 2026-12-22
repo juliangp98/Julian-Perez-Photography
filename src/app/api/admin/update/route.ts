@@ -15,16 +15,18 @@
 // prompt has said so, a file the site stored for the project
 // (src/lib/uploads.ts) is deleted from storage too, unless another project
 // still lists it; the answer's `file` says what happened to it, and the
-// removal stands either way. A changed client email is refused (422, nothing
-// from that save written) when it is the partner's, on the Cc list, a second
-// photographer's on this project, or one of the studio's own addresses; an
-// unchanged one is never checked, so an older row that disagrees still saves
-// its other fields. The plan summary comes as the editor's HTML
-// (`planSummaryHtml`, sent only when the plan changed), cleaned here with the
-// plan's limits: the HTML is kept beside the text derived from it, an empty
-// plan clears both, and a refusal (too long, a link that isn't a web, email
-// or phone address) answers 422 with nothing from the request saved. A plan
-// sent as text alone (`planSummary`, an older page) writes the text alone.
+// removal stands either way. A change to, or removal of, an entry the project no longer lists
+// (removed, or moved up to its booking, since the page loaded) answers 404. A
+// changed client email is refused (422, nothing from that save written) when
+// it is the partner's, on the Cc list, a second photographer's on this
+// project, or one of the studio's own addresses; an unchanged one is never
+// checked, so an older row that disagrees still saves its other fields. The
+// plan summary comes as the editor's HTML (`planSummaryHtml`, sent only when
+// the plan changed), cleaned here with the plan's limits: the HTML is kept
+// beside the text derived from it, an empty plan clears both, and a refusal
+// (too long, a link that isn't a web, email or phone address) answers 422
+// with nothing from the request saved. A plan sent as text alone
+// (`planSummary`, an older page) writes the text alone.
 // Nothing here emails the client; telling them is a Compose
 // email, and the people beside the client have their own route
 // (/api/admin/people).
@@ -57,6 +59,7 @@ import {
   advanceStatus,
   getClientFull,
   dismissToday,
+  documentsOf,
   patchDocument,
   removeDocument,
   saveCall,
@@ -87,19 +90,13 @@ import { RECAP_FOLLOW_UP_NOTE } from "@/lib/email/send-effects";
 import { notedAsSent } from "@/lib/next-step";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { RICH_LIMITS, refusalMessage } from "@/lib/rich-text";
+import { webUrl } from "@/lib/web-url";
 
 const TEMPLATE_IDS = EMAIL_TEMPLATES.map((t) => t.id) as [string, ...string[]];
 const STATUS_VALUES = CLIENT_STATUS_OPTIONS.map((o) => o.value) as [ClientStatus, ...ClientStatus[]];
 const OWNER_KINDS = OWNER_DOCUMENT_TYPES.map((t) => t.value) as [string, ...string[]];
 const METHODS = PAYMENT_METHODS.map((m) => m.value) as [string, ...string[]];
 
-// A link the client will open: a web address, never a javascript: or data: one.
-const webUrl = z
-  .string()
-  .trim()
-  .max(2000)
-  .url()
-  .refine((u) => /^https?:\/\//i.test(u));
 const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 // "<section>.<question>" or "tailored.<id>", as src/lib/discovery-guides.ts
 // keys answers.
@@ -446,9 +443,13 @@ export const POST = defineRoute({
           blobStoreHost(),
         );
       }
-      if (removeDocumentId) removed = await removeDocument(id, removeDocumentId);
+      if (removeDocumentId) {
+        removed = await removeDocument(id, removeDocumentId);
+        if (!removed) return apiError(404, BOOKING_REFUSAL.linkGone);
+      }
       if (patch) {
         const { id: docId, ...changes } = patch;
+        if (!(await documentsOf(id)).some((d) => d.id === docId)) return apiError(404, BOOKING_REFUSAL.linkGone);
         await patchDocument(id, docId, changes);
       }
     } catch (err) {

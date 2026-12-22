@@ -7,11 +7,12 @@
 // the partner, as the client_last_contact view reads it), and every row names
 // the client by their first name. A booking's sessions are one conversation,
 // so the reply row reads the booking's last contact and shows once, on the
-// session that holds the answer (bookingContact in ./bookings); every other
-// row is the session's own. Pure, so the board, the morning email and the
-// specs share it.
+// session that holds the answer (bookingContact in ./bookings). The payments
+// due on the booking itself show once too, on the session it stands at
+// (bookingTodayOn there); every other row is the session's own. Pure, so the
+// board, the morning email and the specs share it.
 
-import type { BookingContactOn } from "./bookings";
+import type { BookingContactOn, BookingTodayOn } from "./bookings";
 import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
 import { firstName } from "./project-name";
@@ -51,8 +52,9 @@ export type TodayProject = {
   // it (bookingContact in src/lib/bookings.ts, set by attachBookings): the
   // newest either side wrote across the sessions, whether this session holds
   // the answer, the holder's id and name, and whether a mark on any session
-  // hides the reply. Absent on a one-off.
-  booking?: BookingContactOn;
+  // hides the reply. With it, what Today shows of the booking's own contract
+  // and payments on this session (bookingTodayOn there). Absent on a one-off.
+  booking?: BookingContactOn & Partial<BookingTodayOn>;
 };
 
 export type TodayRule =
@@ -63,6 +65,7 @@ export type TodayRule =
   | "inquiry"
   | "hold"
   | "invoice"
+  | "payment"
   | "questionnaire"
   | "editing";
 
@@ -89,6 +92,22 @@ export type TodayServiceTerms = {
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// An unpaid invoice or payment is on the list from a week before its due day.
+const DUE_AHEAD_DAYS = 7;
+export const dueSoon = (due: { dueAt?: string; paidAt?: string }, today: string): boolean =>
+  !due.paidAt && !!due.dueAt && DAY.test(due.dueAt) && due.dueAt <= shiftDay(today, { days: DUE_AHEAD_DAYS });
+
+// How a due day reads after what's due: "due today", "overdue since June 1,
+// 2027".
+const dueWords = (dueAt: string, today: string) =>
+  dueAt < today
+    ? `overdue since ${formatHumanDate(dueAt)}`
+    : `due ${dueAt === today ? "today" : formatHumanDate(dueAt)}`;
+// Going overdue is a new row, so one handled while it was coming due still
+// shows once it's late.
+const dueKey = (dueAt: string, today: string) => `${dueAt}:${dueAt < today ? "overdue" : "due"}`;
+
 const isClosed = (status?: string) => CLIENT_STATUS_TERMINAL.includes(status as ClientStatus);
 // The studio's calendar day of a stored timestamp, so an evening message
 // counts on the day it was sent there.
@@ -108,8 +127,10 @@ function rowsFor(
   const rank = statusRank(p.status);
   const closed = isClosed(p.status);
   const first = firstName(p.clientName) ?? "The client";
-  // Booked by phone, or a yes before the date's hold ran out.
-  const booked = hasOwnContract(p.documents);
+  // Booked by phone, or a yes before the date's hold ran out: a contract of
+  // its own, or the booking's while that stands in for one (bookingTodayOn in
+  // ./bookings).
+  const booked = hasOwnContract(p.documents) || !!p.booking?.contractIn;
 
   // A follow-up that's due, on any project (a closed lead's last check-in too).
   if (p.followUpAt && DAY.test(p.followUpAt) && p.followUpAt <= today) {
@@ -199,21 +220,34 @@ function rowsFor(
     );
   }
 
-  // Unpaid invoices due within a week, or overdue. Going overdue is a new
-  // row, so one handled while it was coming due still shows once it's late.
-  const week = shiftDay(today, { days: 7 });
+  // Unpaid invoices due within a week, or overdue, each with a reminder that
+  // names it.
   for (const doc of p.documents ?? []) {
-    if (doc.type !== "invoice" || doc.paidAt || !doc.dueAt || !DAY.test(doc.dueAt) || doc.dueAt > week) continue;
+    if (doc.type !== "invoice" || !doc.dueAt || !dueSoon(doc, today)) continue;
     const label = doc.label || "Invoice";
-    const overdue = doc.dueAt < today;
     add(
       "invoice",
-      `invoice:${doc.id ?? label}:${doc.dueAt}:${overdue ? "overdue" : "due"}`,
-      overdue
-        ? `${label} overdue since ${formatHumanDate(doc.dueAt)}`
-        : `${label} due ${doc.dueAt === today ? "today" : formatHumanDate(doc.dueAt)}`,
+      `invoice:${doc.id ?? label}:${dueKey(doc.dueAt, today)}`,
+      `${label} ${dueWords(doc.dueAt, today)}`,
       doc.dueAt,
-      { label: "Send a reminder", href: compose("payment-reminder") },
+      { label: "Send a reminder", href: reminderHref(page, doc.id) },
+    );
+  }
+
+  // The same for the booking's own payments, on the one session that carries
+  // them. A reminder needs the payment's link, so one without is asked for on
+  // the booking.
+  for (const payment of p.booking?.due ?? []) {
+    if (!payment.dueAt) continue;
+    const reason = `${payment.label} for ${p.booking?.label ?? "the booking"} ${dueWords(payment.dueAt, today)}`;
+    add(
+      "payment",
+      paymentKey(payment.id, payment.dueAt, today),
+      payment.url ? reason : `${reason}, no invoice yet`,
+      payment.dueAt,
+      payment.url
+        ? { label: "Send a reminder", href: reminderHref(page, payment.id) }
+        : { label: "Add its invoice", href: bookingMoneyHref(page) },
     );
   }
 
@@ -299,6 +333,18 @@ export const replyKey = (lastInAt: string) => `reply:${lastInAt}`;
 
 // The key of the row for the couple's held email.
 export const heldKey = (lastHeldAt: string) => `held:${lastHeldAt}`;
+
+// The key of the row for a booking's payment.
+export const paymentKey = (id: string, dueAt: string, today: string) => `payment:${id}:${dueKey(dueAt, today)}`;
+
+// Compose on the payment reminder, on a project's page, naming the invoice
+// or the booking's payment it's about when its id is known. The next step's
+// reminders open it too.
+export const reminderHref = (page: string, id?: string) =>
+  `${page}?compose=payment-reminder${id ? `&pay=${encodeURIComponent(id)}` : ""}#compose`;
+
+// The booking's contract and payments, on the page of one of its sessions.
+export const bookingMoneyHref = (page: string) => `${page}?tab=details#booking-money`;
 
 // Whether the couple's newest held email still waits for the owner: it came
 // after their last message that counts, after the owner last wrote,

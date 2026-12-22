@@ -5,7 +5,7 @@
 
 import { unsetSettings } from "./config";
 import { PAYMENT_METHODS, paymentMethodLabel } from "./labels";
-import { listOf } from "./email/send-effects";
+import { listOf } from "./field-format";
 import type { ServiceCategory, SiteSettings } from "./types";
 
 type Env = Record<string, string | undefined>;

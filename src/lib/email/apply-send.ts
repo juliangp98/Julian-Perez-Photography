@@ -9,9 +9,22 @@
 // the session that sent it, and cleared from every other session of the
 // same booking (sameBooking in src/lib/bookings.ts) that held one, each with
 // a note naming where it went. A session whose follow-up changed since it
-// was read keeps it and is named in `notMoved`. A template for a booking's
-// sessions alone (bookingOnly) is refused on a one-off before it's sent or
-// noted (bookingOnlyRefused).
+// was read keeps it and is named in `notMoved`.
+//
+// The booking welcome moves its own session as on a one-off. Then, on a
+// booking whose own contract or retainer this session reads, it confirms the
+// others in one write (confirmBookingSessions, given welcomeMoves' ids):
+// those still at Booked move to Contract signed, each with a note naming the
+// session it went from, and a follow-up it settles is cleared from any of
+// them. When the booking can't be read or that write fails, this session has
+// moved and the rest haven't, which `notMoved` says. A Compose send reads the
+// booking before the email goes (bookingBeforeSend), as the page did to say
+// what it would move: once recorded, the welcome itself counts toward whose
+// contract and retainer a session reads. The short welcome to a
+// session added later moves that session alone, once the booking covers it.
+//
+// A template for a booking's sessions alone (bookingOnly) is refused on a
+// one-off before it's sent or noted (bookingOnlyRefused).
 
 import "server-only";
 import * as Sentry from "@sentry/nextjs";
@@ -27,15 +40,21 @@ import {
 import { getAnyService } from "@/lib/content";
 import type { ClientStatus } from "@/lib/client-status";
 import type { EmailTemplate } from "@/lib/email/email-pipeline";
-import { planSendEffects, sendEffectsBooking, type SendEffectsBooking } from "@/lib/email/send-effects";
+import {
+  earlierFollowUps,
+  planSendEffects,
+  sendEffectsBooking,
+  type SendEffectsBooking,
+} from "@/lib/email/send-effects";
 import { studioToday } from "@/lib/field-format";
-import { holdsAnniversary, sameBooking } from "@/lib/bookings";
-import { bookingOf, getBooking } from "@/lib/bookings-store";
+import { BOOKING_NOTE, holdsAnniversary, sameBooking, welcomeMoves, type BookingView } from "@/lib/bookings";
+import { bookingOf, confirmBookingSessions, getBooking } from "@/lib/bookings-store";
 import { sessionName, sessionNames } from "@/lib/project-name";
 
 // What the send changed on the project, for the caller to confirm, and what
 // it meant to change but couldn't. `anniversaryCleared` names the booking's
-// other sessions whose anniversary email it cleared.
+// other sessions whose anniversary email it cleared, and `alsoMoved` those
+// the booking welcome moved to Contract signed.
 export type SendMoved = {
   status?: ClientStatus;
   followUpAt?: string;
@@ -43,8 +62,14 @@ export type SendMoved = {
   holdUntil?: string;
   followUpCleared?: boolean;
   anniversaryCleared?: string[];
+  alsoMoved?: string[];
 };
-export type SendNotMoved = "status" | "hold" | "followUp" | `the anniversary email on ${string}`;
+export type SendNotMoved =
+  | "status"
+  | "hold"
+  | "followUp"
+  | `the anniversary email on ${string}`
+  | "the booking's other sessions";
 
 // The note on a session whose anniversary email a send on another session
 // of its booking cleared.
@@ -62,14 +87,33 @@ export async function bookingOnlyRefused(
   return !(await getBooking(record.bundleId, route));
 }
 
+// The booking a welcome is about to go from, or that it couldn't be read
+// (reported here), which never stops the send. Undefined for a template or a
+// project that has none to read.
+export type BookingBeforeSend = { view: BookingView<ClientRecordFull> | null } | { failed: true };
+export async function bookingBeforeSend(
+  record: ClientRecordFull,
+  template: Pick<EmailTemplate, "confirmsBooking">,
+  route: string,
+): Promise<BookingBeforeSend | undefined> {
+  if (!template.confirmsBooking || !record.bundleId) return undefined;
+  try {
+    return { view: await bookingOf(record, route) };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "welcome" }, level: "warning" });
+    return { failed: true };
+  }
+}
+
 // Each step is applied on its own, so a failed one doesn't undo the record of
 // the ones that worked. A failure is reported at warning, tagged with the
 // caller's route: the email has gone either way. `note` is what the status
-// move says in the activity log.
+// move says in the activity log, and `before` the booking as it was read
+// before the send; without it, it's read here.
 export async function applySendEffects(
   record: ClientRecordFull,
   template: EmailTemplate,
-  { note, route }: { note: string; route: string },
+  { note, route, before }: { note: string; route: string; before?: BookingBeforeSend },
 ): Promise<{ moved: SendMoved; notMoved: SendNotMoved[] }> {
   const moved: SendMoved = {};
   const notMoved: SendNotMoved[] = [];
@@ -86,15 +130,18 @@ export async function applySendEffects(
 
   // A follow-up after the event (the anniversary) on a booking's session is
   // the booking's, so the booking is read for it. A failed read sets none,
-  // and says so, rather than one from this session's own date.
+  // and says so, rather than one from this session's own date. The two
+  // welcomes read it for the sessions they move.
   const afterEvent = !!template.followUp && "monthsAfterEvent" in template.followUp;
+  const welcomes = !!template.confirmsBooking || !!template.confirmsCovered;
   let others: { id: string; name: string; followUpAt?: string }[] = [];
+  let confirms: { bookingId: string; ids: string[]; names: Map<string, string> } | undefined;
   let thisName = "";
   let booking: SendEffectsBooking | undefined;
-  let bookingFailed = false;
-  if (afterEvent && record.bundleId) {
+  let bookingFailed = !!before && "failed" in before;
+  if ((afterEvent || welcomes) && record.bundleId && !bookingFailed) {
     try {
-      const view = await bookingOf(record, route);
+      const view = before && "view" in before ? before.view : await bookingOf(record, route);
       // Still a session of it: one taken out since the page read it plans as
       // a one-off, and clears nothing.
       if (view?.sessions.some((s) => s.id === record.id)) {
@@ -114,10 +161,13 @@ export async function applySendEffects(
         others = members
           .filter((s) => s.id !== record.id && holdsAnniversary(s))
           .map((s) => ({ id: s.id, name: nameOf(s), followUpAt: s.followUpAt }));
+        if (template.confirmsBooking) {
+          confirms = { bookingId: view.booking.id, ids: welcomeMoves(record, view), names };
+        }
       }
     } catch (err) {
       bookingFailed = true;
-      report(err, "anniversary");
+      report(err, welcomes ? "welcome" : "anniversary");
     }
   }
 
@@ -131,8 +181,11 @@ export async function applySendEffects(
   }
 
   const { closeAs, advanceTo, hold, clearFollowUp } = plan;
-  const followUp = bookingFailed ? undefined : plan.followUp;
-  if (bookingFailed) notMoved.push("followUp");
+  const followUp = bookingFailed && afterEvent ? undefined : plan.followUp;
+  if (bookingFailed && afterEvent) notMoved.push("followUp");
+  // Whether the booking covers this session isn't known, so a session at
+  // Booked is left there, and the line says so.
+  if (bookingFailed && template.confirmsCovered && record.status === "booked") notMoved.push("status");
   if (closeAs) {
     await step("status", async () => {
       if (await closeProject(record.id, closeAs, note)) moved.status = closeAs;
@@ -186,6 +239,23 @@ export async function applySendEffects(
       }
     }
     if (cleared.length) moved.anniversaryCleared = cleared;
+  }
+  // The booking's other sessions, once this one has moved.
+  if (bookingFailed && template.confirmsBooking) notMoved.push("the booking's other sessions");
+  if (confirms?.ids.length) {
+    const { bookingId, ids, names } = confirms;
+    try {
+      const done = await confirmBookingSessions(bookingId, ids, {
+        note: BOOKING_NOTE.welcomedOn(thisName),
+        settles: earlierFollowUps("contract-signed"),
+      });
+      if (done.outcome !== "confirmed") throw new Error(`The booking's other sessions weren't updated: ${done.outcome}`);
+      const alsoMoved = ids.filter((id) => done.moved.includes(id)).flatMap((id) => names.get(id) ?? []);
+      if (alsoMoved.length) moved.alsoMoved = alsoMoved;
+    } catch (err) {
+      notMoved.push("the booking's other sessions");
+      report(err, "welcome");
+    }
   }
   // A follow-up on the quote sent on or after its hold's last day settles
   // the Today row about that hold, as it settles the project page's step.

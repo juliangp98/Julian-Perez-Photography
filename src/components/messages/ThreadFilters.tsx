@@ -7,9 +7,9 @@ import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "@/lib/admin-tabs";
 // overlap, so the counts can add up to more than the thread holds.
 
 // What a filter link keeps of the current address: the tab and the hand-off
-// (compose, doc). So the page's composeKey stays, and Compose isn't remounted:
+// (compose, doc, pay). So the page's composeKey stays, and Compose isn't remounted:
 // a hand-off's prefill, the inquiry panel and the open bar all stay.
-export type ShowQuery = { tab?: string; compose?: string; doc?: string };
+export type ShowQuery = { tab?: string; compose?: string; doc?: string; pay?: string };
 
 // The project page's address under a filter, or All with none.
 export function showHref(page: string, keep: ShowQuery, show?: ShowKey): string {

@@ -6,14 +6,17 @@
 // on the project and shows the route's message (a file that couldn't be
 // deleted keeps the project, so deleting again retries). On a session of a
 // booking (`booking`) the warning says it leaves the booking, or, when that
-// leaves the booking bare, that the booking ends with it and, with notes on
-// it, that they go too.
+// leaves the booking bare, that the booking ends with it and what goes too:
+// its notes, contract, payments and terms. A warning that named any but the
+// notes is posted (`money`), so the route can refuse one that didn't.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import Panel from "@/components/ui/Panel";
 import FormStatus from "@/components/ui/FormStatus";
+import { bookingEndsLine, holdsMoney } from "@/lib/booking-money";
+import type { BookingMoney } from "@/lib/bookings";
 
 const FAILED = "Couldn't delete. Try again.";
 
@@ -25,14 +28,16 @@ export default function DeleteProjectButton({
   projectId: string;
   projectName: string;
   // The booking it's a session of: its name, whether deleting this session
-  // ends it, and whether it has notes.
-  booking?: { label: string; ends: boolean; notes: boolean };
+  // ends it, whether it has notes, and its contract, payments and terms.
+  booking?: { label: string; ends: boolean; notes: boolean; money?: BookingMoney };
 }) {
   const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The warning names a contract, payments or terms that go with the booking.
+  const money = !!booking?.ends && holdsMoney(booking.money);
 
   async function remove() {
     setBusy(true);
@@ -41,7 +46,7 @@ export default function DeleteProjectButton({
       const res = await fetch("/api/admin/delete-project", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId }),
+        body: JSON.stringify({ projectId, ...(money ? { money: true } : {}) }),
       });
       if (res.ok) {
         router.push("/admin/projects");
@@ -67,7 +72,7 @@ export default function DeleteProjectButton({
   const leaves = !booking
     ? ""
     : booking.ends
-      ? ` ${booking.label} ends with it.${booking.notes ? " Its notes are deleted." : ""}`
+      ? ` ${bookingEndsLine(booking.label, booking)}`
       : ` It leaves ${booking.label}.`;
 
   return (

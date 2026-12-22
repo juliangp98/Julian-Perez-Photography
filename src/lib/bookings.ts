@@ -7,8 +7,10 @@
 // current one, the review session, whether the booking is covered, the asks
 // across it, its anniversary, where held answers go, what a client may group,
 // its last contact (who wrote last across the sessions, and the session that
-// answers), and the words a refusal says. Pure, for the browser and the
-// server alike.
+// answers), whose contract and retainer a session reads (bookingPaper), what
+// Today shows of its contract and payments (bookingTodayOn), and the words a
+// refusal says. The sums over a booking's payments are
+// src/lib/booking-money.ts's. Pure, for the browser and the server alike.
 //
 // A booking's terms are its own. Closed here is archived, lost, declined or
 // complete (BOOKING_CLOSED), and open is anything else. That differs on
@@ -19,12 +21,13 @@
 // leaves out.
 
 import type { SavedThreadSummary } from "./ai/thread-summary";
+import { holdsMoney, retainerOf } from "./booking-money";
 import { CLIENT_STATUS_TERMINAL, statusRank, type ClientStatus } from "./client-status";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import { eventDay, normalizeEmail, studioDayOf } from "./field-format";
 import { bookingConfirmed } from "./next-step";
 import { sessionName, sessionNames } from "./project-name";
-import { hiddenByMark, replyKey } from "./today";
+import { dueSoon, hiddenByMark, paymentKey, replyKey } from "./today";
 
 // ── The rows ──
 
@@ -33,14 +36,53 @@ import { hiddenByMark, replyKey } from "./today";
 export type BookingAiResults = { "thread-summary"?: SavedThreadSummary };
 export type BookingAiKind = keyof BookingAiResults;
 
+// One payment a booking asks for: the retainer (at most one) or any later
+// one. It can stand before its Square link, its amount or its day is known.
+// Its paid day alone makes it paid. `dueAt` and `paidAt` are calendar days,
+// as an invoice's are on a project (invoiceState in src/lib/labels.ts).
+export type BookingPayment = {
+  id: string;
+  kind: "retainer" | "payment";
+  label: string;
+  amountCents?: number;
+  dueAt?: string;
+  url?: string;
+  paidAt?: string;
+  addedAt: string;
+};
+
+// How a booking is paid: a retainer on it and then an invoice on each
+// session, or one total paid on it on a schedule (BOOKING_PLANS in
+// src/lib/labels.ts has their names).
+export type BookingPlan = "per-session" | "total";
+
+// A booking's own contract, payments and terms. Links only, never a stored
+// file, and amounts in whole cents. `creditNote` is the owner's alone, and
+// only an owner's read has it.
+export type BookingMoney = {
+  contractUrl?: string;
+  contractAddedAt?: string;
+  payments: BookingPayment[];
+  plan?: BookingPlan;
+  packageName?: string;
+  totalCents?: number;
+  creditCents?: number;
+  creditNote?: string;
+};
+
 // A booking as its table holds it: its name (shown to the client), the
-// owner's notes and when it was made, and, on the owner's reads that ask for
-// them (getBooking's `aiResults`, bookingOf), what the AI tools saved for it.
+// owner's notes and when it was made; on the reads that ask for it
+// (getBooking's and listBookings' `money`, bookingOf), its contract, payments
+// and terms; and on the owner's reads that ask for them (getBooking's
+// `aiResults`, bookingOf), what the AI tools saved for it. Without `money`
+// every rule here reads the booking as holding none, so a read whose rules
+// count it asks for it.
 export type BookingRow = {
   id: string;
   label: string;
   notes: string;
   createdAt: string;
+  money?: BookingMoney;
   aiResults?: BookingAiResults;
 };
 
@@ -58,7 +100,7 @@ export type BookingSession = {
   email?: string;
   partnerEmail?: string;
   createdAt?: string;
-  documents?: { type?: string; uploadedBy?: string; paidAt?: string }[];
+  documents?: { type?: string; uploadedBy?: string; paidAt?: string; url?: string }[];
   statusHistory?: { status?: string; kind?: string; from?: string }[];
   followUpAt?: string;
   followUpNote?: string;
@@ -81,12 +123,13 @@ export type BookingView<S extends BookingSession = BookingSession> = {
 
 // What the board's rows carry of their booking (attachBookings in
 // src/lib/bookings-store.ts): the booking a row is a session of, with the
-// booking's last contact as that session reads it (BookingContactOn), or,
-// for a row whose `bundle_id` no booking names, whether two or more of the
+// booking's last contact as that session reads it (BookingContactOn) and what
+// Today shows of the booking's contract and payments there (BookingTodayOn),
+// or, for a row whose `bundle_id` no booking names, whether two or more of the
 // rows read share that id (a group older code made, left with different
 // people on it).
 export type BookingTag = {
-  booking?: { id: string; label: string } & BookingContactOn;
+  booking?: { id: string } & BookingTodayOn & BookingContactOn;
   rawGroup?: boolean;
 };
 
@@ -94,6 +137,14 @@ export type BookingTag = {
 // owner's notes on it may be (merge_bookings keeps joined notes to it too).
 export const BOOKING_LABEL_MAX = 100;
 export const BOOKING_NOTES_MAX = 5000;
+
+// The most payments a booking takes (add_booking_payment; two joined
+// bookings may pass it), the longest name of one, and the longest package
+// name and credit note (the table's checks).
+export const BOOKING_PAYMENTS_MAX = 24;
+export const PAYMENT_LABEL_MAX = 80;
+export const BOOKING_PACKAGE_MAX = 200;
+export const CREDIT_NOTE_MAX = 500;
 
 // ── The terms ──
 
@@ -109,6 +160,11 @@ export function sessionOpen(status?: string): boolean {
 
 export function sessionLive(status?: string): boolean {
   return !CLIENT_STATUS_TERMINAL.includes(status as ClientStatus);
+}
+
+// Booked up to Delivered: past a lead, open, and not delivered yet.
+export function sessionUnderway(status?: string): boolean {
+  return sessionOpen(status) && !openLead(status) && belowDelivered(status);
 }
 
 const LEAD_STATUSES: readonly string[] = ["new-inquiry", "responded", "in-conversation", "proposal-sent"];
@@ -370,17 +426,205 @@ export function bookingAnniversary(sessions: readonly Pick<BookingSession, "stat
   return days.at(-1);
 }
 
+// ── Whose contract and retainer a session reads ──
+
+// A booking's own contract and retainer as the sessions sharing them read
+// them (bookingPaper), with its sessions named by id alone.
+export type BookingPaper = {
+  // The contract is in: its link on the booking (`contractUrl`), or Julian's
+  // own contract on a session sharing the paper (`holderId`: the first below
+  // Delivered, else the last).
+  contract: boolean;
+  contractUrl?: string;
+  holderId?: string;
+  // The booking's retainer payment. Its paid day alone makes it paid.
+  retainer?: BookingPayment;
+  // Every session sharing the paper, in session order, closed ones included.
+  sharing: string[];
+  // The email with the contract and retainer went, and the booking welcome,
+  // from any session sharing the paper since it was added.
+  emailed: boolean;
+  welcomed: boolean;
+  // That welcome went, or a session sharing the paper, under way, is
+  // confirmed on its own (bookingConfirmed in src/lib/next-step.ts).
+  confirmed: boolean;
+  // It covers a session added to the booking: the contract is in, it's
+  // confirmed and no retainer is unpaid.
+  covered: boolean;
+  // Either email went, or a session sharing the paper is under way.
+  running: boolean;
+};
+
+// The booking's paper as a session reads it, or, with null, as a session
+// about to be added with nothing on it would. Undefined when the session
+// reads its own contract and invoices, as a one-off does: the booking has
+// neither a contract link nor a retainer; or the session holds Julian's own
+// contract and either the booking has a link too, or the session is at
+// Delivered or Complete and no welcome went from the booking since the
+// retainer was added (an earlier one-off's, brought in finished).
+//
+// Every other session of the same booking shares the paper. A send counts
+// from the studio day the contract's link was added, or without one the day
+// the retainer was; an undated one never does. The rules read the sessions'
+// documents, logs and sends, so a portal read works it out where the log is
+// (listStageFacts' `paperOf` in src/lib/clients.ts).
+export function bookingPaper(
+  session: Pick<BookingSession, "id" | "email" | "partnerEmail" | "status" | "documents"> | null,
+  view: BookingView,
+): BookingPaper | undefined {
+  const money = view.booking.money;
+  const contractUrl = money?.contractUrl;
+  const retainer = retainerOf(money);
+  if (!contractUrl && !retainer) return undefined;
+  const members = session ? sameBooking(session, view.sessions) : view.sessions;
+  const since = studioDayOf((contractUrl ? money?.contractAddedAt : retainer?.addedAt) ?? "");
+  const went = (template: string, from: readonly BookingSession[]) =>
+    from.some((s) => countsFrom(view.sent.get(s.id)?.get(template), since));
+  const welcomedAnywhere = went("booking-welcome", members);
+  const readsItsOwn = (s: Pick<BookingSession, "status" | "documents">) =>
+    julians(s.documents, "contract") &&
+    (!!contractUrl || (sessionLive(s.status) && !belowDelivered(s.status) && !welcomedAnywhere));
+  if (session && readsItsOwn(session)) return undefined;
+
+  const sharing = members.filter((s) => !readsItsOwn(s));
+  const holders = sharing.filter((s) => sessionLive(s.status) && julians(s.documents, "contract"));
+  const holder = holders.find((s) => belowDelivered(s.status)) ?? holders.at(-1);
+  const contract = !!contractUrl || !!holder;
+  const underway = sharing.filter((s) => sessionUnderway(s.status));
+  const emailed = went("contract-deposit", sharing);
+  const welcomed = went("booking-welcome", sharing);
+  const confirmed =
+    welcomed || underway.some((s) => bookingConfirmed(s, view.sent.get(s.id)?.has("booking-welcome") ?? false));
+  return {
+    contract,
+    ...(contractUrl ? { contractUrl } : {}),
+    ...(holder ? { holderId: holder.id } : {}),
+    ...(retainer ? { retainer } : {}),
+    sharing: sharing.map((s) => s.id),
+    emailed,
+    welcomed,
+    confirmed,
+    covered: contract && confirmed && (!retainer || !!retainer.paidAt),
+    running: emailed || welcomed || underway.length > 0,
+  };
+}
+
+// The other sessions the booking welcome sent from this one settles
+// (confirmBookingSessions in src/lib/bookings-store.ts): each live one
+// sharing its paper, at Booked or later. The store moves those still at
+// Booked to Contract signed, and clears the follow-ups the welcome settles
+// from any of them. None when the session reads its own paperwork.
+export function welcomeMoves(session: BookingSession, view: BookingView): string[] {
+  const sharing = new Set(bookingPaper(session, view)?.sharing);
+  return view.sessions
+    .filter(
+      (s) =>
+        sharing.has(s.id) &&
+        s.id !== session.id &&
+        sessionLive(s.status) &&
+        statusRank(s.status) >= statusRank("booked"),
+    )
+    .map((s) => s.id);
+}
+
+// Nothing is added yet: the booking has neither a contract link nor a
+// retainer, and no open session of the same booking holds Julian's contract
+// or invoice. Its steps then ask for both on the booking.
+export function nothingAdded(
+  session: Pick<BookingSession, "email" | "partnerEmail">,
+  view: Pick<BookingView, "booking" | "sessions">,
+): boolean {
+  const money = view.booking.money;
+  if (money?.contractUrl || retainerOf(money)) return false;
+  return !sameBooking(session, view.sessions).some((s) => sessionOpen(s.status) && hasPaperwork(s.documents));
+}
+
+// ── Today ──
+
+// What Today shows of a booking's own contract and payments on one of its
+// sessions (TodayProject's `booking` in src/lib/today.ts): the booking's
+// name; the payments due soon, on the one session that carries them; and
+// whether the booking's contract stands in for this lead's own, which hides
+// its hold and inquiry rows.
+export type BookingTodayOn = {
+  label: string;
+  due?: BookingPayment[];
+  contractIn?: boolean;
+};
+
+// A booking's own contract and payments as each of its sessions' Today rows
+// read them, by session id, given every session in session order and `today`
+// the studio's day. No email is read here:
+//   - the payments due (dueSoon) go on the current session, or on the last
+//     live one when that is archived, lost or declined, and on none when no
+//     session is live. One whose row is marked on any session is left out,
+//     so a current session that changes can't bring a handled row back;
+//   - while the contract is in, `contractIn` is set on each lead that shares
+//     it until a live session sharing it is at Booked or later, and from
+//     then on only on a lead another session's package includes.
+export function bookingTodayOn(
+  booking: BookingRow,
+  sessions: readonly (BookingSession & Pick<ContactSession, "todayDismissed">)[],
+  today: string,
+): Map<string, BookingTodayOn> {
+  const current = currentSession(sessions);
+  const carrier = current && sessionLive(current.status) ? current : sessions.filter((s) => sessionLive(s.status)).at(-1);
+  const due = (booking.money?.payments ?? []).filter(
+    (p) =>
+      dueSoon(p, today) &&
+      !sessions.some((s) => hiddenByMark(s.todayDismissed?.[paymentKey(p.id, p.dueAt ?? "", today)], today)),
+  );
+  const view: BookingView = { booking, sessions: [...sessions], sent: new Map() };
+  const contractIn = (s: BookingSession) => {
+    const paper = openLead(s.status) ? bookingPaper(s, view) : undefined;
+    if (!paper?.contract) return false;
+    const sharing = new Set(paper.sharing);
+    const started = sessions.some((o) => sharing.has(o.id) && sessionLive(o.status) && !openLead(o.status));
+    return !started || !!s.includedIn?.trim();
+  };
+  return new Map(
+    sessions.map((s) => [
+      s.id,
+      {
+        label: booking.label,
+        ...(due.length && s.id === carrier?.id ? { due } : {}),
+        ...(contractIn(s) ? { contractIn: true } : {}),
+      },
+    ]),
+  );
+}
+
+// Taking this session out leaves its booking without a contract: its other
+// sessions read this one's (the booking has no link of its own), and none
+// of them holds one to read instead.
+export function contractLeaves(session: Pick<BookingSession, "id">, view: BookingView): boolean {
+  const others = view.sessions.filter((s) => s.id !== session.id);
+  const without = { ...view, sessions: others };
+  return (
+    others.some((s) => bookingPaper(s, view)?.holderId === session.id) &&
+    !others.some((s) => bookingPaper(s, without)?.contract)
+  );
+}
+
 // ── Coverage ──
 
-// The booking covers a session: another live session has Julian's contract
-// and is confirmed (bookingConfirmed in src/lib/next-step.ts, with that
-// session's own booking welcome). `session` is the one asked about, or null
-// for a session about to be added, which any of them covers.
+// The booking covers a session. With a contract link or a retainer on the
+// booking (`booking.money`), its own paper decides (BookingPaper's
+// `covered`), so a session that reads its own paperwork is not covered.
+// With neither, another live session has Julian's contract and is confirmed
+// (bookingConfirmed in src/lib/next-step.ts, with that session's own booking
+// welcome). `session` is the one asked about, or null for a session about to
+// be added, which any of them covers; a one-off gives no `booking`.
 export function bookingCovered(
   session: Pick<BookingSession, "id"> | null,
   sessions: readonly BookingSession[],
   sent: SentBySession,
+  booking?: BookingRow,
 ): boolean {
+  if (booking && (booking.money?.contractUrl || retainerOf(booking.money))) {
+    const own = session ? sessions.find((s) => s.id === session.id) : null;
+    return own !== undefined && (bookingPaper(own, { booking, sessions: [...sessions], sent })?.covered ?? false);
+  }
   return sessions.some(
     (s) =>
       s.id !== session?.id &&
@@ -412,13 +656,23 @@ export type BookingStepContext = {
   // The booking welcome went out on another session of the same booking, on
   // any day.
   anyWelcome: boolean;
-  // The booking covers this session (bookingCovered), and this session has
-  // Julian's invoice of its own: read by the checklist alone.
+  // The booking covers this session (bookingCovered).
   covered: boolean;
-  invoiced: boolean;
+  // The booking's own contract, payments and terms, when it was read with
+  // them; its paper as this session reads it (bookingPaper), absent when the
+  // session reads its own; and whether nothing is added anywhere yet
+  // (nothingAdded).
+  money?: BookingMoney;
+  paper?: BookingPaper;
+  nothingAdded?: boolean;
+  // The package of another session that includes this one.
+  includedIn?: string;
   review: {
     // This session is the review session.
     session: boolean;
+    // The review waits on this session (waitingOn): the booking's unpaid
+    // payments count here.
+    waitsHere?: boolean;
     // The review session's name, when there is one.
     name?: string;
     // The session the review waits on (waitingOn): the review session, else
@@ -453,14 +707,21 @@ export function bookingStepContext(session: BookingSession, view: BookingView): 
   const asks = bookingAsks(session, view);
   const anniversaryElsewhere = others.find(holdsAnniversary);
   const here = holdsAnniversary(session);
+  const { money } = view.booking;
+  const paper = bookingPaper(session, view);
+  const includedIn = session.includedIn?.trim();
   return {
     label: view.booking.label,
     welcomedOn: welcomes.some((d) => d !== "" && d >= made),
     anyWelcome: welcomes.length > 0,
-    covered: bookingCovered(session, members, view.sent),
-    invoiced: julians(session.documents, "invoice"),
+    covered: bookingCovered(session, members, view.sent, view.booking),
+    ...(money ? { money } : {}),
+    ...(paper ? { paper } : {}),
+    nothingAdded: nothingAdded(session, view),
+    ...(includedIn ? { includedIn } : {}),
     review: {
       session: review?.id === session.id,
+      waitsHere: waiting?.id === session.id,
       ...(review ? { name: nameOf(review) } : {}),
       ...(waiting ? { waitingOn: nameOf(waiting) } : {}),
       asked: asks.has("review-request"),
@@ -552,14 +813,21 @@ export function groupable(s: Pick<BookingSession, "status" | "documents">): bool
 }
 
 // A booking a client or partner may add to or take from: every session
-// groupable.
-export function groupableBooking(sessions: readonly Pick<BookingSession, "status" | "documents">[]): boolean {
-  return sessions.length > 0 && sessions.every(groupable);
+// groupable, and no contract, payment or terms on the booking itself
+// (holdsMoney; the write refuses it again under the booking's lock).
+export function groupableBooking(
+  sessions: readonly Pick<BookingSession, "status" | "documents">[],
+  money?: BookingMoney,
+): boolean {
+  return !holdsMoney(money) && sessions.length > 0 && sessions.every(groupable);
 }
 
 // ── Words ──
 
-// The activity notes that record a session joining or leaving a booking.
+// The activity notes that record a session joining or leaving a booking, a
+// contract or invoice moved up to it (`entry` is its label), and the booking
+// welcome sent on another session (`name`), which reads as no send of this
+// session's own (sentTemplates in src/lib/next-step.ts).
 export const BOOKING_NOTE = {
   made: (label: string) => `Made into the booking ${label}.`,
   sessionAdded: (name: string) => `Session added: ${name}.`,
@@ -568,6 +836,8 @@ export const BOOKING_NOTE = {
   joined: (label: string) => `Joined into ${label}.`,
   groupedInPortal: (first: string, label: string) => `${first} grouped this into ${label} in the portal.`,
   takenOutInPortal: (first: string, label: string) => `${first} took this out of ${label} in the portal.`,
+  movedUp: (label: string, entry: string) => `Moved to ${label}: ${entry}.`,
+  welcomedOn: (name: string) => `Booking welcome sent on ${name}`,
 };
 
 // What a booking write answers when it's refused. The owner's in his own
@@ -590,6 +860,21 @@ export const BOOKING_REFUSAL = {
   clientElsewhere: (address: string, session: string) =>
     `${address} is the client on ${session}. Change that session's client first.`,
   bookingOnly: "That email is for a booking's sessions.",
+  notALink: "Enter the full link, starting with https://",
+  storedFile: "Add a stored PDF to a session's links.",
+  secondRetainer: "This booking has a retainer already. Edit that one, or add this as a payment.",
+  retainerTaken: "This booking has a retainer already.",
+  paymentsFull: `A booking holds up to ${BOOKING_PAYMENTS_MAX} payments.`,
+  paymentGone: "That payment isn't on the booking any more. Reload the page.",
+  creditOverTotal: "The credit is more than the total.",
+  contractTaken: "The booking has a contract already. Remove it first.",
+  linkGone: "That link isn't on the session any more. Reload the page.",
+  bothContracts: "Both bookings have a contract. Remove one first.",
+  bothRetainers: "Both bookings have a retainer. Remove one first.",
+  bothTerms: (term: "package" | "total" | "credit") =>
+    `Both bookings have a ${term}. Clear it on one of them first.`,
+  twoPlans: "The two bookings are paid in different ways. Clear one's plan first.",
+  bookingChanged: (label: string) => `${label} changed since this page loaded. Reload the page.`,
   // The portal's.
   notTheirs: "That project isn't on your account any more. Reload the page.",
   notGroupable: "Only projects that aren't booked yet can be grouped here. Write to me to change a booking.",

@@ -29,7 +29,7 @@ import { apiError, defineRoute } from "@/lib/api-route";
 import { getClientFull, saveAiResult, type ClientRecordFull } from "@/lib/clients";
 import { bookingOf, saveBookingAiResult } from "@/lib/bookings-store";
 import { listBookingMessages } from "@/lib/booking-thread";
-import { currentSession, type BookingView } from "@/lib/bookings";
+import { currentSession, type BookingMoney, type BookingView } from "@/lib/bookings";
 import { AnswerCutOff, TooLarge, aiEnabled, aiModel, extractJsonObject, generateText } from "@/lib/ai/ai";
 import { TriageParseError } from "@/lib/ai/assess-inquiry";
 import {
@@ -63,7 +63,7 @@ import { listProjectMessages, type ClientMessage } from "@/lib/messages";
 import { fromClient, peopleAt, senderLabel, summaryRow, type PeopleFor } from "@/lib/message-visibility";
 import { personFor, projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { addressOf } from "@/lib/email/inbound";
-import { asCoupleOf, threadEvents, type ThreadEvent } from "@/lib/thread-events";
+import { asCoupleOf, bookingEvents, threadEvents, type ThreadEvent } from "@/lib/thread-events";
 import { SUMMARY_PARTS } from "@/lib/calls";
 import { getAnyService } from "@/lib/content";
 
@@ -122,24 +122,27 @@ function readSessions(
 // Every session's owner events, oldest first, each named by its session on a
 // booking of two or more ("Engagement: Moved to Booked"), the couple named as
 // the session the facts are of has them (`current`), without contact details.
+// The booking's own contract and payments (`money`) are among them, on no
+// session.
 function sessionEvents(
   sessions: readonly ClientRecordFull[],
   current: ClientRecordFull,
   named: PromptBooking | undefined,
+  money: BookingMoney | undefined,
 ): ThreadEvent[] {
   const names = new Map(named?.sessions.map((s) => [s.id, s.name]));
-  return sessions
-    .flatMap((s) =>
-      threadEvents(asCoupleOf(s, current), "owner").map((e) => {
-        const name = names.get(s.id);
-        return {
-          ...e,
-          id: sessions.length > 1 ? `${s.id}:${e.id}` : e.id,
-          text: withoutContacts(name ? `${name}: ${e.text}` : e.text),
-        };
-      }),
-    )
-    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const own = sessions.flatMap((s) =>
+    threadEvents(asCoupleOf(s, current), "owner").map((e) => {
+      const name = names.get(s.id);
+      return {
+        ...e,
+        id: sessions.length > 1 ? `${s.id}:${e.id}` : e.id,
+        text: withoutContacts(name ? `${name}: ${e.text}` : e.text),
+      };
+    }),
+  );
+  const ofBooking = bookingEvents(money, "owner").map((e) => ({ ...e, text: withoutContacts(e.text) }));
+  return [...own, ...ofBooking].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 // When a session was made, for "first made" (one with no time sorts first).
@@ -148,12 +151,13 @@ const madeAt = (s: Pick<ClientRecordFull, "createdAt">) => Date.parse(s.createdA
 // The thread summary, or null without a row to read, with the booking it's
 // for on a booking's session. On a booking it reads every session's rows
 // (each judged by its own session's people), the current session's facts
-// with a line naming each session, the inquiry and the call summary of the
-// first-made session that has each, and every session's events; a one-off
-// reads its own. Every piece anyone wrote goes in without contact details,
-// each cut to its limit. A failed read of the booking throws, so nothing is
-// summed up or saved from part of it. Throws AiParseError on an answer it
-// can't use, an empty one included.
+// with a line naming each session and the booking's own terms and payments,
+// the inquiry and the call summary of the first-made session that has each,
+// and every session's events and the booking's; a one-off reads its own.
+// Every piece anyone wrote goes in without contact details, each cut to its
+// limit. A failed read of the booking throws, so nothing is summed up or
+// saved from part of it. Throws AiParseError on an answer it can't use, an
+// empty one included.
 async function summarizeThread(
   record: ClientRecordFull,
   at: string,
@@ -182,10 +186,10 @@ async function summarizeThread(
   const asked = byMade.find((s) => s.inquiryMessage?.trim());
   const called = byMade.find((s) => callParts(s).length);
   const request = threadSummaryRequest({
-    facts: projectFacts(current, "internal", { withPlan: false, booking: named }),
+    facts: projectFacts(current, "internal", { withPlan: false, booking: named, money: booked?.booking.money }),
     inquiry: withoutContacts(asked?.inquiryMessage ?? ""),
     call: callParts(called),
-    events: sessionEvents(sessions, current, named),
+    events: sessionEvents(sessions, current, named, booked?.booking.money),
     lines: rows.map((m) => ({
       id: m.id,
       sentAt: m.sentAt,

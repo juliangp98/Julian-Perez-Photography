@@ -18,7 +18,7 @@ export default async function BookPage() {
       <h1 className="mt-6 font-serif text-5xl">Book a session</h1>
       <p className="mt-4 text-muted max-w-2xl">
         Pick a service and a time below. My Square calendar is live, so what
-        you see is real availability. A small deposit holds the date.
+        you see is real availability. A small retainer holds the date.
       </p>
 
       {/* Two-column info row: payment preferences + what to expect.
@@ -47,7 +47,7 @@ export default async function BookPage() {
               below.
             </li>
             <li>
-              <strong>2.</strong> Square collects a deposit to confirm your
+              <strong>2.</strong> Square collects a retainer to confirm your
               date.
             </li>
             <li>

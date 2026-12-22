@@ -12,10 +12,14 @@
 // On a session of a booking: its name (the client sees it) and the owner's
 // notes on it (only he sees them); its sessions in order, each with its
 // date, status and package, and "Take out", whose confirm says first when
-// that ends the booking and deletes its notes; who's on it; "Add a session";
+// that ends the booking and deletes its notes, what the booking keeps, and
+// when its contract leaves with the session (the last session of a booking
+// that holds a contract, payments or terms stays, with a line naming them);
+// "Contract and payments" (BookingMoney); who's on it; "Add a session";
 // "Add projects", the client's other projects outside it (those it can't
 // take, shown and disabled with why); and "Join another booking" of the
-// same client and partner, which moves its sessions here and ends it.
+// same client and partner, which moves its sessions, contract and payments
+// here and ends it.
 //
 // The lines after the name and the sessions belong to the panel, so a
 // booking made or ended here still says so once the refreshed page draws
@@ -25,11 +29,15 @@ import { Fragment, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AddSessionForm, { type AddService } from "@/components/admin/AddSessionForm";
+import BookingMoney, { type PanelMoney } from "@/components/admin/BookingMoney";
+import { post, type Report } from "@/components/admin/booking-post";
+import { useSavedFields } from "@/components/admin/use-saved-fields";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import { helpId, inputClass, labelClass } from "@/components/ui/fields/Field";
+import { endsOneFewer, lastSessionLine, moneyStaysLine } from "@/lib/booking-money";
 import { BOOKING_LABEL_MAX, BOOKING_NOTES_MAX } from "@/lib/bookings";
 
 // A session as the panel lists it, worked out on the page.
@@ -45,6 +53,8 @@ export type PanelSession = {
   includedIn?: string;
   // No other session holds the package it's included in now.
   includedGone?: boolean;
+  // Taking it out leaves the booking without a contract (contractLeaves).
+  contractLeaves?: boolean;
 };
 
 // The booking, read on one of its sessions.
@@ -53,6 +63,9 @@ export type PanelBooking = {
   label: string;
   notes: string;
   sessions: PanelSession[];
+  // Its contract, payments and terms, and what "Contract and payments"
+  // reads of its sessions.
+  paperwork: PanelMoney;
   // Who's on it: the client and the partner (as this session reads them),
   // and each session's Cc list, by the session's name.
   people: { client: string; partner?: string; cc: { session: string; addresses: string[] }[] };
@@ -63,29 +76,7 @@ export type PanelBooking = {
   others: { id: string; label: string }[];
 };
 
-type Report = { state: "ok" | "error"; text: string };
 type Section = "name" | "notes" | "sessions" | "link" | "merge";
-
-const FAILED = "Couldn't save. Try again.";
-
-// One post to the booking route: its answer, or the line to show when it
-// was refused or failed.
-async function post(body: Record<string, unknown>): Promise<{ ok: true; json: Record<string, unknown> } | Report> {
-  try {
-    const res = await fetch("/api/admin/booking", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.ok) return { ok: true, json };
-    // The route's own words: a refusal, the missing bookings SQL (503) or its
-    // failure line.
-    return { state: "error", text: typeof json.error === "string" ? json.error : FAILED };
-  } catch {
-    return { state: "error", text: FAILED };
-  }
-}
 
 // Names in a sentence: "A", "A and B", "A, B and C".
 function inWords(parts: React.ReactNode[]): React.ReactNode {
@@ -98,6 +89,65 @@ function inWords(parts: React.ReactNode[]): React.ReactNode {
 }
 
 const linkClass = "underline underline-offset-4 hover:text-accent";
+
+// The owner's notes on the booking. Left alone, they follow the page (two
+// bookings joined put their notes together); edited, they keep what's typed.
+function NotesForm({
+  saved,
+  busy,
+  line,
+  save,
+}: {
+  saved: string;
+  busy: boolean;
+  line: React.ReactNode;
+  // Posts the notes, and answers whether they were saved.
+  save: (notes: string) => Promise<boolean>;
+}) {
+  const form = useSavedFields({ notes: saved });
+  const { notes } = form.fields;
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (form.dirty && (await save(notes))) form.settle({ notes });
+      }}
+      className="space-y-3"
+    >
+      <div>
+        <label htmlFor="booking-notes" className={labelClass}>
+          Notes
+        </label>
+        <textarea
+          id="booking-notes"
+          rows={4}
+          maxLength={BOOKING_NOTES_MAX}
+          value={notes}
+          readOnly={busy}
+          onChange={(e) => form.set({ notes: e.target.value })}
+          aria-describedby={helpId("booking-notes")}
+          className={inputClass}
+        />
+        <p id={helpId("booking-notes")} className="mt-1.5 text-xs text-muted">
+          Only you see these.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="submit"
+          variant="secondary"
+          size="sm"
+          disabled={!form.dirty}
+          loading={busy}
+          loadingLabel="Saving…"
+        >
+          Save notes
+        </Button>
+        {line}
+      </div>
+    </form>
+  );
+}
 
 export default function BookingPanel({
   projectId,
@@ -127,15 +177,14 @@ export default function BookingPanel({
   const [busy, setBusy] = useState<Section | "create" | null>(null);
   const [newName, setNewName] = useState(projectName);
   const [label, setLabel] = useState(booking?.label ?? "");
-  const [notes, setNotes] = useState(booking?.notes ?? "");
   const [picked, setPicked] = useState<string[]>([]);
   const [other, setOther] = useState("");
-  // A booking made or ended here (or since) starts its name and notes afresh.
+  // A booking made or ended here (or since) starts its name afresh, and its
+  // notes, contract and payments, which are keyed to it.
   const [shown, setShown] = useState(booking?.id);
   if (shown !== booking?.id) {
     setShown(booking?.id);
     setLabel(booking?.label ?? "");
-    setNotes(booking?.notes ?? "");
     // Lines about the booking shown before are done with. A new booking keeps
     // the line that made it; a page left without one keeps the line that
     // tells how it ended.
@@ -183,13 +232,23 @@ export default function BookingPanel({
     if (!booking) return;
     const count = booking.sessions.length;
     const hasNotes = !!booking.notes.trim();
-    // Left bare, the booking ends: no sessions, or one and no notes.
-    const ends = count === 1 || (count === 2 && !hasNotes);
+    const { money } = booking.paperwork;
+    // The last session of a booking that holds money stays, so there's
+    // nothing to ask.
+    const holds = count === 1 ? lastSessionLine(money, booking.label) : "";
+    if (holds) {
+      report("sessions", { state: "error", text: holds });
+      return;
+    }
+    const ends = endsOneFewer(count, { notes: booking.notes, money });
     const question = [
       `Take ${session.name} out of ${booking.label}? Its mail and files stay with it.`,
-      ...(ends ? [`${booking.label} ends with it.`] : []),
-      ...(ends && hasNotes ? ["Its notes are deleted."] : []),
-    ].join(" ");
+      ends ? `${booking.label} ends with it.` : moneyStaysLine(money, booking.label),
+      ends && hasNotes ? "Its notes are deleted." : "",
+      !ends && session.contractLeaves ? `Its contract goes with it, so ${booking.label} will need one.` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     if (!window.confirm(question)) return;
     await act("sessions", { action: "unlink", projectId: session.id }, (json) => {
       if (json.dissolved !== true) return "Taken out.";
@@ -204,7 +263,7 @@ export default function BookingPanel({
     if (!booking) return;
     const from = booking.others.find((b) => b.id === other);
     if (!from) return;
-    const question = `Join ${from.label} into ${booking.label}? Its sessions move here, its notes are added to these, and ${from.label} ends.`;
+    const question = `Join ${from.label} into ${booking.label}? Its sessions, contract and payments move here, its notes are added to these, and ${from.label} ends.`;
     if (!window.confirm(question)) return;
     if (await act("merge", { action: "merge", bookingId: booking.id, fromBookingId: from.id }, () => "Joined.")) {
       setOther("");
@@ -314,39 +373,13 @@ export default function BookingPanel({
           </div>
         </form>,
 
-        <form
-          key="notes"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void act("notes", { action: "notes", bookingId: booking.id, notes }, () => "Saved.");
-          }}
-          className="space-y-3"
-        >
-          <div>
-            <label htmlFor="booking-notes" className={labelClass}>
-              Notes
-            </label>
-            <textarea
-              id="booking-notes"
-              rows={4}
-              maxLength={BOOKING_NOTES_MAX}
-              value={notes}
-              readOnly={busy === "notes"}
-              onChange={(e) => setNotes(e.target.value)}
-              aria-describedby={helpId("booking-notes")}
-              className={inputClass}
-            />
-            <p id={helpId("booking-notes")} className="mt-1.5 text-xs text-muted">
-              Only you see these.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" variant="secondary" size="sm" loading={busy === "notes"} loadingLabel="Saving…">
-              Save notes
-            </Button>
-            {line("notes")}
-          </div>
-        </form>,
+        <NotesForm
+          key={`notes-${booking.id}`}
+          saved={booking.notes}
+          busy={busy === "notes"}
+          line={line("notes")}
+          save={(notes) => act("notes", { action: "notes", bookingId: booking.id, notes }, () => "Saved.")}
+        />,
 
         <section key="sessions" aria-labelledby="booking-sessions-heading" className="space-y-3">
           <h3 id="booking-sessions-heading" className="font-serif text-lg">
@@ -382,6 +415,12 @@ export default function BookingPanel({
           </ul>
           {line("sessions", "block")}
         </section>,
+
+        <BookingMoney
+          key={`money-${booking.id}`}
+          booking={{ id: booking.id, label: booking.label }}
+          {...booking.paperwork}
+        />,
 
         <section key="people" aria-labelledby="booking-people-heading" className="space-y-2 text-sm">
           <h3 id="booking-people-heading" className="font-serif text-lg">

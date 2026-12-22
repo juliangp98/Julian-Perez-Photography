@@ -5,7 +5,7 @@ import { getSession } from "@/lib/auth-cookies";
 import { listPortalProjects, type ClientRecordSafe } from "@/lib/clients";
 import { getBookingSessionsForEmail, listBookings } from "@/lib/bookings-store";
 import { groupable, groupableBooking } from "@/lib/bookings";
-import { portalStageFacts } from "@/lib/portal-view";
+import { ownsEverySession, portalStageFacts } from "@/lib/portal-view";
 import { formatEventDate } from "@/lib/field-format";
 import { shownLabel, type StageProject } from "@/lib/client-status";
 import { services } from "@/lib/content";
@@ -100,20 +100,36 @@ export default async function PortalProjectsMenuPage() {
     }))
     .filter((b) => b.sessions.length > 0);
   const loose = projects.filter((p) => !(p.bundleId && bookingRows.has(p.bundleId)));
+  // A booking's own contract and payments set where its sessions stand and
+  // keep it from being regrouped. They're read only for the bookings this
+  // person owns every session of, and nothing of them shows here.
+  const whole = order.flatMap((id, i) => (ownsEverySession(owned[i]) ? [{ id, owned: owned[i] }] : []));
+  const withMoney = await listBookings(
+    whole.map((b) => b.id),
+    "portal/dashboard",
+    { money: "client" },
+  );
   // A session read since the list (one joined meanwhile) gets its facts too.
   const listed = new Set(all.map((p) => p.id));
-  const facts = await portalStageFacts([
-    ...all,
-    ...bookings
-      .flatMap((b) => b.sessions)
-      .filter((s) => !listed.has(s.id))
-      .map((s) => ({ id: s.id, viewerRole: "owner" as const, status: s.status })),
-  ]);
+  const facts = await portalStageFacts(
+    [
+      ...all,
+      ...bookings
+        .flatMap((b) => b.sessions)
+        .filter((s) => !listed.has(s.id))
+        .map((s) => ({ id: s.id, viewerRole: "owner" as const, status: s.status })),
+    ],
+    whole.flatMap((b) => {
+      const booking = withMoney.get(b.id);
+      return booking ? [{ booking, owned: b.owned }] : [];
+    }),
+  );
 
-  // What they may group: their bookings of open leads with no paperwork, and
-  // their other projects of the same kind.
+  // What they may group: their bookings of open leads with no paperwork,
+  // on a session or of the booking's own, and their other projects of the
+  // same kind.
   const groupBookings = bookings
-    .filter((b) => groupableBooking(b.sessions))
+    .filter((b) => groupableBooking(b.sessions, withMoney.get(b.id)?.money))
     .map((b) => ({
       id: b.id,
       label: b.label,

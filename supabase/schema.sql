@@ -505,17 +505,18 @@ alter table client_records add column if not exists questionnaire_at timestamptz
 alter table client_records add column if not exists plan_summary_html text;
 
 -- Bookings: one booking, several sessions. A booking holds only what spans
--- its sessions: its name (shown to the client), the owner's notes and when it
--- was made. Each session is a client_records row whose bundle_id is the
--- booking's id; it keeps its own date, status, questionnaire, mail and thread
--- address. The client and the partner are read from the sessions, which share
--- one pair of addresses (booking_pair), stored normalised: the client's
--- lower-cased and trimmed, the partner's the same, or null when blank or the
--- client's own. bundle_label stays a copy of the label, for code from before
--- bookings. Written only through the functions below
--- (src/lib/bookings-store.ts); each takes the booking's row lock before it
--- reads or writes the pair. No foreign key yet: rows grouped by older code
--- get their booking from backfill_bookings().
+-- its sessions: its name (shown to the client), the owner's notes, when it
+-- was made, and its own contract, payments and terms. Each session is a
+-- client_records row whose bundle_id is the booking's id; it keeps its own
+-- date, status, questionnaire, mail and thread address. The client and the
+-- partner are read from the sessions, which share one pair of addresses
+-- (booking_pair), stored normalised: the client's lower-cased and trimmed,
+-- the partner's the same, or null when blank or the client's own.
+-- bundle_label stays a copy of the label, for code from before bookings.
+-- Written only through the functions below (src/lib/bookings-store.ts); each
+-- takes the booking's row lock before it reads or writes the pair or the
+-- money. No foreign key yet: rows grouped by older code get their booking
+-- from backfill_bookings().
 create table if not exists bookings (
   id uuid primary key default gen_random_uuid(),
   label text not null check (char_length(btrim(label)) between 1 and 100),
@@ -528,6 +529,27 @@ alter table bookings enable row level security;
 -- What an AI tool worked out for a booking, by kind (today the thread
 -- summary across its sessions). Owner-only, like the rest of the row.
 alter table bookings add column if not exists ai_results jsonb not null default '{}'::jsonb;
+
+-- A booking's own contract, payments and terms. Links only, never a stored
+-- file (the route refuses one). Amounts are whole cents. `payments` is a list
+-- of {id, kind, label, amountCents?, dueAt?, url?, paidAt?, addedAt}, at most
+-- one of kind "retainer". `credit_note` is the owner's alone.
+alter table bookings add column if not exists contract_url text check (char_length(contract_url) <= 2000);
+alter table bookings add column if not exists contract_added_at timestamptz;
+alter table bookings add column if not exists payments jsonb not null default '[]'::jsonb check (jsonb_typeof(payments) = 'array');
+alter table bookings add column if not exists plan text check (plan in ('per-session', 'total'));
+alter table bookings add column if not exists package_name text check (char_length(btrim(package_name)) between 1 and 200);
+alter table bookings add column if not exists total_cents integer check (total_cents between 1 and 100000000);
+alter table bookings add column if not exists credit_cents integer check (credit_cents between 1 and 100000000);
+alter table bookings add column if not exists credit_note text check (char_length(credit_note) <= 500);
+
+-- Whether a booking holds a contract, a payment or any of its terms
+-- (holdsMoney in src/lib/booking-money.ts lists the same columns).
+create or replace function booking_holds_money(b bookings)
+returns boolean language sql immutable as $$
+  select b.contract_url is not null or b.payments <> '[]'::jsonb or b.plan is not null
+    or b.package_name is not null or b.total_cents is not null or b.credit_cents is not null
+$$;
 
 -- A session a booking's package includes ("Included in <package>"), naming
 -- that package. Never written into package, which stays the session's own.
@@ -612,22 +634,21 @@ begin
 end
 $$;
 
--- Ends a booking left bare: no sessions, or one session and no notes. Every
--- session counts, closed ones included. A session it releases loses
--- bundle_id, bundle_label and included_in, and the thread summary it saved
--- before it joined, so its next summary reads its own thread afresh.
--- Answers whether it ended.
+-- Ends a booking left bare: no sessions, or one session, no notes and no
+-- money (booking_holds_money). Every session counts, closed ones included. A
+-- session it releases loses bundle_id, bundle_label and included_in, and the
+-- thread summary it saved before it joined, so its next summary reads its own
+-- thread afresh. Answers whether it ended.
 create or replace function dissolve_booking(p_booking uuid)
 returns boolean language plpgsql as $$
-declare v_notes text; v_left int;
+declare v_booking bookings; v_left int;
 begin
-  select b.notes into v_notes from bookings b where b.id = p_booking for update;
+  select * into v_booking from bookings b where b.id = p_booking for update;
   if not found then return false; end if;
   select count(*) into v_left from client_records r where r.bundle_id = p_booking;
-  if v_left = 0 or (v_left = 1 and btrim(v_notes) = '') then
-    update client_records r
-      set bundle_id = null, bundle_label = null, included_in = null,
-        ai_results = coalesce(r.ai_results, '{}'::jsonb) - 'thread-summary', updated_at = now()
+  if v_left = 0 or (v_left = 1 and btrim(v_booking.notes) = '' and not booking_holds_money(v_booking)) then
+    update client_records r set bundle_id = null, bundle_label = null, included_in = null,
+      ai_results = coalesce(r.ai_results, '{}'::jsonb) - 'thread-summary', updated_at = now()
       where r.bundle_id = p_booking;
     delete from bookings b where b.id = p_booking;
     return true;
@@ -638,24 +659,24 @@ $$;
 
 -- Takes one session out of its booking (it loses bundle_id, bundle_label,
 -- included_in and the thread summary it saved before it joined), then ends
--- the booking if that left it bare. 'missing'
--- when the session isn't in that booking; 'last', writing nothing, when
--- p_keep_one is set (the portal) and it is the booking's only session.
+-- the booking if that left it bare. 'missing' when the session isn't in that
+-- booking. Writing nothing: 'money' when the booking holds money and this is
+-- its last session, or p_keep_one is set (the portal), and 'last' when
+-- p_keep_one is set and it is the booking's only session.
 create or replace function leave_booking(p_id uuid, p_booking uuid, p_keep_one boolean default false)
 returns table (outcome text, dissolved boolean)
 language plpgsql as $$
+declare v_booking bookings; v_last boolean;
 begin
-  perform 1 from bookings b where b.id = p_booking for update;
+  select * into v_booking from bookings b where b.id = p_booking for update;
   if not exists (select 1 from client_records r where r.id = p_id and r.bundle_id = p_booking) then
     return query select 'missing'::text, false; return;
   end if;
-  if p_keep_one and not exists (select 1 from client_records r
-      where r.bundle_id = p_booking and r.id <> p_id) then
-    return query select 'last'::text, false; return;
-  end if;
-  update client_records r
-    set bundle_id = null, bundle_label = null, included_in = null,
-      ai_results = coalesce(r.ai_results, '{}'::jsonb) - 'thread-summary', updated_at = now()
+  v_last := not exists (select 1 from client_records r where r.bundle_id = p_booking and r.id <> p_id);
+  if (p_keep_one or v_last) and coalesce(booking_holds_money(v_booking), false) then return query select 'money'::text, false; return; end if;
+  if p_keep_one and v_last then return query select 'last'::text, false; return; end if;
+  update client_records r set bundle_id = null, bundle_label = null, included_in = null,
+    ai_results = coalesce(r.ai_results, '{}'::jsonb) - 'thread-summary', updated_at = now()
     where r.id = p_id and r.bundle_id = p_booking;
   return query select 'left'::text, dissolve_booking(p_booking);
 end
@@ -663,10 +684,14 @@ $$;
 
 -- Joins p_from into p_into: its sessions move with their addresses stored
 -- normalised, its notes follow p_into's after a blank line, the earlier made
--- date is kept, and p_from ends. Both rows are locked in id order, so two
--- merges can't wait on each other. 'mixed' when the two don't share one
--- pair, 'notes-too-long' when the joined notes would pass 5,000 characters
--- (the limit a save of the notes has), 'missing' when either is gone.
+-- date is kept, the payments join (p_into's first), each of the contract and
+-- the terms is kept from whichever booking has it, and p_from ends. Both rows
+-- are locked in id order, so two merges can't wait on each other. Refused,
+-- writing nothing: 'mixed' when the two don't share one pair, 'both-contract'
+-- and 'both-retainer' when each has one, 'both-terms' when both have the same
+-- one of package, total or credit, or two different plans, 'notes-too-long'
+-- when the joined notes would pass 5,000 characters (the limit a save of the
+-- notes has), 'missing' when either is gone.
 create or replace function merge_bookings(p_into uuid, p_from uuid)
 returns text language plpgsql as $$
 declare v_into bookings; v_from bookings; v_notes text;
@@ -679,22 +704,34 @@ begin
   if not found then return 'missing'; end if;
   perform 1 from client_records r where r.bundle_id in (p_into, p_from) for update;
   if (select count(distinct booking_pair(r.email, r.partner_email)) from client_records r
-      where r.bundle_id in (p_into, p_from)) <> 1 then
-    return 'mixed';
-  end if;
+      where r.bundle_id in (p_into, p_from)) <> 1 then return 'mixed'; end if;
+  if v_into.contract_url is not null and v_from.contract_url is not null then return 'both-contract'; end if;
+  -- A contract on a session counts as its booking's when that booking has its
+  -- own retainer and no contract link (bookingPaper in src/lib/bookings.ts).
+  if (v_into.contract_url is null) <> (v_from.contract_url is null)
+    and (case when v_into.contract_url is null then v_into.payments else v_from.payments end) @> '[{"kind":"retainer"}]'::jsonb
+    and exists (select 1 from client_records r, jsonb_array_elements(r.documents) d
+      where r.bundle_id = case when v_into.contract_url is null then p_into else p_from end
+        and coalesce(r.status, '') not in ('archived', 'lost', 'declined')
+        and d->>'type' = 'contract' and coalesce(d->>'uploadedBy', '') <> 'client') then return 'both-contract'; end if;
+  if v_into.payments @> '[{"kind":"retainer"}]'::jsonb and v_from.payments @> '[{"kind":"retainer"}]'::jsonb then return 'both-retainer'; end if;
+  if (v_into.package_name is not null and v_from.package_name is not null)
+    or (v_into.total_cents is not null and v_from.total_cents is not null)
+    or (v_into.credit_cents is not null and v_from.credit_cents is not null)
+    or v_into.plan <> v_from.plan then return 'both-terms'; end if;
   v_notes := concat_ws(E'\n\n', nullif(btrim(v_into.notes), ''), nullif(btrim(v_from.notes), ''));
   if char_length(v_notes) > 5000 then return 'notes-too-long'; end if;
-  update client_records r set
-    bundle_id = p_into,
-    bundle_label = v_into.label,
-    email = lower(btrim(r.email)),
-    partner_email = nullif(nullif(lower(btrim(r.partner_email)), ''), lower(btrim(r.email))),
-    updated_at = now()
+  update client_records r set bundle_id = p_into, bundle_label = v_into.label, email = lower(btrim(r.email)),
+    partner_email = nullif(nullif(lower(btrim(r.partner_email)), ''), lower(btrim(r.email))), updated_at = now()
     where r.bundle_id = p_from;
-  update bookings b set
-    notes = v_notes,
-    created_at = least(v_into.created_at, v_from.created_at),
-    updated_at = now()
+  update bookings b set notes = v_notes, created_at = least(v_into.created_at, v_from.created_at),
+    contract_url = coalesce(v_into.contract_url, v_from.contract_url),
+    contract_added_at = coalesce(v_into.contract_added_at, v_from.contract_added_at),
+    payments = v_into.payments || v_from.payments, plan = coalesce(v_into.plan, v_from.plan),
+    package_name = coalesce(v_into.package_name, v_from.package_name),
+    total_cents = coalesce(v_into.total_cents, v_from.total_cents),
+    credit_cents = coalesce(v_into.credit_cents, v_from.credit_cents),
+    credit_note = coalesce(v_into.credit_note, v_from.credit_note), updated_at = now()
     where b.id = p_into;
   delete from bookings b where b.id = p_from;
   return 'merged';
@@ -846,6 +883,177 @@ begin
 end
 $$;
 
+-- The portal's join into a booking that exists: join_booking, refused with
+-- 'money' under the same lock when the booking holds money.
+create or replace function join_booking_as_client(p_booking uuid, p_ids uuid[])
+returns table (outcome text, booking_id uuid)
+language plpgsql as $$
+declare v_booking bookings;
+begin
+  select * into v_booking from bookings b where b.id = p_booking for update;
+  if not found then return query select 'missing'::text, p_booking; return; end if;
+  if booking_holds_money(v_booking) then return query select 'money'::text, p_booking; return; end if;
+  return query select j.outcome, j.booking_id from join_booking(p_booking, null, p_ids) j;
+end
+$$;
+
+-- Sets, or with null clears, the contract's link. A new address counts as
+-- added now; the same one keeps its day. False when there's no such booking.
+create or replace function set_booking_contract(p_booking uuid, p_url text)
+returns boolean language plpgsql as $$
+begin
+  update bookings b set contract_url = p_url, updated_at = now(),
+    contract_added_at = case when p_url is null then null when b.contract_url = p_url then b.contract_added_at else now() end
+  where b.id = p_booking;
+  return found;
+end
+$$;
+
+-- Adds a payment: 'added', 'missing', 'retainer' (there's one already) or
+-- 'full' (24).
+create or replace function add_booking_payment(p_booking uuid, p_payment jsonb)
+returns text language plpgsql as $$
+declare v_payments jsonb;
+begin
+  select b.payments into v_payments from bookings b where b.id = p_booking for update;
+  if not found then return 'missing'; end if;
+  if p_payment->>'kind' = 'retainer' and v_payments @> '[{"kind":"retainer"}]'::jsonb then return 'retainer'; end if;
+  if jsonb_array_length(v_payments) >= 24 then return 'full'; end if;
+  update bookings b set payments = v_payments || jsonb_build_array(p_payment), updated_at = now() where b.id = p_booking;
+  return 'added';
+end
+$$;
+
+-- Merges p_patch into one payment; a null clears that key. 'saved', 'missing'
+-- (the booking or the payment is gone) or, writing nothing, 'retainer' (the
+-- patch would make a second one).
+create or replace function patch_booking_payment(p_booking uuid, p_payment_id text, p_patch jsonb)
+returns text language plpgsql as $$
+declare v_payments jsonb;
+begin
+  select b.payments into v_payments from bookings b where b.id = p_booking for update;
+  if not found or not (v_payments @> jsonb_build_array(jsonb_build_object('id', p_payment_id))) then return 'missing'; end if;
+  if p_patch->>'kind' = 'retainer' and exists (select 1 from jsonb_array_elements(v_payments) d
+      where d->>'kind' = 'retainer' and d->>'id' is distinct from p_payment_id) then return 'retainer'; end if;
+  update bookings b set updated_at = now(),
+    payments = (select jsonb_agg(case when d->>'id' = p_payment_id then jsonb_strip_nulls(d || p_patch) else d end order by ord)
+      from jsonb_array_elements(v_payments) with ordinality as t(d, ord))
+  where b.id = p_booking;
+  return 'saved';
+end
+$$;
+
+-- Takes a payment off. False when the booking or the payment is gone.
+create or replace function remove_booking_payment(p_booking uuid, p_payment_id text)
+returns boolean language plpgsql as $$
+begin
+  update bookings b set updated_at = now(), payments = coalesce((select jsonb_agg(d order by ord)
+      from jsonb_array_elements(b.payments) with ordinality as t(d, ord)
+      where d->>'id' is distinct from p_payment_id), '[]'::jsonb)
+  where b.id = p_booking and b.payments @> jsonb_build_array(jsonb_build_object('id', p_payment_id));
+  return found;
+end
+$$;
+
+-- Changes the terms p_patch names (plan, package, total, credit, note; a null
+-- clears one). 'saved', 'missing' or, writing nothing, 'credit' when a new
+-- total or credit leaves the credit over the total. A note without a credit
+-- isn't kept.
+create or replace function set_booking_terms(p_booking uuid, p_patch jsonb)
+returns text language plpgsql as $$
+declare v bookings;
+begin
+  select * into v from bookings b where b.id = p_booking for update;
+  if not found then return 'missing'; end if;
+  if p_patch ? 'plan' then v.plan := p_patch->>'plan'; end if;
+  if p_patch ? 'package' then v.package_name := p_patch->>'package'; end if;
+  if p_patch ? 'total' then v.total_cents := (p_patch->>'total')::integer; end if;
+  if p_patch ? 'credit' then v.credit_cents := (p_patch->>'credit')::integer; end if;
+  if p_patch ? 'note' then v.credit_note := p_patch->>'note'; end if;
+  if v.credit_cents is null then v.credit_note := null; end if;
+  if (p_patch ? 'total' or p_patch ? 'credit') and v.credit_cents > v.total_cents then return 'credit'; end if;
+  update bookings b set plan = v.plan, package_name = v.package_name, total_cents = v.total_cents,
+    credit_cents = v.credit_cents, credit_note = v.credit_note, updated_at = now()
+  where b.id = p_booking;
+  return 'saved';
+end
+$$;
+
+-- Sets how they'll pay on every session of a booking together.
+create or replace function set_booking_payment_method(p_booking uuid, p_method text)
+returns boolean language plpgsql as $$
+begin
+  perform 1 from bookings b where b.id = p_booking for update;
+  if not found then return false; end if;
+  update client_records r set payment_method = p_method, updated_at = now() where r.bundle_id = p_booking;
+  return true;
+end
+$$;
+
+-- Moves the owner's contract or invoice from a session to its booking, with
+-- the day it was added and an invoice's due and paid days, matched by its id
+-- and address; a label is cut to 80 characters. p_as: 'contract', 'retainer'
+-- or 'payment'. 'moved', or writing nothing 'missing', 'contract' or
+-- 'retainer' (the booking has one), 'full'.
+create or replace function move_to_booking(p_booking uuid, p_id uuid, p_doc_id text, p_url text, p_as text)
+returns text language plpgsql as $$
+declare v_booking bookings; v_docs jsonb; v_doc jsonb;
+begin
+  if p_as not in ('contract', 'retainer', 'payment') then return 'missing'; end if;
+  select * into v_booking from bookings b where b.id = p_booking for update;
+  if not found then return 'missing'; end if;
+  select r.documents into v_docs from client_records r where r.id = p_id and r.bundle_id = p_booking for update;
+  if not found then return 'missing'; end if;
+  select d into v_doc from jsonb_array_elements(v_docs) d
+    where d->>'id' = p_doc_id and d->>'url' = p_url and coalesce(d->>'uploadedBy', '') <> 'client'
+      and d->>'type' = case when p_as = 'contract' then 'contract' else 'invoice' end limit 1;
+  if v_doc is null then return 'missing'; end if;
+  if p_as = 'contract' then
+    if v_booking.contract_url is not null then return 'contract'; end if;
+    update bookings b set contract_url = p_url, updated_at = now(),
+      contract_added_at = coalesce((v_doc->>'uploadedAt')::timestamptz, now()) where b.id = p_booking;
+  else
+    if p_as = 'retainer' and v_booking.payments @> '[{"kind":"retainer"}]'::jsonb then return 'retainer'; end if;
+    if jsonb_array_length(v_booking.payments) >= 24 then return 'full'; end if;
+    update bookings b set updated_at = now(), payments = v_booking.payments || jsonb_build_array(jsonb_strip_nulls(
+      jsonb_build_object('id', p_doc_id, 'kind', p_as, 'url', p_url,
+        'label', coalesce(nullif(left(btrim(v_doc->>'label'), 80), ''), initcap(p_as)),
+        'dueAt', v_doc->>'dueAt', 'paidAt', v_doc->>'paidAt',
+        'addedAt', coalesce(v_doc->>'uploadedAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')))))
+      where b.id = p_booking;
+  end if;
+  update client_records r set updated_at = now(), documents = coalesce((select jsonb_agg(d order by ord)
+      from jsonb_array_elements(v_docs) with ordinality as t(d, ord)
+      where d->>'id' is distinct from p_doc_id), '[]'::jsonb)
+    where r.id = p_id;
+  return 'moved';
+end
+$$;
+
+-- What the booking welcome does to the booking's other sessions (p_ids, those
+-- sharing its paper at Booked or later, from welcomeMoves in
+-- src/lib/bookings.ts): one still at Booked moves to Contract signed with
+-- p_entry in its log, and a follow-up whose note is among p_settles is cleared
+-- on any of them. Answers the ids moved, or null when the booking is gone.
+create or replace function confirm_booking_sessions(p_booking uuid, p_ids uuid[], p_entry jsonb, p_settles text[])
+returns uuid[] language plpgsql as $$
+declare v_moved uuid[];
+begin
+  perform 1 from bookings b where b.id = p_booking for update;
+  if not found then return null; end if;
+  with moved as (
+    update client_records r set status = 'contract-signed',
+      status_history = coalesce(r.status_history, '[]'::jsonb) || jsonb_build_array(p_entry), updated_at = now()
+    where r.bundle_id = p_booking and r.id = any(p_ids) and r.status = 'booked'
+    returning r.id as moved_id
+  )
+  select coalesce(array_agg(m.moved_id), '{}'::uuid[]) into v_moved from moved m;
+  update client_records r set follow_up_at = null, follow_up_note = null, updated_at = now()
+    where r.bundle_id = p_booking and r.id = any(p_ids) and r.follow_up_note = any(p_settles);
+  return v_moved;
+end
+$$;
+
 revoke execute on function booking_pair(text, text) from public, anon, authenticated;
 revoke execute on function join_booking(uuid, text, uuid[]) from public, anon, authenticated;
 revoke execute on function dissolve_booking(uuid) from public, anon, authenticated;
@@ -866,6 +1074,14 @@ grant execute on function add_booking_session(uuid, uuid, jsonb) to service_role
 grant execute on function replace_booking_address(uuid, text, text) to service_role;
 grant execute on function backfill_bookings(uuid[]) to service_role;
 grant execute on function save_booking_ai_result(uuid, text, jsonb) to service_role;
+revoke execute on function booking_holds_money(bookings), join_booking_as_client(uuid, uuid[]), set_booking_contract(uuid, text),
+  add_booking_payment(uuid, jsonb), patch_booking_payment(uuid, text, jsonb), remove_booking_payment(uuid, text),
+  set_booking_terms(uuid, jsonb), set_booking_payment_method(uuid, text), move_to_booking(uuid, uuid, text, text, text),
+  confirm_booking_sessions(uuid, uuid[], jsonb, text[]) from public, anon, authenticated;
+grant execute on function booking_holds_money(bookings), join_booking_as_client(uuid, uuid[]), set_booking_contract(uuid, text),
+  add_booking_payment(uuid, jsonb), patch_booking_payment(uuid, text, jsonb), remove_booking_payment(uuid, text),
+  set_booking_terms(uuid, jsonb), set_booking_payment_method(uuid, text), move_to_booking(uuid, uuid, text, text, text),
+  confirm_booking_sessions(uuid, uuid[], jsonb, text[]) to service_role;
 
 select * from backfill_bookings();
 

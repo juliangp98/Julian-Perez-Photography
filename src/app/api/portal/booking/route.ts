@@ -10,12 +10,14 @@
 // Whose projects they are is read fresh (as the client or the partner); one
 // that isn't theirs now answers 404. Every project asked, and every session
 // of a booking touched, must be an open lead with none of Julian's paperwork
-// (groupable), and all must share one client and partner; else 422, in
-// Julian's words (BOOKING_REFUSAL). A request is refused whole, writing
-// nothing. Each change is noted on the sessions it moved, and Julian is
-// emailed (notifyOwnerOfPortal, muted with the other portal notices); the
-// note is the record even when the email doesn't go. A store without the
-// bookings SQL answers 503.
+// (groupable), a booking touched must hold no contract, payment or terms of
+// its own (groupableBooking, checked again under the booking's lock by the
+// write), and all must share one client and partner; else 422, in Julian's
+// words (BOOKING_REFUSAL). A request is refused whole, writing nothing. Each
+// change is noted on the sessions it moved, and Julian is emailed
+// (notifyOwnerOfPortal, muted with the other portal notices); the note is the
+// record even when the email doesn't go. A store without the bookings SQL
+// answers 503.
 
 export const runtime = "nodejs";
 
@@ -39,7 +41,14 @@ import {
   samePair,
   sessionOrder,
 } from "@/lib/bookings";
-import { getBooking, joinBooking, leaveBooking, listBookings, type JoinOutcome } from "@/lib/bookings-store";
+import {
+  getBooking,
+  joinBooking,
+  joinBookingAsClient,
+  leaveBooking,
+  listBookings,
+  type ClientJoinOutcome,
+} from "@/lib/bookings-store";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
 import { firstName, sessionName, sessionNames } from "@/lib/project-name";
 
@@ -63,10 +72,12 @@ const sqlMissing = () => apiError(503, BOOKING_REFUSAL.sqlMissing);
 
 // What a refused join answers. A project with no client email is a
 // difference in the people on them too.
-function joinRefusal(out: Exclude<JoinOutcome, { outcome: "joined" }>): Response {
+function joinRefusal(out: Exclude<ClientJoinOutcome, { outcome: "joined" }>): Response {
   switch (out.outcome) {
     case "sql-missing":
       return sqlMissing();
+    case "money":
+      return notGroupable();
     case "other-booking":
       return apiError(422, BOOKING_REFUSAL.twoBookings);
     case "mixed":
@@ -133,6 +144,7 @@ export const POST = defineRoute({
       const bookings = await listBookings(
         mine.map((r) => r.bundleId),
         ROUTE,
+        { money: "client" },
       );
       const touched = [...new Set(mine.map((r) => r.bundleId).filter((b): b is string => !!b && bookings.has(b)))];
       if (touched.length > 1) return apiError(422, BOOKING_REFUSAL.twoBookings);
@@ -141,18 +153,17 @@ export const POST = defineRoute({
       if (!booking && (asked.length < 2 || !label)) return apiError(400, "Invalid request.");
 
       const members = booking ? await listBookingMembers(booking.id) : [];
-      if (!mine.every(groupable) || (booking && !groupableBooking(members))) return notGroupable();
+      if (!mine.every(groupable) || (booking && !groupableBooking(members, booking.money))) return notGroupable();
       const pairs = [...mine, ...members].map((r) => bookingPair(r.email, r.partnerEmail));
       if (pairs.some((p) => !samePair(p, pairs[0]))) return apiError(422, BOOKING_REFUSAL.mixedPortal);
 
       // The ones joining: those not in the booking already.
       const joining = mine.filter((r) => !booking || r.bundleId !== booking.id);
       if (booking && !joining.length) return { ok: true, bookingId: booking.id };
-      const joined = await joinBooking({
-        bookingId: booking?.id ?? null,
-        label,
-        projectIds: joining.map((r) => r.id),
-      });
+      const ids = joining.map((r) => r.id);
+      const joined = booking
+        ? await joinBookingAsClient(booking.id, ids)
+        : await joinBooking({ bookingId: null, label, projectIds: ids });
       if (joined.outcome !== "joined") return joinRefusal(joined);
 
       const named = booking?.label ?? label;
@@ -171,14 +182,15 @@ export const POST = defineRoute({
 
     const record = await getProjectForEmail(data.projectId, session.email);
     if (!record) return notTheirs();
-    const booking = await getBooking(record.bundleId, ROUTE);
+    const booking = await getBooking(record.bundleId, ROUTE, { money: "client" });
     if (!booking) return apiError(404, BOOKING_REFUSAL.gone);
     const members = sessionOrder(await listBookingMembers(booking.id));
-    if (!groupable(record) || !groupableBooking(members)) return notGroupable();
+    if (!groupable(record) || !groupableBooking(members, booking.money)) return notGroupable();
     const name = sessionNames(members).get(record.id) ?? sessionName(record);
 
     const left = await leaveBooking(record.id, booking.id, { keepOne: true });
     if (left.outcome === "sql-missing") return sqlMissing();
+    if (left.outcome === "money") return notGroupable();
     if (left.outcome === "last") return apiError(422, BOOKING_REFUSAL.onlySession);
     if (left.outcome !== "left") return apiError(404, BOOKING_REFUSAL.gone);
 

@@ -3,6 +3,7 @@ import { documentType, LINK_WORDS, linkWordsFor, planningCallWords } from "@/lib
 import { studioToday } from "@/lib/field-format";
 import { fileHref, fileKey, isPrivateBlobUrl } from "@/lib/uploads";
 import { SITE_URL } from "@/lib/site-settings-data";
+import type { BookingMoney } from "@/lib/bookings";
 import type { ClientDocumentEntry, ClientRecordSafe } from "@/lib/clients";
 
 // The one builder for every link that belongs to a project: the portal page,
@@ -14,17 +15,17 @@ import type { ClientDocumentEntry, ClientRecordSafe } from "@/lib/clients";
 // rule that takes a project's form key off its links (withoutFormKey), for
 // an email that goes to anyone beside the couple, and which links on a
 // thread or in a plan are the site's own (siteLinkWords), named by their
-// words with no host beside them.
+// words with no host beside them, a booking's own among them (bookingLinks).
 
 // The link of one kind to hand a client: the newest entry of that kind. For
 // invoices, the newest one that isn't paid yet. A kind only Julian adds never
 // resolves to something a client uploaded under that name; `fromOwner` asks
 // for Julian's own entry of a kind both may add (the timeline he sends).
-export function projectLink(
-  record: { documents?: ClientDocumentEntry[] },
+export function projectLink<D extends { type?: string; uploadedBy?: string; paidAt?: string }>(
+  record: { documents?: D[] },
   type: string,
   { fromOwner = false }: { fromOwner?: boolean } = {},
-): ClientDocumentEntry | undefined {
+): D | undefined {
   const ownerOnly = fromOwner || documentType(type)?.addedBy === "owner";
   return (record.documents ?? [])
     .filter(
@@ -193,6 +194,24 @@ export function studioLinks(
     .filter((link) => /^https?:\/\/\S/i.test(link.href) && link.words);
 }
 
+// The links of a booking's own contract and payments, as siteLinkWords'
+// `bookingLinks` takes them, in the words the templates give a contract and
+// an invoice. With no contract link on the booking, its contract is Julian's
+// own on `holder`, the session that puts it in (`holderId` in bookingPaper,
+// src/lib/bookings.ts): a stored file there is held by its path through the
+// file route, which only that session's own words would know otherwise.
+export function bookingLinks(
+  money: Pick<BookingMoney, "contractUrl" | "payments"> | undefined,
+  holder?: { id: string; documents?: { type?: string; uploadedBy?: string; url?: string }[] },
+): StudioLink[] {
+  const held = holder && projectLink(holder, "contract")?.url;
+  const contract = money?.contractUrl ?? (holder && held ? fileHref(holder.id, held) : undefined);
+  return [
+    ...(contract ? [{ href: contract.trim(), words: LINK_WORDS.contract }] : []),
+    ...(money?.payments ?? []).flatMap((p) => (p.url ? [{ href: p.url.trim(), words: LINK_WORDS.invoice }] : [])),
+  ];
+}
+
 // The host a site path counts on: SITE_URL's, and each origin given (the
 // request's), with its port.
 function hostOfOrigin(origin: string): string | undefined {
@@ -210,8 +229,9 @@ function hostOfOrigin(origin: string): string | undefined {
 // this project, whatever key it carries, an older one included), the
 // inquiry, the page to book (/book), every document through the file route
 // by its kind's words (LINK_WORDS, else its own label; a paid invoice
-// included), and the Studio's links (`studio`, studioLinks) and any link
-// Julian added at an outside address by that exact address. A site path
+// included), and the Studio's links (`studio`, studioLinks), any link Julian
+// added at an outside address and the booking's own (`bookingLinks`, for a
+// reader who may see them) by that exact address. A site path
 // counts only on SITE_URL's host or one of `origins` (the request's own): on
 // any other host (a preview, a copy), and for another project's or booking's
 // link or a document no longer on the project, the answer is undefined, so
@@ -220,7 +240,7 @@ export function siteLinkWords(
   record: { id: string; documents?: ClientDocumentEntry[] },
   origins: readonly string[],
   studio: readonly StudioLink[] = [],
-  { booking }: { booking?: string } = {},
+  { booking, bookingLinks = [] }: { booking?: string; bookingLinks?: readonly StudioLink[] } = {},
 ): (href: string) => string | undefined {
   const hosts = new Set(
     [SITE_URL, ...origins].map(hostOfOrigin).filter((host): host is string => !!host),
@@ -238,6 +258,10 @@ export function siteLinkWords(
       // An outside address counts only as Julian added it.
       exact.set(doc.url.trim(), words);
     }
+  }
+  for (const link of bookingLinks) {
+    const held = link.href.startsWith("/files/") ? files : exact;
+    if (!held.has(link.href)) held.set(link.href, link.words);
   }
   return (href) => {
     const h = href.trim();

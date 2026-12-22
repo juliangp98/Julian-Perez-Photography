@@ -43,7 +43,7 @@ export const GENERAL_FAQS: FaqItem[] = [
     scope: "general",
     question: "How do I book a session or wedding?",
     answer:
-      "Start by sending an inquiry through the contact form with your date and what you have in mind. I'll get back to you, we can hop on a quick discovery call if you'd like, and a deposit holds your date on the calendar. Once the deposit is in, you're booked.",
+      "Start by sending an inquiry through the contact form with your date and what you have in mind. I'll get back to you, we can hop on a quick discovery call if you'd like, and a retainer holds your date on the calendar. Once the retainer is in, you're booked.",
   },
   {
     id: "general-availability",
@@ -55,9 +55,9 @@ export const GENERAL_FAQS: FaqItem[] = [
   {
     id: "general-payment",
     scope: "general",
-    question: "How do deposits and payments work?",
+    question: "How do retainers and payments work?",
     answer:
-      "A deposit secures your date and is handled through Square. The remaining balance can be paid by Zelle, Venmo, or cash and is typically due around the time of your session or event. I'll lay out the exact schedule when we book.",
+      "A retainer secures your date and is handled through Square. The remaining balance can be paid by Zelle, Venmo, or cash and is typically due around the time of your session or event. I'll lay out the exact schedule when we book.",
   },
   {
     id: "general-delivery",

@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { test as signedIn, hasTestStore } from "./support/fixtures";
 import { newProject, patchProject, stampedAddress } from "./support/test-store";
-import { newBooking } from "./support/bookings";
+import { bookingMoney, newBooking } from "./support/bookings";
 import { editor } from "./support/rich-text";
 import { shiftDay, studioToday } from "../../src/lib/field-format";
 
@@ -233,6 +233,32 @@ signedIn.describe("signed in, with the writing field's editor mounted", () => {
       const b = await bookedCouple(adminRequest, "booking page");
       const page = await portalPage(b.wedding.email);
       await page.goto(`/portal/bookings/${b.id}`);
+      await editor(page.getByRole("region", { name: "Messages", exact: true }), "Write to Julian");
+      const results = await runAxe(page, undefined, ["landmark-unique", "heading-order"]);
+      expect(results.violations).toEqual([]);
+    });
+
+    signedIn("a11y: a booking's page with its own contract and payments at the top has no violations, unique landmarks and heading order included", async ({
+      adminRequest,
+      portalPage,
+    }) => {
+      const b = await bookedCouple(adminRequest, "booking money");
+      for (const p of [b.wedding, b.engagement]) await patchProject(p.id, { status: "booked", payment_method: "zelle" });
+      const addedAt = new Date().toISOString();
+      await bookingMoney(b.id, {
+        contract_url: "https://links.example.com/contract",
+        payments: [
+          { id: "r", kind: "retainer", label: "Retainer", amountCents: 84_000, url: "https://links.example.com/retainer", addedAt },
+          { id: "s", kind: "payment", label: "Second payment", amountCents: 98_000, dueAt: shiftDay(studioToday(), { months: 3 }), addedAt },
+        ],
+        plan: "per-session",
+        package_name: "Silver",
+        total_cents: 280_000,
+        credit_cents: 30_000,
+      });
+      const page = await portalPage(b.wedding.email);
+      await page.goto(`/portal/bookings/${b.id}`);
+      await expect(page.getByRole("region", { name: "Next step for contract and payments", exact: true })).toBeVisible();
       await editor(page.getByRole("region", { name: "Messages", exact: true }), "Write to Julian");
       const results = await runAxe(page, undefined, ["landmark-unique", "heading-order"]);
       expect(results.violations).toEqual([]);

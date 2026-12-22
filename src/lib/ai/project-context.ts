@@ -6,7 +6,9 @@
 //   their messages, their answers) may be read beside it, without contact
 //   details (withoutContacts), by a draft written back to them.
 // - "internal": what only Julian reads (an assessment, a shoot brief). Adds
-//   the budget, how they found him, where the project came from and its status.
+//   the budget, how they found him, where the project came from and its
+//   status, and on a booking the plan its payments follow, its credit's note
+//   and what's paid so far.
 //
 // A fact that isn't known is said so ("not provided"), so a model never fills
 // the gap itself.
@@ -28,21 +30,27 @@
 // two or more sessions read (promptBooking), each line names its session and
 // the facts list the sessions; the booking's name and the session names,
 // which a client can write, pass through withoutMarkers at the client tier.
+// A booking's package, total, credit and payments are facts of the booking
+// (bookingFacts), never of one session, and never what is left to pay.
 
 import "server-only";
 import { createHash } from "node:crypto";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
-import type { BookingSession, BookingView } from "@/lib/bookings";
+import type { BookingMoney, BookingSession, BookingView } from "@/lib/bookings";
+import { paidCents, paidUnpriced, paymentOrder } from "@/lib/booking-money";
+import { paymentLine, typedText } from "@/lib/email/money-tokens";
+import { formatDollars } from "@/lib/money";
 import { askedPeople, conversation, isConversation, type PeopleFor } from "@/lib/message-visibility";
 import { daysUntil, formatEventDate } from "@/lib/field-format";
 import { firstName, projectDisplayName, serviceNoun, sessionName, sessionNames } from "@/lib/project-name";
 import { personFor, projectPeople } from "@/lib/project-people";
 import { formatReferral } from "@/lib/referral";
-import { sourceLabel, statusTitle } from "@/lib/labels";
+import { BOOKING_PLANS, sourceLabel, statusTitle } from "@/lib/labels";
 import { CLIENT_STATUS_CLIENT_LABEL, type ClientStatus } from "@/lib/client-status";
 import { buildAnswerDigest } from "@/lib/questionnaire-digest";
 import { withoutMarkers } from "@/lib/email/link-markers";
+import { cut } from "@/lib/ai/ai-voice";
 
 export type ContextTier = "client" | "internal";
 
@@ -88,13 +96,62 @@ function sessionsFact(booking: PromptBooking, tier: ContextTier, theirs: (text: 
   return `Sessions in ${theirs(booking.label)}: ${parts.join("; ")}`;
 }
 
+// The most the line of a booking's payments still to come carries, and the
+// most of its credit's note.
+const PAYMENTS_FACT_MAX = 400;
+const CREDIT_NOTE_FACT_MAX = 160;
+
+// The payments still to come, in the order they're asked for: each whole, or
+// counted at the end when the line has no room for it, never one cut short.
+function paymentsFact(money: BookingMoney): string | undefined {
+  const lines = paymentOrder(money.payments).map(paymentLine);
+  if (!lines.length) return undefined;
+  const line = (shown: number) => {
+    const more = lines.length - shown;
+    return `Booking payments still to come: ${[...lines.slice(0, shown), ...(more ? [`and ${more} more`] : [])].join("; ")}`;
+  };
+  let shown = lines.length;
+  while (shown > 1 && line(shown).length > PAYMENTS_FACT_MAX) shown--;
+  return line(shown);
+}
+
+// What a booking holds of its own, as facts: its package, its total and its
+// credit, and its payments still to come; for Julian alone, also the plan
+// they follow, the credit's note and what's paid so far, left out when a
+// paid payment has no amount, since it would then read low. Typed text goes
+// in on one line with no square brackets (typedText).
+function bookingFacts(money: BookingMoney, tier: ContextTier, withPayments: boolean): string[] {
+  const internal = tier === "internal";
+  const dollars = (cents?: number) => (cents === undefined ? undefined : formatDollars(cents));
+  const total = dollars(money.totalCents);
+  const credit = dollars(money.creditCents);
+  const note = internal && money.creditNote ? ` (${cut(typedText(withoutContacts(money.creditNote)), CREDIT_NOTE_FACT_MAX)})` : "";
+  const paid = paidCents(money.payments);
+  const plan = BOOKING_PLANS.find((p) => p.value === money.plan)?.label;
+  return [
+    money.packageName && `Booking package: ${typedText(money.packageName)}`,
+    total && `Booking total: ${total}`,
+    credit && `Booking credit: ${credit}${note}`,
+    internal && plan && `Booking payment plan: ${plan}`,
+    withPayments && paymentsFact(money),
+    internal && paid > 0 && !paidUnpriced(money.payments) && `Paid on the booking so far: ${formatDollars(paid)}`,
+  ].filter((f): f is string => !!f);
+}
+
 export function projectFacts(
   record: ClientRecordFull,
   tier: ContextTier,
   // The plan summary already written; left out when drafting a new one. On a
   // booking's session, `booking` (promptBooking) adds the line naming its
-  // sessions.
-  { withPlan = true, booking }: { withPlan?: boolean; booking?: PromptBooking } = {},
+  // sessions, and `money` the booking's own terms and payments, the payments
+  // still to come left out without `withPayments` (a prompt that lists them
+  // already).
+  {
+    withPlan = true,
+    booking,
+    money,
+    withPayments = true,
+  }: { withPlan?: boolean; booking?: PromptBooking; money?: BookingMoney; withPayments?: boolean } = {},
 ): string[] {
   const noun = serviceNoun(record.serviceType)?.toLowerCase();
   const days = daysUntil(record.eventDate);
@@ -121,6 +178,7 @@ export function projectFacts(
         `Current stage: ${CLIENT_STATUS_CLIENT_LABEL[record.status as ClientStatus]}`
       : `Status: ${statusTitle(record.status) || "not set"}`,
     booking && sessionsFact(booking, tier, theirs),
+    ...(money ? bookingFacts(money, tier, withPayments) : []),
     withPlan && record.planSummary?.trim() && `Plan summary: ${record.planSummary.trim()}`,
   ];
   if (tier === "internal") {

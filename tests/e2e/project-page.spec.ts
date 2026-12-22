@@ -14,7 +14,7 @@ import {
   type NewProjectOptions,
 } from "./support/test-store";
 import { formKeyFor } from "./support/auth-secret";
-import { newBooking } from "./support/bookings";
+import { addSession, bookingMoney, engagementAndWedding, newBooking } from "./support/bookings";
 import { stagesFor } from "../../src/lib/client-status";
 import { mailHash } from "../../src/lib/email/inbound";
 import {
@@ -637,13 +637,14 @@ test("next step: a contract at any lead status goes to the invoice, then to send
   }
 });
 
-test("next step: a booking's session at a lead status reads as a project of its own does", () => {
+test("next step: a booking's session at a lead status reads as a project of its own does, but with nothing added yet its paperwork goes on the booking", () => {
   const booking = {
     label: "Avery's bookings",
     welcomedOn: false,
     anyWelcome: false,
     covered: false,
-    invoiced: false,
+    // The contract and invoice are on one of the sessions.
+    nothingAdded: false,
     review: { session: false },
   } as NonNullable<NextStepContext["booking"]>;
   const calls = { discovery: { heldAt: "2026-11-20T15:00:00Z" } };
@@ -656,6 +657,24 @@ test("next step: a booking's session at a lead status reads as a project of its 
   ]) {
     expect(next(p, ctx({ booking })), p.status).toEqual(next(p));
   }
+  // With no contract or invoice on it or any session, the default step opens
+  // the booking; a proposal link still sends its email.
+  const empty = ctx({ booking: { ...booking, nothingAdded: true } });
+  const opensBooking = { label: "Open the booking", href: "/admin/projects/p?tab=details#booking-money" };
+  for (const [p, send] of [
+    [{ status: "responded", calls }, "Or send the recap first, with a package and price."],
+    [{ status: "in-conversation" }, "Or send a quote first, with a package and price."],
+    [{ status: "in-conversation", calls }, "Or send the recap first, with a package and price."],
+    [{ status: "proposal-sent" }, "Or send a quote first, with a package and price."],
+  ] as const) {
+    expect(next(p, empty), p.status).toEqual({
+      title: "Add the contract and retainer",
+      detail: `They cover all of Avery's bookings. ${send}`,
+      action: opensBooking,
+    });
+  }
+  const proposal = { status: "in-conversation", documents: [own("proposal")] };
+  expect(next(proposal, empty)).toEqual(next(proposal));
 });
 
 test("sent templates: an email or a log line in a renamed template's earlier words still counts", () => {
@@ -2874,4 +2893,70 @@ test("held answers on a booking's session of another service: 'Answers for' pres
   const answersFor = page.locator("#held-answers").getByLabel("Answers for");
   await expect(answersFor.locator("option")).toHaveText([names.engagement, names.wedding]);
   await expect(answersFor).toHaveValue(wedding.id);
+});
+
+test("a booking welcome noted as sent moves the other sessions at Booked and says so, leaving a lead and an archived one", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const b = await engagementAndWedding(adminRequest, "page welcome", {
+    label: `E2E Page welcome ${Date.now()}`,
+    wedding: { status: "booked" },
+    engagement: { status: "booked" },
+  });
+  const lead = await addSession(adminRequest, b.wedding, { serviceType: "maternity", status: "in-conversation" });
+  const gone = await addSession(adminRequest, b.wedding, { serviceType: "family-portraits", status: "booked" });
+  await patchProject(gone.id, { status: "archived" });
+  const addedAt = new Date().toISOString();
+  await bookingMoney(b.id, {
+    contract_url: "https://links.example.com/contract",
+    payments: [{ id: "r1", kind: "retainer", label: "Retainer", url: "https://links.example.com/r", paidAt: studioToday(), addedAt }],
+  });
+
+  await page.goto(`/admin/projects/${b.wedding.id}`);
+  await expect(nextStep(page)).toContainText("Send the booking welcome");
+  await nextStep(page).getByRole("button", { name: "Already sent" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toContainText(
+    `${b.engagement.session} moved to Contract signed too.`,
+  );
+  const statusOf = async (id: string) => (await readProject(id, "status")).status;
+  expect(await statusOf(b.wedding.id)).toBe("contract-signed");
+  expect(await statusOf(b.engagement.id)).toBe("contract-signed");
+  expect(await statusOf(lead.id)).toBe("in-conversation");
+  expect(await statusOf(gone.id)).toBe("archived");
+});
+
+test("compose: with two invoices open, each reminder link names its own, and one naming neither takes the usual one", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "two invoices");
+  const due = { i1: shiftDay(studioToday(), { days: 3 }), i2: shiftDay(studioToday(), { days: 6 }) };
+  const url = { i1: "https://links.example.com/first", i2: "https://links.example.com/second" };
+  await patchProject(p.id, {
+    status: "booked",
+    documents: (["i1", "i2"] as const).map((id) => ({
+      id,
+      type: "invoice",
+      label: id === "i1" ? "Retainer" : "Balance",
+      url: url[id],
+      dueAt: due[id],
+      uploadedBy: "julian",
+    })),
+  });
+  // The one due first is the usual pick: for a payment that isn't there.
+  for (const [pay, named] of [
+    ["i2", "i2"],
+    ["i1", "i1"],
+    ["gone", "i1"],
+  ] as const) {
+    await page.goto(`${p.page}?compose=payment-reminder&pay=${pay}#compose`);
+    const body = await emailBody(page);
+    await expect.poll(() => richText(body), pay).toContain(`is due on ${formatHumanDate(due[named])}.`);
+    const links = (await richLinks(body)).map((l) => l.href);
+    expect(links, pay).toContain(url[named]);
+    expect(links, pay).not.toContain(url[named === "i1" ? "i2" : "i1"]);
+  }
 });

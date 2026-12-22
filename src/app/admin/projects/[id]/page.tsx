@@ -28,12 +28,15 @@ import {
   bookingContact,
   bookingCovered,
   bookingPair,
+  bookingPaper,
   bookingStepContext,
   contactOn,
+  contractLeaves,
   sameBooking,
   samePair,
   type BookingContactOn,
 } from "@/lib/bookings";
+import { endsOneFewer } from "@/lib/booking-money";
 import { attachBookings, bookingOf } from "@/lib/bookings-store";
 import { listBookingMessages, readMoveTargets, readThreadRows } from "@/lib/booking-thread";
 import { blobStoreHost } from "@/lib/blob";
@@ -41,6 +44,7 @@ import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import { PROJECT_TABS } from "@/lib/admin-tabs";
 import AdminProjectEditForm from "@/components/admin/AdminProjectEditForm";
 import type { AddService } from "@/components/admin/AddSessionForm";
+import type { PanelPaper } from "@/components/admin/BookingMoney";
 import BookingPanel, { type PanelBooking } from "@/components/admin/BookingPanel";
 import SessionSwitcher from "@/components/admin/SessionSwitcher";
 import ComposeEmail from "@/components/admin/ComposeEmail";
@@ -55,6 +59,7 @@ import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
+import { paperLinks } from "@/lib/email/money-tokens";
 import { heldUntil, planSendEffects, sendEffectsBooking, type SendEffectsPlan } from "@/lib/email/send-effects";
 import { getAnyService, getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
@@ -63,7 +68,7 @@ import { planningCallFor, projectLink, projectLinks, siteLinkWords, studioLinks 
 import { requestOrigin } from "@/lib/portal-view";
 import { planHtmlOf, serializeRich, textNodes, type SiteWords } from "@/lib/rich-text";
 import { heldPdfName } from "@/lib/project-files";
-import { fileHref } from "@/lib/uploads";
+import { fileHref, isStoredFileLink } from "@/lib/uploads";
 import { formKey } from "@/lib/form-key";
 import { ownerNextStep, sentTemplates } from "@/lib/next-step";
 import DeleteProjectButton from "@/components/admin/DeleteProjectButton";
@@ -95,7 +100,14 @@ import {
   summaryRow,
 } from "@/lib/message-visibility";
 import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "@/lib/admin-tabs";
-import { asCoupleOf, mergedThreadItems, threadEvents, threadItems, type ThreadPart } from "@/lib/thread-events";
+import {
+  asCoupleOf,
+  bookingEvents,
+  mergedThreadItems,
+  threadEvents,
+  threadItems,
+  type ThreadPart,
+} from "@/lib/thread-events";
 import { projectPeople } from "@/lib/project-people";
 import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
@@ -119,15 +131,18 @@ export default async function AdminProjectDetailPage({
   // ?tab= picks the tab (the Overview without one). ?compose=<template id>
   // opens Compose, on the Messages tab, on a template: the assessment, the
   // next step and the links hand off this way. A link's "Tell the client"
-  // adds &doc=<entry id>, which only tells one hand-off from the next. No
-  // client detail rides in the address: the inquiry reply is steered from the
-  // saved assessment. ?show= filters the Messages tab's thread (SHOW_KEYS);
+  // adds &doc=<entry id>, which only tells one hand-off from the next. A
+  // payment's reminder adds &pay=<id>, the invoice's or the booking's
+  // payment the emails then name while it's unpaid (emailTokens). No client
+  // detail rides in the address: the inquiry reply is steered from the saved
+  // assessment. ?show= filters the Messages tab's thread (SHOW_KEYS);
   // none, or one that isn't a key, shows it all.
-  searchParams: Promise<{ compose?: string; doc?: string; tab?: string; show?: string }>;
+  searchParams: Promise<{ compose?: string; doc?: string; pay?: string; tab?: string; show?: string }>;
 }) {
   if (!(await getAdminSession())) redirect("/admin");
   const { id } = await params;
-  const { compose, doc, tab: tabParam, show: showParam } = await searchParams;
+  const { compose, doc, pay: payParam, tab: tabParam, show: showParam } = await searchParams;
+  const pay = typeof payParam === "string" && payParam ? payParam : undefined;
   const tab: TabKey =
     PROJECT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? (compose ? "messages" : "");
   const record = await getClientFull(id);
@@ -147,17 +162,19 @@ export default async function AdminProjectDetailPage({
   // outside the app), and the fill context for the compose templates.
   const origin = (await requestOrigin()) ?? "";
   // Two token sets: the keyed one for an email to the couple alone, and the
-  // unkeyed one Compose fills from while anyone is in Cc.
+  // unkeyed one Compose fills from while anyone is in Cc. On a booking, both
+  // read its own contract, payments and terms.
   const [emailContext, unkeyedContext] = record
     ? await Promise.all([
-        emailTokens(record, origin, reviewSession),
-        emailTokens(record, origin, { keyed: false, ...reviewSession }),
+        emailTokens(record, origin, { booking: view, pay, ...reviewSession }),
+        emailTokens(record, origin, { keyed: false, booking: view, pay, ...reviewSession }),
       ])
     : [{}, {}];
   // What sending each template would do to this project today, for Compose to
   // say before sending and to name the hold a quote starts. On a booking,
   // an anniversary is planned from the booking's last date, and says which
-  // other session's it clears.
+  // other session's it clears, and the booking welcome says which sessions
+  // move with this one.
   const today = studioToday();
   const service = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
   const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
@@ -206,14 +223,15 @@ export default async function AdminProjectDetailPage({
   const studio = settings ? studioAddresses(settings) : [];
   // Which links on the thread and in the plan are the site's own, named by
   // their words with no host beside them, as the portal names them: this
-  // project's links (and its booking's page), on SITE_URL's host or this
-  // request's, and the Studio's links Compose fills in.
+  // project's links (and its booking's page, contract and invoices), on
+  // SITE_URL's host or this request's, and the Studio's links Compose fills in.
+  const bookingWords = view ? { booking: view.booking.id, bookingLinks: paperLinks(view) } : {};
   const siteWords = record
     ? siteLinkWords(
         record,
         origin ? [origin] : [],
         settings ? studioLinks(settings, record.serviceType, emailContext.sampleGalleryUrl) : [],
-        view ? { booking: view.booking.id } : {},
+        bookingWords,
       )
     : undefined;
   // On a booking's thread, each session's own links read by their words, as
@@ -232,7 +250,7 @@ export default async function AdminProjectDetailPage({
           s,
           origin ? [origin] : [],
           studioLinks(settings, s.serviceType, sampleGalleryFor(services[i], portfolios)),
-          { booking: view.booking.id },
+          bookingWords,
         ),
       ),
     );
@@ -323,7 +341,8 @@ export default async function AdminProjectDetailPage({
   // events under All only. On a booking's thread, every session's rows and
   // events merged (mergedThreadItems), each keyed by its session and, with
   // two or more sessions, showing the session's name after its time, as
-  // the couple's booking page shows them. Each filter runs across the
+  // the couple's booking page shows them, and the booking's own contract and
+  // payments among the events, on no session. Each filter runs across the
   // thread, and its count is over every message; the filters overlap, so a
   // row can count under two. Reply goes on the message a reply answers,
   // whatever the filter.
@@ -339,11 +358,12 @@ export default async function AdminProjectDetailPage({
       ...(session ? { session: nameOf(session) } : {}),
     };
   });
+  const ofBooking = show ? [] : bookingEvents(view?.booking.money, "owner");
   const items = !record
     ? []
     : parts.length > 1
-      ? mergedThreadItems(parts)
-      : threadItems(shown, show ? [] : threadEvents(record, "owner"));
+      ? mergedThreadItems([...parts, { messages: [], events: ofBooking }])
+      : threadItems(shown, show ? [] : [...threadEvents(record, "owner"), ...ofBooking]);
   const counts = Object.fromEntries(
     SHOW_KEYS.map((key) => [key, messages.filter(shows(key)).length]),
   ) as Record<ShowKey, number>;
@@ -411,11 +431,33 @@ export default async function AdminProjectDetailPage({
       // Whether a session other than `except` holds the package.
       const holds = (pkg: string, except: string) => view.sessions.some((o) => o.id !== except && o.package === pkg);
       const named = (name?: string, email?: string) => [name, email].filter(Boolean).join(" · ");
+      // The booking's own paper, whichever session this page is on, and
+      // Julian's contracts and invoices still on the sessions.
+      const paper = bookingPaper(null, view);
+      const papers = view.sessions.flatMap((s) =>
+        (s.documents ?? []).flatMap((d) =>
+          d.uploadedBy !== "client" && (d.type === "contract" || d.type === "invoice")
+            ? [
+                {
+                  id: d.id,
+                  projectId: s.id,
+                  session: nameOf(s),
+                  type: d.type,
+                  label: d.label,
+                  href: fileHref(s.id, d.url),
+                  stored: isStoredFileLink(d.url),
+                  dueAt: d.dueAt,
+                  paidAt: d.paidAt,
+                } satisfies PanelPaper,
+              ]
+            : [],
+        ),
+      );
       panel = {
         services,
         // A session added now is covered by the sessions with this one's
         // people (bookingCovered over sameBooking).
-        addCovered: bookingCovered(null, sameBooking(record, view.sessions), view.sent),
+        addCovered: bookingCovered(null, sameBooking(record, view.sessions), view.sent, view.booking),
         included: packagesOf(view.sessions),
         booking: {
           id: view.booking.id,
@@ -428,7 +470,16 @@ export default async function AdminProjectDetailPage({
             status: statusTitle(s.status),
             package: s.package || undefined,
             ...(s.includedIn ? { includedIn: s.includedIn, includedGone: !holds(s.includedIn, s.id) } : {}),
+            contractLeaves: contractLeaves(s, view),
           })),
+          paperwork: {
+            money: view.booking.money ?? { payments: [] },
+            welcomeNext: !!paper?.contract && !paper.confirmed,
+            packages: packagesOf(view.sessions),
+            method: record.paymentMethod ?? "",
+            methods: view.sessions.map((s) => s.paymentMethod ?? ""),
+            papers,
+          },
           people: {
             client: named(record.clientName, record.email),
             ...(record.partnerEmail ? { partner: named(record.partnerName, record.partnerEmail) } : {}),
@@ -504,10 +555,10 @@ export default async function AdminProjectDetailPage({
   // Each hand-off opens Compose afresh; the same address opens the same one.
   // With none ("|", NO_HANDOFF), it shows the email being written, as does a
   // hand-off to the template that email was started on (compose-draft.ts).
-  const composeKey = `${compose ?? ""}|${doc ?? ""}`;
+  const composeKey = `${compose ?? ""}|${doc ?? ""}${pay ? `|${pay}` : ""}`;
   // What the thread's filter links keep of the address: the tab (when the
   // address names it) and the hand-off, so Compose stays as it is.
-  const showKeep: ShowQuery = { tab: tabParam ? tab : undefined, compose, doc };
+  const showKeep: ShowQuery = { tab: tabParam ? tab : undefined, compose, doc, pay };
   const venue = record?.locations?.[0]?.label || record?.locations?.[0]?.address;
   const facts = record
     ? [
@@ -769,6 +820,7 @@ export default async function AdminProjectDetailPage({
                   documents={record.documents ?? []}
                   announceIds={announceIds}
                   storeHost={blobStoreHost()}
+                  {...(view ? { booking: { label: view.booking.label } } : {})}
                 />
               </div>
               {completionUrl && (
@@ -904,12 +956,9 @@ export default async function AdminProjectDetailPage({
                       ? {
                           booking: {
                             label: view.booking.label,
-                            // Left bare, the booking ends with it: no sessions,
-                            // or one and no notes.
-                            ends:
-                              view.sessions.length === 1 ||
-                              (view.sessions.length === 2 && !view.booking.notes.trim()),
+                            ends: endsOneFewer(view.sessions.length, view.booking),
                             notes: !!view.booking.notes.trim(),
+                            money: view.booking.money,
                           },
                         }
                       : {})}

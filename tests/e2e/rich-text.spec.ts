@@ -31,7 +31,7 @@ import {
 } from "../../src/lib/email/link-markers";
 import { fillTemplate } from "../../src/lib/email/email-pipeline";
 import { LINK_WORDS } from "../../src/lib/labels";
-import { siteLinkWords, studioLinks } from "../../src/lib/project-links";
+import { bookingLinks, siteLinkWords, studioLinks } from "../../src/lib/project-links";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { fileHref } from "../../src/lib/uploads";
 
@@ -343,6 +343,33 @@ test.describe("a project's site links", () => {
     expect(serializeRich(nodes)).toBe(
       `<p>Here: <a href="${SITE_URL}/portal/bookings/another-booking">${new URL(SITE_URL).hostname.replace(/^www\./, "")}</a></p>`,
     );
+  });
+
+  test("a booking's own contract and payments read by their names, and by their hosts without them; a contract on another session reads through that session's file", () => {
+    const CONTRACT = "https://square.example.com/contract";
+    const PAY = "https://square.example.com/pay";
+    const payment = { kind: "payment" as const, addedAt: "2026-11-10T15:00:00.000Z" };
+    const payments = [
+      { ...payment, id: "r", label: "Retainer", url: PAY, paidAt: "2026-12-01" },
+      { ...payment, id: "p", label: "Second payment" },
+    ];
+    const holder = { id: "p-holder", documents: [{ type: "contract", uploadedBy: "julian", url: gone }] };
+    const named = siteLinkWords({ id: ID }, [], [], { bookingLinks: bookingLinks({ contractUrl: CONTRACT, payments }, holder) });
+    expect(named(CONTRACT)).toBe(LINK_WORDS.contract);
+    expect(named(PAY)).toBe(LINK_WORDS.invoice);
+    // The booking's own contract is the one it names, not the session's.
+    expect(named(`${SITE_URL}${fileHref(holder.id, gone)}`)).toBeUndefined();
+    const held = siteLinkWords({ id: ID }, [], [], { bookingLinks: bookingLinks({ payments }, holder) });
+    expect(held(`${SITE_URL}${fileHref(holder.id, gone)}`)).toBe(LINK_WORDS.contract);
+    expect(held(`https://copy.example${fileHref(holder.id, gone)}`)).toBeUndefined();
+    expect(words(CONTRACT)).toBeUndefined();
+    expect(words(PAY)).toBeUndefined();
+    expect(bookingLinks(undefined)).toEqual([]);
+    // A session's own link at the same address keeps its own words.
+    const own = siteLinkWords({ id: ID, documents: [{ label: "Print shop", type: "other", uploadedBy: "julian", url: PAY }] }, [], [], {
+      bookingLinks: bookingLinks({ payments }),
+    });
+    expect(own(PAY)).toBe("Print shop");
   });
 
   test("a Studio call whose address was cleared is left out", () => {

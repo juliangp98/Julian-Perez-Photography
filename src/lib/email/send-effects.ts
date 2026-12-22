@@ -4,7 +4,10 @@
 // route applies the plan once the email has gone. On a booking's session, a
 // follow-up after the event (the review request's anniversary email) is the
 // booking's: planned from its last date, and it clears the one another
-// session holds (applySendEffects in apply-send.ts).
+// session holds (applySendEffects in apply-send.ts). On a booking with its
+// own contract or retainer, the booking welcome also moves the other
+// sessions that read them and are still at Booked, and the short welcome to
+// a session added later moves that session once they cover it.
 
 import { EMAIL_TEMPLATES, type EmailTemplate } from "./email-pipeline";
 import {
@@ -12,12 +15,15 @@ import {
   statusRank,
   type ClientStatus,
 } from "../client-status";
-import { formatHumanDate, shiftDay } from "../field-format";
+import { formatHumanDate, listOf, shiftDay } from "../field-format";
 import { statusTitle } from "../labels";
 import {
   bookingAnniversary,
+  bookingPaper,
   holdsAnniversary,
+  openLead,
   sameBooking,
+  welcomeMoves,
   type BookingSession,
   type BookingView,
 } from "../bookings";
@@ -41,7 +47,7 @@ const FORMER_RECAP_FOLLOW_UP_NOTE = "Send the recap and proposal";
 // summary's, and those of templates for an earlier stage, each in its words
 // now and before (`formerly`). A template that settles them can tell them
 // from one set by hand, or by a later stage.
-function earlierFollowUps(before: ClientStatus): Set<string> {
+export function earlierFollowUps(before: ClientStatus): Set<string> {
   const rank = statusRank(before);
   return new Set([
     RECAP_FOLLOW_UP_NOTE,
@@ -68,13 +74,33 @@ export type SendEffectsPlan = {
   // The other sessions of the booking whose anniversary email the follow-up
   // replaces, by name: set only when it sets one.
   clearsAnniversaryOn?: string[];
+  // The booking's other sessions the welcome moves to Contract signed too, by
+  // name, and the leads sharing its contract and retainer that stay where
+  // they are.
+  alsoMoves?: string[];
+  staysBehind?: StayingLead[];
 };
+
+// A lead the booking welcome doesn't move, by name, and where it stands.
+export type StayingLead = { name: string; status?: string };
+
+// The status a confirmed booking's sessions move to, by the booking welcome
+// and by the short welcome to a session added later.
+const CONFIRMED: ClientStatus = "contract-signed";
 
 // What a send on a booking's session reads of its booking: the day its
 // anniversary is planned from (the latest event day among its live
-// sessions), and the other sessions of the same booking holding the
-// anniversary email, by name.
-export type SendEffectsBooking = { anniversaryFrom?: string; others: string[] };
+// sessions); the other sessions of the same booking holding the anniversary
+// email, by name; and, when this session reads the booking's own contract and
+// retainer (bookingPaper), whether they cover it, the others still at Booked
+// that the booking welcome moves, by name, and the open leads that stay.
+export type SendEffectsBooking = {
+  anniversaryFrom?: string;
+  others: string[];
+  covered?: boolean;
+  alsoMoves?: string[];
+  staysBehind?: StayingLead[];
+};
 
 // The booking's part of a send on one of its sessions (planSendEffects'
 // `booking`), worked out within the same booking (sameBooking), with the
@@ -82,11 +108,22 @@ export type SendEffectsBooking = { anniversaryFrom?: string; others: string[] };
 export function sendEffectsBooking(session: BookingSession, view: BookingView): SendEffectsBooking {
   const members = sameBooking(session, view.sessions);
   const names = sessionNames(view.sessions);
+  const nameOf = (s: BookingSession) => names.get(s.id) ?? sessionName(s);
+  const others = members.filter((s) => s.id !== session.id);
+  const paper = bookingPaper(session, view);
+  const confirms = welcomeMoves(session, view);
   return {
     anniversaryFrom: bookingAnniversary(members),
-    others: members
-      .filter((s) => s.id !== session.id && holdsAnniversary(s))
-      .map((s) => names.get(s.id) ?? sessionName(s)),
+    others: others.filter(holdsAnniversary).map(nameOf),
+    ...(paper
+      ? {
+          covered: paper.covered,
+          alsoMoves: others.filter((s) => confirms.includes(s.id) && s.status === "booked").map(nameOf),
+          staysBehind: others
+            .filter((s) => paper.sharing.includes(s.id) && openLead(s.status))
+            .map((s) => ({ name: nameOf(s), status: s.status })),
+        }
+      : {}),
   };
 }
 
@@ -149,6 +186,7 @@ export function planSendEffects(
   ) {
     plan.advanceTo = template.advancesTo;
   }
+  if (template.confirmsCovered && booking?.covered && project.status === "booked") plan.advanceTo = CONFIRMED;
 
   // A running hold is left as it is; a new one starts only when the service
   // has hold days.
@@ -171,24 +209,22 @@ export function planSendEffects(
     }
   }
 
+  const settles = template.confirmsCovered ? plan.advanceTo : template.settlesFollowUp ? template.advancesTo : undefined;
   if (
-    template.settlesFollowUp &&
-    template.advancesTo &&
+    settles &&
     !plan.followUp &&
     project.followUpAt &&
-    earlierFollowUps(template.advancesTo).has(project.followUpNote ?? "")
+    earlierFollowUps(settles).has(project.followUpNote ?? "")
   ) {
     plan.clearFollowUp = true;
   }
 
-  return plan;
-}
+  if (template.confirmsBooking) {
+    if (booking?.alsoMoves?.length) plan.alsoMoves = booking.alsoMoves;
+    if (booking?.staysBehind?.length) plan.staysBehind = booking.staysBehind;
+  }
 
-// "a, b and c"
-export function listOf(parts: string[]): string {
-  return parts.length < 2
-    ? (parts[0] ?? "")
-    : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  return plan;
 }
 
 // What sending a template does to one project, in a line (Compose shows it
@@ -205,7 +241,24 @@ export function planEffectsLine(plan?: SendEffectsPlan): string {
   if (plan.clearFollowUp) parts.push("clears the follow-up it settles");
   const line = parts.length ? `Sending this ${listOf(parts)}.` : "";
   const clears = plan.followUp && plan.clearsAnniversaryOn?.length ? plan.clearsAnniversaryOn : [];
-  return [line, clears.length ? `It clears the anniversary email on ${listOf(clears)}.` : ""].filter(Boolean).join(" ");
+  const moves = plan.alsoMoves?.length ? `${listOf(plan.alsoMoves)} to ${statusTitle(CONFIRMED)}` : "";
+  return [
+    line,
+    clears.length ? `It clears the anniversary email on ${listOf(clears)}.` : "",
+    moves && (line ? `It moves ${moves} too.` : `Sending this moves ${moves}.`),
+    ...(plan.staysBehind ?? []).map(
+      (s) =>
+        `${s.name} ${s.status ? `stays at ${statusTitle(s.status)}` : "has no status yet"}. Set it to Booked first if this covers it.`,
+    ),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+// The booking's other sessions a booking welcome moved, in a line after what
+// it moved here (Compose's sent line, Already sent's).
+export function alsoMovedLine(names?: string[]): string {
+  return names?.length ? `${listOf(names)} moved to ${statusTitle(CONFIRMED)} too.` : "";
 }
 
 // The anniversary emails a send cleared on the booking's other sessions, in
@@ -219,12 +272,19 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 // What sending a template does to any project, in a line, by the same rules
 // planSendEffects applies to one (the Content page lists every template with
 // it): a close and nothing else, else a forward move, a date hold, a
-// follow-up, or clearing a follow-up an earlier stage set when it sets none.
+// follow-up, or clearing a follow-up an earlier stage set when it sets none;
+// then what the two welcomes do on a booking.
 export function templateEffectsLine(
-  t: Pick<EmailTemplate, "advancesTo" | "closesAs" | "followUp" | "holdsDate" | "settlesFollowUp">,
+  t: Pick<
+    EmailTemplate,
+    "advancesTo" | "closesAs" | "followUp" | "holdsDate" | "settlesFollowUp" | "confirmsBooking" | "confirmsCovered"
+  >,
 ): string {
   if (t.closesAs) {
     return `Sending this closes the project as ${statusTitle(t.closesAs)} and clears its follow-up and date hold.`;
+  }
+  if (t.confirmsCovered) {
+    return `Once the booking is confirmed and its retainer is paid, sending this moves a session still at Booked to ${statusTitle(CONFIRMED)}. Otherwise it leaves the project as it is.`;
   }
   const parts: string[] = [];
   if (t.advancesTo) parts.push(`moves the project forward to ${statusTitle(t.advancesTo)}`);
@@ -241,13 +301,16 @@ export function templateEffectsLine(
   if (t.settlesFollowUp && t.advancesTo && !f) {
     parts.push("clears a follow-up an earlier stage set (not one you set yourself)");
   }
-  return parts.length ? `Sending this ${listOf(parts)}.` : "Sending this leaves the project as it is.";
+  const line = parts.length ? `Sending this ${listOf(parts)}.` : "Sending this leaves the project as it is.";
+  return t.confirmsBooking
+    ? `${line} On a booking with its own contract or retainer, the other sessions still at Booked move too.`
+    : line;
 }
 
 // What applying a send meant to change but couldn't, in a line after `lead`
 // ("The email went", "Noted"), for Compose and Already sent alike. An entry
 // the map doesn't name reads as written ("the anniversary email on
-// <session>").
+// <session>", "the booking's other sessions").
 const NOT_MOVED: Record<string, string> = {
   status: "the status",
   hold: "the date hold",

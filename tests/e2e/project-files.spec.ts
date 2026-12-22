@@ -252,7 +252,7 @@ test.describe("removing an entry", () => {
     expect(await p.documents()).toEqual([]);
   });
 
-  test("without deleteFile, or with a stale entry id, a removal only unlinks", async ({ adminRequest, fakes }) => {
+  test("without deleteFile a removal only unlinks, and with a stale entry id it's refused, no file touched", async ({ adminRequest, fakes }) => {
     const p = await filesProject(adminRequest, "old tab");
     const file = uniqueFile("portal/", "old-tab.pdf");
     await fakes.seedBlob({ url: file });
@@ -262,8 +262,8 @@ test.describe("removing an entry", () => {
     const stale = await adminRequest.post("/api/admin/update", {
       data: { id: p.id, removeDocumentId: "no-such-entry", deleteFile: true },
     });
-    expect(stale.status()).toBe(200);
-    expect(await stale.json()).toEqual({ ok: true });
+    expect(stale.status()).toBe(404);
+    expect((await stale.json()).error).toBe("That link isn't on the session any more. Reload the page.");
 
     expect(await fakes.calls("blob")).toEqual([]);
     expect((await fakes.blobs()).map((f) => f.url)).toEqual([file]);

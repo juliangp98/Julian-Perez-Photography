@@ -6,9 +6,13 @@
 // one (deleting a file the site stored for the project along with it), and
 // marks an invoice paid. A stored file opens through the file route
 // (fileHref), since the store is private. Every change posts to
-// /api/admin/update and refreshes the page; nothing here emails the client.
+// /api/admin/update and refreshes the page, or shows why it was refused;
+// nothing here emails the client. On a session of a booking (`booking`), a
+// line above the form leads to where the whole booking's contract and
+// payments go.
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { StoredFileOutcome } from "@/lib/blob";
 import type { ClientDocumentEntry } from "@/lib/clients";
@@ -40,6 +44,8 @@ const REMOVED_LINE: Record<StoredFileOutcome, string> = {
   failed: "Removed.",
 };
 
+const FAILED = "Couldn't save that. Try again.";
+
 // A stored file's path, as Vercel Blob's dashboard lists it.
 function storedPath(url: string): string {
   const path = new URL(url).pathname.slice(1);
@@ -55,6 +61,7 @@ export default function AdminProjectLinks({
   documents,
   announceIds,
   storeHost,
+  booking,
 }: {
   projectId: string;
   documents: ClientDocumentEntry[];
@@ -64,6 +71,8 @@ export default function AdminProjectLinks({
   // The site's own Blob store (blobStoreHost in src/lib/blob.ts), so the
   // remove prompt knows a stored file the way the route does.
   storeHost: string | null;
+  // The booking it's a session of.
+  booking?: { label: string };
 }) {
   const router = useRouter();
   const [type, setType] = useState(OWNER_DOCUMENT_TYPES[0].value);
@@ -99,8 +108,13 @@ export default function AdminProjectLinks({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: projectId, ...body }),
       });
-      if (!res.ok) throw new Error("request failed");
-      const { file } = (await res.json().catch(() => ({}))) as { file?: StoredFileOutcome };
+      const json = (await res.json().catch(() => ({}))) as { file?: StoredFileOutcome; error?: string };
+      if (!res.ok) {
+        // The route's own words, like an entry that isn't listed any more.
+        setError(typeof json.error === "string" ? json.error : FAILED);
+        return false;
+      }
+      const { file } = json;
       setDone((file && REMOVED_LINE[file]) || doneText);
       if (file === "failed" && fileUrl) {
         setFileError(
@@ -110,7 +124,7 @@ export default function AdminProjectLinks({
       router.refresh();
       return true;
     } catch {
-      setError("Couldn't save that. Try again.");
+      setError(FAILED);
       return false;
     } finally {
       setBusy(null);
@@ -253,6 +267,17 @@ export default function AdminProjectLinks({
       )}
 
       <div className="mt-4 space-y-3 border-t border-border pt-4">
+        {booking && (
+          <p className="text-sm text-muted">
+            {`A contract or payments for all of ${booking.label} go on the Details tab. `}
+            <Link
+              href={`/admin/projects/${projectId}?tab=details#booking-money`}
+              className="underline underline-offset-4 hover:text-accent"
+            >
+              Open contract and payments
+            </Link>
+          </p>
+        )}
         <h3 className="text-sm font-medium">Add a link or file</h3>
         <SelectField
           id="link-type"

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { newProject, patchProject, seededSummary, stampedAddress, testStore, type SummarySeed } from "./test-store";
 import type { SavedThreadSummary } from "../../../src/lib/ai/thread-summary";
+import type { BookingPayment, BookingPlan } from "../../../src/lib/bookings";
 import { shiftDay, studioToday } from "../../../src/lib/field-format";
 import { projectDisplayName, sessionName } from "../../../src/lib/project-name";
 
@@ -11,8 +12,9 @@ import { projectDisplayName, sessionName } from "../../../src/lib/project-name";
 // the way older code made one (a raw `bundle_id` that no booking names),
 // running the backfill, calling a booking's SQL functions straight on the
 // test store (supabase/schema.sql), with the service role, as
-// src/lib/bookings-store.ts does, and seeding and reading the thread summary
-// a booking keeps.
+// src/lib/bookings-store.ts does, setting and reading the contract, payments
+// and terms a booking holds, and seeding and reading the thread summary it
+// keeps.
 //
 // The test store is shared by every shard, every local run and every other
 // branch, so each helper touches only the rows a test names: the backfill is
@@ -186,7 +188,17 @@ export type BookingFunction =
   | "add_booking_session"
   | "replace_booking_address"
   | "save_booking_ai_result"
-  | "backfill_bookings";
+  | "backfill_bookings"
+  | "booking_holds_money"
+  | "join_booking_as_client"
+  | "set_booking_contract"
+  | "add_booking_payment"
+  | "patch_booking_payment"
+  | "remove_booking_payment"
+  | "set_booking_terms"
+  | "set_booking_payment_method"
+  | "move_to_booking"
+  | "confirm_booking_sessions";
 
 // Calls one of a booking's SQL functions with the service role, its
 // arguments by their SQL names (p_booking, p_ids, ...), and answers what it
@@ -217,6 +229,50 @@ export async function readBooking(
     .maybeSingle();
   if (error) throw new Error(`Reading the test booking failed: ${error.message}`);
   return (data as { id: string; label: string; notes: string; created_at: string; updated_at: string } | null) ?? null;
+}
+
+// A booking's money columns, by their SQL names. `payments` holds each
+// payment as it's stored (BookingPayment in src/lib/bookings.ts).
+export type MoneyColumns = {
+  contract_url: string | null;
+  contract_added_at: string | null;
+  payments: BookingPayment[];
+  plan: BookingPlan | null;
+  package_name: string | null;
+  total_cents: number | null;
+  credit_cents: number | null;
+  credit_note: string | null;
+};
+
+// Writes money columns straight onto a booking, past the route's checks: a
+// contract link with the day it was added, payments, or the terms. A
+// contract link given without its day counts as added now.
+export async function bookingMoney(id: string, columns: Partial<MoneyColumns>): Promise<void> {
+  const db = testStore();
+  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  const dated =
+    columns.contract_url && columns.contract_added_at === undefined
+      ? { ...columns, contract_added_at: new Date().toISOString() }
+      : columns;
+  const { data, error } = await db.from("bookings").update(dated).eq("id", id).select("id");
+  if (error) throw new Error(`Setting the test booking's money failed: ${error.message}`);
+  if (!data?.length) throw new Error(`There is no test booking ${id} to set money on.`);
+}
+
+// A booking's money columns as the store holds them, or null when there's no
+// such booking.
+export async function readBookingMoney(id: string): Promise<MoneyColumns | null> {
+  const db = testStore();
+  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  const { data, error } = await db
+    .from("bookings")
+    .select(
+      "contract_url, contract_added_at, payments, plan, package_name, total_cents, credit_cents, credit_note",
+    )
+    .eq("id", id)
+    .maybeSingle();
+  if (error) throw new Error(`Reading the test booking's money failed: ${error.message}`);
+  return (data as MoneyColumns | null) ?? null;
 }
 
 // The thread summary a booking keeps (its ai_results["thread-summary"]), or

@@ -60,7 +60,15 @@ import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { heldPdfName, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
-import { answerTarget, holdTarget, sameBooking, sessionOpen, sessionOrder } from "@/lib/bookings";
+import {
+  answerTarget,
+  holdTarget,
+  sameBooking,
+  sessionOpen,
+  sessionOrder,
+  type BookingPaper,
+  type SentBySession,
+} from "@/lib/bookings";
 import { isRecordId } from "@/lib/record-id";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
@@ -741,6 +749,16 @@ export async function getProjectForViewer(
   };
 }
 
+// Answers a booking's own contract and retainer as one of its sessions reads
+// them (bookingPaper), or undefined for a project that reads its own. Called
+// once for each project listStageFacts reads, after all their logs are read,
+// with the templates sent on each and the moves in each log (`statusHistory`
+// as the booking's rules take it: the statuses, without notes or times),
+// which the caller's own read of the sessions leaves out. The caller reads the
+// booking; this module never does.
+export type StageMoves = ReadonlyMap<string, { status?: string; kind?: string; from?: string }[]>;
+export type PaperOf = (id: string, sent: SentBySession, moves: StageMoves) => BookingPaper | undefined;
+
 // What a project's stage tracker reads, for the projects a client is shown:
 // the status, the statuses in its log, whether its call was held, the kinds of
 // its links (stagesFor in client-status.ts), whether the date is still being
@@ -751,9 +769,12 @@ export async function getProjectForViewer(
 // (`sends`, by project id, as messages.ts lists them) and its log. The log,
 // the call notes and the emails are owner-side, so only these facts leave
 // this function.
+// Where `paperOf` answers for a project, the reserving test reads that paper
+// and `confirmed` says whether its booking is confirmed.
 export async function listStageFacts(
   ids: string[],
   sends: ReadonlyMap<string, SentEmail[]> = new Map(),
+  { paperOf }: { paperOf?: PaperOf } = {},
 ): Promise<Map<string, StageProject>> {
   const facts = new Map<string, StageProject>();
   const wanted = ids.filter(isRecordId);
@@ -767,14 +788,20 @@ export async function listStageFacts(
     id: string;
     status?: string;
     eventDate?: string;
-    statusHistory?: { status?: string; note?: string }[];
+    statusHistory?: { status?: string; note?: string; kind?: string; from?: string }[];
     documents?: { type?: string; uploadedBy?: string; paidAt?: string }[];
     calls?: ProjectCalls;
   };
   const today = studioToday();
-  for (const r of (data as Row[] | null) ?? []) {
-    const sent = sentTemplates(sends.get(r.id) ?? [], r.statusHistory ?? []);
-    const reserving = stillReserving(r, sent.has("booking-welcome"), today);
+  const rows = (data as Row[] | null) ?? [];
+  const sentOn = new Map(rows.map((r) => [r.id, sentTemplates(sends.get(r.id) ?? [], r.statusHistory ?? [])]));
+  const moves: StageMoves = new Map(
+    rows.map((r) => [r.id, (r.statusHistory ?? []).map(({ status, kind, from }) => ({ status, kind, from }))]),
+  );
+  for (const r of rows) {
+    const sent = sentOn.get(r.id) ?? new Map<string, string>();
+    const paper = paperOf?.(r.id, sentOn, moves);
+    const reserving = stillReserving(r, sent.has("booking-welcome"), today, paper);
     facts.set(r.id, {
       status: r.status,
       statusHistory: (r.statusHistory ?? []).map((h) => ({ status: h.status })),
@@ -784,6 +811,7 @@ export async function listStageFacts(
       // (shownStatus), and a second photographer, who isn't told how the
       // booking stands, goes by the shoot date alone.
       reserving,
+      ...(paper ? { confirmed: paper.confirmed } : {}),
       shot: shootPassed(r, today),
       proposalSent: sent.has("proposal") || sent.has("discovery-recap"),
       ...(sent.has("review-request") ? { reviewAskedOn: sent.get("review-request") } : {}),

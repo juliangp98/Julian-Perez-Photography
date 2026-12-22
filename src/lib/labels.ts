@@ -1,8 +1,9 @@
+import type { BookingPayment, BookingPlan } from "./bookings";
 import { CLIENT_STATUS_OPTIONS, type ClientStatus } from "./client-status";
 import { formatHumanDate } from "./field-format";
 
 // Display labels for client-record fields (source, status, link and file
-// type, uploader, payment method), so a stored slug never reaches the screen,
+// type, uploader, payment method, a booking's plan), so a stored slug never reaches the screen,
 // and the words a named link reads as (LINK_WORDS). Service titles, referral
 // labels, and dates live in their own modules.
 
@@ -167,4 +168,20 @@ export type PaymentMethod = (typeof PAYMENT_METHODS)[number]["value"];
 export function paymentMethodLabel(method?: string): string {
   if (!method) return "";
   return PAYMENT_METHODS.find((m) => m.value === method)?.label ?? titleCaseSlug(method);
+}
+
+// How a booking is paid, in Julian's words (the client never sees a plan's
+// name), and the kinds of payment on one, whose name a payment takes when
+// it's given none.
+export const BOOKING_PLANS: readonly { value: BookingPlan; label: string }[] = [
+  { value: "per-session", label: "A retainer here, then an invoice per session" },
+  { value: "total", label: "One total, paid here on a schedule" },
+];
+export const PAYMENT_KINDS: readonly { value: BookingPayment["kind"]; label: string }[] = [
+  { value: "retainer", label: "Retainer" },
+  { value: "payment", label: "Payment" },
+];
+
+export function paymentKindLabel(kind: BookingPayment["kind"]): string {
+  return PAYMENT_KINDS.find((k) => k.value === kind)?.label ?? "Payment";
 }

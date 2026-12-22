@@ -42,6 +42,11 @@ export const EMAIL_TOKENS = [
   "sampleGalleryUrl",
   "retainerPercent",
   "holdUntil",
+  "retainer",
+  "paymentName",
+  "paymentFor",
+  "paymentSchedule",
+  "bookedSessions",
   "paymentMethod",
   "paymentInstructions",
   "questionnaireNudge",
@@ -58,10 +63,17 @@ export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "pa
 // Tokens a template puts on a line of their own at the end of a paragraph
 // that exists for them, so with no value the whole paragraph is left out:
 // the gallery email's review ask, which only the review session's carries
-// (the ask goes once per booking), and the link to a proposal, which a
-// project may never have. An optional token above keeps its line alone,
-// since `{{paymentInstructions}}` shares its paragraph with the invoice link.
-export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = ["galleryReviewUrl", "proposalUrl"];
+// (the ask goes once per booking), the link to a proposal, which a project
+// may never have, and a booking's list of payments still to come and of the
+// sessions it reserves, which a one-off never has. An optional token above
+// keeps its line alone, since `{{paymentInstructions}}` shares its paragraph
+// with the invoice link.
+export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = [
+  "galleryReviewUrl",
+  "proposalUrl",
+  "paymentSchedule",
+  "bookedSessions",
+];
 
 // The most a steer for Draft with AI may say: the draft's prompt is sized
 // for it (src/app/api/admin/draft-email/route.ts).
@@ -96,6 +108,14 @@ export type EmailTemplate = {
   // moves to (one a template for an earlier stage or the call summary set),
   // which it settles; one set by hand, or by a later stage, stays.
   settlesFollowUp?: boolean;
+  // On a booking with its own contract or retainer, it also moves the other
+  // sessions that read them and are still at Booked, and settles their
+  // follow-ups (welcomeMoves in src/lib/bookings.ts);
+  confirmsBooking?: boolean;
+  // or moves this one session on from Booked, and settles its follow-up, once
+  // the booking's own contract and retainer cover it (bookingPaper's
+  // `covered`), and otherwise nothing.
+  confirmsCovered?: boolean;
   // For a booking's sessions alone (src/lib/bookings.ts): Compose lists it
   // only on one, and the send and Already sent refuse it on a one-off.
   bookingOnly?: boolean;
@@ -190,7 +210,7 @@ Here's everything in full:
 And to see how I'd tell your story, have a look here:
 {{sampleGalleryUrl}}
 
-To book, I'll need a signed agreement and a {{retainerPercent}}% retainer. Your date is open, and I'm holding it for you until {{holdUntil}}, so no pressure while you decide.
+To book, I'll need a signed agreement and a {{retainer}}. Your date is open, and I'm holding it for you until {{holdUntil}}, so no pressure while you decide.
 
 Take your time, and feel free to reply anytime with questions. I'm always happy to talk again too:
 {{discoveryCallUrl}}
@@ -222,7 +242,7 @@ Here's everything in full:
 To help you picture the day, have a look here too:
 {{sampleGalleryUrl}}
 
-To book, I'll need a signed agreement and a {{retainerPercent}}% retainer. Your date is open, and I'm holding it for you until {{holdUntil}} while you decide.
+To book, I'll need a signed agreement and a {{retainer}}. Your date is open, and I'm holding it for you until {{holdUntil}} while you decide.
 
 If you have any questions, feel free to reply here or grab a time to talk:
 {{discoveryCallUrl}}
@@ -276,11 +296,14 @@ Julian`,
 That's great news. I'm really glad you'd like to go ahead! Two quick things to reserve your date:
 
 Sign here: {{contractUrl}}
-Pay the {{retainerPercent}}% retainer: {{invoiceUrl}}
+Pay the {{retainer}}: {{invoiceUrl}}
 {{paymentInstructions}}
 
 Once both are in, the date is yours and we can start planning. You'll find everything in one place as we go:
 {{portalUrl}}
+
+After the retainer, that leaves:
+{{paymentSchedule}}
 
 {{questionnaireNudge}}
 
@@ -294,10 +317,10 @@ Julian`,
     id: "payment-reminder",
     name: "Payment reminder",
     stage: "booked",
-    subject: "Payment due {{invoiceDueDate}} for {{projectName}}",
+    subject: "Payment due {{invoiceDueDate}} for {{paymentFor}}",
     body: `Hi {{firstName}},
 
-Just a quick reminder that your [retainer / balance] for {{projectName}} is due on {{invoiceDueDate}}.
+Just a quick reminder that your {{paymentName}} for {{paymentFor}} is due on {{invoiceDueDate}}.
 
 You can pay here:
 {{invoiceUrl}}
@@ -319,8 +342,14 @@ Julian`,
 
 It's official. I'm photographing {{projectName}}! Thanks so much for choosing me, and for sending back the agreement and retainer.
 
+You're booked for:
+{{bookedSessions}}
+
 I keep everything in one place for you: your status, dates, links and files, and a way to write to me. Here it is:
 {{portalUrl}}
+
+Still to pay:
+{{paymentSchedule}}
 
 {{questionnaireNudge}}
 
@@ -329,10 +358,12 @@ Feel free to reply anytime with questions. Looking forward to working together!
 Julian`,
     advancesTo: "contract-signed",
     settlesFollowUp: true,
+    confirmsBooking: true,
   },
   {
     // A session added to a booking after its booking welcome went out: the
-    // short welcome to that session. It moves nothing.
+    // short welcome to that session, which moves it on when the booking
+    // already covers it.
     id: "next-session",
     name: "Your next session",
     stage: "contract-signed",
@@ -349,6 +380,7 @@ Everything for your booking is in one place, this session included:
 Feel free to reply anytime with questions.
 
 Julian`,
+    confirmsCovered: true,
     bookingOnly: true,
   },
   {

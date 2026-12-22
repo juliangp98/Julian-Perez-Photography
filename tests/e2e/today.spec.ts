@@ -10,8 +10,15 @@ import {
   testStore,
   type NewProjectOptions,
 } from "./support/test-store";
-import { newBooking } from "./support/bookings";
-import { bookingContact, contactOn } from "../../src/lib/bookings";
+import { bookingMoney, newBooking } from "./support/bookings";
+import {
+  bookingContact,
+  bookingTodayOn,
+  contactOn,
+  type BookingMoney,
+  type BookingPayment,
+  type BookingSession,
+} from "../../src/lib/bookings";
 import { groupTodayRows, morningEmail, todayRows, type TodayProject, type TodayServiceTerms } from "../../src/lib/today";
 import {
   dayAgo,
@@ -121,6 +128,27 @@ test("an unpaid invoice due within a week shows; a paid or later one doesn't", (
   const late = { status: "booked", documents: [invoice("2026-11-20")] };
   expect(one({ ...late, todayDismissed: { "invoice:i1:2026-11-20:due": "handled" } })).toHaveLength(1);
   expect(one({ ...late, todayDismissed: { "invoice:i1:2026-11-20:overdue": "handled" } })).toEqual([]);
+});
+
+test("each unpaid invoice's reminder names that invoice, on a one-off too", () => {
+  const rows = one({
+    status: "booked",
+    documents: [
+      { id: "i1", type: "invoice", label: "Retainer", dueAt: "2026-11-20" },
+      { id: "i2", type: "invoice", label: "Balance", dueAt: "2026-12-01" },
+      // An entry from before ids were stored: the email picks the usual one.
+      { type: "invoice", label: "Album", dueAt: "2026-12-02" },
+    ],
+  });
+  expect(rows.map((r) => [r.reason, r.action.label, r.action.href])).toEqual([
+    [
+      "Retainer overdue since November 20, 2026",
+      "Send a reminder",
+      "/admin/projects/p?compose=payment-reminder&pay=i1#compose",
+    ],
+    ["Balance due December 1, 2026", "Send a reminder", "/admin/projects/p?compose=payment-reminder&pay=i2#compose"],
+    ["Album due December 2, 2026", "Send a reminder", "/admin/projects/p?compose=payment-reminder#compose"],
+  ]);
 });
 
 test("a booked shoot two weeks out with no questionnaire shows", () => {
@@ -1161,6 +1189,158 @@ test("a lost lead writing back shows when every session of its booking is closed
   }
 });
 
+// ── A booking's own payments and contract ──
+// The payments due on the booking show once, on the session it stands at; and
+// its contract, while it stands in for a lead's own, hides that lead's hold
+// and inquiry rows.
+
+type MoneySession = BookingSession & Partial<TodayProject>;
+const payment = (id: string, over: Partial<BookingPayment> = {}): BookingPayment => ({
+  id,
+  kind: "payment",
+  label: "Second payment",
+  dueAt: "2026-12-01",
+  url: `https://sq.example/${id}`,
+  addedAt: "2026-10-05T17:00:00Z",
+  ...over,
+});
+const contractOn = (over: Partial<BookingMoney> = {}): BookingMoney => ({
+  contractUrl: "https://sq.example/c",
+  contractAddedAt: "2026-10-05T17:00:00Z",
+  payments: [],
+  ...over,
+});
+// The sessions' rows (given in session order), as attachBookings tags them.
+const moneyRows = (money: BookingMoney, sessions: MoneySession[], today = TODAY) => {
+  const booking = { id: "b", label: "Lane wedding", notes: "", createdAt: "2026-10-01T17:00:00Z", money };
+  const people = sessions.map((s) => ({ email: "avery@example.com", ...s }));
+  const contact = bookingContact(people, today)!;
+  const on = bookingTodayOn(booking, people, today);
+  return todayRows(
+    people.map((s) => ({ ...s, name: s.id.toUpperCase(), booking: { ...on.get(s.id), ...contactOn(s.id, contact, "Session") } })),
+    today,
+    terms(false),
+  );
+};
+const named = (rows: ReturnType<typeof moneyRows>) => rows.map((r) => `${r.projectId}:${r.rule}`);
+
+test("a booking's payments due within a week show once each, on the session it stands at", () => {
+  const sessions: MoneySession[] = [
+    { id: "a", status: "delivered" },
+    { id: "b", status: "planning" },
+    { id: "c", status: "booked" },
+  ];
+  const rows = moneyRows(
+    {
+      payments: [
+        payment("p1"),
+        payment("p2", { label: "Album", url: undefined }),
+        payment("late", { label: "Extra hour", dueAt: "2026-11-20" }),
+        payment("today", { label: "Prints", dueAt: TODAY }),
+        // Not yet, undated, and paid.
+        payment("far", { dueAt: "2026-12-03" }),
+        payment("undated", { dueAt: undefined }),
+        payment("paid", { paidAt: "2026-11-01" }),
+      ],
+    },
+    sessions,
+  );
+  const remind = (id: string) => ({
+    label: "Send a reminder",
+    href: `/admin/projects/b?compose=payment-reminder&pay=${id}#compose`,
+  });
+  expect(rows.map(({ projectId, rule, key, reason, action }) => ({ projectId, rule, key, reason, action }))).toEqual([
+    {
+      projectId: "b",
+      rule: "payment",
+      key: "payment:late:2026-11-20:overdue",
+      reason: "Extra hour for Lane wedding overdue since November 20, 2026",
+      action: remind("late"),
+    },
+    {
+      projectId: "b",
+      rule: "payment",
+      key: "payment:today:2026-11-25:due",
+      reason: "Prints for Lane wedding due today",
+      action: remind("today"),
+    },
+    {
+      projectId: "b",
+      rule: "payment",
+      key: "payment:p1:2026-12-01:due",
+      reason: "Second payment for Lane wedding due December 1, 2026",
+      action: remind("p1"),
+    },
+    {
+      projectId: "b",
+      rule: "payment",
+      key: "payment:p2:2026-12-01:due",
+      reason: "Album for Lane wedding due December 1, 2026, no invoice yet",
+      action: { label: "Add its invoice", href: "/admin/projects/b?tab=details#booking-money" },
+    },
+  ]);
+});
+
+test("a booking's payment handled on one session stays hidden when the booking moves on, and closed sessions carry none", () => {
+  const money: BookingMoney = { payments: [payment("p1")] };
+  const handled = { todayDismissed: { "payment:p1:2026-12-01:due": "handled" } };
+  expect(named(moneyRows(money, [{ id: "a", status: "planning" }, { id: "b", status: "planning" }]))).toEqual(["a:payment"]);
+  expect(moneyRows(money, [{ id: "a", status: "planning", ...handled }, { id: "b", status: "planning" }])).toEqual([]);
+  for (const status of ["complete", "archived"]) {
+    expect(moneyRows(money, [{ id: "a", status, ...handled }, { id: "b", status: "planning" }]), status).toEqual([]);
+  }
+  // Snoozed there: back on its day, on the session the booking stands at by then.
+  const snoozed = { todayDismissed: { "payment:p1:2026-12-01:due": "2026-11-28" } };
+  const later: MoneySession[] = [{ id: "a", status: "archived", ...snoozed }, { id: "b", status: "planning" }];
+  expect(moneyRows(money, later)).toEqual([]);
+  expect(named(moneyRows(money, later, "2026-11-28"))).toEqual(["b:payment"]);
+  // Handled while it was coming due, it shows once it's overdue.
+  expect(named(moneyRows(money, [{ id: "a", status: "planning", ...handled }], "2026-12-02"))).toEqual(["a:payment"]);
+
+  // The session it stood at archived: the last live one, a Complete one too.
+  for (const status of ["archived", "lost", "declined"]) {
+    const closed: MoneySession = { id: "b", status };
+    expect(named(moneyRows(money, [{ id: "a", status: "complete" }, closed])), status).toEqual(["a:payment"]);
+    expect(moneyRows(money, [{ id: "a", status: "archived" }, closed]), status).toEqual([]);
+  }
+});
+
+test("the booking's contract hides a lead's hold and inquiry rows until a session is Booked, then only an included lead's", () => {
+  const hold = { holdUntil: "2026-11-20" };
+  const lead = (over: Partial<MoneySession> = {}): MoneySession => ({ id: "l", status: "proposal-sent", ...hold, ...over });
+  const inquiry = (over: Partial<MoneySession> = {}): MoneySession => ({
+    id: "l",
+    status: "new-inquiry",
+    createdAt: "2026-11-20T15:00:00Z",
+    ...over,
+  });
+  const other = (status: string, over: Partial<MoneySession> = {}): MoneySession => ({ id: "w", status, ...over });
+  // Every session a lead: the contract asks for each of them.
+  expect(moneyRows(contractOn(), [lead(), other("in-conversation")])).toEqual([]);
+  expect(moneyRows(contractOn(), [inquiry(), other("in-conversation")])).toEqual([]);
+  // No contract in: as a one-off.
+  expect(named(moneyRows({ payments: [] }, [lead(), other("in-conversation")]))).toEqual(["l:hold"]);
+  const retainer = payment("r", { kind: "retainer", label: "Retainer", dueAt: "2027-03-01" });
+  expect(named(moneyRows({ payments: [retainer] }, [inquiry(), other("in-conversation")]))).toEqual(["l:inquiry"]);
+  // The retainer on the booking and the contract a file on one of the leads.
+  const holding = other("in-conversation", { documents: [{ type: "contract", uploadedBy: "julian" }] });
+  expect(moneyRows({ payments: [retainer] }, [lead(), holding])).toEqual([]);
+
+  // Under way: the rows are back, but for a lead another's package includes.
+  for (const status of ["booked", "contract-signed", "delivered", "complete"]) {
+    expect(named(moneyRows(contractOn(), [lead(), other(status)])), status).toEqual(["l:hold"]);
+    expect(named(moneyRows(contractOn(), [inquiry(), other(status)])), status).toEqual(["l:inquiry"]);
+    for (const lead_status of ["new-inquiry", "responded", "in-conversation", "proposal-sent"]) {
+      const included = lead({ status: lead_status, includedIn: "Premium", createdAt: "2026-11-20T15:00:00Z" });
+      expect(moneyRows(contractOn(), [included, other(status)]), `${status} ${lead_status}`).toEqual([]);
+    }
+  }
+  // A closed one says nothing, and neither does one with a contract of its own.
+  expect(moneyRows(contractOn(), [lead(), other("lost")])).toEqual([]);
+  const own = other("booked", { documents: [{ type: "contract", uploadedBy: "julian" }] });
+  expect(moneyRows(contractOn(), [lead(), own])).toEqual([]);
+});
+
 // A booking of two sessions of one client on the test store, both past the
 // inquiry, `first` the earlier in session order.
 const bookedPair = async (request: APIRequestContext, tag: string) => {
@@ -1329,4 +1509,83 @@ test("a held email stays on its session after an answer on another", async ({ ad
   const held = board.block(`${tag}-first`).getByRole("listitem").filter({ hasText: "reply is held" });
   await expect(held.getByRole("link", { name: "Open" })).toHaveAttribute("href", `/admin/projects/${first}?tab=messages`);
   await expect(board.block(`${tag}-second`)).toHaveCount(0);
+});
+
+test("a booking's payments due are on the board once, each with its one thing to do, and one handled stays hidden when the session is archived", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const tag = `booking-payments-${Date.now()}`;
+  const label = `E2E Today booking ${tag}`;
+  const { first, second } = await bookedPair(adminRequest, tag);
+  const booking = String((await readProject(first, "bundle_id")).bundle_id);
+  const due = shiftDay(studioToday(), { days: 3 });
+  await bookingMoney(booking, {
+    payments: [payment("p1", { dueAt: due }), payment("p2", { label: "Album", dueAt: due, url: undefined })],
+  });
+  const board = boardOf(page);
+  const row = (session: string, text: string) =>
+    board.block(`${tag}-${session}`).getByRole("listitem").filter({ hasText: `${text} for ${label} due` });
+  await board.open();
+  await expect(row("first", "Second payment").getByRole("link", { name: "Send a reminder" })).toHaveAttribute(
+    "href",
+    `/admin/projects/${first}?compose=payment-reminder&pay=p1#compose`,
+  );
+  await expect(row("first", "Album")).toContainText(", no invoice yet");
+  await expect(row("first", "Album").getByRole("link", { name: "Add its invoice" })).toHaveAttribute(
+    "href",
+    `/admin/projects/${first}?tab=details#booking-money`,
+  );
+  await expect(board.block(`${tag}-second`)).toHaveCount(0);
+
+  // Pressed again until the page is live, so the press reaches it.
+  await expect(async () => {
+    const handled = row("first", "Second payment");
+    if (await handled.count()) await handled.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    await expect(handled).toHaveCount(0, { timeout: 3_000 });
+  }).toPass();
+  await patchProject(first, { status: "archived" });
+  await board.open();
+  await expect(row("second", "Album").getByRole("link", { name: "Add its invoice" })).toHaveAttribute(
+    "href",
+    `/admin/projects/${second}?tab=details#booking-money`,
+  );
+  await expect(row("second", "Second payment")).toHaveCount(0);
+});
+
+test("a booking's contract keeps its leads' hold and inquiry rows off the board until one is Booked, then only an included lead's", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const stamp = Date.now();
+  const today = studioToday();
+  const tags = { held: `paper-held-${stamp}`, other: `paper-other-${stamp}`, fresh: `paper-fresh-${stamp}` };
+  const held = await newTodayProject(adminRequest, tags.held);
+  const other = await newTodayProject(adminRequest, tags.other, { email: held.email });
+  const fresh = await newTodayProject(adminRequest, tags.fresh, { email: held.email });
+  const booking = await newBooking(adminRequest, [held, other, fresh], `E2E Today paper ${stamp}`);
+  // A follow-up keeps each of the first two on the board whatever else shows.
+  const anchor = { follow_up_at: today, follow_up_note: "Look in on them" };
+  await patchProject(held.id, { ...anchor, status: "proposal-sent", hold_until: shiftDay(today, { days: -2 }) });
+  await patchProject(other.id, { ...anchor, status: "in-conversation" });
+  await bookingMoney(booking, { contract_url: "https://links.example.com/contract" });
+
+  const board = boardOf(page);
+  const rows = (tag: string) => board.block(tag).getByRole("listitem");
+  await board.open();
+  await expect(rows(tags.held)).toHaveText([/Look in on them/]);
+  await expect(rows(tags.other)).toHaveText([/Look in on them/]);
+  await expect(board.block(tags.fresh)).toHaveCount(0);
+
+  await patchProject(other.id, { status: "booked" });
+  await board.open();
+  await expect(rows(tags.held)).toHaveText([/Date hold ended/, /Look in on them/]);
+  await expect(rows(tags.fresh)).toHaveText([/New inquiry today, not answered yet/]);
+
+  await patchProject(fresh.id, { included_in: "Premium" });
+  await board.open();
+  await expect(rows(tags.held)).toHaveText([/Date hold ended/, /Look in on them/]);
+  await expect(board.block(tags.fresh)).toHaveCount(0);
 });

@@ -141,6 +141,10 @@ export type StageProject = {
   // booking was done: stillReserving in src/lib/next-step.ts): their tracker
   // and status read Reserving your date.
   reserving?: boolean;
+  // On a session that shares its booking's own contract and retainer
+  // (bookingPaper in src/lib/bookings.ts), whether that booking is confirmed;
+  // absent anywhere else.
+  confirmed?: boolean;
   // The quote went out by email (the recap after a call, or the one without),
   // whether or not a proposal link is on the project.
   proposalSent?: boolean;

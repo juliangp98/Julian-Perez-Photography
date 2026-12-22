@@ -63,7 +63,7 @@ import { readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import { CC_MAX } from "@/lib/people-limits";
 import { peopleRefusal, projectPeople, threadRecipients } from "@/lib/project-people";
 import { EMAIL_TEMPLATES, unfilledParts } from "@/lib/email/email-pipeline";
-import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
+import { applySendEffects, bookingBeforeSend, bookingOnlyRefused } from "@/lib/email/apply-send";
 import { BOOKING_REFUSAL } from "@/lib/bookings";
 import { ownerAddress } from "@/lib/email/notify";
 import { sendEmail, EmailError, describeEmailFailure, type SendResult } from "@/lib/email/send";
@@ -210,6 +210,9 @@ export const POST = defineRoute({
     if (unfilled.length) return apiError(422, `Fill these in first: ${unfilled.join(", ")}.`);
     let subject = onThread ? `Re: ${current}` : own;
 
+    // What a booking welcome moves is read before it goes (apply-send.ts).
+    const before = template && (await bookingBeforeSend(record, template, "admin/send-email"));
+
     let sent: SendResult;
     try {
       // The cleaned body drawn from its tree, or a text body as it always was.
@@ -311,6 +314,7 @@ export const POST = defineRoute({
     const { moved, notMoved } = await applySendEffects(record, template, {
       note: `${template.name} sent`,
       route: "admin/send-email",
+      before,
     });
     return { ok: true, sent: true, id, subject, ...sentTo, moved, ...(notMoved.length ? { notMoved } : {}) };
   },
