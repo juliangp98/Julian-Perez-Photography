@@ -45,8 +45,8 @@ export function sourceLabel(source?: string): string {
 
 // ── Links and files ──
 
-// Every kind of link or file a project can hold, in the order the pickers and
-// lists show them. One list drives the labels, who may add each kind, what a
+// Every kind of link or file a project can hold, in the order the lists show
+// them. One list drives the labels, who may add each kind, what a
 // second photographer sees, and which kinds move the project along when added.
 export type DocumentTypeInfo = {
   value: string;
@@ -75,8 +75,13 @@ export const DOCUMENT_TYPES: DocumentTypeInfo[] = [
   { value: "questionnaire-pdf", label: "Questionnaire PDF", addedBy: "system", collaborator: false },
 ];
 
-// What Julian can add from the project page, and what a client can upload.
-export const OWNER_DOCUMENT_TYPES = DOCUMENT_TYPES.filter((t) => t.addedBy !== "system");
+// What Julian can add from the project page, the contract and invoice first
+// (a booking starts from them, and a proposal is optional), and what a client
+// can upload.
+const OFFERED_FIRST = ["contract", "invoice"];
+export const OWNER_DOCUMENT_TYPES = DOCUMENT_TYPES.filter((t) => t.addedBy !== "system").sort(
+  (a, b) => Number(OFFERED_FIRST.includes(b.value)) - Number(OFFERED_FIRST.includes(a.value)),
+);
 export const CLIENT_DOCUMENT_TYPES = DOCUMENT_TYPES.filter((t) => t.addedBy === "both");
 
 export function documentType(type?: string): DocumentTypeInfo | undefined {

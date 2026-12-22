@@ -310,7 +310,7 @@ function CallSummaryPanel({
   const [updates, setUpdates] = useState<CallUpdates>({});
   const [accepted, setAccepted] = useState<Partial<Record<keyof CallUpdates, "ok" | "error">>>({});
   const [saveState, setSaveState] = useState<"idle" | "saving" | "ok" | "error">("idle");
-  // What the save did: marked the call held, and set the recap follow-up.
+  // What the save did: marked the call held, and set the follow-up.
   const [saved, setSaved] = useState({ held: false, followUp: false });
   // Why Summarize didn't draft: the notes hadn't saved, or there was nothing.
   const [summarizeNote, setSummarizeNote] = useState<"" | "unsaved" | "empty">("");
@@ -523,7 +523,7 @@ function CallSummaryPanel({
         ok={
           saved.held
             ? saved.followUp
-              ? "Saved. The call is marked held, and a follow-up is set to send the recap."
+              ? "Saved. The call is marked held, and a follow-up is set to send the recap, or the contract and invoice."
               : "Saved. The call is marked held."
             : "Saved."
         }

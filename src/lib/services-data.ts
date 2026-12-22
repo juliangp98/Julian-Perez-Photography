@@ -1846,7 +1846,7 @@ export const services: ServiceCategory[] = [
   },
 ];
 
-// The gallery a proposal links: the service's sample gallery set in Studio,
+// The gallery a quote links: the service's sample gallery set in Studio,
 // else the site's own portfolio page for the service, when that page shows
 // photos or films (a page of placeholders would be worse than the prompt to
 // fill one in). A hidden portfolio is never linked.

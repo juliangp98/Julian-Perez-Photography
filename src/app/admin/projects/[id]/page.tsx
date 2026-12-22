@@ -155,7 +155,7 @@ export default async function AdminProjectDetailPage({
       ])
     : [{}, {}];
   // What sending each template would do to this project today, for Compose to
-  // say before sending and to name the hold a proposal starts. On a booking,
+  // say before sending and to name the hold a quote starts. On a booking,
   // an anniversary is planned from the booking's last date, and says which
   // other session's it clears.
   const today = studioToday();
@@ -883,7 +883,7 @@ export default async function AdminProjectDetailPage({
                     Grant a second photographer read-only portal access to this
                     project: details, dates, the timeline and shared files, and
                     the planning answers about the shoot. Never the budget, the
-                    package they chose, how they&rsquo;re paying, or the proposal,
+                    package they chose, how they&rsquo;re paying, or the quote,
                     contract and invoices. Per project; remove anytime.
                   </p>
                   <AdminCollaborators

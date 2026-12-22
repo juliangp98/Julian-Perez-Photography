@@ -187,7 +187,7 @@ export async function applySendEffects(
     }
     if (cleared.length) moved.anniversaryCleared = cleared;
   }
-  // A follow-up on the proposal sent on or after its hold's last day settles
+  // A follow-up on the quote sent on or after its hold's last day settles
   // the Today row about that hold, as it settles the project page's step.
   if (template.id === "proposal-follow-up" && record.holdUntil && record.holdUntil <= studioToday()) {
     try {

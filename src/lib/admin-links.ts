@@ -77,7 +77,7 @@ export function sharedLinks(
     ]),
     linkGroup(
       "Sample galleries",
-      "A full gallery per service, to send with a proposal.",
+      "A full gallery per service, to send with a quote.",
       services.filter((s) => !s.hidden).map((s) => ({ label: s.title, url: s.sampleGalleryUrl })),
     ),
     pay,

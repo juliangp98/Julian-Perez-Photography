@@ -118,17 +118,30 @@ const PLANNING_WINDOW_DAYS = 60;
 // booking's context name none (it names one for every live session).
 const LAST_SESSION = "the last session";
 
-// A template's subject as a pattern, its {{tokens}} standing for any text.
-const SUBJECT_PATTERNS = EMAIL_TEMPLATES.map((t) => ({
-  id: t.id,
-  pattern: new RegExp(
-    `^${t.subject
-      .split(/\{\{\w+\}\}/)
-      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-      .join(".+?")}$`,
-    "i",
+// Each template's subject as a pattern, its {{tokens}} standing for any
+// text, and the subject it had before, when it was renamed.
+const SUBJECT_PATTERNS = EMAIL_TEMPLATES.flatMap((t) =>
+  [t.subject, t.formerly?.subject].flatMap((subject) =>
+    subject
+      ? [
+          {
+            id: t.id,
+            pattern: new RegExp(
+              `^${subject
+                .split(/\{\{\w+\}\}/)
+                .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+                .join(".+?")}$`,
+              "i",
+            ),
+          },
+        ]
+      : [],
   ),
-}));
+);
+
+// The template an activity-log note names, by its name now or before.
+const templateNoted = (note: string | undefined, says: (templateName: string) => string) =>
+  EMAIL_TEMPLATES.find((t) => [t.name, t.formerly?.name].some((name) => !!name && note === says(name)));
 
 // An outgoing email as the rules read it: whether it went out, and the
 // template it started from or its subject (sentEmail in messages.ts).
@@ -167,8 +180,8 @@ export function sentTemplates(
     for (const t of SUBJECT_PATTERNS) if (subject && t.pattern.test(subject)) mark(t.id, m.sentAt);
   }
   for (const h of history) {
-    const noted = EMAIL_TEMPLATES.find((x) => h.note === notedAsSent(x.name));
-    const moved = EMAIL_TEMPLATES.find((x) => h.note === `${x.name} sent`);
+    const noted = templateNoted(h.note, notedAsSent);
+    const moved = templateNoted(h.note, (name) => `${name} sent`);
     const t = noted ?? (moved && !recorded.has(moved.id) ? moved : undefined);
     if (t) mark(t.id, h.changedAt);
   }
@@ -318,7 +331,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   const typed = !!call?.notes?.trim() || Object.values(call?.answers ?? {}).some((a) => a.trim());
   const saveSummary: NextStep = {
     title: "Save the call summary",
-    detail: "Your call notes are in. Summarize them, and the recap follows.",
+    detail: "Your call notes are in. Summarize them, then add the contract and invoice or send the recap.",
     action: { label: "Open the call", href: tab("call") },
   };
 
@@ -370,7 +383,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   const unreserved = bookingOpen(p, sent.has("booking-welcome"));
 
   // A Square contract on a lead means they said yes, whatever came before (a
-  // proposal skipped, a booking made on the call): with the retainer paid,
+  // quote skipped, a booking made on the call): with the retainer paid,
   // the booking welcome (a balance invoice left open belongs to delivery);
   // with an invoice to pay, the email that sends them both; without one, the
   // invoice.
@@ -398,13 +411,25 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     };
   };
 
-  // The proposal's link, then the email that carries it: the recap after a
-  // held call, or the proposal without one.
-  const sendProposal = (): NextStep => {
+  // Once they've talked, the contract and invoice, with the email that gives
+  // a package and price first as the other way to go: the recap after a held
+  // call, or the quote without one. A proposal is optional: with its link on
+  // the project, the email that carries it is the step.
+  const quoteOrBook = (): NextStep => {
     if (!has("proposal")) {
+      // Booked and welcomed, then set back to a lead by hand (`booking` above
+      // leaves it alone): there's no paperwork to ask for, only the status.
+      if (has("contract")) {
+        return {
+          title: "Check the status",
+          detail: "The contract is on and the booking welcome went out. Set the status this project is really at.",
+        };
+      }
       return {
-        title: "Add the proposal link",
-        detail: callHeld ? "The recap email carries it." : "The proposal email carries it.",
+        title: "Add the contract and invoice",
+        detail: callHeld
+          ? "Or send the recap first, with a package and price."
+          : "Or send a quote first, with a package and price.",
         action: { label: "Add a link", href: tab("links") },
       };
     }
@@ -419,9 +444,9 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
         };
   };
 
-  // Past the reply with the proposal next: call notes waiting on their summary
-  // first (the recap comes from it), else the proposal's link and email.
-  const afterCall = (): NextStep => (!callHeld && typed ? saveSummary : sendProposal());
+  // Past the reply: call notes waiting on their summary first (the recap comes
+  // from it), else the contract and invoice, or the proposal's email.
+  const afterCall = (): NextStep => (!callHeld && typed ? saveSummary : quoteOrBook());
 
   // A new inquiry that has had an answer (one written without the inquiry
   // reply, or one outside the site) is past replying to. A snooze on Today
@@ -466,8 +491,9 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     case "responded": {
       const yes = booking();
       if (yes) return yes;
-      // A call already held (its summary saved) is past: the proposal comes next.
-      if (callHeld) return sendProposal();
+      // A call already held (its summary saved) is past: what follows it comes
+      // next.
+      if (callHeld) return quoteOrBook();
       if (typed) return saveSummary;
       // The proposal link added without a call: its email comes next, as the
       // client's page reads it as ready.
@@ -492,10 +518,10 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     case "proposal-sent": {
       const yes = booking();
       if (yes) return yes;
-      // Set to Proposal sent by hand, or the email bounced: it hasn't reached them.
-      if (!sent.has("discovery-recap") && !sent.has("proposal")) return sendProposal();
+      // Set to Quote sent by hand, or the email bounced: it hasn't reached them.
+      if (!sent.has("discovery-recap") && !sent.has("proposal")) return quoteOrBook();
       // A hold that ran out, until its Today row is settled: marked handled
-      // or snoozed on Today, marked handled here, or by a proposal follow-up
+      // or snoozed on Today, marked handled here, or by a quote follow-up
       // sent from Compose on or after the hold's last day (the send marks
       // the row), so the page and Today read the same mark.
       if (
@@ -513,7 +539,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       }
       if (p.followUpAt && DAY.test(p.followUpAt) && p.followUpAt <= today) {
         return {
-          title: "Follow up on the proposal",
+          title: "Follow up on the quote",
           action: { label: "Write a follow-up", href: compose("proposal-follow-up") },
         };
       }
@@ -734,7 +760,7 @@ const julians = (docs: BookingDoc[] = [], type: string) =>
   docs.some((d) => d.type === type && d.uploadedBy !== "client");
 
 // Julian's Square contract on a lead means they said yes, whatever came
-// before (a proposal skipped, a booking made on the call). Both next steps
+// before (a quote skipped, a booking made on the call). Both next steps
 // read it so.
 const LEAD_STATUSES: readonly (string | undefined)[] = [
   undefined,
@@ -854,7 +880,7 @@ export type ClientStepProject = {
   questionnaireSnapshot?: string;
   documents?: { type?: string; url?: string; uploadedBy?: string; dueAt?: string; paidAt?: string }[];
   planSummary?: string;
-  // The proposal (or the recap that carries it) went out by email.
+  // The quote went out by email: the recap after a call, or the one without.
   proposalSent?: boolean;
   // The date is being reserved though the status says otherwise (a lead with
   // Julian's contract, or a project moved past Booked before the booking was
@@ -974,6 +1000,19 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   const lead = (step: ClientStep): ClientStep => (p.reserving ? reserving() : step);
   // A shoot already past: what comes after it, whatever the planning left.
   const shot = shootPassed(p, today);
+  // They've talked, or a quote is still to come, and no proposal is on the
+  // project: what happens when they're ready, after the date's hold when one
+  // is running.
+  const workingOut = (held?: string): ClientStep => ({
+    title: "We're working out the details",
+    detail:
+      [
+        held,
+        !own("contract") && "When you're ready to book, I'll send your contract and the invoice for the retainer.",
+      ]
+        .filter(Boolean)
+        .join(" ") || undefined,
+  });
   // The shoot, said by how soon it is, with the plan when there is one.
   const days = shoot ? daysBetween(today, shoot) : undefined;
   const shootStep = (): ClientStep => {
@@ -1020,7 +1059,7 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
       return lead(
         own("proposal")
           ? { title: "Your proposal is ready", action: link("View your proposal", own("proposal")?.url) }
-          : { title: "Your proposal is on its way", detail: "I'm putting it together from our conversation." },
+          : workingOut(),
       );
 
     case "proposal-sent": {
@@ -1028,10 +1067,10 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
       return lead(
         own("proposal")
           ? { title: "Your proposal is ready", detail: held, action: link("View your proposal", own("proposal")?.url) }
-          : // Sent with its link in the email itself, or not sent yet.
+          : // The quote is in the email itself, or hasn't gone yet.
             p.proposalSent
-            ? { title: "Your proposal is in your email", detail: held }
-            : { title: "Your proposal is on its way", detail: held },
+            ? { title: "Your quote is in your email", detail: held }
+            : workingOut(held),
       );
     }
 

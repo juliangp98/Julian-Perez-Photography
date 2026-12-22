@@ -122,7 +122,7 @@ const CLOSE: GuideSection = {
   title: "Close and next steps",
   say: [
     "\"From everything you've shared, I think we'd be a great fit because [specific].\"",
-    "Concrete next step: \"I'll send your proposal and a full gallery today. Your date's open, and I can hold it for you for [X days], no obligation.\"",
+    "Concrete next step: \"I'll send your contract, the invoice and a full gallery today. Your date's open, and I can hold it for you for [X days], no obligation.\"",
     "Thank them warmly.",
   ],
   questions: [{ id: "their-questions", ask: "What questions do you have for me?" }],
@@ -133,8 +133,8 @@ const AFTER: GuideSection = {
   title: "After the call",
   minutes: "within a few hours",
   say: [
-    "Summarize the call below, then write the recap and proposal email from it.",
-    "Recap: lovely to meet you, their vision in their words, the proposal and a gallery, the date hold and the retainer.",
+    "Summarize the call below, then write the recap from it, or go straight to the contract.",
+    "Recap: lovely to meet you, their vision in their words, a package and price, a gallery, the date hold and the retainer.",
     "Sending the recap sets a follow-up for when they haven't replied.",
   ],
 };
