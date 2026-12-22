@@ -47,6 +47,7 @@ import { formKeyFor } from "./support/auth-secret";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { mailHash } from "../../src/lib/email/inbound";
 import { unfilledParts } from "../../src/lib/email/email-pipeline";
+import { CLIENT_ALONE_REFUSAL } from "../../src/lib/message-visibility";
 import { fileKey } from "../../src/lib/uploads";
 import type { BookingPayment } from "../../src/lib/bookings";
 
@@ -977,6 +978,47 @@ test.describe("a booking with its own contract and payments", () => {
 
 test.describe("the people on the email", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("the surprise plan reaches the client alone, under its own subject: with a partner on file Compose leaves it out, and a partner, a Cc or the thread's subject refuses the send", async ({
+    adminRequest: request,
+    adminPage: page,
+    fakes,
+  }) => {
+    const option = () =>
+      page.getByRole("combobox", { name: "Email template" }).locator("option", { hasText: "Surprise proposal plan" });
+    const alone = await newProject(request, "surprise alone");
+    await page.goto(`/admin/projects/${alone.id}?tab=messages`);
+    await openComposeBar(page);
+    await expect(option()).toHaveCount(1);
+    // The thread has a subject that names the shoot: the plan opens with New
+    // subject on, and is refused under the thread's.
+    expect((await compose(request, alone.id, { subject: "Your engagement" })).status()).toBe(200);
+    const plan = { templateId: "surprise-plan", subject: "Details for Saturday" };
+    const onThread = await compose(request, alone.id, plan);
+    expect(onThread.status()).toBe(422);
+    expect((await onThread.json()).error).toBe(CLIENT_ALONE_REFUSAL.subject);
+    const copied = await compose(request, alone.id, { ...plan, newSubject: true, cc: [stampedAddress("friend")] });
+    expect(copied.status()).toBe(422);
+    expect((await copied.json()).error).toBe(CLIENT_ALONE_REFUSAL.people);
+    await page.goto(`/admin/projects/${alone.id}?compose=surprise-plan#compose`);
+    await expect(page.getByRole("checkbox", { name: /New subject/ })).toBeChecked();
+    expect((await compose(request, alone.id, { ...plan, newSubject: true })).status()).toBe(200);
+    const went = sentTo(await fakes.calls("resend"), alone.email);
+    expect(went.map((c) => c.body?.subject)).toEqual(["Your engagement", "Details for Saturday"]);
+    expect(toOf(went[1])).toEqual([alone.email]);
+    expect(ccOf(went[1])).toEqual([]);
+
+    const both = await newProject(request, "surprise both", { partner: { email: stampedAddress("partner"), name: "Sam Lane" } });
+    await page.goto(`/admin/projects/${both.id}?tab=messages`);
+    await openComposeBar(page);
+    await expect(option()).toHaveCount(0);
+    await page.goto(`/admin/projects/${both.id}?compose=surprise-plan#compose`);
+    await expect(option()).toHaveCount(0);
+    const refused = await compose(request, both.id, plan);
+    expect(refused.status()).toBe(422);
+    expect((await refused.json()).error).toBe(CLIENT_ALONE_REFUSAL.people);
+    expect(sentTo(await fakes.calls("resend"), both.email)).toEqual([]);
+  });
 
   test("Compose goes To the client and the partner, Cc the saved list, with the owner's copy, and the row records them", async ({
     adminRequest: request,

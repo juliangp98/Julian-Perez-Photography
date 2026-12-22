@@ -21,7 +21,8 @@ import { parseRich, textOf, wordsOf, type RichNode } from "../../src/lib/rich-te
 import copyRules from "../../src/lib/copy-rules.json";
 import { CLIENT_STATUS_FLOW, statusRank } from "../../src/lib/client-status";
 import { preparingForShoot, questionnaireOutstanding } from "../../src/lib/next-step";
-import { sampleGalleryFor } from "../../src/lib/services-data";
+import { sampleGalleryFor, serviceUrl } from "../../src/lib/services-data";
+import { AVOID_LINE, buildVoiceSystemPrompt } from "../../src/lib/ai/ai-voice";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
 import {
   alsoMovedLine,
@@ -36,6 +37,7 @@ import {
 } from "../../src/lib/email/send-effects";
 import { emailMoney, moneyTokens, paperLinks, retainerFact } from "../../src/lib/email/money-tokens";
 import { sessionOrder, type BookingMoney, type BookingPayment, type BookingView } from "../../src/lib/bookings";
+import { clientAlone, visibleToClient } from "../../src/lib/message-visibility";
 import { addOnText } from "../../src/lib/add-ons";
 import { projectDisplayName } from "../../src/lib/project-name";
 import { fileHref } from "../../src/lib/uploads";
@@ -179,22 +181,32 @@ const BANNED = copyRules.banned.map((b) => ({
   rx: new RegExp(b.pattern ?? b.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "im"),
 }));
 
-// The writing rules for an email in Julian's voice: his greeting first, at
-// most two exclamation marks and never two together, no semicolons, no em
-// dash and none of the banned phrases.
-test("every template opens with Hi and the first name, with at most two exclamation marks, no semicolons, em dashes or banned phrases", () => {
+// The writing rules for an email in Julian's voice: his greeting first and
+// his own closing last, at most three sentences ending in an exclamation mark
+// and at most one of them in two, no semicolons, no em dash and none of the
+// banned phrases.
+test("every template opens with Hi and the first name and closes as Julian does, with at most three exclamations, one of them doubled, no semicolons, em dashes or banned phrases", () => {
   for (const t of EMAIL_TEMPLATES) {
     expect(t.body.startsWith("Hi {{firstName}},\n"), t.id).toBe(true);
-    expect((t.body.match(/!/g) ?? []).length, `${t.id}: exclamation marks`).toBeLessThanOrEqual(2);
-    expect(t.body, t.id).not.toContain("!!");
+    expect(t.body, t.id).toMatch(/\n\n(?:Thanks,|Best,|Talk soon,|Thanks so much!\n)\nJulian$/);
+    const marks = t.body.match(/!+/g) ?? [];
+    expect(marks.length, `${t.id}: exclamations`).toBeLessThanOrEqual(3);
+    expect(marks.filter((m) => m.length > 1).length, `${t.id}: doubled`).toBeLessThanOrEqual(1);
+    expect(t.body, t.id).not.toContain("!!!");
     for (const part of [t.subject, t.body]) {
       expect(part, t.id).not.toContain(";");
       expect(part, t.id).not.toContain("—");
       for (const { phrase, rx } of BANNED) expect(rx.test(part), `${t.id} uses "${phrase}"`).toBe(false);
     }
   }
-  // The gallery delivery keeps its two.
-  expect((template("gallery-delivery").body.match(/!/g) ?? []).length).toBe(2);
+  // The doubled one is kept for good news and a day close at hand.
+  expect(EMAIL_TEMPLATES.filter((t) => t.body.includes("!!")).map((t) => t.id)).toEqual([
+    "contract-deposit",
+    "booking-welcome",
+    "surprise-plan",
+    "week-of",
+    "gallery-delivery",
+  ]);
 });
 
 test("the proposal emails carry the real links rather than placeholders for them", () => {
@@ -225,6 +237,41 @@ test("with no proposal link, the paragraph for it is left out and nothing is lef
     const linked = fillTemplate(template(id).body, { proposalUrl: "https://links.example.com/pr" });
     expect(linked, id).toContain(`\n\n${lead}\nhttps://links.example.com/pr\n\n`);
   }
+});
+
+test("the inquiry reply links the service's packages, and leaves the paragraph out for a service with no page", () => {
+  const body = template("inquiry-reply").body;
+  const lead = "If you'd like a look at pricing before we talk:";
+  expect(fillTemplate(body, { packagesUrl: serviceUrl("weddings") })).toContain(`\n\n${lead}\n${SITE_URL}/services/weddings\n\n`);
+  const without = fillTemplate(body, {});
+  expect(without).not.toContain(lead);
+  expect(without).not.toContain("\n\n\n");
+  expect(unfilledParts(without)).not.toContain("[packagesUrl]");
+});
+
+test("the surprise plan is for the client alone, and gives nothing away before it's opened", () => {
+  expect(EMAIL_TEMPLATES.filter((t) => clientAlone(t.id)).map((t) => t.id)).toEqual(["surprise-plan"]);
+  expect(template("surprise-plan").subject).toBe("Details for {{eventDate}}");
+  // Once sent, the client sees it in the portal and a partner added later
+  // doesn't, while any other email of Julian's shows to both.
+  const people = { client: { email: "a@example.com" }, partner: { email: "s@example.com" }, cc: [] };
+  const notices = { ids: [], subjects: [] };
+  const sent = { direction: "out", channel: "email", kind: "compose", status: "sent", toAddr: "a@example.com" } as const;
+  for (const [id, partnerSees] of [["surprise-plan", false], ["session-prep", true]] as const) {
+    const row = { ...sent, template: id };
+    expect(visibleToClient(row, people, { as: "client", notices }), id).toBe(true);
+    expect(visibleToClient(row, people, { as: "partner", notices }), id).toBe(partnerSees);
+  }
+});
+
+test("an email draft may say what Julian says himself, and site copy may not", () => {
+  const own = copyRules.banned.flatMap((b) => ("ownWords" in b && b.ownWords ? [b.phrase] : []));
+  expect(own).toEqual(["so excited"]);
+  const voice = buildVoiceSystemPrompt();
+  expect(AVOID_LINE).toContain("so excited");
+  expect(voice).not.toContain("so excited");
+  // Every other banned phrase stays out of both.
+  expect(voice).toContain(AVOID_LINE.replace("so excited, ", ""));
 });
 
 test("the quote emails list the add-ons after what the package includes, and leave their paragraph out with none", () => {
@@ -259,6 +306,8 @@ test("every template says, without a project, what sending it does", () => {
     ["planning-kickoff","Sending this moves the project forward to Planning and sets a follow-up 7 days later (“Check the questionnaire came back”)."],
     ["questionnaire-reminder","Sending this sets a follow-up 5 days later (“Check the questionnaire came back”)."],
     ["timeline-details","Sending this moves the project forward to Scheduled."],
+    ["session-prep","Sending this leaves the project as it is."],
+    ["surprise-plan","Sending this leaves the project as it is."],
     ["week-of","Sending this moves the project forward to Scheduled."],
     ["post-shoot-thank-you","Sending this moves the project forward to Editing."],
     ["sneak-peek","Sending this moves the project forward to Editing."],
@@ -332,7 +381,7 @@ test("an optional line with no value is left out, and any other empty token stay
   expect(fillTemplate(ask, { galleryReviewUrl: "https://g" })).toBe("Prints?\n\nA few words:\nhttps://g\n\nThank you");
 });
 
-test("every email before the shoot asks for the questionnaire while it isn't back, on a line of its own", () => {
+test("every email before the shoot asks for the questionnaire while it isn't back, on a line of its own, but the surprise plan", () => {
   const optional = new Set<string>(OPTIONAL_TOKENS);
   for (const t of EMAIL_TEMPLATES) {
     // Optional tokens only ever stand alone on a line.
@@ -344,7 +393,8 @@ test("every email before the shoot asks for the questionnaire while it isn't bac
     const beforeShoot = CLIENT_STATUS_FLOW.includes(t.stage as never) && statusRank(t.stage) < statusRank("shot");
     const carriesLink = t.body.includes("{{questionnaireUrl}}");
     const nudges = t.body.includes("{{questionnaireNudge}}");
-    if (beforeShoot && !t.closesAs && !carriesLink) expect(nudges, `${t.id} asks for the questionnaire`).toBe(true);
+    // A surprise plan is the day's plan alone: the form is one a couple fills in.
+    if (beforeShoot && !t.closesAs && !carriesLink && !clientAlone(t.id)) expect(nudges, `${t.id} asks for the questionnaire`).toBe(true);
     else expect(nudges, `${t.id} has no questionnaire line`).toBe(false);
   }
   expect(template("booking-welcome").body).not.toMatch(/Closer to the date/);
@@ -755,11 +805,11 @@ test("next-session: the approved words, for a booking's sessions alone, moving o
   expect(t.body).toBe(
     [
       "Hi {{firstName}},",
-      "Your {{serviceNoun}} on {{eventDate}} is on my calendar, as part of your booking with me.",
+      "Your {{serviceNoun}} on {{eventDate}} is locked in on my calendar, as part of your booking with me. I'm really looking forward to it!",
       "{{questionnaireNudge}}",
       "Everything for your booking is in one place, this session included:\n{{portalUrl}}",
       "Feel free to reply anytime with questions.",
-      "Julian",
+      "Thanks,\nJulian",
     ].join("\n\n"),
   );
 
@@ -811,18 +861,18 @@ test("next-session: the approved words, for a booking's sessions alone, moving o
       for (const link of linksIn([block])) expect(words.split(link.words.toLowerCase()).length - 1, link.words).toBe(1);
     }
     const text = textOf(nodes);
-    expect(text).toMatch(/^Hi Avery,\n\nYour wedding on June 12, 2027 is on my calendar, as part of your booking with me\.\n\n/);
+    expect(text).toMatch(/^Hi Avery,\n\nYour wedding on June 12, 2027 is locked in on my calendar, as part of your booking with me\. I'm really looking forward to it!\n\n/);
     expect(text).toContain(
       `\n\nEverything for your booking is in one place, this session included:\nYour client portal: ${linkAddress("portalUrl")}\n\n`,
     );
     expect(unfilledParts(text)).toEqual([]);
-    expect(text).not.toMatch(/[;!—]/);
+    expect(text).not.toMatch(/[;—]/);
   }
   expect(filledSubject(t.subject)).toBe("Your wedding is on the calendar");
 
   // With the questionnaire back, its line goes alone.
   const back = textOf(parseRich(filledBody(t.body, { ...allTokens(), questionnaireNudge: undefined })));
-  expect(back).toContain("as part of your booking with me.\n\nEverything for your booking is in one place");
+  expect(back).toContain("I'm really looking forward to it!\n\nEverything for your booking is in one place");
   // An undated session leaves the date to fill in, which holds the send.
   const undated = textOf(parseRich(filledBody(t.body, { ...allTokens(), eventDate: undefined })));
   expect(unfilledParts(undated)).toEqual(["[eventDate]"]);
@@ -839,14 +889,14 @@ test("the gallery email's review ask is a paragraph of its own, filled with \"a 
   const asked = parseRich(filledBody(body, asking));
   expect(linksIn(asked)).toContainEqual({ words: "A short review", href: linkAddress("reviewUrl") });
   const text = textOf(asked);
-  expect(text).toContain(`${PRINTS}\n\n${ASK}\nA short review: ${linkAddress("reviewUrl")}\n\nThank you,\nJulian`);
+  expect(text).toContain(`${PRINTS}\n\n${ASK}\nA short review: ${linkAddress("reviewUrl")}\n\nHope you love them!\n\nThanks,\nJulian`);
 
   // Where it isn't asked: the paragraph goes whole, with no blank line left
   // behind, and the prints line before it stays.
   const notAsked = parseRich(filledBody(body, { ...allTokens(), galleryReviewUrl: undefined }));
   const rest = textOf(notAsked);
   expect(rest).not.toContain("a few words from you");
-  expect(rest).toContain(`${PRINTS}\n\nThank you,\nJulian`);
+  expect(rest).toContain(`${PRINTS}\n\nHope you love them!\n\nThanks,\nJulian`);
   expect(linksIn(notAsked).map((l) => l.words)).not.toContain("A short review");
   // Nothing new to fill in either way: only the template's own prompt.
   expect(unfilledParts(rest)).toEqual(unfilledParts(text));
@@ -864,11 +914,12 @@ test("an empty questionnaire or how-to-pay line still goes alone, as before, the
     portalUrl: "https://p.example",
   };
   const opening =
-    "Hi Avery,\n\nThat's great news. I'm really glad you'd like to go ahead! Two quick things to reserve your date:\n\n" +
+    "Hi Avery,\n\nThat's so great to hear, I'm really excited to work with you!! Two quick things to lock in your date:\n\n" +
     "Sign here: https://c.example\nPay the 30% retainer: https://i.example\n";
   const portal =
+    "\nGive the agreement a read before you sign, and if anything isn't clear, just ask.\n" +
     "\nOnce both are in, the date is yours and we can start planning. You'll find everything in one place as we go:\nhttps://p.example\n";
-  const closing = "\nIf anything comes up, just let me know!\n\nJulian";
+  const closing = "\nIf anything comes up, just let me know!\n\nThanks,\nJulian";
   expect(fillTemplate(body, plain)).toBe(`${opening}${portal}${closing}`);
   expect(fillTemplate(body, { ...plain, paymentInstructions: "Pay by Zelle.", questionnaireNudge: "Fill it in: https://q.example" })).toBe(
     `${opening}Pay by Zelle.\n${portal}\nFill it in: https://q.example\n${closing}`,
@@ -1459,12 +1510,12 @@ test("the gallery email asks for the review on a one-off and on a booking's revi
   // The engagement's gallery email: no review paragraph, the prints line kept.
   const early = await gallery(engagement.id);
   expect(early.text).not.toContain(ASK);
-  expect(early.text).toContain(`${PRINTS}\n\nThank you,\nJulian`);
+  expect(early.text).toContain(`${PRINTS}\n\nHope you love them!\n\nThanks,\nJulian`);
   expect(early.links.map((l) => l.href)).not.toContain(review);
 
   // The wedding's, the review session as its gallery goes out: the ask, linked.
   const last = await gallery(wedding.id);
-  expect(last.text).toContain(`${PRINTS}\n\n${ASK}\nA short review: ${review}\n\nThank you,`);
+  expect(last.text).toContain(`${PRINTS}\n\n${ASK}\nA short review: ${review}\n\nHope you love them!\n\nThanks,`);
   expect(last.links).toContainEqual({ words: "A short review", href: review });
 
   // A one-off always asks.

@@ -861,14 +861,14 @@ test.describe("with the test store", () => {
 
       // A fresh template: nothing is kept, so the bar comes back closed.
       await template.selectOption("inquiry-reply");
-      await expect.poll(() => richText(body)).toContain("Thanks for all the details about your");
+      await expect.poll(() => richText(body)).toContain("for all the details about your");
       await remount();
       await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
 
       // The AI fill is kept, so the bar comes back open on it.
       await openComposeBar(page);
       await template.selectOption("inquiry-reply");
-      await expect.poll(() => richText(body)).toContain("Thanks for all the details about your");
+      await expect.poll(() => richText(body)).toContain("for all the details about your");
       await fakes.script({ replies: ["Subject: Your wedding\n\nHi,\n\nFILLED-DRAFT See you soon.\n\nJulian"] });
       await panel.getByRole("button", { name: "Draft with AI" }).click();
       await expect.poll(() => richText(body), { timeout: 60_000 }).toContain("FILLED-DRAFT See you soon.");
@@ -908,13 +908,13 @@ test.describe("with the test store", () => {
       await expect.poll(() => richText(plain.body)).toBe("Hello there\n\nMore.! world");
 
       const filled = await openCompose(page, p.id, "inquiry-reply");
-      await expect.poll(() => richText(filled.body)).toContain("Thanks for all the details about your");
+      await expect.poll(() => richText(filled.body)).toContain("for all the details about your");
       const links = await richLinks(filled.body);
       expect(links.length).toBeGreaterThan(0);
       await caretAfter(filled.body, "Talk soon,");
       await page.keyboard.type(" and thanks again");
       await expect.poll(() => richText(filled.body)).toContain("Talk soon, and thanks again\nJulian");
-      expect(await richText(filled.body)).toContain("Thanks for all the details about your");
+      expect(await richText(filled.body)).toContain("for all the details about your");
       expect(await richLinks(filled.body)).toEqual(links);
     });
 
@@ -946,7 +946,7 @@ test.describe("with the test store", () => {
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
       const p = await newProject(adminRequest, "Writing copy");
       const c = await openCompose(page, p.id, "inquiry-reply");
-      await expect.poll(() => richText(c.body)).toContain("Thanks for all the details about your");
+      await expect.poll(() => richText(c.body)).toContain("for all the details about your");
       const subject = await c.subject.inputValue();
       expect(subject).toBeTruthy();
       const text = await richText(c.body);
@@ -991,7 +991,7 @@ test.describe("with the test store", () => {
     await page.goto(`/admin/projects/${p.id}?compose=inquiry-reply`, { waitUntil: "domcontentloaded" });
     const panel = page.locator("#compose");
     const box = preMountBox(panel);
-    await expect(box).toContainText("Thanks for all the details about your");
+    await expect(box).toContainText("for all the details about your");
 
     await fakes.script({ replies: ["Subject: Your wedding\n\nHi,\n\nEARLY-DRAFT Everything is set for the day.\n\nJulian"] });
     const since = (await fakes.calls("ai")).length;
@@ -1011,7 +1011,7 @@ test.describe("with the test store", () => {
     const body = await editor(panel, "Email body");
     await expect(preMountBox(panel)).toHaveCount(0);
     await expect.poll(() => richText(body)).toContain("EARLY-DRAFT Everything is set for the day.");
-    expect(await richText(body)).not.toContain("Thanks for all the details about your");
+    expect(await richText(body)).not.toContain("for all the details about your");
   });
 
   // ── The portal box ──

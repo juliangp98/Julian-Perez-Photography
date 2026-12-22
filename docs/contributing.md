@@ -22,7 +22,7 @@ Each feature does one thing, and nothing else does that thing. Client email is d
 
 ## Writing
 
-Visible text is plain and specific: short sentences, one idea each, in Julian's first person where he's speaking. No em dashes (use a comma, a colon or a full stop), none of the phrases in `src/lib/copy-rules.json`, and at most two exclamation marks in an email, never two together. FAQ answers start with the fact. `npm run lint` runs `scripts/check-copy.mjs`, which enforces this on string literals and JSX text (comments and AI prompts are skipped; `style-system.spec.ts` keeps em dashes out of the prompts, and they carry the writing rules to the model as `AVOID_LINE` and `NO_EM_DASHES`). Keep facts exact when rewriting: prices, durations, names, `{{tokens}}` and `[placeholders]`.
+Visible text is plain and specific: short sentences, one idea each, in Julian's first person where he's speaking. No em dashes (use a comma, a colon or a full stop), none of the phrases in `src/lib/copy-rules.json`, and in an email at most three exclamations, one of them doubled ("!!") for good news or a day close at hand. A phrase marked `ownWords` in that file is one Julian writes himself, so an email draft may use it while site copy and templates may not. FAQ answers start with the fact. `npm run lint` runs `scripts/check-copy.mjs`, which enforces this on string literals and JSX text (comments and AI prompts are skipped; `style-system.spec.ts` keeps em dashes out of the prompts, and they carry the writing rules to the model as `AVOID_LINE` and `NO_EM_DASHES`). Keep facts exact when rewriting: prices, durations, names, `{{tokens}}` and `[placeholders]`.
 
 ## Settings
 
