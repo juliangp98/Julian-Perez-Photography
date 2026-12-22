@@ -795,9 +795,11 @@ export async function listStageFacts(
 // ── Writes ──
 
 // How a caller's own read of a person's projects is built: its projection
-// (a getter when it changes with optional columns) and those columns' flag.
-type OwnedSelect = { select: string | (() => string); columns?: ColumnFlag };
+// (a getter when it changes with optional columns) and those columns' flags.
+type OwnedSelect = { select: string | (() => string); columns?: ColumnFlag | readonly ColumnFlag[] };
 const projectionOf = (select: OwnedSelect["select"]) => (typeof select === "string" ? () => select : select);
+const flagsOf = (columns: OwnedSelect["columns"]): readonly ColumnFlag[] =>
+  !columns ? [] : "present" in columns ? [columns] : columns;
 
 // The projects an address counts as open, for its mail and its forms: lost
 // leads included, never archived, declined or complete.
@@ -814,13 +816,13 @@ const OPEN_PROJECTS = "status.is.null,status.not.in.(archived,declined,complete)
 // unless `partner` is on (the thread's lookup for mail): then the projects
 // the address is the partner on count too, ranked by rankOwned (their own
 // open ones, the partner's open ones, their own lost leads, the partner's).
-// `columns` is the flag of optional columns in `select`, turned off and read
-// again without them when the store lacks them.
+// `columns` are the flags of optional columns in `select`, each turned off
+// and read again without them when the store lacks them.
 export async function openProjectFor<T extends { id: string; status?: string }>(
   select: string | (() => string),
   email: string,
   service: string | null | undefined,
-  { source, partner = false, columns }: { source?: string; partner?: boolean; columns?: ColumnFlag } = {},
+  { source, partner = false, columns }: { source?: string; partner?: boolean; columns?: OwnedSelect["columns"] } = {},
 ): Promise<T | undefined> {
   const e = normalizeEmail(email);
   const projection = projectionOf(select);
@@ -839,7 +841,7 @@ export async function openProjectFor<T extends { id: string; status?: string }>(
           if (source) match = match.eq("source", source);
           return match.order("updated_at", { ascending: false }).limit(10);
         },
-        columns ? [columns] : [],
+        flagsOf(columns),
       ),
     { partner },
   );
@@ -860,7 +862,7 @@ export async function newestProjectFor<T extends { id: string }>(
       readWithOptionalColumns(
         projection,
         (sel) => db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }).limit(1),
-        columns ? [columns] : [],
+        flagsOf(columns),
       ),
     { partner: true },
   );
@@ -881,7 +883,7 @@ export async function ownedProjectsFor<T extends { id: string }>(
       readWithOptionalColumns(
         projection,
         (sel) => db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }).limit(limit),
-        columns ? [columns] : [],
+        flagsOf(columns),
       ),
     { partner: true },
   );
@@ -1369,13 +1371,16 @@ export async function createProjectFromMessage(input: {
 
 // A project a message can move to, as the Move list shows it: its label
 // (projectDisplayName), its client's and partner's addresses (movesTo reads
-// them) and its status.
+// them), its status, and the booking it's a session of, when a `bookings`
+// row has its `bundle_id` (set by readMoveTargets in
+// src/lib/booking-thread.ts, which asks the store; never by listMoveTargets).
 export type MoveTarget = {
   id: string;
   label: string;
   email?: string;
   partnerEmail?: string;
   status?: string;
+  bookingId?: string;
 };
 
 // How many projects the Move list offers: those of the people the thread's
@@ -1386,9 +1391,13 @@ const MOVE_OTHERS_MAX = 200;
 // The projects a message on this thread can move to: first those where any
 // of `addresses` (the project's client and partner, the thread's portal and
 // inquiry writers) is the client or the partner, any status, newest updated
-// first, at most 50; then the newest 200 others. Each once, the project
-// itself (`exceptId`) left out. Addresses that aren't plain are skipped.
-export async function listMoveTargets(addresses: readonly string[], exceptId?: string): Promise<MoveTarget[]> {
+// first, at most 50; then the newest 200 others. Each once, the project the
+// thread is read from included: on a booking a row may be on another of its
+// sessions, so each row's list leaves out its own project (MessageThread).
+// Each carries the `bundle_id` it holds as read (`bundleId`), which names a
+// booking only when the store says so (readMoveTargets). Addresses that
+// aren't plain are skipped.
+export async function listMoveTargets(addresses: readonly string[]): Promise<(MoveTarget & { bundleId?: string })[]> {
   if (!isClientsStoreConfigured()) return [];
   const plain = [...new Set(addresses.filter((a) => plainAddress(a)).map(normalizeEmail))];
   type Row = {
@@ -1401,11 +1410,13 @@ export async function listMoveTargets(addresses: readonly string[], exceptId?: s
     serviceType?: string;
     eventDate?: string;
     updatedAt?: string;
+    bundleId?: string | null;
   };
   const projection = () =>
     "id, email, status, clientName:client_name, serviceType:service_type, eventDate:event_date, updatedAt:updated_at" +
     cols(projectNameGroup) +
-    cols(peopleGroup);
+    cols(peopleGroup) +
+    cols(bundleGroup);
   const theirs = plain.length
     ? await ownedRows<Row>(
         (column) =>
@@ -1416,10 +1427,9 @@ export async function listMoveTargets(addresses: readonly string[], exceptId?: s
       )
     : [];
   const first = theirs
-    .filter((r) => r.id !== exceptId)
     .sort((a, b) => (Date.parse(b.updatedAt ?? "") || 0) - (Date.parse(a.updatedAt ?? "") || 0))
     .slice(0, MOVE_PEOPLE_MAX);
-  const seen = new Set([...first.map((r) => r.id), ...(exceptId ? [exceptId] : [])]);
+  const seen = new Set(first.map((r) => r.id));
   const { data, error } = await readWithOptionalColumns(projection, (sel) =>
     db().from(TABLE).select(sel).order("updated_at", { ascending: false }).limit(MOVE_OTHERS_MAX + seen.size),
   );
@@ -1433,6 +1443,7 @@ export async function listMoveTargets(addresses: readonly string[], exceptId?: s
     email: r.email || undefined,
     partnerEmail: r.partnerEmail || undefined,
     status: r.status || undefined,
+    ...(r.bundleId ? { bundleId: r.bundleId } : {}),
   }));
 }
 
@@ -3109,14 +3120,17 @@ export async function addNote(id: string, note: string): Promise<boolean> {
 // written only through the store's SQL functions, which keep one pair of
 // addresses across them.
 
-// Every row holding this `bundle_id`, in the owner's full projection, in no
-// particular order: a booking's sessions (the store puts them in session
+// Every row holding this `bundle_id`, in the owner's full projection with
+// what a booking reads of every session: when its questionnaire came in (the
+// thread's events) and its call notes (the thread summary). In no particular
+// order: a booking's sessions (the store puts them in session
 // order), or, for an id no booking names, the rows older code grouped under
 // it (the booking panel names them). Empty before the bundle columns exist.
 export async function listBookingMembers(bookingId: string): Promise<ClientRecordFull[]> {
   if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
-  const { data, error } = await readWithOptionalColumns(fullSelect, (sel) =>
-    db().from(TABLE).select(sel).eq("bundle_id", bookingId),
+  const { data, error } = await readWithOptionalColumns(
+    () => fullSelect() + cols(callsGroup) + cols(questionnaireAtGroup),
+    (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId),
   );
   if (error) throw error;
   return (data as ClientRecordFull[] | null) ?? [];

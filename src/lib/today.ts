@@ -5,9 +5,13 @@
 // new (a later message, a new hold, an invoice gone overdue) shows again.
 // The couple's writing counts the same whoever of them wrote (the client or
 // the partner, as the client_last_contact view reads it), and every row names
-// the client by their first name. Pure, so the board, the morning email and
-// the specs share it.
+// the client by their first name. A booking's sessions are one conversation,
+// so the reply row reads the booking's last contact and shows once, on the
+// session that holds the answer (bookingContact in ./bookings); every other
+// row is the session's own. Pure, so the board, the morning email and the
+// specs share it.
 
+import type { BookingContactOn } from "./bookings";
 import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
 import { firstName } from "./project-name";
@@ -43,6 +47,12 @@ export type TodayProject = {
   createdAt?: string;
   // Its moves, for when a lost lead was closed.
   statusHistory?: { status?: string; changedAt?: string; kind?: string }[];
+  // On a booking's session, the booking's last contact as this session reads
+  // it (bookingContact in src/lib/bookings.ts, set by attachBookings): the
+  // newest either side wrote across the sessions, whether this session holds
+  // the answer, the holder's id and name, and whether a mark on any session
+  // hides the reply. Absent on a one-off.
+  booking?: BookingContactOn;
 };
 
 export type TodayRule =
@@ -131,18 +141,23 @@ function rowsFor(
 
   // The client (or the partner) wrote last, and hasn't had an answer. A new
   // inquiry nothing has gone to yet gets the inquiry reply; otherwise Compose
-  // opens on no template, as the project page's next step does.
+  // opens on no template, as the project page's next step does. On a
+  // booking's session the row reads the booking's last contact and shows on
+  // the session that holds the answer alone, hidden too by a mark on any
+  // session; whether the inquiry still waits reads this session's own.
   const closedAt = closed ? lostAt(p.statusHistory) : undefined;
-  const replied =
-    !!p.lastInAt &&
-    (!p.lastOutAt || p.lastInAt > p.lastOutAt) &&
-    (!closedAt || Date.parse(p.lastInAt) > Date.parse(closedAt));
-  if (replied) {
-    const day = dayOf(p.lastInAt);
+  const unanswered = (inAt?: string, outAt?: string): inAt is string =>
+    !!inAt && (!outAt || inAt > outAt) && (!closedAt || Date.parse(inAt) > Date.parse(closedAt));
+  const contact = p.booking ?? p;
+  // The unanswered message this project's reply row stands for.
+  const mine = !p.booking || (p.booking.holder && !p.booking.replyHidden);
+  const replyAt = mine && unanswered(contact.lastInAt, contact.lastOutAt) ? contact.lastInAt : undefined;
+  if (replyAt) {
+    const day = dayOf(replyAt);
     // Answered outside the site (the inquiry or an earlier message marked
     // handled): a plain reply, as on the project page.
     const lead = inquiryWaiting(p);
-    add("reply", replyKey(p.lastInAt ?? ""), `${first} wrote ${dayAgo(day, today)}, not answered yet`, day, {
+    add("reply", replyKey(replyAt), `${first} wrote ${dayAgo(day, today)}, not answered yet`, day, {
       label: "Reply",
       href: lead ? draftReplyHref(page) : `${page}?tab=messages#compose`,
     });
@@ -161,7 +176,11 @@ function rowsFor(
   if (closed) return rows;
 
   // A new inquiry nobody has answered, at any age: due from the day it came.
-  if (p.status === "new-inquiry" && !p.lastOutAt && !replied && !booked) {
+  // Its reply row takes its place, and so does a mark on the last message
+  // written on this very project. On a booking's session, neither an answer
+  // sent from another session nor a mark on another's message settles it.
+  const settled = !!p.lastInAt && hiddenByMark(p.todayDismissed?.[replyKey(p.lastInAt)], today);
+  if (p.status === "new-inquiry" && !p.lastOutAt && !replyAt && !settled && !booked) {
     const since = dayOf(p.createdAt) || today;
     add("inquiry", "inquiry", `New inquiry ${dayAgo(since, today)}, not answered yet`, since, {
       label: "Draft a reply",

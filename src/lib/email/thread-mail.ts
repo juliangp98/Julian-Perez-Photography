@@ -2,8 +2,15 @@
 // Gmail: which Message-IDs each mailbox holds, the In-Reply-To and References
 // a thread email carries, the subject the conversation goes under, and how
 // an alert that carries someone's message names them. Pure: the rows and
-// people come from listThreadRows (src/lib/messages.ts), read once per send
-// or alert.
+// people come from readThreadRows (src/lib/booking-thread.ts), read once per
+// send or alert: the project's own, or every session's on a booking.
+//
+// Across a booking the rows are every session's and the people a RowPeople
+// (src/lib/message-visibility.ts): each row is judged by its own session's
+// people (its Cc list, its founding row), while whose mailbox an id is in is
+// judged by the asked session's client (the session the email goes from), so
+// one person is never named two ways in one thread. With one people object,
+// everything reads as a one-off.
 //
 // What travels in headers: mail to the couple names the ids the couple can
 // see (the client's and the partner's own, a Cc person's mail the couple was
@@ -18,12 +25,15 @@
 import type { ClientMessage } from "../messages";
 import {
   addressesIn,
+  askedPeople,
   fromClient,
   OWNER_ONLY_KINDS,
+  peopleAt,
   reachedCouple,
   visibleToClient,
   WENT_OUT,
   wentOutWritten,
+  type PeopleFor,
 } from "../message-visibility";
 import { firstName } from "../project-name";
 import { isCouple, personFor, threadRecipients } from "../project-people";
@@ -40,7 +50,8 @@ import {
   subjectKey,
 } from "./inbound";
 
-// A thread message as the light read returns it.
+// A thread message as the light read returns it, with the project it's on
+// (a session's, on a read across a booking).
 export type ThreadRow = Pick<
   ClientMessage,
   | "id"
@@ -58,7 +69,7 @@ export type ThreadRow = Pick<
   | "idempotencyKey"
   | "singleSender"
   | "sentAt"
-> & { createdAt?: string };
+> & { createdAt?: string; projectId?: string };
 
 // The people on a project, as its record has them (projectPeople in
 // src/lib/project-people.ts): the client (the record's email and client
@@ -108,7 +119,8 @@ type IdEntry = { id: string; at: number; sure: boolean; held?: boolean; theirs?:
 // client's address, or its To or Cc names it. The partner's reply to reply+
 // alone, a confirmation sent to the partner, and a relay that reached only
 // the partner and the Cc list are the couple's, but not in the client's
-// mailbox.
+// mailbox. `people` are the sending session's (askedPeople): on a booking
+// whose roles differ by session, the client is the one the email goes to.
 function heldByClient(r: ThreadRow, people: ThreadPeople): boolean {
   const client = addressOf(people.client.email);
   if (!client.includes("@")) return false;
@@ -136,7 +148,9 @@ function heldByClient(r: ThreadRow, people: ThreadPeople): boolean {
 //   anything else (confirmations, inquiries, log+ filings, strangers, second
 //   photographers, other senders' mail, held relays and filings, held mail to
 //   julian@, dropped or failed rows) → none.
-function ownerEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
+// Who sent a row is read against its own session's people.
+function ownerEntry(r: ThreadRow, peopleFor: PeopleFor<ThreadPeople>): IdEntry | undefined {
+  const people = peopleAt(peopleFor, r);
   const out = r.direction === "out";
   const went = WENT_OUT.includes(r.status);
   const who = out ? undefined : personFor(r.fromAddr, people);
@@ -165,11 +179,19 @@ function ownerEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
 // The id a row holds in the couple's mailboxes: the Message-ID of each
 // message they can see, which the site, Julian, they themselves or a Cc
 // person writing to them made. A gmail row gives none: only Julian sees it.
-function clientEntry(r: ThreadRow, people: ThreadPeople): IdEntry | undefined {
+// Whether they see it is read against the row's own session's people; whether
+// the client's own mailbox holds it, against the sending session's client.
+function clientEntry(r: ThreadRow, people: PeopleFor<ThreadPeople>): IdEntry | undefined {
   if (!visibleToClient(r, people)) return undefined;
   const clean = cleanMessageId(r.messageId);
   return clean
-    ? { id: clean, at: time(r.sentAt), sure: true, held: heldByClient(r, people), theirs: r.direction === "in" }
+    ? {
+        id: clean,
+        at: time(r.sentAt),
+        sure: true,
+        held: heldByClient(r, askedPeople(people)),
+        theirs: r.direction === "in",
+      }
     : undefined;
 }
 
@@ -192,14 +214,16 @@ function entries(rows: ThreadRow[], pick: (r: ThreadRow) => IdEntry | undefined)
   });
 }
 
-const clientEntries = (rows: ThreadRow[], people: ThreadPeople) => entries(rows, (r) => clientEntry(r, people));
-const ownerEntries = (rows: ThreadRow[], people: ThreadPeople) => entries(rows, (r) => ownerEntry(r, people));
+const clientEntries = (rows: ThreadRow[], people: PeopleFor<ThreadPeople>) =>
+  entries(rows, (r) => clientEntry(r, people));
+const ownerEntries = (rows: ThreadRow[], people: PeopleFor<ThreadPeople>) =>
+  entries(rows, (r) => ownerEntry(r, people));
 const photographerEntries = (rows: ThreadRow[], email: string) => entries(rows, (r) => photographerEntry(r, email));
 
 // The Message-IDs a reader's mailbox holds of this thread, oldest first,
 // each once: the couple's (every message they can see), Julian's (the table
 // above), or a second photographer's earlier alerts on this project.
-export function threadIds(rows: ThreadRow[], reader: ThreadReader, people: ThreadPeople): string[] {
+export function threadIds(rows: ThreadRow[], reader: ThreadReader, people: PeopleFor<ThreadPeople>): string[] {
   const list =
     reader.to === "client"
       ? clientEntries(rows, people)
@@ -258,7 +282,15 @@ function toCouple(client: IdEntry[], owner: IdEntry[], ownerFallback: boolean): 
 //   else their message's id. References are their earlier alerts (the newest
 //   nine, oldest first), then their message's id. No id of the client
 //   conversation.
-export function threadReferences(rows: ThreadRow[], reader: ThreadReader, people: ThreadPeople): ThreadRefs {
+// Across a booking (a RowPeople) the ids are every session's, the 10-id cap
+// shared, and the newest id the client holds is judged by the sending
+// session's client. A second photographer's alert reads the rows it's given,
+// which its caller keeps to the session's own.
+export function threadReferences(
+  rows: ThreadRow[],
+  reader: ThreadReader,
+  people: PeopleFor<ThreadPeople>,
+): ThreadRefs {
   if (reader.to === "client") {
     const client = clientEntries(rows, people);
     const owner = ownerEntries(rows, people);
@@ -318,8 +350,11 @@ const INVITE_KEY = subjectKey(PARTNER_INVITE_SUBJECT);
 // records no row to match by) are skipped. The first left sets the subject;
 // after that only a Compose send under a different subject moves it, so a
 // "New subject" email starts a new conversation and nothing the couple, a
-// relay, a filing or a Gmail send does changes it.
-export function threadSubject(rows: ThreadRow[], people: ThreadPeople): string | undefined {
+// relay, a filing or a Gmail send does changes it. Across a booking (a
+// RowPeople) it walks every session's rows, each judged by its own session's
+// people, so one subject holds for the whole booking and a "New subject" on
+// any session moves it for all.
+export function threadSubject(rows: ThreadRow[], people: PeopleFor<ThreadPeople>): string | undefined {
   const ownSubjects = new Set(
     rows
       .filter(

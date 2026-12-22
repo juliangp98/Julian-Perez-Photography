@@ -12,7 +12,9 @@
 // - "thread-summary": sums up the project's thread for Julian alone (where
 //   things stand, what's decided, the open questions, what waits on him, the
 //   key facts) and saves it with the rows it covers
-//   (src/lib/ai/thread-summary.ts). Nothing else reads it.
+//   (src/lib/ai/thread-summary.ts). Nothing else reads it. On a booking's
+//   session it sums up the booking's one conversation and saves it on the
+//   booking; a failed read of the booking is a 502 that saves nothing.
 // None of them writes client email: Compose is the one place that's drafted.
 // Answers `generated: false` when AI is off or there's nothing to work from.
 // An answer that can't be used, one cut off before it began, and a request
@@ -25,6 +27,9 @@ import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { getClientFull, saveAiResult, type ClientRecordFull } from "@/lib/clients";
+import { bookingOf, saveBookingAiResult } from "@/lib/bookings-store";
+import { listBookingMessages } from "@/lib/booking-thread";
+import { currentSession, type BookingView } from "@/lib/bookings";
 import { AnswerCutOff, TooLarge, aiEnabled, aiModel, extractJsonObject, generateText } from "@/lib/ai/ai";
 import { TriageParseError } from "@/lib/ai/assess-inquiry";
 import {
@@ -40,21 +45,25 @@ import {
   aiBasis,
   callGuideBasisText,
   projectFacts,
+  promptBooking,
   withoutContacts,
   writerLabel,
+  type PromptBooking,
 } from "@/lib/ai/project-context";
 import {
   readThreadSummary,
+  savedThreadSummary,
+  summaryBooking,
   summaryBasisText,
   THREAD_SUMMARY_ANSWER_TOKENS,
   threadSummaryRequest,
   type SavedThreadSummary,
 } from "@/lib/ai/thread-summary";
 import { listProjectMessages, type ClientMessage } from "@/lib/messages";
-import { fromClient, senderLabel, summaryRow } from "@/lib/message-visibility";
+import { fromClient, peopleAt, senderLabel, summaryRow, type PeopleFor } from "@/lib/message-visibility";
 import { personFor, projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { addressOf } from "@/lib/email/inbound";
-import { threadEvents } from "@/lib/thread-events";
+import { asCoupleOf, threadEvents, type ThreadEvent } from "@/lib/thread-events";
 import { SUMMARY_PARTS } from "@/lib/calls";
 import { getAnyService } from "@/lib/content";
 
@@ -63,18 +72,23 @@ const schema = z.object({
   kind: z.enum(AI_KINDS),
 });
 
+const ROUTE = "admin/ai";
+
 const none = { ok: true, generated: false };
 
 // Who wrote a row the thread summary reads, as its prompt names them: Julian,
-// the client or the partner (writerLabel); anyone else by their role on the
-// project and the name the owner gave them or their mail gave, never by an
-// address.
-function summaryWriter(m: ClientMessage, people: ProjectPeople): string {
-  if (m.direction === "out" || fromClient(m, people)) return writerLabel(m, people);
-  const role = personFor(m.fromAddr, people);
+// the client or the partner (writerLabel, by `couple`, the people of the
+// session the summary's facts are of, so the client in the facts is the
+// client on every line, whichever session it was asked from); anyone else by
+// their role on the row's own session and the name the owner gave them or
+// their mail gave, never by an address.
+function summaryWriter(m: ClientMessage, people: PeopleFor<ProjectPeople>, couple: ProjectPeople): string {
+  if (m.direction === "out" || fromClient(m, people)) return writerLabel(m, couple);
+  const own = peopleAt(people, m);
+  const role = personFor(m.fromAddr, own);
   const given =
     role === "photographer"
-      ? people.photographers.find((p) => addressOf(p.email) === addressOf(m.fromAddr ?? ""))?.name
+      ? own.photographers.find((p) => addressOf(p.email) === addressOf(m.fromAddr ?? ""))?.name
       : undefined;
   const shown = m.fromAddr ? senderLabel(m.fromAddr) : "";
   const name = withoutContacts(given || (shown.includes("@") ? "" : shown)).trim().slice(0, 60);
@@ -82,31 +96,104 @@ function summaryWriter(m: ClientMessage, people: ProjectPeople): string {
   return name ? `${who} (${name})` : who;
 }
 
-// The thread summary, or null without a row to read. Every piece anyone
-// wrote goes in without contact details; every part of the call summary is
-// read (not only the parts a client email may use), each cut to its limit,
-// since only Julian reads what comes of it. Throws AiParseError on an answer
-// it can't use, an empty one included.
-async function summarizeThread(record: ClientRecordFull, at: string): Promise<SavedThreadSummary | null> {
-  const people = projectPeople(record);
-  const rows = (await listProjectMessages(record.id)).filter((m) => summaryRow(m, people));
+// Every part of a project's discovery-call summary, without contact details
+// (not only the parts a client email may use: only Julian reads what comes
+// of it).
+function callParts(record: ClientRecordFull | undefined): { label: string; text: string }[] {
+  const call = record?.calls?.discovery?.summary;
+  return SUMMARY_PARTS.flatMap((p) => {
+    const text = call?.[p.key]?.trim();
+    return text ? [{ label: p.label, text: withoutContacts(text) }] : [];
+  });
+}
+
+// The sessions a booking's summary reads, in session order: the booking's
+// sessions whose rows the thread read took in (the pair-checked ones), with
+// the project's own record standing for its session.
+function readSessions(
+  record: ClientRecordFull,
+  view: BookingView<ClientRecordFull>,
+  read: readonly string[],
+): ClientRecordFull[] {
+  const sessions = view.sessions.filter((s) => read.includes(s.id)).map((s) => (s.id === record.id ? record : s));
+  return sessions.some((s) => s.id === record.id) ? sessions : [...sessions, record];
+}
+
+// Every session's owner events, oldest first, each named by its session on a
+// booking of two or more ("Engagement: Moved to Booked"), the couple named as
+// the session the facts are of has them (`current`), without contact details.
+function sessionEvents(
+  sessions: readonly ClientRecordFull[],
+  current: ClientRecordFull,
+  named: PromptBooking | undefined,
+): ThreadEvent[] {
+  const names = new Map(named?.sessions.map((s) => [s.id, s.name]));
+  return sessions
+    .flatMap((s) =>
+      threadEvents(asCoupleOf(s, current), "owner").map((e) => {
+        const name = names.get(s.id);
+        return {
+          ...e,
+          id: sessions.length > 1 ? `${s.id}:${e.id}` : e.id,
+          text: withoutContacts(name ? `${name}: ${e.text}` : e.text),
+        };
+      }),
+    )
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+// When a session was made, for "first made" (one with no time sorts first).
+const madeAt = (s: Pick<ClientRecordFull, "createdAt">) => Date.parse(s.createdAt ?? "") || 0;
+
+// The thread summary, or null without a row to read, with the booking it's
+// for on a booking's session. On a booking it reads every session's rows
+// (each judged by its own session's people), the current session's facts
+// with a line naming each session, the inquiry and the call summary of the
+// first-made session that has each, and every session's events; a one-off
+// reads its own. Every piece anyone wrote goes in without contact details,
+// each cut to its limit. A failed read of the booking throws, so nothing is
+// summed up or saved from part of it. Throws AiParseError on an answer it
+// can't use, an empty one included.
+async function summarizeThread(
+  record: ClientRecordFull,
+  at: string,
+): Promise<{ saved: SavedThreadSummary; bookingId?: string } | null> {
+  const [view, read] = await Promise.all([
+    record.bundleId ? bookingOf(record, ROUTE) : null,
+    listBookingMessages(record, { route: ROUTE }),
+  ]);
+  const bookingId = read.booking?.id;
+  // The booking changed between the two reads (a session joined or left):
+  // nothing is summed up from a mix of them.
+  if (bookingId && view?.booking.id !== bookingId) {
+    throw new Error("The booking changed while its thread was read");
+  }
+  const rows = read.messages.filter((m) => summaryRow(m, read.rowPeople));
   if (!rows.length) return null;
-  const call = record.calls?.discovery?.summary;
+  const booked = bookingId ? summaryBooking(view, read.sessions) : null;
+  const sessions = booked ? readSessions(record, booked, read.sessions) : [record];
+  const named = promptBooking(booked, read.sessions);
+  // The facts of where the booking stands now; the inquiry and the call of
+  // the first-made session that has each (a session added later can sort
+  // earlier by its date).
+  const current = booked ? (currentSession(sessions) ?? record) : record;
+  const couple = projectPeople(current);
+  const byMade = [...sessions].sort((a, b) => madeAt(a) - madeAt(b));
+  const asked = byMade.find((s) => s.inquiryMessage?.trim());
+  const called = byMade.find((s) => callParts(s).length);
   const request = threadSummaryRequest({
-    facts: projectFacts(record, "internal", { withPlan: false }),
-    inquiry: withoutContacts(record.inquiryMessage ?? ""),
-    call: SUMMARY_PARTS.flatMap((p) => {
-      const text = call?.[p.key]?.trim();
-      return text ? [{ label: p.label, text: withoutContacts(text) }] : [];
-    }),
-    events: threadEvents(record, "owner").map((e) => ({ ...e, text: withoutContacts(e.text) })),
+    facts: projectFacts(current, "internal", { withPlan: false, booking: named }),
+    inquiry: withoutContacts(asked?.inquiryMessage ?? ""),
+    call: callParts(called),
+    events: sessionEvents(sessions, current, named),
     lines: rows.map((m) => ({
       id: m.id,
       sentAt: m.sentAt,
-      writer: summaryWriter(m, people),
+      writer: summaryWriter(m, read.rowPeople, couple),
       text: withoutContacts(m.bodyText ?? ""),
     })),
-    saved: record.aiResults?.["thread-summary"],
+    saved: savedThreadSummary(record, booked?.booking),
+    ...(booked ? { sessions: read.sessions } : {}),
   });
   const raw = await generateText({
     system: request.system,
@@ -117,18 +204,37 @@ async function summarizeThread(record: ClientRecordFull, at: string): Promise<Sa
   });
   // An empty answer is a failed one, not a thread with nothing to sum up.
   if (!raw) throw new AiParseError("Thread summary", { reason: "unreadable", fields: [] });
-  const read = readThreadSummary(extractJsonObject(raw));
-  if ("problem" in read) throw new AiParseError("Thread summary", read.problem);
+  const answer = readThreadSummary(extractJsonObject(raw));
+  if ("problem" in answer) throw new AiParseError("Thread summary", answer.problem);
   return {
-    result: read.result,
-    at,
-    basis: aiBasis(summaryBasisText(request.through.ids)),
-    through: request.through,
+    saved: {
+      result: answer.result,
+      at,
+      basis: aiBasis(summaryBasisText(request.through.ids)),
+      through: request.through,
+    },
+    ...(booked ? { bookingId: booked.booking.id } : {}),
   };
 }
 
+// Saves a thread summary where the panel reads it: on the booking for a
+// booking's session, else on the project. A store without the booking's
+// place for it (a deploy ahead of its SQL) saves it on the session, as
+// before bookings, and says so at warning. Throws when it can't be saved.
+async function saveThreadSummary(projectId: string, bookingId: string | undefined, saved: SavedThreadSummary) {
+  if (!bookingId) return saveAiResult(projectId, "thread-summary", saved);
+  const { outcome } = await saveBookingAiResult(bookingId, "thread-summary", saved);
+  if (outcome === "saved") return;
+  if (outcome === "missing") throw new Error("No booking to save the summary on");
+  Sentry.captureMessage("A booking's thread summary was saved on its session: the store can't keep it on the booking yet", {
+    level: "warning",
+    tags: { route: ROUTE, stage: "booking-summary" },
+  });
+  await saveAiResult(projectId, "thread-summary", saved);
+}
+
 export const POST = defineRoute({
-  route: "admin/ai",
+  route: ROUTE,
   auth: "admin",
   schema,
   rateLimit: { max: 20, windowMs: 60_000 },
@@ -169,8 +275,8 @@ export const POST = defineRoute({
           },
         };
       } else if (kind === "thread-summary") {
-        const saved = await summarizeThread(record, at);
-        made = saved && { kind, saved };
+        const summary = await summarizeThread(record, at);
+        made = summary && { kind, ...summary };
       } else if (kind === "call-summary") {
         const service = record.serviceType ? await getAnyService(record.serviceType) : undefined;
         const drafted = await summarizeCall(record, service);
@@ -219,7 +325,7 @@ export const POST = defineRoute({
           await saveAiResult(record.id, "call-guide", made.saved);
           break;
         case "thread-summary":
-          await saveAiResult(record.id, "thread-summary", made.saved);
+          await saveThreadSummary(record.id, made.bookingId, made.saved);
           break;
         default: {
           // A kind with no case here fails to compile.

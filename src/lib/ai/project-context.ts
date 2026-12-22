@@ -20,14 +20,23 @@
 // partner's writing is in it and labelled as theirs, by the sender's address
 // against the record and never by an address of its own: a prompt carries no
 // contact details.
+//
+// On a booking's session the conversation is the booking's (a RowPeople,
+// src/lib/message-visibility.ts, judges each row by its own session's
+// people), and the writer labels come from the asked session's people, since
+// roles may differ by session: one person reads one way on every line. With
+// two or more sessions read (promptBooking), each line names its session and
+// the facts list the sessions; the booking's name and the session names,
+// which a client can write, pass through withoutMarkers at the client tier.
 
 import "server-only";
 import { createHash } from "node:crypto";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
-import { conversation, isConversation, type VisibilityPeople } from "@/lib/message-visibility";
+import type { BookingSession, BookingView } from "@/lib/bookings";
+import { askedPeople, conversation, isConversation, type PeopleFor } from "@/lib/message-visibility";
 import { daysUntil, formatEventDate } from "@/lib/field-format";
-import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
+import { firstName, projectDisplayName, serviceNoun, sessionName, sessionNames } from "@/lib/project-name";
 import { personFor, projectPeople } from "@/lib/project-people";
 import { formatReferral } from "@/lib/referral";
 import { sourceLabel, statusTitle } from "@/lib/labels";
@@ -37,11 +46,55 @@ import { withoutMarkers } from "@/lib/email/link-markers";
 
 export type ContextTier = "client" | "internal";
 
+// A booking as a prompt names it: its name and the sessions read with the
+// asked one (a booking read's `sessions`, the pair-checked ones,
+// src/lib/booking-thread.ts), in session order, each named as the booking
+// names it (sessionNames over all its sessions, so the numbering matches the
+// owner's switcher and the couple's sections).
+export type PromptBooking = {
+  label: string;
+  sessions: { id: string; name: string; eventDate?: string; status?: string }[];
+};
+
+// The booking a prompt names, from the owner's read of it (bookingOf) and the
+// sessions a thread read took in. Undefined for a one-off, and unless two or
+// more of the booking's sessions were read: a booking of one session reads as
+// a one-off does.
+export function promptBooking<S extends BookingSession>(
+  view: Pick<BookingView<S>, "booking" | "sessions"> | null | undefined,
+  read: readonly string[],
+): PromptBooking | undefined {
+  if (!view) return undefined;
+  const names = sessionNames(view.sessions);
+  const sessions = view.sessions
+    .filter((s) => read.includes(s.id))
+    .map((s) => ({ id: s.id, name: names.get(s.id) ?? sessionName(s), eventDate: s.eventDate, status: s.status }));
+  return sessions.length > 1 ? { label: view.booking.label, sessions } : undefined;
+}
+
+// The facts' line naming a booking's sessions: "Sessions in <label>: <name>,
+// <date>, <stage>; …", each stage as the tier names it (the client's own
+// words at the client tier, where a status with none is left out). `theirs`
+// keeps what a client can write from forming a link marker.
+function sessionsFact(booking: PromptBooking, tier: ContextTier, theirs: (text: string) => string): string {
+  const parts = booking.sessions.map((s) => {
+    const stage =
+      tier === "client"
+        ? s.status && CLIENT_STATUS_CLIENT_LABEL[s.status as ClientStatus]
+        : statusTitle(s.status) || "status not set";
+    const date = s.eventDate ? theirs(formatEventDate(s.eventDate)) : "date not set";
+    return [theirs(s.name), date, stage].filter(Boolean).join(", ");
+  });
+  return `Sessions in ${theirs(booking.label)}: ${parts.join("; ")}`;
+}
+
 export function projectFacts(
   record: ClientRecordFull,
   tier: ContextTier,
-  // The plan summary already written; left out when drafting a new one.
-  { withPlan = true }: { withPlan?: boolean } = {},
+  // The plan summary already written; left out when drafting a new one. On a
+  // booking's session, `booking` (promptBooking) adds the line naming its
+  // sessions.
+  { withPlan = true, booking }: { withPlan?: boolean; booking?: PromptBooking } = {},
 ): string[] {
   const noun = serviceNoun(record.serviceType)?.toLowerCase();
   const days = daysUntil(record.eventDate);
@@ -57,7 +110,7 @@ export function projectFacts(
     `Client: ${record.clientName ? theirs(record.clientName) : "not provided"}`,
     record.partnerName && `Partner: ${theirs(record.partnerName)}`,
     record.eventDate
-      ? `Event date: ${formatEventDate(record.eventDate)}${when}`
+      ? `Event date: ${theirs(formatEventDate(record.eventDate))}${when}`
       : "Event date: not provided",
     `Venue / location: ${venue != null ? theirs(venue) : "not provided"}`,
     record.guestCount != null && `Guest count: ${record.guestCount}`,
@@ -67,6 +120,7 @@ export function projectFacts(
         CLIENT_STATUS_CLIENT_LABEL[record.status as ClientStatus] &&
         `Current stage: ${CLIENT_STATUS_CLIENT_LABEL[record.status as ClientStatus]}`
       : `Status: ${statusTitle(record.status) || "not set"}`,
+    booking && sessionsFact(booking, tier, theirs),
     withPlan && record.planSummary?.trim() && `Plan summary: ${record.planSummary.trim()}`,
   ];
   if (tier === "internal") {
@@ -131,34 +185,53 @@ export function withoutContacts(text: string): string {
 // and the specs share them with the prompts.
 export { conversation, replyTarget } from "@/lib/message-visibility";
 
-// Whether a message of the couple's was written by the partner.
-export function fromPartner(m: Pick<ClientMessage, "direction" | "fromAddr">, people: VisibilityPeople): boolean {
-  return m.direction === "in" && personFor(m.fromAddr, people) === "partner";
+// Whether a message of the couple's was written by the partner, by the asked
+// session's people on a booking (roles may differ by session).
+export function fromPartner(m: Pick<ClientMessage, "direction" | "fromAddr">, people: PeopleFor): boolean {
+  return m.direction === "in" && personFor(m.fromAddr, askedPeople(people)) === "partner";
 }
 
 // How a prompt labels a line of the conversation: "Julian" for his, the
 // partner's as "Partner (<first name>)" ("Partner" with no name saved), and
-// the client's, or anything else, as "Client". The partner's name can't form
-// a link marker.
-export function writerLabel(m: Pick<ClientMessage, "direction" | "fromAddr">, people: VisibilityPeople): string {
+// the client's, or anything else, as "Client", by the asked session's people
+// on a booking. The partner's name can't form a link marker.
+export function writerLabel(m: Pick<ClientMessage, "direction" | "fromAddr">, people: PeopleFor): string {
   if (m.direction === "out") return "Julian";
   if (!fromPartner(m, people)) return "Client";
-  const first = firstName(people.partner?.name);
+  const first = firstName(askedPeople(people).partner?.name);
   return first ? `Partner (${withoutMarkers(first)})` : "Partner";
 }
 
+// A session's name as a prompt's labels carry it: with no brackets, which mean
+// a detail to fill in to the model and block a send.
+export const bareName = (name: string) => withoutMarkers(name).replace(/[[\]]/g, "").trim();
+
 // The newest `count` messages of the conversation, oldest first, as
 // "Client: …" / "Partner (Sam): …" / "Julian: …" lines without contact
-// details, each cut to `each` characters.
+// details, each cut to `each` characters. With `booking` (two or more
+// sessions read), each label names the line's session, with no brackets
+// (a pair of them asks the model to fill a detail in, and any blocks a
+// send), so a session name loses any it has (withoutMarkers, then the
+// single ones too): "Client, on Engagement: …", "Julian, on Wedding: …".
 export function conversationLines(
   messages: ClientMessage[],
-  people: VisibilityPeople,
-  { count = 6, each = 600, clientView = false }: { count?: number; each?: number; clientView?: boolean } = {},
+  people: PeopleFor,
+  {
+    count = 6,
+    each = 600,
+    clientView = false,
+    booking,
+  }: { count?: number; each?: number; clientView?: boolean; booking?: PromptBooking } = {},
 ): string {
   const recent = conversation(messages, people, { clientView }).slice(-count);
   if (!recent.length) return "(No messages yet.)";
+  const names = new Map(booking?.sessions.map((s) => [s.id, bareName(s.name)]));
+  const label = (m: ClientMessage) => {
+    const session = names.get(m.projectId);
+    return session ? `${writerLabel(m, people)}, on ${session}` : writerLabel(m, people);
+  };
   return recent
-    .map((m) => `${writerLabel(m, people)}: ${withoutContacts(m.bodyText ?? "").trim().slice(0, each)}`)
+    .map((m) => `${label(m)}: ${withoutContacts(m.bodyText ?? "").trim().slice(0, each)}`)
     .join("\n\n");
 }
 

@@ -32,7 +32,12 @@
 // carries a Cc names only the ids the site and Julian made, so the couple's
 // own Message-IDs never reach a Cc mailbox. It is recorded in
 // client_messages with the To and Cc it was meant for, failures included
-// unless the caller keeps its own record of them.
+// unless the caller keeps its own record of them. On a booking's session the
+// conversation is the booking's (readThreadRows in src/lib/booking-thread.ts):
+// its ids and its subject are read across every session, while the reply
+// address, the row the send records, its recipients and whether it carries a
+// Cc stay the session's. A thread that can't be read gives the send no
+// headers and no subject of the thread's.
 
 import { Resend, type CreateEmailOptions } from "resend";
 import * as Sentry from "@sentry/nextjs";
@@ -41,14 +46,13 @@ import { alertsFrom, resendFrom, siteFrom } from "./email-helpers";
 import { addressOf, inboundDomain, replyAddress, SITE_MAIL_HEADER, SITE_SEND_TAG } from "./inbound";
 import { threadHeaders, threadReferences, threadSubject } from "./thread-mail";
 import { TransientError, withRetry } from "@/lib/retry";
+import { readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import {
   ensureReplyToken,
   findSendByKey,
-  listThreadRows,
   recordMessage,
   type MessageAttachment,
   type MessageKind,
-  type ThreadRead,
 } from "@/lib/messages";
 
 export type EmailFailure = "not-configured" | "rejected" | "network" | "own-address" | "already-sent";
@@ -103,13 +107,14 @@ export type OutgoingEmail = {
   // "Re: <thread subject>" when the conversation has one (the given subject
   // otherwise); "own" (the default) always sends the given subject.
   // `ownerMessageId` is the id that stands for it in Julian's Gmail (his
-  // original behind a relay). `rows` is the thread as listThreadRows read it,
-  // from a caller that already read it, so one read serves the headers and
-  // the subject. `files` are the files the row lists (a relay's), and
-  // `detail` the note a sent row carries. `bodyHtml` is the HTML the row
-  // keeps of what was written, cleaned: Compose's body as the site's editor
-  // wrote it, or Julian's own from his mail client behind a relay. Never the
-  // email's layout or template around it.
+  // original behind a relay). `rows` is the thread as readThreadRows read
+  // it (across the session's booking, with each row's people), from a caller
+  // that already read it, so one read serves the headers and the subject.
+  // `files` are the files the row lists (a relay's), and `detail` the note a
+  // sent row carries. `bodyHtml` is the HTML the row keeps of what was
+  // written, cleaned: Compose's body as the site's editor wrote it, or
+  // Julian's own from his mail client behind a relay. Never the email's
+  // layout or template around it.
   thread?: {
     projectId: string;
     kind: MessageKind;
@@ -117,7 +122,7 @@ export type OutgoingEmail = {
     aiDrafted?: boolean;
     subject?: "thread" | "own";
     ownerMessageId?: string;
-    rows?: ThreadRead;
+    rows?: BookingThreadRead;
     files?: MessageAttachment[];
     detail?: string;
     bodyHtml?: string;
@@ -329,25 +334,29 @@ export async function projectReplyAddress(
 
 // In-Reply-To and References for mail to the couple (with only the site's
 // and Julian's ids when it carries a Cc), and the thread subject, from the
-// caller's read of the thread or a fresh one. A send whose Message-ID hasn't
-// arrived yet is passed over for the newest one that has: Resend's get never
-// carries a sent email's Message-ID, so it isn't asked, and the daily check's
-// walk of Resend's list fills in any that no event brought.
+// caller's read of the thread or a fresh one, across the session's booking
+// when it is in one: each row judged by its own session's people, and the
+// ids the client holds by the sending session's client (rowPeople). A send
+// whose Message-ID hasn't arrived yet is passed over for the newest one that
+// has: Resend's get never carries a sent email's Message-ID, so it isn't
+// asked, and the daily check's walk of Resend's list fills in any that no
+// event brought. A read that fails gives nothing, never the session's own
+// rows alone, which would start a conversation of its own in both mailboxes.
 async function threadConversation(
   thread: NonNullable<OutgoingEmail["thread"]>,
   withCc: boolean,
 ): Promise<Pick<Envelope, "headers" | "subject">> {
-  let read: ThreadRead;
+  let read: BookingThreadRead;
   try {
-    read = thread.rows ?? (await listThreadRows(thread.projectId));
+    read = thread.rows ?? (await readThreadRows(thread.projectId, { route: "email/send" }));
   } catch (err) {
     Sentry.captureException(err, { tags: { route: "email/send", stage: "thread-rows" }, level: "warning" });
     return {};
   }
   try {
     return {
-      headers: threadHeaders(threadReferences(read.rows, { to: "client", cc: withCc }, read.people)),
-      subject: threadSubject(read.rows, read.people),
+      headers: threadHeaders(threadReferences(read.rows, { to: "client", cc: withCc }, read.rowPeople)),
+      subject: threadSubject(read.rows, read.rowPeople),
     };
   } catch (err) {
     Sentry.captureException(err, { tags: { route: "email/send", stage: "thread-rows" }, level: "warning" });

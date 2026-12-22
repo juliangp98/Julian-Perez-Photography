@@ -19,13 +19,23 @@ import {
   getClientFull,
   heldAnswerChoices,
   listBookingMembers,
-  listMoveTargets,
   listProjectsByPair,
   type ClientRecordFull,
   type MoveTarget,
 } from "@/lib/clients";
-import { bookingAsks, bookingCovered, bookingPair, bookingStepContext, sameBooking, samePair } from "@/lib/bookings";
+import {
+  bookingAsks,
+  bookingContact,
+  bookingCovered,
+  bookingPair,
+  bookingStepContext,
+  contactOn,
+  sameBooking,
+  samePair,
+  type BookingContactOn,
+} from "@/lib/bookings";
 import { attachBookings, bookingOf } from "@/lib/bookings-store";
+import { listBookingMessages, readMoveTargets, readThreadRows } from "@/lib/booking-thread";
 import { blobStoreHost } from "@/lib/blob";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import { PROJECT_TABS } from "@/lib/admin-tabs";
@@ -38,7 +48,7 @@ import ComposeLink from "@/components/admin/ComposeLink";
 import ComposeBar from "@/components/admin/ComposeBar";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
 import ThreadSummary from "@/components/admin/ai/ThreadSummary";
-import { shouldAutoRun, summaryStatus } from "@/lib/ai/thread-summary";
+import { savedThreadSummary, shouldAutoRun, summaryBooking, summaryStatus } from "@/lib/ai/thread-summary";
 import { aiEnabled } from "@/lib/ai/ai";
 import { projectDisplayName, autoProjectName, sessionName, sessionNames } from "@/lib/project-name";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
@@ -46,12 +56,12 @@ import { getQuestionnaire } from "@/lib/questionnaires";
 import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { heldUntil, planSendEffects, sendEffectsBooking, type SendEffectsPlan } from "@/lib/email/send-effects";
-import { getAnyService, getServices, getSiteSettings } from "@/lib/content";
+import { getAnyService, getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
-import { serviceTitle } from "@/lib/services-data";
+import { sampleGalleryFor, serviceTitle } from "@/lib/services-data";
 import { planningCallFor, projectLink, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
 import { requestOrigin } from "@/lib/portal-view";
-import { planHtmlOf, serializeRich, textNodes } from "@/lib/rich-text";
+import { planHtmlOf, serializeRich, textNodes, type SiteWords } from "@/lib/rich-text";
 import { heldPdfName } from "@/lib/project-files";
 import { fileHref } from "@/lib/uploads";
 import { formKey } from "@/lib/form-key";
@@ -74,23 +84,18 @@ import { RailCard, Detail } from "@/components/ui/RailCard";
 import Panel from "@/components/ui/Panel";
 import MessageThread from "@/components/messages/MessageThread";
 import ThreadFilters, { showHref, type ShowQuery } from "@/components/messages/ThreadFilters";
-import {
-  listProjectMessages,
-  listThreadRows,
-  ensureReplyToken,
-  sentEmail,
-  type ClientMessage,
-} from "@/lib/messages";
+import { ensureReplyToken, sentEmail, type ClientMessage } from "@/lib/messages";
 import {
   canMove,
   heldFromClient,
   inShow,
   isConversation,
   MOVABLE_POST_KINDS,
+  peopleBySession,
   summaryRow,
 } from "@/lib/message-visibility";
 import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "@/lib/admin-tabs";
-import { threadEvents, threadItems } from "@/lib/thread-events";
+import { asCoupleOf, mergedThreadItems, threadEvents, threadItems, type ThreadPart } from "@/lib/thread-events";
 import { projectPeople } from "@/lib/project-people";
 import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
@@ -172,18 +177,32 @@ export default async function AdminProjectDetailPage({
   const savedBrief = record?.aiResults?.["shoot-brief"];
   const briefCurrent = isCurrent(savedBrief, record?.questionnaireSnapshot);
   const ai = aiEnabled();
-  // The thread in full, with what was written as HTML, its light read
-  // (listThreadRows) for the conversation's subject, which Compose sends
-  // under, read as a send reads it, and the studio's own addresses, which
-  // the thread's To and Cc lines name as "You".
-  const [messages, replyToken, thread, settings] = record
+  // The thread in full, with what was written as HTML: on a booking's
+  // session, every session's rows whose pair is this one's, each judged by
+  // its own session's people (listBookingMessages); on a one-off, its own.
+  // Its light read (readThreadRows) for the conversation's subject, which
+  // Compose sends under, read as a send reads it, and the studio's own
+  // addresses, which the thread's To and Cc lines name as "You".
+  const [read, replyToken, thread, settings] = record
     ? await Promise.all([
-        listProjectMessages(record.id, { html: true }),
+        listBookingMessages(record, { html: true, route: ROUTE }),
         ensureReplyToken(record.id),
-        listThreadRows(record.id),
+        readThreadRows(record.id, { route: ROUTE }),
         getSiteSettings(),
       ])
-    : [[], null, null, null];
+    : [null, null, null, null];
+  const messages = read?.messages ?? [];
+  // The sessions the thread holds: this one, then, on a booking, the others
+  // it read, in session order.
+  const threadIds = record
+    ? [
+        record.id,
+        ...(view?.sessions.map((s) => s.id) ?? []).filter((id) => id !== record.id && read?.sessions.includes(id)),
+        ...(read?.sessions ?? []).filter((id) => id !== record.id && !view?.sessions.some((s) => s.id === id)),
+      ]
+    : [];
+  const sessionOf = new Map<string, ClientRecordFull>(view?.sessions.map((s) => [s.id, s]) ?? []);
+  if (record) sessionOf.set(record.id, record);
   const studio = settings ? studioAddresses(settings) : [];
   // Which links on the thread and in the plan are the site's own, named by
   // their words with no host beside them, as the portal names them: this
@@ -197,6 +216,27 @@ export default async function AdminProjectDetailPage({
         view ? { booking: view.booking.id } : {},
       )
     : undefined;
+  // On a booking's thread, each session's own links read by their words, as
+  // its own page names them (with its service's sample gallery).
+  const sessionWords = new Map<string, SiteWords>(record && siteWords ? [[record.id, siteWords]] : []);
+  if (record && view && settings && tab === "messages" && threadIds.length > 1) {
+    const others = threadIds.slice(1).flatMap((id) => sessionOf.get(id) ?? []);
+    const [portfolios, services] = await Promise.all([
+      getVisiblePortfolios(),
+      Promise.all(others.map((s) => (s.serviceType ? getAnyService(s.serviceType) : undefined))),
+    ]);
+    others.forEach((s, i) =>
+      sessionWords.set(
+        s.id,
+        siteLinkWords(
+          s,
+          origin ? [origin] : [],
+          studioLinks(settings, s.serviceType, sampleGalleryFor(services[i], portfolios)),
+          { booking: view.booking.id },
+        ),
+      ),
+    );
+  }
   // The plan summary's editor starts from the plan the portal draws: its
   // HTML while that still matches its text, else the text with each address
   // a named link, the same call the portal makes.
@@ -208,16 +248,18 @@ export default async function AdminProjectDetailPage({
   // On the Messages tab, the projects a message can move to, read only when
   // the thread has a row that can move: first those of this project's client
   // and partner and of the thread's portal and inquiry writers, then the
-  // newest others. Move stays hidden when the read fails.
+  // newest others, each with the booking it's a session of. This project is
+  // among them: each row leaves out its own session (MessageThread). Move
+  // stays hidden when the read fails.
   let moveTargets: MoveTarget[] | undefined;
   if (record && tab === "messages" && messages.some(canMove)) {
     const writers = messages
       .filter((m) => m.direction === "in" && MOVABLE_POST_KINDS.includes(m.kind))
       .map((m) => addressOf(m.fromAddr ?? ""));
     try {
-      moveTargets = await listMoveTargets(
+      moveTargets = await readMoveTargets(
         [record.email ?? "", record.partnerEmail ?? "", ...writers].filter(Boolean),
-        record.id,
+        { route: ROUTE },
       );
     } catch (err) {
       Sentry.captureException(err, { tags: { route: ROUTE, stage: "move-targets" }, level: "warning" });
@@ -225,54 +267,105 @@ export default async function AdminProjectDetailPage({
   }
   // The project's people (the client, the partner, the Cc list and the
   // second photographers), for the thread's names and buttons, Compose and
-  // the people card. The conversation as the board counts it: when each side
-  // last wrote, when the couple's newest held email came (as
-  // client_last_contact reads it), and the templates that have gone out (one
-  // whose email bounced or failed doesn't count).
+  // the people card, and each row's own session's people (on a one-off,
+  // this project's for every row). The conversation as the board counts it,
+  // per session (each row by its session's people): when each side last
+  // wrote. This session's own rows alone give when the couple's newest held
+  // email came (as client_last_contact reads it), since held mail stays on
+  // its session, and the templates that have gone out on it (one whose
+  // email bounced or failed doesn't count).
   const people = projectPeople(record ?? {});
+  const rowPeople = read?.rowPeople ?? peopleBySession(record?.id ?? "", people);
   const first = clientFirst(people.client);
-  const conversation = messages.filter((m) => isConversation(m, people));
-  const lastInAt = conversation.filter((m) => m.direction === "in").at(-1)?.sentAt;
-  const lastOutAt = conversation.filter((m) => m.direction === "out").at(-1)?.sentAt;
-  const held = messages.filter((m) => heldFromClient(m, people)).at(-1);
+  const lastContact = (sessionId: string) => {
+    const conversation = messages.filter((m) => m.projectId === sessionId && isConversation(m, rowPeople));
+    return {
+      lastInAt: conversation.filter((m) => m.direction === "in").at(-1)?.sentAt,
+      lastOutAt: conversation.filter((m) => m.direction === "out").at(-1)?.sentAt,
+    };
+  };
+  const { lastInAt, lastOutAt } = lastContact(record?.id ?? "");
+  const own = messages.filter((m) => m.projectId === record?.id);
+  const held = own.filter((m) => heldFromClient(m, people)).at(-1);
   const lastHeldAt = held?.sentAt;
+  // On a booking, its last contact across the sessions the thread reads, as
+  // the board works it out from the view's values (bookingContact, with the
+  // marks of each session), as this session reads it: the newest either side
+  // wrote, and the session that holds the answer, which the next step,
+  // Today's reply row and Reply open.
+  let contact: BookingContactOn | undefined;
+  if (record && view) {
+    const members = view.sessions.filter((s) => threadIds.includes(s.id)).map((s) => sessionOf.get(s.id) ?? s);
+    const across = members.some((s) => s.id === record.id)
+      ? bookingContact(
+          members.map((s) => ({ id: s.id, status: s.status, todayDismissed: s.todayDismissed, ...lastContact(s.id) })),
+          today,
+        )
+      : undefined;
+    if (across) contact = contactOn(record.id, across, names.get(across.holderId) ?? "");
+  }
+  const last = contact ?? { lastInAt, lastOutAt };
   // Who of the couple sent it, when it was the partner, named as the drafter
   // names a held reply: the next step's detail says so.
   const heldFrom = held && people.partner && fromPartner(held, people) ? partnerFirst(people.partner) : undefined;
   // On a booking the review and referral asks are the booking's (bookingAsks);
   // every other template is this session's own.
-  const ownSent = sentTemplates(messages.map(sentEmail), record?.statusHistory);
+  const ownSent = sentTemplates(own.map(sentEmail), record?.statusHistory);
   const sent = record && view ? bookingAsks(record, view) : ownSent;
   const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
-  const currentSubject = thread ? threadSubject(thread.rows, thread.people) : undefined;
+  const currentSubject = thread ? threadSubject(thread.rows, thread.rowPeople) : undefined;
   // When the page was drawn, for the Release button's 30 days. A server
   // component renders once per request, so this is stable for the page.
   // eslint-disable-next-line react-hooks/purity
   const drawnAt = Date.now();
   // The Messages tab's thread, read oldest first as above and drawn newest
   // first (threadItems): the messages under the ?show= filter, with the
-  // project's events under All only. Each filter's count is over every
-  // message, and the filters overlap, so a row can count under two. Reply
-  // goes on the message a reply answers, whatever the filter.
+  // events under All only. On a booking's thread, every session's rows and
+  // events merged (mergedThreadItems), each keyed by its session and, with
+  // two or more sessions, showing the session's name after its time, as
+  // the couple's booking page shows them. Each filter runs across the
+  // thread, and its count is over every message; the filters overlap, so a
+  // row can count under two. Reply goes on the message a reply answers,
+  // whatever the filter.
   const show = SHOW_KEYS.find((k) => k === showParam);
-  const shows = (key: ShowKey) => (m: ClientMessage) => inShow(m, key, people, drawnAt, record?.id ?? "");
-  const items = record
-    ? threadItems(show ? messages.filter(shows(show)) : messages, show ? [] : threadEvents(record, "owner"))
-    : [];
+  const shows = (key: ShowKey) => (m: ClientMessage) => inShow(m, key, rowPeople, drawnAt);
+  const shown = show ? messages.filter(shows(show)) : messages;
+  const parts: ThreadPart[] = threadIds.map((id) => {
+    const session = sessionOf.get(id);
+    return {
+      messages: shown.filter((m) => m.projectId === id),
+      events: show || !session || !record ? [] : threadEvents(asCoupleOf(session, record), "owner"),
+      projectId: id,
+      ...(session ? { session: nameOf(session) } : {}),
+    };
+  });
+  const items = !record
+    ? []
+    : parts.length > 1
+      ? mergedThreadItems(parts)
+      : threadItems(shown, show ? [] : threadEvents(record, "owner"));
   const counts = Object.fromEntries(
     SHOW_KEYS.map((key) => [key, messages.filter(shows(key)).length]),
   ) as Record<ShowKey, number>;
-  const replyId = replyTarget(messages, people)?.id;
+  const replyId = replyTarget(messages, rowPeople)?.id;
   // The saved thread summary, read against the rows it reads now: how many
-  // are newer than it, and whether one it covered has gone. It makes itself
-  // after the page draws when there's none and AI is set up.
-  const savedSummary = record?.aiResults?.["thread-summary"];
-  const readable = messages.filter((m) => summaryRow(m, people));
-  const summary = summaryStatus(savedSummary, readable.map((m) => m.id));
+  // are newer than it, and whether one it covered has gone (on a booking,
+  // or the sessions it read changed). On a booking's session it's the
+  // booking's, never the session's own from before it, unless the session
+  // reads alone (summaryBooking). It makes itself after the page draws when
+  // there's none and AI is set up.
+  const summaryView = summaryBooking(view, threadIds);
+  const savedSummary = record ? savedThreadSummary(record, summaryView?.booking) : undefined;
+  const readable = messages.filter((m) => summaryRow(m, rowPeople));
+  const summary = summaryStatus(
+    savedSummary,
+    readable.map((m) => m.id),
+    summaryView ? threadIds : undefined,
+  );
   const autoRun = shouldAutoRun({ aiEnabled: ai, saved: savedSummary, readable: readable.length });
   const next = record
     ? ownerNextStep(
-        { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom },
+        { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom, ...(contact ? { booking: contact } : {}) },
         {
           today,
           sent,
@@ -424,7 +517,7 @@ export default async function AdminProjectDetailPage({
         venue,
         guestCountLabel(record.guestCount),
         record.paymentMethod ? `Pays by ${paymentMethodLabel(record.paymentMethod)}` : undefined,
-        contactLine(lastInAt, lastOutAt, today) ?? undefined,
+        contactLine(last.lastInAt, last.lastOutAt, today) ?? undefined,
       ].filter(Boolean)
     : [];
 
@@ -522,7 +615,7 @@ export default async function AdminProjectDetailPage({
             />
           )}
 
-          {tab === "call" && <CallTab record={record} messages={messages} ai={ai} />}
+          {tab === "call" && <CallTab record={record} messages={own} ai={ai} />}
 
           {/* The rail's cards come before and after the thread's column, and
               nothing reorders them, so a narrow screen reads the summary,
@@ -533,6 +626,7 @@ export default async function AdminProjectDetailPage({
               <div className="min-w-0 lg:col-start-2 lg:row-start-1">
                 <ThreadSummary
                   projectId={record.id}
+                  {...(view ? { bookingId: view.booking.id } : {})}
                   saved={savedSummary}
                   newer={summary.newer}
                   changed={summary.changed}
@@ -631,7 +725,19 @@ export default async function AdminProjectDetailPage({
                     clientEmail={record.email}
                     studio={studio}
                     words={siteWords}
-                    owner={{ projectId: record.id, people, now: drawnAt, targets: moveTargets }}
+                    {...(parts.length > 1 ? { wordsOf: (id: string) => sessionWords.get(id) } : {})}
+                    owner={{
+                      projectId: record.id,
+                      people: rowPeople,
+                      now: drawnAt,
+                      targets: moveTargets,
+                      ...(view ? { bookingId: view.booking.id } : {}),
+                      // Reply opens Compose on the session that holds the
+                      // answer, when it's another session of the booking.
+                      ...(contact && !contact.holder
+                        ? { replyHref: `/admin/projects/${contact.holderId}?tab=messages#compose` }
+                        : {}),
+                    }}
                   />
                 </div>
               </div>

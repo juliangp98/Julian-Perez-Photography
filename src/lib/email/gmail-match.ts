@@ -6,9 +6,12 @@
 // that groups them, and one row stands for them all under a key made from it.
 // Here: reading a sent email's headers and tags whichever shape Resend gives
 // them in, whether a copy is Gmail mail to file and who it went to, grouping
-// the daily list's rows into their emails, and ranking the projects a
-// recipient is on. No store, no settings, so the specs share it.
+// the daily list's rows into their emails, ranking the projects a recipient
+// is on, and taking a booking's sessions among them as one (which mail to
+// julian@, src/lib/email/direct.ts, does too). No store, no settings, so the
+// specs share it.
 
+import { bookingPair, currentSession, sessionOrder } from "../bookings";
 import type { StudioMatch } from "./email-helpers";
 import {
   addressOf,
@@ -200,6 +203,56 @@ export function rankForFiling<T extends OwnedRow>(rows: readonly T[]): T[] {
 export function closedForFiling<T extends OwnedRow>(rows: readonly T[]): T[] {
   const closed = rows.filter((r) => isClosed(r.status));
   return [...closed.filter((r) => r.matchedBy === "client"), ...closed.filter((r) => r.matchedBy === "partner")];
+}
+
+// What filing reads of a candidate project to take a booking's sessions as
+// one: its `bundle_id` (a booking's id only while the store holds a booking
+// row for it), its pair of addresses (bookingPair), and what puts it in
+// session order and finds the current session.
+export type FilingSession = {
+  id: string;
+  bundleId?: string;
+  email?: string;
+  partnerEmail?: string;
+  status?: string;
+  eventDate?: string;
+  createdAt?: string;
+};
+
+// The candidates, ranked, with each booking's sessions among them taken as
+// one, so mail with no ids files on where the booking stands rather than on
+// the session updated last. The sessions whose `bundle_id` is one of
+// `bookingIds` (the ids the store holds a booking for) and whose pair is the
+// same become the current one of them (currentSession, in session order), at
+// the place of the first of them, so the booking keeps its best session's
+// rank. Only the candidates given are weighed: on the Cc lists, the current
+// one of the sessions whose list holds the sender, never of the whole
+// booking. A one-off, a `bundle_id` no booking names, and a session whose
+// pair was changed by hand each stay as they are.
+export function collapseBookings<T extends FilingSession>(
+  candidates: readonly T[],
+  bookingIds: ReadonlySet<string>,
+): T[] {
+  const out: T[] = [];
+  const groups = new Map<string, { at: number; sessions: T[] }>();
+  for (const candidate of candidates) {
+    const { bundleId } = candidate;
+    const key =
+      bundleId && bookingIds.has(bundleId)
+        ? `${bundleId} ${bookingPair(candidate.email, candidate.partnerEmail).join(" ")}`
+        : undefined;
+    const group = key ? groups.get(key) : undefined;
+    if (group) {
+      group.sessions.push(candidate);
+      continue;
+    }
+    if (key) groups.set(key, { at: out.length, sessions: [candidate] });
+    out.push(candidate);
+  }
+  for (const { at, sessions } of groups.values()) {
+    if (sessions.length > 1) out[at] = currentSession(sessionOrder(sessions)) ?? out[at];
+  }
+  return out;
 }
 
 // The first of the ranked projects whose thread subject (`subjects`, by

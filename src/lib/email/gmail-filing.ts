@@ -21,15 +21,24 @@
 //
 // The project, for the copy that files (in the daily check, an email's
 // copies in the order Resend lists them), in order:
-//   1. the reply's own ids (In-Reply-To, then References newest first), as
-//      findProjectByMessageIds reads them: a reply to a site send, an alert,
-//      mail to julian@ or an earlier Gmail email names its project;
+//   1. the reply's own ids, as findProjectByMessageIds reads them: its
+//      In-Reply-To alone first, so a reply files on the session it answers,
+//      then any of them (References newest first). A reply to a site send,
+//      an alert, mail to julian@ or an earlier Gmail email names its project;
 //   2. each recipient in turn: as the client or the partner on an open or
 //      lost project (rankForFiling; with several, the one whose thread
 //      subject is the send's, else the first); else on one open Cc list
 //      (several go by subject, and with no match the recipient is passed
 //      over), else on one lost one; else, on no open or lost list, as a past
 //      client, their newest closed project (closedForFiling).
+// In step 2 a booking's sessions count as one project (collapseBookings in
+// gmail-match.ts): the current one of the sessions that matched, at the rank
+// of the best of them, so mail with no ids files on where the booking stands.
+// On the Cc lists that is the current one of the sessions whose list holds
+// the recipient, never of the whole booking, so they never read as a
+// stranger where it files, and a booking's lists count as one list. A
+// booking's thread subject is read once, across its sessions
+// (readThreadRows).
 // The first copy that matches places the row, and later copies never move
 // it. Move fixes a wrong guess.
 //
@@ -42,6 +51,8 @@ import { Resend } from "resend";
 import * as Sentry from "@sentry/nextjs";
 import { getSiteSettings } from "@/lib/content";
 import { getSetting, setSetting } from "@/lib/app-settings";
+import { readThreadRows } from "@/lib/booking-thread";
+import { listBookings } from "@/lib/bookings-store";
 import { ccProjectsFor, type CcProjects, type Owned } from "@/lib/clients";
 import {
   addGmailCopy,
@@ -49,7 +60,6 @@ import {
   findProjectByMessageIds,
   getThreadProject,
   heldResendIds,
-  listThreadRows,
   ownedThreadProjects,
   recordMessage,
   type ThreadProject,
@@ -58,6 +68,7 @@ import { TransientError, withRetry } from "@/lib/retry";
 import { alertsAddress, ownerAddresses, resendFrom, studioMatch } from "./email-helpers";
 import {
   closedForFiling,
+  collapseBookings,
   GMAIL_AUTOMATIC_DETAIL,
   GMAIL_ID_HEADER,
   gmailCopy,
@@ -70,6 +81,7 @@ import {
   replyIds,
   sentBodyText,
   sentHeaders,
+  type FilingSession,
   type GmailContext,
   type GmailCopy,
   type NotGmail,
@@ -202,7 +214,7 @@ export async function fileGmailSend(
   sent ??= await getSent(id);
   if (!sent) return missing(route);
   if (hasSendTag(sent.tags)) return skipped("site-tag");
-  return fileFrom(sent, [ref], { headers: data.headers, places });
+  return fileFrom(sent, [ref], { headers: data.headers, places, route });
 }
 
 // A copy Resend no longer has (404): a retry can't help, so the event is
@@ -221,18 +233,18 @@ function missing(route: string): GmailFiling {
 // beside them), then written as its gmail row, or as a dropped row with no
 // copies when its headers read as automatic. A row already under its key
 // (another copy at the same moment) takes the copies instead. Nothing is
-// written when no project matches.
+// written when no project matches. `route` tags the reads' reports.
 export async function fileFrom(
   sent: SentFull,
   copies: readonly GmailCopyRef[],
-  opts: { headers?: unknown; places?: PlaceCache } = {},
+  opts: { headers?: unknown; places?: PlaceCache; route?: string } = {},
 ): Promise<GmailFiling> {
   const headers = { ...sentHeaders(opts.headers), ...sentHeaders(sent.headers) };
   const gmailId = gmailIdOf(headers);
   const key = gmailId ? gmailKey(gmailId) : undefined;
   if (!gmailId || !key || !copies.length) return skipped("no-gmail-id");
   const recipients = [...new Set(copies.flatMap((c) => (c.address ? [addressOf(c.address)] : [])))];
-  const project = await gmailProject({ headers, subject: sent.subject }, recipients, opts.places);
+  const project = await gmailProject({ headers, subject: sent.subject }, recipients, opts.places, opts.route);
   if (!project) return skipped("no-project");
   const automatic = isAutomated(headers);
   const inReplyTo = messageIds(headers["in-reply-to"])[0];
@@ -331,58 +343,91 @@ export async function isOnProject(address: string, cache: PlaceCache = new Map()
   return onProject(await placesOf(address, cache));
 }
 
-// The project a Gmail email files on, or null: the reply's own ids, then
-// each recipient in turn (bare, in the order their copies came), as the
-// header describes. `sent` is the email's headers (sentHeaders reads any
-// shape) and subject.
+// The project a Gmail email files on, or null: the reply's own ids (its
+// In-Reply-To alone first), then each recipient in turn (bare, in the order
+// their copies came), as the header describes. `sent` is the email's headers
+// (sentHeaders reads any shape) and subject; `route` tags the reads' reports.
 export async function gmailProject(
   sent: { headers?: unknown; subject?: string | null },
   recipients: readonly string[],
   cache: PlaceCache = new Map(),
+  route = "email/webhook",
 ): Promise<ThreadProject | null> {
-  const byIds = await findProjectByMessageIds(replyIds(sentHeaders(sent.headers)));
+  const headers = sentHeaders(sent.headers);
+  const byIds = await findProjectByMessageIds(replyIds(headers), { first: headers["in-reply-to"] });
   if (byIds) return byIds;
   for (const address of [...new Set(recipients.map(addressOf))]) {
-    const found = await recipientProject(address, sent.subject, cache);
+    const found = await recipientProject(address, sent.subject, cache, route);
     if (found) return found;
   }
   return null;
 }
 
-// One recipient's project: the couple's pass, then the Cc lists', then a
-// past client's.
+// One recipient's project: the couple's pass, then the Cc lists' (the open
+// ones, else the lost ones), then a past client's. A booking's sessions count
+// as one project in the first two (collapseForFiling).
 async function recipientProject(
   address: string,
   subject: string | null | undefined,
   cache: PlaceCache,
+  route: string,
 ): Promise<ThreadProject | null> {
   const { owned, lists } = await placesOf(address, cache);
-  const ranked = rankForFiling(owned);
+  const ranked = await collapseForFiling(rankForFiling(owned), route);
   if (ranked.length === 1) return ranked[0];
-  if (ranked.length > 1) return (await bySubject(ranked, subject)) ?? ranked[0];
-  const listed =
-    lists.open.length > 1
-      ? (await bySubject(lists.open.map((id) => ({ id })), subject))?.id
-      : (lists.open[0] ?? (lists.lost.length === 1 ? lists.lost[0] : undefined));
-  if (listed) {
-    const project = await getThreadProject(listed);
-    if (project) return project;
+  if (ranked.length > 1) return (await bySubject(ranked, subject, route)) ?? ranked[0];
+  const listed = await collapseForFiling(await listedProjects(lists.open.length ? lists.open : lists.lost), route);
+  if (listed.length === 1) return listed[0];
+  if (listed.length > 1 && lists.open.length) {
+    const found = await bySubject(listed, subject, route);
+    if (found) return found;
   }
   if (lists.open.length || lists.lost.length) return null;
   return closedForFiling(owned)[0] ?? null;
 }
 
+// The candidates, ranked, with each booking's sessions among them as one
+// (collapseBookings in gmail-match.ts), once the store says which of their
+// `bundle_id`s name a booking: read only when two candidates share one.
+// Mail to julian@ (src/lib/email/direct.ts) takes a booking's sessions as one
+// this way too. `route` tags the read's reports.
+export async function collapseForFiling<T extends FilingSession>(
+  candidates: readonly T[],
+  route: string,
+): Promise<T[]> {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { bundleId } of candidates) {
+    if (!bundleId) continue;
+    if (seen.has(bundleId)) shared.add(bundleId);
+    seen.add(bundleId);
+  }
+  if (!shared.size) return [...candidates];
+  const bookings = await listBookings([...shared], route);
+  return collapseBookings(candidates, new Set(bookings.keys()));
+}
+
+// The projects on these Cc lists (ccProjectsFor's ids, in its order) as the
+// thread reads them, so filing knows each one's booking; one no longer there
+// is left out.
+export async function listedProjects(ids: readonly string[]): Promise<ThreadProject[]> {
+  const read = await Promise.all(ids.map((id) => getThreadProject(id)));
+  return read.filter((p): p is ThreadProject => !!p);
+}
+
 // The first of the ranked projects whose thread subject is the send's
-// (pickBySubject), reading each one's thread.
+// (pickBySubject), reading each one's thread: a booking's session reads the
+// booking's, across its sessions (readThreadRows). A failed read is thrown.
 async function bySubject<T extends { id: string }>(
   ranked: readonly T[],
   subject: string | null | undefined,
+  route: string,
 ): Promise<T | undefined> {
   const subjects: Record<string, string | undefined> = {};
   await Promise.all(
     ranked.map(async ({ id }) => {
-      const read = await listThreadRows(id);
-      subjects[id] = threadSubject(read.rows, read.people);
+      const read = await readThreadRows(id, { route });
+      subjects[id] = threadSubject(read.rows, read.rowPeople);
     }),
   );
   return pickBySubject(ranked, subjects, subject);
@@ -705,7 +750,7 @@ async function fileMissed(
     }
     if (!someone) return "none";
     const refs = [...email.copies.filter((c) => c.ref.address), ...email.copies.filter((c) => !c.ref.address)];
-    const filing = await fileFrom(email.sent, refs.map((c) => c.ref), { places });
+    const filing = await fileFrom(email.sent, refs.map((c) => c.ref), { places, route: "cron/keepalive" });
     if (filing.kind === "skipped") return filing.reason === "waiting" ? "waiting" : "none";
     if (filing.kind === "dropped") return "filed";
     onRow = email.copies;

@@ -6,7 +6,9 @@
 // the specs read one definition of each: the order of the sessions, the
 // current one, the review session, whether the booking is covered, the asks
 // across it, its anniversary, where held answers go, what a client may group,
-// and the words a refusal says. Pure, for the browser and the server alike.
+// its last contact (who wrote last across the sessions, and the session that
+// answers), and the words a refusal says. Pure, for the browser and the
+// server alike.
 //
 // A booking's terms are its own. Closed here is archived, lost, declined or
 // complete (BOOKING_CLOSED), and open is anything else. That differs on
@@ -16,17 +18,31 @@
 // lost or declined (Complete is live), the same set as CLIENT_STATUS_TERMINAL
 // leaves out.
 
+import type { SavedThreadSummary } from "./ai/thread-summary";
 import { CLIENT_STATUS_TERMINAL, statusRank, type ClientStatus } from "./client-status";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import { eventDay, normalizeEmail, studioDayOf } from "./field-format";
 import { bookingConfirmed } from "./next-step";
 import { sessionName, sessionNames } from "./project-name";
+import { hiddenByMark, replyKey } from "./today";
 
 // ── The rows ──
 
+// What an AI tool saved for a booking (bookings.ai_results), by kind: the
+// thread summary across its sessions, Julian's alone.
+export type BookingAiResults = { "thread-summary"?: SavedThreadSummary };
+export type BookingAiKind = keyof BookingAiResults;
+
 // A booking as its table holds it: its name (shown to the client), the
-// owner's notes and when it was made.
-export type BookingRow = { id: string; label: string; notes: string; createdAt: string };
+// owner's notes and when it was made, and, on the owner's reads that ask for
+// them (getBooking's `aiResults`, bookingOf), what the AI tools saved for it.
+export type BookingRow = {
+  id: string;
+  label: string;
+  notes: string;
+  createdAt: string;
+  aiResults?: BookingAiResults;
+};
 
 // What the booking's rules read of a session. The owner's full projection
 // carries all of it; a portal read carries what it selects.
@@ -64,11 +80,15 @@ export type BookingView<S extends BookingSession = BookingSession> = {
 };
 
 // What the board's rows carry of their booking (attachBookings in
-// src/lib/bookings-store.ts): the booking a row is a session of, or, for a
-// row whose `bundle_id` no booking names, whether two or more of the rows
-// read share that id (a group older code made, left with different people
-// on it).
-export type BookingTag = { booking?: { id: string; label: string }; rawGroup?: boolean };
+// src/lib/bookings-store.ts): the booking a row is a session of, with the
+// booking's last contact as that session reads it (BookingContactOn), or,
+// for a row whose `bundle_id` no booking names, whether two or more of the
+// rows read share that id (a group older code made, left with different
+// people on it).
+export type BookingTag = {
+  booking?: { id: string; label: string } & BookingContactOn;
+  rawGroup?: boolean;
+};
 
 // The longest name a booking takes (its table's check), and the longest the
 // owner's notes on it may be (merge_bookings keeps joined notes to it too).
@@ -167,6 +187,97 @@ const belowDelivered = (status?: string) => statusRank(status) < statusRank("del
 export function currentSession<S extends Pick<BookingSession, "status">>(sessions: readonly S[]): S | undefined {
   const open = sessions.filter((s) => sessionOpen(s.status));
   return open.find((s) => belowDelivered(s.status)) ?? open.at(-1) ?? sessions.at(-1);
+}
+
+// ── Last contact ──
+
+// What last contact reads of a session: its status, when the couple last
+// wrote on it and when Julian last wrote to them there (the
+// client_last_contact view's values on the board, each session's
+// isConversation reading of the thread on the page), and the Today rows
+// marked on it.
+export type ContactSession = Pick<BookingSession, "id" | "status"> & {
+  lastInAt?: string;
+  lastOutAt?: string;
+  todayDismissed?: Record<string, string>;
+};
+
+// A booking's last contact: the newest the couple wrote on any session and
+// the newest Julian wrote on any, the session that holds the conversation's
+// answer (`holderId`), and whether a mark on any session hides the reply to
+// that newest message (`replyHidden`).
+export type BookingContact = {
+  lastInAt?: string;
+  lastOutAt?: string;
+  holderId: string;
+  replyHidden: boolean;
+};
+
+// The booking's last contact, as one session reads it (TodayProject and
+// NextStepProject's `booking`): the booking's values, whether this session
+// holds the answer, and the holder's id and name.
+export type BookingContactOn = {
+  lastInAt?: string;
+  lastOutAt?: string;
+  holder: boolean;
+  holderId: string;
+  holderName: string;
+  replyHidden: boolean;
+};
+
+const timeOf = (iso?: string) => (iso ? Date.parse(iso) || 0 : 0);
+
+// The newest of these timestamps, as stored, or undefined.
+function newest(values: readonly (string | undefined)[]): string | undefined {
+  let best: string | undefined;
+  for (const v of values) if (v && (!best || timeOf(v) > timeOf(best))) best = v;
+  return best;
+}
+
+// One conversation's last contact across a booking's sessions, given in
+// session order (the pair-checked members a session reads; a session whose
+// pair was broken by hand is given alone), `today` the studio's day:
+//   - the newest in and the newest out across them;
+//   - the holder: the session with the newest in (ties to the earlier in
+//     order), or the current session (currentSession) when that one is
+//     archived, lost or declined; with nothing in, the current session. A
+//     Complete session the client wrote on keeps it, Complete being live,
+//     and so does a lost one when no session is live, so a lost lead
+//     writing back still shows;
+//   - replyHidden: any session's mark (hiddenByMark: handled, or snoozed past
+//     today) on the reply row of the newest in, so a holder that changes
+//     can't bring a handled row back.
+// Undefined for no sessions.
+export function bookingContact(sessions: readonly ContactSession[], today: string): BookingContact | undefined {
+  if (!sessions.length) return undefined;
+  const lastInAt = newest(sessions.map((s) => s.lastInAt));
+  const lastOutAt = newest(sessions.map((s) => s.lastOutAt));
+  const wrote = lastInAt ? sessions.find((s) => !!s.lastInAt && timeOf(s.lastInAt) === timeOf(lastInAt)) : undefined;
+  const current = currentSession(sessions) ?? sessions[0];
+  const keeps = !!wrote && (sessionLive(wrote.status) || (wrote.status === "lost" && !sessionLive(current.status)));
+  const holder = wrote && keeps ? wrote : current;
+  const key = lastInAt ? replyKey(lastInAt) : "";
+  const replyHidden = !!key && sessions.some((s) => hiddenByMark(s.todayDismissed?.[key], today));
+  return {
+    ...(lastInAt ? { lastInAt } : {}),
+    ...(lastOutAt ? { lastOutAt } : {}),
+    holderId: holder.id,
+    replyHidden,
+  };
+}
+
+// The booking's last contact as one of its sessions reads it, the holder
+// named as the booking names its sessions (`holderName`: sessionNames over
+// all of them, as the switcher shows it).
+export function contactOn(sessionId: string, contact: BookingContact, holderName: string): BookingContactOn {
+  return {
+    ...(contact.lastInAt ? { lastInAt: contact.lastInAt } : {}),
+    ...(contact.lastOutAt ? { lastOutAt: contact.lastOutAt } : {}),
+    holder: contact.holderId === sessionId,
+    holderId: contact.holderId,
+    holderName,
+    replyHidden: contact.replyHidden,
+  };
 }
 
 // ── The review, the asks and the anniversary ──

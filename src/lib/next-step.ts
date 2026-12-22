@@ -14,7 +14,7 @@ import {
   type ClientStatus,
   type StageProject,
 } from "./client-status";
-import type { BookingStepContext } from "./bookings";
+import type { BookingContactOn, BookingStepContext } from "./bookings";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import {
   dayAgo,
@@ -46,6 +46,9 @@ export type NextStep = {
   // answer, a date hold that ran out), the row it shares (src/lib/today.ts):
   // marking it handled settles both.
   handled?: string;
+  // The project the shared row is marked on, when it isn't this one: on a
+  // booking's session, the session that holds the answer.
+  handledOn?: string;
 };
 
 // Templates a step may offer again and again, so "already sent" doesn't
@@ -81,6 +84,10 @@ export type NextStepProject = {
   todayDismissed?: Record<string, string>;
   // Its moves, for when a lost lead was closed.
   statusHistory?: { status?: string; changedAt?: string; kind?: string }[];
+  // On a booking's session, the booking's last contact as this session reads
+  // it (bookingContact in src/lib/bookings.ts), as Today's rows read it.
+  // Absent on a one-off.
+  booking?: BookingContactOn;
 };
 
 export type NextStepContext = {
@@ -214,16 +221,33 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   const overdue = !!nextDue?.dueAt && DAY.test(nextDue.dueAt) && nextDue.dueAt < today;
 
   // The client (or the partner) wrote last and hasn't had an answer, unless
-  // that message was marked handled (or snoozed) on the Today list.
+  // that message was marked handled (or snoozed) on the Today list. On a
+  // booking's session that's the booking's last contact, as Today's reply
+  // row reads it, hidden by a mark on any of its sessions; the answer goes
+  // from the session that holds it, so on another session the step names
+  // that session, opens its Compose and is marked handled there.
+  const inAt = p.booking ? p.booking.lastInAt : p.lastInAt;
+  const outAt = p.booking ? p.booking.lastOutAt : p.lastOutAt;
   const unanswered =
-    !!p.lastInAt &&
-    (!p.lastOutAt || p.lastInAt > p.lastOutAt) &&
-    !hiddenByMark(p.todayDismissed?.[replyKey(p.lastInAt)], today);
+    !!inAt &&
+    (!outAt || inAt > outAt) &&
+    !p.booking?.replyHidden &&
+    !hiddenByMark(p.todayDismissed?.[replyKey(inAt)], today);
+  const elsewhere = p.booking && !p.booking.holder ? p.booking : undefined;
   const answer = (): NextStep => ({
     title: `Answer ${first}`,
-    detail: `${First} wrote ${dayAgo(studioDayOf(p.lastInAt ?? ""), today)}.`,
-    action: { label: "Write a reply", href: `${page}?tab=messages#compose` },
-    handled: replyKey(p.lastInAt ?? ""),
+    detail: [
+      `${First} wrote ${dayAgo(studioDayOf(inAt ?? ""), today)}.`,
+      elsewhere?.holderName ? `Session: ${elsewhere.holderName}.` : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    action: {
+      label: "Write a reply",
+      href: `${elsewhere ? `/admin/projects/${elsewhere.holderId}` : page}?tab=messages#compose`,
+    },
+    handled: replyKey(inAt ?? ""),
+    ...(elsewhere ? { handledOn: elsewhere.holderId } : {}),
   });
   // An email from the client's or the partner's address that couldn't be
   // verified, newer than anything since (heldWaiting in today.ts, as the
@@ -243,7 +267,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       // A lost lead writing back after the close is the point of the check-in.
       const closedAt = lostAt(p.statusHistory);
       if (held(closedAt)) return check();
-      if (unanswered && (!closedAt || Date.parse(p.lastInAt ?? "") > Date.parse(closedAt))) return answer();
+      if (unanswered && (!closedAt || Date.parse(inAt ?? "") > Date.parse(closedAt))) return answer();
       if (sent.has("re-engagement")) {
         return { title: "Closed as lost", detail: "A check-in went out. If they write back, it shows here." };
       }
@@ -269,10 +293,11 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
 
   // A held email from the client, then an unanswered client, come before
   // the stage's step. A new inquiry nothing has gone to yet, and none was
-  // marked handled on Today, gets the inquiry reply.
+  // marked handled on Today, gets the inquiry reply, unless the answer goes
+  // from another session of its booking.
   if (held()) return check();
   if (unanswered) {
-    const lead = inquiryWaiting(p);
+    const lead = !elsewhere && inquiryWaiting(p);
     return lead ? { ...answer(), action: { label: "Draft a reply", href: draftReplyHref(page) } } : answer();
   }
 

@@ -14,6 +14,11 @@
 // and a failed run shows its error and waits for Update. A ref keeps a
 // double mount to one run. Julian's alone: never in the portal or View as
 // client.
+//
+// On a booking's session (`bookingId`) the summary is the booking's, the same
+// on every session's tab: `saved` is the booking's (savedThreadSummary, never
+// the session's own from before the booking), and the first run is claimed
+// once per tab for the whole booking, so opening each session makes one run.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -24,16 +29,18 @@ import type { SavedThreadSummary } from "@/lib/ai/thread-summary";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { useAiAction } from "./useAiAction";
 
-// The browser tab's note that the first summary was asked for.
-const autoKey = (projectId: string) => `thread-summary-auto:${projectId}`;
+// The browser tab's note that the first summary was asked for: the
+// booking's on a booking's session, else the project's.
+const autoKey = (projectId: string, bookingId?: string) =>
+  `thread-summary-auto:${bookingId ? `booking-${bookingId}` : projectId}`;
 
 // Claims the first run for this browser tab: false when it was claimed
 // before, or when the tab can't keep the note (the run would then repeat on
 // every visit, so it waits for Update instead).
-function claimFirstRun(projectId: string): boolean {
+function claimFirstRun(key: string): boolean {
   try {
-    if (window.sessionStorage.getItem(autoKey(projectId))) return false;
-    window.sessionStorage.setItem(autoKey(projectId), "1");
+    if (window.sessionStorage.getItem(key)) return false;
+    window.sessionStorage.setItem(key, "1");
     return true;
   } catch {
     return false;
@@ -70,6 +77,7 @@ function Section({ title, items }: { title: string; items: ReactNode[] }) {
 
 export default function ThreadSummary({
   projectId,
+  bookingId,
   saved,
   newer,
   changed,
@@ -77,6 +85,9 @@ export default function ThreadSummary({
   aiEnabled,
 }: {
   projectId: string;
+  // The booking this project is a session of, when it is one.
+  bookingId?: string;
+  // The saved summary: the booking's on a booking's session.
   saved?: SavedThreadSummary;
   // Rows the summary reads that the saved one doesn't cover.
   newer: number;
@@ -113,12 +124,12 @@ export default function ThreadSummary({
   useEffect(() => {
     if (!autoRun || !aiEnabled || started.current) return;
     started.current = true;
-    if (!claimFirstRun(projectId)) return;
+    if (!claimFirstRun(autoKey(projectId, bookingId))) return;
     run({ projectId, kind: "thread-summary" }).then((made) => {
       setOutcome(made ? "made" : "empty");
       if (made) router.refresh();
     });
-  }, [autoRun, aiEnabled, projectId, run, router]);
+  }, [autoRun, aiEnabled, projectId, bookingId, run, router]);
 
   const r = shown?.result;
   const covered = shown && coveredParts(shown, current ? { newer, changed } : undefined);

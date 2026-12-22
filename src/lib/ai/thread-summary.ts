@@ -6,6 +6,17 @@
 // second photographer, and no other prompt reads it: not a draft's, a voice
 // sample's or another AI tool's.
 //
+// A booking has one summary, of its one conversation, kept on the booking
+// (its ai_results, src/lib/bookings-store.ts) so it outlives any one session
+// leaving, and shown on every session's tab (savedThreadSummary). It reads
+// every session's rows, the current session's facts with a line naming each
+// session, the inquiry and the call summary of the first-made session that
+// has one, and every session's events, each named by its session. It
+// records the sessions it read (`through.sessions`), and a change to that set
+// either way reads afresh: a session joined in brings its whole history,
+// which an update would read as "since the last summary". A session's own
+// summary from before its booking is never shown while it's in one.
+//
 // It reads the inquiry, the discovery call's summary, the owner's events
 // (threadEvents) and the rows summaryRow keeps (src/lib/message-visibility.ts):
 // mail in that was received, from anyone, and Julian's written mail that went
@@ -71,14 +82,37 @@ export type ThreadSummaryResult = {
 // What ai_results["thread-summary"] holds. `through` is what it covers:
 // `ids` every row it stands for, the ones left out for length included;
 // `messageId` and `sentAt` the newest of them; `count` how many; `left` how
-// many of them it couldn't read. `basis` is aiBasis (project-context.ts) of
+// many of them it couldn't read; on a booking's summary, `sessions` the
+// sessions whose rows it read. `basis` is aiBasis (project-context.ts) of
 // summaryBasisText(ids).
 export type SavedThreadSummary = {
   result: ThreadSummaryResult;
   at: string;
   basis: string;
-  through: { ids: string[]; messageId: string; sentAt: string; count: number; left: number };
+  through: { ids: string[]; messageId: string; sentAt: string; count: number; left: number; sessions?: string[] };
 };
+
+// The booking a session's summary belongs to, given the sessions its thread
+// took in (`read`): its booking, or null for a one-off and for a session read
+// alone though its booking has others, whose pair of addresses was changed by
+// hand. Such a session keeps a summary of its own, so two couples never share
+// one.
+export function summaryBooking<V extends { sessions: readonly unknown[] }>(
+  view: V | null | undefined,
+  read: readonly string[],
+): V | null {
+  return view && !(view.sessions.length > 1 && read.length === 1) ? view : null;
+}
+
+// The summary a session's panel shows and the next run builds on: its
+// booking's while it's a session of one (`booking`, read with its AI
+// results), never its own from before the booking; else the project's own.
+export function savedThreadSummary(
+  record: { aiResults?: { "thread-summary"?: SavedThreadSummary } },
+  booking: { aiResults?: { "thread-summary"?: SavedThreadSummary } } | null | undefined,
+): SavedThreadSummary | undefined {
+  return booking ? booking.aiResults?.["thread-summary"] : record.aiResults?.["thread-summary"];
+}
 
 // What the fingerprint of a summary is made from: the ids of the rows it
 // stands for, sorted.
@@ -106,19 +140,29 @@ export function shouldAutoRun({
 // A saved summary against the rows the summary reads now (summaryRow, by id):
 // `newer` counts the ones it doesn't cover, whatever their time, so a held
 // reply confirmed later or a row moved in counts; `changed` is whether one it
-// covered is no longer read (moved out, held or dropped). Nothing is newer
-// than no summary.
+// covered is no longer read (moved out, held or dropped), or, on a booking's
+// session (`sessions`, the sessions read now; left out on a one-off), whether
+// the sessions it read differ from these, either way. Nothing is newer than
+// no summary.
 export function summaryStatus(
   saved: SavedThreadSummary | undefined,
   readableIds: readonly string[],
+  sessions?: readonly string[],
 ): { newer: number; changed: boolean } {
   if (!saved) return { newer: 0, changed: false };
   const covered = new Set(saved.through?.ids ?? []);
   const readable = new Set(readableIds);
   return {
     newer: readableIds.filter((id) => !covered.has(id)).length,
-    changed: [...covered].some((id) => !readable.has(id)),
+    changed: [...covered].some((id) => !readable.has(id)) || (!!sessions && !sameSessions(saved, sessions)),
   };
+}
+
+// Whether a saved summary read exactly these sessions (in any order).
+function sameSessions(saved: SavedThreadSummary, sessions: readonly string[]): boolean {
+  const read = new Set(saved.through?.sessions ?? []);
+  const now = new Set(sessions);
+  return read.size === now.size && [...now].every((id) => read.has(id));
 }
 
 // ── The prompt ──
@@ -152,18 +196,24 @@ export type SummaryLine = { id: string; sentAt: string; writer: string; text: st
 // What the prompt is made from, every piece a client or anyone else wrote
 // already without contact details.
 export type SummaryInput = {
-  // projectFacts at the internal tier, without the plan summary.
+  // projectFacts at the internal tier, without the plan summary (on a
+  // booking, the current session's, with the line naming its sessions).
   facts: string[];
-  // The inquiry message.
+  // The inquiry message (on a booking, the first-made session's that has one).
   inquiry?: string;
-  // The discovery call's summary, part by part.
+  // The discovery call's summary, part by part (on a booking, the first-made
+  // session's that has one).
   call?: { label: string; text: string }[];
-  // The owner's events (threadEvents), oldest first.
+  // The owner's events (threadEvents), oldest first (on a booking, every
+  // session's, each named by its session).
   events?: ThreadEvent[];
   // Every row the summary reads (summaryRow), oldest first.
   lines: SummaryLine[];
-  // The summary saved now, if any.
+  // The summary saved now, if any (savedThreadSummary).
   saved?: SavedThreadSummary;
+  // On a booking's session, the sessions whose rows were read; left out on
+  // a one-off.
+  sessions?: readonly string[];
 };
 
 export type SummaryRequest = {
@@ -230,14 +280,19 @@ function newestOf(lines: readonly SummaryLine[]): SummaryLine | undefined {
 
 // The request for a summary, and what the summary will cover. It reads
 // afresh with nothing saved, when a row the saved one covered is no longer
-// read, and on a thread of THREAD_SUMMARY_FULL_MAX rows or fewer; otherwise
+// read or a booking's sessions read differ from the ones it read, and on a
+// thread of THREAD_SUMMARY_FULL_MAX rows or fewer; otherwise
 // it reads the saved summary and the rows it doesn't cover, unless those
 // don't all fit. Either way the rows are taken from the newest back until
 // THREAD_SUMMARY_PROMPT_CHARS is spent, and the prompt says how many earlier
 // ones were left out.
 export function threadSummaryRequest(input: SummaryInput): SummaryRequest {
   const { lines } = input;
-  const { changed } = summaryStatus(input.saved, lines.map((l) => l.id));
+  const { changed } = summaryStatus(
+    input.saved,
+    lines.map((l) => l.id),
+    input.sessions,
+  );
   const update = input.saved && !changed && lines.length > THREAD_SUMMARY_FULL_MAX ? input.saved : undefined;
   const request = buildRequest(input, update);
   // An update whose newer rows don't all fit would count the ones it left
@@ -304,6 +359,7 @@ function buildRequest(input: SummaryInput, update: SavedThreadSummary | undefine
       count: ids.length,
       // An update stands on the last summary, which couldn't read its own.
       left: left + (update?.through.left ?? 0),
+      ...(input.sessions ? { sessions: [...input.sessions] } : {}),
     },
   };
 }
