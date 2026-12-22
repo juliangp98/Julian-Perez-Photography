@@ -1,7 +1,7 @@
 // Formatting + validation helpers for the form-field primitives in
-// `src/components/ui/fields`, the form an address is stored in, plus the
-// human-readable date formatters used in UI and emails. Pure functions, safe
-// on client and server.
+// `src/components/ui/fields`, the form an address is stored in, a list in a
+// sentence, plus the human-readable date formatters used in UI and emails.
+// Pure functions, safe on client and server.
 
 // ── Phone ──
 
@@ -24,6 +24,15 @@ export function formatPhone(raw: string): string {
 export function isCompletePhone(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
   return digits.length === 10 || (digits.length === 11 && digits.startsWith("1"));
+}
+
+// ── Lists ──
+
+// "a, b and c"
+export function listOf(parts: string[]): string {
+  return parts.length < 2
+    ? (parts[0] ?? "")
+    : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
 // ── Email ──

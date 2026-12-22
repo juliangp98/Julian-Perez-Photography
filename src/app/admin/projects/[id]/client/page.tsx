@@ -13,12 +13,16 @@ import PortalBookingView from "@/components/portal/PortalBookingView";
 // same projection and the same view, read-only, with a banner. Owner-only. It
 // reads as the client: their own rows say "You", the partner's name them. A
 // booking's session shows its booking's page, as the session's client sees
-// it (each section in the role they have on it), with the session's own
+// it (each section in the role they have on it, and the booking's own
+// contract and payments when they own every session), with the session's own
 // section at `#session-<id>`.
 export const metadata: Metadata = {
   title: "View as client · Admin",
   robots: { index: false, follow: false },
 };
+
+// What this page's reads of a booking are tagged with in Sentry.
+const ROUTE = "admin/view-as-client";
 
 export default async function AdminViewAsClientPage({ params }: { params: Promise<{ id: string }> }) {
   if (!(await getAdminSession())) redirect("/admin");
@@ -27,7 +31,7 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
   // The client's own read of the project, as the portal makes it, read as
   // the client.
   const viewer = full?.email ? { email: full.email, as: "client" as const } : undefined;
-  const booking = viewer ? await getBooking(full?.bundleId, "admin/view-as-client") : null;
+  const booking = viewer ? await getBooking(full?.bundleId, ROUTE) : null;
   const owned = booking && viewer ? await getBookingSessionsForEmail(booking, viewer.email) : undefined;
   const record = viewer && !owned?.sessions.length ? await getProjectForEmail(id, viewer.email) : null;
 
@@ -41,7 +45,7 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
         ← Back to the project
       </Link>
       {booking && owned?.sessions.length ? (
-        <PortalBookingView {...await bookingViewProps(booking, owned.sessions, owned.currentId)} preview />
+        <PortalBookingView {...await bookingViewProps(booking, owned, ROUTE)} preview />
       ) : record ? (
         <PortalProjectView {...await clientViewProps(record, "owner", viewer)} preview />
       ) : (

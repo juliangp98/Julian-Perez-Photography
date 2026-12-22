@@ -80,9 +80,9 @@ import { addNote, getClientFull, type ClientRecordSafe } from "@/lib/clients";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 import { isTransient, TransientError, withRetry } from "@/lib/retry";
 import { projectDisplayName, threadLabel } from "@/lib/project-name";
-import { siteLinkWords, studioLinks } from "@/lib/project-links";
+import { siteLinkWords, studioLinks, type StudioLink } from "@/lib/project-links";
 import { bookingPair, samePair } from "@/lib/bookings";
-import { getBooking } from "@/lib/bookings-store";
+import { bookingOf, getBooking } from "@/lib/bookings-store";
 import { readThreadRows } from "@/lib/booking-thread";
 import { personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
 import {
@@ -133,7 +133,8 @@ import {
   PipelineEmailTemplate,
   type NotificationLine,
 } from "./email-templates";
-import { listOf } from "./send-effects";
+import { listOf } from "../field-format";
+import { paperLinks } from "./money-tokens";
 import { sessionLine, withoutSessionKeys } from "./booking-mail";
 import { fileGmailSend } from "./gmail-filing";
 import { gmailIdOf, gmailKey, sentHeaders } from "./gmail-match";
@@ -1836,6 +1837,7 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
   const linkRecord = hasMessage ? alertLinkRecord(project, route) : Promise.resolve(undefined);
   const [settings, read] = await Promise.all([getSiteSettings(), readThreadRows(project.id, { route })]);
   const { people } = read;
+  const paperLinksRead = hasMessage && read.booking ? alertBookingLinks(read.booking.id, route) : Promise.resolve([]);
   // The session's line, on a booking of two or more; a stranger's alert
   // names the project as it always has.
   const atSession =
@@ -1962,9 +1964,11 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
   // The HTML part: the same lines, the message drawn as it was written with
   // the host, address or number beside each link that isn't the site's own,
   // "Open the thread" named, and the lines after it word for word.
-  const linked = await linkRecord;
+  const [linked, ofBooking] = await Promise.all([linkRecord, paperLinksRead]);
   const words = linked
-    ? siteLinkWords(linked.record, [m.origin], studioLinks(settings, linked.record.serviceType, linked.sampleGallery))
+    ? siteLinkWords(linked.record, [m.origin], studioLinks(settings, linked.record.serviceType, linked.sampleGallery), {
+        bookingLinks: ofBooking,
+      })
     : undefined;
   const message: NotificationLine | undefined = hasMessage
     ? { rich: written.length ? written : textNodes(m.body, { words }), hosts: true, words }
@@ -2080,6 +2084,19 @@ async function alertLinkRecord(
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "alert-html" }, level: "warning" });
     return undefined;
+  }
+}
+
+// The links of a booking's own contract and payments, for an alert about one
+// of its sessions. None when the booking can't be read: those links then show
+// their host, the alert still goes, and the failure is reported at warning.
+async function alertBookingLinks(bookingId: string, route: string): Promise<StudioLink[]> {
+  try {
+    const view = await bookingOf({ bundleId: bookingId }, route);
+    return view ? paperLinks(view) : [];
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "alert-html" }, level: "warning" });
+    return [];
   }
 }
 

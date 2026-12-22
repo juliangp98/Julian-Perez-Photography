@@ -10,12 +10,13 @@
 // (its ai_results, src/lib/bookings-store.ts) so it outlives any one session
 // leaving, and shown on every session's tab (savedThreadSummary). It reads
 // every session's rows, the current session's facts with a line naming each
-// session, the inquiry and the call summary of the first-made session that
-// has one, and every session's events, each named by its session. It
-// records the sessions it read (`through.sessions`), and a change to that set
-// either way reads afresh: a session joined in brings its whole history,
-// which an update would read as "since the last summary". A session's own
-// summary from before its booking is never shown while it's in one.
+// session and the booking's own terms and payments, the inquiry and the call
+// summary of the first-made session that has one, and every session's
+// events, each named by its session, with the booking's own. It records the
+// sessions it read (`through.sessions`), and a change to that set either way
+// reads afresh: a session joined in brings its whole history, which an
+// update would read as "since the last summary". A session's own summary
+// from before its booking is never shown while it's in one.
 //
 // It reads the inquiry, the discovery call's summary, the owner's events
 // (threadEvents) and the rows summaryRow keeps (src/lib/message-visibility.ts):

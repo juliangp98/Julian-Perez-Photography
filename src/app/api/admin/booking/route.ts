@@ -9,14 +9,29 @@
 //   the new session's id and name, and whether it was covered.
 // - `link`: "Add projects", other projects of the same client and partner
 //   joined into the booking.
-// - `unlink`: "Take out". A booking left bare ends (`dissolved`).
-// - `merge`: "Join another booking", its sessions moved into this one.
+// - `unlink`: "Take out". A booking left bare ends (`dissolved`); the last
+//   session of one that holds a contract, payments or terms is refused,
+//   naming them.
+// - `merge`: "Join another booking", its sessions, contract, payments and
+//   terms moved into this one. Refused when both hold the same one.
 // - `rename` and `notes`: the booking's name and the owner's notes.
+// - `contract`: the booking's contract link, or null to remove it.
+// - `payment-add`, `payment-edit` and `payment-remove`: its payments. An edit
+//   carries only the fields that changed, and a null clears one; marking a
+//   payment paid is an edit of its paid day.
+// - `terms`: whichever of its plan, package, total, credit and the credit's
+//   note changed; a null clears one.
+// - `method`: how they'll pay, on every session at once.
+// - `move-paper`: Julian's contract or invoice moved from a session's links up
+//   to the booking.
+// Amounts come as typed and are parsed here (src/lib/money.ts); a contract
+// and a payment take a link, never a stored file.
 // Every refusal writes nothing, and says why in the owner's words
 // (BOOKING_REFUSAL in src/lib/bookings.ts). A store without the bookings SQL
-// answers 503. Each change is noted in the activity log of the sessions it
-// touched; a note that can't be written is reported at warning and never
-// fails the request. Nothing here emails anyone.
+// answers 503. Each change to the sessions, a moved contract or invoice among
+// them, is noted in the activity log of those it touched; a note that can't
+// be written is reported at warning and never fails the request. Nothing here
+// emails anyone.
 
 export const runtime = "nodejs";
 
@@ -26,27 +41,44 @@ import { apiError, defineRoute } from "@/lib/api-route";
 import { addNote, getClientFull, listBookingMembers } from "@/lib/clients";
 import { CLIENT_STATUS_FLOW, type ClientStatus } from "@/lib/client-status";
 import { getAnyService } from "@/lib/content";
+import { lastSessionLine, termsClash } from "@/lib/booking-money";
 import {
   BOOKING_LABEL_MAX,
   BOOKING_NOTE,
   BOOKING_NOTES_MAX,
+  BOOKING_PACKAGE_MAX,
   BOOKING_REFUSAL,
+  CREDIT_NOTE_MAX,
+  PAYMENT_LABEL_MAX,
   bookingCovered,
   sameBooking,
   sessionOrder,
 } from "@/lib/bookings";
 import {
+  addBookingPayment,
   addBookingSession,
   bookingOf,
   getBooking,
   joinBooking,
   leaveBooking,
   mergeBookings,
+  moveToBooking,
+  patchBookingPayment,
+  removeBookingPayment,
   renameBooking,
+  setBookingContract,
   setBookingNotes,
+  setBookingPaymentMethod,
+  setBookingTerms,
   type JoinOutcome,
+  type PaymentPatch,
+  type TermsPatch,
 } from "@/lib/bookings-store";
+import { BOOKING_PLANS, PAYMENT_KINDS, PAYMENT_METHODS, paymentKindLabel } from "@/lib/labels";
+import { parseDollars } from "@/lib/money";
 import { sessionName, sessionNames } from "@/lib/project-name";
+import { isStoredFileLink } from "@/lib/uploads";
+import { webUrl } from "@/lib/web-url";
 
 const ROUTE = "admin/booking";
 
@@ -56,7 +88,15 @@ const STARTS = CLIENT_STATUS_FLOW.filter((s) => s !== "new-inquiry") as [ClientS
 
 const id = z.string().min(1).max(100);
 const label = z.string().trim().min(1).max(BOOKING_LABEL_MAX);
-const packageName = z.string().trim().min(1).max(200);
+const packageName = z.string().trim().min(1).max(BOOKING_PACKAGE_MAX);
+const values = <T extends string>(list: readonly { value: T }[]) => list.map((o) => o.value) as [T, ...T[]];
+const kind = z.enum(values(PAYMENT_KINDS));
+// A payment's name, or "" for its kind's.
+const paymentName = z.string().trim().max(PAYMENT_LABEL_MAX);
+// An amount or a link as typed. Neither is checked here, so that a refusal
+// can say what to enter.
+const typed = z.string().max(10_000).nullable();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
 
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), projectId: id, label }),
@@ -81,6 +121,45 @@ const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("merge"), bookingId: id, fromBookingId: id }),
   z.object({ action: z.literal("rename"), bookingId: id, label }),
   z.object({ action: z.literal("notes"), bookingId: id, notes: z.string().max(BOOKING_NOTES_MAX) }),
+  z.object({ action: z.literal("contract"), bookingId: id, url: typed }),
+  z.object({
+    action: z.literal("payment-add"),
+    bookingId: id,
+    kind,
+    label: paymentName.optional(),
+    amount: typed.optional(),
+    due: day.optional(),
+    link: typed.optional(),
+  }),
+  z.object({
+    action: z.literal("payment-edit"),
+    bookingId: id,
+    paymentId: id,
+    kind: kind.optional(),
+    label: paymentName.optional(),
+    amount: typed.optional(),
+    due: day.optional(),
+    link: typed.optional(),
+    paid: day.optional(),
+  }),
+  z.object({ action: z.literal("payment-remove"), bookingId: id, paymentId: id }),
+  z.object({
+    action: z.literal("terms"),
+    bookingId: id,
+    plan: z.enum(values(BOOKING_PLANS)).nullable().optional(),
+    package: z.string().trim().max(BOOKING_PACKAGE_MAX).nullable().optional(),
+    total: typed.optional(),
+    credit: typed.optional(),
+    note: z.string().trim().max(CREDIT_NOTE_MAX).nullable().optional(),
+  }),
+  z.object({ action: z.literal("method"), bookingId: id, method: z.enum(values(PAYMENT_METHODS)).nullable() }),
+  z.object({
+    action: z.literal("move-paper"),
+    bookingId: id,
+    projectId: id,
+    documentId: id,
+    as: z.enum(["contract", "retainer", "payment"]),
+  }),
 ]);
 
 const gone = () => apiError(404, BOOKING_REFUSAL.gone);
@@ -101,6 +180,15 @@ function joinRefusal(out: Exclude<JoinOutcome, { outcome: "joined" }>, making: b
     default:
       return gone();
   }
+}
+
+// A link as typed: the address to save, null when it's left empty, or why
+// it's refused. A stored file stays on its session.
+function linkFrom(text: string | null | undefined): { url: string | null; error?: undefined } | { error: string } {
+  if (!text?.trim()) return { url: null };
+  const link = webUrl.safeParse(text);
+  if (!link.success) return { error: BOOKING_REFUSAL.notALink };
+  return isStoredFileLink(link.data) ? { error: BOOKING_REFUSAL.storedFile } : { url: link.data };
 }
 
 // An activity note on a session. The change it records stands either way.
@@ -161,7 +249,7 @@ export const POST = defineRoute({
         // Covered as the booking stands now, by the sessions with this one's
         // people (a session whose addresses were changed by hand never covers it).
         const from = view.sessions.find((s) => s.id === record.id) ?? record;
-        const covered = bookingCovered(null, sameBooking(from, view.sessions), view.sent);
+        const covered = bookingCovered(null, sameBooking(from, view.sessions), view.sent, view.booking);
         const added = await addBookingSession({
           bookingId: view.booking.id,
           fromId: record.id,
@@ -196,13 +284,18 @@ export const POST = defineRoute({
 
       case "unlink": {
         const record = await getClientFull(data.projectId);
-        const booking = record ? await getBooking(record.bundleId, ROUTE) : null;
+        const booking = record ? await getBooking(record.bundleId, ROUTE, { money: "owner" }) : null;
         if (!record || !booking) return gone();
         // The sessions before it leaves: a booking it leaves bare ends, and
         // the session that releases is noted too.
         const members = await listBookingMembers(booking.id);
         const left = await leaveBooking(record.id, booking.id);
         if (left.outcome === "sql-missing") return sqlMissing();
+        if (left.outcome === "money") {
+          // What it holds as read above; none there means it was added since.
+          const holds = lastSessionLine(booking.money, booking.label);
+          return holds ? apiError(422, holds) : apiError(409, BOOKING_REFUSAL.bookingChanged(booking.label));
+        }
         if (left.outcome !== "left") return gone();
         const released = left.dissolved ? members.filter((s) => s.id !== record.id) : [];
         await Promise.all([record, ...released].map((s) => note(s.id, BOOKING_NOTE.takenOut(booking.label))));
@@ -211,8 +304,8 @@ export const POST = defineRoute({
 
       case "merge": {
         const [into, from] = await Promise.all([
-          getBooking(data.bookingId, ROUTE),
-          getBooking(data.fromBookingId, ROUTE),
+          getBooking(data.bookingId, ROUTE, { money: "owner" }),
+          getBooking(data.fromBookingId, ROUTE, { money: "owner" }),
         ]);
         if (!into || !from || into.id === from.id) return gone();
         const moving = await listBookingMembers(from.id);
@@ -225,6 +318,18 @@ export const POST = defineRoute({
             return apiError(422, BOOKING_REFUSAL.mixed);
           case "notes-too-long":
             return apiError(422, BOOKING_REFUSAL.notesTooLong);
+          case "both-contract":
+            return apiError(422, BOOKING_REFUSAL.bothContracts);
+          case "both-retainer":
+            return apiError(422, BOOKING_REFUSAL.bothRetainers);
+          case "both-terms": {
+            const term = termsClash(into.money, from.money);
+            if (term === "plan") return apiError(422, BOOKING_REFUSAL.twoPlans);
+            // No clash in the rows read above: one was added since.
+            return term
+              ? apiError(422, BOOKING_REFUSAL.bothTerms(term))
+              : apiError(409, BOOKING_REFUSAL.bookingChanged(into.label));
+          }
           case "sql-missing":
             return sqlMissing();
           default:
@@ -246,6 +351,149 @@ export const POST = defineRoute({
         if (saved.outcome === "invalid") return apiError(400, "Invalid request.");
         if (saved.outcome === "sql-missing") return sqlMissing();
         return gone();
+      }
+
+      case "contract": {
+        let url: string | null = null;
+        if (data.url !== null) {
+          const link = linkFrom(data.url);
+          if (link.error !== undefined) return apiError(422, link.error);
+          if (!link.url) return apiError(422, BOOKING_REFUSAL.notALink);
+          url = link.url;
+        }
+        const saved = await setBookingContract(data.bookingId, url);
+        if (saved.outcome === "sql-missing") return sqlMissing();
+        return saved.outcome === "saved" ? { ok: true } : gone();
+      }
+
+      case "payment-add": {
+        const amount = parseDollars(data.amount ?? "");
+        if (amount.error !== undefined) return apiError(422, amount.error);
+        const link = linkFrom(data.link);
+        if (link.error !== undefined) return apiError(422, link.error);
+        const added = await addBookingPayment(data.bookingId, {
+          kind: data.kind,
+          label: data.label || paymentKindLabel(data.kind),
+          ...(amount.cents !== null ? { amountCents: amount.cents } : {}),
+          ...(data.due ? { dueAt: data.due } : {}),
+          ...(link.url ? { url: link.url } : {}),
+        });
+        switch (added.outcome) {
+          case "added":
+            return { ok: true, paymentId: added.id };
+          case "retainer":
+            return apiError(422, BOOKING_REFUSAL.secondRetainer);
+          case "full":
+            return apiError(422, BOOKING_REFUSAL.paymentsFull);
+          case "sql-missing":
+            return sqlMissing();
+          default:
+            return gone();
+        }
+      }
+
+      case "payment-edit": {
+        const { bookingId, paymentId } = data;
+        const patch: PaymentPatch = { kind: data.kind, dueAt: data.due, paidAt: data.paid };
+        if (data.amount !== undefined) {
+          const amount = parseDollars(data.amount ?? "");
+          if (amount.error !== undefined) return apiError(422, amount.error);
+          patch.amountCents = amount.cents;
+        }
+        if (data.link !== undefined) {
+          const link = linkFrom(data.link);
+          if (link.error !== undefined) return apiError(422, link.error);
+          patch.url = link.url;
+        }
+        if (data.label) patch.label = data.label;
+        else if (data.label !== undefined) {
+          // Emptied, it takes its kind's name: the one picked here, or the
+          // one it's saved with.
+          const saved =
+            data.kind ??
+            (await getBooking(bookingId, ROUTE, { money: "owner" }))?.money?.payments.find((p) => p.id === paymentId)
+              ?.kind;
+          if (!saved) return apiError(404, BOOKING_REFUSAL.paymentGone);
+          patch.label = paymentKindLabel(saved);
+        }
+        const edited = await patchBookingPayment(bookingId, paymentId, patch);
+        switch (edited.outcome) {
+          case "saved":
+            return { ok: true };
+          case "retainer":
+            return apiError(422, BOOKING_REFUSAL.retainerTaken);
+          case "sql-missing":
+            return sqlMissing();
+          default:
+            return apiError(404, BOOKING_REFUSAL.paymentGone);
+        }
+      }
+
+      case "payment-remove": {
+        const removed = await removeBookingPayment(data.bookingId, data.paymentId);
+        if (removed.outcome === "sql-missing") return sqlMissing();
+        return removed.outcome === "removed" ? { ok: true } : apiError(404, BOOKING_REFUSAL.paymentGone);
+      }
+
+      case "terms": {
+        const patch: TermsPatch = { plan: data.plan, packageName: data.package, creditNote: data.note };
+        if (data.total !== undefined) {
+          const total = parseDollars(data.total ?? "");
+          if (total.error !== undefined) return apiError(422, total.error);
+          patch.totalCents = total.cents;
+        }
+        if (data.credit !== undefined) {
+          const credit = parseDollars(data.credit ?? "");
+          if (credit.error !== undefined) return apiError(422, credit.error);
+          patch.creditCents = credit.cents;
+        }
+        const saved = await setBookingTerms(data.bookingId, patch);
+        if (saved.outcome === "credit") return apiError(422, BOOKING_REFUSAL.creditOverTotal);
+        if (saved.outcome === "sql-missing") return sqlMissing();
+        return saved.outcome === "saved" ? { ok: true } : gone();
+      }
+
+      case "method": {
+        const saved = await setBookingPaymentMethod(data.bookingId, data.method);
+        if (saved.outcome === "sql-missing") return sqlMissing();
+        return saved.outcome === "saved" ? { ok: true } : gone();
+      }
+
+      case "move-paper": {
+        const [booking, record] = await Promise.all([getBooking(data.bookingId, ROUTE), getClientFull(data.projectId)]);
+        if (!booking || !record) return gone();
+        // The entry as the session lists it now: Julian's own, of the kind
+        // it's moved as.
+        const type = data.as === "contract" ? "contract" : "invoice";
+        const entry =
+          record.bundleId === booking.id
+            ? record.documents?.find((d) => d.id === data.documentId && d.type === type && d.uploadedBy !== "client")
+            : undefined;
+        if (!entry) return apiError(404, BOOKING_REFUSAL.linkGone);
+        const link = linkFrom(entry.url);
+        if (link.error !== undefined) return apiError(422, link.error);
+        const moved = await moveToBooking({
+          bookingId: booking.id,
+          projectId: record.id,
+          documentId: data.documentId,
+          url: entry.url,
+          as: data.as,
+        });
+        switch (moved.outcome) {
+          case "moved":
+            await note(record.id, BOOKING_NOTE.movedUp(booking.label, entry.label));
+            return { ok: true };
+          case "contract":
+            return apiError(422, BOOKING_REFUSAL.contractTaken);
+          case "retainer":
+            return apiError(422, BOOKING_REFUSAL.secondRetainer);
+          case "full":
+            return apiError(422, BOOKING_REFUSAL.paymentsFull);
+          case "sql-missing":
+            return sqlMissing();
+          default:
+            return apiError(404, BOOKING_REFUSAL.linkGone);
+        }
       }
     }
   },

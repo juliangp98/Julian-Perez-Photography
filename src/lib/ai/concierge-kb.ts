@@ -43,7 +43,7 @@ export const buildConciergeContext = cache(async (): Promise<string> => {
   lines.push(`COVERAGE AREA: ${settings.coverageArea}.`);
   lines.push(`CURRENT BOOKING STATUS: ${settings.bookingStatus}.`);
   lines.push(
-    `HOW TO BOOK: send an inquiry at /inquire (with date + details); a discovery call can be booked at ${settings.calls.discoveryCall.url}; a deposit holds the date.`,
+    `HOW TO BOOK: send an inquiry at /inquire (with date + details); a discovery call can be booked at ${settings.calls.discoveryCall.url}; a retainer holds the date.`,
   );
   lines.push(`CONTACT EMAIL: ${settings.contactEmail}.`);
   lines.push(`PAYMENT: ${settings.paymentPreferences}`);

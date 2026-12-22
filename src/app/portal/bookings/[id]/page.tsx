@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import * as Sentry from "@sentry/nextjs";
 import { getSession } from "@/lib/auth-cookies";
 import { getBooking, getBookingSessionsForEmail } from "@/lib/bookings-store";
-import { bookingViewProps } from "@/lib/portal-view";
+import { bookingViewProps, ownsEverySession } from "@/lib/portal-view";
 import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 import PortalBookingView from "@/components/portal/PortalBookingView";
 
@@ -14,24 +14,28 @@ import PortalBookingView from "@/components/portal/PortalBookingView";
 // exists: a stranger, a second photographer (who never reads a booking), an
 // id that isn't one, or a booking that has ended. Fewer sessions owned than
 // the booking holds means a session's people were changed by hand; only the
-// owned ones show, and that's reported.
+// owned ones show, without the booking's own contract and payments, which
+// bookingViewProps reads for a person who owns them all, and that's reported.
 export const metadata: Metadata = {
   title: "Your booking",
   robots: { index: false, follow: false },
 };
 
+// What this page's reads and reports are tagged with in Sentry.
+const ROUTE = "portal/booking";
+
 export default async function PortalBookingPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await getSession();
   if (!session) redirect("/portal");
   const { id } = await params;
-  const booking = await getBooking(id, "portal/booking");
+  const booking = await getBooking(id, ROUTE);
   if (!booking) notFound();
-  const { sessions, currentId, total } = await getBookingSessionsForEmail(booking, session.email);
-  if (!sessions.length) notFound();
-  if (sessions.length < total) {
+  const owned = await getBookingSessionsForEmail(booking, session.email);
+  if (!owned.sessions.length) notFound();
+  if (!ownsEverySession(owned)) {
     Sentry.captureMessage("A booking's sessions don't all share its pair of addresses", {
       level: "warning",
-      tags: { route: "portal/booking", stage: "pair" },
+      tags: { route: ROUTE, stage: "pair" },
     });
   }
 
@@ -44,7 +48,7 @@ export default async function PortalBookingPage({ params }: { params: Promise<{ 
       >
         ← Your projects
       </Link>
-      <PortalBookingView {...await bookingViewProps(booking, sessions, currentId)} />
+      <PortalBookingView {...await bookingViewProps(booking, owned, ROUTE)} />
     </section>
   );
 }

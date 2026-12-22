@@ -6,15 +6,12 @@
 // stays below, folded. Answers held for review head the questionnaire at any
 // stage. Server-rendered.
 //
-// On a session of a booking (`booking`, bookingStepContext in
-// src/lib/bookings.ts), a session at Contract signed or later without a
-// contract of its own reads the booking's while the booking covers it
-// ("Covered by <booking>"): the contract, and the retainer and, after the
-// shoot, the invoices while it has no invoice of its own either. A session
-// with its own contract reads as a one-off does. The
-// review reads the asks across the booking (the `sent` it's given), and on a
-// session that isn't the one the review is asked on, says which one it comes
-// after while it's still to do.
+// The contract, the retainer and the invoices are ticked by
+// src/lib/paperwork-checks.ts, which on a session of a booking (`booking`,
+// bookingStepContext in src/lib/bookings.ts) reads the booking's where the
+// session has none of its own. The review reads the asks across the booking
+// (the `sent` it's given), and on a session that isn't the one the review is
+// asked on, says which one it comes after while it's still to do.
 
 import Link from "next/link";
 import Panel from "@/components/ui/Panel";
@@ -27,16 +24,15 @@ import { lastOpenStatus, statusRank } from "@/lib/client-status";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { BookingStepContext } from "@/lib/bookings";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
-import { invoiceState, paymentMethodLabel } from "@/lib/labels";
-import { openInvoice, projectLink } from "@/lib/project-links";
+import { paymentMethodLabel } from "@/lib/labels";
+import { paperworkChecks, type ChecklistItem } from "@/lib/paperwork-checks";
+import { projectLink } from "@/lib/project-links";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
 import { fileHref } from "@/lib/uploads";
 import type { AiResults } from "@/lib/ai-results";
 
-type Item = { label: string; done: boolean; detail?: string };
-
 // What's done toward the next milestone, as a list of ticks.
-function Checklist({ title, items }: { title: string; items: Item[] }) {
+function Checklist({ title, items }: { title: string; items: ChecklistItem[] }) {
   return (
     <Panel>
       <h2 className="font-serif text-xl">{title}</h2>
@@ -89,13 +85,12 @@ export default function ProjectOverview({
 }) {
   const page = `/admin/projects/${record.id}`;
   // A closed project shows the stage it stopped at.
-  const rank = statusRank(lastOpenStatus(record));
+  const stage = lastOpenStatus(record);
+  const rank = statusRank(stage);
   const phase = rank < statusRank("booked") ? "lead" : rank < statusRank("shot") ? "booked" : "after";
 
   const docs = record.documents ?? [];
   const own = (type: string) => docs.some((d) => d.type === type && d.uploadedBy !== "client");
-  const invoices = docs.filter((d) => d.type === "invoice" && d.uploadedBy !== "client");
-  const unpaid = invoices.filter((d) => !d.paidAt);
   const proposal = projectLink(record, "proposal");
   const summary = record.calls?.discovery?.summary;
   const hasSummary = !!summary && SUMMARY_PARTS.some((p) => summary[p.key]?.trim());
@@ -220,33 +215,15 @@ export default function ProjectOverview({
     </details>
   );
 
-  const open = openInvoice(record, studioToday());
-  const paidLine = open ? invoiceState(open) : invoices.length ? "Paid" : "No invoice yet";
-  // The booking's contract stands in for this session's own: at Contract
-  // signed or later, while the booking covers it and it has none of its own.
-  const coveredBy =
-    booking?.covered && rank >= statusRank("contract-signed") && !own("contract")
-      ? `Covered by ${booking.label}`
-      : undefined;
-  const contractCovered = !!coveredBy;
-  // The same for the money, while the session has no invoice of its own.
-  const moneyCovered = !!coveredBy && !invoices.length;
+  const paperwork = paperworkChecks(record, { status: stage, today: studioToday(), booking });
   // The session the review comes after, when it isn't this one.
   const reviewAfter = booking && !booking.review.session ? booking.review.waitingOn : undefined;
   const reviewAsked = sent.has("review-request");
-  const items: Item[] =
+  const items: ChecklistItem[] =
     phase === "booked"
       ? [
-          contractCovered
-            ? { label: "Contract added", done: true, detail: coveredBy }
-            : { label: "Contract added", done: own("contract") },
-          moneyCovered
-            ? { label: "Retainer paid", done: true, detail: coveredBy }
-            : {
-                label: "Retainer paid",
-                done: invoices.some((d) => d.paidAt),
-                detail: invoices.length ? undefined : "No invoice yet",
-              },
+          paperwork.contract,
+          paperwork.retainer,
           {
             label: "How they'll pay",
             done: !!record.paymentMethod,
@@ -264,9 +241,7 @@ export default function ProjectOverview({
           { label: "Highlights added", done: own("highlights") },
           { label: "Gallery added", done: own("gallery") },
           { label: "Gallery email sent", done: sent.has("gallery-delivery") },
-          moneyCovered
-            ? { label: "Invoices paid", done: true, detail: coveredBy }
-            : { label: "Invoices paid", done: invoices.length > 0 && !unpaid.length, detail: paidLine },
+          paperwork.invoices,
           {
             label: "Review asked for",
             done: reviewAsked,

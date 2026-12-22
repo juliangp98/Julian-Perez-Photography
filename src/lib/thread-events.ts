@@ -6,11 +6,13 @@
 // file. Notes never show, nor do documents the site files itself (the plan
 // PDF, whose news is the answers coming in) or anything with no time kept.
 // The client and the partner read only about what they can see: their
-// documents, their payments and their answers. Also the thread's items,
-// messages and events merged by time, newest first, from one project or from
-// a booking's sessions. Pure, so the admin page, the portal and the specs
-// share it.
+// documents, their payments and their answers. A booking's own contract and
+// payments make events of their own (bookingEvents), on none of its sessions.
+// Also the thread's items, messages and events merged by time, newest first,
+// from one project or from a booking's sessions. Pure, so the admin page, the
+// portal and the specs share it.
 
+import type { BookingMoney } from "./bookings";
 import type { ClientDocumentEntry, ClientRecordFull } from "./clients";
 import { statusMoves } from "./client-status";
 import { clientFirst, partnerFirst } from "./email/thread-mail";
@@ -136,6 +138,24 @@ export function threadEvents(record: ThreadEventsRecord, reader: ThreadReader): 
   return events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
+// The events of a booking's own contract and payments for one reader (who may
+// see them), worded as a session's are: the contract's link when it was added,
+// and each payment paid. They belong to the booking, so the thread takes them
+// as a part of their own with no session (ThreadPart).
+export function bookingEvents(
+  money: Pick<BookingMoney, "contractUrl" | "contractAddedAt" | "payments"> | undefined,
+  reader: ThreadReader,
+): ThreadEvent[] {
+  if (!money) return [];
+  const contract: EventDocument[] = money.contractUrl
+    ? [{ id: "booking-contract", type: "contract", label: "", uploadedBy: "julian", uploadedAt: money.contractAddedAt }]
+    : [];
+  const payments = money.payments.map(
+    (p): EventDocument => ({ id: p.id, type: "invoice", label: p.label, uploadedBy: "julian", paidAt: p.paidAt }),
+  );
+  return threadEvents({ documents: [...contract, ...payments] }, reader);
+}
+
 // One row of the thread: a message, or an event. On a booking's thread each
 // row also names the session it's on (`projectId`, and `session`, its name,
 // when the booking has two or more), so rows from several sessions keep
@@ -146,7 +166,8 @@ export type ThreadItem = ({ type: "message"; message: ClientMessage } | { type: 
 };
 
 // One project's messages (oldest first, as the thread is read) and events,
-// and on a booking the session they're on.
+// and on a booking the session they're on (none for the booking's own events,
+// bookingEvents).
 export type ThreadPart = {
   messages: ClientMessage[];
   events: ThreadEvent[];

@@ -52,7 +52,7 @@ export const siteSettingsFallback: SiteSettings = {
   },
   clientGalleryUrl: "https://julianperezphotography.pic-time.com/client",
   paymentPreferences:
-    "Deposits via Square. Balances preferred via Zelle, Venmo, or cash.",
+    "Retainers via Square. Balances preferred via Zelle, Venmo, or cash.",
   // Starting lines. The ones written in Studio replace them, and are as public
   // as the rest of the dataset, so they carry a handle only where that's fine.
   paymentInstructions: {

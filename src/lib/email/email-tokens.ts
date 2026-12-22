@@ -1,11 +1,12 @@
 import { eventMonthYear, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
 import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
-import { openInvoice, planningCallFor, projectLinks } from "@/lib/project-links";
+import { planningCallFor, projectLinks } from "@/lib/project-links";
 import { formKey } from "@/lib/form-key";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
-import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
+import { getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { questionnaireOutstanding } from "@/lib/next-step";
 import { sampleGalleryFor } from "@/lib/services-data";
+import { emailMoney, moneyTokens } from "@/lib/email/money-tokens";
 import { heldUntil } from "@/lib/email/send-effects";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { EmailToken } from "@/lib/email/email-pipeline";
@@ -26,11 +27,12 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // The {{token}} values a pipeline template fills from a project. The compose
 // panel and the AI drafter both use these, so a link in a draft is the same
 // real URL the template would have had. Every project link comes from
-// projectLinks(); booking terms come from the service (Studio) and site
-// settings. Link tokens hold addresses; the fill turns each into a named
-// link (src/lib/email/link-markers.ts). The questionnaire line holds the
-// questionnaire's marker in place of its address, so it links like any
-// token.
+// projectLinks(), except the contract and the invoice, which a booking may
+// hold (moneyTokens in money-tokens.ts); booking terms come from the service
+// (Studio) and site settings. Link tokens hold addresses; the fill turns
+// each into a named link (src/lib/email/link-markers.ts). The questionnaire
+// line holds the questionnaire's marker in place of its address, so it links
+// like any token.
 //
 // Two sets: the keyed one (the default), whose form links carry the
 // project's key and open filled in with the client's details, for an email
@@ -44,20 +46,30 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // on a booking only on its review session, since the asks go once per
 // booking. Without it the gallery email's review paragraph is left out
 // (OPTIONAL_PARAGRAPH_TOKENS in email-pipeline.ts).
+//
+// `booking` is the booking the project is a session of (bookingOf), whose
+// contract, payments and terms the email may name, and `pay` the id of the
+// invoice or the booking's payment it was opened for. What each of those
+// makes of the contract, the package and the payment is in money-tokens.ts.
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
-  { keyed = true, reviewSession = true }: { keyed?: boolean; reviewSession?: boolean } = {},
+  {
+    keyed = true,
+    reviewSession = true,
+    booking,
+    pay,
+  }: { keyed?: boolean; reviewSession?: boolean; booking?: BookingView | null; pay?: string } = {},
 ): Promise<Record<EmailToken, string | undefined>> {
-  const [settings, service, portfolios] = await Promise.all([
+  const [settings, services, portfolios] = await Promise.all([
     getSiteSettings(),
-    record.serviceType ? getAnyService(record.serviceType) : undefined,
+    getServices(),
     getVisiblePortfolios(),
   ]);
+  const service = services.find((s) => s.slug === record.serviceType);
   const today = studioToday();
   const links = projectLinks(record, origin, keyed ? { formKey: formKey(record.id) } : {});
-  const invoice = openInvoice(record, today);
-  const pkg = service?.packages.find((p) => p.name === record.package);
+  const money = emailMoney(record, booking, { pay, today });
   // Only a hold that's running: the one a template would start depends on the
   // template (holdUntilFor in send-effects.ts), so Compose and the drafter add it.
   const hold = heldUntil(record, undefined, today);
@@ -78,22 +90,13 @@ export async function emailTokens(
     // The review ask in the gallery email: only where the review is asked.
     galleryReviewUrl: reviewSession ? settings.googleProfileUrl : undefined,
     proposalUrl: links.proposalUrl,
-    contractUrl: links.contractUrl,
-    invoiceUrl: links.invoiceUrl,
-    invoiceDueDate: formatHumanDate(invoice?.dueAt) || undefined,
     highlightsUrl: links.highlightsUrl,
     galleryUrl: links.galleryUrl,
     timelineUrl: links.timelineUrl,
-    // The collection on the project, as the service offers it.
-    packageName: pkg?.name ?? record.package,
-    // With its note when it has one ("$125, per person · minimum 5 people"),
-    // so a per-person or base price doesn't read as the total.
-    packagePrice: pkg
-      ? [pkg.price, pkg.priceNote && pkg.priceNote[0].toLowerCase() + pkg.priceNote.slice(1)]
-          .filter(Boolean)
-          .join(", ")
-      : undefined,
-    packageInclusions: pkg?.inclusions.map((i) => `- ${i}`).join("\n"),
+    // The contract, the payment the email names, the package (the
+    // project's own, as its service offers it, or the booking's) and what a
+    // booking has still to come.
+    ...moneyTokens(record, booking, money, { origin, services, retainerPercent: service?.retainerPercent }),
     // Booking terms: a gallery of the work (Studio's sample gallery, else the
     // service's portfolio page), the retainer, and the date hold that's running.
     sampleGalleryUrl: sampleGalleryFor(service, portfolios),
@@ -101,10 +104,11 @@ export async function emailTokens(
       service?.retainerPercent != null ? String(service.retainerPercent) : undefined,
     holdUntil: hold ? formatHumanDate(hold.until) : undefined,
     // How this client is paying, and the how-to-pay line for that method
-    // while an invoice of Julian's is open (an optional line otherwise left out).
+    // while the email has a payment to name (an optional line otherwise left
+    // out).
     paymentMethod: paymentMethodLabel(record.paymentMethod) || undefined,
     paymentInstructions:
-      invoice && record.paymentMethod
+      money.payment && record.paymentMethod
         ? settings.paymentInstructions[record.paymentMethod as PaymentMethod]
         : undefined,
     // Every client email before the shoot asks for the questionnaire while it

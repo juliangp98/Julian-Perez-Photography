@@ -15,7 +15,8 @@
 // sample of Julian's own writing.
 // The panel says up front what sending the template does to the project (its
 // status, follow-up, date hold, and on a booking's session the anniversary
-// email it clears on another) and confirms what moved once it has gone. A
+// email it clears on another, the sessions a booking welcome moves with it
+// and the leads that stay) and confirms what moved once it has gone. A
 // template for a booking's sessions alone is listed only on one.
 // One conversation per project: once the thread has a subject, the email goes
 // as "Re: <thread subject>" (shown read-only) unless the New subject switch is
@@ -50,10 +51,10 @@ import {
   type EmailTemplate,
 } from "@/lib/email/email-pipeline";
 import { statusTitle } from "@/lib/labels";
-import { formatHumanDate } from "@/lib/field-format";
+import { formatHumanDate, listOf } from "@/lib/field-format";
 import {
+  alsoMovedLine,
   anniversaryClearedLine,
-  listOf,
   notMovedLine,
   planEffectsLine,
   type SendEffectsPlan,
@@ -61,7 +62,7 @@ import {
 import { inputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import RichTextField from "@/components/ui/fields/RichTextField";
-import { composeDraft } from "@/components/admin/compose-draft";
+import { composeDraft, handoffPay } from "@/components/admin/compose-draft";
 import { COMPOSE_BODY_ID, useReplyAsk } from "@/components/admin/ComposeBar";
 import { parseRich, sameRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
 import {
@@ -103,6 +104,7 @@ type Moved = {
   holdUntil?: string;
   followUpCleared?: boolean;
   anniversaryCleared?: string[];
+  alsoMoved?: string[];
 };
 
 // What became of an address kept on the project, as the route answers it.
@@ -121,7 +123,7 @@ function movedLine(moved?: Moved): string {
     parts.push(`Follow-up on ${formatHumanDate(moved.followUpAt)}: ${moved.followUpNote}.`);
   }
   if (moved.followUpCleared) parts.push("Follow-up cleared.");
-  parts.push(anniversaryClearedLine(moved.anniversaryCleared));
+  parts.push(anniversaryClearedLine(moved.anniversaryCleared), alsoMovedLine(moved.alsoMoved));
   return parts.filter(Boolean).join(" ");
 }
 
@@ -147,8 +149,8 @@ export default function ComposeEmail({
   // project's next step.
   initialTemplateId?: string;
   initialSteer?: string;
-  // The hand-off this opening of the panel came from (the template and link
-  // in the address, NO_HANDOFF for none). What's typed and not sent
+  // The hand-off this opening of the panel came from (the template, link and
+  // payment in the address, NO_HANDOFF for none). What's typed and not sent
   // is kept under it while the page stays loaded (compose-draft.ts).
   handoff: string;
   projectId: string;
@@ -350,6 +352,9 @@ export default function ComposeEmail({
           templateId: templateId || undefined,
           instructions: instructions.trim() || undefined,
           cc: chips.length > 0 || undefined,
+          // The payment the email shown was opened for, which a kept one
+          // brings with it (the address may name another, or none).
+          pay: handoffPay(keepAs),
         }),
       });
       if (!res.ok) throw new Error();

@@ -1,8 +1,8 @@
 // The email being written in a project's Compose panel and not sent yet, kept
 // while the page stays loaded (moving between the project page's tabs and
 // the site's other pages; a reload starts afresh): one per project, with the
-// hand-off it was opened on (the template and link in the address), and its
-// Cc chips when they were edited.
+// hand-off it was opened on (the template, link and payment in the address),
+// and its Cc chips when they were edited.
 // Switching tabs on the project page unmounts the panel; the Messages tab, or
 // the same hand-off again (by a link or the back button), shows the email as
 // it was left. A hand-off to something else opens afresh, except one to the
@@ -32,6 +32,10 @@ export type ComposeDraftState = {
 
 // The Messages tab's own address names no hand-off.
 export const NO_HANDOFF = "|";
+
+// The payment a hand-off names (the address's `pay`), so an AI draft of an
+// email kept from another opening names the payment that email is about.
+export const handoffPay = (handoff: string) => handoff.split("|")[2] || undefined;
 
 const drafts = new Map<string, { handoff: string; draft: ComposeDraftState }>();
 

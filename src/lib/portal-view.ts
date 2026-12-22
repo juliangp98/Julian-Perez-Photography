@@ -16,6 +16,14 @@
 // with its pair of addresses. Which links in the thread and the plan are the
 // site's own (siteLinkWords) is worked out here too, from the record, the
 // Studio's links and the request's origin, as the owner's page does.
+//
+// A booking's own contract, payments and terms are for a reader who owns
+// every session of it (ownsEverySession), and for no one else: its page asks
+// the store for them only then, a session's step and stage read them only
+// then (stageFacts), and what leaves here is the words to draw (Paperwork),
+// never the row. The credit's note is never read. For anyone else the page
+// reads as if the booking held none.
+//
 // Server-only.
 
 import "server-only";
@@ -25,6 +33,8 @@ import {
   type ClientRecordSafe,
   type MatchedBy,
   type OwnedProject,
+  type PaperOf,
+  type StageMoves,
   type PortalViewer,
   type PortalViewerRole,
 } from "@/lib/clients";
@@ -42,38 +52,111 @@ import { shootStage, type StageProject } from "@/lib/client-status";
 import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { heldUntil } from "@/lib/email/send-effects";
 import { studioToday } from "@/lib/field-format";
-import { planningCallFor, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
+import {
+  bookingLinks,
+  planningCallFor,
+  projectLinks,
+  siteLinkWords,
+  studioLinks,
+  type StudioLink,
+} from "@/lib/project-links";
 import { sampleGalleryFor } from "@/lib/services-data";
 import { formKey } from "@/lib/form-key";
-import { clientNextStep, sentTemplates, type SentEmail } from "@/lib/next-step";
+import {
+  clientNextStep,
+  clientPaymentsStep,
+  sentTemplates,
+  type ClientPaper,
+  type ClientStep,
+  type SentEmail,
+} from "@/lib/next-step";
 import { aiEnabled } from "@/lib/ai/ai";
-import type { PaymentMethod } from "@/lib/labels";
-import { bookingDay, reviewSession, sameBooking, sessionOpen, type BookingRow, type SentBySession } from "@/lib/bookings";
+import { invoiceState, LINK_WORDS, paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
+import { moneyParts } from "@/lib/booking-money";
+import { formatDollars } from "@/lib/money";
+import {
+  bookingDay,
+  bookingPaper,
+  reviewSession,
+  sameBooking,
+  sessionLive,
+  sessionOpen,
+  sessionUnderway,
+  type BookingMoney,
+  type BookingPaper,
+  type BookingRow,
+  type SentBySession,
+} from "@/lib/bookings";
+import { getBooking, type BookingSessionsForEmail } from "@/lib/bookings-store";
 import { sessionName, sessionNames } from "@/lib/project-name";
-import { mergedThreadItems, threadEvents, type ThreadItem } from "@/lib/thread-events";
+import { bookingEvents, mergedThreadItems, threadEvents, type ThreadItem } from "@/lib/thread-events";
+
+// Whether a person owns every session of a booking, as its client or its
+// partner: who may read its own contract, payments and terms. Fewer owned
+// than it holds means a session's people were changed by hand.
+export function ownsEverySession({ sessions, total }: BookingSessionsForEmail): boolean {
+  return sessions.length > 0 && sessions.length === total;
+}
+
+// A booking one person reads in the portal: its row, with its money when it
+// was asked for, and the sessions of it they own
+// (getBookingSessionsForEmail).
+export type ReaderBooking = { booking: BookingRow; owned: BookingSessionsForEmail };
+
+type StageOf = { id: string; viewerRole: PortalViewerRole; status?: string };
+
+// portalStageFacts, with each session's paper beside its facts: the
+// booking's own contract and retainer as that session reads them
+// (bookingPaper), worked out where the sessions' logs are read
+// (listStageFacts' `paperOf`) and kept for the page's steps, as are the
+// moves in those logs. A booking whose reader doesn't own every session gives
+// neither.
+async function stageFacts(
+  projects: readonly StageOf[],
+  sends: ReadonlyMap<string, SentEmail[]>,
+  bookings: readonly ReaderBooking[] = [],
+): Promise<{ facts: Map<string, StageProject>; papers: Map<string, BookingPaper>; moves: StageMoves }> {
+  const papers = new Map<string, BookingPaper>();
+  let log: StageMoves = new Map();
+  const bySession = new Map(
+    bookings.filter((b) => ownsEverySession(b.owned)).flatMap((b) => b.owned.sessions.map((s) => [s.id, b] as const)),
+  );
+  const paperOf: PaperOf = (id, sent, moves) => {
+    const held = bySession.get(id);
+    if (held) log = moves;
+    const sessions = held?.owned.sessions.map((s) => ({ ...s, statusHistory: moves.get(s.id) ?? [] })) ?? [];
+    const session = sessions.find((s) => s.id === id);
+    const paper = held && session ? bookingPaper(session, { booking: held.booking, sessions, sent }) : undefined;
+    if (paper) papers.set(id, paper);
+    return paper;
+  };
+  const facts = await listStageFacts(
+    projects.map((p) => p.id),
+    sends,
+    { paperOf },
+  );
+  for (const p of projects) {
+    const f = facts.get(p.id) ?? { status: p.status };
+    facts.set(p.id, p.viewerRole === "owner" ? f : shootStage(f));
+  }
+  return { facts, papers, moves: log };
+}
 
 // The stage facts for the projects a person is shown in the portal, the
 // project page's, the booking page's and the dashboard's: a client's read
 // with the emails sent on their projects (whether the date is still being
 // reserved), a second photographer's narrowed to the shoot (shootStage).
 // Every project gets an entry: one the store didn't return reads from its
-// own status, narrowed the same way for a second photographer. `sends`, when
-// the caller has read the owned projects' emails already, saves reading them
-// again.
+// own status, narrowed the same way for a second photographer. `bookings`
+// are the bookings among them with their money, so a session that shares its
+// booking's own contract and retainer reads the same stage here as on the
+// booking's page.
 export async function portalStageFacts(
-  projects: { id: string; viewerRole: PortalViewerRole; status?: string }[],
-  sends?: ReadonlyMap<string, SentEmail[]>,
+  projects: readonly StageOf[],
+  bookings: readonly ReaderBooking[] = [],
 ): Promise<Map<string, StageProject>> {
   const owned = projects.filter((p) => p.viewerRole === "owner").map((p) => p.id);
-  const facts = await listStageFacts(
-    projects.map((p) => p.id),
-    sends ?? (await listSentEmails(owned)),
-  );
-  for (const p of projects) {
-    const f = facts.get(p.id) ?? { status: p.status };
-    facts.set(p.id, p.viewerRole === "owner" ? f : shootStage(f));
-  }
-  return facts;
+  return (await stageFacts(projects, await listSentEmails(owned), bookings)).facts;
 }
 
 // The couple's thread on a project: its people as the thread reads them (the
@@ -142,9 +225,18 @@ export async function portalContext(): Promise<PortalContext> {
 // What a session's booking changes in its view: the booking's id (whose
 // page in the portal is the session's portal too, siteLinkWords), whether
 // the review is asked on this session (reviewSession; only that session's
-// next step links the review page), and, for another session, the name of
-// the session the booking looks forward to once this one is done.
-export type SessionBooking = { id: string; review: boolean; lookingForwardTo?: string };
+// next step links the review page), for another session the name of the
+// session the booking looks forward to once this one is done, and, when the
+// top of the page shows the booking's own contract and payments, those as
+// this session reads them and their links (bookingLinks), which its mail may
+// carry.
+export type SessionBooking = {
+  id: string;
+  review: boolean;
+  lookingForwardTo?: string;
+  paper?: ClientPaper;
+  links?: readonly StudioLink[];
+};
 
 // One project's own parts of the view, read by `reader` (none for a second
 // photographer): its words, its links with its form key, the date hold, the
@@ -183,6 +275,7 @@ export async function sessionViewProps(
           ...(lookingForwardTo ? { lookingForwardTo } : {}),
           galleryLoginUrl: settings.clientGalleryUrl,
           paymentLine,
+          ...(booking?.paper ? { paper: booking.paper } : {}),
         })
       : undefined;
   return {
@@ -194,7 +287,7 @@ export async function sessionViewProps(
       record,
       context.origin ? [context.origin] : [],
       studioLinks(settings, record.serviceType, sampleGalleryFor(service, context.portfolios)),
-      { booking: booking?.id },
+      { booking: booking?.id, bookingLinks: booking?.links },
     ),
     stage,
     next,
@@ -235,41 +328,120 @@ export async function clientViewProps(record: ClientRecordSafe, viewerRole: Port
 // events (coupleThread, threadEvents), each in the reader's own role on that
 // session, against the notices of the sessions with its pair
 // (bookingNotices), tagged with the session and, with two or more sessions,
-// its name, and merged by time (mergedThreadItems). Also each session's
+// its name, and merged by time (mergedThreadItems). `money`, the booking's
+// own contract and payments, given only for a reader who owns every session,
+// adds their events on no session (bookingEvents). Also each session's
 // people, for naming its rows.
 export async function bookingThreadItems(
   sessions: readonly { record: ClientRecordSafe; as: MatchedBy; name?: string }[],
+  money?: BookingMoney,
 ): Promise<{ items: ThreadItem[]; people: Map<string, ProjectPeople> }> {
   const notices = await bookingNotices(sessions.map((s) => s.record));
   const threads = await Promise.all(sessions.map((s) => coupleThread(s.record, s.as, notices.get(s.record.id))));
   const named = sessions.length >= 2;
   return {
-    items: mergedThreadItems(
-      sessions.map((s, i) => ({
+    items: mergedThreadItems([
+      ...sessions.map((s, i) => ({
         messages: threads[i].messages,
         events: threadEvents(s.record, s.as),
         projectId: s.record.id,
         ...(named && s.name ? { session: s.name } : {}),
       })),
-    ),
+      { messages: [], events: bookingEvents(money, sessions[0]?.as ?? "client") },
+    ]),
     people: new Map(sessions.map((s, i) => [s.record.id, threads[i].people])),
   };
 }
 
-// A booking's page, from the sessions one person owns (getBookingSessionsForEmail:
-// in session order, each with who they are on it) and the current session's
-// id. Each session is drawn in its own row's role, named as the owner's
-// pages name it (sessionNames, over the sessions in order). The review
-// session is worked out as the owner's next step works it out (reviewSession,
-// within the session's own pair), from the emails sent on the sessions
-// (sentTemplates, one read) and a review request noted as sent (the day
-// listStageFacts gives); a session other than it that's done reads that
-// the booking looks forward to the current session while one is still open.
+// The booking's own contract and payments as the top of its page draws them
+// (BookingPaperwork): what they ask for next, the facts in the words to show,
+// where the contract and each payment opens, and the line on how to pay.
+// `payingBy` is there when every session that has a payment method has the
+// same one; the sessions' own plans then leave it out.
+export type Paperwork = {
+  next?: ClientStep;
+  packageName?: string;
+  total?: string;
+  credit?: string;
+  payingBy?: string;
+  contractHref?: string;
+  // Each payment by its name, with its amount and state: "$980 · Due June 1,
+  // 2027".
+  payments: { id: string; label: string; state: string; href?: string }[];
+  // Each session has an invoice of its own too.
+  perSession: boolean;
+  paymentLine?: string;
+};
+
+// The paperwork a booking's page shows a reader who owns every session, or
+// none when the booking holds no contract, payment, package, total or credit
+// (how it's paid, alone, says nothing to a client). `paper` is the booking's
+// contract and retainer as its live sessions read them (the one bookingViewProps
+// picks), `moves` the sessions' logs, and `links` the booking's own
+// (bookingLinks): the contract opens where its link there does, on the session
+// that puts it in too.
+function paperworkOf(
+  money: BookingMoney | undefined,
+  sessions: readonly OwnedProject[],
+  paper: BookingPaper | undefined,
+  moves: StageMoves,
+  links: readonly StudioLink[],
+  settings: PortalContext["settings"],
+): Paperwork | undefined {
+  if (!money || !moneyParts(money).some((part) => part !== "plan")) return undefined;
+  const contractHref = links.find((link) => link.words === LINK_WORDS.contract)?.href;
+  const methods = [...new Set(sessions.flatMap((s) => s.paymentMethod || []))];
+  const method = methods.length === 1 ? methods[0] : undefined;
+  const paymentLine = method ? settings.paymentInstructions[method as PaymentMethod] : undefined;
+  const sharing = sessions.filter((s) => sessionLive(s.status) && paper?.sharing.includes(s.id));
+  const next = clientPaymentsStep(
+    {
+      statuses: sessions.map((s) => s.status),
+      paper,
+      sharing: sharing.map((s) => ({ ...s, statusHistory: moves.get(s.id) })),
+      contractHref,
+      underway: sharing.filter((s) => sessionUnderway(s.status)).length,
+      payments: money.payments,
+    },
+    { today: studioToday(), paymentLine },
+  );
+  const dollars = (cents?: number) => (cents === undefined ? undefined : formatDollars(cents));
+  return {
+    next,
+    packageName: money.packageName,
+    total: dollars(money.totalCents),
+    credit: dollars(money.creditCents),
+    payingBy: method && paymentMethodLabel(method),
+    contractHref,
+    payments: money.payments.map((p) => ({
+      id: p.id,
+      label: p.label,
+      state: [dollars(p.amountCents), invoiceState(p)].filter(Boolean).join(" · "),
+      href: p.url,
+    })),
+    perSession: money.plan === "per-session",
+    paymentLine,
+  };
+}
+
+// A booking's page, from the sessions of it one person owns
+// (getBookingSessionsForEmail: in session order, each with who they are on
+// it, the current session's id and how many the booking holds). A reader who
+// owns every one also gets the booking's own contract and payments
+// (`paperwork`), which are read here, under `route`, and only then. Each
+// session is drawn in its own row's role, named as the owner's pages name it
+// (sessionNames, over the sessions in order). The review session is worked
+// out as the owner's next step works it out (reviewSession, within the
+// session's own pair), from the emails sent on the sessions (sentTemplates,
+// one read) and a review request noted as sent (the day listStageFacts
+// gives); a session other than it that's done reads that the booking looks
+// forward to the current session while one is still open.
 export async function bookingViewProps(
   booking: Pick<BookingRow, "id" | "label" | "createdAt">,
-  owned: readonly OwnedProject[],
-  currentId?: string,
+  read: BookingSessionsForEmail,
+  route: string,
 ) {
+  const { sessions: owned, currentId } = read;
   const names = sessionNames(owned);
   const nameOf = (s: OwnedProject) => names.get(s.id) ?? sessionName(s);
   // A session's record, and who the person is on it.
@@ -277,14 +449,30 @@ export async function bookingViewProps(
     const { viewer, ...record } = s;
     return { record, viewer };
   };
-  const [context, sends, thread] = await Promise.all([
+  const [context, sends, row] = await Promise.all([
     portalContext(),
     listSentEmails(owned.map((s) => s.id)),
-    bookingThreadItems(owned.map((s) => ({ record: split(s).record, as: s.viewer.as, name: nameOf(s) }))),
+    ownsEverySession(read) ? getBooking(booking.id, route, { money: "client" }) : null,
   ]);
-  const facts = await portalStageFacts(
-    owned.map((s) => ({ id: s.id, viewerRole: "owner" as const, status: s.status })),
-    sends,
+  const [{ facts, papers, moves }, thread] = await Promise.all([
+    stageFacts(
+      owned.map((s) => ({ id: s.id, viewerRole: "owner" as const, status: s.status })),
+      sends,
+      row ? [{ booking: row, owned: read }] : [],
+    ),
+    bookingThreadItems(
+      owned.map((s) => ({ record: split(s).record, as: s.viewer.as, name: nameOf(s) })),
+      row?.money,
+    ),
+  ]);
+  // One paper for the top of the page. Sessions with the same people read the
+  // same one; where a pair was changed by hand, the one that's confirmed, else
+  // the one with the contract, so the top never contradicts that session.
+  const live = owned.filter((s) => sessionLive(s.status)).flatMap((s) => papers.get(s.id) ?? []);
+  const shared = live.find((p) => p.confirmed) ?? live.find((p) => p.contract) ?? live[0];
+  const links = bookingLinks(
+    row?.money,
+    owned.find((s) => s.id === shared?.holderId),
   );
   // The emails sent on each session, plus a review request noted as sent by
   // hand: the log stays on the server (listStageFacts), and only the day it
@@ -304,16 +492,20 @@ export async function bookingViewProps(
     owned.map(async (s) => {
       const { record, viewer } = split(s);
       const review = reviewSession(sameBooking(s, owned), sent, day);
+      const paper = papers.get(s.id);
       const view = await sessionViewProps(record, "owner", viewer, context, facts.get(s.id) ?? { status: s.status }, {
         id: booking.id,
         review: review?.id === s.id,
         ...(ahead && current?.id !== s.id ? { lookingForwardTo: ahead } : {}),
+        ...(paper ? { paper } : {}),
+        links,
       });
       return { ...view, viewer, name: nameOf(s), people: thread.people.get(s.id) };
     }),
   );
   return {
     booking: { id: booking.id, label: booking.label },
+    paperwork: paperworkOf(row?.money, owned, shared, moves, links, context.settings),
     sessions,
     // The session the box files on.
     currentId: current?.id ?? owned.at(-1)?.id,

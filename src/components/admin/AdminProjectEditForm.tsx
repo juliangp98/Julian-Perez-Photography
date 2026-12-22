@@ -17,10 +17,12 @@
 // "Included in <package>" for each package on the booking's other sessions,
 // which posts `includedIn` with no package of its own (a package of its own
 // posts an empty `includedIn`), and a changed client email, which changes on
-// every session, is confirmed first.
+// every session, is confirmed first. How they'll pay is set for the whole
+// booking on its panel, so it's neither offered nor posted here.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSavedFields } from "@/components/admin/use-saved-fields";
 import { PAYMENT_METHODS } from "@/lib/labels";
 // Imported directly (not via @/lib/content) so this client component doesn't
 // pull the server-only content layer into the browser bundle.
@@ -102,8 +104,11 @@ export default function AdminProjectEditForm({
       : isoEventDate,
     guestCount: initial.guestCount != null ? String(initial.guestCount) : "",
     budget: initial.budget ?? "",
-    paymentMethod: initial.paymentMethod ?? "",
   });
+  // How they'll pay follows the page and goes only when it's changed here:
+  // the booking's panel saves it for every session (BookingMoney), which a
+  // form open since before then must not undo.
+  const method = useSavedFields({ paymentMethod: initial.paymentMethod ?? "" });
   // The plan as HTML, and the plan it is compared with to tell whether it
   // changed: the one the page started from, then the one last saved here.
   const [plan, setPlan] = useState(planSummaryHtml);
@@ -188,6 +193,7 @@ export default function AdminProjectEditForm({
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const { email, includedIn, ...rest } = v;
+    const paying = booking ? {} : method.changed;
     // The email goes only when it changed. On a booking it changes on every
     // session, so that's said first.
     const emailChanged = email.trim().toLowerCase() !== (initial.email ?? "").trim().toLowerCase();
@@ -210,6 +216,7 @@ export default function AdminProjectEditForm({
           id,
           fields: {
             ...rest,
+            ...paying,
             ...(emailChanged ? { email } : {}),
             ...(sendsIncluded ? { includedIn } : {}),
             guestCount: v.guestCount === "" ? undefined : Number(v.guestCount),
@@ -230,6 +237,7 @@ export default function AdminProjectEditForm({
       }
       if (!res.ok) throw new Error("save failed");
       if (sentPlan !== undefined) setPlanBase(sentPlan);
+      method.settle(paying);
       setStatus("saved");
       router.refresh();
     } catch {
@@ -336,15 +344,21 @@ export default function AdminProjectEditForm({
               value={v.guestCount}
               onChange={setStr("guestCount")}
             />
-            <SelectField
-              id="a-payment"
-              label="How they'll pay"
-              value={v.paymentMethod}
-              onChange={setStr("paymentMethod")}
-              placeholder="Not chosen yet"
-              clearable
-              options={PAYMENT_METHODS.map((m) => ({ value: m.value, label: m.label }))}
-            />
+            {booking ? (
+              <p className="self-end text-sm text-muted">
+                How they&rsquo;ll pay is set for the whole booking, under Contract and payments.
+              </p>
+            ) : (
+              <SelectField
+                id="a-payment"
+                label="How they'll pay"
+                value={method.fields.paymentMethod}
+                onChange={(paymentMethod) => method.set({ paymentMethod })}
+                placeholder="Not chosen yet"
+                clearable
+                options={PAYMENT_METHODS.map((m) => ({ value: m.value, label: m.label }))}
+              />
+            )}
           </div>
 
           <AdminLocationsEditor locations={locations} onChange={setLocations} />

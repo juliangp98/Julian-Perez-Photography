@@ -155,6 +155,41 @@ export function LocationList({ locations }: { locations: NonNullable<ClientRecor
   );
 }
 
+// A list of links and files, and one row of it: its label, a line under it
+// when it has more to say (an invoice's state), and where it opens, in a new
+// tab. A row with nothing to open yet (a booking's payment before its
+// invoice) reads the same, as plain text. The project's links and a booking's
+// contract and payments (BookingPaperwork) draw the same list.
+export const LINK_ROWS = "mt-2 divide-y divide-border rounded-lg border border-border bg-white";
+
+export function LinkRow({ href, label, detail }: { href?: string; label: string; detail?: string }) {
+  const words = (
+    <span>
+      {label}
+      {detail && <span className="block text-xs text-muted">{detail}</span>}
+    </span>
+  );
+  return (
+    <li>
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-baseline justify-between gap-4 px-4 py-3 text-sm transition hover:text-accent"
+        >
+          {words}
+          <span aria-hidden className="text-xs text-muted">
+            &#8599;
+          </span>
+        </a>
+      ) : (
+        <div className="px-4 py-3 text-sm">{words}</div>
+      )}
+    </li>
+  );
+}
+
 // The project's links and files, grouped by kind in the order the kinds are
 // listed (proposal, contract, invoices, timeline, highlights, gallery, ...). A
 // stored file opens through the file route, which checks who is signed in.
@@ -187,24 +222,14 @@ export function LinksByKind({
             <Heading level={inner(level)} className="text-xs uppercase tracking-[0.18em] text-muted">
               {documentTypeLabel(g.kind) || "Files"}
             </Heading>
-            <ul className="mt-2 divide-y divide-border rounded-lg border border-border bg-white">
+            <ul className={LINK_ROWS}>
               {g.items.map((doc, i) => (
-                <li key={doc.id ?? i}>
-                  <a
-                    href={fileHref(projectId, doc.url)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-baseline justify-between gap-4 px-4 py-3 text-sm transition hover:text-accent"
-                  >
-                    <span>
-                      {doc.label}
-                      {doc.type === "invoice" && <span className="block text-xs text-muted">{invoiceState(doc)}</span>}
-                    </span>
-                    <span aria-hidden className="text-xs text-muted">
-                      &#8599;
-                    </span>
-                  </a>
-                </li>
+                <LinkRow
+                  key={doc.id ?? i}
+                  href={fileHref(projectId, doc.url)}
+                  label={doc.label}
+                  detail={doc.type === "invoice" ? invoiceState(doc) : undefined}
+                />
               ))}
             </ul>
           </div>
@@ -286,7 +311,8 @@ function packageLine(record: ClientRecordSafe): string | undefined {
 // The plan and the project's facts at a glance. Before a quote the plan
 // isn't settled yet, so only the facts show; it goes by how far the project
 // has come, as the tracker does (a closed one by the last stage it reached).
-// Nothing at all when there's nothing to show.
+// How they'll pay is left out when the top of a booking's page says it for
+// every session (`payingAbove`). Nothing at all when there's nothing to show.
 export function PlanPanel({
   record,
   asPartner,
@@ -294,6 +320,7 @@ export function PlanPanel({
   words,
   holdUntil,
   paymentLine,
+  payingAbove,
   scope,
   level,
   name,
@@ -304,6 +331,7 @@ export function PlanPanel({
   words?: SiteWords;
   holdUntil?: string;
   paymentLine?: string;
+  payingAbove?: boolean;
 } & Placement) {
   const proposed = statusRank(reachedStatus(stage)) >= statusRank("proposal-sent");
   const plan = proposed ? record.planSummary?.trim() : undefined;
@@ -322,7 +350,7 @@ export function PlanPanel({
     record.guestCount != null && { label: "Guest count", value: String(record.guestCount) },
     other && { label: "Partner", value: other },
     holdUntil && { label: "Date held until", value: formatHumanDate(holdUntil) },
-    record.paymentMethod && { label: "Paying by", value: paymentMethodLabel(record.paymentMethod) },
+    !payingAbove && record.paymentMethod && { label: "Paying by", value: paymentMethodLabel(record.paymentMethod) },
   ].filter((f): f is { label: string; value: string } => !!f && !!f.value);
   if (!facts.length && !plan && !hasDates && !hasLocations) return null;
   const headingId = scoped("plan-heading", scope);
@@ -340,7 +368,7 @@ export function PlanPanel({
           {hasDates && <Detail label="Other dates" value={formatOtherDates(record.secondaryDates)} preLine />}
         </div>
       )}
-      {paymentLine && <p className="mt-4 text-sm text-muted">{paymentLine}</p>}
+      {paymentLine && !payingAbove && <p className="mt-4 text-sm text-muted">{paymentLine}</p>}
       {hasLocations && record.locations && (
         <div className="mt-5">
           <div className="text-xs uppercase tracking-[0.18em] text-muted">Locations</div>
@@ -568,6 +596,7 @@ export default function ProjectSections({
   next,
   holdUntil,
   paymentLine,
+  payingAbove,
   questionnaireUrl,
   inquireUrl,
   dayOfContact,
@@ -587,6 +616,8 @@ export default function ProjectSections({
   next?: ClientStep;
   holdUntil?: string;
   paymentLine?: string;
+  // The top of a booking's page already says how they'll pay.
+  payingAbove?: boolean;
   // The questionnaire (prefilled) or, with no service yet, the inquiry.
   questionnaireUrl?: string;
   inquireUrl?: string;
@@ -638,6 +669,7 @@ export default function ProjectSections({
           words={words}
           holdUntil={holdUntil}
           paymentLine={paymentLine}
+          payingAbove={payingAbove}
           {...place}
         />
       )}

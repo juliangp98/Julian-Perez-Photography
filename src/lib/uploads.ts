@@ -207,6 +207,22 @@ export function isPrivateBlobUrl(url: string): boolean {
   return u.host.endsWith(STORE_SUFFIX) && u.host.length > STORE_SUFFIX.length;
 }
 
+// Whether an address is a stored file's, in any form it could be pasted in: a
+// Blob store's host, public or private, whatever its protocol, port, query or
+// fragment, or the file route's path (/files/<projectId>/<key>) on any host. A
+// booking's contract and payments take links alone, so its route refuses one.
+export function isStoredFileLink(url: string): boolean {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return (
+      /(^|\.)blob\.vercel-storage\.com\.?$/i.test(hostname) ||
+      new RegExp(`^/files/[^/]+/${FILE_KEY_PATTERN}/?$`, "i").test(pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 // FNV-1a, 64 bits. BigInt(...) rather than n literals, which the ES2017 target
 // refuses.
 const FNV_OFFSET = BigInt("0xcbf29ce484222325");

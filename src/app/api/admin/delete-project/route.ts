@@ -9,7 +9,10 @@
 // stored files and no Blob token nothing is deleted (503). The store no-ops
 // when it isn't configured.
 // A session of a booking leaves it as it goes, and a booking that leaves bare
-// (no sessions, or one session and no notes) ends with it (dissolveBooking).
+// (no sessions, or one session with no notes and no contract, payments or
+// terms) ends with it (dissolveBooking). The last session of a booking that
+// holds any of those takes them with it, so the request says the page warned
+// of it (`money`); without that it answers 409, and nothing is deleted.
 // The project is gone either way: a booking that couldn't be ended is
 // reported at warning, and the next take-out or delete ends it.
 
@@ -19,7 +22,9 @@ import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { blobStoreHost, discardStoredFile } from "@/lib/blob";
-import { deleteClient, documentsOf, getClientById } from "@/lib/clients";
+import { countBookingMembers, deleteClient, documentsOf, getClientById } from "@/lib/clients";
+import { holdsMoney } from "@/lib/booking-money";
+import { BOOKING_REFUSAL } from "@/lib/bookings";
 import { dissolveBooking, getBooking } from "@/lib/bookings-store";
 import { isProjectFile, storeHostOf } from "@/lib/uploads";
 
@@ -28,12 +33,19 @@ const ROUTE = "admin/delete-project";
 export const POST = defineRoute({
   route: ROUTE,
   auth: "admin",
-  schema: z.object({ projectId: z.string().min(1).max(100) }),
+  schema: z.object({
+    projectId: z.string().min(1).max(100),
+    // The warning said the booking's contract, payments or terms go too.
+    money: z.literal(true).optional(),
+  }),
   rateLimit: { max: 20, windowMs: 60_000 },
   failure: { status: 500, error: "Couldn't delete. Try again." },
-  run: async ({ projectId }) => {
+  run: async ({ projectId, money }) => {
     // The booking it's a session of, read before anything is deleted.
-    const booking = await getBooking((await getClientById(projectId))?.bundleId, ROUTE);
+    const booking = await getBooking((await getClientById(projectId))?.bundleId, ROUTE, { money: "owner" });
+    if (booking && !money && holdsMoney(booking.money) && (await countBookingMembers(booking.id)) === 1) {
+      return apiError(409, BOOKING_REFUSAL.bookingChanged(booking.label));
+    }
     const storeHost = blobStoreHost();
     // Each stored file once, however many entries list it. With no token the
     // site's store can't be pinned, so such a file in any private Blob store counts:

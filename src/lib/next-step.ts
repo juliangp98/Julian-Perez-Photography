@@ -14,7 +14,8 @@ import {
   type ClientStatus,
   type StageProject,
 } from "./client-status";
-import type { BookingContactOn, BookingStepContext } from "./bookings";
+import { nextPayment, paymentOrder } from "./booking-money";
+import type { BookingContactOn, BookingPaper, BookingPayment, BookingStepContext } from "./bookings";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import {
   dayAgo,
@@ -26,9 +27,20 @@ import {
   studioDayOf,
   weekdayOf,
 } from "./field-format";
+import { formatDollars } from "./money";
 import { openInvoice } from "./project-links";
 import { firstName } from "./project-name";
-import { answeredByHand, heldKey, heldWaiting, hiddenByMark, inquiryWaiting, lostAt, replyKey } from "./today";
+import {
+  answeredByHand,
+  bookingMoneyHref,
+  heldKey,
+  heldWaiting,
+  hiddenByMark,
+  inquiryWaiting,
+  lostAt,
+  reminderHref,
+  replyKey,
+} from "./today";
 import { draftReplyHref } from "./triage";
 import { fileHref } from "./uploads";
 
@@ -65,7 +77,7 @@ export type NextStepProject = {
   holdUntil?: string;
   followUpAt?: string;
   questionnaireSnapshot?: string;
-  documents?: { type?: string; uploadedBy?: string; dueAt?: string; paidAt?: string }[];
+  documents?: { id?: string; type?: string; uploadedBy?: string; dueAt?: string; paidAt?: string }[];
   calls?: { discovery?: { heldAt?: string; notes?: string; answers?: Record<string, string> } };
   // When each side last wrote (the conversation only, as the board counts it:
   // the couple's own writing, the client's or the partner's, and Julian's to
@@ -102,13 +114,23 @@ export type NextStepContext = {
   turnaroundDays?: number;
   // On a session of a booking, what the booking says about it
   // (bookingStepContext in src/lib/bookings.ts): the welcome sent on another
-  // session, and the one review session the review and referral asks go out
-  // on. `sent` then holds those two asks as the booking's (bookingAsks).
+  // session, the one review session the review and referral asks go out on,
+  // and the booking's own contract, retainer and payments. `sent` then holds
+  // those two asks as the booking's (bookingAsks).
   // Absent on a one-off, whose steps read only its own sends.
   booking?: BookingStepContext;
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+// When a named thing is due, in a sentence: "The retainer was due June 1,
+// 2027." Nothing without a calendar day.
+const dueSentence = (what: string, dueAt: string | undefined, today: string) =>
+  dueAt && DAY.test(dueAt)
+    ? dueAt < today
+      ? `${what} was due ${formatHumanDate(dueAt)}.`
+      : `${what} is due ${dueAt === today ? "today" : formatHumanDate(dueAt)}.`
+    : undefined;
 
 // How far ahead of the shoot planning starts: the booking welcome tells the
 // client the questionnaire comes closer to the date.
@@ -213,8 +235,19 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   const first = firstName(p.clientName) ?? "the client";
   const First = first.charAt(0).toUpperCase() + first.slice(1);
   const { today, sent } = ctx;
-  // The booking this project is a session of, when it is one.
+  // The booking this project is a session of, when it is one; its own
+  // contract and retainer, when this session reads those (bookingPaper) and
+  // not its own; and its payments.
   const ofBooking = ctx.booking;
+  const paper = ofBooking?.paper;
+  const payments = ofBooking?.money?.payments ?? [];
+  const openBooking = { label: "Open the booking", href: bookingMoneyHref(page) };
+  // A payment reminder. On a booking with payments of its own it names the
+  // one the step is about, since the email could name another.
+  const remind = (id?: string) => ({
+    label: "Send a reminder",
+    href: reminderHref(page, payments.length ? id : undefined),
+  });
   const status = p.status as ClientStatus | undefined;
 
   // A kind Julian adds, his own entry (a client can't stand in for it).
@@ -225,13 +258,15 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   // The invoice the client pays next (the one a reminder names), and how it
   // stands.
   const nextDue = openInvoice(p, today);
-  const dueLine =
-    nextDue?.dueAt && DAY.test(nextDue.dueAt)
-      ? nextDue.dueAt < today
-        ? `It was due ${formatHumanDate(nextDue.dueAt)}.`
-        : `It's due ${nextDue.dueAt === today ? "today" : formatHumanDate(nextDue.dueAt)}.`
+  const late = (dueAt?: string) => !!dueAt && DAY.test(dueAt) && dueAt < today;
+  const itsDue = (dueAt?: string) =>
+    dueAt && DAY.test(dueAt)
+      ? late(dueAt)
+        ? `It was due ${formatHumanDate(dueAt)}.`
+        : `It's due ${dueAt === today ? "today" : formatHumanDate(dueAt)}.`
       : undefined;
-  const overdue = !!nextDue?.dueAt && DAY.test(nextDue.dueAt) && nextDue.dueAt < today;
+  const dueLine = itsDue(nextDue?.dueAt);
+  const overdue = late(nextDue?.dueAt);
 
   // The client (or the partner) wrote last and hasn't had an answer, unless
   // that message was marked handled (or snoozed) on the Today list. On a
@@ -335,10 +370,74 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     action: { label: "Open the call", href: tab("call") },
   };
 
+  // The email that carries the contract and the retainer's invoice, and the
+  // booking welcome once the retainer is paid.
+  const sendBoth: NextStep = {
+    title: "Send the contract and retainer",
+    action: { label: "Write the email", href: compose("contract-deposit") },
+  };
+  const sendWelcome: NextStep = {
+    title: "Send the booking welcome",
+    detail: "The retainer is paid.",
+    action: { label: "Write the welcome", href: compose("booking-welcome") },
+  };
+  // The short email to a session added once its booking was confirmed.
+  const welcomeToSession: NextStep = {
+    title: "Welcome them to this session",
+    action: { label: "Write the email", href: compose("next-session") },
+  };
+
+  // Reserving the date from the booking's own contract and retainer, which
+  // the sessions reading them share: whatever is missing is added on the
+  // booking, and an email sent from any of them counts here.
+  const sharedReserving = (shared: BookingPaper): NextStep => {
+    const { retainer } = shared;
+    if (!shared.contract) {
+      return {
+        title: "Add the contract",
+        detail: retainer?.paidAt ? "The retainer is paid." : "The retainer is on the booking. One email sends them both.",
+        action: openBooking,
+      };
+    }
+    // Set to Booked once the rest of the booking was confirmed.
+    if (shared.covered && status === "booked") return welcomeToSession;
+    if (!retainer) {
+      return {
+        title: "Add the retainer",
+        detail: "The contract is on the booking. One email sends them both.",
+        action: openBooking,
+      };
+    }
+    if (retainer.paidAt) return sendWelcome;
+    if (!shared.emailed) {
+      return retainer.url
+        ? sendBoth
+        : { title: "Add the retainer's link", detail: "The email with the contract needs it.", action: openBooking };
+    }
+    if (late(retainer.dueAt)) {
+      return { title: "The retainer is overdue", detail: itsDue(retainer.dueAt), action: remind(retainer.id) };
+    }
+    return {
+      title: "Waiting on the signed contract and retainer",
+      detail: [itsDue(retainer.dueAt), "Mark it paid on the booking when it comes in."].filter(Boolean).join(" "),
+      action: openBooking,
+    };
+  };
+
   // Reserving the date: the Square paperwork, the email that carries it, the
   // retainer, then the booking welcome once it's paid (a balance invoice
-  // left open belongs to delivery).
+  // left open belongs to delivery). On a booking's session, the booking's
+  // own when it reads that; and while no session has any, it's asked for on
+  // the booking.
   const reserving = (): NextStep => {
+    if (paper) return sharedReserving(paper);
+    if (ofBooking?.nothingAdded) {
+      return {
+        title: "Add the contract and retainer",
+        detail: `They cover all of ${ofBooking.label}, and one email sends them both.`,
+        action: openBooking,
+      };
+    }
     if (!has("contract") || !invoices.length) {
       return {
         title: "Add the Square contract and invoice",
@@ -346,27 +445,12 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
         action: { label: "Add a link", href: tab("links") },
       };
     }
-    if (invoices.some((d) => d.paidAt)) {
-      return {
-        title: "Send the booking welcome",
-        detail: "The retainer is paid.",
-        action: { label: "Write the welcome", href: compose("booking-welcome") },
-      };
-    }
+    if (invoices.some((d) => d.paidAt)) return sendWelcome;
     // Set to Booked by hand: the email with the signing and payment links
     // hasn't gone yet.
-    if (!sent.has("contract-deposit")) {
-      return {
-        title: "Send the contract and retainer",
-        action: { label: "Write the email", href: compose("contract-deposit") },
-      };
-    }
+    if (!sent.has("contract-deposit")) return sendBoth;
     if (overdue) {
-      return {
-        title: "The retainer is overdue",
-        detail: dueLine,
-        action: { label: "Send a reminder", href: compose("payment-reminder") },
-      };
+      return { title: "The retainer is overdue", detail: dueLine, action: remind(nextDue?.id) };
     }
     return {
       title: "Waiting on the signed contract and retainer",
@@ -379,31 +463,34 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   // contract and invoice are on the project and the welcome hasn't gone,
   // that comes first. Its steps offer Already sent only for the email they
   // send: once the retainer is marked paid, the welcome step offers it for
-  // a welcome that went another way.
-  const unreserved = bookingOpen(p, sent.has("booking-welcome"));
+  // a welcome that went another way. The booking's own contract and retainer
+  // stand in for the project's when this session reads those.
+  const unreserved = bookingOpen(p, sent.has("booking-welcome"), paper);
 
   // A Square contract on a lead means they said yes, whatever came before (a
   // quote skipped, a booking made on the call): with the retainer paid,
   // the booking welcome (a balance invoice left open belongs to delivery);
   // with an invoice to pay, the email that sends them both; without one, the
-  // invoice.
+  // invoice. The booking's own contract says yes for every lead sharing it,
+  // until its email goes from one of them or a session is under way: from
+  // then on the others are leads again, but one that another session's
+  // package includes only needs its status set.
   const booking = (): NextStep | undefined => {
+    if (paper) {
+      if (!paper.contract) return undefined;
+      if (!paper.running) return sharedReserving(paper);
+      return ofBooking?.includedIn
+        ? {
+            title: "Set this session to Booked",
+            detail: `It's included in ${ofBooking.includedIn}, and ${ofBooking.label}'s contract and retainer cover it.`,
+          }
+        : undefined;
+    }
     // A booking already confirmed (the welcome went out) and set back to a
     // lead isn't asked for again, as the client's page reads it.
     if (!has("contract") || bookingConfirmed(p, sent.has("booking-welcome"))) return undefined;
-    if (invoices.some((d) => d.paidAt)) {
-      return {
-        title: "Send the booking welcome",
-        detail: "The retainer is paid.",
-        action: { label: "Write the welcome", href: compose("booking-welcome") },
-      };
-    }
-    if (unpaid.length) {
-      return {
-        title: "Send the contract and retainer",
-        action: { label: "Write the email", href: compose("contract-deposit") },
-      };
-    }
+    if (invoices.some((d) => d.paidAt)) return sendWelcome;
+    if (unpaid.length) return sendBoth;
     return {
       title: "Add the invoice",
       detail: "The contract is added. The email sends them both.",
@@ -414,9 +501,42 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   // Once they've talked, the contract and invoice, with the email that gives
   // a package and price first as the other way to go: the recap after a held
   // call, or the quote without one. A proposal is optional: with its link on
-  // the project, the email that carries it is the step.
+  // the project, the email that carries it is the step. On a booking whose
+  // contract and retainer are the booking's, or that has none yet, the
+  // contract goes on the booking, or is there already.
+  const orSend = callHeld
+    ? "Or send the recap first, with a package and price."
+    : "Or send a quote first, with a package and price.";
+  const bookingFirst = (): NextStep | undefined => {
+    if (!ofBooking) return undefined;
+    // No quote is offered once the booking's retainer is paid, or while it
+    // has payments to come and no retainer: its email asks for a retainer,
+    // and has none to name (moneyTokens in src/lib/email/money-tokens.ts).
+    const noRetainer = paper?.retainer ? !!paper.retainer.paidAt : !!paper && payments.some((d) => !d.paidAt);
+    const quote = noRetainer ? "" : orSend;
+    if (paper?.contract) {
+      return {
+        title: "Set this session to Booked",
+        detail: [`When they say yes, ${ofBooking.label}'s contract and retainer cover it.`, quote].filter(Boolean).join(" "),
+      };
+    }
+    if (paper) {
+      const add = sharedReserving(paper);
+      return { ...add, detail: [add.detail, quote].filter(Boolean).join(" ") };
+    }
+    if (ofBooking.nothingAdded) {
+      return {
+        title: "Add the contract and retainer",
+        detail: `They cover all of ${ofBooking.label}. ${orSend}`,
+        action: openBooking,
+      };
+    }
+    return undefined;
+  };
   const quoteOrBook = (): NextStep => {
     if (!has("proposal")) {
+      const onBooking = bookingFirst();
+      if (onBooking) return onBooking;
       // Booked and welcomed, then set back to a lead by hand (`booking` above
       // leaves it alone): there's no paperwork to ask for, only the status.
       if (has("contract")) {
@@ -427,9 +547,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       }
       return {
         title: "Add the contract and invoice",
-        detail: callHeld
-          ? "Or send the recap first, with a package and price."
-          : "Or send a quote first, with a package and price.",
+        detail: orSend,
         action: { label: "Add a link", href: tab("links") },
       };
     }
@@ -442,6 +560,42 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
           title: "Send the proposal",
           action: { label: "Write the email", href: compose("proposal") },
         };
+  };
+
+  // While a quote waits on its answer, what a yes needs: the paperwork on the
+  // project, or on a booking's session, on the booking, or only its status
+  // when the booking's contract is in and under way.
+  const onceTheySayYes = (): Omit<NextStep, "title"> => {
+    if (paper?.contract) {
+      return {
+        detail: `When they say yes, set this session to Booked. ${ofBooking?.label}'s contract and retainer cover it.`,
+      };
+    }
+    if (paper) return { detail: "When they say yes, add the contract on the booking.", action: openBooking };
+    if (ofBooking?.nothingAdded) {
+      return { detail: "When they say yes, add the contract and retainer on the booking.", action: openBooking };
+    }
+    return {
+      detail: "When they say yes, add the Square contract and invoice.",
+      action: { label: "Add the contract", href: tab("links") },
+    };
+  };
+
+  // A payment still open on the booking, by its name there. A reminder needs
+  // its link and a due day, so with either missing the booking opens instead.
+  const bookingPayment = (owed: BookingPayment): NextStep => {
+    const due = dueSentence(owed.label, owed.dueAt, today);
+    return {
+      title: late(owed.dueAt) ? "A booking payment is overdue" : "Waiting on the booking's payments",
+      detail: [
+        due ?? `${owed.label} isn't paid yet.`,
+        owed.url ? "" : "It has no link yet.",
+        due ? "" : "Give it a due day to send a reminder.",
+      ]
+        .filter(Boolean)
+        .join(" "),
+      action: owed.url && due ? remind(owed.id) : openBooking,
+    };
   };
 
   // Past the reply: call notes waiting on their summary first (the recap comes
@@ -543,11 +697,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
           action: { label: "Write a follow-up", href: compose("proposal-follow-up") },
         };
       }
-      return {
-        title: `Waiting on ${first}'s answer`,
-        detail: "When they say yes, add the Square contract and invoice.",
-        action: { label: "Add the contract", href: tab("links") },
-      };
+      return { title: `Waiting on ${first}'s answer`, ...onceTheySayYes() };
     }
 
     case "booked":
@@ -563,12 +713,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       // anywhere in the booking, the booking welcome comes first.
       const welcomed = sent.has("booking-welcome") || sent.has("next-session") || !!ofBooking?.welcomedOn;
       if (!welcomed) {
-        if (ofBooking?.anyWelcome) {
-          return {
-            title: "Welcome them to this session",
-            action: { label: "Write the email", href: compose("next-session") },
-          };
-        }
+        if (ofBooking?.anyWelcome) return welcomeToSession;
         return {
           title: "Send the booking welcome",
           action: { label: "Write the welcome", href: compose("booking-welcome") },
@@ -688,8 +833,14 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
         return {
           title: overdue ? "The final invoice is overdue" : "Waiting on the final invoice",
           detail: dueLine,
-          action: { label: "Send a reminder", href: compose("payment-reminder") },
+          action: remind(nextDue?.id),
         };
+      }
+      // The booking's own payments wait on its review session alone, so no
+      // other session is held back by them.
+      if (ofBooking?.review.session) {
+        const owed = nextPayment(payments);
+        if (owed) return bookingPayment(owed);
       }
       // On a booking, the review is asked once, on its review session: any
       // other session at Delivered waits for it, then is set to Complete.
@@ -788,22 +939,34 @@ function bookingPosition(p: BookingProject): string | undefined {
 
 // The booking is confirmed once the welcome went out, or while it last stood
 // at Contract signed (set by hand, that says so). A booking's coverage reads
-// it on each of its sessions (bookingCovered in src/lib/bookings.ts).
-export const bookingConfirmed = (p: BookingProject, welcomed: boolean) =>
-  welcomed || bookingPosition(p) === "contract-signed";
+// it on each of its sessions (bookingCovered in src/lib/bookings.ts). A
+// session that shares its booking's own paper (`paper`, bookingPaper there)
+// reads that instead: the welcome sent from any session sharing it counts.
+export const bookingConfirmed = (p: BookingProject, welcomed: boolean, paper?: ClientPaper) =>
+  paper ? paper.confirmed : welcomed || bookingPosition(p) === "contract-signed";
 
 // The booking isn't finished: Julian's Square contract and its invoice are on
 // the project and the booking isn't confirmed, whatever the status says (the
 // client's questionnaire moves a booked project to Planning). While it last
 // stood at Booked, either piece alone counts, so the other is still asked
-// for; a lone invoice on a project never booked is something else.
-function bookingOpen(p: BookingProject, welcomed: boolean): boolean {
+// for; a lone invoice on a project never booked is something else. With the
+// booking's own paper, its contract and its retainer are the two.
+function bookingOpen(p: BookingProject, welcomed: boolean, paper?: ClientPaper): boolean {
   const docs = p.documents ?? [];
-  if (bookingConfirmed(p, welcomed)) return false;
-  const contract = julians(docs, "contract");
-  const invoice = julians(docs, "invoice");
+  if (bookingConfirmed(p, welcomed, paper)) return false;
+  const contract = paper ? paper.contract : julians(docs, "contract");
+  const invoice = paper ? !!paper.retainer : julians(docs, "invoice");
   const heldBooked = bookingPosition(p) === "booked";
   return (contract && invoice) || (heldBooked && (contract || invoice));
+}
+
+// Past Booked, a date can wait on its contract and retainer until the shoot:
+// in Planning, or in Scheduled up to its day.
+function beforeShoot(p: { status?: string; eventDate?: string }, today: string): boolean {
+  if (p.status === "planning") return true;
+  if (p.status !== "scheduled") return false;
+  const shoot = eventDay(p.eventDate);
+  return !shoot || daysBetween(today, shoot) >= 0;
 }
 
 // For the client, a project whose date is being reserved though its status
@@ -811,19 +974,21 @@ function bookingOpen(p: BookingProject, welcomed: boolean): boolean {
 // past Booked while its booking is open and none of its invoices is paid
 // (in Planning, or in Scheduled up to the shoot, the projects the owner's
 // step sends back to the booking). Their page asks them to sign and pay, and
-// its status and tracker read Reserving your date.
+// its status and tracker read Reserving your date. On a session that shares
+// its booking's own paper, a lead still goes by a contract of its own, and
+// past Booked the paper's contract and retainer decide.
 export function stillReserving(
   p: BookingProject & { eventDate?: string },
   welcomed: boolean,
   today: string,
+  paper?: BookingPaper,
 ): boolean {
-  if (LEAD_STATUSES.includes(p.status)) return julians(p.documents, "contract") && !bookingConfirmed(p, welcomed);
-  if (!bookingOpen(p, welcomed)) return false;
-  if (p.documents?.some((d) => d.type === "invoice" && d.uploadedBy !== "client" && d.paidAt)) return false;
-  if (p.status === "planning") return true;
-  if (p.status !== "scheduled") return false;
-  const shoot = eventDay(p.eventDate);
-  return !shoot || daysBetween(today, shoot) >= 0;
+  if (LEAD_STATUSES.includes(p.status)) return julians(p.documents, "contract") && !bookingConfirmed(p, welcomed, paper);
+  if (!bookingOpen(p, welcomed, paper)) return false;
+  const paid = paper
+    ? !!paper.retainer?.paidAt
+    : p.documents?.some((d) => d.type === "invoice" && d.uploadedBy !== "client" && d.paidAt);
+  return !paid && beforeShoot(p, today);
 }
 
 // The statuses a project can still hold after its shoot when no week-of or
@@ -908,7 +1073,71 @@ export type ClientStepContext = {
   // stands at now (currentSession in src/lib/bookings.ts), while one is still
   // open: a finished session looks ahead to it.
   lookingForwardTo?: string;
+  // On a booking's page that shows the booking's own contract and payments at
+  // its top (`#payments`), those as this session reads them (bookingPaper in
+  // src/lib/bookings.ts). Absent when the session reads its own contract and
+  // invoices, and wherever that panel doesn't show.
+  paper?: ClientPaper;
 };
+
+// What the client's steps read of a booking's own paper. A portal read has
+// no activity log, so `confirmed` is the one listStageFacts answers
+// (src/lib/clients.ts).
+export type ClientPaper = Pick<BookingPaper, "contract" | "retainer" | "confirmed" | "running">;
+
+// Asking for a contract and its retainer, said to the client: whichever is in,
+// what's left to do, and once both are, that the confirmation is coming.
+// `contract` and the retainer's `href` are where each opens.
+function reservation(r: {
+  contract?: string;
+  retainer?: { paid: boolean; dueAt?: string; href?: string };
+  today: string;
+  paymentLine?: string;
+  // More than one date is reserved by them.
+  dates?: boolean;
+}): ClientStep {
+  const { contract, retainer } = r;
+  const open = (label: string, href?: string) => (href ? { label, href, external: true } : undefined);
+  const due = dueSentence("The retainer", retainer?.dueAt, r.today);
+  if (!contract) {
+    // The invoice can come before the contract.
+    if (retainer?.paid) return { title: "Your retainer is in", detail: "Thank you. Your contract is on its way." };
+    if (retainer) {
+      return {
+        title: "Your contract is on its way",
+        detail: [due, r.paymentLine].filter(Boolean).join(" ") || undefined,
+        secondary: open("Pay the retainer", retainer.href),
+      };
+    }
+    return { title: "Your contract is on its way", detail: "It comes with the invoice for the retainer." };
+  }
+  if (retainer?.paid) {
+    return {
+      title: "Your retainer is in",
+      detail: "Thank you. Your booking confirmation is on its way.",
+      action: open("View your contract", contract),
+    };
+  }
+  if (!retainer) {
+    return {
+      title: "Sign your contract",
+      detail: "The invoice for the retainer is on its way.",
+      action: open("Sign the contract", contract),
+    };
+  }
+  return {
+    title: "Sign your contract and pay the retainer",
+    detail: [
+      due,
+      r.paymentLine,
+      r.dates ? "Your dates are reserved once both are in." : "Your date is reserved once both are in.",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    action: open("Sign the contract", contract),
+    secondary: open("Pay the retainer", retainer.href),
+  };
+}
 
 export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): ClientStep | undefined {
   const status = p.status as ClientStatus | undefined;
@@ -922,12 +1151,7 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   const link = (label: string, url?: string) =>
     url ? { label, href: fileHref(p.id, url), external: true } : undefined;
   // When an invoice is due, as the owner's step words it.
-  const dueLine = (what: string, dueAt?: string) =>
-    dueAt && DAY.test(dueAt)
-      ? dueAt < today
-        ? `${what} was due ${formatHumanDate(dueAt)}.`
-        : `${what} is due ${dueAt === today ? "today" : formatHumanDate(dueAt)}.`
-      : undefined;
+  const dueLine = (what: string, dueAt?: string) => dueSentence(what, dueAt, today);
   const invoice = openInvoice(p, today);
   const invoiceLink = link("Pay the invoice", invoice?.url);
   const shoot = eventDay(p.eventDate);
@@ -942,46 +1166,29 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   // Reserving the date, read as the owner's step reads it: the date is
   // reserved once one of Julian's invoices is paid (a balance invoice left
   // open belongs to delivery), and until then the retainer is the invoice
-  // the contract email names (openInvoice).
+  // the contract email names (openInvoice). On a booking's page with the
+  // booking's own contract and retainer at its top, the asking is done there
+  // once, and a session's section only points to it.
   const invoices = docs.filter((d) => d.type === "invoice" && d.uploadedBy !== "client");
   const reserving = (): ClientStep => {
-    const contract = own("contract");
-    if (!contract) {
-      // The invoice can come before the contract.
-      if (invoices.some((d) => d.paidAt)) {
-        return { title: "Your retainer is in", detail: "Thank you. Your contract is on its way." };
-      }
-      if (invoices.length) {
-        return {
-          title: "Your contract is on its way",
-          detail: [dueLine("The retainer", invoice?.dueAt), ctx.paymentLine].filter(Boolean).join(" ") || undefined,
-          secondary: link("Pay the retainer", invoice?.url),
-        };
-      }
-      return { title: "Your contract is on its way", detail: "It comes with the invoice for the retainer." };
+    if (ctx.paper) {
+      const { contract, retainer, confirmed } = ctx.paper;
+      return contract && (retainer ? !!retainer.paidAt : confirmed)
+        ? { title: "Your retainer is in", detail: "It covers this session too. I'll confirm it by email." }
+        : {
+            title: "Reserving your date",
+            detail: "Your contract and retainer are at the top of this page.",
+            action: { label: "Go to contract and payments", href: "#payments" },
+          };
     }
-    if (invoices.some((d) => d.paidAt)) {
-      return {
-        title: "Your retainer is in",
-        detail: "Thank you. Your booking confirmation is on its way.",
-        action: link("View your contract", contract.url),
-      };
-    }
-    if (!invoices.length) {
-      return {
-        title: "Sign your contract",
-        detail: "The invoice for the retainer is on its way.",
-        action: link("Sign the contract", contract.url),
-      };
-    }
-    return {
-      title: "Sign your contract and pay the retainer",
-      detail: [dueLine("The retainer", invoice?.dueAt), ctx.paymentLine, "Your date is reserved once both are in."]
-        .filter(Boolean)
-        .join(" "),
-      action: link("Sign the contract", contract.url),
-      secondary: link("Pay the retainer", invoice?.url),
-    };
+    return reservation({
+      contract: link("", own("contract")?.url)?.href,
+      retainer: invoices.length
+        ? { paid: invoices.some((d) => !!d.paidAt), dueAt: invoice?.dueAt, href: link("", invoice?.url)?.href }
+        : undefined,
+      today,
+      paymentLine: ctx.paymentLine,
+    });
   };
   // After delivery, what's still owed: the invoice the button pays, when it's
   // due, and how to pay.
@@ -1002,13 +1209,15 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   const shot = shootPassed(p, today);
   // They've talked, or a quote is still to come, and no proposal is on the
   // project: what happens when they're ready, after the date's hold when one
-  // is running.
+  // is running. A contract that's in already isn't promised.
   const workingOut = (held?: string): ClientStep => ({
     title: "We're working out the details",
     detail:
       [
         held,
-        !own("contract") && "When you're ready to book, I'll send your contract and the invoice for the retainer.",
+        !own("contract") &&
+          !ctx.paper?.contract &&
+          "When you're ready to book, I'll send your contract and the invoice for the retainer.",
       ]
         .filter(Boolean)
         .join(" ") || undefined,
@@ -1044,7 +1253,11 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
         // call): it's ready.
         own("proposal")
           ? { title: "Your proposal is ready", action: link("View your proposal", own("proposal")?.url) }
-          : ctx.discoveryCallUrl
+          : // The booking's contract is in and nothing of it has started: the
+            // top of the page asks for it, so no call is offered here.
+            ctx.paper?.contract && !ctx.paper.running
+            ? workingOut()
+            : ctx.discoveryCallUrl
           ? {
               title: "Book a discovery call",
               detail:
@@ -1186,4 +1399,85 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
     default:
       return undefined;
   }
+}
+
+// Whether a booking's contract and retainer are still asked for: a session
+// sharing them has its date to reserve, where the owner's step still leads
+// back to them (its booking is open, at Booked or up to the shoot), or, with
+// none of those sessions under way, a lead has the contract to sign. A
+// finished session with the retainer paid leaves a lead nothing to pay here.
+function stillToReserve(
+  paper: ClientPaper,
+  sharing: readonly (BookingProject & { eventDate?: string })[],
+  underway: number,
+  today: string,
+): boolean {
+  if (sharing.some((s) => bookingOpen(s, false, paper) && (s.status === "booked" || beforeShoot(s, today)))) return true;
+  const leads = sharing.filter((s) => LEAD_STATUSES.includes(s.status));
+  return paper.contract && !underway && !!leads.length && (!paper.retainer?.paidAt || leads.length === sharing.length);
+}
+
+// How far ahead of its due day the client is asked for a booking's payment.
+const PAYMENT_AHEAD_DAYS = 30;
+
+// What the contract and payments at the top of a booking's page ask for next,
+// if anything: the contract and retainer until the booking is confirmed or
+// the sessions they cover are past reserving, then its first unpaid payment
+// that can be paid now (it has a link, and is overdue, due within 30 days or
+// has no due day). Given what the page read:
+//   - `statuses`: the status of every session;
+//   - `paper`: the booking's contract and retainer as a live session reads
+//     them (bookingPaper), absent when every live one reads its own;
+//   - `sharing`: the live sessions reading that paper, with the moves in
+//     their logs;
+//   - `contractHref`: where that contract opens;
+//   - `underway`: how many sessions sharing it are from Booked up to
+//     Delivered (sessionUnderway), so two or more read "Your dates".
+export function clientPaymentsStep(
+  booking: {
+    statuses: readonly (string | undefined)[];
+    paper?: ClientPaper;
+    sharing: readonly (BookingProject & { eventDate?: string })[];
+    contractHref?: string;
+    underway: number;
+    payments: readonly BookingPayment[];
+  },
+  { today, paymentLine }: Pick<ClientStepContext, "today" | "paymentLine">,
+): ClientStep | undefined {
+  const { paper } = booking;
+  const isLead = (status?: string) => LEAD_STATUSES.includes(status);
+  const live = booking.statuses.filter((status) => !CLIENT_STATUS_TERMINAL.includes(status as ClientStatus));
+  // A closed booking asks for nothing, and neither does one still being
+  // quoted: a retainer added early waits for its contract.
+  if (!live.length || (!paper?.contract && live.every(isLead))) return undefined;
+  if (paper && !paper.confirmed && stillToReserve(paper, booking.sharing, booking.underway, today)) {
+    const { retainer } = paper;
+    return reservation({
+      contract: booking.contractHref,
+      // A retainer that can't be paid yet is still on its way.
+      retainer:
+        retainer && (retainer.paidAt || retainer.url)
+          ? { paid: !!retainer.paidAt, dueAt: retainer.dueAt, href: retainer.url }
+          : undefined,
+      today,
+      paymentLine,
+      dates: booking.underway >= 2,
+    });
+  }
+  const soon = shiftDay(today, { days: PAYMENT_AHEAD_DAYS });
+  // Beside a finished session too, a lead's early retainer waits for its
+  // contract; the booking's other payments don't.
+  const waits = !!paper && !paper.contract && !paper.confirmed && !booking.underway && live.some(isLead);
+  const next = paymentOrder(booking.payments).find(
+    (p) => !(waits && p.kind === "retainer") && p.url && (!DAY.test(p.dueAt ?? "") || (p.dueAt ?? "") <= soon),
+  );
+  if (!next?.url) return undefined;
+  const amount = next.amountCents === undefined ? "" : `, ${formatDollars(next.amountCents)},`;
+  const what = `${next.label}${amount}`;
+  const due = dueSentence(what, next.dueAt, today);
+  return {
+    title: due && (next.dueAt ?? "") < today ? "A payment is overdue" : "Your next payment",
+    detail: [due ?? `${what} is ready to pay.`, paymentLine].filter(Boolean).join(" "),
+    action: { label: "Pay the invoice", href: next.url, external: true },
+  };
 }
