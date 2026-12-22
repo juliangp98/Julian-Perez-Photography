@@ -5,7 +5,7 @@ import { formKey } from "@/lib/form-key";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
 import { getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { questionnaireOutstanding } from "@/lib/next-step";
-import { sampleGalleryFor } from "@/lib/services-data";
+import { sampleGalleryFor, serviceUrl } from "@/lib/services-data";
 import { emailMoney, moneyTokens } from "@/lib/email/money-tokens";
 import { heldUntil } from "@/lib/email/send-effects";
 import type { ClientRecordFull } from "@/lib/clients";
@@ -100,6 +100,8 @@ export async function emailTokens(
     // Booking terms: a gallery of the work (Studio's sample gallery, else the
     // service's portfolio page), the retainer, and the date hold that's running.
     sampleGalleryUrl: sampleGalleryFor(service, portfolios),
+    // The service's own page, where its packages and prices are.
+    packagesUrl: service && !service.hidden ? serviceUrl(service.slug) : undefined,
     retainerPercent:
       service?.retainerPercent != null ? String(service.retainerPercent) : undefined,
     holdUntil: hold ? formatHumanDate(hold.until) : undefined,

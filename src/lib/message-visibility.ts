@@ -175,6 +175,20 @@ export function peopleNotices(
   };
 }
 
+// The templates for the client's eyes alone (a surprise proposal's plan). An
+// email goes to the client, the partner and the Cc list, so with a partner on
+// file or anyone in Cc the send refuses one, and Compose leaves it out while
+// there's a partner. It goes under its own subject, never the thread's, which
+// may name the shoot. One already sent stays out of a partner's portal, and
+// out of what the drafter reads for an email others get too.
+const CLIENT_ALONE: readonly string[] = ["surprise-plan"];
+export const clientAlone = (templateId?: string | null): boolean => !!templateId && CLIENT_ALONE.includes(templateId);
+export const CLIENT_ALONE_REFUSAL = {
+  people:
+    "That email is for the client alone. Take everyone off Cc, and leave the partner's email off this project until after the day.",
+  subject: "That email needs its own subject. Turn on New subject first.",
+} as const;
+
 // Who of the couple reads the portal (their role on the row's session), with
 // the people notices.
 export type PortalReader = { as: "client" | "partner"; notices: PeopleNotices };
@@ -190,15 +204,17 @@ export type PortalReader = { as: "client" | "partner"; notices: PeopleNotices };
 // the client's own, from the partner's (it's the client's to the studio),
 // and any answer from an address a notice went to, from whoever else reads,
 // so the answer stays its writer's whichever role they have on the session
-// it landed on. An old filed message with no recipient recorded stays hidden
+// it landed on. An email for the client alone (clientAlone) stays out of the
+// partner's. An old filed message with no recipient recorded stays hidden
 // rather than guessed.
 export function visibleToClient(
-  m: Sender & Pick<ClientMessage, "status"> & Recipients & Partial<Pick<ClientMessage, "inReplyTo" | "subject">>,
+  m: Sender & Pick<ClientMessage, "status"> & Recipients & Partial<Pick<ClientMessage, "inReplyTo" | "subject" | "template">>,
   people: PeopleFor,
   reader?: PortalReader,
 ): boolean {
   const p = peopleAt(people, m);
   if (!CLIENT_VISIBLE.includes(m.status) || OWNER_ONLY_KINDS.includes(m.kind)) return false;
+  if (reader?.as === "partner" && clientAlone(m.template)) return false;
   if (m.direction === "out") return !FILED_OUT_KINDS.includes(m.kind) || reachedCouple(m, p);
   const who = personFor(m.fromAddr, p);
   const shown = who === "client" || who === "partner" || (who === "cc" && reachedCouple(m, p));
