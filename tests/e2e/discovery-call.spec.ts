@@ -393,13 +393,15 @@ test("the summary is drafted from the notes, updates apply when accepted, and sa
   await expect(suggestion.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
 
   await page.getByRole("button", { name: "Save summary" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "The call is marked held" })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "The call is marked held" })).toContainText(
+    "Saved. The call is marked held, and a follow-up is set to send the recap, or the contract and invoice.",
+  );
 
   await page.goto(`/admin/projects/${p.id}?tab=details`);
   await expect(page.locator("#project-status")).toHaveValue("in-conversation");
   await expect(page.locator("#a-guests")).toHaveValue("150");
   // A follow-up to send the recap, tomorrow.
-  await expect(page.getByText(/: Send the recap and proposal$/)).toBeVisible();
+  await expect(page.getByText(/: Send the recap, or the contract and invoice$/)).toBeVisible();
 });
 
 test("saving the summary again changes only the summary", async ({ adminRequest }) => {

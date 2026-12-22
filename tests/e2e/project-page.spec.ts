@@ -69,15 +69,15 @@ const own = (type: string, more: Record<string, string> = {}): Record<string, st
   ...more,
 });
 
-test("stages: ten in all, passing over a call and a proposal the project never had", () => {
+test("stages: ten in all, passing over a call and a quote the project never had", () => {
   const fresh = stagesFor({ status: "new-inquiry" });
   expect(fresh.stages).toHaveLength(10);
   expect(fresh).toMatchObject({ step: 1, closed: false });
   expect(fresh.stages[0]).toMatchObject({ label: "Inquiry", state: "current" });
-  // Still to come, the call and the proposal stay on the path.
+  // Still to come, the call and the quote stay on the path.
   expect(stagesFor({ status: "responded" }).stages).toHaveLength(10);
 
-  // Booked straight from the inquiry: no call, no proposal.
+  // Booked straight from the inquiry: no call, no quote.
   const direct = stagesFor({ status: "booked", statusHistory: [{ status: "new-inquiry" }, { status: "booked" }] });
   expect(direct.stages.map((s) => s.label)).toEqual([
     "Inquiry",
@@ -116,7 +116,7 @@ test("stages: ten in all, passing over a call and a proposal the project never h
     ],
   });
   expect(lost).toMatchObject({ closed: true, step: 3 });
-  expect(lost.stages[2]).toMatchObject({ label: "Proposal", state: "current" });
+  expect(lost.stages[2]).toMatchObject({ label: "Quote", state: "current" });
 });
 
 test("next step: one per stage, from the inquiry to the referral", () => {
@@ -148,24 +148,39 @@ test("next step: one per stage, from the inquiry to the referral", () => {
   expect(next({ status: "in-conversation", documents: [own("proposal")], calls: { discovery: { notes: "Vineyard." } } }).title).toBe(
     "Save the call summary",
   );
-  // A call already held (set back to Responded by hand) goes on to the proposal.
+  // A call already held (set back to Responded by hand) goes on to the
+  // contract and invoice.
   expect(
-    next({ status: "responded", calls: { discovery: { notes: "Loves the vineyard.", heldAt: "2026-11-20T15:00:00Z" } } })
-      .title,
-  ).toBe("Add the proposal link");
+    next({ status: "responded", calls: { discovery: { notes: "Loves the vineyard.", heldAt: "2026-11-20T15:00:00Z" } } }),
+  ).toMatchObject({ title: "Add the contract and invoice", detail: "Or send the recap first, with a package and price." });
 
-  // The proposal: its link first, then the email that fits.
-  expect(next({ status: "in-conversation" })).toMatchObject({
-    title: "Add the proposal link",
-    action: { href: tab("links") },
+  // With no proposal link: the contract and invoice, or a package and price
+  // first, by the recap after a held call and by the quote without one.
+  expect(next({ status: "in-conversation", calls: { discovery: { heldAt: "2026-11-20T15:00:00Z" } } })).toMatchObject({
+    title: "Add the contract and invoice",
+    detail: "Or send the recap first, with a package and price.",
+    action: { label: "Add a link", href: tab("links") },
   });
+  expect(next({ status: "in-conversation" })).toMatchObject({
+    title: "Add the contract and invoice",
+    detail: "Or send a quote first, with a package and price.",
+    action: { label: "Add a link", href: tab("links") },
+  });
+  // Booked and welcomed, then set back to a lead by hand: the paperwork it
+  // has isn't asked for again.
+  expect(
+    next({ status: "in-conversation", documents: [own("contract"), own("invoice", { paidAt: "2026-11-01" })] }, sent("booking-welcome")),
+  ).toMatchObject({ title: "Check the status" });
+  // With one, the email that carries it is the step.
   const proposal = [own("proposal")];
   expect(
-    next({ status: "in-conversation", documents: proposal, calls: { discovery: { heldAt: "2026-11-20T15:00:00Z" } } })
-      .action?.href,
-  ).toBe(compose("discovery-recap"));
+    next({ status: "in-conversation", documents: proposal, calls: { discovery: { heldAt: "2026-11-20T15:00:00Z" } } }),
+  ).toMatchObject({ title: "Send the recap and proposal", action: { href: compose("discovery-recap") } });
   // In conversation with no call held (moved there by hand): the proposal email.
-  expect(next({ status: "in-conversation", documents: proposal }).action?.href).toBe(compose("proposal"));
+  expect(next({ status: "in-conversation", documents: proposal })).toMatchObject({
+    title: "Send the proposal",
+    action: { href: compose("proposal") },
+  });
 
   // Waiting on an answer, with what to do meanwhile.
   const proposed = sent("proposal");
@@ -173,11 +188,16 @@ test("next step: one per stage, from the inquiry to the referral", () => {
     title: "Waiting on Avery's answer",
     action: { href: tab("links") },
   });
-  // Set to Proposal sent by hand, or the email bounced: it hasn't reached them.
+  // Set to Quote sent by hand, or the email bounced: it hasn't reached them.
   expect(next({ status: "proposal-sent", documents: proposal }).action?.href).toBe(compose("proposal"));
-  expect(next({ status: "proposal-sent", followUpAt: TODAY }, proposed).action?.href).toBe(
-    compose("proposal-follow-up"),
-  );
+  expect(next({ status: "proposal-sent" })).toMatchObject({
+    title: "Add the contract and invoice",
+    action: { href: tab("links") },
+  });
+  expect(next({ status: "proposal-sent", followUpAt: TODAY }, proposed)).toMatchObject({
+    title: "Follow up on the quote",
+    action: { href: compose("proposal-follow-up") },
+  });
   expect(next({ status: "proposal-sent", holdUntil: "2026-11-20" }, proposed)).toMatchObject({
     title: "The date hold ended",
     detail: "It ran until November 20, 2026. Follow up, or let the date go.",
@@ -604,6 +624,58 @@ test("next step: a held email from the client comes before answering, until it's
   expect(next({ ...closed("2026-11-24T18:00:00Z"), ...waiting }).title).toBe("Closed as lost");
 });
 
+test("next step: a contract at any lead status goes to the invoice, then to sending the two", () => {
+  for (const status of ["new-inquiry", "responded", "in-conversation", "proposal-sent"]) {
+    expect(next({ status, documents: [own("contract")] }), status).toMatchObject({
+      title: "Add the invoice",
+      action: { href: tab("links") },
+    });
+    expect(next({ status, documents: [own("contract"), own("invoice")] }), status).toMatchObject({
+      title: "Send the contract and retainer",
+      action: { href: compose("contract-deposit") },
+    });
+  }
+});
+
+test("next step: a booking's session at a lead status reads as a project of its own does", () => {
+  const booking = {
+    label: "Avery's bookings",
+    welcomedOn: false,
+    anyWelcome: false,
+    covered: false,
+    invoiced: false,
+    review: { session: false },
+  } as NonNullable<NextStepContext["booking"]>;
+  const calls = { discovery: { heldAt: "2026-11-20T15:00:00Z" } };
+  for (const p of [
+    { status: "responded", calls },
+    { status: "in-conversation" },
+    { status: "in-conversation", calls },
+    { status: "proposal-sent" },
+    { status: "in-conversation", documents: [own("proposal")] },
+  ]) {
+    expect(next(p, ctx({ booking })), p.status).toEqual(next(p));
+  }
+});
+
+test("sent templates: an email or a log line in a renamed template's earlier words still counts", () => {
+  const out = (subject: string) => sentTemplates([{ direction: "out", subject, wentOut: true }], []);
+  expect(out("Your proposal for Avery's Wedding").has("proposal")).toBe(true);
+  expect(out("Following up on your proposal").has("proposal-follow-up")).toBe(true);
+  expect(out("Your quote for Avery's Wedding").has("proposal")).toBe(true);
+  expect(out("Following up on your quote").has("proposal-follow-up")).toBe(true);
+  for (const [note, id] of [
+    ["Recap and proposal (after the call) sent", "discovery-recap"],
+    ["Recap and proposal (after the call) noted as sent", "discovery-recap"],
+    ["Proposal (no call) sent", "proposal"],
+    ["Proposal (no call) noted as sent", "proposal"],
+    ["Proposal follow-up noted as sent", "proposal-follow-up"],
+    ["Quote (no call) noted as sent", "proposal"],
+  ]) {
+    expect(sentTemplates([], [{ note }]).has(id), note).toBe(true);
+  }
+});
+
 test("next step: a stage email can be noted as sent another way, and a message as handled", () => {
   // The step names the template it sends, unless it's one that repeats.
   expect(next({ status: "contract-signed" }).once).toBe("booking-welcome");
@@ -757,6 +829,38 @@ test("tabs: each shows its part, and a Compose link with no tab opens Messages",
   await expect(active()).toHaveText("Overview");
 });
 
+test("a proposal is optional on the page: the Quote card names its link only when there is one, and Links starts on Contract", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "optional");
+  await patchProject(p.id, { status: "in-conversation" });
+  await page.goto(p.page);
+  await expect(page.getByRole("heading", { name: "Quote", exact: true })).toBeVisible();
+  await expect(page.getByText("No hold running")).toBeVisible();
+  await expect(page.getByText("Proposal link")).toHaveCount(0);
+
+  await page.goto(`${p.page}?tab=links`);
+  const links = page.locator("#links");
+  await expect(
+    links.getByText(
+      "Nothing here yet. Add the contract, invoice, highlights or gallery link below and the client finds it in their portal.",
+    ),
+  ).toBeVisible();
+  const kind = links.getByLabel("Kind");
+  await expect(kind).toHaveValue("contract");
+  await expect(kind.getByRole("option").first()).toHaveText("Contract");
+  await expect(kind.getByRole("option", { name: "Proposal", exact: true })).toHaveCount(1);
+
+  await patchProject(p.id, {
+    documents: [{ id: "pr", type: "proposal", label: "Our proposal", url: "https://links.example.com/pr", uploadedBy: "julian" }],
+  });
+  await page.goto(p.page);
+  await expect(page.getByText("Proposal link")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Our proposal" }).first()).toBeVisible();
+});
+
 test("status: a pick waits for Save, then moves the tracker; closing asks first and clears the follow-up", async ({
   adminRequest,
   adminPage: page,
@@ -772,7 +876,7 @@ test("status: a pick waits for Save, then moves the tracker; closing asks first 
   await page.getByRole("button", { name: "Save status" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
   await expect(page.getByText("Step 2 of 10: Call", { exact: true })).toBeVisible();
-  await expect(nextStep(page)).toContainText("Add the proposal link");
+  await expect(nextStep(page)).toContainText("Add the contract and invoice");
   const moved = (await readProject(p.id, "status, status_history")) as {
     status: string;
     status_history: { status?: string; note?: string; changedAt?: string }[];
@@ -1239,22 +1343,22 @@ test("Already sent moves the project on as the email would, and Mark handled set
   await expect(nextStep(page)).toContainText("Send the proposal");
   await nextStep(page).getByRole("button", { name: "Already sent" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toBeVisible();
-  // The proposal moved the project to Proposal sent, as sending it would have.
-  await expect(page.getByText(/^Step \d+ of \d+: Proposal$/)).toBeVisible();
+  // The quote moved the project to Quote sent, as sending it would have.
+  await expect(page.getByText(/^Step \d+ of \d+: Quote$/)).toBeVisible();
   await expect(nextStep(page)).toContainText("Waiting on E2E's answer");
   const moved = (await readProject(p.id, "status, status_history")) as {
     status: string;
     status_history: { status?: string; note?: string }[];
   };
   expect(moved.status).toBe("proposal-sent");
-  expect(moved.status_history.at(-1)).toMatchObject({ status: "proposal-sent", note: "Proposal (no call) noted as sent" });
+  expect(moved.status_history.at(-1)).toMatchObject({ status: "proposal-sent", note: "Quote (no call) noted as sent" });
   // The follow-up the proposal sets, as sending it would have.
   expect((await readProject(p.id, "follow_up_at")).follow_up_at).toBe(shiftDay(studioToday(), { days: 6 }));
   // The email left in Compose went another way: nothing is kept, so the
   // Messages tab starts the bar closed, and Compose opens afresh.
   const tabs = page.getByRole("navigation", { name: "Project" });
   await tabs.getByRole("link", { name: "Overview" }).click();
-  await expect(page.getByRole("heading", { name: "Proposal", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Quote", exact: true })).toBeVisible();
   await tabs.getByRole("link", { name: "Messages" }).click();
   await expect(composeToggle(page)).toHaveAttribute("aria-expanded", "false");
   await openComposeBar(page);
@@ -1310,7 +1414,7 @@ test("compose: a template picked brings back its unsent email, and sending anoth
   await openComposeBar(page);
   const body = await emailBody(page);
   await template.selectOption("proposal");
-  await expect.poll(bodyText).toContain("As promised, here's everything for");
+  await expect.poll(bodyText).toContain("As promised, here are the details for");
   await writeRich(body, "Hi,\n\nThe proposal, in my words.\n\nJulian");
 
   // Looking at another template shows its fill; picking Proposal again

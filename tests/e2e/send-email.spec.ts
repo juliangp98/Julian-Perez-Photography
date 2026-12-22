@@ -133,7 +133,7 @@ test("send-email: an inquiry reply moves the project on and sets a follow-up", a
   });
 
   // Sending it again changes nothing that already moved; a recap after the
-  // call moves the project to Proposal sent.
+  // call moves the project to Quote sent.
   expect((await (await send(request, p.id, "inquiry-reply")).json()).moved.status).toBeUndefined();
   const recap = await (await send(request, p.id, "discovery-recap")).json();
   expect(recap.moved.status).toBe("proposal-sent");
@@ -142,7 +142,39 @@ test("send-email: an inquiry reply moves the project on and sets a follow-up", a
 
   await page.goto(`/admin/projects/${p.id}`);
   await expect(page.locator("#project-status")).toHaveValue("proposal-sent");
-  await expect(page.getByText(`${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}: Follow up on the proposal`)).toBeVisible();
+  await expect(page.getByText(`${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}: Follow up on the quote`)).toBeVisible();
+});
+
+test("compose: the recap sends with no proposal link, and the client reads that the quote is in their email", async ({
+  adminRequest: request,
+  adminPage: page,
+  portalPage,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(request, "no proposal");
+  await patchProject(p.id, { status: "in-conversation" });
+
+  await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
+  const body = await editor(page, "Email body");
+  await expect.poll(() => richText(body)).toContain("holding it for you");
+  const text = await richText(body);
+  expect(text).not.toContain("proposalUrl");
+  expect(text).not.toContain("Here's everything in full");
+  await fillPrompts(body);
+  const subject = page.getByRole("textbox", { name: "Subject" });
+  await subject.fill((await subject.inputValue()).replace(/\[[^\[\]\n]{1,200}\]/g, "filled in"));
+  await page.getByRole("button", { name: "Send to client" }).click();
+  const confirmation = page.getByRole("status").filter({ hasText: "Sent to the client." });
+  await expect(confirmation).toContainText("Now Quote sent.", SEND_WAIT);
+  await expect(confirmation).toContainText(
+    `Follow-up on ${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}: Follow up on the quote.`,
+  );
+  expect(sentTo(await fakes.calls("resend"), p.email)).toHaveLength(1);
+
+  const client = await portalPage(p.email);
+  await client.goto(`/portal/projects/${p.id}`);
+  await expect(client.getByRole("region", { name: "Your next step" })).toContainText("Your quote is in your email");
 });
 
 test("send-email: a 'not available' email archives the project and clears its follow-up and hold", async ({
@@ -276,7 +308,7 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   // What sending does to this project: the hold is already running, so none starts.
   await expect(
     page.getByText(
-      `Sending this moves the project to Proposal sent and sets a follow-up for ${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}.`,
+      `Sending this moves the project to Quote sent and sets a follow-up for ${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}.`,
     ),
   ).toBeVisible();
 
@@ -292,9 +324,9 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   await subject.fill((await subject.inputValue()).replace(/\[[^\[\]\n]{1,200}\]/g, "filled in"));
   await page.getByRole("button", { name: "Send to client" }).click();
   const confirmation = page.getByRole("status").filter({ hasText: "Sent to the client." });
-  await expect(confirmation).toContainText("Now Proposal sent.", SEND_WAIT);
+  await expect(confirmation).toContainText("Now Quote sent.", SEND_WAIT);
   await expect(confirmation).toContainText(
-    `Follow-up on ${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}: Follow up on the proposal.`,
+    `Follow-up on ${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}: Follow up on the quote.`,
   );
   // The running hold is kept, and the client sees it.
   await expect(confirmation).not.toContainText("Date held until");

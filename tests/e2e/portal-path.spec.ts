@@ -90,7 +90,11 @@ test("client next step: one per stage, from booking the call to the review", () 
     title: "I'll be in touch soon",
     detail: "I read every inquiry and reply myself.",
   });
-  expect(step({ status: "in-conversation" })?.title).toBe("Your proposal is on its way");
+  // Talked, with no proposal on the project: what happens when they're ready.
+  const whenReady = "When you're ready to book, I'll send your contract and the invoice for the retainer.";
+  expect(step({ status: "in-conversation" })).toEqual({ title: "We're working out the details", detail: whenReady });
+  // The contract already on the project isn't promised again.
+  expect(step({ status: "in-conversation", documents: [own("contract")] })?.detail ?? "").not.toContain("I'll send your contract");
   // A proposal sent without a call: ready, not a call to book.
   expect(step({ status: "responded", documents: [own("proposal")] })).toMatchObject({
     title: "Your proposal is ready",
@@ -108,15 +112,22 @@ test("client next step: one per stage, from booking the call to the review", () 
     detail: "I'm holding your date until December 2, 2026.",
     action: { label: "View your proposal", href: "https://links.example.com/proposal" },
   });
-  // Sent with its link in the email itself: it's in their email.
+  // Sent with no proposal link on the project: the quote is in their email.
   expect(step({ status: "proposal-sent", proposalSent: true }, ctx({ holdUntil: "2026-12-02" }))).toEqual({
-    title: "Your proposal is in your email",
+    title: "Your quote is in your email",
     detail: "I'm holding your date until December 2, 2026.",
   });
   // A proposal the client uploaded isn't Julian's.
   expect(step({ status: "proposal-sent", documents: [own("proposal", { uploadedBy: "client" })] })?.title).toBe(
-    "Your proposal is on its way",
+    "We're working out the details",
   );
+  // Set to Quote sent by hand, nothing emailed and no link: the held line
+  // comes first.
+  expect(step({ status: "proposal-sent" }, ctx({ holdUntil: "2026-12-02" }))).toEqual({
+    title: "We're working out the details",
+    detail: `I'm holding your date until December 2, 2026. ${whenReady}`,
+  });
+  expect(step({ status: "proposal-sent" })).toEqual({ title: "We're working out the details", detail: whenReady });
 
   // Reserving the date: the contract, then the retainer, with how to pay.
   expect(
