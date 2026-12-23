@@ -301,9 +301,9 @@ test.describe("the daily run against the test store", () => {
         sentAt: new Date(Date.now() - (10 - i) * 60_000).toISOString(),
       });
     }
-    // Other projects' sent mail over 900 characters, for the voice samples.
+    // Another client's sent mail over 900 characters, for the voice samples.
     const other = await newProject(adminRequest, "Draft voice source");
-    for (let i = 0; i < 3; i++) await addMessage(other.id, { direction: "out", body: long(`VOICE${i}`, 2000) });
+    for (let i = 0; i < 3; i++) await addMessage(other.id, { direction: "out", toAddr: other.email, body: long(`voice${i}`, 2000) });
 
     const probes = (await fakes.calls("ai")).length;
     await fakes.script({ tooLarge: ["openai/gpt-oss-120b"], replies: ["Subject: A note\n\nHi,\n\nThanks for the details.\n\nJulian"] });
@@ -380,6 +380,9 @@ test.describe("the daily run against the test store", () => {
       expect(sent).toMatch(/After the retainer, that leaves:\n(- Payment \d+ x+: \$999,999\.99, due September 25, 2099\n)+- \[\d+ more payments\]\n/);
       expect(sent).not.toContain("square.example.com");
       expect(sent).toContain("- Booking total: $999,999.99");
+      // However full, it keeps some of one example, and the conversation.
+      expect(sent).toContain("<example 1>");
+      expect(sent).toMatch(/M7 a long line of text/);
       // This template lists none, so they're a fact, whole ones and a count.
       expect(sent).toMatch(/- Add-ons: (Add-on \d+ x+ \(\$\d+ y+\); )+and \d+ more\n/);
       expect(sent).not.toContain("nnnnn");
