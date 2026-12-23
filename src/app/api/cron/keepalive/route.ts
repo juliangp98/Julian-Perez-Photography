@@ -8,12 +8,14 @@
 // since the last complete pass (30 on the first run), fill in from that walk
 // the Message-IDs of site sends and alerts whose delivery event never
 // arrived (so later mail threads under them), email the owner the day's
-// Today list (once a studio day, on days with something on it), and re-check
-// the AI models against the provider's catalogue. Each stage after the ping
-// has its own try, so one failing never stops the rest; the JSON reports what
-// each did. The Gmail stage keeps to its own budget (120 seconds), well
-// inside the 300 seconds fluid compute gives a function, so no maxDuration is
-// set here.
+// Today list (once a studio day, on days with something on it), re-check the
+// AI models against the provider's catalogue, and look for stored files no
+// project uses, which are reported once and, when that is turned on, deleted
+// (src/lib/file-sweep.ts). Each stage after the ping has its own try, so one
+// failing never stops the rest; the JSON reports what each did. The Gmail
+// stage keeps to its own budget (120 seconds), and the file cleanup starts no
+// work later than 240 seconds into the job, inside the 300 seconds fluid
+// compute gives a function, so no maxDuration is set here.
 
 export const runtime = "nodejs";
 // Every run must reach Postgres to count as activity.
@@ -28,8 +30,10 @@ import { SITE_URL } from "@/lib/site-settings-data";
 import { bearerMatches } from "@/lib/secret-match";
 import { sendMorningEmail } from "@/lib/morning-email";
 import { aiEnabled, refreshAiModels } from "@/lib/ai/ai";
+import { sweepStoredFiles } from "@/lib/file-sweep-store";
 
 export async function GET(req: Request) {
+  const startedAt = Date.now();
   // Vercel sends `Authorization: Bearer $CRON_SECRET`. Without a secret the
   // route only runs outside production, so a misconfigured deploy can't be
   // triggered by anyone.
@@ -118,5 +122,8 @@ export async function GET(req: Request) {
       });
     }
   }
-  return NextResponse.json({ ok: true, count, settled, gmail, ownerIds, morning, models });
+  // The stored files no project uses, last, so it takes only the time the rest
+  // left. Its try is its own: it reports a failure and answers "failed".
+  const files = await sweepStoredFiles(startedAt);
+  return NextResponse.json({ ok: true, count, settled, gmail, ownerIds, morning, models, files });
 }

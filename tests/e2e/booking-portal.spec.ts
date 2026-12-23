@@ -26,7 +26,7 @@ import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 import type { BookingPayment } from "../../src/lib/bookings";
 import { formatEventDate, formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
-import { fileHref } from "../../src/lib/uploads";
+import { fileHref, projectUploadFolder } from "../../src/lib/uploads";
 import { CLIENT_STATUS_CLIENT_LABEL } from "../../src/lib/client-status";
 import { BOOKING_PLANS, LINK_WORDS, paymentMethodLabel } from "../../src/lib/labels";
 import { serviceTitle } from "../../src/lib/services-data";
@@ -575,17 +575,25 @@ test.describe("a booking's page in the portal", () => {
     expect((await readProject(c.engagement.id, "guest_count")).guest_count).toBe(40);
     expect((await readProject(c.wedding.id, "guest_count")).guest_count).toBeNull();
 
-    // A file uploaded in its section is linked to it alone.
+    // A file uploaded in a session's section goes to that session's folder,
+    // and is linked to it alone.
     await answerUploads(page);
-    const attached = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/portal/attach-document");
-    const upload = region(page, `Upload a document for ${c.wedding.name}`);
-    await upload
-      .locator('input[type="file"]')
-      .setInputFiles({ name: "venue floor plan.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 e2e plan") });
-    expect((await attached).postDataJSON()).toMatchObject({ projectId: c.wedding.id });
-    await expect(upload.getByText("Uploaded!")).toBeVisible();
-    expect(await documentLabels(c.wedding.id)).toContain("venue floor plan.pdf");
-    expect(await documentLabels(c.engagement.id)).not.toContain("venue floor plan.pdf");
+    for (const [s, other, name] of [
+      [c.wedding, c.engagement, "venue floor plan.pdf"],
+      [c.engagement, c.wedding, "trail map.pdf"],
+    ] as const) {
+      const attached = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/portal/attach-document");
+      const upload = region(page, `Upload a document for ${s.name}`);
+      await upload
+        .locator('input[type="file"]')
+        .setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 e2e plan") });
+      const sent = (await attached).postDataJSON() as { projectId: string; url: string };
+      expect(sent.projectId).toBe(s.id);
+      expect(new URL(sent.url).pathname.startsWith(`/${projectUploadFolder(s.id)}`), sent.url).toBe(true);
+      await expect(upload.getByText("Uploaded!")).toBeVisible();
+      expect(await documentLabels(s.id)).toContain(name);
+      expect(await documentLabels(other.id)).not.toContain(name);
+    }
   });
 
   test("the review is asked only in the review session's section; a session done before the others looks forward to the current one", async ({

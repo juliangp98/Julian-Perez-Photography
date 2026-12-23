@@ -18,3 +18,15 @@ export function uniqueFile(prefix: string, name: string): string {
   const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   return `https://${BLOB_STORE_HOST}/${prefix}${tag}-${name}`;
 }
+
+const SUFFIX_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+// A random part as Blob adds to a stored file's name: 30 letters and digits.
+export const blobSuffix = () =>
+  Array.from({ length: 30 }, () => SUFFIX_CHARS[Math.floor(Math.random() * SUFFIX_CHARS.length)]).join("");
+
+// A file address under `prefix` as Blob makes one, its random part before the
+// extension, which the file cleanup tells a file by. `name` has an extension.
+export function suffixedFile(prefix: string, name: string): string {
+  return `https://${BLOB_STORE_HOST}/${prefix}${name.replace(/\.[^.]*$/, (ext) => `-${blobSuffix()}${ext}`)}`;
+}

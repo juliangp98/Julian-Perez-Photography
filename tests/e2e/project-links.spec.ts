@@ -4,7 +4,7 @@ import { test, expect, hasTestStore } from "./support/fixtures";
 import { newProject as createProject, patchProject, readProject } from "./support/test-store";
 import { uniqueFile } from "./support/blob";
 import { editor, richLinks } from "./support/rich-text";
-import { fileHref } from "../../src/lib/uploads";
+import { fileHref, projectUploadFolder } from "../../src/lib/uploads";
 
 // Links and files on a project: the proposal, contract, invoice, highlights and
 // gallery links Julian adds from the admin, and the files a client uploads. The
@@ -46,12 +46,17 @@ test("admin update: a link must be a web address, of a kind Julian can add", asy
   }
 });
 
-test("admin update: accepts an add when authenticated, and refuses a change to, or removal of, an entry nobody lists", async ({
+test("admin update: an add needs a project that's there, and a change or removal an entry it lists", async ({
   adminRequest: request,
 }) => {
-  // No project has this id, so nothing changes, but the route accepts each shape.
+  // No project has this id.
+  const added = await request.post("/api/admin/update", {
+    data: { id: "p1", addDocument: { type: "invoice", label: "Retainer", url: link("invoice"), dueAt: "2027-06-01" } },
+  });
+  expect(added.status()).toBe(404);
+  expect((await added.json()).error).toBe("That project wasn't found.");
+  // A field's edit changes nothing either, but the route accepts each shape.
   for (const change of [
-    { addDocument: { type: "invoice", label: "Retainer", url: link("invoice"), dueAt: "2027-06-01" } },
     { fields: { paymentMethod: "zelle" } },
     { fields: { paymentMethod: "" } },
   ]) {
@@ -325,8 +330,8 @@ test("portal: a client can upload a timeline, never a contract", async ({
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "upload");
   const portal = await portalRequest(p.email);
-  // An upload of its own in the site's store: entries are shared across the test store.
-  const file = uniqueFile("portal/", "day-of.pdf");
+  // An upload of its own in the project's folder: entries are shared across the test store.
+  const file = uniqueFile(projectUploadFolder(p.id), "day-of.pdf");
   const attach = (type: string) =>
     portal.post("/api/portal/attach-document", {
       data: { projectId: p.id, url: file, label: "Day-of timeline.pdf", type },

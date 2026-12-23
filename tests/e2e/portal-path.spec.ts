@@ -33,7 +33,7 @@ import {
 } from "../../src/lib/next-step";
 import { shootPassed } from "../../src/lib/shoot-passed";
 import { portalReturnPath } from "../../src/lib/auth";
-import { fileHref, fileKey } from "../../src/lib/uploads";
+import { fileHref, fileKey, projectUploadFolder } from "../../src/lib/uploads";
 import { planningCallFor, thankYouCalls } from "../../src/lib/project-links";
 import { serviceTitle } from "../../src/lib/services-data";
 import { LINK_WORDS } from "../../src/lib/labels";
@@ -1032,7 +1032,7 @@ test("the owner is emailed when a client starts a project or uploads a file", as
   const attached = await client.post("/api/portal/attach-document", {
     data: {
       projectId: p.id,
-      url: uniqueFile("portal/", "floor-plan.pdf"),
+      url: uniqueFile(projectUploadFolder(p.id), "floor-plan.pdf"),
       label: "Floor plan.pdf",
       type: "other",
     },
@@ -1183,7 +1183,7 @@ test.describe("the partner and the Cc list in the portal", () => {
     const p = await newProject(adminRequest, "partner upload", { partner: { email: partner, name: "Sam Lane" } });
     const asPartner = await portalRequest(partner);
     const attached = await asPartner.post("/api/portal/attach-document", {
-      data: { projectId: p.id, url: uniqueFile("portal/", "seating.pdf"), label: "Seating.pdf", type: "other" },
+      data: { projectId: p.id, url: uniqueFile(projectUploadFolder(p.id), "seating.pdf"), label: "Seating.pdf", type: "other" },
     });
     expect(attached.status()).toBe(200);
     const alert = sentTo(await fakes.calls("resend"), OWNER).at(-1);

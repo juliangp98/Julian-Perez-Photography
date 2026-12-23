@@ -49,16 +49,16 @@ export const SETTINGS: Setting[] = [
   // Other services
   { area: "Other services", name: "GOOGLE_PLACES_API_KEY", purpose: "Live Google reviews and address autocomplete.", without: "Reviews fall back to the ones in site settings; address fields are plain text." },
   { area: "Other services", name: "GOOGLE_PLACE_ID", purpose: "The Google Business listing for reviews.", without: "No live reviews." },
-  { area: "Other services", name: "CRON_SECRET", purpose: "Authorizes the daily cron (keep-alive, delivery check, morning email, AI model check).", without: "In production the cron refuses to run.", neededInProd: true },
+  { area: "Other services", name: "CRON_SECRET", purpose: "Authorizes the daily cron (keep-alive, delivery check, morning email, AI model check, file cleanup).", without: "In production the cron refuses to run.", neededInProd: true },
   { area: "Other services", name: "NEXT_PUBLIC_SENTRY_DSN", purpose: "Error reporting.", without: "Errors aren't reported anywhere." },
   { area: "Other services", name: "SENTRY_DEV", purpose: "Set to 1 to report errors from a local dev server.", without: "" },
   { area: "Other services", name: "NEXT_PUBLIC_SENTRY_DEV", purpose: "Set to 1 to report browser errors from a local dev server.", without: "" },
   // Stand-ins for tests
   { area: "Tests", name: "RESEND_BASE_URL", purpose: "Points Resend at the e2e fake provider. Never set in production.", without: "" },
   { area: "Tests", name: "TWILIO_BASE_URL", purpose: "Points Twilio at the e2e fake provider. Never set in production.", without: "" },
-  { area: "Tests", name: "VERCEL_BLOB_API_URL", purpose: "Points Vercel Blob at the e2e fake provider, file reads too (test-only). Never set in production.", without: "" },
+  { area: "Tests", name: "VERCEL_BLOB_API_URL", purpose: "Points Vercel Blob at the e2e fake provider, file reads too (test-only), and lets the daily file cleanup run off the live site. Never set in production.", without: "" },
   { area: "Tests", name: "NEXT_PUBLIC_SENTRY_OFF", purpose: "Turns Sentry off for the e2e suite. Never set in production.", without: "" },
-  { area: "Tests", name: "APP_SETTINGS_PREFIX", purpose: "Starts every key the site keeps in app_settings (the AI model choice, the morning email's day, the Gmail check's marker, the owner notices), so each e2e run against the shared test store keeps its own. Never set in production.", without: "" },
+  { area: "Tests", name: "APP_SETTINGS_PREFIX", purpose: "Starts every key the site keeps in app_settings (the AI model choice, the morning email's day, the Gmail check's marker, the file cleanup's mode and notes, the owner notices), so each e2e run against the shared test store keeps its own. Never set in production.", without: "" },
 ];
 
 type Env = Record<string, string | undefined>;

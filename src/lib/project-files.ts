@@ -83,6 +83,16 @@ export function projectFiles(
   return files;
 }
 
+// The stored uploads a project's answers list, the current ones and the ones
+// held for review, each once: what goes with the project when it's deleted.
+export function answerUploads(record: FilesRecord, storeHost: string | null): string[] {
+  const files = [
+    ...answerFiles(record.serviceType, record.questionnaireSnapshot, storeHost),
+    ...answerFiles(record.questionnairePendingService, record.questionnairePending, storeHost),
+  ];
+  return [...new Set(files.map((file) => file.url))];
+}
+
 // What a file is served as when its stored type isn't one an upload may have.
 export const FALLBACK_TYPE = "application/octet-stream";
 

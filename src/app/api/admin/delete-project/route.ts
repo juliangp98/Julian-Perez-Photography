@@ -15,6 +15,10 @@
 // of it (`money`); without that it answers 409, and nothing is deleted.
 // The project is gone either way: a booking that couldn't be ended is
 // reported at warning, and the next take-out or delete ends it.
+// The uploads its questionnaire answers list, held ones included, go last
+// (deleteAnswerUploads), each only when no other project or booking holds it.
+// Anyone can send answers, so nothing in them, and no failure over them, keeps
+// a project: what's left is reported at warning and is the file cleanup's.
 
 export const runtime = "nodejs";
 
@@ -22,10 +26,12 @@ import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { blobStoreHost, discardStoredFile } from "@/lib/blob";
-import { countBookingMembers, deleteClient, documentsOf, getClientById } from "@/lib/clients";
+import { countBookingMembers, deleteClient, documentsOf, getClientById, getClientFull } from "@/lib/clients";
 import { holdsMoney } from "@/lib/booking-money";
 import { BOOKING_REFUSAL } from "@/lib/bookings";
 import { dissolveBooking, getBooking } from "@/lib/bookings-store";
+import { deleteAnswerUploads } from "@/lib/file-sweep-store";
+import { answerUploads } from "@/lib/project-files";
 import { isProjectFile, storeHostOf } from "@/lib/uploads";
 
 const ROUTE = "admin/delete-project";
@@ -71,6 +77,14 @@ export const POST = defineRoute({
         return apiError(502, "Couldn't delete the project's files, so the project is kept. Try again.");
       }
     }
+    // Read while there's still a row to read them from.
+    let uploads: string[] = [];
+    try {
+      const record = await getClientFull(projectId);
+      if (record) uploads = answerUploads(record, storeHost);
+    } catch (err) {
+      Sentry.captureException(err, { tags: { route: ROUTE, stage: "answer-files" }, level: "warning" });
+    }
     await deleteClient(projectId);
     if (booking) {
       try {
@@ -80,6 +94,7 @@ export const POST = defineRoute({
         Sentry.captureException(err, { tags: { route: ROUTE, stage: "dissolve" }, level: "warning" });
       }
     }
+    await deleteAnswerUploads(uploads, ROUTE);
     return { ok: true };
   },
 });

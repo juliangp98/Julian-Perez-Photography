@@ -21,6 +21,7 @@ export default function PortalDocumentUpload({
 }) {
   const router = useRouter();
   const [status, setStatus] = useState<Status>("idle");
+  const [error, setError] = useState("");
   // Opens on "General", the catch-all kind.
   const [kind, setKind] = useState("other");
 
@@ -56,16 +57,20 @@ export default function PortalDocumentUpload({
         ))}
       </Select>
       <UploadButton
+        projectId={projectId}
         onStart={() => setStatus("uploading")}
         onUploaded={attach}
-        onError={() => setStatus("error")}
+        onError={(words) => {
+          setError(words);
+          setStatus("error");
+        }}
       >
         Upload a document
       </UploadButton>
       <FormStatus
         state={status === "done" ? "ok" : status}
         ok="Uploaded!"
-        error="Upload failed. Try again."
+        error={error}
         className="ml-4"
       />
     </div>

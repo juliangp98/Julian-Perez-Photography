@@ -31,6 +31,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
 import {
+  PAGE_ROWS,
   countBookingMembers,
   db,
   isClientsStoreConfigured,
@@ -266,6 +267,19 @@ export async function listBookings(
     for (const row of (data as unknown as StoredBooking[] | null) ?? []) out.set(row.id, bookingRow(row, options));
   }
   return out;
+}
+
+// One page of whole booking rows, as clientRowsAfter (src/lib/clients.ts)
+// reads the projects', for the same file cleanup: every column, in id order,
+// empty past the last. A missing table is thrown like any other failure, since
+// what a booking holds is then unknown.
+export async function bookingRowsAfter(after: string | null): Promise<Record<string, unknown>[]> {
+  if (!isClientsStoreConfigured()) throw new Error("The client store isn't configured.");
+  const rows = db().from(TABLE).select("*");
+  const { data, error } = await (after ? rows.gt("id", after) : rows).order("id").limit(PAGE_ROWS);
+  if (error) throw error;
+  if (!data) throw new Error("The store answered no rows and no error.");
+  return data;
 }
 
 // The booking a project is a session of, read whole for the owner's pages

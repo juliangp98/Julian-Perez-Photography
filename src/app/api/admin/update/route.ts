@@ -17,7 +17,8 @@
 // still lists it; the answer's `file` says what happened to it, and the
 // removal stands either way. A change to, or removal of, an entry the project
 // no longer lists (removed, or moved up to its booking, since the page loaded)
-// answers 404. An add-on is added (`addAddOn`, its price in words) or taken
+// answers 404, and so does a link or file for a project that isn't there. An
+// add-on is added (`addAddOn`, its price in words) or taken
 // off (`removeAddOnId`): one with no name, or past what a project holds, is
 // refused (422), and a store without the add-ons SQL answers 503. A changed
 // client email is refused (422, nothing from that save written) when it is the
@@ -65,6 +66,7 @@ import {
   getClientFull,
   dismissToday,
   documentsOf,
+  getClientById,
   patchDocument,
   removeAddOn,
   removeDocument,
@@ -464,6 +466,9 @@ export const POST = defineRoute({
     let removed: ClientDocumentEntry | null = null;
     try {
       if (add) {
+        // Adding to a project deleted since the page loaded changes no row and
+        // reports nothing, so it's looked for first.
+        if (!(await getClientById(id))) return apiError(404, GONE);
         const { dueAt, ...entry } = add;
         await addDocument(
           id,
