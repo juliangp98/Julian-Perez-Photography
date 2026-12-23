@@ -11,7 +11,6 @@
 // notes is posted (`money`), so the route can refuse one that didn't.
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import Panel from "@/components/ui/Panel";
 import FormStatus from "@/components/ui/FormStatus";
@@ -31,7 +30,6 @@ export default function DeleteProjectButton({
   // ends it, whether it has notes, and its contract, payments and terms.
   booking?: { label: string; ends: boolean; notes: boolean; money?: BookingMoney };
 }) {
-  const router = useRouter();
   const [confirming, setConfirming] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -49,8 +47,9 @@ export default function DeleteProjectButton({
         body: JSON.stringify({ projectId, ...(money ? { money: true } : {}) }),
       });
       if (res.ok) {
-        router.push("/admin/projects");
-        router.refresh();
+        // A full load: a push with a refresh right behind it can be dropped,
+        // which leaves the deleted project's page up.
+        window.location.assign("/admin/projects");
         return;
       }
       const answer = (await res.json().catch(() => ({}))) as { error?: string };
