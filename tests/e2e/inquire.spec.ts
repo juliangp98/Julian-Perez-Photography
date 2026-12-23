@@ -659,6 +659,161 @@ test.describe("an inquiry on a booking's session", () => {
   });
 });
 
+// An inquiry about a bundle, from someone with a project already. The bundle
+// becomes the project's package only when the submit is trusted and the
+// project is an open lead with no package, outside a booking; the owner's
+// alert names it either way. A repeat's message on the thread opens with the
+// bundle, except where that would tell a partner of a surprise. What a new
+// project and a bundle's id that isn't one get is in bundle-pages.spec.ts.
+test.describe("an inquiry about a bundle, on a project the client has", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const ABOUT = "About the Maternity + Newborn bundle.";
+  const FIRST = "Our first note to you.";
+
+  let sent = 0;
+  // `request` is `keyless` for a submit with no sign-in, or the portal page's
+  // own request for one signed in as the client.
+  const inquire = (request: APIRequestContext, data: Record<string, unknown>) =>
+    request.post("/api/inquire", {
+      headers: { "x-forwarded-for": `10.248.${Math.floor(Math.random() * 250)}.${1 + (++sent % 250)}` },
+      data: { name: "Avery Lane", service: "maternity", bundle: "maternity-newborn", hp_company: "", ...data },
+    });
+  const withLink = (p: { id: string; email: string }) => ({ email: p.email, project: p.id, key: formKeyFor(p.id) });
+  const packageOf = async (id: string) => (await readProject(id, "package")).package;
+  // The inquiries on a project's thread: each one's words and status.
+  const inquiries = async (id: string) =>
+    (await readMessages(id, "kind, status, body_text")).filter((m) => m.kind === "inquiry").map((m) => [m.body_text, m.status]);
+  const alertText = async (fakes: { calls: (p: "resend") => Promise<FakeCall[]> }) =>
+    String(ownerAlert(await fakes.calls("resend"))?.body?.text);
+  // A maternity lead that came with a first message.
+  async function lead(request: APIRequestContext, tag: string, columns: Record<string, unknown> = {}, serviceType = "maternity") {
+    const p = await newProject(request, tag, { serviceType, email: stampedAddress(tag) });
+    await patchProject(p.id, { inquiry_message: FIRST, ...columns });
+    return p;
+  }
+
+  test("a lead with no package, through its link or from the client signed in, takes the bundle's name", async ({
+    adminRequest,
+    keyless,
+    portalPage,
+    fakes,
+  }) => {
+    const keyed = await lead(adminRequest, "Bundle by link");
+    expect((await inquire(keyless, { ...withLink(keyed), message: "Could we do both?" })).status()).toBe(200);
+    expect(await packageOf(keyed.id)).toBe("Maternity + Newborn");
+    expect(await inquiries(keyed.id)).toEqual([[`${ABOUT}\n\nCould we do both?`, "received"]]);
+    expect(await alertText(fakes)).toMatch(/\nBundle: {4}Maternity \+ Newborn\n/);
+    // The alert's message is their own words.
+    expect(await alertText(fakes)).toContain("\nMessage:\nCould we do both?\n");
+    expect(await alertText(fakes)).not.toContain(ABOUT);
+
+    const signed = await lead(adminRequest, "Bundle signed in");
+    const signedIn = (await portalPage(signed.email)).request;
+    expect((await inquire(signedIn, { email: signed.email, message: "Could we do both?" })).status()).toBe(200);
+    expect(await packageOf(signed.id)).toBe("Maternity + Newborn");
+  });
+
+  test("a project with a package keeps it", async ({ adminRequest, keyless, fakes }) => {
+    const p = await lead(adminRequest, "Bundle over a package", { package: "Essentials" });
+    expect((await inquire(keyless, { ...withLink(p), message: "Could we do both?" })).status()).toBe(200);
+    expect(await packageOf(p.id)).toBe("Essentials");
+    expect(await inquiries(p.id)).toEqual([[`${ABOUT}\n\nCould we do both?`, "received"]]);
+    expect(await alertText(fakes)).toMatch(/\nBundle: {4}Maternity \+ Newborn\n/);
+  });
+
+  test("a project at Booked isn't given one", async ({ adminRequest, keyless, fakes }) => {
+    const p = await lead(adminRequest, "Bundle at Booked", { status: "booked" });
+    expect((await inquire(keyless, { ...withLink(p), message: "Could we do both?" })).status()).toBe(200);
+    expect(await packageOf(p.id)).toBeNull();
+    expect(await inquiries(p.id)).toEqual([[`${ABOUT}\n\nCould we do both?`, "received"]]);
+    expect(await alertText(fakes)).toMatch(/\nBundle: {4}Maternity \+ Newborn\n/);
+  });
+
+  test("a booking's session isn't given one, through its link", async ({ adminRequest, keyless, fakes }) => {
+    const p = await lead(adminRequest, "Bundle in a booking");
+    const other = await newProject(adminRequest, "Bundle in a booking family", { serviceType: "family-portraits", email: p.email });
+    await newBooking(adminRequest, [p, other], `E2E Bundle in a booking ${Date.now()}`);
+    expect((await inquire(keyless, { ...withLink(p), message: "Could we do both?" })).status()).toBe(200);
+    expect(await packageOf(p.id)).toBeNull();
+    expect(await inquiries(p.id)).toEqual([[`${ABOUT}\n\nCould we do both?`, "received"]]);
+    expect(await alertText(fakes)).toMatch(/\nBundle: {4}Maternity \+ Newborn\n/);
+  });
+
+  test("a repeat without the link is held, and leaves the package empty", async ({ adminRequest, keyless, fakes }) => {
+    const p = await lead(adminRequest, "Bundle without a link");
+    expect((await inquire(keyless, { email: p.email, message: "Could we do both?" })).status()).toBe(200);
+    expect(await packageOf(p.id)).toBeNull();
+    expect(await inquiries(p.id)).toEqual([[`${ABOUT}\n\nCould we do both?`, "unverified"]]);
+    expect(await alertText(fakes)).toMatch(/\nBundle: {4}Maternity \+ Newborn\n/);
+  });
+
+  test("Proposal + Engagement on a project with a partner is only in the alert: not the package, and not on the thread", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const ask = { service: "engagements-couples", bundle: "proposal-engagement", message: "Could we do both?" };
+    const partnered = await newProject(adminRequest, "Bundle surprise", {
+      serviceType: "engagements-couples",
+      email: stampedAddress("Bundle surprise"),
+      partner: { email: stampedAddress("Bundle surprise partner") },
+    });
+    await patchProject(partnered.id, { inquiry_message: FIRST });
+    expect((await inquire(keyless, { ...withLink(partnered), ...ask })).status()).toBe(200);
+    expect(await packageOf(partnered.id)).toBeNull();
+    expect(await inquiries(partnered.id)).toEqual([["Could we do both?", "received"]]);
+    expect(await alertText(fakes)).toMatch(/\nBundle: {4}Proposal \+ Engagement\n/);
+
+    // With no partner on the project there's no one to spoil it for.
+    const alone = await lead(adminRequest, "Bundle no partner", {}, "engagements-couples");
+    expect((await inquire(keyless, { ...withLink(alone), ...ask })).status()).toBe(200);
+    expect(await packageOf(alone.id)).toBe("Proposal + Engagement");
+    expect(await inquiries(alone.id)).toEqual([["About the Proposal + Engagement bundle.\n\nCould we do both?", "received"]]);
+  });
+
+  test("the same words about another bundle are a new message, and about the same one they aren't", async ({ keyless }) => {
+    const email = stampedAddress("Bundle same words");
+    const message = "Could you tell me more?";
+    expect((await inquire(keyless, { email, message })).status()).toBe(200);
+    const { data } = await testStore()!.from("client_records").select("id, email, package").eq("email", email).single();
+    const p = data as { id: string; email: string; package: string };
+    expect(p.package).toBe("Maternity + Newborn");
+
+    // Sent again (a retry, a double click), it's the message the project
+    // already holds.
+    expect((await inquire(keyless, { ...withLink(p), message })).status()).toBe(200);
+    expect(await inquiries(p.id)).toEqual([]);
+
+    const other = "About the Maternity + First Year bundle.\n\nCould you tell me more?";
+    for (const time of ["once", "twice"]) {
+      expect((await inquire(keyless, { ...withLink(p), message, bundle: "maternity-first-year" })).status(), time).toBe(200);
+      expect(await inquiries(p.id), time).toEqual([[other, "received"]]);
+    }
+    // The first bundle stays the package.
+    expect(await packageOf(p.id)).toBe("Maternity + Newborn");
+  });
+
+  test("a form sent twice is one message on a project that can't take the bundle, and a new one where it's taken now", async ({
+    adminRequest,
+    keyless,
+  }) => {
+    const message = "Is this open in June?";
+    // Without the project's link the package is left alone.
+    const p = await newProject(adminRequest, "Bundle sent twice", { serviceType: "maternity" });
+    for (const time of ["once", "twice"]) {
+      expect((await inquire(keyless, { email: p.email, message })).status(), time).toBe(200);
+      expect(await inquiries(p.id), time).toEqual([]);
+    }
+    expect(await packageOf(p.id)).toBeNull();
+
+    // Through the link the project takes it, which is news about words it holds.
+    expect((await inquire(keyless, { ...withLink(p), message })).status()).toBe(200);
+    expect(await packageOf(p.id)).toBe("Maternity + Newborn");
+    expect(await inquiries(p.id)).toEqual([[`${ABOUT}\n\n${message}`, "received"]]);
+  });
+});
+
 // A questionnaire sent without a project link lands on the open project for
 // that email and service, never on a completed one, and fills it, since it
 // has no answers yet.

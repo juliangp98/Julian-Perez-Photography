@@ -281,6 +281,25 @@ test("ai: answers held for review never reach a prompt", async ({ adminRequest: 
   }
 });
 
+test("ai: an inquiry assessed again names the bundle on the project, and none when its package isn't one", async ({
+  adminRequest: request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const { id } = await createProject(request, "AI bundle", { serviceType: "maternity" });
+  const promptWith = async (pkg: string) => {
+    await patchProject(id, { inquiry_message: "We'd love photos before and after the baby.", package: pkg });
+    await fakes.script({ replies: [assessment] });
+    const res = await request.post("/api/admin/ai", { data: { projectId: id, kind: "triage" } });
+    expect((await res.json()).generated).toBe(true);
+    return JSON.stringify((await fakes.calls("ai")).at(-1)?.body);
+  };
+  const named = await promptWith("Maternity + Newborn");
+  expect(named).toContain("Bundle on the project: Maternity + Newborn (Signature maternity session, Newborn In-Home session)");
+  expect(named).not.toContain("Bundle asked about");
+  expect(await promptWith("Signature")).not.toContain("Bundle on the project");
+});
+
 test("ai: an answer the model garbled says so, and saves nothing", async ({
   adminRequest: request,
   adminPage: page,

@@ -43,6 +43,9 @@ test("questionnaire: a bundled service ends with the consistent bundle prompt", 
   ).toBeVisible();
   // A maternity bundle sibling renders as an option.
   await expect(page.getByText(/Newborn/i).first()).toBeVisible();
+  // Not every pair it lists has a bundle, so it promises no saving.
+  await expect(page.getByText("Many clients pair these sessions together.")).toBeVisible();
+  await expect(page.getByText(/bundling can save|save you/i)).toHaveCount(0);
 });
 
 test("questionnaire: a non-bundled service has no bundle prompt", async ({

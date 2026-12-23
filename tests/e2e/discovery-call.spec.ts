@@ -13,7 +13,7 @@ import {
 import { openComposeBar } from "./support/thread";
 import { addSession, newBooking } from "./support/bookings";
 import { editor, richText, writeRich } from "./support/rich-text";
-import { services } from "../../src/lib/services-data";
+import { services, serviceTitle } from "../../src/lib/services-data";
 import {
   SERVICE_FAMILY,
   discoveryGuide,
@@ -544,6 +544,59 @@ test("a recap left unsent opens afresh once an update from the call is accepted"
   await expect(page.getByRole("button", { name: "Write email", exact: true })).toHaveAttribute("aria-expanded", "false");
   await openComposeBar(page);
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("");
+});
+
+test("the call guide reads the service's bundles beside its collections, and the summary may suggest one, though not on a booking's session", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const email = stampedAddress("bundle call");
+  const p = await createProject(adminRequest, "bundle call", { serviceType: "maternity", email });
+  await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Wants the maternity and newborn bundle" } } });
+  const askFor = async (kind: string, reply: string) => {
+    await fakes.script({ replies: [reply] });
+    const res = await adminRequest.post("/api/admin/ai", { data: { projectId: p.id, kind } });
+    expect(res.status(), await res.text()).toBe(200);
+    const messages = ((await fakes.calls("ai")).at(-1)?.body?.messages ?? []) as { role: string; content: string }[];
+    return { body: await res.json(), user: String(messages.find((m) => m.role === "user")?.content) };
+  };
+  const summary = (pkg: string) =>
+    JSON.stringify({
+      background: "Expecting in June.",
+      event: "",
+      priorities: "",
+      logistics: "",
+      actions: "",
+      updates: { guestCount: null, eventDate: null, venue: null, package: pkg },
+    });
+
+  const guide = await askFor("call-guide", tailoring);
+  expect(guide.user).toContain(
+    "His bundles that include this service:\n- Maternity + Newborn: $1,200 for 2 sessions. Signature maternity session: 90 minutes, 75+ edited photos.",
+  );
+  expect(guide.user).toContain("- Maternity + First Year: $1,800 for 4 sessions.");
+  expect(guide.user).not.toContain("Family Twice a Year");
+
+  // The collections on the tab list the same ones, with what each is in Square.
+  await callTab(page, p.id);
+  await page.getByText(`${serviceTitle("maternity")} collections`, { exact: true }).click();
+  await expect(page.getByText(/^Maternity \+ Newborn: \$1,200, in 2 payments of \$600\. .*In Square: /)).toBeVisible();
+  await expect(page.getByText(/^Maternity \+ First Year: \$1,800/)).toBeVisible();
+  await expect(page.getByText(/^Family Twice a Year:/)).toHaveCount(0);
+
+  const suggested = await askFor("call-summary", summary("Maternity + Newborn"));
+  expect(suggested.user).toContain("His bundles: Maternity + Newborn, Maternity + First Year\n");
+  expect(suggested.body.updates).toEqual({ package: "Maternity + Newborn" });
+  // One of another service's isn't his to suggest here.
+  expect((await askFor("call-summary", summary("Family Twice a Year"))).body.updates).toEqual({});
+
+  const newborn = await createProject(adminRequest, "bundle call newborn", { serviceType: "newborn", email });
+  await newBooking(adminRequest, [p, newborn], `E2E bundle call ${Date.now()}`);
+  const booked = await askFor("call-summary", summary("Maternity + Newborn"));
+  expect(booked.user).not.toContain("His bundles:");
+  expect(booked.body.updates).toEqual({});
 });
 
 test("Summarize says when the AI's answer couldn't be used", async ({ adminRequest, adminPage: page, fakes }) => {

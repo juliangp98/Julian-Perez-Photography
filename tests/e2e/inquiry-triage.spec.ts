@@ -117,6 +117,57 @@ test("a repeat inquiry keeps the project's first message and its assessment", as
   await expect(adminPage.getByText("A question about adding an engagement session.")).toHaveCount(0);
 });
 
+// What the last question to the AI said of the inquiry.
+const lastFacts = async (fakes: { calls: (p: "ai") => Promise<FakeCall[]> }) => {
+  const asked = (await fakes.calls("ai")).filter((c) => c.path === "/chat/completions").at(-1);
+  const turns = (asked?.body?.messages ?? []) as { role: string; content: string }[];
+  return String(turns.find((m) => m.role === "user")?.content);
+};
+const PAIR = "Maternity + Newborn (Signature maternity session, Newborn In-Home session)";
+
+test("the assessment is told the bundle asked about, with its sessions, and nothing of one when there's none", async ({
+  request,
+  fakes,
+}) => {
+  const about = { service: "maternity", message: "We're due in the spring and would love both sessions." };
+  await fakes.script({ replies: [assessment()] });
+  await request.post("/api/inquire", {
+    data: { ...inquiry(`e2e-triage-bundle-${Date.now()}@example.com`), ...about, bundle: "maternity-newborn" },
+  });
+  expect(await lastFacts(fakes)).toContain(`\n- Bundle asked about: ${PAIR}\n`);
+
+  await fakes.script({ replies: [assessment()] });
+  await request.post("/api/inquire", {
+    data: { ...inquiry(`e2e-triage-no-bundle-${Date.now()}@example.com`), ...about },
+  });
+  expect(await lastFacts(fakes)).not.toContain("Bundle");
+});
+
+test("run again from the project, the assessment is told the bundle on the project", async ({
+  request,
+  adminRequest,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  await fakes.script({ replies: [assessment()] });
+  await request.post("/api/inquire", {
+    data: {
+      ...inquiry(`e2e-triage-again-${Date.now()}@example.com`),
+      service: "maternity",
+      message: "We're due in the spring and would love both sessions.",
+      bundle: "maternity-newborn",
+    },
+  });
+  const link = String((await ownerEmail(fakes))?.body?.text).match(/Draft a reply: (\S+)/)?.[1] ?? "";
+  const projectId = new URL(link).pathname.split("/").at(-1);
+  await fakes.script({ replies: [assessment({ summary: "Both sessions, due in the spring." })] });
+  const again = await adminRequest.post("/api/admin/ai", { data: { projectId, kind: "triage" } });
+  expect(again.status()).toBe(200);
+  const facts = await lastFacts(fakes);
+  expect(facts).toContain(`\n- Bundle on the project: ${PAIR}\n`);
+  expect(facts).not.toContain("Bundle asked about");
+});
+
 test("a good lead texts the owner; a poor, unhurried one doesn't", async ({ request, fakes }) => {
   await fakes.script({ replies: [assessment()] });
   await request.post("/api/inquire", { data: inquiry(`e2e-triage-good-${Date.now()}@example.com`) });

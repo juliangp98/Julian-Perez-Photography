@@ -9,8 +9,9 @@ import { shiftDay, studioToday } from "../../src/lib/field-format";
 // Automated a11y smoke test covering the highest-stakes public surfaces, and,
 // signed in, the four screens that write in the rich-text field (Compose, the
 // portal's message box, the plan summary and the journal draft), each scanned
-// with its editor mounted, and a booking: its page in the portal, and its
-// sessions and panel on the owner's project page. Anything in the
+// with its editor mounted, and a booking: its page in the portal, its
+// sessions and panel on the owner's project page, and the form that starts a
+// bundle's there. Anything in the
 // `disableRules` array is a
 // deliberate, documented exception. Revisit each time the brand or layout
 // evolves.
@@ -94,6 +95,13 @@ test("a11y: /questionnaire/weddings first section has no violations", async ({
 
 test("a11y: /services/weddings has no violations", async ({ page }) => {
   await page.goto("/services/weddings");
+  const results = await runAxe(page);
+  expect(results.violations).toEqual([]);
+});
+
+test("a11y: /services/maternity, with its bundles, has no violations", async ({ page }) => {
+  await page.goto("/services/maternity");
+  await expect(page.getByRole("heading", { name: "Bundles", level: 2, exact: true })).toBeVisible();
   const results = await runAxe(page);
   expect(results.violations).toEqual([]);
 });
@@ -197,6 +205,22 @@ signedIn.describe("signed in, with the writing field's editor mounted", () => {
       await page.goto(`/admin/projects/${p.id}?tab=details`);
       const plan = await editor(page, "Plan summary");
       await expect(plan).toHaveAccessibleName("Plan summary");
+      const results = await runAxe(page);
+      expect(results.violations).toEqual([]);
+    });
+
+    signedIn("a11y: Start a bundle open on the Details tab has no violations, and each date is named for its session", async ({
+      adminRequest,
+      adminPage: page,
+    }) => {
+      const p = await newProject(adminRequest, "A11y bundle", { serviceType: "family-portraits" });
+      await page.goto(`/admin/projects/${p.id}?tab=details`);
+      const form = page.getByRole("form", { name: "Start a bundle", exact: true });
+      await form.getByLabel("Bundle", { exact: true }).selectOption({ label: "Family Twice a Year" });
+      for (const n of [1, 2]) {
+        await expect(form.getByRole("textbox", { name: `Date (optional) for Signature family session (${n})`, exact: true })).toBeVisible();
+      }
+      await editor(page, "Plan summary");
       const results = await runAxe(page);
       expect(results.violations).toEqual([]);
     });

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
-import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
-import { bookingMoney, engagementAndWedding } from "./support/bookings";
+import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
+import { bookingMoney, engagementAndWedding, newBooking } from "./support/bookings";
 import {
   addMessage,
   clearSetting,
@@ -1026,6 +1026,91 @@ test.describe("with the test store", () => {
     expect(await priceFor("2027-01-02T17:00:00Z")).toBe(
       services.find((s) => s.slug === "weddings")!.packages.find((pkg) => pkg.name === "Silver")!.price,
     );
+  });
+
+  // The quote's prompt for a project of this package, without the samples of
+  // his other mail.
+  const quotePrompt = async (request: APIRequestContext, fakes: Fakes, id: string) => {
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    expect((await ask(request, { projectId: id, templateId: "proposal" })).drafted).toBe(true);
+    const [prompt] = await promptsSince(fakes, since);
+    return withoutSamples(prompt);
+  };
+
+  test("a quote for a lead who asked about a bundle has its name, price and inclusions with nothing left in brackets, at today's price whenever the project began", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const lines =
+      "- Signature maternity session: 90 minutes, 75+ edited photos\n- Newborn In-Home session: 2 hours, 60+ edited photos\n";
+    const p = await newProject(request, "Draft bundle quote", { serviceType: "maternity" });
+    for (const created_at of ["2026-12-22T17:00:00Z", "2027-01-02T17:00:00Z"]) {
+      await patchProject(p.id, { package: "Maternity + Newborn", created_at });
+      const prompt = await quotePrompt(request, fakes, p.id);
+      expect(prompt, created_at).toContain(`I'd recommend Maternity + Newborn ($1,200):\n${lines}`);
+      expect(prompt, created_at).toContain(
+        "- Package: Maternity + Newborn, a bundle of Signature maternity session and Newborn In-Home session\n",
+      );
+      expect(prompt, created_at).toContain("- Package price: $1,200\n");
+      expect(prompt, created_at).toContain(`What the package includes:\n${lines}`);
+      expect(prompt, created_at).toContain("a signed agreement and a 20% retainer");
+      expect(prompt, created_at).not.toMatch(/\[package(?:Name|Price|Inclusions)\]/);
+    }
+
+    // The 6-month session has the bundle's photos, never its own package's.
+    await patchProject(p.id, { package: "Maternity + First Year" });
+    const long = await quotePrompt(request, fakes, p.id);
+    expect(long).toContain("- 6-month sitter session: 45 minutes, 60+ edited photos\n");
+    expect(long).toContain("- 10 5×7 prints");
+    expect(long).not.toContain("40+");
+  });
+
+  test("a draft on a bundle's booking quotes the booking's total and says what each session is now", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const email = stampedAddress("draft bundle booking");
+    const maternity = await newProject(request, "Draft bundle maternity", { serviceType: "maternity", email });
+    const newborn = await newProject(request, "Draft bundle newborn", { serviceType: "newborn", email });
+    await patchProject(maternity.id, { package: "Maternity + Newborn" });
+    const id = await newBooking(request, [maternity, newborn], `E2E Draft bundle ${Date.now()}`);
+    await bookingMoney(id, { package_name: "Maternity + Newborn", total_cents: 115_000 });
+    for (const on of [maternity, newborn]) {
+      const prompt = await quotePrompt(request, fakes, on.id);
+      expect(prompt).toContain("I'd recommend Maternity + Newborn ($1,150 for your whole booking):");
+      expect(prompt).toContain("- Newborn In-Home session: 2 hours, 60+ edited photos\n");
+      expect(prompt).toContain("- Booking package: Maternity + Newborn\n- Booking total: $1,150\n");
+    }
+
+    // The newborn session swapped for another package: the total stands.
+    await patchProject(newborn.id, { package: "Cake Smash" });
+    const swapped = await quotePrompt(request, fakes, maternity.id);
+    expect(swapped).toContain("- Package: Maternity + Newborn, a bundle of Signature maternity session and Cake Smash session\n");
+    expect(swapped).toContain("- Cake Smash session: 60 minutes, 60+ edited photos\n");
+    expect(swapped).toContain("($1,150 for your whole booking):");
+    expect(swapped).not.toContain("Newborn In-Home");
+  });
+
+  test("the session prep email in a bundle's booking gives each session its own tips", async ({ adminRequest: request, fakes }) => {
+    const email = stampedAddress("draft bundle prep");
+    const engagement = await newProject(request, "Draft bundle engagement", { serviceType: "engagements-couples", email });
+    const proposal = await newProject(request, "Draft bundle proposal", { serviceType: "engagements-couples", email });
+    await patchProject(engagement.id, { package: "Proposal + Engagement" });
+    await patchProject(proposal.id, { project_name: "Surprise proposal" });
+    const id = await newBooking(request, [engagement, proposal], `E2E Draft bundle prep ${Date.now()}`);
+    await bookingMoney(id, { package_name: "Proposal + Engagement", total_cents: 70_000 });
+    const prepFor = async (projectId: string) => {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId, templateId: "session-prep" })).drafted).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      return withoutSamples(prompt);
+    };
+    expect(await prepFor(proposal.id)).toContain(SURPRISE_TIP);
+    const session = await prepFor(engagement.id);
+    expect(session).toContain(outfitLine("engagements-couples")!);
+    expect(session).not.toContain(SURPRISE_TIP);
   });
 
   test("an answer the cleaner won't keep (over 20,000 characters of text) is no draft", async ({ adminRequest: request, fakes }) => {

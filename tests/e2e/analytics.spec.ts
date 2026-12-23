@@ -161,6 +161,17 @@ test.describe("GA4", () => {
     ]);
   });
 
+  test("a service page's link about a bundle is counted, at /inquire", async ({ page, baseURL }) => {
+    const origin = new URL(baseURL!).origin;
+    const href = "/inquire?service=maternity&bundle=maternity-newborn";
+    await loadCounted(page, "/services/maternity");
+    await follow(page, page.locator(`main a[href="${href}"]`), href);
+    await expect.poll(async () => (await pageViews(page)).map((v) => v.page_location)).toEqual([
+      `${origin}/services/maternity`,
+      `${origin}/inquire`,
+    ]);
+  });
+
   test("a referrer from a private page is cut to the site's origin", async ({ page, baseURL }) => {
     const origin = new URL(baseURL!).origin;
     await loadCounted(page, "/portfolio", { referer: `${origin}/portal/projects/x` });
