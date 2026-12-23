@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { test, expect } from "@playwright/test";
 import type { Breadcrumb, ErrorEvent, Event } from "@sentry/nextjs";
 import {
@@ -42,6 +44,29 @@ const CUT = `${STORE}/[file]`;
 test("every Sentry config gets the scrubbers", () => {
   expect(sharedOptions.beforeBreadcrumb).toBe(scrubBreadcrumb);
   expect(sharedOptions.beforeSendTransaction).toBe(scrubTransaction);
+});
+
+// The real SDK set up as the Node server's is, in a process of its own
+// (support/sentry-send.ts). It holds the whole path, so an update that starts
+// collecting something new, or stops calling a scrubber, fails here. The edge
+// and browser SDKs take the same options but don't run in this test.
+test("nothing private in a request reaches Sentry, in an error, a message or a trace", async () => {
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", "tests/e2e/support/sentry-send.ts"],
+    { timeout: 30_000 },
+  );
+  const { sent, secrets } = JSON.parse(stdout) as { sent: { type: string; text: string }[]; secrets: string[] };
+  expect(sent.filter((s) => s.type === "event")).toHaveLength(3);
+  // Two clients with the same trouble are two reports.
+  for (const project of ["first", "second"]) {
+    expect(sent.filter((s) => s.text.includes(`"project":"${project}"`)), project).toHaveLength(1);
+  }
+  expect(sent.some((s) => s.type === "transaction")).toBe(true);
+  for (const { type, text } of sent) {
+    for (const secret of secrets) expect(text, `${type} holds ${secret}`).not.toContain(secret);
+    expect(text, `${type} names a visitor`).not.toMatch(/"(ip_address|user)":/);
+  }
 });
 
 test("a request breadcrumb loses its query and fragment", () => {
@@ -107,12 +132,14 @@ test("an incoming request's target, a browser fetch span and the event's request
         span_id: "a",
         trace_id: "t",
         start_timestamp: 0,
+        status: "ok",
         data: { url: "/admin/projects?q=someone%40example.com&_rsc=1", type: "fetch" },
       },
       {
         span_id: "b",
         trace_id: "t",
         start_timestamp: 0,
+        status: "ok",
         data: { url: "https://vercel.com/api/blob/?pathname=questionnaires/s/1-a.jpg", type: "fetch" },
       },
     ],
@@ -175,6 +202,7 @@ test("a transaction's trace and spans carry no query, and full addresses are cut
         span_id: "a",
         trace_id: "t",
         start_timestamp: 0,
+        status: "ok",
         data: {
           "url.full": BLOB_LOOKUP,
           "http.url": BLOB_LOOKUP,
@@ -184,7 +212,7 @@ test("a transaction's trace and spans carry no query, and full addresses are cut
           "http.method": "GET",
         },
       },
-      { span_id: "b", trace_id: "t", start_timestamp: 0, data: { "db.system": "postgresql" } },
+      { span_id: "b", trace_id: "t", start_timestamp: 0, status: "ok", data: { "db.system": "postgresql" } },
     ],
   };
   const scrubbed = scrubTransaction(event);
@@ -247,6 +275,7 @@ test("a fetch span to a stored file keeps no path: description, addresses and ur
         span_id: "a",
         trace_id: "t",
         start_timestamp: 0,
+        status: "ok",
         op: "http.client",
         description: `GET ${OBJECT}`,
         data: {
@@ -268,6 +297,7 @@ test("a fetch span to a stored file keeps no path: description, addresses and ur
         span_id: "b",
         trace_id: "t",
         start_timestamp: 0,
+        status: "ok",
         data: {
           "server.address": "store.private.blob.vercel-storage.com",
           "http.target": `/portal/${FILE_NAME}.pdf?x=1`,
@@ -279,6 +309,7 @@ test("a fetch span to a stored file keeps no path: description, addresses and ur
         span_id: "c",
         trace_id: "t",
         start_timestamp: 0,
+        status: "ok",
         description: "PUT https://vercel.com/api/blob/",
         data: { "server.address": "vercel.com", "url.path": "/api/blob/", "url.full": "https://vercel.com/api/blob/" },
       },

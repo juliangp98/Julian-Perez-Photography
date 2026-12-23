@@ -717,9 +717,19 @@ suspected of being exposed, and as part of a quarterly audit.
 
 ## Sentry
 
-- [ ] All three runtimes share `sentry.shared.ts`. `sendDefaultPii` is
-      false. Before an event leaves, the request is cut to its URL and method
-      (no body, headers or cookies), and stack-frame local variables are
+- [ ] All three runtimes share `sentry.shared.ts`. `dataCollection` turns
+      off every kind of request data Sentry collects by default (visitor
+      details, headers, cookies, bodies, query strings, database values), and
+      `traceLifecycle` is "static": a streamed trace never passes the scrub.
+      `sentry-scrub.spec.ts` sends an error, a message and a trace through the
+      Node server's SDK and fails if anything private is in them, so run it
+      after a Sentry upgrade. The edge and browser SDKs take the same options
+      but don't run in that test: after an upgrade, look at one event from
+      each. The Node server also keeps a report that repeats the last one
+      (`keepRepeats`), since Sentry's own filter compares only the words and
+      would drop a second client's. Before an event leaves, the request is cut
+      to its URL and method (no body, headers or cookies), and stack-frame
+      local variables are
       removed. Breadcrumbs (requests and page navigations), traced spans
       (outgoing requests, the browser's fetches and the incoming request's
       target) and the event's own request lose their query strings and
