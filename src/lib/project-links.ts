@@ -280,7 +280,7 @@ export function siteLinkWords(
     if (path === `/portal/projects/${record.id}`) return LINK_WORDS.portal;
     if (booking && path === `/portal/bookings/${booking}`) return LINK_WORDS.portal;
     if (/^\/questionnaire\/[^/]+$/.test(path) && forThis) return LINK_WORDS.questionnaire;
-    if (path === "/inquire" && forThis) return LINK_WORDS.inquire;
+    if (path === "/inquire" && (forThis || !u.search)) return LINK_WORDS.inquire;
     if (path === "/book" && !u.search) return LINK_WORDS.booking;
     return files.get(path);
   };

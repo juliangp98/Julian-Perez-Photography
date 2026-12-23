@@ -91,7 +91,8 @@ export async function emailTokens(
     venue: record.locations?.[0]?.label || record.locations?.[0]?.address,
     portalUrl: links.portalUrl,
     questionnaireUrl: links.questionnaireUrl,
-    bookingUrl: `${origin}/book`,
+    // The plain form, not the project's: a new session starts a new project.
+    inquireUrl: `${origin}/inquire`,
     discoveryCallUrl: settings.calls.discoveryCall.url,
     reviewUrl: settings.googleProfileUrl,
     // The review ask in the gallery email: only where the review is asked.

@@ -68,6 +68,23 @@ export const siteSettings = defineType({
       ],
     }),
     defineField({
+      name: "shareImage",
+      title: "Share photo",
+      type: "image",
+      options: { hotspot: true },
+      description:
+        "Optional. The picture a link to the site shows in a text or on social media: the home page's, and any page without a photo of its own. It's cut to a wide rectangle (1200 × 630) around the focus circle. Leave empty to use the home hero photo, then the Weddings cover.",
+      fields: [
+        {
+          name: "alt",
+          type: "string",
+          title: "Alt text (optional)",
+          description:
+            "Optional. Describe the photo for screen readers. Falls back to the site name if left blank.",
+        },
+      ],
+    }),
+    defineField({
       name: "contactEmail",
       type: "string",
       validation: (r) => r.required().email(),

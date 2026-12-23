@@ -7,6 +7,7 @@ import { REFERRAL_OPTIONS, referralDetailPrompt } from "@/lib/referral";
 import AssistedTextarea, {
   type AssistContext,
 } from "@/components/forms/AssistedTextarea";
+import ThankYouHeading from "@/components/forms/ThankYouHeading";
 import Field, { controlClass } from "@/components/ui/fields/Field";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
@@ -186,7 +187,7 @@ export default function InquiryForm({
   if (status === "success") {
     return (
       <div className="p-10 border border-accent rounded-lg bg-white">
-        <h2 className="font-serif text-3xl">Thank you.</h2>
+        <ThankYouHeading />
         <p className="mt-3 text-muted">
           Your inquiry is in my inbox. I&rsquo;ll reply {REPLY_WITHIN}, often
           sooner.
@@ -208,7 +209,7 @@ export default function InquiryForm({
             good fit. No commitment, no pressure.
           </p>
           <Button href={discoveryCall.url} external className="mt-3">
-            {discoveryCall.label} &rarr;
+            {discoveryCall.label}{" "}&rarr;
           </Button>
         </Panel>
         <Panel className="mt-6">

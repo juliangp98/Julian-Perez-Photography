@@ -39,7 +39,12 @@ export const buildConciergeContext = cache(async (): Promise<string> => {
 
   // Core facts, always included.
   const lines: string[] = [];
-  lines.push(`STUDIO: ${settings.siteName}: ${settings.tagline}`);
+  lines.push(`BUSINESS: ${settings.siteName}: ${settings.tagline}`);
+  const rentsStudio = services.filter((s) => s.addOns?.some((a) => a.name.startsWith("Studio rental")));
+  lines.push(
+    "WHERE SESSIONS HAPPEN: on location. There is no studio to visit." +
+      (rentsStudio.length ? ` A rented one is an add-on for: ${rentsStudio.map((s) => s.title).join(", ")}.` : ""),
+  );
   lines.push(`COVERAGE AREA: ${settings.coverageArea}.`);
   lines.push(`CURRENT BOOKING STATUS: ${settings.bookingStatus}.`);
   lines.push(

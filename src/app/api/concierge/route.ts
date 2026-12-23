@@ -12,13 +12,27 @@ import { buildConciergeContext } from "@/lib/ai/concierge-kb";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
 import { getSiteSettings } from "@/lib/content";
 
+// A visitor's message is held to what the chat's box takes, and a longer one is
+// refused. The assistant's replies come back with every follow-up at whatever
+// length the model wrote them, so a long one is cut: refusing it would refuse
+// every question after it.
+const VISITOR_MAX = 800;
+const REPLY_MAX = 2000;
+
 const schema = z.object({
   messages: z
     .array(
-      z.object({
-        role: z.enum(["user", "assistant"]),
-        content: z.string().min(1).max(800),
-      }),
+      z.discriminatedUnion("role", [
+        z.object({ role: z.literal("user"), content: z.string().min(1).max(VISITOR_MAX) }),
+        z.object({
+          role: z.literal("assistant"),
+          // An emoji the cut lands inside goes whole, never as half of one.
+          content: z
+            .string()
+            .min(1)
+            .transform((text) => text.slice(0, REPLY_MAX).replace(/[\uD800-\uDBFF]$/, "")),
+        }),
+      ]),
     )
     .min(1)
     .max(12),
@@ -35,7 +49,7 @@ const FALLBACK_REPLY =
 
 function buildSystemPrompt(studioName: string, context: string): string {
   return [
-    `You are the friendly booking concierge for ${studioName}, a photography studio. You help visitors understand services, pricing, and how to book.`,
+    `You are the friendly booking concierge for ${studioName}, a photography business with no studio space of its own. You help visitors understand services, pricing, and how to book.`,
     "",
     "Rules:",
     "- Answer ONLY using the CONTEXT below. If something isn't covered there, say you're not certain and point them to the inquiry form (/inquire) or email. Never guess.",

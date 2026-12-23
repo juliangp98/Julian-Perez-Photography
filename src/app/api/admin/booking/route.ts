@@ -42,8 +42,8 @@ import { addNote, getClientFull, listBookingMembers } from "@/lib/clients";
 import { CLIENT_STATUS_FLOW, type ClientStatus } from "@/lib/client-status";
 import { getAnyService } from "@/lib/content";
 import { lastSessionLine, termsClash } from "@/lib/booking-money";
+import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 import {
-  BOOKING_LABEL_MAX,
   BOOKING_NOTE,
   BOOKING_NOTES_MAX,
   BOOKING_PACKAGE_MAX,

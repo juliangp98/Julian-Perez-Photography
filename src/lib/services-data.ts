@@ -7,6 +7,10 @@ import { titleCaseSlug } from "./labels";
 import { SITE_URL } from "./site-settings-data";
 import { outfitAnswer } from "./what-to-wear";
 
+// What a rented studio covers, said once for every service that offers it.
+const STUDIO_RENTAL =
+  "Covers a rented studio for your session plus an hour to set up and take down. I book it once your retainer is in. If the date changes, you pay whatever the studio doesn't refund.";
+
 export const services: ServiceCategory[] = [
   // ==========================================================================
   // 1. WEDDINGS & COUPLES
@@ -242,22 +246,22 @@ export const services: ServiceCategory[] = [
     title: "Maternity",
     tagline: "Relaxed sessions, paced around how you feel.",
     description:
-      "Outdoor or studio maternity sessions planned around your comfort.",
+      "Maternity sessions outdoors or at home, planned around your comfort.",
     intro: [
       "Maternity sessions should feel peaceful, not performative. I plan around how you're actually feeling that week: comfortable locations, relaxed pacing, and as many breaks as you need. Partner and sibling shots are always included at no extra cost.",
       "I'll scout locations with shade and easy access. The goal is photos that look like a quiet love letter to the three, four, or five of you.",
-      "The packages below range from a short portrait session to two hours in the studio and outdoors. Choose the one that fits how much you want covered.",
+      "The packages below range from a short portrait session to two hours across two locations. Choose the one that fits how much you want covered. If you'd like a studio, I can rent one as an add-on.",
     ],
     comboNote:
       "Planning ahead? Maternity + Newborn is $1,200 for a Signature maternity session and a Newborn In-Home session. Maternity + First Year is $1,800 for a Signature maternity session and the whole First Year Bundle. The [Newborn & First Year page](/services/newborn) says what the baby's sessions include. Throwing a baby shower or gender reveal too? Those live on the [Family Celebrations](/services/family-celebrations) page.",
     packages: [
       {
         name: "Premium",
-        tagline: "Studio plus outdoor, with time for as many looks as you like",
+        tagline: "Two locations, with time for as many looks as you like",
         price: "$900",
         duration: "2 hours",
         inclusions: [
-          "Studio + outdoor locations",
+          "2 locations, outdoors or at home",
           "Unlimited outfit changes",
           "100+ edited photos",
           "Partner and sibling shots included",
@@ -298,14 +302,15 @@ export const services: ServiceCategory[] = [
       { name: "Additional location (within 10 mi)", price: "$50" },
       { name: "Print package (5 × 8×10)", price: "$100" },
       { name: "Rush gallery delivery (72 hours)", price: "$100" },
-      { name: "Studio rental", price: "$100" },
+      { name: "Studio rental (sessions up to 1 hour)", price: "$250", description: STUDIO_RENTAL },
+      { name: "Studio rental (sessions up to 2 hours)", price: "$350", description: STUDIO_RENTAL },
     ],
     faqs: [
       {
         question:
           "How much does a maternity photo session cost in Northern Virginia?",
         answer:
-          "Maternity sessions range from $400 for a 45-minute Essentials session to $900 for the Premium package, which includes both studio and outdoor locations and unlimited outfit changes. The most popular option is the Signature at $600 for 90 minutes.",
+          "Maternity sessions range from $400 for a 45-minute Essentials session to $900 for the Premium package, which includes two locations and unlimited outfit changes. The most popular option is the Signature at $600 for 90 minutes.",
       },
       {
         question:
@@ -725,8 +730,8 @@ export const services: ServiceCategory[] = [
     description:
       "In-home and outdoor pet portrait sessions across the DMV.",
     intro: [
-      "Pets are family, and pet sessions are some of my favorite shoots. I work at the animal's pace, not the other way around. That means lots of treats, plenty of breaks, and photos that show your pet's personality instead of a stiff studio pose.",
-      "Sessions work for in-home portraits (ideal for older dogs, cats, or shy pups), outdoor adventures (great for high-energy dogs), or as a family-with-pet add-on. I'll bring squeakers, treats, and patience.",
+      "Pets are family, and pet sessions are some of my favorite shoots. I work at the animal's pace, not the other way around. That means plenty of breaks, and photos that show your pet's personality instead of a stiff studio pose.",
+      "Sessions work for in-home portraits (ideal for older dogs, cats, or shy pups), outdoor adventures (great for high-energy dogs), or as a family-with-pet add-on. Bring a favorite treat or toy, and I'll bring plenty of patience.",
       "Pick the version below that fits where your pet is most themselves.",
     ],
     packages: [
@@ -796,13 +801,13 @@ export const services: ServiceCategory[] = [
         question:
           "Can you photograph my cat or is this only for dogs?",
         answer:
-          "I'm game for cats, dogs, rabbits and horses. In-home sessions work especially well for cats and shy pets since they're already in their comfort zone. I bring treats, squeakers, and plenty of patience.",
+          "I'm game for cats, dogs, rabbits and horses. In-home sessions work especially well for cats and shy pets since they're already in their comfort zone. I bring plenty of patience.",
       },
       {
         question:
           "What if my dog won't sit still for photos?",
         answer:
-          "That's normal, and honestly it makes for the best photos. I work at the animal's pace, with lots of treats and breaks. High-energy dogs do great with the Outdoor Adventure session where they can just be themselves.",
+          "That's normal, and honestly it makes for the best photos. I work at the animal's pace, with plenty of breaks. High-energy dogs do great with the Outdoor Adventure session where they can just be themselves.",
       },
     ],
   },
@@ -820,7 +825,7 @@ export const services: ServiceCategory[] = [
       "Individual sessions for creatives, professionals, and personal branding.",
     intro: [
       "A good portrait isn't about a perfect pose. It's about looking like yourself on a really good day. I lean on guided direction and natural conversation to make the session feel like hanging out, not a performance.",
-      "Sessions work for personal branding, creative portfolios, anniversary gifts, artist headshots, dating-app refreshes, or just because you deserve a set of photos you actually love. Studio or outdoors, I'll help you plan the location and the pacing before we shoot.",
+      "Sessions work for personal branding, creative portfolios, anniversary gifts, artist headshots, dating-app refreshes, or just because you deserve a set of photos you actually love. Outdoors, indoors, or in a rented studio, I'll help you plan the location and the pacing before we shoot.",
       "Pick the package below that gives you the time you want. Every package includes a full print release.",
     ],
     packages: [
@@ -871,7 +876,8 @@ export const services: ServiceCategory[] = [
       { name: "Additional location (within 5 mi)", price: "$50" },
       { name: "Rush gallery delivery (48 hours)", price: "$100" },
       { name: "Print package (5 × 8×10)", price: "$100" },
-      { name: "Studio rental", price: "$100" },
+      { name: "Studio rental (sessions up to 1 hour)", price: "$250", description: STUDIO_RENTAL },
+      { name: "Studio rental (sessions up to 2 hours)", price: "$350", description: STUDIO_RENTAL },
     ],
     faqs: [
       {
@@ -884,7 +890,7 @@ export const services: ServiceCategory[] = [
         question:
           "What kinds of portraits do you shoot?",
         answer:
-          "Personal branding, creative portfolios, artist headshots, dating app refreshes, anniversary gifts, or just a set of photos you actually love. Studio or outdoor, I'll help plan the location before the session.",
+          "Personal branding, creative portfolios, artist headshots, dating app refreshes, anniversary gifts, or just a set of photos you actually love. I'll help plan the location before the session, and I can rent a studio as an add-on.",
       },
       {
         question:
@@ -912,10 +918,10 @@ export const services: ServiceCategory[] = [
     title: "Graduation",
     tagline: "Caps off to everything you earned.",
     description:
-      "Solo, group, and family grad sessions across the DMV, with permit handling included.",
+      "Solo, group, and family grad sessions across the DMV, with permits handled when you need one.",
     intro: [
       "Graduation is a big milestone: the cap, the gown, and the people who helped you get here.",
-      "I handle the planning, the posing and any permits you need, so you can enjoy the day.",
+      "I handle the planning and the posing, and I can take care of a permit when your location needs one.",
       "Pick a solo, group or family session below. Permit handling for the National Mall and monuments is available whenever you need it.",
     ],
     packages: [
@@ -1029,7 +1035,7 @@ export const services: ServiceCategory[] = [
     title: "Corporate Headshots",
     tagline: "Headshots that look professional and still look like you.",
     description:
-      "On-location or studio headshots for teams and individuals across the DMV.",
+      "Headshots at your office or another location, for teams and individuals across the DMV.",
     intro: [
       "Corporate headshots don't have to look corporate. I light every subject carefully, coach posture and expression in real time, and deliver images that are LinkedIn-ready without looking like a template.",
       "For teams, I match lighting, framing, and background across every person so your About page looks consistent, instead of mismatched crops from five different photographers over the years.",
@@ -1039,7 +1045,7 @@ export const services: ServiceCategory[] = [
       {
         name: "On-site Half-Day",
         group: "Team",
-        tagline: "I bring the studio to your office",
+        tagline: "I set up at your office",
         price: "$2,000",
         duration: "4 hours",
         inclusions: [
@@ -1059,7 +1065,7 @@ export const services: ServiceCategory[] = [
         inclusions: [
           "Consistent framing + lighting across the team",
           "1 retouched image per person",
-          "On-location or studio",
+          "At your office or another location",
           "Single shared gallery for HR",
         ],
       },
@@ -1096,6 +1102,8 @@ export const services: ServiceCategory[] = [
       { name: "Additional background", price: "$50" },
       { name: "Rush delivery (24 hours)", price: "$100" },
       { name: "Extra person (Team Bundle expansion)", price: "$150" },
+      { name: "Studio rental (sessions up to 1 hour)", price: "$250", description: STUDIO_RENTAL },
+      { name: "Studio rental (sessions up to 2 hours)", price: "$350", description: STUDIO_RENTAL },
     ],
     faqs: [
       {
@@ -1611,7 +1619,9 @@ export const services: ServiceCategory[] = [
       { name: "Additional look", price: "$150" },
       { name: "Advanced retouching (per image)", price: "$35" },
       { name: "HMUA coordination fee", price: "$100" },
-      { name: "Studio rental", price: "$150" },
+      { name: "Studio rental (sessions up to 1 hour)", price: "$250", description: STUDIO_RENTAL },
+      { name: "Studio rental (sessions up to 2 hours)", price: "$350", description: STUDIO_RENTAL },
+      { name: "Studio rental (Editorial)", price: "$600", description: STUDIO_RENTAL },
     ],
     pricingNote:
       "Agencies and creative teams: reach out for multi-model day rates and recurring test-shoot programs.",
@@ -1648,8 +1658,8 @@ export const services: ServiceCategory[] = [
     description:
       "Wedding film coverage across the DMV, either alongside photo or as a standalone production. Each booking is set up around your priorities: photo-led with a partner videographer, video-led with a partner photographer, or solo coverage at lighter scopes.",
     intro: [
-      "A photo album captures the day. A wedding film captures how it felt. Photo is what I shoot most weekends. For couples who want both, or who want video to be the centerpiece, I lead a small crew that produces cinematic, story-driven films alongside the photo work.",
-      "For each booking, I set up the crew around your priorities. If photo is the centerpiece of your day, I lead the photo side and bring a partner videographer to cover the film work. If video matters more (say, for a culturally significant ceremony, an out-of-town family member who can't attend, or a couple who values motion over stills), I'll lead the video team and bring a partner photographer. Same quality either way, single point of contact for both.",
+      "A photo album captures the day. A wedding film captures how it felt. Photo is what I shoot most weekends, and I also make films for couples who want both or want video to be the centerpiece. Smaller films are just me. When the day is bigger, or you want photo and video covered at the same time, I bring a partner.",
+      "I plan each booking around your priorities. If photo is the centerpiece of your day, I lead the photo side and bring a partner videographer to cover the film work. If video matters more (say, for a culturally significant ceremony, an out-of-town family member who can't attend, or a couple who values motion over stills), I film and bring a partner photographer. Either way, you have one point of contact for both.",
       "Solo tiers are detailed first for couples who want only video coverage from me, or who want a single shooter who can switch into photography after the ceremony to keep the day-of cost down. Hybrid tiers are detailed below that.",
     ],
     comboNote:
@@ -1843,7 +1853,7 @@ export const services: ServiceCategory[] = [
       {
         question: "Who edits my video?",
         answer:
-          "I do the initial cut: culling, syncing, organizing footage, and assembling a rough timeline. A partner editor polishes from there with color, grade, audio mix, and music sync. Two rounds of revisions are included; additional rounds are $250 each.",
+          "I do, from the first cut through color, audio mix, and music sync. Two rounds of revisions are included, and additional rounds are $250 each.",
       },
       {
         question: "What's the turnaround on the final video?",

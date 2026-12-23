@@ -27,7 +27,8 @@ import {
   reportBookingPair,
 } from "@/lib/clients";
 import { getBooking } from "@/lib/bookings-store";
-import { BOOKING_FORM_OMITS, answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
+import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
+import { answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
 import { studioToday } from "@/lib/field-format";
 import { questionnaireBody } from "@/lib/questionnaire-input";
 import { getQuestionnaire, type Questionnaire } from "@/lib/questionnaires";

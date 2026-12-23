@@ -55,7 +55,6 @@ export const LINK_TOKENS = {
   timelineUrl: "timeline",
   reviewUrl: "review",
   galleryReviewUrl: "review",
-  bookingUrl: "booking",
   discoveryCallUrl: "discovery-call",
   planningCallUrl: "planning-call",
   sampleGalleryUrl: "sample-gallery",

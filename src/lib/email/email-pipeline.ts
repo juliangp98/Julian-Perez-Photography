@@ -25,7 +25,7 @@ export const EMAIL_TOKENS = [
   "venue",
   "portalUrl",
   "questionnaireUrl",
-  "bookingUrl",
+  "inquireUrl",
   "discoveryCallUrl",
   "reviewUrl",
   "galleryReviewUrl",
@@ -695,7 +695,7 @@ Julian`,
 Happy anniversary! I was thinking back to {{projectName}}: [a memory from the day]. Hope the year has been good to you.
 
 If you'd like new portraits, an anniversary session or family photos, I'd love to photograph you again. You can get started at the link below whenever you're ready:
-{{bookingUrl}}
+{{inquireUrl}}
 
 Best,
 Julian`,

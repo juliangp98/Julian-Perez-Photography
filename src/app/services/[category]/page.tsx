@@ -12,6 +12,7 @@ import {
 import PackageCard from "@/components/marketing/PackageCard";
 import FeaturedReel from "@/components/marketing/FeaturedReel";
 import { renderInline } from "@/lib/inline";
+import { pageMetadata } from "@/lib/page-metadata";
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { SITE_URL } from "@/lib/site-settings-data";
 
@@ -36,18 +37,12 @@ export async function generateMetadata({
   const { category } = await params;
   const s = await getService(category);
   if (!s) return {};
-  const url = `${SITE_URL}/services/${s.slug}`;
-  return {
+  return pageMetadata({
+    path: `/services/${s.slug}`,
     title: `${s.title} · Pricing`,
     description: s.description,
-    alternates: { canonical: url },
-    openGraph: {
-      title: `${s.title} · Pricing`,
-      description: s.description,
-      url,
-      type: "website",
-    },
-  };
+    image: s.heroPhoto,
+  });
 }
 
 export default async function ServiceCategoryPage({
@@ -163,6 +158,7 @@ export default async function ServiceCategoryPage({
             placeholder={s.heroPhoto.blurDataURL ? "blur" : "empty"}
             blurDataURL={s.heroPhoto.blurDataURL || undefined}
             className="object-cover"
+            style={{ objectPosition: s.heroPhoto.focus }}
           />
         </div>
       )}
@@ -355,9 +351,6 @@ export default async function ServiceCategoryPage({
           )}
           <Button href={`/inquire?service=${s.slug}`} variant="secondary">
             Inquire
-          </Button>
-          <Button href="/book" variant="secondary">
-            Book a session
           </Button>
           <Button href={settings.calls.discoveryCall.url} external variant="secondary">
             Schedule a discovery call

@@ -13,15 +13,18 @@ import PressStrip from "@/components/marketing/PressStrip";
 import ImageScrim, { overlayTextClass } from "@/components/ui/ImageScrim";
 
 import Button from "@/components/ui/Button";
-import { SITE_URL } from "@/lib/site-settings-data";
+import { pageMetadata } from "@/lib/page-metadata";
+
+// No photo named here: a photo chosen as the Share photo in Studio is for this
+// page first, and without one the picture is the hero below anyway.
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettings();
-  return {
+  return pageMetadata({
+    path: "/",
     title: `${settings.siteName} · DMV Wedding, Portrait & Event Photographer`,
     description:
       "DMV-based photographer covering weddings, engagements, graduations, portraits, family events, maternity, headshots, and corporate events across Northern Virginia, Washington DC, and Maryland.",
-    alternates: { canonical: SITE_URL },
-  };
+  });
 }
 
 export default async function HomePage() {
@@ -57,6 +60,7 @@ export default async function HomePage() {
               placeholder={hero.blurDataURL ? "blur" : "empty"}
               blurDataURL={hero.blurDataURL || undefined}
               className="object-cover"
+              style={{ objectPosition: hero.focus }}
             />
             <ImageScrim edge="hero" />
           </>
@@ -135,6 +139,7 @@ export default async function HomePage() {
                     placeholder={s.heroPhoto.blurDataURL ? "blur" : "empty"}
                     blurDataURL={s.heroPhoto.blurDataURL || undefined}
                     className="object-cover transition duration-500 group-hover:scale-[1.02]"
+                    style={{ objectPosition: s.heroPhoto.focus }}
                   />
                 </div>
               )}
@@ -185,6 +190,7 @@ export default async function HomePage() {
                       placeholder={cover.blurDataURL ? "blur" : "empty"}
                       blurDataURL={cover.blurDataURL || undefined}
                       className="object-cover transition duration-500 group-hover:scale-[1.02]"
+                      style={{ objectPosition: cover.focus }}
                     />
                     <ImageScrim />
                   </>
@@ -232,7 +238,7 @@ export default async function HomePage() {
               Plan your session
             </Button>
             <Button href="/book" variant="secondary" size="lg">
-              Book a session
+              Book a call
             </Button>
           </div>
         </div>

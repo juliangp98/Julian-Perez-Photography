@@ -18,7 +18,7 @@ import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import TextField from "@/components/ui/fields/TextField";
 import SelectField from "@/components/ui/fields/SelectField";
-import { BOOKING_LABEL_MAX } from "@/lib/bookings";
+import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 
 type Booking = { id: string; label: string; sessions: { id: string; name: string }[] };
 type Project = { id: string; title: string };

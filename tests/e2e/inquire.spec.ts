@@ -13,6 +13,7 @@ import {
   stampedAddress,
   testStore,
 } from "./support/test-store";
+import { PHONE, expectThankYouInView } from "./support/thank-you";
 
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 const OWNER_PHONE = "+15555550199"; // INQUIRY_SMS_TO in playwright.config.ts
@@ -58,6 +59,39 @@ test("inquiry form: fill required fields and submit → success screen", async (
   await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible({
     timeout: 30_000,
   });
+});
+
+// At phone size the form is far longer than the thank-you that takes its
+// place. A confirmation the client's inbox refuses doesn't hold it back; an
+// alert that never reaches Julian does, and the form stays with the error.
+test("inquiry form: at phone size the thank-you comes into view with the focus, even when the confirmation fails; when Julian's alert fails the form says so instead", async ({
+  page,
+  fakes,
+}) => {
+  test.slow();
+  await page.setViewportSize(PHONE);
+  await page.goto("/inquire");
+  const send = async (email: string) => {
+    await page.getByLabel("Name").fill("E2E Phone Inquiry");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Service").selectOption({ index: 1 });
+    await page.getByLabel("Tell me about your vision").fill("E2E: a session by the water.");
+    await page.getByRole("button", { name: /Send inquiry/i }).click();
+  };
+
+  // Every try of the alert fails.
+  await fakes.script({ emailFailures: 3 });
+  await send(stampedAddress("phone inquiry"));
+  await expect(page.getByText(/Could not send right now\./)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Thank you." })).toHaveCount(0);
+
+  await fakes.script({ emailFailures: 0 });
+  const refused = stampedAddress("phone inquiry", "fail.test");
+  await send(refused);
+  await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible({ timeout: 30_000 });
+  await expectThankYouInView(page);
+  const confirmation = (await fakes.calls("resend")).find((c) => c.path === "/emails" && toOf(c).includes(refused));
+  expect(confirmation?.status).toBeGreaterThanOrEqual(400);
 });
 
 // The writing help on an inquiry field: its notes start from what's typed,

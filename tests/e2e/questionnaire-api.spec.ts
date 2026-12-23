@@ -22,7 +22,9 @@ import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 // another project's key, a second photographer's or the studio's sign-in)
 // answers onto a project that has some are held for the owner's review
 // (Accept or Discard, at /api/admin/questionnaire/held), and onto one with
-// none they only fill what's empty; the poster gets the same neutral answer
+// none they only fill what's empty. Applied answers that replace a different
+// date, partner's name or guest count say so in the alert and the activity
+// log; the poster gets the same neutral answer
 // whatever became of them, a new project included. Answers written to a
 // project carry when they came in (questionnaire_at): the submit's time, or
 // for an accepted held set, the time it was held. `keyless` (the shared
@@ -223,6 +225,65 @@ test("questionnaire: sent with the project's key, a prospect keeps their status 
   await expect(adminPage.locator("#project-status")).toHaveValue("proposal-sent");
   await adminPage.goto(`/admin/projects/${booked.id}`);
   await expect(adminPage.locator("#project-status")).toHaveValue("planning");
+});
+
+// The date, the partner's name and the guest count go onto the project
+// whatever it had, so the alert and the activity log say what each was.
+test("questionnaire: answers that replace the project's date, partner's name or guest count say what each was, in the alert and the log; the same ones written another way, and first ones, don't", async ({
+  request,
+  adminRequest,
+  keyless,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.slow();
+  const make = async (tag: string, columns: Record<string, unknown>) => {
+    const p = await newProject(adminRequest, `Questionnaire ${tag}`, { serviceType: "portraiture" });
+    await patchProject(p.id, columns);
+    return p;
+  };
+  const said = async (id: string) => ({
+    alert: String((await lastAlert(fakes))?.body?.text).split("\n").filter((line) => line.includes("on the project, now")),
+    log: (await notesOf(id)).filter((note) => note.includes("on the project, now")),
+  });
+  const answers = { eventDate: "2027-06-14", partnerFullName: "Sam Rivera", guestCount: "95" };
+  const details = "event_date, partner_name, guest_count";
+  const written = { event_date: "2027-06-14", partner_name: "Sam Rivera", guest_count: 95 };
+
+  const changed = await make("changed", { event_date: "2027-06-12", partner_name: "Sam Lane", guest_count: 80 });
+  const res = await submit(request, portraiture(changed.email, changed.id, { key: formKeyFor(changed.id), answers }));
+  // The poster's answer says nothing of it.
+  expect(await res.json()).toEqual({ ok: true, attachedToProject: true });
+  expect(await readProject(changed.id, details)).toEqual(written);
+  const lines = [
+    "Date was June 12, 2027 on the project, now June 14, 2027.",
+    "Partner's name was Sam Lane on the project, now Sam Rivera.",
+    "Guest count was 80 on the project, now 95.",
+  ];
+  expect(await said(changed.id)).toEqual({ alert: lines, log: [`Changed by the questionnaire. ${lines.join(" ")}`] });
+  expect(String((await lastAlert(fakes))?.body?.html)).toContain("Date was June 12, 2027 on the project, now June 14, 2027.");
+
+  // One of the three alone, and a date that isn't a day as it was typed.
+  const season = await make("season", { event_date: "Fall 2027", partner_name: "Sam Rivera" });
+  await submit(request, portraiture(season.email, season.id, { key: formKeyFor(season.id), answers }));
+  const line = "Date was Fall 2027 on the project, now June 14, 2027.";
+  expect(await said(season.id)).toEqual({ alert: [line], log: [`Changed by the questionnaire. ${line}`] });
+
+  // The same day and name written another way, no guest count before, and a
+  // project with none of the three.
+  const same = await make("same", { event_date: "06/14/2027", partner_name: "sam rivera " });
+  const empty = await make("empty", {});
+  for (const p of [same, empty]) {
+    await submit(request, portraiture(p.email, p.id, { key: formKeyFor(p.id), answers }));
+    expect(await readProject(p.id, details)).toEqual(written);
+    expect(await said(p.id)).toEqual({ alert: [], log: [] });
+  }
+
+  // Held without the link, nothing on the project is replaced.
+  await submit(keyless, portraiture(changed.email, changed.id, { answers: { ...answers, eventDate: "2027-07-01" } }));
+  expect(await readProject(changed.id, details)).toEqual(written);
+  expect((await said(changed.id)).alert).toEqual([]);
+  expect((await said(changed.id)).log).toHaveLength(1);
 });
 
 // The answers are saved before the owner's alert goes, so the alert links to

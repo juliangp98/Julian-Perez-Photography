@@ -431,7 +431,7 @@ export const POST = defineRoute({
     // booking is ahead, and the thank-you calls once the agreement is signed.
     const rank = statusRank(record.status);
     const linkKeys = [
-      ...["portalUrl", "proposalUrl", "contractUrl", "timelineUrl", "highlightsUrl", "galleryUrl", "reviewUrl", "bookingUrl"].map(tokenKey),
+      ...["portalUrl", "proposalUrl", "contractUrl", "timelineUrl", "highlightsUrl", "galleryUrl", "reviewUrl"].map(tokenKey),
       ...(rank < statusRank("booked") ? ["discoveryCallUrl", "packagesUrl"].map(tokenKey) : []),
       ...(rank >= statusRank("contract-signed") ? calls : []),
     ];

@@ -41,8 +41,8 @@ import {
   type ClientRecordFull,
   type OwnedProject,
 } from "@/lib/clients";
+import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 import {
-  BOOKING_LABEL_MAX,
   BOOKING_NOTES_MAX,
   addedEntry,
   bookingContact,

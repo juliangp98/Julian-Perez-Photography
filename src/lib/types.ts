@@ -128,6 +128,11 @@ export type SiteImage = {
   width: number;
   height: number;
   blurDataURL: string;
+  // The Studio focus circle as an `object-position`, for the places that crop
+  // the photo to a shape. Unset → centered.
+  focus?: string;
+  // The photo cut for a shared link's picture. Only a Studio photo has one.
+  share?: string;
 };
 
 // Portfolio gallery images use the same shape.
@@ -227,6 +232,9 @@ export type SiteSettings = {
   // Optional full-bleed home-page hero photo (uploaded in Studio). Resolved
   // from the Sanity asset by `getSiteSettings()`; absent → the text-only hero.
   heroImage?: SiteImage;
+  // Optional picture for a shared link to a page with no photo of its own
+  // (uploaded in Studio). Absent → the hero, then the Weddings cover.
+  shareImage?: SiteImage;
   contactEmail: string;
   coverageArea: string;
   bookingStatus: string;

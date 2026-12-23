@@ -3,14 +3,20 @@ import { getAboutPage, getSiteSettings } from "@/lib/content";
 import Image from "next/image";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
 import CalloutCard from "@/components/ui/CalloutCard";
+import { pageMetadata } from "@/lib/page-metadata";
 import { pressItems } from "@/lib/press-data";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const settings = await getSiteSettings();
-  return {
+  const [about, settings] = await Promise.all([
+    getAboutPage(),
+    getSiteSettings(),
+  ]);
+  return pageMetadata({
+    path: "/about",
     title: "About",
     description: `About ${settings.siteName}: Northeastern-trained engineer turned DMV wedding, portrait, and event photographer.`,
-  };
+    image: about.headshotPhoto ?? about.photos?.[0],
+  });
 }
 
 export default async function AboutPage() {
@@ -70,6 +76,7 @@ export default async function AboutPage() {
                   placeholder={headshot.blurDataURL ? "blur" : "empty"}
                   blurDataURL={headshot.blurDataURL || undefined}
                   className="object-cover"
+                  style={{ objectPosition: headshot.focus }}
                 />
               </div>
             )}
@@ -86,6 +93,7 @@ export default async function AboutPage() {
                   placeholder={img.blurDataURL ? "blur" : "empty"}
                   blurDataURL={img.blurDataURL || undefined}
                   className="object-cover"
+                  style={{ objectPosition: img.focus }}
                 />
               </div>
             ))}

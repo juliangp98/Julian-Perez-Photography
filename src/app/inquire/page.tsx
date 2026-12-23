@@ -6,12 +6,16 @@ import { aiEnabled } from "@/lib/ai/ai";
 import { knownDetails } from "@/lib/form-key";
 import CalloutCard from "@/components/ui/CalloutCard";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
+import { pageMetadata } from "@/lib/page-metadata";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
-export const metadata: Metadata = {
-  title: "Inquire",
-  description: `Tell me about your event and I'll get back to you ${REPLY_WITHIN}.`,
-};
+export function generateMetadata(): Promise<Metadata> {
+  return pageMetadata({
+    path: "/inquire",
+    title: "Inquire",
+    description: `Tell me about your event and I'll get back to you ${REPLY_WITHIN}.`,
+  });
+}
 
 export default async function InquirePage({
   searchParams,

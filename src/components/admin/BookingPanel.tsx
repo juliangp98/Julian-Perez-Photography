@@ -38,7 +38,8 @@ import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import { helpId, inputClass, labelClass } from "@/components/ui/fields/Field";
 import { endsOneFewer, lastSessionLine, moneyStaysLine } from "@/lib/booking-money";
-import { BOOKING_LABEL_MAX, BOOKING_NOTES_MAX } from "@/lib/bookings";
+import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
+import { BOOKING_NOTES_MAX } from "@/lib/bookings";
 
 // A session as the panel lists it, worked out on the page.
 export type PanelSession = {

@@ -97,6 +97,22 @@ test("subnav: the booking funnel runs Inquire → Plan → Book", async ({
   ).toHaveAttribute("aria-current", "page");
 });
 
+test("the Book page offers calls, and sends a session to the inquiry page", async ({ page }) => {
+  await page.goto("/book");
+  await expect(page.getByRole("heading", { level: 1, name: "Book a call" })).toBeVisible();
+  await expect(page.locator("iframe[title='Square Appointments: book a call']")).toBeAttached();
+  await expect(page.getByRole("link", { name: "Send me your date" })).toHaveAttribute("href", "/inquire");
+  await expect(page.getByText(/48 hours with what’s open and a price\.$/)).toBeVisible();
+  // No page still offers to book a session online.
+  await expect(page.getByText(/book a session$/i)).toHaveCount(0);
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Book a call" })).toHaveAttribute("href", "/book");
+  await expect(page.getByRole("link", { name: "Book a session" })).toHaveCount(0);
+  await page.goto("/services/weddings");
+  await expect(page.getByRole("link", { name: "Schedule a discovery call" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Book a session" })).toHaveCount(0);
+});
+
 test("subnav: the client surfaces share a Portal/Galleries bar (no Plan)", async ({
   page,
 }) => {

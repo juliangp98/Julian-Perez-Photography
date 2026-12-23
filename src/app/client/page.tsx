@@ -1,15 +1,19 @@
 import type { Metadata } from "next";
 import { getSiteSettings } from "@/lib/content";
+import { pageMetadata } from "@/lib/page-metadata";
 import GoogleReviews from "@/components/marketing/GoogleReviews";
 import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 import CalloutCard from "@/components/ui/CalloutCard";
 
-export const metadata: Metadata = {
-  title: "Client Galleries",
-  description:
-    "Access your Pic-Time client gallery to view, download, and order prints.",
-  robots: { index: false, follow: false },
-};
+export function generateMetadata(): Promise<Metadata> {
+  return pageMetadata({
+    path: "/client",
+    title: "Client Galleries",
+    description:
+      "Access your Pic-Time client gallery to view, download, and order prints.",
+    robots: { index: false, follow: false },
+  });
+}
 
 export default async function ClientGalleriesPage() {
   const settings = await getSiteSettings();

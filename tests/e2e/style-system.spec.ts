@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test, expect } from "@playwright/test";
+import ts from "typescript";
 
 // Keeps the UI kit the only source of its pieces, and other things written
 // once. A file scan, no browser: one dropdown control, colors only from the
@@ -53,6 +54,28 @@ test("a reply time is promised in one place, as REPLY_WITHIN", () => {
   ).toEqual([]);
   // Sign-in links expire; nothing records a use, so none claims to work once.
   expect(offenders(/only be used once/i)).toEqual([]);
+});
+
+// The compiler drops the space between a value or element and the text after it
+// when that text holds an entity (&rsquo;) and runs onto another line, so
+// "{REPLY_WITHIN} with\n what&rsquo;s open" reads "hourswith". Written as
+// {" "}, the space stays.
+test("no space is lost between a value and the text after it", () => {
+  const lost: string[] = [];
+  for (const path of files.map((f) => f.path).filter((p) => p.endsWith(".tsx"))) {
+    const source = ts.createSourceFile(path, readFileSync(join(ROOT, path), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxText(node)) {
+        const text = node.getFullText();
+        if (/^[ \t]+\S/.test(text) && text.includes("\n") && /&#?\w+;/.test(text)) {
+          lost.push(`${path}:${source.getLineAndCharacterOfPosition(node.getFullStart()).line + 1}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  expect(lost).toEqual([]);
 });
 
 test("a secret is compared in one place, and Authentication-Results is read in one", () => {

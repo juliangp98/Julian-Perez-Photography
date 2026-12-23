@@ -141,6 +141,37 @@ test("the held step and Today's held-reply row show together, under one key, and
   expect(partnersRow?.key).toBe(`held:${held}`);
 });
 
+// After the shoot, Today's thank-you row and the page's step send the same
+// email, whether or not the status moved past the shoot.
+test("Today's thank-you opens the same email as the page's step, and shows before a welcome the page still asks for", () => {
+  const today = "2026-11-25";
+  const rowOf = (p: TodayProject) => todayRows([p], today, () => ({ questionnaire: false }));
+  const base = { id: "p1", name: "Avery's Wedding", clientName: "Avery Example", email: CLIENT, eventDate: "2026-11-21" };
+  const welcomed = new Map([["booking-welcome", "2026-06-01"]]);
+  for (const status of ["contract-signed", "planning", "scheduled", "shot"]) {
+    const p = { ...base, status };
+    const step = ownerNextStep(p, { today, sent: welcomed, questionnaire: false });
+    expect(step, status).toMatchObject({ title: "Send the thank-you", once: "post-shoot-thank-you" });
+    expect(rowOf(p), status).toMatchObject([{ rule: "thank-you", action: step.action }]);
+  }
+  // Sent, the project is in Editing: neither asks again.
+  const edited = { ...base, status: "editing" };
+  expect(ownerNextStep(edited, { today, sent: welcomed, questionnaire: false }).title).not.toBe("Send the thank-you");
+  expect(rowOf(edited)).toEqual([]);
+  // Never reserved: the page asks for the contract and retainer first. Today
+  // doesn't read which emails went out, and the shoot is over.
+  const unreserved = {
+    ...base,
+    status: "planning",
+    documents: [
+      { id: "c", type: "contract", uploadedBy: "julian" },
+      { id: "i", type: "invoice", uploadedBy: "julian" },
+    ],
+  };
+  expect(ownerNextStep(unreserved, { today, sent: new Map(), questionnaire: false }).title).toBe("Send the contract and retainer");
+  expect(rowOf(unreserved).map((r) => r.rule)).toEqual(["thank-you"]);
+});
+
 const nextStep = (page: Page) => page.getByRole("region", { name: "Next step" });
 
 test("the page and the board find the same held email, and marking it handled on either settles both", async ({

@@ -9,8 +9,7 @@
 // article metadata (author, published date, cover image). This complements
 // the LocalBusiness JSON-LD in the root layout — the two don't conflict.
 //
-// OG images go through `urlFor().width(1200).height(630)` so social shares
-// get a properly-sized crop rather than the asset's intrinsic dimensions.
+// A shared link shows the post's cover, cut to size by `toSiteImage`.
 
 import Link from "next/link";
 import { formatHumanDate as formatDate } from "@/lib/field-format";
@@ -27,6 +26,8 @@ import {
   getRelatedPosts,
 } from "@/sanity/queries";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
+import { toSiteImage } from "@/lib/content";
+import { getSharePicture, pageMetadata } from "@/lib/page-metadata";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 type Params = { slug: string };
@@ -55,33 +56,13 @@ export async function generateMetadata({
   if (!isSanityConfigured()) return { title: "Journal" };
   const post = await getPostBySlug(slug);
   if (!post) return { title: "Journal" };
-  const ogImage = post.coverImage
-    ? urlFor(post.coverImage).width(1200).height(630).fit("crop").url()
-    : undefined;
-  const url = `${SITE_URL}/journal/${post.slug}`;
-  return {
+  return pageMetadata({
+    path: `/journal/${post.slug}`,
     title: post.title,
     description: post.excerpt,
-    alternates: { canonical: url },
-    openGraph: {
-      title: post.title,
-      description: post.excerpt,
-      type: "article",
-      url,
-      publishedTime: post.publishedAt,
-      images: ogImage
-        ? [{ url: ogImage, width: 1200, height: 630, alt: post.title }]
-        : undefined,
-    },
-    twitter: ogImage
-      ? {
-          card: "summary_large_image",
-          title: post.title,
-          description: post.excerpt,
-          images: [ogImage],
-        }
-      : undefined,
-  };
+    image: toSiteImage(post.coverImage, post.title),
+    article: { publishedTime: post.publishedAt },
+  });
 }
 
 export default async function JournalPostPage({
@@ -101,7 +82,10 @@ export default async function JournalPostPage({
   const coverDims = cover.asset?.metadata?.dimensions;
   const coverLqip = cover.asset?.metadata?.lqip;
   const url = `${SITE_URL}/journal/${post.slug}`;
-  const related = await getRelatedPosts(post.slug);
+  const [related, logo] = await Promise.all([
+    getRelatedPosts(post.slug),
+    getSharePicture(),
+  ]);
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -114,10 +98,7 @@ export default async function JournalPostPage({
     publisher: {
       "@type": "Organization",
       name: "Julian Perez Photography",
-      logo: {
-        "@type": "ImageObject",
-        url: `${SITE_URL}/og.jpg`,
-      },
+      logo: logo && { "@type": "ImageObject", url: logo.url },
     },
     image: cover.asset?.url
       ? [urlFor(cover).width(1600).fit("max").url()]

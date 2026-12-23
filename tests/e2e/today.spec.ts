@@ -232,6 +232,81 @@ test("editing past the service's turnaround shows", () => {
   expect(one({ status: "editing", eventDate: "2026-10-01" })).toEqual([]);
 });
 
+test("a shoot that passed asks for the thank-you from the day after it until 30 days on", () => {
+  const compose = "/admin/projects/p?compose=post-shoot-thank-you#compose";
+  // At Captured, or with a status that still reads as before the shoot.
+  for (const status of ["shot", "contract-signed", "planning", "scheduled"]) {
+    const on = (eventDate?: string) => one({ status, eventDate }, terms(false));
+    expect(on("2026-11-26"), `${status}, the day before`).toEqual([]);
+    expect(on(TODAY), `${status}, on the day`).toEqual([]);
+    expect(on("2026-11-24"), `${status}, the day after`).toEqual([
+      {
+        projectId: "p",
+        projectName: "Test project",
+        rule: "thank-you",
+        key: "thank-you:2026-11-24",
+        reason: "Shoot was yesterday, no thank-you yet",
+        due: "2026-11-24",
+        action: { label: "Write the thank-you", href: compose },
+      },
+    ]);
+    expect(on("2026-11-19")[0].reason, status).toBe("Shoot was 6 days ago, no thank-you yet");
+    expect(on("2026-10-26").map((r) => r.key), `${status}, 30 days after`).toEqual(["thank-you:2026-10-26"]);
+    expect(on("2026-10-25"), `${status}, 31 days after`).toEqual([]);
+    // No day to count from: no date, or a range.
+    expect(on(undefined), status).toEqual([]);
+    expect(on("Nov 20-21, 2026"), status).toEqual([]);
+  }
+  // Sent (Editing) or further on, not booked yet, or closed.
+  for (const status of ["editing", "delivered", "complete", "responded", "proposal-sent", "booked", "archived", "lost", "declined"]) {
+    expect(one({ status, eventDate: "2026-11-20" }, terms(false)), status).toEqual([]);
+  }
+});
+
+test("the thank-you's row marked handled or snoozed, and a moved shoot shows it again", () => {
+  const p = { status: "shot", eventDate: "2026-11-20" };
+  expect(one({ ...p, todayDismissed: { "thank-you:2026-11-20": "handled" } })).toEqual([]);
+  expect(one({ ...p, todayDismissed: { "thank-you:2026-11-20": "2026-11-28" } })).toEqual([]);
+  expect(one({ ...p, todayDismissed: { "thank-you:2026-11-20": TODAY } })).toHaveLength(1);
+  expect(one({ ...p, eventDate: "2026-11-22", todayDismissed: { "thank-you:2026-11-20": "handled" } })).toMatchObject([
+    { rule: "thank-you", key: "thank-you:2026-11-22" },
+  ]);
+});
+
+test("once the gallery is overdue its row takes the thank-you's place", () => {
+  const rules = (p: Partial<TodayProject>, days = 14) => one(p, terms(false, days)).map((r) => r.rule);
+  for (const status of ["shot", "contract-signed", "planning", "scheduled"]) {
+    // Due today, 14 days after the shoot, then due yesterday.
+    expect(rules({ status, eventDate: "2026-11-11" }), status).toEqual(["thank-you"]);
+    expect(one({ status, eventDate: "2026-11-10" }, terms(false, 14)), status).toMatchObject([
+      { rule: "editing", key: "editing:2026-11-10", reason: "Gallery was due November 24, 2026 (14-day turnaround)" },
+    ]);
+    // Marking one handled never brings the other back in its place.
+    expect(rules({ status, eventDate: "2026-11-10", todayDismissed: { "editing:2026-11-10": "handled" } }), status).toEqual([]);
+    // The thank-you handled earlier doesn't hide the gallery.
+    expect(rules({ status, eventDate: "2026-11-10", todayDismissed: { "thank-you:2026-11-10": "handled" } }), status).toEqual([
+      "editing",
+    ]);
+    // A long turnaround: nothing between the thank-you's 30 days and the due day.
+    expect(rules({ status, eventDate: "2026-10-20" }, 60), status).toEqual([]);
+  }
+});
+
+test("an overdue gallery stays 60 days for a status that never moved, and with no limit at Captured or Editing", () => {
+  const rules = (status: string, eventDate: string) => one({ status, eventDate }, terms(false, 14)).map((r) => r.rule);
+  // Due September 26, 60 days ago, and September 25, 61 days ago.
+  for (const status of ["contract-signed", "planning", "scheduled"]) {
+    expect(rules(status, "2026-09-12"), status).toEqual(["editing"]);
+    expect(rules(status, "2026-09-11"), status).toEqual([]);
+  }
+  for (const status of ["shot", "editing"]) {
+    expect(rules(status, "2026-09-11"), status).toEqual(["editing"]);
+    expect(rules(status, "2025-09-11"), status).toEqual(["editing"]);
+  }
+  // Before Contract signed there was no shoot to edit.
+  expect(rules("booked", "2026-10-20")).toEqual([]);
+});
+
 test("a row marked handled stays gone; a snoozed one comes back on its day", () => {
   const p = { status: "proposal-sent", holdUntil: "2026-11-20" };
   expect(one({ ...p, todayDismissed: { "hold:2026-11-20": "handled" } })).toEqual([]);
@@ -409,6 +484,16 @@ test("the morning email lists the day's rows in order, with links on the site's 
   });
 });
 
+test("the morning email carries the thank-you with its link to Compose", () => {
+  expect(morningEmail(one({ status: "planning", eventDate: "2026-11-22" }), TODAY)?.items).toEqual([
+    {
+      title: "Test project",
+      text: "Shoot was 3 days ago, no thank-you yet",
+      link: { label: "Write the thank-you", href: `${SITE_URL}/admin/projects/p?compose=post-shoot-thank-you#compose` },
+    },
+  ]);
+});
+
 test("one row reads in the singular, and a day with none sends nothing", () => {
   expect(morningEmail(one({ followUpAt: TODAY }), TODAY)?.subject).toBe("Today, November 25: 1 thing needs you");
   expect(morningEmail([], TODAY)).toBeNull();
@@ -554,6 +639,54 @@ test("the board shows each rule's row, and a reply can be marked handled", async
   await addMessage(replied, { direction: "in", sentAt: new Date(Date.now() + 1000).toISOString() });
   await page.goto(`/admin/projects`);
   await expect(row(`reply-${stamp}`)).toBeVisible();
+});
+
+test("the board asks for the thank-you after a shoot, opens Compose on it, and a moved date asks again", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const today = studioToday();
+  const stamp = Date.now();
+  const ago = (days: number) => shiftDay(today, { days: -days });
+  const project = async (tag: string, status: string, eventDate: string) => {
+    const id = await newProject(adminRequest, `${tag}-${stamp}`, { eventDate });
+    await patchProject(id, { status });
+    return id;
+  };
+  const captured = await project("shot", "shot", ago(3));
+  const unmoved = await project("unmoved", "planning", ago(5));
+  await project("coming", "planning", shiftDay(today, { days: 40 }));
+  await project("shot-closed", "archived", ago(3));
+
+  const list = page.getByRole("region", { name: "Today" });
+  const task = (tag: string) =>
+    list
+      .getByRole("listitem")
+      .filter({ hasText: `E2E Today ${tag}-${stamp}` })
+      .getByRole("listitem")
+      .filter({ hasText: "no thank-you yet" });
+  await page.goto("/admin/projects");
+  await expect(task("shot")).toContainText("Shoot was 3 days ago, no thank-you yet");
+  await expect(task("unmoved")).toContainText("Shoot was 5 days ago, no thank-you yet");
+  await expect(task("coming")).toHaveCount(0);
+  await expect(task("shot-closed")).toHaveCount(0);
+
+  // Marked handled under the shoot's day. (Pressed again until the page is
+  // live, so the press reaches it.)
+  await expect(async () => {
+    if (await task("shot").count()) await task("shot").getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    await expect(task("shot")).toHaveCount(0, { timeout: 3_000 });
+  }).toPass();
+  expect((await readProject(captured, "today_dismissed")).today_dismissed).toEqual({ [`thank-you:${ago(3)}`]: "handled" });
+  await patchProject(captured, { event_date: ago(1) });
+  await page.goto("/admin/projects");
+  await expect(task("shot")).toContainText("Shoot was yesterday, no thank-you yet");
+
+  // Its one thing to do opens Compose on the thank-you.
+  await task("unmoved").getByRole("link", { name: "Write the thank-you" }).click();
+  await expect(page).toHaveURL(new RegExp(`/admin/projects/${unmoved}\\?compose=post-shoot-thank-you`));
+  await expect(page.getByRole("textbox", { name: "Subject" })).toHaveValue(/^Thank you, /);
 });
 
 test("the board groups projects by phase, with Closed folded", async ({ adminRequest, adminPage: page }) => {
@@ -1135,6 +1268,23 @@ test("a booking's reply row moves to the current session when the one the client
       { id: "b", name: "B", status: "planning" },
     ]);
     expect(rows.map((r) => `${r.projectId}:${r.rule}`), status).toEqual(["b:reply"]);
+  }
+});
+
+test("each session's shoot asks for its own thank-you, and a closed one never does", () => {
+  const rows = (sessions: Parameters<typeof bookedRows>[0]) => bookedRows(sessions).map((r) => `${r.projectId}:${r.key}`);
+  const engagement = { id: "a", name: "A", status: "shot", eventDate: "2026-11-10" };
+  const wedding = { id: "b", name: "B", status: "scheduled", eventDate: "2026-11-21" };
+  expect(rows([engagement, wedding])).toEqual(["a:thank-you:2026-11-10", "b:thank-you:2026-11-21"]);
+  // The wedding still to come, or the engagement's thank-you sent.
+  expect(rows([engagement, { ...wedding, eventDate: "2027-06-12" }])).toEqual(["a:thank-you:2026-11-10"]);
+  expect(rows([{ ...engagement, status: "editing" }, wedding])).toEqual(["b:thank-you:2026-11-21"]);
+  // Handled on one, the other's stays.
+  expect(rows([{ ...engagement, todayDismissed: { "thank-you:2026-11-10": "handled" } }, wedding])).toEqual([
+    "b:thank-you:2026-11-21",
+  ]);
+  for (const status of ["archived", "lost", "declined", "complete"]) {
+    expect(rows([{ ...engagement, status }, wedding]), status).toEqual(["b:thank-you:2026-11-21"]);
   }
 });
 

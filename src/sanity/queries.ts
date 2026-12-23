@@ -173,14 +173,19 @@ const SITE_SETTINGS_FIELDS = `
   analytics { ga4Id },
   googleProfileUrl,
   testimonials[] { author, rating, relativeTime, text, source },
-  heroImage { ${IMAGE_FIELDS} }
+  heroImage { ${IMAGE_FIELDS} },
+  shareImage { ${IMAGE_FIELDS} }
 `;
 
-// Remote shape: everything on `SiteSettings` except the resolved `heroImage`,
-// which arrives as a raw Sanity asset and is turned into a `SiteImage` by
-// `getSiteSettings()` in content.ts.
-export type SiteSettingsRemote = Omit<Partial<SiteSettings>, "heroImage"> & {
+// Remote shape: everything on `SiteSettings` except the resolved `heroImage`
+// and `shareImage`, which arrive as raw Sanity assets and are turned into
+// `SiteImage`s by `getSiteSettings()` in content.ts.
+export type SiteSettingsRemote = Omit<
+  Partial<SiteSettings>,
+  "heroImage" | "shareImage"
+> & {
   heroImage?: SanityImageAsset;
+  shareImage?: SanityImageAsset;
 };
 
 export async function getSiteSettings(): Promise<SiteSettingsRemote | null> {

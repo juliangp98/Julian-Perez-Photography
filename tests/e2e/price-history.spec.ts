@@ -54,22 +54,39 @@ test("add-ons go back by name, and one that was replaced is still offered to a p
   const engagements = pricesFor(service("engagements-couples"), BEFORE_DAY);
   expect(addOnOf(engagements, "Rush gallery delivery (48 hours)")).toMatchObject({ price: "$75", priceYear: "2026" });
   expect(addOnOf(engagements, "Extra 30 minutes of coverage")).toEqual({ name: "Extra 30 minutes of coverage", price: "$100" });
-  for (const [slug, name] of [
-    ["engagements-couples", "Extra hour of coverage"],
-    ["graduation", "Extra hour of coverage"],
-    ["newborn", "Extended in-home session (+1 hour)"],
+  for (const [slug, name, price] of [
+    ["engagements-couples", "Extra hour of coverage", "$150"],
+    ["graduation", "Extra hour of coverage", "$150"],
+    ["newborn", "Extended in-home session (+1 hour)", "$150"],
+    ["maternity", "Studio rental", "$100"],
+    ["portraiture", "Studio rental", "$100"],
+    ["modeling", "Studio rental", "$150"],
   ] as const) {
     const today = service(slug).addOns!;
     expect(today.map((a) => a.name), slug).not.toContain(name);
     expect(pricesFor(service(slug), BEFORE_DAY).addOns!.map((a) => a.name), slug).toEqual([...today.map((a) => a.name), name]);
-    expect(addOnOf(pricesFor(service(slug), BEFORE_DAY), name), slug).toEqual({ name, price: "$150", priceYear: "2026" });
+    expect(addOnOf(pricesFor(service(slug), BEFORE_DAY), name), slug).toEqual({ name, price, priceYear: "2026" });
     expect(pricesFor(service(slug), FIRST_MOMENT).addOns, slug).toBe(today);
     // Not twice, on a list that still has it.
-    const listed = { ...service(slug), addOns: [{ name, price: "$150" }] };
-    expect(pricesFor(listed, BEFORE_DAY).addOns, slug).toEqual([{ name, price: "$150" }]);
+    const listed = { ...service(slug), addOns: [{ name, price }] };
+    expect(pricesFor(listed, BEFORE_DAY).addOns, slug).toEqual([{ name, price }]);
   }
   // A price in words goes back the same way.
   expect(addOnOf(pricesFor(service("real-estate"), BEFORE_DAY), "Property over 3,500 sq ft").price).toBe("$75 per 1,000 sq ft");
+});
+
+test("a rented studio is an add-on with its price by length, and says what it covers", () => {
+  const rentals = services
+    .map((s) => ({ slug: s.slug, addOns: (s.addOns ?? []).filter((a) => /studio/i.test(a.name)) }))
+    .filter((s) => s.addOns.length);
+  const hours = { "Studio rental (sessions up to 1 hour)": "$250", "Studio rental (sessions up to 2 hours)": "$350" };
+  expect(Object.fromEntries(rentals.map((s) => [s.slug, Object.fromEntries(s.addOns.map((a) => [a.name, a.price]))]))).toEqual({
+    maternity: hours,
+    portraiture: hours,
+    "corporate-headshots": hours,
+    modeling: { ...hours, "Studio rental (Editorial)": "$600" },
+  });
+  for (const a of rentals.flatMap((s) => s.addOns)) expect(a.description, a.name).toContain("If the date changes, you pay");
 });
 
 test("a package's note goes back with its price", () => {

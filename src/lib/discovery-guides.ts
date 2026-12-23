@@ -113,7 +113,7 @@ const POSITION: GuideSection = {
     "Connect a strength to their plans: \"I shoot a lot of [venue / style], here's a gallery.\"",
     "Share one or two relevant galleries and a recent review.",
     "Reassure them on whatever they said was stressing them.",
-    "Differentiators: [local DMV knowledge, calm and organized, help with the timeline, fast delivery, photo and film from one team].",
+    "Differentiators: [local DMV knowledge, calm and organized, help with the timeline, fast delivery, photo and film with one point of contact].",
   ],
 };
 
@@ -173,7 +173,7 @@ const GENERAL: GuideFamily = {
       minutes: "logistics and vision",
       questions: [
         { id: "date", ask: "Do you have a date in mind, or a window?" },
-        { id: "location", ask: "Where are you picturing it: at an event, at home, outdoors, in a studio?" },
+        { id: "location", ask: "Where are you picturing it: at an event, at home, outdoors, or in a rented studio (an add-on)?" },
         { id: "guest-count", ask: "If it's an event, roughly how many people?" },
         { id: "timeline", ask: "What's the rough timeline, start to finish?" },
         { id: "must-haves", ask: "Any must-have shots, people or moments?" },
@@ -333,7 +333,7 @@ const FAMILY: GuideFamily = {
       questions: [
         { id: "date-window", ask: "Do you have a date in mind, or a window?" },
         { id: "weeks-along", ask: "For maternity, how far along will you be around then?" },
-        { id: "home-or-location", ask: "Are you thinking at home, outdoors, or in a studio?" },
+        { id: "home-or-location", ask: "Are you thinking at home, outdoors, or in a rented studio (an add-on)?" },
         { id: "location-ideas", ask: "Any favorite spots you've been thinking about?" },
         { id: "time-of-day", ask: "Golden hour, or does another time of day work better?" },
         { id: "naps-and-feeding", ask: "With a little one, what do naps and feedings look like, so we can plan around them?" },
@@ -387,7 +387,7 @@ const INDIVIDUAL: GuideFamily = {
       minutes: "logistics and vision",
       questions: [
         { id: "date-or-deadline", ask: "Any date or deadline we're working toward, like commencement or a launch?" },
-        { id: "studio-or-outdoor", ask: "Are you picturing studio, outdoors, or a mix?" },
+        { id: "studio-or-outdoor", ask: "Are you picturing outdoors, a rented studio (an add-on), or a mix?" },
         { id: "meaningful-spots", ask: "Any spots that mean something to you, like a favorite park or neighborhood?" },
         { id: "permit-locations", ask: "Any spots on your list that might need a permit, like campus or the monuments?" },
         { id: "outfit-changes", ask: "How many outfits or looks are you picturing?" },
@@ -446,7 +446,7 @@ const BUSINESS: GuideFamily = {
         { id: "property-size", ask: "For a property, roughly how many square feet?" },
         { id: "shoot-date", ask: "Is the shoot date locked, or flexible?" },
         { id: "deadline", ask: "Is a hard deadline driving this, like a launch or a listing going live?" },
-        { id: "location", ask: "Are we shooting at your space, or would a studio suit you better?" },
+        { id: "location", ask: "Are we shooting at your space, or would you like a rented studio (an add-on)?" },
         { id: "access", ask: "Anything I should know about access, like parking, security, or a lockbox?" },
         { id: "team-scheduling", ask: "For a team, would booked time slots or drop-ins work better?" },
         { id: "space-prep", ask: "Will the space be cleaned and staged before I arrive?" },

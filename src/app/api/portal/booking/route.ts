@@ -31,8 +31,8 @@ import {
   listProjectsByEmail,
   type MatchedBy,
 } from "@/lib/clients";
+import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 import {
-  BOOKING_LABEL_MAX,
   BOOKING_NOTE,
   BOOKING_REFUSAL,
   bookingPair,

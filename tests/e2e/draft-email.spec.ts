@@ -1421,7 +1421,7 @@ test.describe("with the test store", () => {
         link: siteSettingsFallback.googleProfileUrl ?? "",
         words: LINK_WORDS.review,
       },
-      { status: "complete", template: "anniversary", marker: "booking", link: `${baseURL}/book`, words: LINK_WORDS.booking },
+      { status: "complete", template: "anniversary", marker: "inquire", link: `${baseURL}/inquire`, words: LINK_WORDS.inquire },
       {
         status: "lost",
         template: "re-engagement",

@@ -316,6 +316,13 @@ test.describe("a project's site links", () => {
     expect(words(`${SITE_URL}${fileHref(ID, gone)}`)).toBeUndefined();
   });
 
+  test("the inquiry form reads by name, for this project or a new one, and the Book page in mail already sent", () => {
+    expect(words(`${SITE_URL}/inquire`)).toBe(LINK_WORDS.inquire);
+    expect(words(`${SITE_URL}/inquire?project=${ID}&key=older-key`)).toBe(LINK_WORDS.inquire);
+    expect(words(`${SITE_URL}/inquire?project=another-project`)).toBeUndefined();
+    expect(words(`${SITE_URL}/book`)).toBe(LINK_WORDS.booking);
+  });
+
   test("a site path on another host, on a preview origin not given, or for another project reads its host", () => {
     expect(words(`http://localhost:3100/portal/projects/${ID}`)).toBe(LINK_WORDS.portal);
     expect(words(`https://copy.example/portal/projects/${ID}`)).toBeUndefined();

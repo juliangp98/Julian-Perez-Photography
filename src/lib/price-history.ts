@@ -77,8 +77,8 @@ const BEFORE: Partial<Record<ServiceSlug, EarlierPrices>> = {
       "Additional location (within 10 mi)": "$50",
       "Print package (5 × 8×10)": "$100",
       "Rush gallery delivery (72 hours)": "$75",
-      "Studio rental": "$100",
     },
+    replaced: { "Studio rental": "$100" },
   },
   newborn: {
     packages: {
@@ -161,8 +161,8 @@ const BEFORE: Partial<Record<ServiceSlug, EarlierPrices>> = {
       "Additional location (within 5 mi)": "$50",
       "Rush gallery delivery (48 hours)": "$75",
       "Print package (5 × 8×10)": "$85",
-      "Studio rental": "$100",
     },
+    replaced: { "Studio rental": "$100" },
   },
   graduation: {
     packages: {
@@ -264,8 +264,8 @@ const BEFORE: Partial<Record<ServiceSlug, EarlierPrices>> = {
       "Additional look": "$150",
       "Advanced retouching (per image)": "$35",
       "HMUA coordination fee": "$100",
-      "Studio rental": "$150",
     },
+    replaced: { "Studio rental": "$150" },
   },
   "wedding-films": {
     packages: {
