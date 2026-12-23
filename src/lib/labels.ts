@@ -125,6 +125,10 @@ export const LINK_WORDS = {
 } as const;
 export type LinkWordsKey = keyof typeof LINK_WORDS;
 
+// What follows a price or a retainer that covers a booking rather than one
+// session.
+export const FOR_WHOLE_BOOKING = "for your whole booking";
+
 // The words for the call that plans the shoot, by the kind planningCallFor
 // (src/lib/project-links.ts) gives: the timeline call for a wedding or its
 // film, the planning call for every other service.

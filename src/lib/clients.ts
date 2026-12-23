@@ -50,7 +50,7 @@ import {
 import { documentType, documentTypeLabel } from "@/lib/labels";
 import { missingColumn, missingFunction } from "@/lib/missing-column";
 import { shootAnswers } from "@/lib/questionnaire-digest";
-import type { AiResults, SavedAiKind, SavedAiResult } from "@/lib/ai-results";
+import { DRAFTS_KEPT, type AiResults, type SavedAiKind, type SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
 import { STUDIO_TIME_ZONE, formatHumanDate, normalizeEmail, studioToday } from "@/lib/field-format";
 import { sentTemplates, shootPassed, stillReserving, type SentEmail } from "@/lib/next-step";
@@ -3299,6 +3299,42 @@ export async function saveAiResult<K extends SavedAiKind>(
     p_result: saved,
   });
   if (error) throw error;
+}
+
+// The email drafts an email on a project could have started from: the ones
+// kept on it and on every row that shares its `bundle_id`, since a booking's
+// email can go out from another session's page. Null when there's no such
+// project.
+export async function readKeptDrafts(id: string): Promise<string[] | null> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
+  type Row = { bundle_id?: string | null; drafts?: { result?: unknown } | null };
+  const projection = () =>
+    "id" + (bundleGroup.present ? ", bundle_id" : "") + (aiGroup.present ? ", drafts:ai_results->drafts" : "");
+  const row = await readProjectRow<Row>(id, projection);
+  if (!row) return null;
+  let rows = [row];
+  if (row.bundle_id && aiGroup.present) {
+    const { data, error } = await db().from(TABLE).select("drafts:ai_results->drafts").eq("bundle_id", row.bundle_id);
+    if (error) throw error;
+    rows = (data as Row[] | null) ?? rows;
+  }
+  return rows.flatMap((r) => (Array.isArray(r.drafts?.result) ? r.drafts.result : [])).filter((d) => typeof d === "string");
+}
+
+// Keeps a draft on its project beside the ones before it, the oldest going
+// first. They're read again here, since another draft may have been kept
+// while this one was being written.
+export async function keepDraft(id: string, text: string): Promise<void> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return;
+  const row = await readProjectRow<{ drafts?: { result?: string[] } | null }>(
+    id,
+    () => "id" + (aiGroup.present ? ", drafts:ai_results->drafts" : ""),
+  );
+  if (!row) return;
+  await saveAiResult(id, "drafts", {
+    result: [...(row.drafts?.result ?? []), text].slice(-DRAFTS_KEPT),
+    at: new Date().toISOString(),
+  });
 }
 
 // What saving to a call found: the call had been saved since the copy the

@@ -9,7 +9,7 @@ import { sampleGalleryFor, serviceUrl } from "@/lib/services-data";
 import { emailMoney, moneyTokens } from "@/lib/email/money-tokens";
 import { heldUntil } from "@/lib/email/send-effects";
 import type { ClientRecordFull } from "@/lib/clients";
-import type { EmailToken } from "@/lib/email/email-pipeline";
+import { QUESTIONNAIRE_LEAD, QUESTIONNAIRE_NUDGE, type EmailToken } from "@/lib/email/email-pipeline";
 import { LINK_TOKENS } from "@/lib/email/link-markers";
 import {
   bookingDay,
@@ -120,12 +120,10 @@ export async function emailTokens(
     questionnaireNudge:
       links.questionnaireUrl &&
       questionnaireOutstanding(record, { today, hasQuestionnaire: true })
-        ? keyed
-          ? `When you have a few minutes, there's one thing that helps me prepare, and it's already filled in with what I have: ${QUESTIONNAIRE_MARKER}`
-          : `When you have a few minutes, there's one thing that helps me prepare: ${QUESTIONNAIRE_MARKER}`
+        ? `${QUESTIONNAIRE_NUDGE[keyed ? "keyed" : "bare"]} ${QUESTIONNAIRE_MARKER}`
         : undefined,
     // What the questionnaire templates say before its link.
-    questionnaireLead: keyed ? "It's already filled in with what I have:" : "Here it is:",
+    questionnaireLead: QUESTIONNAIRE_LEAD[keyed ? "keyed" : "bare"],
     // The call that plans the shoot: the timeline call for a wedding or its
     // film, the planning call otherwise.
     planningCallUrl: planningCallFor(record.serviceType, settings.calls).url || undefined,

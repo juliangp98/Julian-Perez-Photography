@@ -66,7 +66,7 @@ export const runtime = "nodejs";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
-import { getClientFull } from "@/lib/clients";
+import { getClientFull, keepDraft } from "@/lib/clients";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
 import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
 import { bookingOf } from "@/lib/bookings-store";
@@ -96,8 +96,8 @@ import { heldUntil, holdUntilFor } from "@/lib/email/send-effects";
 import { formatHumanDate, studioToday } from "@/lib/field-format";
 import { generateText, aiEnabled, aiModel } from "@/lib/ai/ai";
 import { buildVoiceSystemPrompt, cut, quoted } from "@/lib/ai/ai-voice";
-import { pickVoiceSamples, samplesThatFit, voiceSection } from "@/lib/ai/voice-samples";
-import { listOwnerWriting } from "@/lib/messages";
+import { fitExtras, pickVoiceSamples, voiceSection, type RequestExtras } from "@/lib/ai/voice-samples";
+import { listVoiceRows, voiceLearning } from "@/lib/ai/voice-store";
 import { listBookingMessages, readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import { clientAlone, heldNewest, type VisibilityPeople } from "@/lib/message-visibility";
 import { clientFirst, partnerFirst, threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
@@ -144,8 +144,9 @@ const REQUEST_MAX = 17_800;
 
 // The most of each part the prompt carries. A booking with every part full
 // comes to a few hundred characters over REQUEST_MAX, and then goes with
-// fewer of Julian's writing samples (samplesThatFit); cron-keepalive.spec.ts
-// builds one, with the link-N cap full. A link of any length is offered as a
+// fewer of Julian's writing samples and portfolio pages (fitExtras), never
+// with less of the conversation; cron-keepalive.spec.ts builds one, with the
+// link-N cap full. A link of any length is offered as a
 // marker, its address never entering the prompt, and each listed link costs a
 // line of its words.
 const CAP = {
@@ -231,6 +232,18 @@ function heldBy(row: ThreadRow, people: VisibilityPeople): string {
   return personFor(row.fromAddr, people) === "partner" && people.partner
     ? partnerFirst(people.partner)
     : clientFirst(people.client);
+}
+
+// The examples a draft learns from, or none while learning is off or the
+// store can't be read.
+async function voiceSamples(sessionIds: string[], templateId: string | undefined): Promise<string[]> {
+  try {
+    const [learning, rows] = await Promise.all([voiceLearning(), listVoiceRows(sessionIds)]);
+    return learning ? pickVoiceSamples(rows, templateId) : [];
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: ROUTE, stage: "voice-samples" }, level: "warning" });
+    return [];
+  }
 }
 
 export const POST = defineRoute({
@@ -429,7 +442,8 @@ export const POST = defineRoute({
     const guide = template ? siteText(fillTemplate(template.body, tokens)) : "";
     // Any other marker the guide or Julian's own text carries joins the list.
     const sectioned = new Set([...linkKeys, moneyKey, ...workKeys, questionnaireKey]);
-    const more = markersIn([guide, steerText, planText, paymentText, ...facts].join("\n")).filter((k) => !sectioned.has(k));
+    const mentioned = markersIn([guide, steerText, planText, paymentText, ...facts].join("\n"));
+    const more = mentioned.filter((k) => !sectioned.has(k));
 
     const offered = new Set<string>();
     const listed = (keys: (string | undefined)[]) =>
@@ -447,8 +461,15 @@ export const POST = defineRoute({
           ...(paymentText ? [`- How this client is paying: ${paymentText}`] : []),
         ]
       : [];
-    const work = workKeys.flatMap((k) =>
-      listed([k]).map((line) => (k === sampleKey ? `${line} (a sample gallery for this service)` : line)),
+    const work = workKeys.flatMap((key) =>
+      key
+        ? listed([key]).map((line) => ({
+            key,
+            // One the guide or Julian's own text names always stays.
+            more: key !== sampleKey && !mentioned.includes(key),
+            line: key === sampleKey ? `${line} (a sample gallery for this service)` : line,
+          }))
+        : [],
     );
 
     // ── What the client has said ──
@@ -512,11 +533,12 @@ export const POST = defineRoute({
     // The add-ons' prices are words, so with any the draft may give them and
     // does no sums.
     const priced = (listsAddOns ? quotedAddOns(record, view, ofMoney) : (record.addOns ?? [])).some((a) => a.price);
-    // Julian's own recent emails, so drafts sound more like him over time,
-    // never from this booking's sessions. A store hiccup just means a draft
-    // without examples.
-    const samples = pickVoiceSamples(await listOwnerWriting(sessionIds).catch(() => []));
-    const promptWith = (examples: string[]) => [
+    // Julian's own emails, so drafts sound more like him over time, the ones
+    // closest to this kind of email first and never from this booking's
+    // sessions. A store hiccup just means a draft without examples.
+    const samples = await voiceSamples(sessionIds, template?.id);
+    const pagesFor = (morePages: boolean) => work.filter((w) => morePages || !w.more).map((w) => w.line);
+    const promptWith = ({ samples: examples, morePages }: RequestExtras) => [
       template
         ? `Write the "${template.name}" email for this client.`
         : answering
@@ -540,11 +562,11 @@ export const POST = defineRoute({
       "Links you may use, each [[marker]] with the words it reads as:",
       links.length ? links.join("\n") : "(None.)",
       ...(money.length ? ["", "Payment (an invoice is open):", money.join("\n")] : []),
-      ...(work.length
+      ...(pagesFor(morePages).length
         ? [
             "",
             "Julian's portfolio pages. Link one or two that match only when the client asked to see his work or a kind of photos; otherwise leave them out:",
-            work.join("\n"),
+            pagesFor(morePages).join("\n"),
           ]
         : []),
       ...(told.length ? ["", ...told] : []),
@@ -585,10 +607,12 @@ export const POST = defineRoute({
     ].join("\n");
 
     const system = buildVoiceSystemPrompt();
-    const kept = samplesThatFit(samples, (some) => system.length + promptWith(some).length, REQUEST_MAX);
+    const extras = fitExtras(samples, (some) => system.length + promptWith(some).length, REQUEST_MAX);
+    // A page left out isn't offered, so its marker doesn't resolve.
+    if (!extras.morePages) for (const w of work) if (w.more) offered.delete(w.key);
     const raw = await generateText({
       system,
-      prompt: promptWith(kept),
+      prompt: promptWith(extras),
       maxTokens: 800,
       roomToReason: true,
       temperature: 0.7,
@@ -637,6 +661,11 @@ export const POST = defineRoute({
       });
       return { ok: true, drafted: false };
     }
+    // Kept beside the ones before it, so the email that goes can be compared
+    // with the draft it started from (src/lib/ai/measure-sent.ts).
+    await keepDraft(record.id, clean.text).catch((err) =>
+      Sentry.captureException(err, { tags: { route: ROUTE, stage: "keep-draft" }, level: "warning" }),
+    );
     return { ok: true, drafted: true, subject, body: clean.text, bodyHtml: clean.html };
   },
 });
