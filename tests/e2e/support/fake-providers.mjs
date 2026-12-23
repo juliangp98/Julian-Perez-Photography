@@ -9,7 +9,8 @@
 // Like the site's production store it is private: it refuses an upload that
 // isn't `access: "private"`, and it answers a file's bytes only to a read that
 // carries the suite's token (FAKE_BLOB_TOKEN, which playwright.config.ts
-// passes).
+// passes). It lists a folder a page at a time, in path order, as Blob's list
+// does, and refuses an upload of a type its client token doesn't allow.
 //
 // Resend's received mail: POST /__inbound seeds a received email as GET
 // /emails/receiving/:id answers it, plus fields only the stand-in reads:
@@ -86,6 +87,9 @@ function fresh() {
     // blobDeleteFailures / blobHeadFailures / blobReadFailures: how many
     // upcoming Blob deletes, lookups or file reads answer 503. blobDelayMs: how
     // long each lookup and each read is held first.
+    // blobListPageSize: the most files one page of a Blob listing answers,
+    // whatever its limit asks (0, no cap). blobListFailPage: the page of every
+    // listing that answers 503 (1 is the first; 0, none).
     // receivingAttachmentFailures: how many upcoming attachment listings of a
     // received email answer 503. receivingAttachmentPageSize: the most
     // entries one listing page answers, whatever its limit asks (0, no cap),
@@ -108,6 +112,7 @@ function fresh() {
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
+      blobListPageSize: 0, blobListFailPage: 0,
       receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
       lastEvents: {}, createdAt: {}, emailGetFailures: 0, emailGetStatus: null, failingGets: [],
       emailListFailures: 0,
@@ -307,6 +312,28 @@ function storedFile(s, address) {
   return wanted ? [...s.blobs.values()].find((record) => spelled(record.url) === wanted) : undefined;
 }
 
+// One page of the files whose path starts with `prefix`, in path order, as
+// Blob's list answers it: `limit` of them (1,000 unless given, and at most
+// script.blobListPageSize when set) from the cursor, which names the page and
+// where it starts.
+function listedBlobs(s, { prefix = "", limit, cursor }) {
+  const [page, start] = cursor ? cursor.split(":").map(Number) : [1, 0];
+  if (s.script.blobListFailPage === page) return blobUnavailable();
+  const all = [...s.blobs.values()]
+    .filter((record) => record.pathname.startsWith(prefix))
+    .sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
+  const cap = s.script.blobListPageSize > 0 ? s.script.blobListPageSize : 1000;
+  const end = start + Math.min(cap, Math.max(1, Number(limit) || 1000));
+  const hasMore = end < all.length;
+  return [200, {
+    blobs: all.slice(start, end).map(({ url, downloadUrl, pathname, size, uploadedAt, etag }) => ({
+      url, downloadUrl, pathname, size, uploadedAt, etag,
+    })),
+    hasMore,
+    ...(hasMore ? { cursor: `${page + 1}:${end}` } : {}),
+  }];
+}
+
 // A seeded file's bytes: `body` as base64, or none.
 function seededBytes(record) {
   if (record.body === undefined) return Buffer.alloc(0);
@@ -334,11 +361,43 @@ function blobRecord(record) {
   };
 }
 
-// An upload's pathname as stored: with a random suffix asked for, a run-unique
-// one goes before the extension, as Blob's own does.
+// A suffix like Blob's own: 30 letters and digits, run-unique, since it holds
+// the run's tag and a count between letters picked at random.
+const SUFFIX_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+function randomSuffix() {
+  const unique = `${RUN}Z${(++seq).toString(36)}Z`;
+  const fill = Array.from(randomBytes(30), (b) => SUFFIX_CHARS[b % SUFFIX_CHARS.length]).join("");
+  return `${unique}${fill}`.slice(0, 30);
+}
+
+// The type an upload is stored as: the one it names, else the one its name's
+// extension stands for, as Blob works it out.
+const TYPES = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif",
+  heic: "image/heic", heif: "image/heif", pdf: "application/pdf", txt: "text/plain",
+};
+const uploadType = (named, pathname) =>
+  named ?? TYPES[/\.([^./]+)$/.exec(pathname)?.[1].toLowerCase()] ?? "application/octet-stream";
+
+// What an upload's client token carries (its allowedContentTypes, whether it
+// asks for a random suffix), or nothing when the upload is sent with the
+// site's own token.
+function clientToken(authorization) {
+  const token = /^Bearer (vercel_blob_client_\S+)$/.exec(String(authorization ?? ""))?.[1];
+  if (!token) return {};
+  try {
+    const payload = Buffer.from(token.split("_")[4], "base64").toString().split(".")[1];
+    return JSON.parse(Buffer.from(payload, "base64").toString());
+  } catch {
+    return {};
+  }
+}
+
+// An upload's pathname as stored: with a random suffix asked for, one goes
+// before the extension, as Blob's own does.
 function storedPathname(pathname, suffix) {
   if (!suffix) return pathname;
-  const tag = `${RUN}${++seq}`;
+  const tag = randomSuffix();
   const dot = pathname.lastIndexOf(".");
   return dot > pathname.lastIndexOf("/") ? `${pathname.slice(0, dot)}-${tag}${pathname.slice(dot)}` : `${pathname}-${tag}`;
 }
@@ -491,11 +550,13 @@ const routes = [
     String(body?.To ?? "").endsWith("0000")
       ? [400, { code: 21211, message: "The 'To' number is not a valid phone number." }]
       : [201, { sid: `SMfake${RUN}${++seq}`, status: "queued", to: body?.To }]],
-  // head(): GET ?url=<address>.
+  // head(): GET ?url=<address>, and list(): GET ?prefix=&limit=&cursor=, on
+  // the same path, told apart by the address a lookup always names.
   // The state is taken before the hold, so a lookup held past a reset only
   // ever reads and counts down the state of the test that sent it.
   ["GET", /^\/blob$/, "blob", async (_, __, ___, query) => {
     const s = state;
+    if (query.url === undefined) return listedBlobs(s, query);
     if (s.script.blobDelayMs > 0) await sleep(s.script.blobDelayMs);
     if (s.script.blobHeadFailures > 0) {
       s.script.blobHeadFailures--;
@@ -527,14 +588,19 @@ const routes = [
         "Cannot use public access on a private store. The store is configured with private access.",
       );
     }
-    const pathname = storedPathname(String(query.pathname ?? ""), headers["x-add-random-suffix"] === "1");
+    const type = uploadType(headers["x-content-type"], String(query.pathname ?? ""));
+    const { allowedContentTypes: allowed, addRandomSuffix } = clientToken(headers.authorization);
+    if (allowed && !allowed.includes(type)) {
+      return blobError(400, "bad_request", `"contentType" "${type}" is not allowed`);
+    }
+    const pathname = storedPathname(String(query.pathname ?? ""), addRandomSuffix || headers["x-add-random-suffix"] === "1");
     const host = `${headers["x-vercel-blob-store-id"]}.private.blob.vercel-storage.com`;
     const url = `https://${host}/${pathname.split("/").map(encodeURIComponent).join("/")}`;
     const record = blobRecord({
       url,
       pathname,
       size: body?.size ?? 0,
-      contentType: headers["x-content-type"] ?? "application/octet-stream",
+      contentType: type,
     });
     state.blobs.set(url, record);
     state.bytes.set(url, bytes ?? Buffer.alloc(0));

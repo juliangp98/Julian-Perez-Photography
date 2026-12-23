@@ -71,6 +71,11 @@ export type Fakes = {
     blobHeadFailures?: number;
     blobReadFailures?: number;
     blobDelayMs?: number;
+    // The most files one page of a Blob listing answers, whatever its limit
+    // asks (0, the default, for no cap), and the page of every listing that
+    // answers 503 (1 is the first; 0, the default, for none).
+    blobListPageSize?: number;
+    blobListFailPage?: number;
     // How many upcoming attachment listings of a received email answer 503.
     receivingAttachmentFailures?: number;
     // The most entries one attachments listing page answers, whatever its

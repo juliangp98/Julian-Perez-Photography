@@ -1295,7 +1295,9 @@ test.describe("the panel's contract and payments", () => {
     const addButton = add.getByRole("button", { name: "Add payment" });
     await expect(add.getByLabel("Kind").getByRole("option")).toHaveText(["Retainer", "Payment"]);
 
-    // An amount it can't read is refused under its box, and nothing is sent.
+    // An amount it can't read is refused under its box, which takes the cursor,
+    // and nothing is sent. The cursor moves a frame after the words show, so
+    // the test waits for it before it types elsewhere.
     for (const [typed, words] of [
       ["1.4k", "Enter an amount like $1,400 or $1,400.50."],
       ["1,000,000.01", "That's over $1,000,000. Check the amount."],
@@ -1303,6 +1305,7 @@ test.describe("the panel's contract and payments", () => {
       await add.getByLabel("Amount (optional)").fill(typed);
       await addButton.click();
       await expect(add.getByText(words)).toBeVisible();
+      await expect(add.getByLabel("Amount (optional)")).toBeFocused();
     }
     // A day half typed isn't dropped.
     await add.getByLabel("Amount (optional)").fill("$ 840");

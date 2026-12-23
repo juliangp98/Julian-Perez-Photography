@@ -2,18 +2,20 @@ import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { newProject, readProject, testStore } from "./support/test-store";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
-import { fileKey } from "../../src/lib/uploads";
+import { fileKey, projectUploadFolder } from "../../src/lib/uploads";
 
 // The files the site stores for a project (portal/ uploads and client-plans/
 // plan PDFs in its own Blob store, src/lib/uploads.ts) go with their entry or
 // their project. Removing an entry with `deleteFile` deletes its file, unless
 // another project lists it, storage knows it by another address or it isn't
 // such a file; deleting a project deletes its own files first, and keeps the
-// project when one can't go. A client's upload is attached only from a portal/
-// address in the site's store that no other project lists, stored canonical.
-// Blob is the stand-in in
-// fake-providers.mjs, seeded per test, and every address is new, since entries
-// are shared across the test store.
+// project when one can't go. A client's upload is attached only from the
+// project's own folder (portal/<projectId>/) in the site's store, at an address
+// no other project lists, stored canonical. Older uploads sit in portal/ with
+// no folder, and open and go the same way, so most tests here use one. The
+// owner adds a link or file only to a project that's there. Blob is the
+// stand-in in fake-providers.mjs, seeded per test, and every address is new,
+// since entries are shared across the test store.
 
 const OTHER_STORE = "other.private.blob.vercel-storage.com";
 
@@ -72,16 +74,21 @@ test.describe("removing an entry", () => {
 
   test("a stored file listed nowhere else is deleted with its entry", async ({ adminRequest, fakes }) => {
     const p = await filesProject(adminRequest, "deleted");
-    const upload = uniqueFile("portal/", "floor-plan.pdf");
+    const upload = uniqueFile(projectUploadFolder(p.id), "floor-plan.pdf");
+    // An upload from before each project had its folder.
+    const older = uniqueFile("portal/", "floor-plan.pdf");
     const plan = uniqueFile("client-plans/", "wedding-day-plan.pdf");
-    for (const url of [upload, plan]) {
+    const files = [upload, older, plan];
+    for (const url of files) {
       await fakes.seedBlob({ url });
       await p.add(url);
+      const opened = await adminRequest.get(`/files/${p.id}/${fileKey(url)}`, { maxRedirects: 0 });
+      expect(opened.status(), url).toBe(200);
     }
+    const before = (await fakes.calls("blob")).length;
 
-    expect(await p.remove(upload)).toEqual({ ok: true, file: "deleted" });
-    expect(await p.remove(plan)).toEqual({ ok: true, file: "deleted" });
-    expect(blobCalls(await fakes.calls("blob"))).toEqual({ heads: [upload, plan], deletes: [upload, plan] });
+    for (const url of files) expect(await p.remove(url), url).toEqual({ ok: true, file: "deleted" });
+    expect(blobCalls((await fakes.calls("blob")).slice(before))).toEqual({ heads: files, deletes: files });
     expect(await fakes.blobs()).toEqual([]);
     expect(await p.documents()).toEqual([]);
   });
@@ -277,7 +284,7 @@ test.describe("removing an entry", () => {
   }) => {
     const p = await filesProject(adminRequest, "links tab");
     const deleted = uniqueFile("portal/", "floor-plan.pdf");
-    const refused = uniqueFile("portal/", "seating%20chart.pdf");
+    const refused = uniqueFile(projectUploadFolder(p.id), "seating%20chart.pdf");
     const kept = uniqueFile("portal/", "elsewhere.pdf");
     const questionnaire = uniqueFile("questionnaires/weddings/", "mood.png");
     const link = `https://links.example.com/${Date.now().toString(36)}/gallery`;
@@ -315,9 +322,10 @@ test.describe("removing an entry", () => {
     await removeRow("Seating chart");
     expect(prompts.at(-1)).toBe(DELETE_PROMPT("Seating chart"));
     await expect(status).toHaveText("Removed.");
-    // The stored path, decoded, as Vercel Blob's dashboard lists it.
+    // The stored path, folder included and decoded, as Vercel Blob's
+    // dashboard lists it.
     const refusedPath = refused.replace(`https://${BLOB_STORE_HOST}/`, "").replace("%20", " ");
-    expect(refusedPath).toMatch(/^portal\/.+-seating chart\.pdf$/);
+    expect(refusedPath).toMatch(new RegExp(`^portal/${p.id}/.+-seating chart\\.pdf$`));
     await expect(alert).toHaveText(
       `The file couldn't be deleted, so it's still in storage. Delete ${refusedPath} in Vercel Blob.`,
     );
@@ -341,6 +349,36 @@ test.describe("removing an entry", () => {
     });
     expect((await fakes.blobs()).map((f) => f.url).sort()).toEqual([refused, kept, questionnaire].sort());
     expect(await p.documents()).toEqual([]);
+  });
+});
+
+test.describe("adding to a project that's gone", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  test("a link or a file is refused in words, on the Links tab too", async ({ adminRequest, adminPage: page }) => {
+    const p = await filesProject(adminRequest, "gone project");
+    await page.goto(`/admin/projects/${p.id}?tab=links`);
+    const links = page.locator("#links");
+    await expect(links.getByText(/Nothing here yet/)).toBeVisible();
+    const deleted = await adminRequest.post("/api/admin/delete-project", { data: { projectId: p.id } });
+    expect(deleted.status()).toBe(200);
+
+    for (const url of [
+      "https://links.example.com/gallery",
+      uniqueFile(projectUploadFolder(p.id), "floor-plan.pdf"),
+    ]) {
+      const res = await adminRequest.post("/api/admin/update", {
+        data: { id: p.id, addDocument: { type: "gallery", label: "Gallery", url } },
+      });
+      expect(res.status(), url).toBe(404);
+      expect(await res.json(), url).toEqual({ error: "That project wasn't found." });
+    }
+
+    // The page was open before the project went.
+    await links.getByLabel("Link", { exact: true }).fill("https://links.example.com/gallery");
+    await links.getByRole("button", { name: "Add link" }).click();
+    await expect(links.getByRole("alert")).toHaveText("That project wasn't found.");
+    await expect(links.getByRole("status")).toHaveCount(0);
   });
 });
 
@@ -436,7 +474,7 @@ test.describe("deleting a project", () => {
 test.describe("attaching a client's upload", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
-  test("only a portal/ address in the site's own store, on the client's own project, stored canonical", async ({
+  test("only an address in the project's own folder in the site's store, on the client's own project, stored canonical", async ({
     adminRequest,
     portalRequest,
     fakes,
@@ -451,15 +489,25 @@ test.describe("attaching a client's upload", () => {
 
     // A host typed in capitals is still the site's store, and is stored the
     // way Blob writes it.
-    const upload = uniqueFile("portal/", "floor-plan.pdf");
+    const folder = projectUploadFolder(p.id);
+    const upload = uniqueFile(folder, "floor-plan.pdf");
     expect((await attach(p.id, upload.replace(BLOB_STORE_HOST, BLOB_STORE_HOST.toUpperCase()))).status()).toBe(200);
     expect((await p.documents()).map((d) => d.url)).toEqual([upload]);
+    // The project's id in capitals is the same project, with the same folder.
+    const second = uniqueFile(folder, "seating.pdf");
+    expect((await attach(p.id.toUpperCase(), second)).status()).toBe(200);
+    expect((await p.documents()).map((d) => d.url)).toEqual([upload, second]);
 
+    const theirFolder = projectUploadFolder(someoneElse.id);
     const refused: [string, string][] = [
+      ["another project's folder", uniqueFile(theirFolder, "floor-plan.pdf")],
+      ["another project's folder, by way of this one", uniqueFile(`${folder}../${someoneElse.id}/`, "floor-plan.pdf")],
+      ["no folder, as older uploads have", uniqueFile("portal/", "floor-plan.pdf")],
+      ["the folder's id in capitals", uniqueFile(`portal/${p.id.toUpperCase()}/`, "floor-plan.pdf")],
       ["a plan PDF", uniqueFile("client-plans/", "wedding-day-plan.pdf")],
-      ["a query", `${uniqueFile("portal/", "floor-plan.pdf")}?download=1`],
-      ["a fragment", `${uniqueFile("portal/", "floor-plan.pdf")}#page=2`],
-      ["another store", uniqueFile("portal/", "floor-plan.pdf").replace(BLOB_STORE_HOST, OTHER_STORE)],
+      ["a query", `${uniqueFile(folder, "floor-plan.pdf")}?download=1`],
+      ["a fragment", `${uniqueFile(folder, "floor-plan.pdf")}#page=2`],
+      ["another store", uniqueFile(folder, "floor-plan.pdf").replace(BLOB_STORE_HOST, OTHER_STORE)],
       ["a questionnaire upload", uniqueFile("questionnaires/weddings/", "mood.png")],
       ["a link", "https://links.example.com/floor-plan.pdf"],
     ];
@@ -469,10 +517,10 @@ test.describe("attaching a client's upload", () => {
       expect(await res.json(), why).toEqual({ error: "Unsupported file URL." });
     }
 
-    const theirs = await attach(someoneElse.id, uniqueFile("portal/", "floor-plan.pdf"));
+    const theirs = await attach(someoneElse.id, uniqueFile(theirFolder, "floor-plan.pdf"));
     expect(theirs.status()).toBe(404);
     expect(await someoneElse.documents()).toEqual([]);
-    expect(await p.documents()).toHaveLength(1);
+    expect(await p.documents()).toHaveLength(2);
     // Attaching never asks Blob anything.
     expect(await fakes.calls("blob")).toEqual([]);
   });
@@ -484,7 +532,10 @@ test.describe("attaching a client's upload", () => {
   }) => {
     const owner = await filesProject(adminRequest, "listed owner");
     const attacker = await filesProject(adminRequest, "listed attacker");
-    const contract = uniqueFile("portal/", "contract.pdf");
+    // A file in the client's own project's folder that Julian has linked on
+    // another project, and not on this one.
+    const folder = projectUploadFolder(attacker.id);
+    const contract = uniqueFile(folder, "contract.pdf");
     await fakes.seedBlob({ url: contract });
     await owner.add(contract, "Contract");
     const client = await portalRequest(attacker.email);
@@ -510,7 +561,7 @@ test.describe("attaching a client's upload", () => {
 
     // A fresh upload attaches, and attaching it again on the same project
     // still works: only another project's listing refuses an address.
-    const own = uniqueFile("portal/", "floor-plan.pdf");
+    const own = uniqueFile(folder, "floor-plan.pdf");
     expect((await attach(own)).status()).toBe(200);
     expect((await attach(own)).status()).toBe(200);
     expect((await attacker.documents()).map((d) => d.url)).toEqual([own, own]);

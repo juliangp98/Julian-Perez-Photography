@@ -25,6 +25,7 @@ import {
   testStore,
   type PeopleSeed,
 } from "./support/test-store";
+import { suffixedFile } from "./support/blob";
 import { bookingMoney, newBooking } from "./support/bookings";
 import {
   ALERTS,
@@ -40,6 +41,7 @@ import {
   VERIFIED,
 } from "./support/inbound";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import { SWEEP_CLAIM, SWEEP_KEYS } from "../../src/lib/file-sweep";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { GMAIL_AUTOMATIC_DETAIL, gmailKey } from "../../src/lib/email/gmail-match";
 import { mailHash } from "../../src/lib/email/inbound";
@@ -50,13 +52,15 @@ import { mailHash } from "../../src/lib/email/inbound";
 // his mail from Gmail that no webhook filed from a walk of Resend's list of
 // sent emails, the Message-IDs of site sends and alerts whose delivery event
 // never came (from the same list), the morning email (the board's Today rows,
-// once a studio day), and a fresh pick of AI models from the provider's
-// catalogue. Guarded by CRON_SECRET, which Vercel sends as a bearer. The
+// once a studio day), a fresh pick of AI models from the provider's
+// catalogue, and the cleanup of stored files no project uses, whose rules are
+// file-sweep.spec.ts's. Guarded by CRON_SECRET, which Vercel sends as a bearer. The
 // model checks run against the fake catalogue and need the test store, where
 // the choice is kept, as does the morning email, whose day is claimed there,
-// the alerts' ids, which are kept on the thread, and the Gmail check, whose
-// marker is kept there. The fake Resend is cleared before every test, so its
-// list holds only the test's own emails.
+// the alerts' ids, which are kept on the thread, the Gmail check, whose
+// marker is kept there, and the file cleanup, whose mode and notes are. The
+// fake Resend and the fake Blob store are cleared before every test, so their
+// lists hold only the test's own emails and files.
 
 const SECRET = "e2e-cron-secret";
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
@@ -1343,5 +1347,199 @@ test.describe("the morning email", () => {
     const runs = await Promise.all([runCron(request), runCron(request)]);
     expect(runs.map((r) => r.morning).sort()).toEqual(["already-sent", "sent"]);
     expect(mornings(await fakes.calls("resend"))).toHaveLength(1);
+  });
+});
+
+// A run with a file stored reads every project and booking in the test store,
+// so these take longer than the job does with nothing stored.
+test.describe("the cleanup of stored files no project uses", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  let today = studioToday();
+  const daysAgo = (days: number) => shiftDay(today, { days: -days });
+  const pathOf = (url: string) => new URL(url).pathname.slice(1);
+  const portalFile = (projectId: string, name = "floor-plan.pdf") => suffixedFile(`portal/${projectId}/`, name);
+  const answerFile = () => suffixedFile("questionnaires/weddings/1700000000000-", "mood.png");
+  // The notes yesterday's run would have left, with the day each file was
+  // first found unlinked.
+  const noted = (since: Record<string, string>) =>
+    putSetting(SWEEP_KEYS.seen, {
+      day: daysAgo(1),
+      files: Object.fromEntries(Object.entries(since).map(([url, day]) => [pathOf(url), day])),
+    });
+  const seen = async () => (await readSetting(SWEEP_KEYS.seen)) as { day: string; files: Record<string, string> };
+  const reports = (calls: FakeCall[]) => ownerNotices(calls, /stored files? (isn't|aren't) linked to a project$/);
+  const stored = async (fakes: Fakes) => (await fakes.blobs()).map((f) => f.url).sort();
+  const link = (url: string) => ({
+    documents: [{ id: "d1", type: "other", label: "Floor plan", url, uploadedBy: "client" }],
+  });
+  const clear = async () => {
+    for (const key of [...Object.values(SWEEP_KEYS), `${SWEEP_CLAIM}:${today}`]) await clearSetting(key);
+  };
+
+  test.beforeEach(async () => {
+    test.setTimeout(300_000);
+    today = studioToday();
+    await clear();
+  });
+  test.afterEach(clear);
+
+  test("it reports unless its setting says off or on: unset, report, a value it doesn't know, off, on", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Sweep modes");
+    const [loose, used] = [portalFile(p.id), portalFile(p.id)];
+    for (const url of [loose, used]) await fakes.seedBlob({ url });
+    await patchProject(p.id, link(used));
+    const both = [loose, used].sort();
+    const counts = { stored: 2, linked: 1, unlinked: 1, due: 1, failed: 0, kept: 0 };
+
+    for (const mode of [undefined, "report", "sometimes"]) {
+      await clear();
+      if (mode) await putSetting(SWEEP_KEYS.mode, mode);
+      await noted({ [loose]: daysAgo(7) });
+      expect((await runCron(request)).files, String(mode)).toEqual({ mode: "report", deleted: 0, ...counts });
+      expect(await readSetting(SWEEP_KEYS.reported), String(mode)).toBe(today);
+      expect(await stored(fakes)).toEqual(both);
+    }
+
+    await clear();
+    await putSetting(SWEEP_KEYS.mode, "off");
+    expect((await runCron(request)).files).toBe("off");
+    expect(await readSetting(SWEEP_KEYS.last)).toEqual({ day: today, result: "off" });
+    expect(await readSetting(SWEEP_KEYS.seen)).toBeNull();
+    expect(await stored(fakes)).toEqual(both);
+
+    await clear();
+    await putSetting(SWEEP_KEYS.mode, "on");
+    await noted({ [loose]: daysAgo(7) });
+    expect((await runCron(request)).files).toEqual({ mode: "on", deleted: 1, ...counts });
+    expect(await stored(fakes)).toEqual([used]);
+  });
+
+  test("a portal file and a questionnaire file unlinked for a week: one email names both with their days, nothing is deleted, and no later run sends another", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Sweep report");
+    const [plan, photo] = [portalFile(p.id), answerFile()];
+    const uploadedAt = `${daysAgo(9)}T17:00:00.000Z`;
+    for (const url of [plan, photo]) await fakes.seedBlob({ url, uploadedAt });
+    await noted({ [plan]: daysAgo(7), [photo]: daysAgo(7) });
+
+    expect((await runCron(request)).files).toMatchObject({ mode: "report", stored: 2, unlinked: 2, due: 1, deleted: 0 });
+    const sent = reports(await fakes.calls("resend"));
+    expect(sent).toHaveLength(1);
+    const { subject, text } = sent[0].body as { subject: string; text: string };
+    expect(subject).toBe("2 stored files aren't linked to a project");
+    const uploaded = `uploaded ${formatHumanDate(daysAgo(9))}`;
+    expect(text).toContain(
+      [
+        `${pathOf(photo)}, ${uploaded}, would go ${formatHumanDate(shiftDay(today, { days: 53 }))}`,
+        `${pathOf(plan)}, ${uploaded}, would go ${formatHumanDate(today)}`,
+      ].join("\n"),
+    );
+    expect(text).toContain("Nothing has been deleted.");
+    expect(await readSetting(SWEEP_KEYS.reported)).toBe(today);
+
+    // As the next day's run finds it: the notes a day old, and the report sent.
+    await noted({ [plan]: daysAgo(8), [photo]: daysAgo(8) });
+    expect((await runCron(request)).files).toMatchObject({ mode: "report", unlinked: 2 });
+    expect(reports(await fakes.calls("resend"))).toHaveLength(1);
+
+    // With the note that it went lost, it's sent again under the same key, in
+    // that day's words. Resend refuses it, and the first one counts.
+    await clearSetting(SWEEP_KEYS.reported);
+    await noted({ [plan]: daysAgo(8), [photo]: daysAgo(8) });
+    expect((await runCron(request)).files).toMatchObject({ mode: "report", unlinked: 2 });
+    const tries = reports(await fakes.calls("resend"));
+    expect(tries.map((c) => c.status)).toEqual([200, 409]);
+    expect(tries.map((c) => c.headers["idempotency-key"])).toEqual(["file-sweep-report", "file-sweep-report"]);
+    expect(await readSetting(SWEEP_KEYS.reported)).toBe(today);
+
+    expect(await stored(fakes)).toEqual([plan, photo].sort());
+    expect((await fakes.calls("blob")).filter((c) => c.path === "/blob/delete")).toEqual([]);
+  });
+
+  test("a report that can't be sent isn't marked as sent, the job carries on, and the next run sends it", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Sweep retry");
+    const loose = portalFile(p.id);
+    await fakes.seedBlob({ url: loose });
+    await noted({ [loose]: daysAgo(7) });
+    // The morning email goes first and would take the failures meant for the
+    // report, so its day is taken.
+    const morning = `morning-email:${today}`;
+    await putSetting(morning, true);
+    try {
+      // Every try of the send fails: the first and two retries.
+      await fakes.script({ emailFailures: 3 });
+      expect(await runCron(request)).toMatchObject({ ok: true, files: { mode: "report", unlinked: 1 } });
+      expect(reports(await fakes.calls("resend"))).toHaveLength(3);
+      expect(await readSetting(SWEEP_KEYS.reported)).toBeNull();
+
+      await runCron(request);
+      expect(reports(await fakes.calls("resend"))).toHaveLength(4);
+      expect(await readSetting(SWEEP_KEYS.reported)).toBe(today);
+    } finally {
+      await clearSetting(morning);
+    }
+  });
+
+  test("on: the file that is due goes and is recorded, one linked since the last run and one too new stay, and a second run that day deletes nothing", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Sweep on");
+    const [due, relinked, tooNew] = [portalFile(p.id), portalFile(p.id), portalFile(p.id)];
+    for (const url of [due, relinked, tooNew]) await fakes.seedBlob({ url });
+    await patchProject(p.id, link(relinked));
+    await putSetting(SWEEP_KEYS.mode, "on");
+    await noted({ [due]: daysAgo(7), [relinked]: daysAgo(20), [tooNew]: daysAgo(6) });
+
+    const result = { mode: "on", stored: 3, linked: 1, unlinked: 2, due: 1, deleted: 1, failed: 0, kept: 0 };
+    expect((await runCron(request)).files).toEqual(result);
+    expect(await stored(fakes)).toEqual([relinked, tooNew].sort());
+    expect(await readSetting(SWEEP_KEYS.gone)).toEqual([{ path: pathOf(due), day: today }]);
+    expect(await readSetting(SWEEP_KEYS.last)).toEqual({ day: today, result });
+    expect((await seen()).files[pathOf(tooNew)]).toBe(daysAgo(6));
+    expect((await seen()).files[pathOf(relinked)]).toBeUndefined();
+
+    // Another file due, on the same day.
+    await noted({ [tooNew]: daysAgo(7) });
+    expect((await runCron(request)).files).toMatchObject({ mode: "on", stored: 2, due: 1, deleted: 0 });
+    expect(await stored(fakes)).toEqual([relinked, tooNew].sort());
+    expect(reports(await fakes.calls("resend"))).toEqual([]);
+  });
+
+  test("a list that fails on its second page deletes nothing and leaves the notes, and the job is ok", async ({
+    adminRequest,
+    request,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Sweep list");
+    const files = [portalFile(p.id), portalFile(p.id), portalFile(p.id)];
+    for (const url of files) await fakes.seedBlob({ url });
+    await putSetting(SWEEP_KEYS.mode, "on");
+    await noted(Object.fromEntries(files.map((url) => [url, daysAgo(7)])));
+    const before = await seen();
+
+    await fakes.script({ blobListPageSize: 2, blobListFailPage: 2 });
+    expect(await runCron(request)).toMatchObject({ ok: true, files: "failed" });
+    expect(await stored(fakes)).toEqual([...files].sort());
+    expect(await seen()).toEqual(before);
+    expect(await readSetting(SWEEP_KEYS.last)).toEqual({ day: today, result: "failed" });
+
+    // With the second page answering, all three are listed and go.
+    await fakes.script({ blobListFailPage: 0 });
+    expect((await runCron(request)).files).toMatchObject({ stored: 3, due: 3, deleted: 3 });
+    expect(await stored(fakes)).toEqual([]);
   });
 });
