@@ -4,8 +4,9 @@ import { test, expect } from "@playwright/test";
 // (full-bleed when a photo is set, text otherwise), the service cards + detail
 // hero, and the About sidebar. The test env blanks Sanity, so every surface
 // renders its fallback (text hero, text-only cards, no sidebar) — which is
-// exactly the graceful-degradation path we care about guarding. The
-// Sanity-image branches are verified live against the real dataset (same
+// exactly the graceful-degradation path we care about guarding. How a Studio
+// photo's crop and focus circle carry over is covered in site-photos.spec.ts;
+// the rendered images are verified live against the real dataset (same
 // constraint as the portfolio-gallery spec). a11y.spec.ts separately scans
 // these pages for accessibility violations.
 

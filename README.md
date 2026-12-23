@@ -48,7 +48,7 @@ src/
 │   ├── layout.tsx             # Global metadata + LocalBusiness JSON-LD
 │   ├── page.tsx               # Home
 │   ├── robots.ts              # robots.txt (disallows the private areas listed in lib/recording.ts)
-│   └── sitemap.ts             # Auto-derived from visibleServices/visiblePortfolios
+│   └── sitemap.ts             # Visible services and portfolios, the journal and its posts
 ├── components/                # Organized by domain
 │   ├── ui/                    # Generic primitives — Button, Panel, CalloutCard, RailCard, SubNav + fields/ form controls
 │   ├── forms/                 # Inquiry + questionnaire forms (questionnaire/ renderer internals), new-project forms
@@ -198,6 +198,7 @@ The same upload pattern (native Sanity `image` field → `toSiteImage()` in `src
 | Where | Studio field | Fallback |
 | --- | --- | --- |
 | Home hero (full-bleed) | `Site Settings → Home hero photo` | text-only hero |
+| Shared-link picture | `Site Settings → Share photo` | home hero photo, then the Weddings cover |
 | Portfolio gallery | `Portfolio Category → Photo gallery` | Lightroom manifest |
 | Portfolio card/teaser cover | `Portfolio Category → Cover photo` | first gallery image |
 | About headshot + sidebar | `About Page → Headshot` / `Sidebar photos` | `/public/about` manifest paths |
@@ -291,7 +292,7 @@ Schema-driven planning questionnaires live in `**src/lib/questionnaires.ts`**. E
 
 - **Routes**: `/questionnaire` is the index; `/questionnaire/[service]` renders the form for one service (statically generated per slug in `QUESTIONNAIRES`).
 - **Submissions**: posted to `/api/questionnaire`, validated against the schema (skipping fields hidden by `showIf`), and emailed via Resend reusing the same env vars as `/api/inquire`. Without `RESEND_API_KEY` set, submissions log to the dev console.
-- **Drafts autosave** in `localStorage` under `questionnaire-draft-{slug}:{projectId}` on a project's form, else `questionnaire-draft-{slug}`, and clear on a successful submit. A project's form with no draft of its own takes the service's draft once, only when its email is the project's, and removes it.
+- **Drafts autosave** in `localStorage` under `questionnaire-draft-{slug}:{projectId}` on a project's form, else `questionnaire-draft-{slug}`, and clear on a successful submit. Beside each draft, `questionnaire-prefilled-{slug}[:{projectId}]` keeps the values the form was prefilled with, so a return keeps what the client changed or cleared and follows the project where it changed since (`openingAnswers` in `src/components/forms/questionnaire/saved-answers.ts`); when both changed, the project wins. A project's form with no draft of its own takes the service's draft once, only when its email is the project's, and removes it.
 - **Conditional fields** use `showIf: { id, equals }` so follow-up questions only appear when relevant.
 - **Prefill via URL**: query params seed initial values, e.g.
   ```
@@ -340,7 +341,7 @@ The site runs on Vercel. The domain's DNS is on Cloudflare.
 3. Connect `julianperezphotography.com` in **Project Settings → Domains**.
 4. In Cloudflare, point the web records (root and `www`) at Vercel as **DNS only** (grey cloud). Proxied through Cloudflare, every request gets a Cloudflare challenge, including Sanity's and Resend's webhooks, which then fail.
 5. Check after a deploy:
-   - `/sitemap.xml` lists every visible service and portfolio
+   - `/sitemap.xml` lists every visible service and portfolio, and the journal's published posts
    - `/robots.txt` is reachable
    - The LocalBusiness JSON-LD on `/` validates in [Google's Rich Results Test](https://search.google.com/test/rich-results)
    - The `/inquire` form delivers an email to the owner
@@ -377,7 +378,7 @@ bearer token on scheduled runs, and the route rejects anything else.
 - Verify the sending domain in Resend and run `npm run email:check`
 - Restrict the Google Places API key to Places API (New) + the Vercel server IP range
 - Confirm pricing, booking status, and contact info are current — either in Studio or in the hard-coded `src/lib/*-data.ts` defaults (re-seed if you edited the latter)
-- Add the social-share image at `/public/og.jpg` (1200×630) — `layout.tsx` already points OpenGraph + JSON-LD at it, but the file doesn't exist yet, so shares currently render without a preview image
+- Optionally upload a **Share photo** in Studio's Site Settings: the picture a shared link shows for the home page and any page without a photo of its own. Without one it's the home hero photo, then the Weddings cover
 - Run the photo importer for every slug with real galleries
 - Configure `SANITY_WEBHOOK_SECRET` and register the webhook in Sanity so publishes propagate instantly
 

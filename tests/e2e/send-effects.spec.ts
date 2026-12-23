@@ -408,7 +408,9 @@ test("the calls, the review and the gallery are links where an email offers them
     expect(template(id).body, id).toContain("{{planningCallUrl}}");
   }
   expect(template("gallery-delivery").body).toContain("{{galleryReviewUrl}}");
-  expect(template("re-engagement").body).not.toContain("{{bookingUrl}}");
+  // A new session starts at the inquiry form: the Book page takes calls only.
+  expect(template("anniversary").body).toContain("{{inquireUrl}}");
+  expect(EMAIL_TEMPLATES.filter((t) => /bookingUrl|\/book\b/.test(t.body)).map((t) => t.id)).toEqual([]);
   // Sent for every service: no congratulations.
   expect(template("inquiry-reply").body).not.toMatch(/congratulations/i);
   expect(template("booked-elsewhere").body).not.toMatch(/congratulations/i);

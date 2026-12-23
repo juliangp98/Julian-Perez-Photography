@@ -27,11 +27,11 @@ import { autoProjectName } from "../../src/lib/project-name";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import {
   clientNextStep,
-  shootPassed,
   stillReserving,
   type ClientStepContext,
   type ClientStepProject,
 } from "../../src/lib/next-step";
+import { shootPassed } from "../../src/lib/shoot-passed";
 import { portalReturnPath } from "../../src/lib/auth";
 import { fileHref, fileKey } from "../../src/lib/uploads";
 import { planningCallFor, thankYouCalls } from "../../src/lib/project-links";

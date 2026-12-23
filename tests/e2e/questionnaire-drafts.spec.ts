@@ -1,7 +1,12 @@
-import type { Page } from "@playwright/test";
+import { test as pure, type Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
-import { newProject } from "./support/test-store";
+import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
+import { newProject, patchProject } from "./support/test-store";
+import { PHONE, expectThankYouInView } from "./support/thank-you";
+import { offeredAnswers, openingAnswers, type Answers } from "../../src/components/forms/questionnaire/saved-answers";
+import { BOOKING_FORM_OMITS } from "../../src/lib/booking-fields";
+import { getQuestionnaire } from "../../src/lib/questionnaires";
 
 // Questionnaire drafts in the browser (QuestionnaireForm): a form opened for
 // a project keeps its draft under questionnaire-draft-<service>:<project>, a
@@ -9,10 +14,15 @@ import { newProject } from "./support/test-store";
 // draft of its own takes the service's draft from before, once, when its
 // email answer is the address the form opened with, and removes it; with
 // another email it's left alone, and the form with no project still opens
-// with it.
+// with it. Beside each draft the form keeps the values it was prefilled with
+// (questionnaire-prefilled-<the same>), so a return keeps the answers the
+// client corrected and follows the project where it changed since
+// (openingAnswers). Sending the form clears both.
 
 const SERVICE_DRAFT = "questionnaire-draft-portraiture";
+const SERVICE_PREFILLED = "questionnaire-prefilled-portraiture";
 const projectDraft = (id: string) => `${SERVICE_DRAFT}:${id}`;
+const projectPrefilled = (id: string) => `${SERVICE_PREFILLED}:${id}`;
 
 // A draft as the form saves it: the answers by field id.
 const draft = (email: string) => JSON.stringify({ email, instagram: "@e2e-draft" });
@@ -41,6 +51,7 @@ test.describe("drafts per project", () => {
   }) => {
     const p = await newProject(adminRequest, "Drafts adopted", { serviceType: "portraiture" });
     // The same address, as typed in another case.
+    await seedDraft(page, SERVICE_PREFILLED, JSON.stringify({ email: p.email }));
     await seedDraft(page, SERVICE_DRAFT, draft(p.email.toUpperCase()));
 
     await openForm(page, `?project=${p.id}&key=${formKeyFor(p.id)}`);
@@ -49,6 +60,7 @@ test.describe("drafts per project", () => {
     // Saved under the project's own key, the old one gone.
     await expect.poll(() => stored(page, projectDraft(p.id))).toContain("@e2e-draft");
     expect(await stored(page, SERVICE_DRAFT)).toBeNull();
+    expect(await stored(page, SERVICE_PREFILLED)).toBeNull();
 
     // Opened again, it's the project's own draft that comes back.
     await openForm(page, `?project=${p.id}&key=${formKeyFor(p.id)}`);
@@ -74,5 +86,246 @@ test.describe("drafts per project", () => {
 
     await openForm(page, "");
     await expect(page.getByLabel(/Instagram handle/)).toHaveValue("@e2e-draft");
+  });
+
+  test("questionnaire: a corrected or cleared answer stays on every return, with or without the link's key, until the project itself changes", async ({
+    page,
+    adminRequest,
+  }) => {
+    test.slow();
+    const p = await newProject(adminRequest, "Drafts corrected", { serviceType: "portraiture" });
+    await patchProject(p.id, { phone: "(703) 555-0142" });
+    const keyed = `?project=${p.id}&key=${formKeyFor(p.id)}`;
+    const name = page.getByLabel("Your full name");
+    const phone = page.getByLabel("Phone number");
+    const email = page.getByLabel("Email address");
+
+    await openForm(page, keyed);
+    await expect(name).toHaveValue(p.name);
+    await expect(phone).toHaveValue("(703) 555-0142");
+    await name.fill("E2E Corrected Name");
+    await phone.fill("");
+    await expect.poll(() => stored(page, projectDraft(p.id))).toContain('"phone":""');
+    expect(await stored(page, projectDraft(p.id))).toContain("E2E Corrected Name");
+    // The project's own values are kept apart from the answers.
+    expect(await stored(page, projectPrefilled(p.id))).toContain(p.name);
+
+    // Twice with the key, once without it (nothing is prefilled then, and
+    // nothing goes blank), and with it again. Each visit types something, so
+    // the next one opens on what it saved.
+    for (const [i, query] of [keyed, keyed, `?project=${p.id}`, keyed].entries()) {
+      await openForm(page, query);
+      await expect(name).toHaveValue("E2E Corrected Name");
+      await expect(phone).toHaveValue("");
+      await expect(email).toHaveValue(p.email);
+      await page.getByLabel(/Instagram handle/).fill(`@e2e-visit-${i}`);
+      await expect.poll(() => stored(page, projectDraft(p.id))).toContain(`@e2e-visit-${i}`);
+    }
+
+    // The name changed on the project: it wins over the correction, and the
+    // cleared phone, unchanged there, stays cleared.
+    await patchProject(p.id, { client_name: "E2E Renamed Client" });
+    await openForm(page, keyed);
+    await expect(name).toHaveValue("E2E Renamed Client");
+    await expect(phone).toHaveValue("");
+  });
+
+  test("questionnaire: over a draft saved with no record of what was prefilled, the project wins once, and corrections stay from then on", async ({
+    page,
+    adminRequest,
+  }) => {
+    const p = await newProject(adminRequest, "Drafts older", { serviceType: "portraiture" });
+    const keyed = `?project=${p.id}&key=${formKeyFor(p.id)}`;
+    const name = page.getByLabel("Your full name");
+    await seedDraft(page, projectDraft(p.id), JSON.stringify({ fullName: "E2E Older Name", email: p.email, instagram: "@e2e-draft" }));
+
+    await openForm(page, keyed);
+    await expect(name).toHaveValue(p.name);
+    await expect(page.getByLabel(/Instagram handle/)).toHaveValue("@e2e-draft");
+    await name.fill("E2E Corrected Name");
+    await expect.poll(() => stored(page, projectDraft(p.id))).toContain("E2E Corrected Name");
+
+    await openForm(page, keyed);
+    await expect(name).toHaveValue("E2E Corrected Name");
+  });
+});
+
+test("questionnaire: sending the form clears its draft and what it was prefilled with, and the thank-you is in view with the focus at phone size", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  // The answers aren't the point here, so the send is answered in the browser.
+  await page.route("**/api/questionnaire", (route) => route.fulfill({ json: { ok: true, attachedToProject: false } }));
+  const params = new URLSearchParams({
+    fullName: "E2E Drafts Sent",
+    email: "e2e-drafts-sent@example.com",
+    phone: "(703) 555-0177",
+    bookingStatus: "I'm already booked, let's plan",
+  });
+  await openForm(page, `?${params.toString()}`);
+  await expect.poll(() => stored(page, SERVICE_PREFILLED)).toContain("E2E Drafts Sent");
+  await advanceToLastSection(page);
+  await satisfyVisible(page);
+  await page.getByRole("button", { name: "Submit questionnaire" }).click();
+  await expectThankYouInView(page);
+  await expect.poll(() => stored(page, SERVICE_DRAFT)).toBeNull();
+  expect(await stored(page, SERVICE_PREFILLED)).toBeNull();
+});
+
+// The rules of a return (openingAnswers), without a browser: what was saved,
+// what the form was prefilled with then, and what it's prefilled with this
+// time.
+pure.describe("a return's answers", () => {
+  const JUNE_12 = "2027-06-12";
+  const JUNE_14 = "2027-06-14";
+  const JULY_10 = "2027-07-10";
+
+  // One visit after another on the same browser, each opening on what the
+  // last one left: what it's prefilled with, then what the client types.
+  function visits(...each: { prefill: Answers; types?: Answers; leaveOut?: readonly string[] }[]): Answers {
+    let saved: Answers | null = null;
+    let prefilled: Answers | null = null;
+    for (const { prefill, types, leaveOut } of each) {
+      const opened: { answers: Answers; prefilled: Answers } = saved
+        ? openingAnswers({ saved, prefilled, prefill, leaveOut })
+        : { answers: { ...prefill }, prefilled: prefill };
+      // Saved and read back as JSON, as the browser keeps them.
+      saved = JSON.parse(JSON.stringify({ ...opened.answers, ...types })) as Answers;
+      prefilled = JSON.parse(JSON.stringify(opened.prefilled)) as Answers;
+    }
+    return saved ?? {};
+  }
+
+  pure("the client changed an answer and the project didn't: theirs stays, on a second return too", () => {
+    const again = { prefill: { eventDate: JUNE_12 } };
+    expect(visits({ ...again, types: { eventDate: JUNE_14 } }, again)).toEqual({ eventDate: JUNE_14 });
+    expect(visits({ ...again, types: { eventDate: JUNE_14 } }, again, again, again)).toEqual({ eventDate: JUNE_14 });
+    // Set back to what it was, it's theirs as well.
+    expect(visits({ ...again, types: { eventDate: JUNE_14 } }, { ...again, types: { eventDate: JUNE_12 } }, again)).toEqual({
+      eventDate: JUNE_12,
+    });
+  });
+
+  pure("a cleared answer is a change: text, a list and an answer no longer saved", () => {
+    const prefill = { partnerFullName: "Sam Lane", purpose: ["Print / wall art", "Other"] };
+    expect(visits({ prefill, types: { partnerFullName: "", purpose: [] } }, { prefill }, { prefill })).toEqual({
+      partnerFullName: "",
+      purpose: [],
+    });
+    expect(openingAnswers({ saved: {}, prefilled: prefill, prefill }).answers).toEqual({});
+  });
+
+  pure("the client didn't touch an answer: it follows the project", () => {
+    expect(visits({ prefill: { eventDate: JUNE_12, vibe: "" }, types: { vibe: "Soft" } }, { prefill: { eventDate: JULY_10 } })).toEqual({
+      eventDate: JULY_10,
+      vibe: "Soft",
+    });
+    // The project had none before.
+    expect(visits({ prefill: {}, types: { vibe: "Soft" } }, { prefill: { eventDate: JULY_10 } })).toEqual({
+      eventDate: JULY_10,
+      vibe: "Soft",
+    });
+  });
+
+  pure("both changed: the project wins, and a correction made after that stays", () => {
+    const before = { prefill: { eventDate: JUNE_12 }, types: { eventDate: JUNE_14 } };
+    const after = { prefill: { eventDate: JULY_10 } };
+    expect(visits(before, after)).toEqual({ eventDate: JULY_10 });
+    expect(visits(before, { ...after, types: { eventDate: JUNE_14 } }, after)).toEqual({ eventDate: JUNE_14 });
+    // Cleared by the client, then changed on the project.
+    expect(visits({ ...before, types: { eventDate: "" } }, after)).toEqual({ eventDate: JULY_10 });
+  });
+
+  pure("a visit with no value for a field blanks nothing, and the one after it still keeps the client's answer", () => {
+    const first = { prefill: { eventDate: JUNE_12, guestCount: "80" }, types: { eventDate: JUNE_14 } };
+    const kept = { eventDate: JUNE_14, guestCount: "80" };
+    // No key on the link or a failed read, then a value that's blank.
+    for (const none of [{}, { eventDate: "", guestCount: " " }, { eventDate: [""] }] as Answers[]) {
+      expect(visits(first, { prefill: none })).toEqual(kept);
+      expect(visits(first, { prefill: none }, { prefill: first.prefill })).toEqual(kept);
+      // The project's change since is followed once it's read again.
+      expect(visits(first, { prefill: none }, { prefill: { eventDate: JULY_10, guestCount: "80" } })).toEqual({
+        eventDate: JULY_10,
+        guestCount: "80",
+      });
+    }
+  });
+
+  pure("with no record of what was prefilled (the service's draft, or an older one), the project wins and the rest stays", () => {
+    const opened = openingAnswers({
+      saved: { eventDate: JUNE_14, partnerFullName: "", vibe: "Soft" },
+      prefilled: null,
+      prefill: { eventDate: JUNE_12, partnerFullName: "Sam Lane" },
+    });
+    expect(opened.answers).toEqual({ eventDate: JUNE_12, partnerFullName: "Sam Lane", vibe: "Soft" });
+    expect(opened.prefilled).toEqual({ eventDate: JUNE_12, partnerFullName: "Sam Lane" });
+  });
+
+  pure("a booking's session's package never comes from the saved answers, whatever they were prefilled with", () => {
+    const saved = { package: "Mini", bundleInterest: ["Newborn"], vibe: "Soft" };
+    const open = (prefill: Answers, prefilled: Answers | null) =>
+      openingAnswers({ saved, prefilled, prefill, leaveOut: BOOKING_FORM_OMITS }).answers;
+    expect(open({}, null)).toEqual({ vibe: "Soft" });
+    expect(open({ package: "Full Day" }, null)).toEqual({ package: "Full Day", vibe: "Soft" });
+    expect(open({ package: "Full Day" }, { package: "Full Day" })).toEqual({ package: "Full Day", vibe: "Soft" });
+    // Off a booking the client's pick stays.
+    expect(openingAnswers({ saved, prefilled: null, prefill: {} }).answers).toEqual(saved);
+  });
+
+  pure("one choice reads the same as text and as a list of one", () => {
+    const opened = openingAnswers({
+      saved: { purpose: [] },
+      prefilled: { purpose: "Other" },
+      prefill: { purpose: ["Other"] },
+    });
+    expect(opened.answers).toEqual({ purpose: [] });
+  });
+
+  pure("opening twice in a row changes nothing the second time", () => {
+    const prefill = { eventDate: JULY_10, partnerFullName: "Sam Lane" };
+    const once = openingAnswers({
+      saved: { eventDate: JUNE_14, partnerFullName: "" },
+      prefilled: { eventDate: JUNE_12, partnerFullName: "Sam Lane" },
+      prefill,
+    });
+    expect(once.answers).toEqual({ eventDate: JULY_10, partnerFullName: "" });
+    expect(openingAnswers({ saved: once.answers, prefilled: once.prefilled, prefill })).toEqual(once);
+  });
+
+  pure("a saved choice the form no longer offers is asked again, and what followed from it is kept", () => {
+    const headshots = getQuestionnaire("corporate-headshots")!;
+    const field = headshots.sections.flatMap((s) => s.fields).find((f) => f.id === "sessionType")!;
+    const team = field.options!.find((o) => o.startsWith("Team Bundle"))!;
+    const saved: Answers = { fullName: "Sam Lane", sessionType: `${team}, reworded since`, teamSize: "8" };
+    expect(offeredAnswers(saved, headshots)).toEqual({ fullName: "Sam Lane", teamSize: "8" });
+    // One still offered stays, and so do a blank and an answer to no field.
+    const kept: Answers = { sessionType: team, locationType: "", somethingElse: "Yes" };
+    expect(offeredAnswers(kept, headshots)).toEqual(kept);
+  });
+
+  pure("a reworded entry leaves a list of ticked boxes, and the rest stay", () => {
+    const weddings = getQuestionnaire("weddings")!;
+    const field = weddings.sections.flatMap((s) => s.fields).find((f) => f.id === "firstLook")!;
+    expect(field.type).toBe("checkbox");
+    const [first] = field.options!;
+    expect(offeredAnswers({ firstLook: [`${first}, reworded since`, first] }, weddings)).toEqual({ firstLook: [first] });
+    expect(offeredAnswers({ firstLook: [`${first}, reworded since`] }, weddings)).toEqual({});
+    expect(offeredAnswers({ firstLook: [first] }, weddings)).toEqual({ firstLook: [first] });
+  });
+
+  test("a sibling form's own words never answer this form's choice, or replace the one picked here", async ({ page }) => {
+    const sections = getQuestionnaire("engagements-couples")!.sections;
+    const at = sections.findIndex((s) => s.fields.some((f) => f.id === "vibe"));
+    const vibe = sections[at].fields.find((f) => f.id === "vibe")!;
+    expect(vibe.type).toBe("radio");
+    const draft = "questionnaire-draft-engagements-couples";
+    // The wedding form asks for three words under the same field.
+    const link = "/questionnaire/engagements-couples?fullName=Sam+Lane&vibe=warm%2C+joyful";
+    await page.goto(link);
+    await expect.poll(() => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "{}").fullName, draft)).toBe("Sam Lane");
+    expect(await page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "{}").vibe, draft)).toBeUndefined();
+    await page.evaluate(([k, pick]) => localStorage.setItem(k, JSON.stringify({ fullName: "Sam Lane", vibe: pick })), [draft, vibe.options![0]]);
+    await page.goto(link);
+    await expect.poll(() => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? "{}").vibe, draft)).toBe(vibe.options![0]);
   });
 });

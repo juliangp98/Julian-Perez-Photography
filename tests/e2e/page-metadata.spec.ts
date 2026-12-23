@@ -1,0 +1,93 @@
+import { test, expect, type APIRequestContext } from "@playwright/test";
+import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
+import { SITE_URL } from "../../src/lib/site-settings-data";
+
+// What each public page tells search engines and shared links: its own address
+// and title, not the home page's. The pages are read as a link preview reads
+// them, which gets every tag in the first answer. The test site has no Studio,
+// so no page has a photo and none names a picture; which photo a page shows,
+// and how it's cut, is covered in site-photos.spec.ts.
+
+const PREVIEW = { "user-agent": "facebookexternalhit/1.1" };
+const SITE_NAME = "Julian Perez Photography";
+
+async function read(request: APIRequestContext, path: string) {
+  const res = await request.get(path, { headers: PREVIEW });
+  return { status: res.status(), html: await res.text() };
+}
+
+// A tag's value, as written in the page (entities and all).
+function tag(html: string, key: string): string | undefined {
+  const found = html.match(new RegExp(`<(?:meta|link)[^>]*\\s(?:property|name|rel)="${key}"[^>]*>`))?.[0];
+  return found?.match(/\s(?:content|href)="([^"]*)"/)?.[1];
+}
+const pageTitle = (html: string) => html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1];
+
+async function sitemapPaths(request: APIRequestContext): Promise<string[]> {
+  const xml = await (await request.get("/sitemap.xml")).text();
+  const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+  for (const loc of locs) expect(loc.startsWith(SITE_URL), loc).toBe(true);
+  return locs.map((loc) => new URL(loc).pathname);
+}
+
+test("the sitemap lists the journal, and no page that asks not to be indexed", async ({ request }) => {
+  const paths = await sitemapPaths(request);
+  expect(paths).toEqual(expect.arrayContaining(["/", "/journal", "/questionnaire", "/services/weddings", "/portfolio/weddings"]));
+  expect(new Set(paths).size, "each page once").toBe(paths.length);
+  for (const service of Object.keys(QUESTIONNAIRES)) expect(paths).not.toContain(`/questionnaire/${service}`);
+  expect(paths).not.toContain("/client");
+});
+
+test("every page in the sitemap names its own address and title", async ({ request }) => {
+  test.slow(); // Every page of the site, some compiled for the first time.
+  const shareTitles = new Map<string, string>();
+  for (const path of await sitemapPaths(request)) {
+    const { status, html } = await read(request, path);
+    const url = path === "/" ? SITE_URL : `${SITE_URL}${path}`;
+    const title = tag(html, "og:title") ?? "";
+    expect.soft(status, path).toBe(200);
+    expect.soft(tag(html, "canonical"), `${path}: canonical`).toBe(url);
+    expect.soft(tag(html, "og:url"), `${path}: share address`).toBe(url);
+    expect.soft(title, `${path}: share title`).not.toBe("");
+    expect.soft(tag(html, "twitter:title"), `${path}: twitter title`).toBe(title);
+    // Home's title holds the site's name already.
+    expect.soft(pageTitle(html), `${path}: title`).toBe(path === "/" ? title : `${title} · ${SITE_NAME}`);
+    expect.soft(shareTitles.get(title), `${path} shares its title with another page`).toBeUndefined();
+    shareTitles.set(title, path);
+    expect.soft(tag(html, "og:description"), `${path}: share text`).toBe(tag(html, "description"));
+    expect.soft(tag(html, "og:site_name"), `${path}: site name`).toBe(SITE_NAME);
+    expect.soft(tag(html, "og:locale"), `${path}: locale`).toBe("en_US");
+    expect.soft(tag(html, "og:type"), `${path}: type`).toBe("website");
+    expect.soft(tag(html, "robots"), `${path}: robots`).toBe("index, follow");
+    // No photo leaves the picture out, in the tags and the business details.
+    expect.soft(tag(html, "og:image"), `${path}: picture`).toBeUndefined();
+    expect.soft(tag(html, "twitter:image"), `${path}: twitter picture`).toBeUndefined();
+    expect.soft(html, `${path}: the missing picture`).not.toContain("/og.jpg");
+  }
+});
+
+test("a service's questionnaire names its own address and asks not to be indexed", async ({ request }) => {
+  const { status, html } = await read(request, "/questionnaire/weddings");
+  expect(status).toBe(200);
+  expect(tag(html, "canonical")).toBe(`${SITE_URL}/questionnaire/weddings`);
+  expect(tag(html, "og:url")).toBe(`${SITE_URL}/questionnaire/weddings`);
+  expect(tag(html, "robots")).toBe("noindex, follow");
+  expect(html).not.toContain("/og.jpg");
+});
+
+test("a link's own details stay out of the address a page names", async ({ request }) => {
+  const { html } = await read(request, "/inquire?service=weddings&utm_source=ig");
+  expect(tag(html, "canonical")).toBe(`${SITE_URL}/inquire`);
+});
+
+test("the private pages and a page that isn't there name no address, least of all home's", async ({ request }) => {
+  for (const path of ["/portal", "/admin", "/no-such-page"]) {
+    const { status, html } = await read(request, path);
+    expect(status, path).toBe(path === "/no-such-page" ? 404 : 200);
+    expect(pageTitle(html), path).toBeTruthy();
+    expect(tag(html, "canonical"), path).toBeUndefined();
+    expect(tag(html, "og:url"), path).toBeUndefined();
+    expect(html, path).not.toContain("/og.jpg");
+  }
+  expect(tag((await read(request, "/client")).html, "robots")).toBe("noindex, nofollow");
+});
