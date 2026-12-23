@@ -11,6 +11,7 @@ export const runtime = "nodejs";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
+import { surprisesAmong } from "@/lib/bookings-store";
 import {
   clientEditableFor,
   updateClientFields,
@@ -45,7 +46,7 @@ export const POST = defineRoute({
   failure: { status: 500, error: "Couldn't save right now. Try again." },
   run: async ({ projectId, ...posted }, { req, session }) => {
     // Ownership gate: the project must belong to the signed-in person.
-    const owned = await getProjectForEmail(projectId, session.email);
+    const owned = await getProjectForEmail(projectId, session.email, surprisesAmong);
     if (!owned) return apiError(404, "Not found.");
     const { as } = owned.viewer;
 

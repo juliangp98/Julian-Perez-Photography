@@ -36,6 +36,7 @@ import {
   type CallSummary,
 } from "@/lib/calls";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
+import { placeName } from "@/lib/place-name";
 import { useAiAction } from "./ai/useAiAction";
 import { composeDraft } from "@/components/admin/compose-draft";
 import { useCallDraft, type CallSaveState } from "./call-draft";
@@ -324,7 +325,7 @@ function CallSummaryPanel({
 
   const hasText = Object.values(summary).some((v) => v.trim());
   const dirty = SUMMARY_PARTS.some((p) => summary[p.key] !== savedSummary[p.key]);
-  const venueNow = locations[0]?.label || locations[0]?.address;
+  const venueNow = placeName(locations[0]);
 
   async function summarize() {
     setSummarizeNote("");

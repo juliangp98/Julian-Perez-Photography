@@ -3,7 +3,7 @@
 // Server component with `generateStaticParams` so published posts prerender
 // at build time (wrapped in try/catch — a missing Sanity project shouldn't
 // break the build). `dynamicParams: true` lets new posts render on demand
-// between deploys via the 60s revalidation window.
+// between deploys, and one dated ahead once its time comes (getPostBySlug).
 //
 // JSON-LD `BlogPosting` is emitted inline so search engines can index the
 // article metadata (author, published date, cover image). This complements
@@ -12,7 +12,7 @@
 // A shared link shows the post's cover, cut to size by `toSiteImage`.
 
 import Link from "next/link";
-import { formatHumanDate as formatDate } from "@/lib/field-format";
+import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { notFound } from "next/navigation";
 import Script from "next/script";
 import type { Metadata } from "next";
@@ -121,7 +121,7 @@ export default async function JournalPostPage({
 
       <header className="mt-6">
         <div className="text-xs uppercase tracking-[0.18em] text-accent">
-          {formatDate(post.publishedAt)}
+          {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
         </div>
         <h1 className="mt-3 font-serif text-4xl md:text-5xl leading-[1.1]">
           {post.title}
@@ -216,7 +216,7 @@ export default async function JournalPostPage({
                     )}
                   </div>
                   <div className="mt-3 text-[10px] uppercase tracking-[0.18em] text-accent">
-                    {formatDate(r.publishedAt)}
+                    {formatDate(r.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
                   </div>
                   <h3 className="mt-1 font-serif text-lg leading-tight group-hover:text-accent transition">
                     {r.title}

@@ -1,6 +1,7 @@
 // POST /api/admin/send-email: the owner sends an edited pipeline email to a
 // project's client. To comes from the record, never the body: the client and
-// the partner (threadRecipients), even when the thread can't be read. Cc is
+// the partner (threadRecipients), even when the thread can't be read, and
+// never the partner of a surprise until its day has passed (mailPeople). Cc is
 // the project's saved list, or the send's own list from the body, each
 // address checked first (peopleRefusal: not the client's, the partner's or
 // the studio's own; a second photographer may be copied once, never kept);
@@ -15,7 +16,7 @@
 // moved, a review request's anniversary email cleared from the booking's
 // other sessions included. A template for a booking's sessions alone
 // (bookingOnly) is refused on a one-off with 422, and nothing goes; so is one
-// for the client alone (clientAlone) with a partner on file or anyone in Cc,
+// for the client alone (clientAlone) with a partner it'd reach or anyone in Cc,
 // or under the thread's subject.
 //
 // `keep` names Cc addresses to save on the project once the email has gone,
@@ -63,7 +64,8 @@ import { getSiteSettings } from "@/lib/content";
 import { normalizeEmail } from "@/lib/field-format";
 import { readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import { CC_MAX } from "@/lib/people-limits";
-import { peopleRefusal, projectPeople, threadRecipients } from "@/lib/project-people";
+import { mailPeople } from "@/lib/bookings-store";
+import { peopleRefusal, threadRecipients } from "@/lib/project-people";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { clientAlone, CLIENT_ALONE_REFUSAL } from "@/lib/message-visibility";
 import { applySendEffects, bookingBeforeSend, bookingOnlyRefused } from "@/lib/email/apply-send";
@@ -165,8 +167,9 @@ export const POST = defineRoute({
 
     // Who it goes to, from the record: To the client and the partner, Cc this
     // send's list or the saved one. Each Cc address is checked before
-    // anything goes; the list's count is savePeople's, after the send.
-    const people = projectPeople(record);
+    // anything goes, against everyone on the project, a surprise's partner
+    // included; the list's count is savePeople's, after the send.
+    const people = await mailPeople(record, "admin/send-email");
     const kept = new Set((keep ?? []).map(same));
     const copied = [...new Set((cc ?? people.cc).map(same))];
     const studio = studioMatch(settings);

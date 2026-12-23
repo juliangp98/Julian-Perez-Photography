@@ -22,6 +22,7 @@ import * as Sentry from "@sentry/nextjs";
 import { NextResponse, type NextRequest } from "next/server";
 import { getAdminSession, getSession } from "@/lib/auth-cookies";
 import { blobStoreHost, readStoredFile, withoutAddresses, type StoredFile } from "@/lib/blob";
+import { surprisesAmong } from "@/lib/bookings-store";
 import {
   getClientFull,
   getProjectForViewer,
@@ -75,7 +76,7 @@ type Viewed = { record: ClientRecordFull | ClientRecordSafe | null; answers: boo
 // are the owner's alone. Throws when the store can't be read.
 async function projectFor(viewer: Viewer, projectId: string): Promise<Viewed> {
   if (viewer.kind === "studio") return { record: await getClientFull(projectId), answers: true, pending: true };
-  const viewed = await getProjectForViewer(projectId, viewer.email);
+  const viewed = await getProjectForViewer(projectId, viewer.email, surprisesAmong);
   return { record: viewed?.record ?? null, answers: viewed?.viewerRole === "collaborator", pending: false };
 }
 

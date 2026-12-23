@@ -38,7 +38,7 @@ import {
   type BookingContactOn,
 } from "@/lib/bookings";
 import { endsOneFewer } from "@/lib/booking-money";
-import { attachBookings, bookingOf } from "@/lib/bookings-store";
+import { attachBookings, bookingOf, mailPeople } from "@/lib/bookings-store";
 import { listBookingMessages, readMoveTargets, readThreadRows } from "@/lib/booking-thread";
 import { blobStoreHost } from "@/lib/blob";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
@@ -57,6 +57,7 @@ import { savedThreadSummary, shouldAutoRun, summaryBooking, summaryStatus } from
 import { aiEnabled } from "@/lib/ai/ai";
 import { projectDisplayName, autoProjectName, sessionName, sessionNames } from "@/lib/project-name";
 import { earliestMade, pricesFor } from "@/lib/price-history";
+import { placeName } from "@/lib/place-name";
 import { bundleContract } from "@/lib/bundle-contract";
 import { bundleOffer, canStartBundle, type BundleOffer } from "@/lib/bundle-start";
 import { bundleFits, bundleNamed, isOwnPackage } from "@/lib/bundles";
@@ -100,6 +101,7 @@ import ThreadFilters, { showHref, type ShowQuery } from "@/components/messages/T
 import { ensureReplyToken, sentEmail, type ClientMessage } from "@/lib/messages";
 import {
   canMove,
+  heldForLeftOut,
   heldFromClient,
   inShow,
   isConversation,
@@ -306,6 +308,10 @@ export default async function AdminProjectDetailPage({
   // email came (as client_last_contact reads it), since held mail stays on
   // its session.
   const people = projectPeople(record ?? {});
+  // Who an email can reach: the same, without the partner of a surprise,
+  // whom Compose, Release and the people card then say is left out.
+  const reach = record ? await mailPeople(record, ROUTE) : people;
+  const partnerLeftOut = !!people.partner && !reach.partner;
   const rowPeople = read?.rowPeople ?? peopleBySession(record?.id ?? "", people);
   const first = clientFirst(people.client);
   const lastContact = (sessionId: string) => {
@@ -338,6 +344,7 @@ export default async function AdminProjectDetailPage({
   // Who of the couple sent it, when it was the partner, named as the drafter
   // names a held reply: the next step's detail says so.
   const heldFrom = held && people.partner && fromPartner(held, people) ? partnerFirst(people.partner) : undefined;
+  const heldLeftOut = heldForLeftOut(held?.statusDetail);
   // On a booking the review and referral asks are the booking's (bookingAsks);
   // every other template is this session's own.
   const sent = record && view ? bookingAsks(record, view) : ownSent;
@@ -396,7 +403,7 @@ export default async function AdminProjectDetailPage({
   const autoRun = shouldAutoRun({ aiEnabled: ai, saved: savedSummary, readable: readable.length });
   const next = record
     ? ownerNextStep(
-        { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom, ...(contact ? { booking: contact } : {}) },
+        { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom, heldLeftOut, ...(contact ? { booking: contact } : {}) },
         {
           today,
           sent,
@@ -602,7 +609,7 @@ export default async function AdminProjectDetailPage({
   // What the thread's filter links keep of the address: the tab (when the
   // address names it) and the hand-off, so Compose stays as it is.
   const showKeep: ShowQuery = { tab: tabParam ? tab : undefined, compose, doc, pay };
-  const venue = record?.locations?.[0]?.label || record?.locations?.[0]?.address;
+  const venue = placeName(record?.locations?.[0]);
   const facts = record
     ? [
         service?.title ?? serviceTitle(record.serviceType),
@@ -779,8 +786,9 @@ export default async function AdminProjectDetailPage({
                         settings ? planningCallFor(record.serviceType, settings.calls).kind : undefined
                       }
                       toNames={
-                        record.email ? [first, ...(people.partner ? [partnerFirst(people.partner)] : [])] : []
+                        record.email ? [first, ...(reach.partner ? [partnerFirst(reach.partner)] : [])] : []
                       }
+                      partnerLeftOut={partnerLeftOut}
                       savedCc={people.cc}
                       photographers={people.photographers.map((p) => p.email)}
                       sendPlans={sendPlans}
@@ -823,6 +831,7 @@ export default async function AdminProjectDetailPage({
                     owner={{
                       projectId: record.id,
                       people: rowPeople,
+                      partnerLeftOut,
                       now: drawnAt,
                       targets: moveTargets,
                       ...(view ? { bookingId: view.booking.id } : {}),
@@ -979,6 +988,7 @@ export default async function AdminProjectDetailPage({
                     partnerEmail={record.partnerEmail}
                     partnerName={record.partnerName}
                     ccEmails={record.ccEmails ?? []}
+                    partnerLeftOut={partnerLeftOut}
                     {...(view ? { booking: { label: view.booking.label } } : {})}
                   />
                 </RailCard>

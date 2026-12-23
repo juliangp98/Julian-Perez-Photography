@@ -14,7 +14,8 @@
 // today.
 
 import type { BookingPayment, BookingSession } from "./bookings";
-import { eventDay, listOf } from "./field-format";
+import { lastOpenStatus, statusRank } from "./client-status";
+import { eventDay, listOf, studioToday } from "./field-format";
 import { titleCaseSlug } from "./labels";
 import { AMOUNT_REFUSAL, CENTS_MAX, formatDollars, parseDollars } from "./money";
 import type { Package, ServiceCategory, ServiceSlug } from "./types";
@@ -54,8 +55,8 @@ type Defined = {
   prints?: BundlePrints;
   // How long its sessions can be spread over, where its card says so.
   within?: string;
-  // It names a surprise, so its name isn't put where a partner on the project
-  // would read it unless Julian puts it there.
+  // It names a surprise: a partner on the project is left out of it until the
+  // day has passed (isSurprise).
   surprise?: true;
 };
 
@@ -94,6 +95,17 @@ const SIGNATURE_FAMILY = {
   name: "Signature family session",
 } as const satisfies BundleSession;
 
+// The couples package whose session is a surprise, by its name in the services
+// list.
+export const SURPRISE_PACKAGE = "Surprise Proposal";
+
+const SURPRISE_SESSION = {
+  service: "engagements-couples",
+  package: SURPRISE_PACKAGE,
+  name: "Surprise proposal",
+  namesProject: true,
+} as const satisfies BundleSession;
+
 export const BUNDLES: readonly BundleDefinition[] = [
   {
     id: "first-year",
@@ -127,7 +139,7 @@ export const BUNDLES: readonly BundleDefinition[] = [
     name: "Proposal + Engagement",
     squareItem: "Bundle: Proposal + Engagement",
     sessions: [
-      { service: "engagements-couples", package: "Surprise Proposal", name: "Surprise proposal", namesProject: true },
+      SURPRISE_SESSION,
       { service: "engagements-couples", package: "Essentials", name: "Essentials engagement session" },
     ],
     price: 700,
@@ -731,6 +743,56 @@ export function realPackage<S extends MatchableSession & { id: string }>(
 export function packageByName(session: MatchableSession): string | undefined {
   if (ownPackageOf(session)) return undefined;
   return BUNDLES.flatMap((b) => b.sessions).find((p) => p.service === session.serviceType && goesBy(session, p))?.package;
+}
+
+// ── A surprise ──
+
+// Whether a package's name gives a surprise away: the proposal's own, or a
+// bundle's that has it. The name an inquiry asked about counts, before any
+// booking exists.
+export function namesSurprise(packageName: string | null | undefined): boolean {
+  return folded(packageName) === folded(SURPRISE_PACKAGE) || !!bundleNamed(packageName)?.surprise;
+}
+
+// What the surprise rule reads of a session.
+export type SurpriseSession = MatchableSession & Pick<BookingSession, "id" | "eventDate" | "status" | "statusHistory">;
+
+// Whether a project is a surprise its partner must not learn of: one of its
+// booking's sessions (or the project itself, with no booking) is a surprise
+// proposal whose day hasn't passed. A session is one by the package it holds
+// as its own or by the name a bundle gave it, never by its place in a booking,
+// which another session takes once the proposal has left. The day passes when
+// the next one starts in the studio's time zone; no date, or one that isn't a
+// single day, hasn't passed. A session marked Shot or later has, and so has a
+// closed one that got that far (lastOpenStatus); one called off before it was
+// shot keeps its day, since the couple may only have put it off. One such
+// session covers the whole booking, since its sessions share the couple.
+// Where only a package's name says there's a surprise and no session is it (a
+// lead asking about the bundle, a proposal renamed), each session that could
+// be the proposal counts as one: not a session with another package of its
+// own, nor an unnamed one a bundle includes, since the proposal a bundle makes
+// always has a name. `booking` is the booking's package and its sessions, in
+// session order.
+export function isSurprise(
+  project: SurpriseSession,
+  booking?: { packageName?: string | null; sessions: readonly SurpriseSession[] } | null,
+  today: string = studioToday(),
+): boolean {
+  const listed = booking?.sessions ?? [];
+  const sessions = listed.some((s) => s.id === project.id) ? listed : [...listed, project];
+  const proposals = sessions.filter(
+    (s) => folded(ownPackageOf(s)) === folded(SURPRISE_PACKAGE) || goesBy(s, SURPRISE_SESSION),
+  );
+  const named =
+    namesSurprise(booking?.packageName) || sessions.some((s) => namesSurprise(s.package) || namesSurprise(s.includedIn));
+  const couldBe = (s: SurpriseSession) =>
+    !ownPackageOf(s) && !(namesSurprise(s.includedIn) && !s.projectName?.trim());
+  const passed = (s: SurpriseSession) => {
+    const day = eventDay(s.eventDate);
+    const reached = lastOpenStatus({ status: s.status, statusHistory: s.statusHistory });
+    return (!!day && day < today) || statusRank(reached) >= statusRank("shot");
+  };
+  return (proposals.length ? proposals : named ? sessions.filter(couldBe) : []).some((s) => !passed(s));
 }
 
 // Which of a bundle's sessions a project becomes when its booking is started:

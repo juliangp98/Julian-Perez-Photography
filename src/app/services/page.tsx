@@ -58,7 +58,7 @@ export default async function ServicesIndex() {
                       src={s.heroPhoto.src}
                       alt=""
                       fill
-                      sizes="(max-width: 1024px) 33vw, 100vw"
+                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
                       placeholder={s.heroPhoto.blurDataURL ? "blur" : "empty"}
                       blurDataURL={s.heroPhoto.blurDataURL || undefined}
                       className="object-cover transition duration-500 group-hover:scale-[1.02]"

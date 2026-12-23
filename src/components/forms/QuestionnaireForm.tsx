@@ -9,6 +9,7 @@ import { offeredAnswers, openingAnswers, type Answers } from "@/components/forms
 import type { Value } from "@/components/forms/questionnaire/types";
 import type { Questionnaire } from "@/lib/questionnaires";
 import {
+  askedField,
   evaluateShowIf,
   isAnswerEmpty,
   missingRequired,
@@ -155,7 +156,7 @@ export default function QuestionnaireForm({
         const v = state[f.id];
         if (isAnswerEmpty(f.type, v)) continue;
         details.push({
-          label: f.label,
+          label: askedField(f, state).label,
           value: Array.isArray(v) ? v.join(", ") : String(v),
         });
       }
@@ -307,7 +308,7 @@ export default function QuestionnaireForm({
 
   // Resolve which fields in the current section are visible (showIf logic).
   const visibleFields = useMemo(
-    () => section.fields.filter((f) => evaluateShowIf(f.showIf, state)),
+    () => section.fields.filter((f) => evaluateShowIf(f.showIf, state)).map((f) => askedField(f, state)),
     [section, state],
   );
 

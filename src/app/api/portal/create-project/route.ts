@@ -12,6 +12,7 @@ export const runtime = "nodejs";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
+import { surprisesAmong } from "@/lib/bookings-store";
 import { createProjectManual, emailHasPortalAccess, findDuplicateProject } from "@/lib/clients";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
 import { serviceTitle } from "@/lib/services-data";
@@ -27,9 +28,9 @@ export const POST = defineRoute({
   rateLimit: { max: 15, windowMs: 10 * 60 * 1000 },
   failure: { status: 500, error: "Couldn't create. Try again." },
   run: async ({ force, serviceType, eventDate }, { req, session }) => {
-    if (!(await emailHasPortalAccess(session.email))) return apiError(401, "Not signed in.");
+    if (!(await emailHasPortalAccess(session.email, surprisesAmong))) return apiError(401, "Not signed in.");
     if (!force) {
-      const dup = await findDuplicateProject(session.email, serviceType, { partner: true });
+      const dup = await findDuplicateProject(session.email, serviceType, surprisesAmong);
       if (dup) return { ok: true, duplicate: dup };
     }
     const id = await createProjectManual({

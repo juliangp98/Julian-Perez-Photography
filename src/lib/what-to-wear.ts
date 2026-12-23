@@ -5,6 +5,7 @@
 // or two short sentences in Julian's voice. Clients bring their own outfits;
 // the one thing he brings is the wraps and accessories for a newborn. Pure.
 
+import { SURPRISE_PACKAGE } from "./bundles";
 import type { ServiceSlug } from "./types";
 
 const GENERAL = {
@@ -57,9 +58,7 @@ const BY_SERVICE: Partial<Record<ServiceSlug, readonly string[]>> = {
 const OLDER_BABY_PACKAGES = ["Cake Smash", "Milestone Mini"];
 const OLDER_BABY = [LIGHT_PARENTS, GENERAL.colors, GENERAL.move];
 
-// The couples package whose session is a surprise, by its name in the
-// services list, and the tip that gives it away.
-const PROPOSAL_PACKAGE = "Surprise Proposal";
+// The tip that gives a surprise proposal away.
 export const SURPRISE_TIP = "Dress the way you would for the plan they've been told about.";
 const PROPOSAL = [SURPRISE_TIP, GENERAL.solids, WALKING_SHOES];
 
@@ -79,7 +78,7 @@ export function whatToWear(
   { packageName, alone = false }: OutfitOptions = {},
 ): readonly string[] {
   const chosen = packageName?.trim() ?? "";
-  if (alone && service === "engagements-couples" && chosen === PROPOSAL_PACKAGE) return PROPOSAL;
+  if (alone && service === "engagements-couples" && chosen === SURPRISE_PACKAGE) return PROPOSAL;
   if (service === "newborn" && OLDER_BABY_PACKAGES.includes(chosen)) return OLDER_BABY;
   return service && Object.hasOwn(BY_SERVICE, service) ? (BY_SERVICE[service as ServiceSlug] ?? []) : [];
 }

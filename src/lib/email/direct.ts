@@ -89,7 +89,9 @@ import { studioMatch } from "./email-helpers";
 import { collapseForFiling, listedProjects } from "./gmail-filing";
 import { rankForFiling } from "./gmail-match";
 import { ownerAddress } from "./notify";
-import { isCouple, personFor, projectPeople } from "@/lib/project-people";
+import { surpriseOn } from "@/lib/bookings-store";
+import { LEFT_OUT_DETAIL } from "@/lib/message-visibility";
+import { isCouple, personFor, projectPeople, type PeopleRecord } from "@/lib/project-people";
 
 export type DirectMail = {
   // The sender's address, and their name as the site keeps it.
@@ -358,10 +360,15 @@ async function fileOn(project: ThreadProject, mail: DirectMail): Promise<DirectO
 }
 
 // The email as a row on a project's thread (direct, in), under the project's
-// mail key for it, so the same email is filed there once. Answers whether
-// this call wrote it.
-async function fileRow(project: Pick<ThreadProject, "id">, mail: DirectMail): Promise<boolean> {
-  const details = [mail.verified ? "" : UNVERIFIED, mail.truncated ? TOO_LARGE : ""].filter(Boolean);
+// mail key for it, so the same email is filed there once. The partner of a
+// surprise (surpriseOn) is filed for Julian alone, as mail he can't verify is.
+// Answers whether this call wrote it.
+async function fileRow(project: PeopleRecord & Pick<ThreadProject, "id">, mail: DirectMail): Promise<boolean> {
+  const leftOut = personFor(mail.from, projectPeople(project)) === "partner" && (await surpriseOn(project.id, ROUTE));
+  const details = [
+    mail.verified ? (leftOut ? LEFT_OUT_DETAIL : "") : UNVERIFIED,
+    mail.truncated ? TOO_LARGE : "",
+  ].filter(Boolean);
   const isNew = await recordMessage({
     projectId: project.id,
     direction: "in",
@@ -380,7 +387,7 @@ async function fileRow(project: Pick<ThreadProject, "id">, mail: DirectMail): Pr
     inReplyTo: mail.inReplyTo,
     attachments: mail.attachments,
     idempotencyKey: mailKey(project.id, mail.hash),
-    status: mail.verified ? "received" : "unverified",
+    status: mail.verified && !leftOut ? "received" : "unverified",
     statusDetail: details.join(" ") || undefined,
   });
   return !!isNew;

@@ -3,7 +3,9 @@
 // project" (/api/admin/send-email) both make it. In order: whether the
 // address may take that role (peopleRefusal in src/lib/project-people.ts; a
 // removal is never refused, so an older row that disagrees can still be
-// cleaned up), the write (changePeople in src/lib/clients.ts, which only
+// cleaned up), whether a new partner would learn of a surprise (surpriseOn in
+// src/lib/bookings-store.ts, which refuses until its day has passed), the
+// write (changePeople in src/lib/clients.ts, which only
 // writes), a fresh read when the write changed nothing (to tell an address
 // already there from one that became someone else's meanwhile), the client's
 // notice (sendPeopleNotice, on a new or changed partner and an added Cc,
@@ -34,11 +36,11 @@ import {
   type PeopleAction,
 } from "@/lib/clients";
 import { BOOKING_REFUSAL, type BookingView } from "@/lib/bookings";
-import { bookingOf, replaceBookingAddress } from "@/lib/bookings-store";
+import { bookingOf, replaceBookingAddress, surpriseOn } from "@/lib/bookings-store";
 import { getSiteSettings } from "@/lib/content";
 import { normalizeEmail } from "@/lib/field-format";
 import { sessionName, sessionNames } from "@/lib/project-name";
-import { peopleRefusal } from "@/lib/project-people";
+import { PEOPLE_REFUSALS, peopleRefusal } from "@/lib/project-people";
 import { studioMatch, type StudioMatch } from "./email-helpers";
 import { sendPeopleNotice } from "./notify";
 import { describeEmailFailure } from "./send";
@@ -157,6 +159,7 @@ async function saveBookingPartner(
         if (reason) return refused(422, reason);
       }
     }
+    if (await surpriseOn(record.id, route)) return refused(422, PEOPLE_REFUSALS.surprise);
   }
 
   const out =
@@ -226,7 +229,10 @@ export async function savePeople(
     if (reason) return refused(422, reason);
   }
   const before = record.partnerEmail ? normalizeEmail(record.partnerEmail) : null;
-  if (action === "set-partner" && before === address) return unchanged(record);
+  if (action === "set-partner") {
+    if (before === address) return unchanged(record);
+    if (await surpriseOn(record.id, route)) return refused(422, PEOPLE_REFUSALS.surprise);
+  }
 
   const wrote = await changePeople(
     record.id,

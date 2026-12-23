@@ -45,6 +45,7 @@ import { formatDollars } from "@/lib/money";
 import type { ProjectAddOn } from "@/lib/add-ons";
 import { askedPeople, conversation, isConversation, type PeopleFor } from "@/lib/message-visibility";
 import { daysUntil, formatEventDate, listOf } from "@/lib/field-format";
+import { placeName } from "@/lib/place-name";
 import { firstName, projectDisplayName, serviceNoun, sessionName, sessionNames } from "@/lib/project-name";
 import { personFor, projectPeople } from "@/lib/project-people";
 import { formatReferral } from "@/lib/referral";
@@ -206,7 +207,7 @@ export function projectFacts(
   const days = daysUntil(record.eventDate);
   const when =
     days == null ? "" : days >= 0 ? ` (in ${days} days)` : ` (${Math.abs(days)} days ago)`;
-  const venue = record.locations?.[0]?.label || record.locations?.[0]?.address;
+  const venue = placeName(record.locations?.[0]);
   // What the client wrote or can edit, kept from forming a link marker where
   // the prompt may carry markers.
   const theirs = (text: string) => (tier === "client" ? withoutMarkers(text) : text);

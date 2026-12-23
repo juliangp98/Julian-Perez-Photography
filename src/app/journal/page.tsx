@@ -12,7 +12,7 @@
 // A shared link shows the latest post's cover, once there is one.
 
 import Link from "next/link";
-import { formatHumanDate as formatDate } from "@/lib/field-format";
+import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import type { Metadata } from "next";
 import SafeImage from "@/components/ui/SafeImage";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
@@ -111,7 +111,7 @@ export default async function JournalIndex() {
               </div>
               <div className="mt-4">
                 <div className="text-xs uppercase tracking-[0.18em] text-accent">
-                  {formatDate(post.publishedAt)}
+                  {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
                 </div>
                 <h2 className="mt-2 font-serif text-2xl leading-tight group-hover:text-accent transition">
                   {post.title}

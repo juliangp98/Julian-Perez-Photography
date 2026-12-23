@@ -21,7 +21,8 @@ import type { OwnerSettings } from "./email-helpers";
 import { ALERT_FRAGMENTS, PARTNER_INVITE_SUBJECT } from "./inbound";
 import { answerReachesLine, clientFirst, type ThreadPeople } from "./thread-mail";
 import { getSiteSettings } from "@/lib/content";
-import { getThreadProject, threadPeople } from "@/lib/messages";
+import { getThreadProject } from "@/lib/messages";
+import { mailPeople } from "@/lib/bookings-store";
 import { clientProjectLabel } from "@/lib/project-name";
 import { LINK_WORDS } from "@/lib/labels";
 
@@ -90,11 +91,11 @@ export type FormAlertReply = {
   people: Pick<ThreadPeople, "client" | "partner" | "cc">;
 };
 
-// Reads a form alert's reply address and the project's people together, so a
-// route can start it right after its record write and let it overlap other
-// waits. A people read that throws is reported at warning, under `route`, and
-// leaves the client alone named; the reply address it found is kept. Never
-// throws.
+// Reads a form alert's reply address and the people an answer may reach
+// (mailPeople, so not the partner of a surprise) together, so a route can
+// start it right after its record write and let it overlap other waits. A
+// people read that throws is reported at warning, under `route`, and leaves
+// the client alone named; the reply address it found is kept. Never throws.
 export async function formAlertReply(
   projectId: string | null,
   client: { name?: string; email: string },
@@ -106,7 +107,7 @@ export async function formAlertReply(
   const [address, people] = await Promise.all([
     projectReplyAddress(projectId, route),
     getThreadProject(projectId)
-      .then((project) => (project ? threadPeople(project) : alone))
+      .then((project) => (project ? mailPeople(project, route) : alone))
       .catch((err: unknown) => {
         Sentry.captureException(err, { tags: { route, stage: "reply-people" }, level: "warning" });
         return alone;

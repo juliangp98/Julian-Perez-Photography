@@ -2,6 +2,8 @@ import { eventMonthYear, formatEventDate, formatHumanDate, studioToday } from "@
 import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
 import { planningCallFor, projectLinks } from "@/lib/project-links";
 import { formKey } from "@/lib/form-key";
+import { emailPlaceName } from "@/lib/place-name";
+import { surpriseOn } from "@/lib/bookings-store";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
 import { getBundles } from "@/lib/bundle-catalog";
 import { getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
@@ -89,7 +91,8 @@ export async function emailTokens(
     // A day is written out and text naming a year ("Fall 2027") shows as
     // typed; text naming no year ("TBD") leaves the [eventDate] marker to fill.
     eventDate: eventMonthYear(record.eventDate) ? formatEventDate(record.eventDate) : undefined,
-    venue: record.locations?.[0]?.label || record.locations?.[0]?.address,
+    // A place that's only "TBD" or the like leaves the [venue] marker to fill.
+    venue: emailPlaceName(record.locations?.[0]),
     portalUrl: links.portalUrl,
     questionnaireUrl: links.questionnaireUrl,
     // The plain form, not the project's: a new session starts a new project.
@@ -147,14 +150,15 @@ export async function emailTokens(
     // The session prep email's whole line, left out for a service with no
     // tips. In a bundle's booking the tips go by what this session really is,
     // since its package names the whole bundle or nothing (realPackage). A
-    // surprise proposal's own go only in an email to the client alone, so
-    // Compose swaps the line when the Cc changes (swapOutfitTips).
+    // surprise proposal's own go only in an email to the client alone (a
+    // partner left out until the day has passed isn't sent it), so Compose
+    // swaps the line when the Cc changes (swapOutfitTips).
     whatToWear: outfitLine(record.serviceType, {
       packageName: realPackage(
         record,
         booking && { packageName: booking.booking.money?.packageName, sessions: booking.sessions },
       ),
-      alone: keyed && !record.partnerEmail?.trim(),
+      alone: keyed && (!record.partnerEmail?.trim() || (await surpriseOn(record.id))),
     }),
   };
 }

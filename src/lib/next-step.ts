@@ -111,6 +111,9 @@ export type NextStepProject = {
   // client (the partner's). The step's detail names them; its title and key
   // stay the client's, as Today's row.
   heldFrom?: string;
+  // It was held because its sender is a surprise's partner, left out until
+  // the day has passed (LEFT_OUT_DETAIL), not because it couldn't be verified.
+  heldLeftOut?: boolean;
   // The Today rows marked handled or snoozed (src/lib/today.ts): a client's
   // message marked handled there needs no answer here either.
   todayDismissed?: Record<string, string>;
@@ -325,7 +328,11 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     heldWaiting(p, closedAt) && !hiddenByMark(p.todayDismissed?.[heldKey(p.lastHeldAt ?? "")], today);
   const check = (): NextStep => ({
     title: `Check ${first}'s held reply`,
-    detail: `It came from ${p.heldFrom ?? first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, but it couldn't be verified. Check on the thread that it's theirs.`,
+    detail: `It came from ${p.heldFrom ?? first}'s address ${dayAgo(studioDayOf(p.lastHeldAt ?? ""), today)}, ${
+      p.heldLeftOut
+        ? "and they're left out until the day has passed. Only you can see it."
+        : "but it couldn't be verified. Check on the thread that it's theirs."
+    }`,
     action: { label: "Open the thread", href: tab("messages") },
     handled: heldKey(p.lastHeldAt ?? ""),
   });

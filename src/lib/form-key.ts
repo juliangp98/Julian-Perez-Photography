@@ -26,7 +26,7 @@ import {
   openProjectsByService,
   reportBookingPair,
 } from "@/lib/clients";
-import { getBooking } from "@/lib/bookings-store";
+import { getBooking, surprisesAmong } from "@/lib/bookings-store";
 import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
 import { answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
 import { bundleNamed, packageByName, realPackage } from "@/lib/bundles";
@@ -72,7 +72,7 @@ export async function keyedOpenProjects(
 ): Promise<SiblingLinks> {
   if (!services.length) return {};
   try {
-    const found = await openProjectsByService(email, services);
+    const found = await openProjectsByService(email, services, surprisesAmong);
     const links: SiblingLinks = {};
     for (const [service, project] of Object.entries(found)) {
       const key = formKey(project);

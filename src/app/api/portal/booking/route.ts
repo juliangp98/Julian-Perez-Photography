@@ -47,6 +47,7 @@ import {
   joinBookingAsClient,
   leaveBooking,
   listBookings,
+  surprisesAmong,
   type ClientJoinOutcome,
 } from "@/lib/bookings-store";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
@@ -135,7 +136,7 @@ export const POST = defineRoute({
   run: async (data, { req, session }) => {
     if (data.action === "join") {
       // Whose they are now, read fresh.
-      const owned = new Map((await listProjectsByEmail(session.email)).map((p) => [p.id, p]));
+      const owned = new Map((await listProjectsByEmail(session.email, surprisesAmong)).map((p) => [p.id, p]));
       const asked = [...new Set(data.projectIds)];
       const rows = asked.map((p) => owned.get(p));
       if (rows.some((r) => !r)) return notTheirs();
@@ -180,7 +181,7 @@ export const POST = defineRoute({
       return { ok: true, bookingId: joined.bookingId };
     }
 
-    const record = await getProjectForEmail(data.projectId, session.email);
+    const record = await getProjectForEmail(data.projectId, session.email, surprisesAmong);
     if (!record) return notTheirs();
     const booking = await getBooking(record.bundleId, ROUTE, { money: "client" });
     if (!booking) return apiError(404, BOOKING_REFUSAL.gone);

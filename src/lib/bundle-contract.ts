@@ -19,6 +19,7 @@ import {
 } from "./bundles";
 import { eventDay, formatHumanDate, listOf } from "./field-format";
 import { formatDollars } from "./money";
+import { placeName } from "./place-name";
 import { alonePricesFor, earliestMade } from "./price-history";
 import { serviceNoun } from "./project-name";
 import type { ServiceCategory } from "./types";
@@ -80,13 +81,12 @@ type Row = Pick<SessionFacts, "duration" | "photos" | "prints" | "aloneCents"> &
 
 function rowOf({ session, planned, real }: MatchedSession<ContractSession>, services: ContractServices): Row {
   const facts = real && sessionFacts(real, services);
-  const [place] = session.locations ?? [];
   return {
     ...facts,
     // One the bundle doesn't have goes by its own name.
     type: (planned && real?.name) || oneLine(session.projectName) || serviceNoun(session.serviceType) || "Session",
     when: formatHumanDate(eventDay(session.eventDate)) || undefined,
-    place: oneLine(place?.label || place?.address),
+    place: oneLine(placeName(session.locations?.[0])),
   };
 }
 

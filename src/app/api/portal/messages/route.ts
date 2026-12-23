@@ -24,7 +24,7 @@ import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getProjectForViewer, type ClientRecordSafe } from "@/lib/clients";
-import { getBooking, getBookingSessionsForEmail } from "@/lib/bookings-store";
+import { getBooking, getBookingSessionsForEmail, surprisesAmong } from "@/lib/bookings-store";
 import { recordMessage } from "@/lib/messages";
 import { forwardToOwner } from "@/lib/email/relay";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
@@ -60,7 +60,7 @@ export const POST = defineRoute({
   invalid: "Write a message first.",
   failure: { status: 500, error: "Couldn't send. Try again." },
   run: async ({ projectId, bookingId, bodyHtml, body }, { req, session }) => {
-    const viewer = await getProjectForViewer(projectId, session.email);
+    const viewer = await getProjectForViewer(projectId, session.email, surprisesAmong);
     if (!viewer || viewer.viewerRole !== "owner") {
       return apiError(404, "That project isn't on your account.");
     }

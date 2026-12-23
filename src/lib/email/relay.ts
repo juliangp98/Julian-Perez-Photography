@@ -35,11 +35,14 @@
 //     (the client and the partner in To, the Cc list in Cc). Mail that can't
 //     be relayed (unverified, still quoting an alert, files that can't go,
 //     Resend refusing them) is held or failed on the thread, recording where
-//     the relay would go, and he gets one notice saying why;
+//     the relay would go, and he gets one notice saying why. While the
+//     project is a surprise, its partner is none of those people (mailPeople),
+//     whoever he answers;
 //   - the client's, the partner's, a Cc person's and a second photographer's
 //     mail is received when verified and held for him otherwise, and he gets
 //     an alert that joins the couple's conversation in his Gmail (a
-//     photographer's gets its own);
+//     photographer's gets its own). A surprise's partner's is held for him,
+//     verified or not;
 //   - anyone else's is held, and he gets a "[Held for review]" alert with
 //     no Reply-To, naming any files rather than carrying them.
 // Every row is keyed by the message's Message-ID (mailKey), so a webhook
@@ -82,12 +85,13 @@ import { isTransient, TransientError, withRetry } from "@/lib/retry";
 import { projectDisplayName, threadLabel } from "@/lib/project-name";
 import { siteLinkWords, studioLinks, type StudioLink } from "@/lib/project-links";
 import { bookingPair, samePair } from "@/lib/bookings";
-import { bookingOf, getBooking } from "@/lib/bookings-store";
+import { bookingOf, getBooking, mailPeople, mailPeopleOf, surpriseOn } from "@/lib/bookings-store";
 import { readThreadRows } from "@/lib/booking-thread";
-import { personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
+import { PARTNER_LEFT_OUT, personFor, threadRecipients, type PersonRole, type ProjectPeople } from "@/lib/project-people";
 import {
   addressesIn,
   canRelease,
+  LEFT_OUT_DETAIL,
   quoteFreeHtml,
   RECEIVED_FILES_DAYS,
   RELEASED_DETAIL,
@@ -1069,8 +1073,10 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   );
   const reached = named.filter((a) => personFor(a, people) !== undefined);
   const others = named.filter((a) => personFor(a, people) === undefined);
-  // The couple (the client, then the partner) and those of them it missed.
-  const couple = threadRecipients(people).to;
+  // The couple an email may reach (the client, then the partner, unless it's
+  // a surprise) and those of them it missed.
+  const reach = await mailPeople(project, "email/webhook");
+  const couple = threadRecipients(reach).to;
   const missed = couple.filter((a) => !named.includes(a));
   const doubt = ownerDoubt(mail);
   // A new row for a reply he isn't believed to have sent is counted.
@@ -1123,7 +1129,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
   // under the received email's id, with the relay's To and Cc. A held row
   // says when an image in the body was left out, and Release carries that on
   // to the row that goes.
-  const target = threadRecipients(people, { reached });
+  const target = threadRecipients(reach, { reached });
   const relayRow = {
     ...row,
     kind: "relay" as const,
@@ -1207,7 +1213,7 @@ async function ownerReply(project: ThreadProject, mail: ReceivedMail, settings: 
       ownerMessageId: mail.messageId,
       files,
       note: note || undefined,
-      reached,
+      recipients: target,
     });
   } catch (err) {
     // A network failure is thrown, so Resend retries the webhook. A refusal
@@ -1326,16 +1332,16 @@ async function noticeOwner(
 // ── The people's, a second photographer's and a stranger's mail ──
 
 // A message on reply+ from anyone but Julian: recorded (received when the
-// sender is known, verified and named alone, held otherwise), then Julian is
-// alerted. The client's and the partner's alerts read alike and join the
-// couple's conversation in his Gmail; so does a Cc person's, naming their
-// address; a second photographer's gets its own. A stranger's row keeps no
-// single-sender answer (its From fields were never counted), so it can never
-// be confirmed. On the first delivery a failed alert is thrown, so the
-// webhook answers 500 and Resend retries. A retry finds the row by its key
-// and alerts again, under the same key, when no alert id was saved; a network
-// failure is thrown again, and a permanent refusal is reported and given up.
-// A stranger's row is never alerted twice.
+// sender is known, verified and named alone, held otherwise, as a surprise's
+// partner's always is), then Julian is alerted. The client's and the partner's
+// alerts read alike and join the couple's conversation in his Gmail; so does a
+// Cc person's, naming their address; a second photographer's gets its own. A
+// stranger's row keeps no single-sender answer (its From fields were never
+// counted), so it can never be confirmed. On the first delivery a failed alert
+// is thrown, so the webhook answers 500 and Resend retries. A retry finds the
+// row by its key and alerts again, under the same key, when no alert id was
+// saved; a network failure is thrown again, and a permanent refusal is
+// reported and given up. A stranger's row is never alerted twice.
 async function theirReply(
   project: ThreadProject,
   mail: ReceivedMail,
@@ -1346,6 +1352,9 @@ async function theirReply(
   const people = threadPeople(project);
   const known = role !== "stranger";
   const verified = known && mail.single && mail.verdict.kind === "pass";
+  // The partner of a surprise writes to Julian alone.
+  const leftOut = verified && role === "partner" && (await surpriseOn(project.id, "email/webhook"));
+  const received = verified && !leftOut;
   // Whose address a held row names.
   const whose =
     role === "photographer" && photographer
@@ -1358,7 +1367,9 @@ async function theirReply(
   const detail = !known
     ? STRANGER_DETAIL
     : verified
-      ? undefined
+      ? leftOut
+        ? LEFT_OUT_DETAIL
+        : undefined
       : !mail.single || mail.verdict.kind === "pass"
         ? `Its ${ALERT_FRAGMENTS.manyAddresses}, so it's only shown to you.`
         : `From ${whose}, but ${ALERT_FRAGMENTS.couldNotVerify} (DKIM ${mail.verdict.dkim}, DMARC ${mail.verdict.dmarc}), so it's only shown to you. If it's theirs, confirm it.`;
@@ -1370,7 +1381,7 @@ async function theirReply(
     kind: "reply",
     bodyText: body,
     resendId: mail.emailId,
-    status: verified ? "received" : "unverified",
+    status: received ? "received" : "unverified",
     statusDetail: detail,
   });
   if (rowId && role !== "stranger" && !verified) reportHeld(role, mail);
@@ -1399,11 +1410,12 @@ async function theirReply(
       messageId: mail.messageId,
       inReplyTo: mail.inReplyTo,
       files: mail.files.length ? { emailId: mail.emailId, files: mail.files } : undefined,
+      leftOut,
       origin,
     });
 
   if (rowId) {
-    await alert(rowId, !verified, mail.single);
+    await alert(rowId, !received, mail.single);
     return;
   }
   // The row under this key may be the Worker's copy of the same message to
@@ -1513,9 +1525,9 @@ export type RelayFiles = LoadedFiles;
 // branded layout as a composed email: his replies from Gmail, and held ones
 // he releases. The text part is his text; the HTML is drawn from it, each
 // Gmail "words <address>" named by the matching link of his own HTML
-// (relayNodes). It goes To the client and the partner and Cc the Cc list
-// (threadRecipients), less those in `reached` (who had his email directly),
-// or to the To and Cc a release names (`recipients`); with nobody left in To,
+// (relayNodes). It goes to the To and Cc its caller names (`recipients`): the
+// people an email may reach (mailPeople) less those who had his email
+// directly, or the ones a release was held for; with nobody left in To,
 // nothing is sent or recorded (null). With anyone in Cc, the form links lose
 // their key (withoutSessionKeys): the project's, and on a booking every
 // session's, since another session's keyed link can sit in the conversation;
@@ -1549,14 +1561,12 @@ export async function relayToClient(
     // A note the sent row carries (an embedded image left out, who had it
     // from Gmail).
     note?: string;
-    // The people who had Julian's email directly, left out.
-    reached?: string[];
-    // Exactly who it goes to, for a release (releaseTarget).
-    recipients?: { to: string[]; cc: string[] };
+    // Exactly who it goes to.
+    recipients: { to: string[]; cc: string[] };
     route?: string;
   },
 ): Promise<{ resendId: string | null; repeated: boolean; to: string[]; cc: string[] } | null> {
-  const { to, cc } = relay.recipients ?? threadRecipients(threadPeople(project), { reached: relay.reached });
+  const { to, cc } = relay.recipients;
   if (!to.length) return null;
   if (await findMessageByKey(project.id, relay.key)) return { resendId: null, repeated: true, to, cc };
   const rows = await readThreadRows(project.id, { route: relay.route ?? "email/webhook" });
@@ -1632,21 +1642,21 @@ const RELEASE_ROUTE = "admin/messages";
 // as released, sending nothing. It goes only to the people it was held for
 // who are still on the project at that address (releaseTarget): To those in
 // its To still the client or the partner, Cc those in its Cc still on the Cc
-// list. A row with no To recorded goes to the client, and a hold for others
-// from before the people rule to the client's current address alone, as its
-// detail promised. One answering the alert of a message that has moved to
-// another project since (another session of its booking with the same pair
-// of addresses doesn't count: movedTo), with none of its To left, or one
-// still quoting an alert, is refused (409). Its files are listed again
-// (their links last an hour); past Resend's 30 days, or when one still can't
-// go, it is refused (422). It is relayed with the held copy's Message-ID as
-// Julian's (and the held copy's note about an image left out of the body),
-// and the held copy then reads "Sent after review.", also when an earlier
-// press sent it but couldn't mark it. Its kept HTML names its links and
-// stays on the row that goes, and the alert check reads that HTML's links
-// too (ownHrefs). A failure to list, download or send is thrown; one that
-// may clear on its own as a network failure, so the answer says to try
-// again.
+// list, and never the partner of a surprise (mailPeople). A row with no To
+// recorded goes to the client, and a hold for others from before the people
+// rule to the client's current address alone, as its detail promised. One
+// answering the alert of a message that has moved to another project since
+// (another session of its booking with the same pair of addresses doesn't
+// count: movedTo), with none of its To left, or one still quoting an alert, is
+// refused (409). Its files are listed again (their links last an hour); past
+// Resend's 30 days, or when one still can't go, it is refused (422). It is
+// relayed with the held copy's Message-ID as Julian's (and the held copy's
+// note about an image left out of the body), and the held copy then reads
+// "Sent after review.", also when an earlier press sent it but couldn't mark
+// it. Its kept HTML names its links and stays on the row that goes, and the
+// alert check reads that HTML's links too (ownHrefs). A failure to list,
+// download or send is thrown; one that may clear on its own as a network
+// failure, so the answer says to try again.
 export async function releaseHeldReply(messageId: string, projectId?: string): Promise<ReleaseOutcome> {
   const held = await getMessage(messageId, { html: true });
   if (!held || held.direction !== "out" || held.kind !== "relay") return { kind: "not-found" };
@@ -1662,16 +1672,19 @@ export async function releaseHeldReply(messageId: string, projectId?: string): P
   if (!project) return { kind: "not-found" };
   const moved = await movedTo(project, held.inReplyTo, RELEASE_ROUTE);
   if (moved) return { kind: "refused", status: 409, error: `Not sent: ${movedAnswer(moved)}` };
-  const people = threadPeople(project);
-  const target = releaseTarget(held, people);
+  const reach = await mailPeople(project, RELEASE_ROUTE);
+  const target = releaseTarget(held, reach);
   if (!target.to.length) {
     return {
       kind: "refused",
       status: 409,
-      error: "Nobody it was held for is on the project at that address now. Write it in Compose.",
+      // Held for the partner alone, who is left out for now.
+      error: releaseTarget(held, threadPeople(project)).to.length
+        ? PARTNER_LEFT_OUT
+        : "Nobody it was held for is on the project at that address now. Write it in Compose.",
     };
   }
-  if (!canRelease(held, Date.now(), people, held.projectId)) {
+  if (!canRelease(held, Date.now(), reach, held.projectId)) {
     return {
       kind: "refused",
       status: 422,
@@ -1773,6 +1786,9 @@ export type AlertMessage = {
   loaded?: LoadedFiles;
   // A first line in place of the audience's own.
   intro?: string;
+  // From the partner of a surprise: held though it's verified, since the
+  // conversation is one they're left out of.
+  leftOut?: boolean;
   origin: string;
   // The route Sentry's tags name (the webhook unless given).
   route?: string;
@@ -1809,9 +1825,10 @@ function noticeAnswered(rows: ThreadRow[], m: Pick<AlertMessage, "inReplyTo" | "
 //     label>"), with In-Reply-To and References from his ids
 //     (threadReferences), Reply-To the project's reply address, From "<name>
 //     via the site", and a last line naming who an answer reaches (the
-//     client, the partner and the Cc list). The client's answer to a people
-//     notice says which address it was about, and to take them off first if
-//     they shouldn't get the answer;
+//     client, the partner and the Cc list, without a surprise's partner, as
+//     mailPeople has them). The client's answer to a people notice says which
+//     address it was about, and to take them off first if they shouldn't get
+//     the answer;
 //   - a second photographer's goes as "<name> (second photographer) on
 //     <project label>: <their subject>", threaded under their earlier alerts
 //     on this session only, with Reply-To their stored address;
@@ -1921,12 +1938,14 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
     subject = `Re: ${current ?? (emailed ? own : label)}`;
     // Who an answer reaches (a relay with nobody reached): the couple in To,
     // the Cc list in Cc (answerReachesLine names them all).
-    const couple = peopleNames(people, threadRecipients(people).to) || first;
+    const reach = await mailPeopleOf(project.id, people, route);
+    const couple = peopleNames(people, threadRecipients(reach).to) || first;
     // The client's answer to a people notice.
     const about =
       (audience.to === "client" || audience.to === "client-held") && !partner ? noticeAnswered(read.rows, m) : undefined;
-    firstLine =
-      audience.to === "client-held"
+    firstLine = m.leftOut
+      ? `${name} replied on ${label}. They're left out until the day has passed, so this is filed for you only. An answer goes to ${couple}.`
+      : audience.to === "client-held"
         ? `${ALERT_FRAGMENTS.unverified} ${name}'s address sent this, but ${why}. Replying still goes to ${couple} at their saved address.`
         : audience.to === "person-held"
           ? `${ALERT_FRAGMENTS.unverified} ${ccPerson} sent this, but ${why}.`
@@ -1938,14 +1957,14 @@ export async function forwardToOwner(project: AlertProject, m: AlertMessage): Pr
                 ? `${first}${ALERT_FRAGMENTS.answeredNote}${about}:`
                 : `${name} replied on ${label}:`;
     if (about) aboveLast = `Take ${about}${ALERT_FRAGMENTS.takeOffFirst}`;
-    lastLine = answerReachesLine(people);
+    lastLine = answerReachesLine(reach);
     // A failed token read fails the alert rather than send it without the
     // reply address its last line names. The caller decides what follows:
     // the webhook's retry sends it again; the portal and confirmed-files
     // paths report it.
     replyTo = await projectReplyAddress(project.id, route, { rethrow: true });
     headers = threadHeaders(threadReferences(read.rows, { to: "owner", senderId: m.messageId }, read.rowPeople));
-    fromName = alertFromName(name, held);
+    fromName = alertFromName(name, held && !m.leftOut);
   }
   const above = await atSession;
 

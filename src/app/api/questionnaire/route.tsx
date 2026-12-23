@@ -31,12 +31,20 @@
 // "Related sessions", and its submit is checked without them, with the
 // session's real package deciding the sections (checkedAsBookingForm,
 // bookingFormAnswers).
+//
+// While a surprise proposal's day hasn't passed (surprisesAmong), a partner on
+// the project isn't one of its people here: their answers start their own
+// project, and an answer to the alert never reaches them. When that can't be
+// checked, answers through the project's own link are held there. A surprise
+// gets no confirmation text, since a text can light up a phone beside the
+// wrong person; the confirmation email still goes.
 
 export const runtime = "nodejs";
 
 import { render } from "@react-email/components";
 import { getSiteSettings, getService } from "@/lib/content";
 import {
+  answerLabel,
   getQuestionnaire,
   evaluateShowIf,
   visibleSectionsFor,
@@ -63,7 +71,7 @@ import {
 } from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import { sendSms } from "@/lib/sms";
-import { formatHumanDate } from "@/lib/field-format";
+import { STUDIO_TIME_ZONE, formatHumanDate } from "@/lib/field-format";
 import {
   attachQuestionnaire,
   heldReplacedLine,
@@ -88,7 +96,8 @@ import {
   type SiblingLinks,
 } from "@/lib/form-key";
 import { bundleSiblings } from "@/lib/questionnaire-bundles";
-import { getBooking } from "@/lib/bookings-store";
+import { getBooking, surpriseOn, surprisesAmong } from "@/lib/bookings-store";
+import { namesSurprise } from "@/lib/bundles";
 
 export const POST = defineRoute({
   route: "questionnaire",
@@ -132,7 +141,7 @@ export const POST = defineRoute({
     const clientName = namedClient || "Unknown client";
     const clientEmail =
       typeof answers["email"] === "string" ? answers["email"] : undefined;
-    const submittedAt = formatHumanDate(new Date(), { withTime: true });
+    const submittedAt = formatHumanDate(new Date(), { withTime: true, timeZone: STUDIO_TIME_ZONE });
     const plan = planPdfFor(slug);
 
     // Who sent it, as far as the route can tell: the project the posted key
@@ -157,6 +166,7 @@ export const POST = defineRoute({
           projectId: body.project || undefined,
           trust,
           findBooking: (id) => getBooking(id, "questionnaire"),
+          surprises: (ids) => surprisesAmong(ids, "questionnaire"),
         });
       } catch (err) {
         console.error("[questionnaire] client-record capture error:", err);
@@ -168,11 +178,12 @@ export const POST = defineRoute({
       }
     };
 
-    // Prefer wedding-specific field, fall back to generic. Either way
-    // missing/unparseable values render as an empty string.
+    // The session's own date, with the wedding's (an engagement session's
+    // form asks for both) only when it gave none. Missing or unparseable
+    // values render as an empty string.
     const eventDateForSubject =
-      (typeof answers["weddingDate"] === "string" && answers["weddingDate"]) ||
       (typeof answers["eventDate"] === "string" && answers["eventDate"]) ||
+      (typeof answers["weddingDate"] === "string" && answers["weddingDate"]) ||
       "";
     // Tag the subject line with the referral source so Julian can inbox-
     // filter by channel without opening each email.
@@ -313,6 +324,7 @@ export const POST = defineRoute({
 
       for (const f of populatedFields) {
         const v = answers[f.id];
+        const label = answerLabel(f);
         // `referral` renders as the friendly label, plus the companion detail
         // (which group, venue or vendor) when supplied. `referralOther` is only
         // that companion, so its own row is skipped.
@@ -322,8 +334,8 @@ export const POST = defineRoute({
             ? (answers["referralOther"] as string)
             : "";
           const display = formatReferral(referralRaw, otherRaw);
-          emailFields.push({ label: f.label, value: display });
-          lines.push(`${f.label}:`);
+          emailFields.push({ label, value: display });
+          lines.push(`${label}:`);
           lines.push(`  ${display}`);
           lines.push("");
           continue;
@@ -337,21 +349,21 @@ export const POST = defineRoute({
           // React's auto-escaping if passed through dangerouslySetInnerHTML.
           // Without a project the names go in the plain `value` arm.
           listsFiles = true;
-          lines.push(`${f.label}:`);
+          lines.push(`${label}:`);
           if (projectId) {
             const linked = files.map((file) => ({ name: file.name, url: fileHref(projectId, file.url, origin) }));
-            emailFields.push({ label: f.label, files: linked });
+            emailFields.push({ label, files: linked });
             for (const file of linked) lines.push(`  • ${file.name}: ${file.url}`);
           } else {
-            emailFields.push({ label: f.label, value: files.map((file) => file.name).join("\n") });
+            emailFields.push({ label, value: files.map((file) => file.name).join("\n") });
             for (const file of files) lines.push(`  • ${file.name}`);
           }
           lines.push("");
           continue;
         }
         const display = Array.isArray(v) ? v.join(", ") : String(v);
-        emailFields.push({ label: f.label, value: display });
-        lines.push(`${f.label}:`);
+        emailFields.push({ label, value: display });
+        lines.push(`${label}:`);
         lines.push(`  ${display.split("\n").join("\n  ")}`);
         lines.push("");
       }
@@ -493,10 +505,14 @@ export const POST = defineRoute({
 
     // SMS confirmation — fire and forget. Every questionnaire shares the
     // `yourDetailsSection` block, which includes a required phone number,
-    // so this path is available on all services.
+    // so this path is available on all services. Never about a surprise, by
+    // the package the form named or by the project the answers landed on.
     const clientPhone =
       typeof answers["phone"] === "string" ? (answers["phone"] as string) : "";
-    if (clientPhone) {
+    const surprise =
+      namesSurprise(typeof shownBy["package"] === "string" ? shownBy["package"] : undefined) ||
+      (await surpriseOn(projectId, "questionnaire"));
+    if (clientPhone && !surprise) {
       try {
         const firstName = clientName.split(" ")[0];
         await sendSms(

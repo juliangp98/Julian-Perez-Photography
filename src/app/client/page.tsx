@@ -36,8 +36,8 @@ export default async function ClientGalleriesPage() {
       </p>
 
       {/* Embedded Pic-Time portal. Pic-Time sets X-Frame-Options on some
-          pages, so we give the iframe a reasonable height and fall back to
-          the link above if the embed can't render. */}
+          pages, and some browsers block a frame from another site, so the
+          line under it links to the same address in its own tab. */}
       <div className="mt-12 rounded-lg overflow-hidden border border-border bg-white">
         <iframe
           src={url}
@@ -49,8 +49,11 @@ export default async function ClientGalleriesPage() {
       </div>
 
       <p className="mt-6 text-xs text-muted">
-        Embed not loading? Use the &ldquo;Open Pic-Time&rdquo; button above.
-        Some browsers block cross-site iframes by default.
+        Gallery not showing here?{" "}
+        <a href={url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
+          Open Pic-Time
+        </a>{" "}
+        in its own tab.
       </p>
 
       <div className="mt-20 pt-12 border-t border-border">

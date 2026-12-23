@@ -24,6 +24,7 @@ import { z } from "zod";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getAdminSession, getSession } from "@/lib/auth-cookies";
 import { blobToken } from "@/lib/blob";
+import { surprisesAmong } from "@/lib/bookings-store";
 import { getProjectForEmail } from "@/lib/clients";
 import { rateLimitResponse } from "@/lib/request-guard";
 import { uploadKindFor, uploadProjectId } from "@/lib/uploads";
@@ -61,7 +62,7 @@ export const POST = defineRoute({
       if (!owner && !person) return apiError(401, "Not signed in.");
       if (!owner) {
         const projectId = uploadProjectId(payload.pathname);
-        const theirs = person && projectId ? await getProjectForEmail(projectId, person.email) : null;
+        const theirs = person && projectId ? await getProjectForEmail(projectId, person.email, surprisesAmong) : null;
         if (!theirs) return apiError(404, "Not found.");
       }
     }

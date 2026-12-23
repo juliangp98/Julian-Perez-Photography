@@ -76,6 +76,15 @@ export const OWNER_ONLY_KINDS: MessageKind[] = ["gmail"];
 // fields were never counted.
 export const STRANGER_DETAIL = "From an address that isn't on this project, so it's only shown to you.";
 
+// The detail on a verified message from the partner of a surprise
+// (isSurprise in src/lib/bundles.ts), held so only the owner sees it: the
+// conversation it would join is one they're left out of.
+export const LEFT_OUT_DETAIL = "From their partner, who is left out until the day has passed, so it's only shown to you.";
+
+// Whether a held message's detail says that. Mail to julian@ can hold more
+// after it (that it was too large to keep whole), so it's the start that counts.
+export const heldForLeftOut = (detail: string | null | undefined): boolean => !!detail?.startsWith(LEFT_OUT_DETAIL);
+
 // The detail on a repeat inquiry from the site's form that came without the
 // project's link or the couple's sign-in, held until the owner confirms it.
 export const KEYLESS_INQUIRY_DETAIL = "It came without the project's link, so it's shown to you only.";
@@ -176,9 +185,9 @@ export function peopleNotices(
 }
 
 // The templates for the client's eyes alone (a surprise proposal's plan). An
-// email goes to the client, the partner and the Cc list, so with a partner on
-// file or anyone in Cc the send refuses one, and Compose leaves it out while
-// there's a partner. It goes under its own subject, never the thread's, which
+// email goes to the client, the partner and the Cc list, so with a partner it
+// would reach (mailPeople) or anyone in Cc the send refuses one, and Compose
+// leaves it out while there's such a partner. It goes under its own subject, never the thread's, which
 // may name the shoot. One already sent stays out of a partner's portal, and
 // out of what the drafter reads for an email others get too.
 const CLIENT_ALONE: readonly string[] = ["surprise-plan"];

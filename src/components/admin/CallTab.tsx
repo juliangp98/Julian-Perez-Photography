@@ -13,6 +13,7 @@ import { bundleHubLine } from "@/lib/bundles";
 import { getBundles } from "@/lib/bundle-catalog";
 import { getAnyService } from "@/lib/content";
 import { discoveryGuide } from "@/lib/discovery-guides";
+import { placeName } from "@/lib/place-name";
 import { pricesFor } from "@/lib/price-history";
 import { formatEventDate, formatHumanDate, guestCountLabel, studioToday } from "@/lib/field-format";
 import { formatReferral } from "@/lib/referral";
@@ -82,7 +83,7 @@ export default async function CallTab({
     getBundles(pricedFrom),
   ]);
   const guide = discoveryGuide(record.serviceType);
-  const venue = record.locations?.[0]?.label || record.locations?.[0]?.address;
+  const venue = placeName(record.locations?.[0]);
   const facts = [
     formatEventDate(record.eventDate) || "No date yet",
     venue,

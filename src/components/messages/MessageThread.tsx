@@ -28,7 +28,7 @@ import {
 } from "@/lib/message-visibility";
 import type { ThreadItem } from "@/lib/thread-events";
 import { firstName } from "@/lib/project-name";
-import { personFor } from "@/lib/project-people";
+import { personFor, withoutPartner } from "@/lib/project-people";
 import { alertSenderName, clientFirst, partnerFirst, peopleNames, type ThreadPeople } from "@/lib/email/thread-mail";
 import Badge from "@/components/ui/Badge";
 import RichText from "@/components/ui/RichText";
@@ -247,15 +247,17 @@ export default function MessageThread({
   wordsOf?: (projectId: string) => SiteWords | undefined;
   // For the owner's view: the page's project, its people (the client, the
   // partner, the Cc list and the second photographers; on a booking's
-  // thread a RowPeople, each row's session's) and the time the page was
-  // drawn, for the release and confirm buttons and the badges; the projects
-  // a message can move to (readMoveTargets; Move shows only when they were
-  // read); on a booking's session the booking's id (`bookingId`), and the
-  // address of Compose on the session that holds the answer when it isn't
-  // this one (`replyHref`).
+  // thread a RowPeople, each row's session's), whether the partner is left
+  // out of what a release reaches (a surprise, `partnerLeftOut`), and the time
+  // the page was drawn, for the release and confirm buttons and the badges;
+  // the projects a message can move to (readMoveTargets; Move shows only when
+  // they were read); on a booking's session the booking's id (`bookingId`),
+  // and the address of Compose on the session that holds the answer when it
+  // isn't this one (`replyHref`).
   owner?: {
     projectId: string;
     people: PeopleFor<ThreadPeople>;
+    partnerLeftOut?: boolean;
     now: number;
     targets?: MoveTarget[];
     bookingId?: string;
@@ -327,10 +329,16 @@ export default function MessageThread({
           )
         : undefined;
     // Release, Confirm and the badge, each judged on the row's own session
-    // (by its people, and against the session it's on).
-    const target = owner && fromStudio && m.kind === "relay" ? releaseTarget(m, owner.people, studio) : undefined;
+    // (by its people, and against the session it's on). A surprise's partner
+    // isn't one a release reaches.
+    const reach = owner && (owner.partnerLeftOut ? withoutPartner(peopleAt(owner.people, m)) : owner.people);
+    const release = !!reach && fromStudio && m.kind === "relay";
+    const target = release ? releaseTarget(m, reach, studio) : undefined;
+    // An address that's nobody's on the project now, never the left out
+    // partner's.
+    const notTo = release && owner ? releaseTarget(m, owner.people, studio).notTo : [];
     const status = STATUS[m.status];
-    const releasable = !!owner && canRelease(m, owner.now, owner.people);
+    const releasable = !!owner && !!reach && canRelease(m, owner.now, reach);
     const confirmable = !!owner && canConfirm(m, owner.people);
     // A status that needs the owner is drawn as a Badge in place of its
     // muted label, so it never shows twice.
@@ -378,7 +386,7 @@ export default function MessageThread({
             projectId={on}
             messageId={m.id}
             who={peopleNames(named, target.to, target.cc)}
-            notTo={target.notTo}
+            notTo={notTo}
             active={releasable}
           />
         )}

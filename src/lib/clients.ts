@@ -50,6 +50,7 @@ import {
 import { emailedDeliveries, stageAfter, type DeliveryProject } from "@/lib/deliveries";
 import { documentType, documentTypeLabel } from "@/lib/labels";
 import { missingColumn, missingFunction } from "@/lib/missing-column";
+import { INQUIRY_PLACE } from "@/lib/place-name";
 import { shootAnswers } from "@/lib/questionnaire-digest";
 import { DRAFTS_KEPT, type AiResults, type SavedAiKind, type SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
@@ -71,7 +72,13 @@ import {
   type BookingPaper,
   type SentBySession,
 } from "@/lib/bookings";
-import { bundleHasService, bundleNamed, isOwnPackage, type BundleDefinition } from "@/lib/bundles";
+import {
+  bundleHasService,
+  bundleNamed,
+  isOwnPackage,
+  type BundleDefinition,
+  type SurpriseSession,
+} from "@/lib/bundles";
 import { isRecordId } from "@/lib/record-id";
 import { shootPassed } from "@/lib/shoot-passed";
 import type { ProjectAddOn } from "@/lib/add-ons";
@@ -493,17 +500,30 @@ export type PortalViewer = { email: string; as: MatchedBy };
 
 const rowsOf = <T>(data: unknown): T[] => (Array.isArray(data) ? (data as T[]) : data ? [data as T] : []);
 
+// Which of these projects are a surprise their partner must not learn of:
+// the booking store's to say (surprisesAmong in src/lib/bookings-store.ts),
+// since it takes the project's booking, which this module never reads. Every
+// read made for a person asks for it, so none of them can answer a partner
+// with a surprise. A project that couldn't be read is named too, as `unread`,
+// and every read leaves it out the same way; only a form that came through the
+// project's own link tells the two apart (landFormProject).
+export type Surprises = ReadonlyMap<string, "surprise" | "unread">;
+export type SurpriseCheck = (projectIds: readonly string[]) => Promise<Surprises>;
+
 // The rows a person owns: `build(column)` runs the caller's query filtered by
-// `.eq(column, <their address>)`, once on `email` and, with `partner` on and
-// the people columns present, once on `partner_email`. The client's rows come
-// first, each list in its own order, once each by id (owning a row as its
-// client wins). An error from the client's query is thrown; from the
-// partner's, only a missing `partner_email` (a store before the people SQL)
-// is forgiven, which turns the people columns off and answers the client's
-// rows alone.
-export async function ownedRows<T extends { id: string }>(
+// `.eq(column, <their address>)`, once on `email` and, unless `partner` is
+// off and while the people columns are present, once on `partner_email`. The
+// client's rows come first, each list in its own order, once each by id
+// (owning a row as its client wins). `partner` says which of the partner's
+// rows count: all of them, for the studio's own reads (its lists, and where
+// their mail is filed), or those the surprise check doesn't name, for
+// anything the person themselves reads or sends. An error from the client's
+// query is thrown; from the partner's, only a missing `partner_email` (a
+// store before the people SQL) is forgiven, which turns the people columns
+// off and answers the client's rows alone.
+async function ownedRows<T extends { id: string }>(
   build: (column: OwnerColumn) => PromiseLike<DbResult>,
-  { partner }: { partner: boolean },
+  { partner }: { partner: "all" | false | SurpriseCheck },
 ): Promise<Owned<T>[]> {
   const [own, theirs] = await Promise.all([
     build("email"),
@@ -514,6 +534,10 @@ export async function ownedRows<T extends { id: string }>(
   if (theirs && missingColumn(theirs.error, /\bpartner_email\b/)) peopleGroup.present = false;
   else if (theirs?.error) throw theirs.error;
   else if (theirs) partnerRows = rowsOf<T>(theirs.data);
+  if (typeof partner === "function" && partnerRows.length) {
+    const hidden = await partner(partnerRows.map((r) => r.id));
+    partnerRows = partnerRows.filter((r) => !hidden.has(r.id));
+  }
   const seen = new Set<string>();
   const rows: Owned<T>[] = [];
   const add = (list: T[], matchedBy: MatchedBy) => {
@@ -574,25 +598,30 @@ export async function getClientById(
 }
 
 // Existence check for the portal magic link — does this email have ANY
-// project, as its client or its partner? `limit(1)` because there may be
-// several rows per email.
+// project, as its client or its partner? One of the client's rows is enough;
+// the partner's are all read, since the first may be a surprise.
 export async function findClientIdByEmail(
   email: string,
+  surprises: SurpriseCheck,
 ): Promise<string | null> {
   if (!isClientsStoreConfigured()) return null;
   const e = normalizeEmail(email);
   const rows = await ownedRows<{ id: string }>(
-    (column) => db().from(TABLE).select("id").eq(column, e).limit(1),
-    { partner: true },
+    (column) => {
+      const q = db().from(TABLE).select("id").eq(column, e);
+      return column === "email" ? q.limit(1) : q;
+    },
+    { partner: surprises },
   );
   return rows[0]?.id ?? null;
 }
 
 // All projects a person owns, as the client or the partner, each tagged with
 // which: their own first, then the ones they're the partner on, each newest
-// first. The portal menu lists these.
+// first. A surprise is never among a partner's. The portal menu lists these.
 export async function listProjectsByEmail(
   email: string,
+  surprises: SurpriseCheck,
 ): Promise<Owned<ClientRecordSafe>[]> {
   if (!isClientsStoreConfigured()) return [];
   const e = normalizeEmail(email);
@@ -601,7 +630,7 @@ export async function listProjectsByEmail(
       readWithOptionalColumns(safeSelect, (sel) =>
         db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }),
       ),
-    { partner: true },
+    { partner: surprises },
   );
 }
 
@@ -612,10 +641,12 @@ export type OwnedProject = ClientRecordSafe & { viewer: PortalViewer };
 // the ownership gate for every portal project page + mutation (prevents IDOR
 // across people). Uses the owner projection so the couple see their own
 // questionnaire snapshot. `viewer` says which of the couple is reading; an
-// address that is both (an older row) reads as the client.
+// address that is both (an older row) reads as the client. A surprise is no
+// project of its partner's.
 export async function getProjectForEmail(
   id: string,
   email: string,
+  surprises: SurpriseCheck,
 ): Promise<OwnedProject | null> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
   const e = normalizeEmail(email);
@@ -624,7 +655,7 @@ export async function getProjectForEmail(
       readWithOptionalColumns(projectForOwnerSelect, (sel) =>
         db().from(TABLE).select(sel).eq("id", id).eq(column, e).maybeSingle(),
       ),
-    { partner: true },
+    { partner: surprises },
   );
   const row = rows[0];
   if (!row) return null;
@@ -648,9 +679,9 @@ export type PortalProject = ClientRecordSafe & { viewerRole: PortalViewerRole; v
 // project? The magic-link gate (request-link + verify). Never the Cc list: a
 // Cc'd address gets no portal access. Degrades to the client alone before the
 // people columns exist, and to owners alone before the collaborator column.
-export async function emailHasPortalAccess(email: string): Promise<boolean> {
+export async function emailHasPortalAccess(email: string, surprises: SurpriseCheck): Promise<boolean> {
   if (!isClientsStoreConfigured()) return false;
-  if (await findClientIdByEmail(normalizeEmail(email))) return true;
+  if (await findClientIdByEmail(normalizeEmail(email), surprises)) return true;
   return isCollaborator(email);
 }
 
@@ -675,10 +706,10 @@ export async function isCollaborator(email: string): Promise<boolean> {
 // the viewer's role, and an owned one with which of the couple they are.
 // Owner wins on overlap. Shared projects come through the narrower
 // collaborator projection.
-export async function listPortalProjects(email: string): Promise<PortalProject[]> {
+export async function listPortalProjects(email: string, surprises: SurpriseCheck): Promise<PortalProject[]> {
   if (!isClientsStoreConfigured()) return [];
   const e = normalizeEmail(email);
-  const owned = await listProjectsByEmail(e);
+  const owned = await listProjectsByEmail(e, surprises);
   const byId = new Map<string, PortalProject>();
   for (const p of owned) {
     byId.set(p.id, { ...untagged(p), viewerRole: "owner", viewer: { email: e, as: p.matchedBy } });
@@ -719,12 +750,13 @@ export async function listPortalProjects(email: string): Promise<PortalProject[]
 export async function getProjectForViewer(
   id: string,
   email: string,
+  surprises: SurpriseCheck,
 ): Promise<{ record: ClientRecordSafe; viewerRole: PortalViewerRole; viewer?: PortalViewer } | null> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
   const e = normalizeEmail(email);
 
   // Owner path first — also covers the pre-migration window with no extra query.
-  const owned = await getProjectForEmail(id, e);
+  const owned = await getProjectForEmail(id, e, surprises);
   if (owned) {
     const { viewer, ...record } = owned;
     return { record, viewerRole: "owner", viewer };
@@ -891,7 +923,7 @@ export async function openProjectFor<T extends { id: string; status?: string }>(
         },
         flagsOf(columns),
       ),
-    { partner },
+    { partner: partner && "all" },
   );
   const first = rankOwned(rows)[0];
   return first ? untagged(first) : undefined;
@@ -912,7 +944,7 @@ export async function newestProjectFor<T extends { id: string }>(
         (sel) => db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }).limit(1),
         flagsOf(columns),
       ),
-    { partner: true },
+    { partner: "all" },
   );
   return rows[0] ? untagged(rows[0]) : undefined;
 }
@@ -933,7 +965,7 @@ export async function ownedProjectsFor<T extends { id: string }>(
         (sel) => db().from(TABLE).select(sel).eq(column, e).order("updated_at", { ascending: false }).limit(limit),
         flagsOf(columns),
       ),
-    { partner: true },
+    { partner: "all" },
   );
 }
 
@@ -968,10 +1000,15 @@ export async function ccProjectsFor(address: string): Promise<CcProjects> {
 // The inquiry form and the planning questionnaire each land on one project:
 // by the id their link posted, when the form's email is that project's
 // client's or partner's (or it has no client yet), else by the form's own
-// address (formCandidates). Who sent a submit is then judged on the project
-// it landed on (trustOn): one trusted there is applied as it always was; a
-// keyless questionnaire onto a project with answers is held for the owner's
-// review, and one onto a project without fills only what's empty.
+// address (formCandidates). While a project is a surprise (SurpriseCheck),
+// its partner's address and sign-in don't match it either way, so what they
+// send starts a project of their own. When that can't be checked, what the
+// partner sends through the project's own link is held there for the owner,
+// since an ordinary project's partner shouldn't end up with a second one, and
+// their answers aren't lost either way. Who sent a submit is then judged on
+// the project it landed on (trustOn): one trusted there is applied as it
+// always was; a keyless questionnaire onto a project with answers is held for
+// the owner's review, and one onto a project without fills only what's empty.
 
 // What a form route knows about who sent a submit: the project its posted
 // key is good for (keyFor in src/lib/form-key.ts), and the poster's portal
@@ -1082,6 +1119,7 @@ async function formCandidates<T extends FormRow>(
   projection: () => string,
   email: string,
   service: string | null,
+  surprises: SurpriseCheck,
 ): Promise<Owned<T>[]> {
   const rows = await ownedRows<T>(
     (column) =>
@@ -1094,7 +1132,7 @@ async function formCandidates<T extends FormRow>(
           .order("created_at", { ascending: false })
           .limit(FORM_CANDIDATES_MAX),
       ),
-    { partner: true },
+    { partner: surprises },
   );
   const ranked = rankFormProjects(rows);
   const ofService = ranked.filter((r) => (service ? r.service_type === service : !r.service_type));
@@ -1116,23 +1154,52 @@ const otherProject = (r: FormRow): OtherProject => ({
 // already this address's, as its client or its partner, so a leaked link
 // can't write into someone else's record (`byId`); else the address's best
 // candidate (formCandidates), with the others it could have landed on. None
-// when the address has no candidate. `route` is the form's, as its failures
-// are tagged.
+// when the address has no candidate. A surprise comes without its partner's
+// address, so nothing after this takes them for one of its people. `unread`
+// is set when the link named a project its partner sent this to, and whether
+// it's a surprise couldn't be read: the submit isn't trusted, and is held. A
+// form that names a surprise gives `becomes`, whether a project becomes one
+// by it. It lands only on a project that is a surprise already, or on one
+// with no partner that becomes one now, and else passes over it, so the
+// project that holds it always says what it is. `route` is the form's, as its
+// failures are tagged.
 async function landFormProject<T extends FormRow>(
   projection: () => string,
   email: string,
   service: string | null,
   projectId: string | undefined,
   route: FormRoute,
-): Promise<{ row?: T; byId: boolean; others: OtherProject[] }> {
+  surprises: SurpriseCheck,
+  becomes?: (row: T, byId: boolean) => Promise<boolean>,
+): Promise<{ row?: T; byId: boolean; unread?: true; others: OtherProject[] }> {
+  const takes = async (row: T, byId: boolean, found: Surprises) =>
+    !becomes || found.get(row.id) === "surprise" || (!row.partner_email && (await becomes(row, byId)));
+  const landed = (row: T, found: Surprises): T => (found.has(row.id) ? { ...row, partner_email: null } : row);
   if (projectId && isRecordId(projectId)) {
     const row = await readFormProject<T>(projectId, projection, route);
     if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
-      return { row, byId: true, others: [] };
+      const found: Surprises = row.partner_email || becomes ? await surprises([row.id]) : new Map();
+      const theirs = partnerSubmitOf(row, email) ? found.get(row.id) : undefined;
+      if (theirs !== "surprise" && (await takes(row, true, found))) {
+        return theirs
+          ? { row, byId: true, unread: true, others: [] }
+          : { row: landed(row, found), byId: true, others: [] };
+      }
     }
   }
-  const [first, ...rest] = await formCandidates<T>(projection, email, service);
-  return { row: first ? untagged(first) : undefined, byId: false, others: rest.map(otherProject) };
+  const candidates = await formCandidates<T>(projection, email, service, surprises);
+  // Asked once, of the projects it may land on. One of its partner's was
+  // checked as it was read.
+  const asked = (becomes ? candidates : candidates.slice(0, 1)).filter(
+    (c) => c.matchedBy === "client" && (becomes || c.partner_email),
+  );
+  const found = await surprises(asked.map((c) => c.id));
+  for (const candidate of candidates) {
+    const row = untagged(candidate);
+    if (!(await takes(row, false, found))) continue;
+    return { row: landed(row, found), byId: false, others: candidates.filter((c) => c.id !== row.id).map(otherProject) };
+  }
+  return { byId: false, others: candidates.map(otherProject) };
 }
 
 // Whether a submit is trusted on the project it landed on: the posted key is
@@ -1198,15 +1265,13 @@ export function reportBookingPair(route: string): void {
 
 // What an inquiry's capture answers: which project, whether it now holds this
 // message, whether it existed, how the submit was trusted there (`trusted`;
-// a repeat inquiry without it is the caller's to hold for the owner), whether
-// it has a partner, who reads its thread in the portal (`hasPartner`), and
-// the other open projects it could have landed on.
+// a repeat inquiry without it is the caller's to hold for the owner), and the
+// other open projects it could have landed on.
 export type InquiryCapture = {
   id: string;
   messageStored: boolean;
   existed: boolean;
   trusted?: TrustedBy;
-  hasPartner: boolean;
   others: OtherProject[];
 };
 
@@ -1227,8 +1292,9 @@ const inquiryProjection = () =>
 // project it landed on, `service` being the project's: only a project of one
 // of the bundle's services, before Booked, with no package of its own or of
 // another session's that includes it, and in no booking (one that can't be
-// read counts as a booking). A bundle that names a surprise is never put on a
-// project with a partner, who sees the package in the portal.
+// read counts as a booking). A bundle that names a surprise lands on an open
+// project only where this allows it and the project has no partner, or where
+// the project is a surprise already (landFormProject).
 async function takesBundle(
   row: InquiryRow,
   service: string | null | undefined,
@@ -1237,19 +1303,23 @@ async function takesBundle(
 ): Promise<boolean> {
   if (!bundleHasService(bundle, service) || !openLead(row.status ?? undefined)) return false;
   if (row.package?.trim() || row.included_in?.trim()) return false;
-  if (bundle.surprise && row.partner_email) return false;
   return (await landingBooking(row.bundle_id, findBooking, "inquire", "booking")).kind === "none";
 }
 
 // Create or update a project from an inquiry. Lands where landFormProject
 // says, so a new service for an existing person becomes a separate project
-// while a repeat inquiry for the same service updates the existing one. On
-// a match it only fills blank fields and bumps the timestamp (never clobbers
-// a curated field or an advanced status), whether or not the submit is
-// trusted. On a booking's session (`findBooking` says) an inquiry without
-// trust writes nothing and doesn't hold its message (`messageStored`
-// false), so the caller keeps it as a repeat for the owner alone and saves
-// no assessment. The bundle it asked about (`bundle`) is a new project's
+// while a repeat inquiry for the same service updates the existing one. One
+// about a bundle that names a surprise updates a project only when that
+// project is one already, or takes the bundle as its package now and has no
+// partner; otherwise it starts its own, named by the bundle. So a project that
+// holds such an inquiry is always known for a surprise, before a partner is
+// added and after. On a match it only fills blank fields and bumps the
+// timestamp (never clobbers a curated field or an advanced status), whether or
+// not the submit is trusted. On a booking's session (`findBooking` says) an
+// inquiry without trust writes nothing and doesn't hold its message
+// (`messageStored` false), so the caller keeps it as a repeat for the owner
+// alone and saves no assessment, and so does one landFormProject couldn't
+// check (`unread`). The bundle it asked about (`bundle`) is a new project's
 // package, and an open one's only where takesBundle allows, for a trusted
 // submit. New projects start at `new-inquiry`.
 export async function upsertClientFromInquiry(input: {
@@ -1268,29 +1338,37 @@ export async function upsertClientFromInquiry(input: {
   // attached there when the email is the project's client's or partner's.
   projectId?: string;
   trust?: FormTrust;
-  // Whether the project it lands on is a booking's session.
+  // Whether the project it lands on is a booking's session, and whether it's
+  // a surprise its partner must not reach.
   findBooking: FindBooking;
+  surprises: SurpriseCheck;
 }): Promise<InquiryCapture | null> {
   if (!isClientsStoreConfigured()) return null;
   const email = normalizeEmail(input.email);
   const ts = nowIso();
 
-  const { row: existing, byId, others } = await landFormProject<InquiryRow>(
+  const { bundle } = input;
+  const takesIt = (row: InquiryRow, trusted: TrustedBy | undefined) =>
+    !!bundle && !!trusted && takesBundle(row, row.service_type || input.service, bundle, input.findBooking);
+
+  const { row: existing, byId, unread, others } = await landFormProject<InquiryRow>(
     inquiryProjection,
     email,
     input.service || null,
     input.projectId,
     "inquire",
+    input.surprises,
+    bundle?.surprise ? async (row, linked) => takesIt(row, trustOn(row, linked, email, input.trust)) : undefined,
   );
 
   if (existing?.id) {
+    if (unread) return { id: existing.id, messageStored: false, existed: true, others };
     const trusted = trustOn(existing, byId, email, input.trust);
-    const hasPartner = !!existing.partner_email;
     // Without trust, a booking's session is never filled in (a failed read
     // of its booking counts as one).
     if (!trusted) {
       const booking = await landingBooking(existing.bundle_id, input.findBooking, "inquire", "booking");
-      if (booking.kind !== "none") return { id: existing.id, messageStored: false, existed: true, hasPartner, others };
+      if (booking.kind !== "none") return { id: existing.id, messageStored: false, existed: true, others };
     }
     const patch: Record<string, unknown> = { updated_at: ts };
     // The partner's submit never fills the client's own name, email or
@@ -1312,10 +1390,7 @@ export async function upsertClientFromInquiry(input: {
     if (!existing.referral && input.referral) patch.referral = input.referral;
     if (!existing.inquiry_message && input.message)
       patch.inquiry_message = input.message;
-    const { bundle } = input;
-    if (bundle && trusted && (await takesBundle(existing, existing.service_type || input.service, bundle, input.findBooking))) {
-      patch.package = bundle.name;
-    }
+    if (bundle && (await takesIt(existing, trusted))) patch.package = bundle.name;
     // Whether the project now holds this message (a repeat inquiry keeps the
     // first one), so what's said about it is saved only when it matches. The
     // same words are a new message when they're about a bundle the project
@@ -1329,11 +1404,11 @@ export async function upsertClientFromInquiry(input: {
         (existing.inquiry_message.trim() === input.message.trim() && !newBundle));
     const { error } = await db().from(TABLE).update(patch).eq("id", existing.id);
     if (error) throw error;
-    return { id: existing.id, messageStored, existed: true, ...(trusted ? { trusted } : {}), hasPartner, others };
+    return { id: existing.id, messageStored, existed: true, ...(trusted ? { trusted } : {}), others };
   }
 
   const locations = input.location
-    ? [{ label: "Venue / location", address: input.location }]
+    ? [{ label: INQUIRY_PLACE, address: input.location }]
     : [];
   const id = await insertInquiry(
     {
@@ -1341,7 +1416,7 @@ export async function upsertClientFromInquiry(input: {
       email,
       phone: input.phone || null,
       service_type: input.service || null,
-      package: input.bundle?.name ?? null,
+      package: bundle?.name ?? null,
       source: "inquiry-form",
       event_date: input.eventDate || null,
       locations,
@@ -1352,7 +1427,7 @@ export async function upsertClientFromInquiry(input: {
     "Inquiry received",
   );
   const trusted = trustOn({ id, email }, false, email, input.trust);
-  return { id, messageStored: !!input.message, existed: false, ...(trusted ? { trusted } : {}), hasPartner: false, others };
+  return { id, messageStored: !!input.message, existed: false, ...(trusted ? { trusted } : {}), others };
 }
 
 // A new inquiry's row: at new-inquiry, with its first history entry.
@@ -1513,7 +1588,7 @@ export async function listMoveTargets(addresses: readonly string[]): Promise<(Mo
           readWithOptionalColumns(projection, (sel) =>
             db().from(TABLE).select(sel).in(column, plain).order("updated_at", { ascending: false }).limit(MOVE_PEOPLE_MAX),
           ),
-        { partner: true },
+        { partner: "all" },
       )
     : [];
   const first = theirs
@@ -1575,11 +1650,12 @@ export async function createProjectManual(input: {
 
 // An existing project for this email + service — drives the "you already have a
 // … project" warning on manual creation (the user can still create a second).
-// With `partner` (the portal's create-project), a project this address is the
-// partner on counts too. Of several, the first in the forms' order
-// (rankFormProjects: not lost before lost, their own before the partner's,
-// Booked or later before earlier, the newest created). `as` says which of the
-// couple the address is on it, and `clientFirst` names the project's client.
+// With `surprises` (the portal's create-project), a project this address is the
+// partner on counts too, unless it's a surprise. Of several, the first in the
+// forms' order (rankFormProjects: not lost before lost, their own before the
+// partner's, Booked or later before earlier, the newest created). `as` says
+// which of the couple the address is on it, and `clientFirst` names the
+// project's client.
 export type DuplicateProject = {
   id: string;
   clientName?: string;
@@ -1590,7 +1666,7 @@ export type DuplicateProject = {
 export async function findDuplicateProject(
   email: string,
   serviceType?: string,
-  { partner = false }: { partner?: boolean } = {},
+  surprises: SurpriseCheck | false = false,
 ): Promise<DuplicateProject | null> {
   if (!isClientsStoreConfigured()) return null;
   const e = normalizeEmail(email);
@@ -1609,7 +1685,7 @@ export async function findDuplicateProject(
         .order("created_at", { ascending: false })
         .limit(FORM_CANDIDATES_MAX);
     },
-    { partner },
+    { partner: surprises },
   );
   const row = rankFormProjects(rows)[0];
   if (!row) return null;
@@ -1842,7 +1918,9 @@ async function fillAnswers(row: QRow, a: AnswersIn): Promise<boolean> {
 // or the set put back when the write fails. Keyless, they fill a project
 // with no answers (fillAnswers), or are held (holdAnswers) when it has some
 // or gained some meanwhile. A booking's session is never filled
-// (attachOnBooking). Throws when the store fails, holding included.
+// (attachOnBooking), nor is a project landFormProject couldn't check
+// (`unread`): the answers are held, whoever sent them. Throws when the store
+// fails, holding included.
 export async function attachQuestionnaire(input: {
   name?: string;
   email: string;
@@ -1853,19 +1931,22 @@ export async function attachQuestionnaire(input: {
   // attached there when the email is the project's client's or partner's.
   projectId?: string;
   trust?: FormTrust;
-  // Whether the project it lands on is a booking's session.
+  // Whether the project it lands on is a booking's session, and whether it's
+  // a surprise its partner must not reach.
   findBooking: FindBooking;
+  surprises: SurpriseCheck;
 }): Promise<QuestionnaireCapture | null> {
   if (!isClientsStoreConfigured()) return null;
   const email = normalizeEmail(input.email);
   const service = input.service || null;
   const answers: AnswersIn = { email, name: input.name, service, answersJson: input.answersJson, pdf: input.pdf };
-  const { row: existing, byId, others } = await landFormProject<QRow>(
+  const { row: existing, byId, unread, others } = await landFormProject<QRow>(
     questionnaireProjection,
     email,
     service,
     input.projectId,
     "questionnaire",
+    input.surprises,
   );
 
   if (!existing) {
@@ -1895,13 +1976,13 @@ export async function attachQuestionnaire(input: {
   }
 
   const id = existing.id;
-  const trusted = trustOn(existing, byId, email, input.trust);
+  const trusted = unread ? undefined : trustOn(existing, byId, email, input.trust);
   const landing = await landingBooking(existing.bundle_id, input.findBooking, "questionnaire", "hold-target");
   if (landing.kind !== "none") return attachOnBooking(existing, byId, trusted, landing, answers, others);
   if (trusted) {
     return { ...(await applyTrusted(existing, trusted, answers, false)), created: false, trusted, others };
   }
-  if (isBlank(existing.questionnaire_snapshot) && (await fillAnswers(existing, answers))) {
+  if (!unread && isBlank(existing.questionnaire_snapshot) && (await fillAnswers(existing, answers))) {
     return { id, outcome: "filled", created: false, others };
   }
   const { replacedPdf } = await holdAnswers(id, {
@@ -2490,6 +2571,7 @@ export async function discardHeldAnswers(id: string, at: string): Promise<Discar
 export async function openProjectsByService(
   email: string,
   services: readonly string[],
+  surprises: SurpriseCheck,
 ): Promise<Record<string, string>> {
   const wanted = [...new Set(services.filter(Boolean))];
   if (!isClientsStoreConfigured() || !wanted.length || !email.trim()) return {};
@@ -2505,7 +2587,7 @@ export async function openProjectsByService(
         .in("service_type", wanted)
         .order("created_at", { ascending: false })
         .limit(FORM_CANDIDATES_MAX),
-    { partner: true },
+    { partner: surprises },
   );
   const found = new Map<string, string>();
   for (const r of rankFormProjects(rows)) {
@@ -3341,6 +3423,29 @@ export async function countBookingMembers(bookingId: string): Promise<number> {
   return count ?? 0;
 }
 
+// What the surprise rule reads of a project (isSurprise in
+// src/lib/bundles.ts), for those with these ids, or holding one of these
+// `bundle_id`s. Never shown to anyone.
+export type SurpriseRow = SurpriseSession & { bundleId?: string | null };
+
+export async function listSurpriseRows(
+  column: "id" | "bundle_id",
+  values: readonly string[],
+): Promise<SurpriseRow[]> {
+  const wanted = [...new Set(values.filter(isRecordId))];
+  if (!isClientsStoreConfigured() || !wanted.length || (column === "bundle_id" && !bundleGroup.present)) return [];
+  const { data, error } = await readWithOptionalColumns(
+    () =>
+      "id, status, statusHistory:status_history, serviceType:service_type, package, eventDate:event_date, createdAt:created_at" +
+      (bundleGroup.present ? ", bundleId:bundle_id" : "") +
+      cols(projectNameGroup) +
+      cols(includedGroup),
+    (sel) => db().from(TABLE).select(sel).in(column, wanted),
+  );
+  if (error) throw error;
+  return rowsOf<SurpriseRow>(data);
+}
+
 // A session of a booking as its owner's read carries it, with when it was
 // made, which only puts the sessions in order on the server
 // (getBookingSessionsForEmail in src/lib/bookings-store.ts drops it before
@@ -3351,7 +3456,11 @@ export type OwnedSessionRow = ClientRecordSafe & { createdAt?: string };
 // the partner (ownedRows, each tagged with which), in the client's one-project
 // projection plus when each was made. Server only: the portal reads a
 // booking's sessions through getBookingSessionsForEmail, never these rows.
-export async function ownedBookingRows(bookingId: string, email: string): Promise<Owned<OwnedSessionRow>[]> {
+export async function ownedBookingRows(
+  bookingId: string,
+  email: string,
+  surprises: SurpriseCheck,
+): Promise<Owned<OwnedSessionRow>[]> {
   if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
   const e = normalizeEmail(email);
   return ownedRows<OwnedSessionRow>(
@@ -3360,7 +3469,7 @@ export async function ownedBookingRows(bookingId: string, email: string): Promis
         () => projectForOwnerSelect() + ", createdAt:created_at",
         (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId).eq(column, e),
       ),
-    { partner: true },
+    { partner: surprises },
   );
 }
 
@@ -3378,7 +3487,7 @@ export async function listProjectsByPair(pair: readonly string[]): Promise<Clien
           readWithOptionalColumns(fullSelect, (sel) =>
             db().from(TABLE).select(sel).eq(column, address).order("updated_at", { ascending: false }),
           ),
-        { partner: true },
+        { partner: "all" },
       ),
     ),
   );

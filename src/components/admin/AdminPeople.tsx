@@ -7,7 +7,7 @@ import FormStatus from "@/components/ui/FormStatus";
 import EmailField from "@/components/ui/fields/EmailField";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import { labelClass } from "@/components/ui/fields/Field";
-import { CC_FULL, CC_MAX } from "@/lib/people-limits";
+import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT, SURPRISE_OVER, SURPRISE_REFUSAL } from "@/lib/people-limits";
 
 // Who gets a project's emails beside the client, on the Details tab: the
 // partner (who gets them with the client, writes on the thread and signs in
@@ -19,7 +19,11 @@ import { CC_FULL, CC_MAX } from "@/lib/people-limits";
 // about. The invite keeps one key for the partner on the card, so a retry
 // after a failure goes once, and a new partner gets a new key. On a session
 // of a booking (`booking`) the partner is every session's, which the
-// partner's confirms say; the Cc list stays this session's own.
+// partner's confirms say; the Cc list stays this session's own. While the
+// project is a surprise (`partnerLeftOut`), a partner on it shows with a line
+// saying they're left out, and the route refuses a new one and the invite.
+// What to change when it's no longer one (SURPRISE_OVER) shows under that
+// line, or under the field when a new partner was refused for it.
 
 type Answer = { ok: boolean; status: number; json: Record<string, unknown> };
 
@@ -46,6 +50,7 @@ export default function AdminPeople({
   partnerEmail,
   partnerName,
   ccEmails,
+  partnerLeftOut = false,
   booking,
 }: {
   projectId: string;
@@ -54,6 +59,8 @@ export default function AdminPeople({
   partnerEmail?: string;
   partnerName?: string;
   ccEmails: string[];
+  // The partner gets nothing yet: it's a surprise whose day hasn't passed.
+  partnerLeftOut?: boolean;
   // The booking this project is a session of, by its name.
   booking?: { label: string };
 }) {
@@ -209,6 +216,7 @@ export default function AdminPeople({
               placeholder="name@example.com"
               autoComplete="off"
             />
+            {partnerError === SURPRISE_REFUSAL && <p className="text-xs text-muted">{SURPRISE_OVER}</p>}
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 variant="secondary"
@@ -240,6 +248,12 @@ export default function AdminPeople({
             <div className="rounded-lg border border-border p-3">
               {partnerName?.trim() && <div className="truncate text-sm">{partnerName}</div>}
               <div className={`truncate text-sm ${partnerName?.trim() ? "text-muted" : ""}`}>{partnerEmail}</div>
+              {partnerLeftOut && (
+                <div className="mt-2 space-y-1 text-xs text-muted">
+                  <p>{PARTNER_LEFT_OUT}</p>
+                  <p>{SURPRISE_OVER}</p>
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 <Button
                   variant="secondary"
