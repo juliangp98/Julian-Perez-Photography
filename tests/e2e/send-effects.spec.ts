@@ -1,13 +1,13 @@
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { addSession } from "./support/bookings";
 import { editor, richLinks, richText } from "./support/rich-text";
-import { newProject as createProject, patchProject } from "./support/test-store";
+import { newProject as createProject, patchProject, readProject } from "./support/test-store";
 import {
   EMAIL_TEMPLATES,
   EMAIL_TOKENS,
+  FILM_NEXT,
   OPTIONAL_TOKENS,
   fillTemplate,
-  unfilledParts,
   type EmailTemplate,
 } from "../../src/lib/email/email-pipeline";
 import {
@@ -17,10 +17,12 @@ import {
   richFromText,
   subjectFromText,
 } from "../../src/lib/email/link-markers";
-import { parseRich, textOf, wordsOf, type RichNode } from "../../src/lib/rich-text";
+import { parseRich, textOf, unfilledParts, wordsOf, type RichNode } from "../../src/lib/rich-text";
 import copyRules from "../../src/lib/copy-rules.json";
 import { CLIENT_STATUS_FLOW, statusRank } from "../../src/lib/client-status";
-import { preparingForShoot, questionnaireOutstanding } from "../../src/lib/next-step";
+import { DELIVERIES, emailedDeliveries, SOLO_HYBRID, type DeliveryKind } from "../../src/lib/deliveries";
+import { notedAsSent, preparingForShoot, questionnaireOutstanding, sentTemplates } from "../../src/lib/next-step";
+import { projectLinks } from "../../src/lib/project-links";
 import { sampleGalleryFor, serviceUrl } from "../../src/lib/services-data";
 import { AVOID_LINE, buildVoiceSystemPrompt } from "../../src/lib/ai/ai-voice";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
@@ -35,6 +37,7 @@ import {
   sendEffectsBooking,
   templateEffectsLine,
 } from "../../src/lib/email/send-effects";
+import { deliveryAsksReview, deliveryTokens } from "../../src/lib/email/delivery-tokens";
 import { emailMoney, moneyTokens, paperLinks, retainerFact } from "../../src/lib/email/money-tokens";
 import { sessionOrder, type BookingMoney, type BookingPayment, type BookingView } from "../../src/lib/bookings";
 import { clientAlone, visibleToClient } from "../../src/lib/message-visibility";
@@ -46,8 +49,9 @@ import { CLIENT_STATUS_OPTIONS } from "../../src/lib/client-status";
 // What sending a pipeline email does to its project, as planned from the
 // template (src/lib/email/send-effects.ts), and the templates themselves. The
 // send route applies the plan; tests/e2e/send-email.spec.ts covers that end.
-// One test opens Compose on a booking's sessions, against the test store, for
-// which session's gallery email asks for the review.
+// Two tests go through the site, against the test store: which delivery's
+// email asks for the review in Compose, and how a project that owes a gallery
+// and a full film moves as their emails go.
 
 const TODAY = "2026-11-25";
 const template = (id: string): EmailTemplate => {
@@ -205,7 +209,9 @@ test("every template opens with Hi and the first name and closes as Julian does,
     "booking-welcome",
     "surprise-plan",
     "week-of",
+    "highlight-film",
     "gallery-delivery",
+    "film-delivery",
   ]);
 });
 
@@ -311,7 +317,9 @@ test("every template says, without a project, what sending it does", () => {
     ["week-of","Sending this moves the project forward to Scheduled."],
     ["post-shoot-thank-you","Sending this moves the project forward to Editing."],
     ["sneak-peek","Sending this moves the project forward to Editing."],
-    ["gallery-delivery","Sending this moves the project forward to Delivered."],
+    ["highlight-film","Sending this moves the project forward to Editing."],
+    ["gallery-delivery","Sending this moves the project forward to Delivered, once everything it owes is out."],
+    ["film-delivery","Sending this moves the project forward to Delivered, once everything it owes is out."],
     ["prints-albums","Sending this leaves the project as it is."],
     ["review-request","Sending this moves the project forward to Complete and sets a follow-up for 11 months after the event, if that's still ahead (“Anniversary email”)."],
     ["referral-ask","Sending this leaves the project as it is."],
@@ -375,7 +383,8 @@ test("an optional line with no value is left out, and any other empty token stay
   // A blank value counts as none.
   expect(fillTemplate("{{questionnaireNudge}}", { questionnaireNudge: "  " })).toBe("");
   // A paragraph whose link is an optional paragraph token goes whole with no
-  // value (the gallery email's review ask, only on a booking's review session).
+  // value (the gallery email's review ask, where another delivery is part of
+  // the project).
   const ask = "Prints?\n\nA few words:\n{{galleryReviewUrl}}\n\nThank you";
   expect(fillTemplate(ask, {})).toBe("Prints?\n\nThank you");
   expect(fillTemplate(ask, { galleryReviewUrl: "https://g" })).toBe("Prints?\n\nA few words:\nhttps://g\n\nThank you");
@@ -408,6 +417,7 @@ test("the calls, the review and the gallery are links where an email offers them
     expect(template(id).body, id).toContain("{{planningCallUrl}}");
   }
   expect(template("gallery-delivery").body).toContain("{{galleryReviewUrl}}");
+  expect(template("film-delivery").body).toContain("{{filmReviewUrl}}");
   // A new session starts at the inquiry form: the Book page takes calls only.
   expect(template("anniversary").body).toContain("{{inquireUrl}}");
   expect(EMAIL_TEMPLATES.filter((t) => /bookingUrl|\/book\b/.test(t.body)).map((t) => t.id)).toEqual([]);
@@ -475,6 +485,12 @@ function allTokens(keyed = true): Record<string, string | undefined> {
     holdUntil: "December 20, 2026",
     paymentMethod: "Zelle",
     paymentInstructions: "Pay by Zelle.",
+    highlightFilmUrl: linkAddress("highlightFilmUrl"),
+    filmUrl: linkAddress("filmUrl"),
+    filmNext: FILM_NEXT,
+    deliverables: "photos",
+    making: "photographing",
+    makingProject: "photographing",
     questionnaireNudge: keyed ? KEYED_NUDGE : UNKEYED_NUDGE,
     questionnaireLead: keyed ? "It's already filled in with what I have:" : "Here it is:",
     whatToWear: "What to wear: Skip busy patterns. Wear what you can move in.",
@@ -653,6 +669,12 @@ test("each link stays on its own line after a lead-in ending in a colon, and the
       "gallery-delivery",
       "\n\nAnd if you have a minute to spare, a few words from you really make a difference to a small business like mine:\n{{galleryReviewUrl}}\n\n",
     ],
+    ["highlight-film", "\nFind a comfy spot, turn the sound up, and watch it here:\n{{highlightFilmUrl}}\n"],
+    ["film-delivery", " Whenever you have some time to sit down together, you can watch it here:\n{{filmUrl}}\n"],
+    [
+      "film-delivery",
+      "\n\nAnd if you have a minute to spare, a few words from you really make a difference to a small business like mine:\n{{filmReviewUrl}}\n\n",
+    ],
     ["prints-albums", "\nYou can order fine-art prints right here:\n{{galleryUrl}}\n"],
     ["review-request", " would you mind writing a few words about working together? "],
     ["re-engagement", "\nIf now's a good time, reply here or grab a time:\n{{discoveryCallUrl}}\n"],
@@ -683,6 +705,10 @@ test("each link stays on its own line after a lead-in ending in a colon, and the
     "right from your gallery:",
     "leaving a short review?",
     "reply here or book a call:",
+    "leave the photos to me",
+    "photos are in editing now",
+    "The full gallery is on its way",
+    "enjoyed photographing",
   ];
   for (const t of EMAIL_TEMPLATES) {
     for (const old of replaced) expect(t.body, `${t.id} still says "${old}"`).not.toContain(old);
@@ -784,8 +810,9 @@ test("a proposal links Studio's sample gallery, else the service's portfolio pag
   expect(sampleGalleryFor({ slug: "weddings" }, [{ ...withImages, hidden: true }])).toBeUndefined();
   expect(sampleGalleryFor({ slug: "newborn" }, [withImages])).toBeUndefined();
   // A portfolio that names its service, and a film archive.
+  const film = { source: { kind: "youtube", videoId: "dQw4w9WgXcQ" } };
   expect(
-    sampleGalleryFor({ slug: "wedding-films" }, [{ slug: "films", serviceSlug: "wedding-films", images: [], videos: [{}] } as never]),
+    sampleGalleryFor({ slug: "wedding-films" }, [{ slug: "films", serviceSlug: "wedding-films", images: [], videos: [film] } as never]),
   ).toBe(`${SITE_URL}/portfolio/films`);
   expect(sampleGalleryFor(undefined, [withImages])).toBeUndefined();
 });
@@ -1026,6 +1053,295 @@ const REWORDED: [id: string, now: string, was: string][] = [
   ["booking-welcome", "Still to pay:\n{{paymentSchedule}}\n\n", ""],
 ];
 const REMINDER_SUBJECT = { now: "for {{paymentFor}}", was: "for {{projectName}}" };
+
+// ── The films and the words for what a project hands over ──
+//
+// What a delivery's email does to a project that owes a gallery, a full film
+// or both (src/lib/deliveries.ts), and what the emails say of its films
+// (src/lib/email/delivery-tokens.ts).
+
+const FILM_AT = "https://films.example.com";
+const WETRANSFER = "https://we.tl/t-example123";
+const REVIEW_AT = linkAddress("reviewUrl");
+const LAST_DAY = "[last day of the WeTransfer link]";
+const DOWNLOAD = "[WeTransfer link]";
+
+type SentOn = Record<string, string>;
+const sentOn = (sent: SentOn) => new Map(Object.entries(sent));
+const on = (type: string, label = type, url = `${FILM_AT}/${type}`) => ({ id: `${type}-${label}`, type, label, url, uploadedBy: "julian" });
+const film = (over: Partial<MoneySession> = {}) =>
+  member("film", { serviceType: "wedding-films", package: "Story Film", eventDate: "2027-06-07", ...over });
+const hybrid = (over: Partial<MoneySession> = {}) => film({ package: SOLO_HYBRID, ...over });
+
+// The tokens emailTokens adds for what a project hands over: the films, the
+// words, and the review's address in each delivery's email that asks.
+function handedOver(project: MoneySession, sent: SentOn = {}, view: BookingView | null = null) {
+  const went = sentOn(sent);
+  return {
+    ...deliveryTokens(project, projectLinks(project as unknown as Parameters<typeof projectLinks>[0], ORIGIN), went),
+    galleryReviewUrl: deliveryAsksReview("gallery", project, went, view) ? REVIEW_AT : undefined,
+    filmReviewUrl: deliveryAsksReview("film", project, went, view) ? REVIEW_AT : undefined,
+  };
+}
+// A template on such a project as Compose fills it.
+const filmFill = (id: string, project: MoneySession, sent: SentOn = {}) =>
+  parseRich(filledBody(template(id).body, { ...allTokens(), ...handedOver(project, sent) }));
+
+test("a delivery's email moves the project to Delivered once nothing it owes is missing, and to Editing at most until then", () => {
+  const at = (id: string, project: Parameters<typeof planSendEffects>[1], emailed: DeliveryKind[] = []) =>
+    planSendEffects(template(id), project, { today: TODAY, emailed }).advanceTo;
+  const photo = { serviceType: "weddings", package: "Silver" };
+  const films = { serviceType: "wedding-films", package: "Story Film" };
+  const both = { serviceType: "wedding-films", package: SOLO_HYBRID };
+
+  // One delivery owed: its email is enough, with no link on the project.
+  expect(at("gallery-delivery", { status: "editing", ...photo })).toBe("delivered");
+  expect(at("gallery-delivery", { status: "editing" })).toBe("delivered");
+  expect(at("film-delivery", { status: "editing", ...films })).toBe("delivered");
+
+  // Two owed: the first email leaves it in Editing, whichever goes first, and
+  // the one being sent counts toward the second.
+  for (const [first, firstKind, second, secondKind] of [
+    ["gallery-delivery", "gallery", "film-delivery", "film"],
+    ["film-delivery", "film", "gallery-delivery", "gallery"],
+  ] as const) {
+    expect(at(first, { status: "shot", ...both }), first).toBe("editing");
+    expect(at(first, { status: "editing", ...both }), first).toBeUndefined();
+    expect(at(first, { status: "editing", ...both, documents: [on(firstKind)] }), first).toBeUndefined();
+    // The other one out by its link, or by its email alone.
+    expect(at(first, { status: "editing", ...both, documents: [on(secondKind)] }), first).toBe("delivered");
+    expect(at(second, { status: "editing", ...both }, [firstKind]), second).toBe("delivered");
+  }
+  // One a client uploaded under the name counts for nothing.
+  expect(at("gallery-delivery", { status: "shot", ...both, documents: [{ type: "film", uploadedBy: "client" }] })).toBe("editing");
+  // A gallery sent on a film project waits for its film, and a full film on a
+  // photo project for its gallery.
+  expect(at("gallery-delivery", { status: "shot", ...films })).toBe("editing");
+  expect(at("film-delivery", { status: "shot", ...photo })).toBe("editing");
+
+  // A highlight film is a first look: Editing at most, whatever is out.
+  for (const project of [photo, films, both]) {
+    expect(at("highlight-film", { status: "shot", ...project })).toBe("editing");
+    expect(at("highlight-film", { status: "editing", ...project, documents: [on("highlight-film")] })).toBeUndefined();
+  }
+  // The emails before it couldn't be read: the status is left alone, whatever
+  // the links say.
+  for (const documents of [undefined, [on("gallery")], [on("film")]]) {
+    for (const id of ["gallery-delivery", "film-delivery"]) {
+      const project = { status: "shot", ...both, documents };
+      expect(planSendEffects(template(id), project, { today: TODAY, emailed: "unread" }).advanceTo, id).toBeUndefined();
+    }
+  }
+  // Never back, and a closed project stays closed.
+  for (const id of ["highlight-film", "gallery-delivery", "film-delivery"]) {
+    for (const status of ["delivered", "complete", "archived", "lost", "declined"]) {
+      for (const project of [photo, films, both]) {
+        expect(planSendEffects(template(id), { status, ...project }, { today: TODAY }), `${id} ${status}`).toEqual({});
+      }
+    }
+  }
+  // As Compose says it before the send.
+  const says = (id: string, emailed: DeliveryKind[]) =>
+    planEffectsLine(planSendEffects(template(id), { status: "shot", ...both }, { today: TODAY, emailed }));
+  expect(says("gallery-delivery", [])).toBe("Sending this moves the project to Editing.");
+  expect(says("gallery-delivery", ["film"])).toBe("Sending this moves the project to Delivered.");
+});
+
+test("a delivery's email noted as sent another way counts as out by the same rule, and so does one from Gmail that kept its subject", () => {
+  const status = { status: "editing", serviceType: "wedding-films", package: SOLO_HYBRID };
+  const after = (emailed: DeliveryKind[]) => planSendEffects(template("film-delivery"), status, { today: TODAY, emailed }).advanceTo;
+  const noted = sentTemplates([], [{ note: notedAsSent(template("gallery-delivery").name), changedAt: ADDED }]);
+  expect(emailedDeliveries(noted)).toEqual(["gallery"]);
+  expect(after(emailedDeliveries(noted))).toBe("delivered");
+  // One that never went out counts for nothing.
+  const bounced = sentTemplates([{ direction: "out", template: "gallery-delivery", sentAt: ADDED, wentOut: false }]);
+  expect(after(emailedDeliveries(bounced))).toBeUndefined();
+  const gmail = (subject: string) => sentTemplates([{ direction: "out", subject, sentAt: ADDED, wentOut: true }]);
+  expect([...gmail("Your full film is ready").keys()]).toEqual(["film-delivery"]);
+  expect([...gmail("Your highlight film is ready").keys()]).toEqual(["highlight-film"]);
+  // The sneak peek's subject, as it is and as it was.
+  for (const subject of ["A first look at your wedding", "A first look at your wedding photos"]) {
+    expect([...gmail(subject).keys()], subject).toEqual(["sneak-peek"]);
+  }
+});
+
+test("the highlight film's email links the newest one, written out, and says the full film is coming only while it is", () => {
+  const newest = `${FILM_AT}/second-cut`;
+  const project = film({ status: "editing", documents: [on("highlight-film"), on("highlight-film", "Second cut", newest)] });
+  const nodes = filmFill("highlight-film", project);
+  expect(linksIn(nodes)).toEqual([{ words: newest, href: newest }]);
+  const text = textOf(nodes);
+  expect(text).toContain(`\n\nFind a comfy spot, turn the sound up, and watch it here:\n${newest}\n\nYou'll also want your own copy.`);
+  expect(text).toContain(`${DOWNLOAD}\n\n${FILM_NEXT}\n\nLet me know what you think!\n\nThanks,\nJulian`);
+  expect(filledSubject(template("highlight-film").subject)).toBe("Your highlight film is ready");
+
+  // Left out, blank line and all, once the full film is out by its link or
+  // its email, and on a project that owes none.
+  const gone: [string, MoneySession, SentOn?][] = [
+    ["its link on", film({ documents: [on("highlight-film"), on("film")] })],
+    ["its email sent", film({ documents: [on("highlight-film")] }), { "film-delivery": "2027-07-01" }],
+    ["a photo project", wedding({ documents: [on("highlight-film")] })],
+  ];
+  for (const [why, p, sent] of gone) {
+    const without = textOf(filmFill("highlight-film", p, sent));
+    expect(without, why).not.toContain("full film");
+    expect(without, why).toContain(`${DOWNLOAD}\n\nLet me know what you think!`);
+  }
+  // A Solo Hybrid whose gallery is out still has its film to come.
+  expect(textOf(filmFill("highlight-film", hybrid({ documents: [on("highlight-film"), on("gallery")] })))).toContain(FILM_NEXT);
+
+  // With no highlight film on the project the address stays to fill in.
+  expect(unfilledParts(textOf(filmFill("highlight-film", film())))).toContain("[highlightFilmUrl]");
+});
+
+test("the full film's email carries one film as its address, and several by their names, a line each, in the order added", () => {
+  const lead = "Whenever you have some time to sit down together, you can watch it here:";
+  const one = filmFill("film-delivery", film({ documents: [on("film", "Whole day")] }));
+  expect(linksIn(one)[0]).toEqual({ words: `${FILM_AT}/film`, href: `${FILM_AT}/film` });
+  expect(textOf(one)).toContain(`${lead}\n${FILM_AT}/film\n\nThe original video file is yours to keep too.`);
+  // One playlist is one link, like any other.
+  const playlist = "https://www.youtube.com/playlist?list=PLe2eExample&si=abc";
+  expect(linksIn(filmFill("film-delivery", film({ documents: [on("film", "Films", playlist)] })))[0]).toEqual({ words: playlist, href: playlist });
+
+  const at = (name: string) => `${FILM_AT}/${name}`;
+  const several = film({
+    documents: [
+      on("film", "Ceremony [4K]", at("ceremony")),
+      on("highlight-film"),
+      on("film", "  Speeches\n", at("speeches")),
+      { ...on("film", "Theirs", at("theirs")), uploadedBy: "client" },
+      on("film", "", at("dance")),
+    ],
+  });
+  const nodes = filmFill("film-delivery", several);
+  // His brackets are turned round, so his own name for it never holds a send,
+  // and one with no name reads as its kind.
+  expect(textOf(nodes)).toContain(
+    `${lead}\nCeremony (4K): ${at("ceremony")}\nSpeeches: ${at("speeches")}\nFull film: ${at("dance")}\n\nThe original video file`,
+  );
+  expect(linksIn(nodes).slice(0, 3).map((l) => l.href)).toEqual([at("ceremony"), at("speeches"), at("dance")]);
+  expect(linksIn(nodes).slice(0, 3).every((l) => l.words === l.href)).toBe(true);
+  expect(filledSubject(template("film-delivery").subject)).toBe("Your full film is ready");
+  // With none on the project the address stays to fill in.
+  expect(unfilledParts(textOf(filmFill("film-delivery", film())))).toContain("[filmUrl]");
+});
+
+test("a film's email waits for the WeTransfer link and its last day, and then shows the address as a link of its own, once", () => {
+  const documents = [on("highlight-film"), on("film")];
+  for (const id of ["highlight-film", "film-delivery"]) {
+    // Julian's own lines first, so only the two blanks are left.
+    const written = (day: string, link: string) =>
+      template(id).body.replace(/\[([^\]]+)\]/g, (blank) => (blank === LAST_DAY ? day : blank === DOWNLOAD ? link : "It was a good one."));
+    const filled = (body: string) => parseRich(filledBody(body, { ...allTokens(), ...handedOver(film({ documents })) }));
+    expect(unfilledParts(textOf(filled(written(LAST_DAY, DOWNLOAD)))), id).toEqual([LAST_DAY, DOWNLOAD]);
+    expect(unfilledParts(textOf(filled(written("July 14", DOWNLOAD)))), id).toEqual([DOWNLOAD]);
+
+    const nodes = filled(written("July 14", WETRANSFER));
+    const text = textOf(nodes);
+    expect(unfilledParts(text), id).toEqual([]);
+    expect(linksIn(nodes), id).toContainEqual({ words: WETRANSFER, href: WETRANSFER });
+    expect(text.split(WETRANSFER), id).toHaveLength(2);
+    expect(text, id).toContain(`here until July 14:\n${WETRANSFER}\n\n`);
+
+    // The paragraph deleted: nothing holds the send, and the line about
+    // saving a copy stays.
+    const deleted = written(LAST_DAY, DOWNLOAD).split("\n\n").filter((p) => !p.includes(DOWNLOAD)).join("\n\n");
+    const without = textOf(filled(deleted));
+    expect(unfilledParts(without), id).toEqual([]);
+    expect(without, id).not.toContain("original video file");
+    if (id === "film-delivery") expect(without).toContain("\n\nI'd save a copy in at least two places, so it's always safe.\n\n");
+  }
+});
+
+test("the full film's email asks for the review as the gallery's does, with \"a short review\" linked, or leaves the paragraph out whole", () => {
+  const project = film({ status: "editing", documents: [on("film")] });
+  const asked = filmFill("film-delivery", project);
+  expect(linksIn(asked)).toContainEqual({ words: "A short review", href: REVIEW_AT });
+  const safe = "I'd save a copy in at least two places, so it's always safe.";
+  const thanks = "Thanks again for letting me be part of it, and I hope you love it!\n\nThanks,\nJulian";
+  expect(textOf(asked)).toContain(`${safe}\n\n${ASK}\nA short review: ${REVIEW_AT}\n\n${thanks}`);
+  const notAsked = filmFill("film-delivery", project, { "review-request": "2027-07-20" });
+  expect(textOf(notAsked)).toContain(`${safe}\n\n${thanks}`);
+  expect(textOf(notAsked)).not.toContain("a few words from you");
+  expect(linksIn(notAsked).map((l) => l.words)).not.toContain("A short review");
+});
+
+test("a delivery's email asks for a review only when it's the project's one delivery, and the review request hasn't gone", () => {
+  // Which of the two emails ask, on a one-off.
+  const asks = (project: MoneySession, sent: SentOn = {}) =>
+    DELIVERIES.filter((kind) => deliveryAsksReview(kind, project, sentOn(sent)));
+  const gallery = on("gallery");
+  const full = on("film");
+  const look = on("highlight-film");
+
+  expect(asks(wedding())).toEqual(["gallery"]);
+  expect(asks(wedding({ status: "delivered", documents: [gallery] }), { "gallery-delivery": "2027-11-01" })).toEqual(["gallery"]);
+  expect(asks(film())).toEqual(["film"]);
+  // A highlight film says nothing of a full one to come: the gallery asks.
+  expect(asks(wedding({ documents: [gallery, look] }), { "highlight-film": "2027-10-20" })).toEqual(["gallery"]);
+
+  // A full film on a photo project, or emailed with no link: neither asks.
+  expect(asks(wedding({ documents: [gallery, full] }))).toEqual([]);
+  expect(asks(wedding({ documents: [gallery] }), { "film-delivery": "2027-11-20" })).toEqual([]);
+  // Added once the gallery's email, or the review request, has gone.
+  const late = wedding({ status: "delivered", documents: [gallery, full] });
+  expect(asks(late, { "gallery-delivery": "2027-11-01" })).toEqual([]);
+  expect(asks(late, { "gallery-delivery": "2027-11-01", "review-request": "2027-11-10" })).toEqual([]);
+
+  // Both owed: neither, before either email and after one of them.
+  expect(asks(hybrid({ documents: [gallery, full] }))).toEqual([]);
+  expect(asks(hybrid({ documents: [gallery] }), { "gallery-delivery": "2027-07-01" })).toEqual([]);
+  expect(asks(hybrid(), { "gallery-delivery": "2027-07-01", "film-delivery": "2027-08-01" })).toEqual([]);
+
+  // Every other package owes its film alone on a film project, the ones with
+  // photos in them too: the film's email asks, until a gallery is added there.
+  const signature = film({ package: "Signature Film", documents: [full] });
+  expect(asks(signature)).toEqual(["film"]);
+  expect(asks({ ...signature, documents: [full, gallery] })).toEqual([]);
+
+  // The review request asked already.
+  for (const project of [wedding(), film()]) expect(asks(project, { "review-request": "2027-11-10" })).toEqual([]);
+});
+
+test("the words for what a project hands over: photos, film or both, and how each email says the work", () => {
+  const words = (project: MoneySession) => {
+    const { deliverables, making, makingProject } = handedOver(project);
+    return { deliverables, making, makingProject };
+  };
+  expect(words(wedding())).toEqual({ deliverables: "photos", making: "photographing", makingProject: "photographing" });
+  expect(words(film())).toEqual({ deliverables: "film", making: "making", makingProject: "making" });
+  expect(words(hybrid())).toEqual({ deliverables: "photos and film", making: "making", makingProject: "making" });
+  // A photo project whose name has "film" in it is still photographed.
+  expect(words(wedding({ projectName: "Film camera session" })).makingProject).toBe("photographing");
+
+  // The booking welcome, by the automatic name and by names Julian typed.
+  const opens = (project: MoneySession) =>
+    textOf(
+      parseRich(filledBody(template("booking-welcome").body, { ...allTokens(), ...handedOver(project), projectName: projectDisplayName(project) })),
+    ).split("\n\n")[1];
+  expect(opens(film())).toMatch(/^It's official, I'm making Avery Lane's Wedding Film on 6\/7\/2027!! /);
+  expect(opens(film({ projectName: "Our Wedding Weekend" }))).toMatch(/^It's official, I'm filming Our Wedding Weekend!! /);
+  expect(opens(film({ projectName: "The Lane FILM" }))).toMatch(/^It's official, I'm making The Lane FILM!! /);
+  expect(opens(film({ projectName: "Filmore House" }))).toMatch(/^It's official, I'm filming Filmore House!! /);
+  expect(opens(wedding())).toMatch(/^It's official, I'm photographing Avery Lane's Wedding on 10\/9\/2027!! /);
+
+  // The other lines that name the work.
+  const line = (id: string, project: MoneySession) => textOf(filmFill(id, project));
+  for (const [project, word, verb] of [
+    [wedding(), "photos", "photographing"],
+    [film(), "film", "making"],
+    [hybrid(), "photos and film", "making"],
+  ] as const) {
+    expect(line("week-of", project)).toContain(`enjoy the day and leave the ${word} to me.`);
+    expect(line("post-shoot-thank-you", project)).toContain(
+      `I'm editing your ${word} now, and you can expect [a sneak peek within X days / everything in X weeks].`,
+    );
+    expect(line("review-request", project)).toContain(`I really enjoyed ${verb} your wedding, and thanks again for trusting me with it!`);
+  }
+  expect(template("post-shoot-thank-you").body).toContain("Looking forward to sharing it all with you!");
+  expect(template("sneak-peek").body).toContain("\nThe rest is on its way. ");
+  expect(template("sneak-peek").subject).toBe("A first look at your {{serviceNoun}}");
+});
 
 test("every template on a one-off, and on a booking with no money, fills word for word as it did before a booking could hold a contract and payments", () => {
   const link = (type: string, over: object = {}) => ({ id: `${type}-1`, type, label: "", uploadedBy: "julian", url: `${SQUARE}/${type}`, ...over });
@@ -1455,6 +1771,10 @@ test("before the booking welcome goes, Compose names the sessions it moves and t
   expect(alsoMovedLine([])).toBe("");
   expect(alsoMovedLine()).toBe("");
   expect(notMovedLine("The email went", ["the booking's other sessions"])).toBe("The email went, but the booking's other sessions couldn't be updated.");
+  // A delivery's email that went while the ones before it couldn't be read.
+  expect(notMovedLine("The email went", ["status"])).toBe(
+    "The email went, but the status couldn't be updated. Set the status at the top of the page.",
+  );
 });
 
 test("\"Your next session\" moves a session at Booked only while the booking's contract and paid retainer cover it", () => {
@@ -1485,19 +1805,20 @@ test("the follow-ups a booking welcome settles on the booking's other sessions a
   for (const note of ["Check the questionnaire came back", "Anniversary email", "Ask about the album"]) expect(notes.has(note), note).toBe(false);
 });
 
-test("the gallery email asks for the review on a one-off and on a booking's review session, never on a session before it", async ({
+test("a delivery's email asks for the review on a one-off with that one delivery and on a booking's review session, never on a session before it", async ({
   adminRequest,
   adminPage: page,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const review = siteSettingsFallback.googleProfileUrl!;
   const panel = page.locator("#compose");
-  const gallery = async (id: string) => {
-    await page.goto(`/admin/projects/${id}?compose=gallery-delivery`);
+  const compose = async (id: string, templateId: string, line: string) => {
+    await page.goto(`/admin/projects/${id}?compose=${templateId}`);
     const body = await editor(panel, "Email body");
-    await expect.poll(async () => (await richText(body)).includes(PRINTS)).toBe(true);
+    await expect.poll(async () => (await richText(body)).includes(line)).toBe(true);
     return { text: await richText(body), links: await richLinks(body) };
   };
+  const gallery = (id: string) => compose(id, "gallery-delivery", PRINTS);
 
   // A booking: the engagement delivered, the wedding (later in order) still
   // being edited, so the review comes after the wedding.
@@ -1521,10 +1842,68 @@ test("the gallery email asks for the review on a one-off and on a booking's revi
   expect(last.text).toContain(`${PRINTS}\n\n${ASK}\nA short review: ${review}\n\nHope you love them!\n\nThanks,`);
   expect(last.links).toContainEqual({ words: "A short review", href: review });
 
-  // A one-off always asks.
+  // A one-off with its gallery alone asks.
   const single = await createProject(adminRequest, "Gallery one-off", { eventDate: "2027-06-12" });
   await patchProject(single.id, { status: "editing" });
   const alone = await gallery(single.id);
   expect(alone.links).toContainEqual({ words: "A short review", href: review });
   expect(alone.text).toContain(`${ASK}\nA short review: ${review}`);
+
+  // A full film added to it: neither its gallery's email nor the film's asks.
+  await patchProject(single.id, { documents: [{ ...on("film"), uploadedAt: ADDED }] });
+  expect((await gallery(single.id)).text).not.toContain(ASK);
+  const copies = "I'd save a copy in at least two places, so it's always safe.";
+  expect((await compose(single.id, "film-delivery", copies)).text).not.toContain(ASK);
+
+  // A film project owes its full film alone, so that email asks.
+  const films = await createProject(adminRequest, "Film one-off", { serviceType: "wedding-films", eventDate: "2027-06-12" });
+  await patchProject(films.id, { status: "editing", documents: [{ ...on("film"), uploadedAt: ADDED }] });
+  const asked = await compose(films.id, "film-delivery", copies);
+  expect(asked.text).toContain(`${copies}\n\n${ASK}\nA short review: ${review}\n\n`);
+  expect(asked.links).toContainEqual({ words: `${FILM_AT}/film`, href: `${FILM_AT}/film` });
+});
+
+test("a Solo Hybrid's emails, sent or noted as sent, move it to Delivered only once both are out, and neither asks for the review", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await createProject(adminRequest, "Solo hybrid", { serviceType: "wedding-films", eventDate: "2026-06-12" });
+  await patchProject(p.id, {
+    status: "shot",
+    package: SOLO_HYBRID,
+    documents: [on("film", "Ceremony", `${FILM_AT}/ceremony`), on("film", "Speeches", `${FILM_AT}/speeches`)].map((d) => ({ ...d, uploadedAt: ADDED })),
+  });
+
+  // Compose names both films, and asks for nothing: the gallery is to come.
+  const panel = page.locator("#compose");
+  await page.goto(`/admin/projects/${p.id}?compose=film-delivery`);
+  const body = await editor(panel, "Email body");
+  await expect
+    .poll(() => richText(body))
+    .toContain(`you can watch it here:\nCeremony: ${FILM_AT}/ceremony\nSpeeches: ${FILM_AT}/speeches\n\n`);
+  expect(await richText(body)).not.toContain(ASK);
+  await expect(panel.getByText("Sending this moves the project to Editing.", { exact: true })).toBeVisible();
+
+  const send = (text: string) =>
+    adminRequest.post("/api/admin/send-email", {
+      data: { projectId: p.id, templateId: "film-delivery", subject: "Your full film is ready", body: text },
+    });
+  // The blanks hold the send, named, and nothing moves.
+  const held = await send(`Here it is until ${LAST_DAY}:\n${DOWNLOAD}`);
+  expect(held.status()).toBe(422);
+  expect((await held.json()).error).toBe(`Fill these in first: ${LAST_DAY}, ${DOWNLOAD}.`);
+  expect((await readProject(p.id, "status")).status).toBe("shot");
+
+  // The film out by its link and its email, the gallery still to come.
+  const sent = await send(`Here it is until July 14:\n${WETRANSFER}`);
+  expect(sent.status(), await sent.text()).toBe(200);
+  expect((await sent.json()).moved).toEqual({ status: "editing" });
+
+  // The links taken off, its email still says it's out: the gallery, noted
+  // as sent another way with no link of its own, is the last one.
+  await patchProject(p.id, { documents: [] });
+  const noted = await adminRequest.post("/api/admin/update", { data: { id: p.id, sent: "gallery-delivery" } });
+  expect(noted.status(), await noted.text()).toBe(200);
+  expect((await noted.json()).moved).toEqual({ status: "delivered" });
 });

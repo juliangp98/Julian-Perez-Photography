@@ -232,6 +232,45 @@ test("editing past the service's turnaround shows", () => {
   expect(one({ status: "editing", eventDate: "2026-10-01" })).toEqual([]);
 });
 
+test("a film project's row names the full film, a Solo Hybrid's names neither, and one with everything on has none", () => {
+  const own = (...types: string[]) => types.map((type) => ({ type, uploadedBy: "julian" }));
+  const film = { status: "editing", eventDate: "2026-09-20", serviceType: "wedding-films", package: "Story Film" };
+  const both = { ...film, package: "Solo Hybrid" };
+  const photos = { ...film, serviceType: "weddings", package: "Silver" };
+  const at = (p: Partial<TodayProject>, ...types: string[]) => one({ ...p, documents: own(...types) }, terms(false, 60));
+  const due = "was due November 19, 2026 (60-day turnaround)";
+  expect(at(film)).toEqual([
+    {
+      projectId: "p",
+      projectName: "Test project",
+      rule: "editing",
+      key: "editing:2026-09-20",
+      reason: `Full film ${due}`,
+      due: "2026-11-19",
+      action: { label: "Open", href: "/admin/projects/p" },
+    },
+  ]);
+  expect(at(photos)[0].reason).toBe(`Gallery ${due}`);
+  // Which of the two is out isn't said, since an emailed one doesn't show here.
+  for (const on of [[], ["gallery"], ["film"], ["highlights", "highlight-film"]]) {
+    expect(at(both, ...on).map((r) => r.reason), on.join()).toEqual([`Delivery ${due}`]);
+  }
+  // A first look, a client's own upload or a kind it doesn't owe leaves it due.
+  expect(at(film, "highlight-film")).toHaveLength(1);
+  expect(at(film, "gallery")).toHaveLength(1);
+  expect(at(photos, "film")).toHaveLength(1);
+  expect(one({ ...film, documents: [{ type: "film", uploadedBy: "client" }] }, terms(false, 60))).toHaveLength(1);
+  // Everything it owes on, whatever the status says.
+  for (const status of ["scheduled", "shot", "editing"]) {
+    expect(at({ ...photos, status }, "gallery"), status).toEqual([]);
+    expect(at({ ...film, status }, "film"), status).toEqual([]);
+    expect(at({ ...both, status }, "film", "gallery"), status).toEqual([]);
+  }
+  // Not due yet, and one marked handled stays handled.
+  expect(one({ ...film, eventDate: "2026-10-20" }, terms(false, 60))).toEqual([]);
+  expect(at({ ...both, todayDismissed: { "editing:2026-09-20": "handled" } })).toEqual([]);
+});
+
 test("a shoot that passed asks for the thank-you from the day after it until 30 days on", () => {
   const compose = "/admin/projects/p?compose=post-shoot-thank-you#compose";
   // At Captured, or with a status that still reads as before the shoot.

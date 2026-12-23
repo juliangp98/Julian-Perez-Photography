@@ -12,7 +12,7 @@ import {
   type RequestExtras,
   type VoiceRow,
 } from "../../src/lib/ai/voice-samples";
-import { EMAIL_TEMPLATES, QUESTIONNAIRE_NUDGE } from "../../src/lib/email/email-pipeline";
+import { EMAIL_TEMPLATES, FILM_NEXT, QUESTIONNAIRE_NUDGE } from "../../src/lib/email/email-pipeline";
 import { FOR_WHOLE_BOOKING, LINK_WORDS } from "../../src/lib/labels";
 
 // The drafter learns Julian's voice from emails he sent other clients. These
@@ -30,6 +30,9 @@ const filled = (template: string) =>
     .replace(/\{\{eventDate\}\}/g, "Saturday, June 14, 2098")
     .replace(/\{\{venue\}\}/g, "Example Gardens")
     .replace(/\{\{questionnaireNudge\}\}/g, `${QUESTIONNAIRE_NUDGE.keyed} your questionnaire (https://site.example/q)`)
+    .replace(/\{\{filmNext\}\}/g, FILM_NEXT)
+    .replace(/\{\{(making|makingProject)\}\}/g, "making")
+    .replace(/\{\{deliverables\}\}/g, "photos and film")
     .replace(/\{\{\w*Url\}\}/g, "Your link: https://site.example/x")
     .replace(/\{\{\w+\}\}/g, "Alpha Beta")
     .replace(/\[[^\]]+\]/g, "Rose Garden at 4pm");
@@ -182,7 +185,7 @@ test.describe("what an example gives away", () => {
 
 test.describe("which words are his", () => {
   // What the site writes into any template, as measure-sent.ts passes it.
-  const site = { lines: [...Object.values(QUESTIONNAIRE_NUDGE), FOR_WHOLE_BOOKING, "Pay by Zelle."], linkWords: Object.values(LINK_WORDS) };
+  const site = { lines: [...Object.values(QUESTIONNAIRE_NUDGE), FOR_WHOLE_BOOKING, FILM_NEXT, "Pay by Zelle."], linkWords: Object.values(LINK_WORDS) };
   const templates = EMAIL_TEMPLATES.map((t) => t.body);
 
   test("the contract email teaches nothing with its links as long as Square's are, and nor does the payment reminder", () => {
@@ -239,6 +242,30 @@ test.describe("which words are his", () => {
       expect(ownWords(added, { template: t.body, lines }).ownText, t.id).toBe(MINE);
       // Copied into Gmail, nothing says which template it was.
       expect(ownWords(filled(t.body), { templates, lines }).ownText, t.id).toBe("");
+    }
+  });
+
+  test("a film's email teaches nothing with its films and the WeTransfer link filled in, however many films it lists", () => {
+    const films = [
+      "https://films.example.com/watch?v=abc123",
+      "Ceremony: https://films.example.com/ceremony\nWhole day: https://films.example.com/day",
+    ];
+    for (const id of ["highlight-film", "film-delivery"]) {
+      for (const film of films) {
+        for (const verb of ["making", "photographing"]) {
+          const sent = filled(
+            body(id)
+              .replace(/\{\{(highlightFilmUrl|filmUrl)\}\}/g, film)
+              .replace(/\{\{making\}\}/g, verb)
+              .replace("[last day of the WeTransfer link]", "July 14")
+              .replace("[WeTransfer link]", "https://we.tl/t-example123"),
+          );
+          expect(ownWords(sent, { template: body(id), ...site }).ownText, `${id} ${verb}`).toBe("");
+          expect(ownWords(sent, { templates, ...site }).ownText, `${id} ${verb}`).toBe("");
+          const added = sent.replace("\n\n", `\n\n${MINE}\n\n`);
+          expect(ownWords(added, { templates, ...site }).ownText, `${id} ${verb}`).toBe(MINE);
+        }
+      }
     }
   });
 

@@ -1,16 +1,18 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { newProject as createProject, patchProject, readProject } from "./support/test-store";
+import { newProject as createProject, patchProject, readProject, type NewProjectOptions } from "./support/test-store";
 import { uniqueFile } from "./support/blob";
 import { editor, richLinks } from "./support/rich-text";
 import { fileHref, projectUploadFolder } from "../../src/lib/uploads";
 
-// Links and files on a project: the proposal, contract, invoice, highlights and
-// gallery links Julian adds from the admin, and the files a client uploads. The
-// owner's changes go through /api/admin/update; a client's upload through
-// /api/portal/attach-document, which only takes the kinds a client may add.
-// Adding highlights or the gallery moves the project along and emails no one.
+// Links and files on a project: the proposal, contract, invoice, highlights,
+// gallery and film links Julian adds from the admin, and the files a client
+// uploads. The owner's changes go through /api/admin/update; a client's upload
+// through /api/portal/attach-document, which only takes the kinds a client may
+// add. Adding highlights, the gallery or a film moves the project along, by
+// what it owes (src/lib/deliveries.ts), and emails no one. A film is a link to
+// watch it on, never a file.
 // A stored file on the admin pages opens through the file route, never at its
 // Blob address. The portal shows the client every entry and how they're paying,
 // never the budget; a second photographer sees neither money nor paperwork.
@@ -43,6 +45,35 @@ test("admin update: a link must be a web address, of a kind Julian can add", asy
   for (const addDocument of rejected) {
     const res = await request.post("/api/admin/update", { data: { id: "p1", addDocument } });
     expect(res.status(), JSON.stringify(addDocument)).toBe(400);
+  }
+});
+
+test("admin update: a film is a link to watch it on, never one of the site's own files", async ({
+  adminRequest: request,
+}) => {
+  // No project has the id "p1", so a link that gets past the refusal is a 404.
+  const add = (type: string, url: string, more: Record<string, unknown> = {}) =>
+    request.post("/api/admin/update", { data: { id: "p1", addDocument: { type, label: "Film", url }, ...more } });
+  const file = uniqueFile("portal/", "film.mp4");
+  for (const type of ["highlight-film", "film"]) {
+    for (const url of [
+      file,
+      `${file}?download=1`,
+      `${file}#t=10`,
+      // As the project's own pages link to it.
+      new URL(fileHref("p1", file), "https://example.com").toString(),
+    ]) {
+      const refused = await add(type, url);
+      expect(refused.status(), `${type}: ${url}`).toBe(422);
+      expect((await refused.json()).error).toBe(
+        "That's a private file, so your client couldn't open it. Add a link to watch the film.",
+      );
+    }
+    expect((await add(type, "https://youtu.be/dQw4w9WgXcQ")).status(), type).toBe(404);
+  }
+  // The other kinds still take a file of the site's.
+  for (const type of ["gallery", "highlights", "timeline", "other"]) {
+    expect((await add(type, file)).status(), type).toBe(404);
   }
 });
 
@@ -134,10 +165,10 @@ test("add-ons: a project holds up to 20, two added at once included, and one alr
   expect(left.map((a) => a.id)).toEqual(saved.map((a) => a.id).filter((id) => id !== "a3"));
 });
 
-// A fresh wedding project for one test, with the address its client signs in
-// with and the owner's changes to it.
-async function newProject(adminRequest: APIRequestContext, tag: string) {
-  const p = await createProject(adminRequest, `Links ${tag}`);
+// A fresh project for one test, a wedding unless it says otherwise, with the
+// address its client signs in with and the owner's changes to it.
+async function newProject(adminRequest: APIRequestContext, tag: string, opts?: NewProjectOptions) {
+  const p = await createProject(adminRequest, `Links ${tag}`, opts);
   const update = async (data: Record<string, unknown>) => {
     const r = await adminRequest.post("/api/admin/update", { data: { id: p.id, ...data } });
     expect(r.status(), JSON.stringify(data)).toBe(200);
@@ -201,6 +232,178 @@ test("links: highlights move the project to Editing and the gallery to Delivered
     (c) => c.path === "/emails" && [c.body?.to].flat().includes(p.email),
   );
   expect(sent).toEqual([]);
+});
+
+const statusOf = async (id: string) => (await readProject(id, "status")).status;
+const FILMS = { serviceType: "wedding-films" };
+
+test("links: a highlight film moves a project to Editing, and a full film moves one that owes a film alone to Delivered", async ({
+  adminRequest,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "film", FILMS);
+  await p.update({ fields: { package: "Story Film" } });
+  const add = (type: string, url = link(type)) => p.update({ addDocument: { type, label: type, url } });
+
+  await add("highlight-film");
+  expect(await statusOf(p.id)).toBe("editing");
+  // A second look, or the photos' own, moves it no further.
+  await add("highlight-film", link("highlight-film-again"));
+  await add("highlights");
+  expect(await statusOf(p.id)).toBe("editing");
+  // A playlist is one link, like any other, kept as it was pasted.
+  const playlist = "https://www.youtube.com/playlist?list=PLe2eExample";
+  await add("film", playlist);
+  expect(await statusOf(p.id)).toBe("delivered");
+  const saved = (await readProject(p.id, "documents")).documents as { id: string; type: string; url: string }[];
+  expect(saved.at(-1)).toMatchObject({ type: "film", url: playlist });
+
+  // One added since, or taken off, leaves the status where it is.
+  await add("highlight-film", link("late"));
+  await p.update({ removeDocumentId: saved.at(-1)!.id });
+  expect(await statusOf(p.id)).toBe("delivered");
+
+  // A closed project isn't opened again.
+  await p.update({ fields: { status: "archived" } });
+  expect(await statusOf(p.id)).toBe("archived");
+  await add("film");
+  expect(await statusOf(p.id)).toBe("archived");
+
+  const sent = (await fakes.calls("resend")).filter(
+    (c) => c.path === "/emails" && [c.body?.to].flat().includes(p.email),
+  );
+  expect(sent).toEqual([]);
+});
+
+test("links: a Solo Hybrid is Delivered once the gallery and the full film are both on it, whichever came first", async ({
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  for (const [first, second] of [
+    ["gallery", "film"],
+    ["film", "gallery"],
+  ]) {
+    const p = await newProject(adminRequest, `hybrid ${first} first`, FILMS);
+    await p.update({ fields: { package: "Solo Hybrid" } });
+    const add = (type: string) => p.update({ addDocument: { type, label: type, url: link(type) } });
+    await add("highlight-film");
+    expect(await statusOf(p.id), first).toBe("editing");
+    await add(first);
+    expect(await statusOf(p.id), first).toBe("editing");
+    // The same kind again isn't the other one.
+    await add(first);
+    expect(await statusOf(p.id), first).toBe("editing");
+    await add(second);
+    expect(await statusOf(p.id), second).toBe("delivered");
+  }
+
+  // Both added at the same moment: whichever is saved last sees them both.
+  const p = await newProject(adminRequest, "hybrid at once", FILMS);
+  await p.update({ fields: { package: "Solo Hybrid" } });
+  await Promise.all(
+    ["gallery", "film"].map((type) => p.update({ addDocument: { type, label: type, url: link(type) } })),
+  );
+  expect(await statusOf(p.id)).toBe("delivered");
+});
+
+test("links: a full film on a photo project waits for its gallery", async ({ adminRequest }) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "photo film");
+  await p.update({ addDocument: { type: "film", label: "Full film", url: link("film") } });
+  expect(await statusOf(p.id)).toBe("editing");
+  await p.update({ addDocument: { type: "gallery", label: "Gallery", url: link("gallery") } });
+  expect(await statusOf(p.id)).toBe("delivered");
+});
+
+test("links: a private file refused as a film leaves the project as it was, and so does the rest of that change", async ({
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "private film", FILMS);
+  const before = await readProject(p.id, "status, documents, partner_name");
+  for (const type of ["highlight-film", "film"]) {
+    const res = await adminRequest.post("/api/admin/update", {
+      data: {
+        id: p.id,
+        fields: { partnerName: "Sam" },
+        addDocument: { type, label: "Film", url: uniqueFile("portal/", "film.mp4") },
+      },
+    });
+    expect(res.status(), type).toBe(422);
+  }
+  expect(await readProject(p.id, "status, documents, partner_name")).toEqual(before);
+});
+
+test("links: the form takes a film as a link alone, says where each kind moves the project, and offers the newest film's email", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "film form", FILMS);
+  await page.goto(`/admin/projects/${p.id}?tab=links`);
+  const links = page.locator("#links");
+  const moves = (what: string) =>
+    links.getByText(
+      `Adding highlights or a highlight film moves the project to Editing, and ${what}. Nothing is emailed: use Compose to tell the client.`,
+      { exact: true },
+    );
+  const paste = links.getByText(
+    "Paste the video's YouTube address. Your client sees it in their portal as soon as it's added. The WeTransfer copy goes in the email, since its link stops working after a while.",
+    { exact: true },
+  );
+  const upload = links.getByRole("button", { name: "Upload a file instead" });
+  await expect(moves("the full film to Delivered")).toBeVisible();
+
+  // Both film kinds come after Gallery.
+  const kinds = await links.getByLabel("Kind").getByRole("option").allTextContents();
+  const at = kinds.indexOf("Gallery");
+  expect(kinds.slice(at, at + 3)).toEqual(["Gallery", "Highlight film", "Full film"]);
+  await links.getByLabel("Kind").selectOption({ label: "Gallery" });
+  await expect(upload).toBeVisible();
+  await expect(paste).toHaveCount(0);
+  for (const kind of ["Highlight film", "Full film"]) {
+    await links.getByLabel("Kind").selectOption({ label: kind });
+    await expect(paste, kind).toBeVisible();
+    await expect(upload, kind).toHaveCount(0);
+  }
+
+  // A private file's address is refused where it was typed.
+  await links.getByLabel("Link", { exact: true }).fill(uniqueFile("portal/", "film.mp4"));
+  await links.getByRole("button", { name: "Add link" }).click();
+  await expect(
+    links.getByText("That's a private file, so your client couldn't open it. Add a link to watch the film.", { exact: true }),
+  ).toBeVisible();
+  await expect(links.getByRole("listitem")).toHaveCount(0);
+
+  // Two full films and a highlight film: the newest of each offers its email.
+  for (const [type, label] of [
+    ["film", "Ceremony"],
+    ["highlight-film", "Highlights reel"],
+    ["film", "Whole day"],
+  ]) {
+    await p.update({ addDocument: { type, label, url: link(label.replace(" ", "-")) } });
+  }
+  await page.reload();
+  const row = (label: string) => links.getByRole("listitem").filter({ hasText: label });
+  await expect(links.getByRole("link", { name: "Tell the client" })).toHaveCount(2);
+  await expect(row("Whole day").getByRole("link", { name: "Tell the client" })).toHaveAttribute(
+    "href",
+    /[?&]compose=film-delivery&/,
+  );
+  await expect(row("Highlights reel").getByRole("link", { name: "Tell the client" })).toHaveAttribute(
+    "href",
+    /[?&]compose=highlight-film&/,
+  );
+  await expect(row("Whole day")).toContainText("Full film");
+
+  // What it owes follows the package, then the service.
+  await p.update({ fields: { package: "Solo Hybrid" } });
+  await page.reload();
+  await expect(moves("it moves to Delivered once the gallery and the full film are both here")).toBeVisible();
+  const photos = await newProject(adminRequest, "photo form");
+  await page.goto(`/admin/projects/${photos.id}?tab=links`);
+  await expect(moves("the gallery to Delivered")).toBeVisible();
 });
 
 test("links: the status in the header follows a link that moved it, and saving details keeps it", async ({
@@ -337,7 +540,7 @@ test("portal: a client can upload a timeline, never a contract", async ({
       data: { projectId: p.id, url: file, label: "Day-of timeline.pdf", type },
     });
 
-  for (const type of ["contract", "invoice", "proposal", "gallery"]) {
+  for (const type of ["contract", "invoice", "proposal", "gallery", "highlight-film", "film"]) {
     expect((await attach(type)).status(), type).toBe(400);
   }
   expect((await attach("timeline")).status()).toBe(200);
@@ -401,12 +604,50 @@ test("portal: the client sees their links, the invoice's due date and how they'r
   ]);
 });
 
+test("portal: the client reads what's ready, watches the newest film from the card, and finds every one under its kind", async ({
+  adminRequest,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "films portal", FILMS);
+  await p.update({ fields: { package: "Solo Hybrid" } });
+  const add = (type: string, label: string, url: string) => p.update({ addDocument: { type, label, url } });
+  await add("highlight-film", "Highlights reel", link("reel"));
+  const page = await portalPage(p.email);
+  const next = page.getByRole("region", { name: "Your next step" });
+  await page.goto(`/portal/projects/${p.id}`);
+  await expect(next).toContainText("Your highlight film is ready");
+  await expect(next).toContainText("Your gallery and full film come next.");
+  await expect(next.getByRole("link", { name: "Watch your highlight film" })).toHaveAttribute("href", link("reel"));
+  await expect(next.getByRole("link", { name: "Watch your highlight film" })).toHaveAttribute("target", "_blank");
+
+  await add("gallery", "Wedding gallery", link("gallery"));
+  await add("film", "Ceremony", link("ceremony"));
+  await add("film", "Whole day", link("whole-day"));
+  await page.reload();
+  await expect(next).toContainText("Your gallery and full film are ready");
+  await expect(next.getByRole("link", { name: "Watch your full film" })).toHaveAttribute("href", link("whole-day"));
+  await expect(next.getByRole("link", { name: "View your gallery" })).toHaveAttribute("href", link("gallery"));
+  for (const kind of ["Highlight film", "Full film"]) {
+    await expect(page.getByRole("heading", { name: kind, exact: true })).toBeVisible();
+  }
+  for (const [name, url] of [
+    ["Highlights reel", "reel"],
+    ["Ceremony", "ceremony"],
+    ["Whole day", "whole-day"],
+  ]) {
+    await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", link(url));
+  }
+});
+
 test("portal: a second photographer sees the timeline, not the money or the paperwork", async ({
   adminRequest,
   portalPage,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await bookedProject(adminRequest, "second");
+  await p.update({ addDocument: { type: "highlight-film", label: "The short one", url: link("short-film") } });
+  await p.update({ addDocument: { type: "film", label: "The long one", url: link("long-film") } });
   // The client's planning answers: some about the shoot, some about the
   // booking (the tier, an add-on), and one key the questionnaire doesn't know.
   await patchProject(p.id, {
@@ -448,6 +689,10 @@ test("portal: a second photographer sees the timeline, not the money or the pape
     "Linen album",
     "$275",
     "Drone footage",
+    "Highlight film",
+    "The short one",
+    "Full film",
+    "The long one",
   ]) {
     await expect(page.getByText(hidden), hidden).toHaveCount(0);
   }
@@ -460,6 +705,8 @@ test("portal: a second photographer sees the timeline, not the money or the pape
     "already booked",
     link("retainer"),
     link("gallery"),
+    link("short-film"),
+    link("long-film"),
     "Linen album",
     "$275",
     "Drone footage",

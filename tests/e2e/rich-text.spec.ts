@@ -505,6 +505,30 @@ test.describe("link markers", () => {
     );
   });
 
+  test("a film's address is a link that reads as itself, several each after its name, and only the review is a marker", () => {
+    const films = { highlightFilmUrl: "https://films.example.com/look", filmUrl: "https://films.example.com/day", filmReviewUrl: "https://reviews.example.com/julian" };
+    const registry = linkRegistry(films);
+    expect([...registry.keys()]).toEqual(["review"]);
+    const fill = (body: string, tokens: Record<string, string>) => richFromText(fillTemplate(body, linkTokens(tokens)), registry);
+    expect(fill("Watch it here:\n{{highlightFilmUrl}}\n\nThanks,", films)).toBe(
+      '<p>Watch it here:<br><a href="https://films.example.com/look">https://films.example.com/look</a></p><p>Thanks,</p>',
+    );
+    // Several, a line each: the name stays words beside its link, and the
+    // text says each address once.
+    const several = "Ceremony (4K): https://films.example.com/ceremony?v=1&t=2\nWhole day: https://films.example.com/day";
+    const html = fill("Watch it here:\n{{filmUrl}}", { ...films, filmUrl: several });
+    expect(html).toBe(
+      '<p>Watch it here:<br>Ceremony (4K): <a href="https://films.example.com/ceremony?v=1&amp;t=2">https://films.example.com/ceremony?v=1&amp;t=2</a><br>' +
+        'Whole day: <a href="https://films.example.com/day">https://films.example.com/day</a></p>',
+    );
+    expect(text(html)).toBe(`Watch it here:\n${several}`);
+    // A name that reads as a marker stays words.
+    expect(text(fill("{{filmUrl}}", { ...films, filmUrl: "[[review]]: https://films.example.com/day" }))).not.toContain("reviews.example.com");
+    expect(text(fill("A few words from you:\n{{filmReviewUrl}}", films))).toBe(
+      "A few words from you:\nA short review: https://reviews.example.com/julian",
+    );
+  });
+
   test("a subject's markers are their words, unlinked", () => {
     expect(subjectFromText("[[proposal]] for the 12th", registry)).toBe("Your proposal for the 12th");
     expect(subjectFromText("About [[proposal]] and [[unknown]]", registry)).toBe("About your proposal and [link]");

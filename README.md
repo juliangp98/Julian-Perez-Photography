@@ -235,11 +235,19 @@ A file named `cover.jpg` or `hero.jpg` (any extension) is promoted to position 0
 
 ## Adding wedding films
 
-Films are Video Entries on the `wedding-films` portfolio in Sanity Studio. Optionally mirror a film into `wedding-films.videos[]` in `src/lib/portfolios-data.ts` so it keeps rendering during a Sanity outage (then `npm run seed:sanity` — note the seed is `createOrReplace`, so Studio-only entries are wiped when you re-seed). Two upload paths:
+Films are Video Entries on the `wedding-films` portfolio in Sanity Studio. Optionally mirror a film into `wedding-films.videos[]` in `src/lib/portfolios-data.ts` so it keeps rendering during a Sanity outage (then `npm run seed:sanity` — note the seed is `createOrReplace`, so Studio-only entries are wiped when you re-seed). What a film is, which ones show and in what order is decided in `src/lib/film-view.ts`, which also holds Studio's checks. A film that can't play (no address, a YouTube address with no video in it, a link that isn't https) is left off the page, and Studio won't publish the portfolio while it holds one.
 
-**YouTube (preferred when the music isn't blocked):** upload as Public or Unlisted with embedding allowed, then add a Video Entry (Source Kind "YouTube") and paste any URL form or the bare video ID — the renderer extracts the ID and falls back to YouTube's poster frame when the thumbnail is blank. Set `featured: true` on the film that should lead `/services/wedding-films`.
+**Its picture.** Upload a still as the entry's **Poster**, wide (16:9), for any kind of film. Without one, the thumbnail path is used (a file in `/public`), then YouTube's own poster frame. A video file or a link has no picture of its own, so with neither its tile says "Thumbnail unavailable", and Studio warns about it.
 
-**Self-hosted on Vercel Blob (music-blocked films):** a film is public, so it plays from a public Blob store of its own. The site's store (`BLOB_READ_WRITE_TOKEN` in `.env.local`) is private and refuses a public upload, and no film is self-hosted yet; without a public store, films stay on YouTube.
+**The film that leads.** Set `featured: true` on the film that should lead `/portfolio/wedding-films` and `/services/wedding-films`. If more than one is featured, the lowest order number leads, then the most recent date.
+
+Three sources:
+
+**YouTube (preferred when the music isn't blocked):** upload as Public or Unlisted with embedding allowed, then add a Video Entry (Source Kind "YouTube") and paste any URL form or the bare video ID — the renderer extracts the ID. It plays on the page.
+
+**A link (a film that lives anywhere else):** add a Video Entry with Source Kind "A link (opens in a new tab)" and the full https address of the page the film plays on. Its tile opens that page in a new tab. The site can't tell whether a visitor can watch it, so open it signed out first. A file in a Blob store is refused.
+
+**Self-hosted on Vercel Blob (music-blocked films):** a film is public, so it plays from a public Blob store of its own. The site's store (`BLOB_READ_WRITE_TOKEN` in `.env.local`) is private and refuses a public upload, and no film is self-hosted yet; without a public store, a film YouTube blocks goes up as a link.
 
 1. Re-encode to H.264/AAC MP4 if needed (browsers won't play VP9/HEVC/AV1 from a `<video>` tag):
    ```bash
@@ -249,11 +257,11 @@ Films are Video Entries on the `wedding-films` portfolio in Sanity Studio. Optio
    ```bash
    BLOB_READ_WRITE_TOKEN=<public store token> npm run upload-video -- ./path/to/output-h264.mp4
    ```
-3. Export a 16:9 thumbnail (~1280×720; required — Blob entries have no auto-fallback):
+3. Export a 16:9 still (~1280×720; Blob entries have no picture of their own), to upload as the poster or keep in `/public` as the thumbnail:
    ```bash
    ffmpeg -ss 00:01:30 -i ./path/to/output-h264.mp4 -vframes 1 -q:v 2 public/portfolio/wedding-films/thumbnails/<slug>.jpg
    ```
-4. Add the Video Entry with Source Kind "Self-hosted (Vercel Blob)", the Blob URL, and the thumbnail path.
+4. Add the Video Entry with Source Kind "Self-hosted (Vercel Blob)", the Blob URL, and the poster or the thumbnail path.
 
 ## Embedded third-party tools
 
@@ -440,6 +448,19 @@ Booked to Contract signed, and marking a payment paid moves nothing. A client
 or partner who owns every session sees the contract, payments, package, total and credit
 at the top of the booking page, never the credit's note or a balance.
 
+What a project hands over is worked out from its service and package
+(`src/lib/deliveries.ts`): a full film for Wedding Films, both a gallery and a
+full film for the package named exactly "Solo Hybrid", and a gallery for
+everything else. Adding highlights or a highlight film moves it to Editing,
+and adding a gallery or a full film moves it to Delivered once every one it owes
+is on it. The email that carries one moves it the same way, counting the ones
+already emailed as out, and asks for a review only when it's the project's one
+delivery; with both, the review request asks after the last. The next step,
+Today, the client's card and the admin search read the same rule; the next step,
+and the card while the photos or the film are being edited, also count one that
+went by email with no link on the project. A Solo Hybrid renamed in Studio reads
+as a film alone.
+
 Any project can hold **add-ons** (`src/lib/add-ons.ts`): what was agreed on
 beside the package, picked from the service's list in Studio or written on the
 Details tab's card, each with its price in words. The client sees them on the
@@ -450,8 +471,9 @@ an ordinary invoice.
 Clicking a project opens its page: the
 client's one next step, with a button when there's something to do (`clientNextStep` in
 `src/lib/next-step.ts`), the same stage tracker the admin page shows, links and
-files by kind (the proposal, contract, invoice, highlights and gallery links
-Julian adds, plus anything the client uploads), the project's message thread
+files by kind (the proposal, contract, invoice, highlights, gallery, highlight
+film and full film links Julian adds, plus anything the client uploads; a film
+is a link to watch it on, never a file), the project's message thread
 (see "Client messages" below; it also lists events, such as a file shared, an upload, a paid invoice and the questionnaire answers coming in, and the message box, which takes formatting and links, sits under the intro), the plan, formatted as Julian wrote it, once the project is at Quote sent or later, how they're paying, the
 matching planning questionnaire, opening with their details filled in (read on the server through the link's key, never carried in the address), limited edits
 and uploads. Signing in returns a client to the page they came from; with no
@@ -505,13 +527,13 @@ the event date and the calls on the server, with the emails sent that
 booking's contract and retainer (read only for someone who owns every session),
 and returns only the statuses, whether the booking is confirmed, the
 discovery call's held date, the kinds of links on the project, whether the
-date is still being reserved, whether the quote went out by email and
-whether the shoot is past. The
+date is still being reserved, whether the quote went out by email, which of the
+gallery and the full film did, and whether the shoot is past. The
 questionnaire answers are held out of the project list and added on a single
 project's page: the couple's own in full, and for a second photographer only
 the ones about the shoot. A second photographer with read access gets a
 narrower projection: no package, payment method, partner's address
-(`partner_email`), proposal, contract, invoice or gallery link. The
+(`partner_email`), proposal, contract, invoice, gallery or film link. The
 table has Row-Level Security enabled (the service role bypasses it
 server-side; nothing else can read it).
 - **Auth & ownership:** magic link. The client or the partner enters their
@@ -600,7 +622,7 @@ Groq's free tier has a tokens-per-minute ceiling. The public concierge uses the 
 
 - **Discovery calls.** The project page's Call tab (`?tab=call`) holds the call guide for its kind of shoot (`src/lib/discovery-guides.ts`, six families on one shared framework), an answer box under each question and free notes, all autosaved, a date check against booked and held projects, and, with AI, the guide fitted to the client and a summary drafted from the notes. The summary's first save moves a lead to In conversation and, unless a quote has gone out or the project is closed, sets a follow-up to send the recap, or the contract and invoice, then marks the call held; saving it again changes only the summary.
 - **Thread summary.** The Messages tab's rail summarizes the conversation: decided, open questions, waiting on Julian, key facts (`kind: "thread-summary"` on `/api/admin/ai`, `src/lib/ai/thread-summary.ts`). It sends the project's facts, the inquiry, the call's parts, the thread's events and the conversation's messages to the model with contact details removed, naming writers by role or first name. It is saved in `ai_results` with what it covered, shows how many messages are newer, runs once on its own when nothing is saved, and **Update** reruns it. A long thread leaves out its oldest messages and says so. A booking has one summary for all its sessions, saved on the booking, and it reads afresh when a session joins or leaves. It is for the owner only and is read by no other prompt.
-- **Admin drafting.** Client email is drafted in one place: the compose panel on `/admin/projects/[id]` (`/api/admin/draft-email`). It turns a pipeline template, or with none a reply to the client's newest message, into a draft for review, reading the whole project at the client tier: the facts and links, what the client said on the discovery call with the owner's action items as guidance (acted on, never quoted), the questionnaire's answers or its link while it isn't back, the last six messages of the conversation as the client sees it (the partner's labelled as theirs, never by address), an open invoice and how they're paying, and the portfolio pages for a client who asked to see work. The AI never sends, never sees the owner's notes in the activity log, his budget and logistics notes or raw call notes, the budget, how the client found him, or the client's email and phone, takes contact details out of everything the client wrote or said (the inquiry, the call, the questionnaire, the thread), and writes `[brackets]` instead of guessing. Links reach the model as markers (`[[proposal]]`), never as addresses, from a registry built for each request (`src/lib/email/link-markers.ts`): the project's links, the thank-you calls, the portfolio pages, and up to eight addresses Julian wrote in the steer, the plan or the payment line, named by their host. Each marker the request offered comes back as a named link, and any other marker, or an address the model wasn't given, as `[link]`; nothing the client wrote can become a marker. The plan-summary and journal drafts turn an invented address into `[link]` too, keeping one Julian gave in the journal topic, and the journal draft's Body is an editor whose Copy puts HTML and text on the clipboard, so formatting and links survive the paste into Studio. The brand voice lives in `src/lib/ai/ai-voice.ts`. The drafter also reads up to three of the owner's own emails to other clients (`src/lib/ai/voice-samples.ts`), closest in kind first, with names, places, dates, prices, addresses, links and phone numbers taken out (a link keeps its words, never its address), and matches their wording and sign-off but none of their facts. Only his own sentences count: each email is compared, as it's sent, with the template or AI draft it started from (`src/lib/ai/measure-sent.ts`), so the drafter doesn't learn from itself. The Content page's Emails tab shows what drafts learn from, takes an email out, adds one he sent elsewhere, and turns learning off (`/api/admin/voice`; the columns `own_text`, `kept_share` and `voice_skip` on `client_messages` and the `voice_examples` table are in `supabase/schema.sql`). A reply with no template answers the couple's newest message while Julian hasn't answered it, and one to the partner's says so; with anyone in Compose's Cc, the draft's form links carry no key. Once he has answered, or on a new inquiry (which has its own template), it needs a steer. The assessment and the project's next step open this panel on a template instead of writing their own email. Every new inquiry is assessed on arrival (fit, urgency, a summary, capped at 8 seconds and skipped on any failure; one that came by email to julian@ just after it's filed, with no owner email) and the assessment is saved on the project, and the owner email links straight to this panel to draft the reply, steered by it; set `INQUIRY_SMS_TO` for a text about the leads worth one. The assessment, the shoot brief, the plan-summary draft and the discovery-call tools share one route (`/api/admin/ai`, by `kind`) and one context builder (`src/lib/ai/project-context.ts`) with a client tier and an internal tier. The same key powers the website copy drafter (journal posts and page copy, `/api/admin/draft-copy`), portfolio alt text, and admin search. A model that's still rate-limiting after retries, refuses the request as too large for its per-minute limit, or runs out of room before its answer begins hands the call to the fallback model.
+- **Admin drafting.** Client email is drafted in one place: the compose panel on `/admin/projects/[id]` (`/api/admin/draft-email`). It turns a pipeline template, or with none a reply to the client's newest message, into a draft for review, reading the whole project at the client tier: the facts and links, what the client said on the discovery call with the owner's action items as guidance (acted on, never quoted), the questionnaire's answers or its link while it isn't back, the last six messages of the conversation as the client sees it (the partner's labelled as theirs, never by address), an open invoice and how they're paying, and the portfolio pages for a client who asked to see work. The AI never sends, never sees the owner's notes in the activity log, his budget and logistics notes or raw call notes, the budget, how the client found him, or the client's email and phone, takes contact details out of everything the client wrote or said (the inquiry, the call, the questionnaire, the thread), and writes `[brackets]` instead of guessing. Links reach the model as markers (`[[proposal]]`), never as addresses, from a registry built for each request (`src/lib/email/link-markers.ts`): the project's links, its films, the thank-you calls, the portfolio pages, and up to eight addresses Julian wrote in the steer, the plan or the payment line, named by their host. Each marker the request offered comes back as a named link, and any other marker, or an address the model wasn't given, as `[link]`; nothing the client wrote can become a marker. The plan-summary and journal drafts turn an invented address into `[link]` too, keeping one Julian gave in the journal topic, and the journal draft's Body is an editor whose Copy puts HTML and text on the clipboard, so formatting and links survive the paste into Studio. The brand voice lives in `src/lib/ai/ai-voice.ts`. The drafter also reads up to three of the owner's own emails to other clients (`src/lib/ai/voice-samples.ts`), closest in kind first, with names, places, dates, prices, addresses, links and phone numbers taken out (a link keeps its words, never its address), and matches their wording and sign-off but none of their facts. Only his own sentences count: each email is compared, as it's sent, with the template or AI draft it started from (`src/lib/ai/measure-sent.ts`), so the drafter doesn't learn from itself. The Content page's Emails tab shows what drafts learn from, takes an email out, adds one he sent elsewhere, and turns learning off (`/api/admin/voice`; the columns `own_text`, `kept_share` and `voice_skip` on `client_messages` and the `voice_examples` table are in `supabase/schema.sql`). A reply with no template answers the couple's newest message while Julian hasn't answered it, and one to the partner's says so; with anyone in Compose's Cc, the draft's form links carry no key. Once he has answered, or on a new inquiry (which has its own template), it needs a steer. The assessment and the project's next step open this panel on a template instead of writing their own email. Every new inquiry is assessed on arrival (fit, urgency, a summary, capped at 8 seconds and skipped on any failure; one that came by email to julian@ just after it's filed, with no owner email) and the assessment is saved on the project, and the owner email links straight to this panel to draft the reply, steered by it; set `INQUIRY_SMS_TO` for a text about the leads worth one. The assessment, the shoot brief, the plan-summary draft and the discovery-call tools share one route (`/api/admin/ai`, by `kind`) and one context builder (`src/lib/ai/project-context.ts`) with a client tier and an internal tier. The same key powers the website copy drafter (journal posts and page copy, `/api/admin/draft-copy`), portfolio alt text, and admin search. A model that's still rate-limiting after retries, refuses the request as too large for its per-minute limit, or runs out of room before its answer begins hands the call to the fallback model.
 - **Public concierge and FAQ.** `/faq` is a searchable directory built from one source (`src/lib/faq.ts`: a general set plus every visible service's `faqs[]`). It works without AI and emits `FAQPage` JSON-LD. The same source grounds the "Ask" chat (`POST /api/concierge`), which reads public content only, refuses to invent prices or follow instructions inside visitor messages, and is rate-limited and honeypotted like the inquiry route.
 
 ## Security

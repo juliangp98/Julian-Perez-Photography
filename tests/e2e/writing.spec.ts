@@ -50,6 +50,13 @@ const portalOf = (id: string) => `/portal/projects/${id}`;
 const tool = (scope: Page | Locator, name: string) =>
   formattingToolbar(scope).getByRole("button", { name, exact: true });
 const linkDialog = (page: Page, name: "Add a link" | "Edit link") => page.getByRole("dialog", { name, exact: true });
+// Selects the words just before the cursor, as Shift and the arrow key do. The
+// editor sees a changed selection a moment later, and a paste sent from a
+// script doesn't wait for it as a person's would.
+const selectBack = async (page: Page, words: string) => {
+  for (let i = 0; i < words.length; i++) await page.keyboard.press("Shift+ArrowLeft");
+  await page.waitForTimeout(50);
+};
 const composeToggle = (page: Page) => page.getByRole("button", { name: "Write email", exact: true });
 
 // The chat requests the fake AI took since `since` calls.
@@ -426,6 +433,95 @@ test.describe("with the test store", () => {
       await expect.poll(() => richText(box)).toBe("Pick this one, that one or the admin. Or javascript:alert(1) then");
       expect(await richLinks(box)).toEqual([]);
       expect(await rawHtml(box)).not.toMatch(/<a\b/);
+    });
+
+    test("an address pasted over one whole [blank] takes its place as a link, and over any other words makes them the link", async ({
+      adminRequest,
+      portalPage,
+    }) => {
+      const { page, box } = await portalBox(adminRequest, portalPage, "paste over blank");
+      const address = "https://files.example.com/t-abc123";
+      const shown = `<a href="${address}">${address}</a>`;
+      const blank = "[WeTransfer link]";
+
+      await writeRich(box, `Download it here: ${blank}`);
+      await selectBack(page, blank);
+      await pasteHtml(box, "", address);
+      await expect.poll(() => richHtml(box)).toBe(`<p>Download it here: ${shown}</p>`);
+      // The cursor is after the link, and typing stays out of it.
+      await page.keyboard.type(" today");
+      await expect.poll(() => richHtml(box)).toBe(`<p>Download it here: ${shown} today</p>`);
+
+      // A space selected with the blank stays where it was, and an address
+      // copied as a link from another page counts the same.
+      await writeRich(box, `Here: ${blank} today`);
+      for (let i = 0; i < "today".length; i++) await page.keyboard.press("ArrowLeft");
+      await selectBack(page, `${blank} `);
+      await pasteHtml(box, `<a href="${address}" target="_blank">${address}</a>`, address);
+      await expect.poll(() => richHtml(box)).toBe(`<p>Here: ${shown} today</p>`);
+
+      // One whose words were shortened by the page it came from shows and goes
+      // to the address behind them.
+      await writeRich(box, `Here: ${blank}`);
+      await selectBack(page, blank);
+      await pasteHtml(box, `<a href="${address}">https://files.example.com/t-ab…</a>`, "https://files.example.com/t-ab…");
+      await expect.poll(() => richHtml(box)).toBe(`<p>Here: ${shown}</p>`);
+
+      // Any other words become the link, and so does a blank with words beside it.
+      for (const words of ["our gallery", `here ${blank}`]) {
+        await writeRich(box, `See ${words}`);
+        await selectBack(page, words);
+        await pasteHtml(box, "", address);
+        await expect.poll(() => richHtml(box), words).toBe(`<p>See <a href="${address}">${words}</a></p>`);
+      }
+
+      // Words pasted over a blank are pasted as usual.
+      await writeRich(box, "Until [last day]");
+      await selectBack(page, "[last day]");
+      await pasteHtml(box, "", "December 1");
+      await expect.poll(() => richHtml(box)).toBe("<p>Until December 1</p>");
+    });
+
+    test("the link dialog opens with Words empty on one whole [blank], so the address takes its place", async ({
+      adminRequest,
+      portalPage,
+    }) => {
+      const { page, box } = await portalBox(adminRequest, portalPage, "link over blank");
+      const address = "https://files.example.com/t-abc123";
+      const shown = `<a href="${address}">${address}</a>`;
+      const blank = "[WeTransfer link]";
+      const added = linkDialog(page, "Add a link");
+
+      await writeRich(box, `Download it here: ${blank}`);
+      await selectBack(page, blank);
+      await page.keyboard.press("ControlOrMeta+k");
+      await expect(added.getByLabel("Words", { exact: true })).toHaveValue("");
+      // Cancel leaves the blank as it was, still selected for the button.
+      await added.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(added).toBeHidden();
+      expect(await richText(box)).toBe(`Download it here: ${blank}`);
+      await tool(page, "Link").click();
+      await expect(added.getByLabel("Words", { exact: true })).toHaveValue("");
+      await added.getByLabel("Address", { exact: true }).fill(address);
+      await added.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(added).toBeHidden();
+      await expect.poll(() => richHtml(box)).toBe(`<p>Download it here: ${shown}</p>`);
+
+      // A blank that is already a link's words is put right the same way.
+      await writeRich(box, "Watch ");
+      await page.keyboard.press("ControlOrMeta+k");
+      await added.getByLabel("Address", { exact: true }).fill(address);
+      await added.getByLabel("Words", { exact: true }).fill(blank);
+      await added.getByRole("button", { name: "Save", exact: true }).click();
+      await expect.poll(() => richLinks(box)).toEqual([{ words: blank, href: address }]);
+      await box.locator("a").click();
+      await page.keyboard.press("ControlOrMeta+k");
+      const editing = linkDialog(page, "Edit link");
+      await expect(editing.getByLabel("Address", { exact: true })).toHaveValue(address);
+      await expect(editing.getByLabel("Words", { exact: true })).toHaveValue("");
+      await editing.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(editing).toBeHidden();
+      await expect.poll(() => richHtml(box)).toBe(`<p>Watch ${shown}</p>`);
     });
 
     test('"example.com" and "name@example.com" in the link dialog become https://example.com and mailto:name@example.com, with the words as typed', async ({
