@@ -69,10 +69,10 @@ export function plainAddress(value: string): boolean {
 // envelope names, so the address read here is the one the sender's domain
 // was checked for. All of these hold:
 //   - the line isn't JSON text (a header Resend passed on as a list);
-//   - exactly one "@" stands outside its quoted strings and comments
-//     (oneMailbox), both as it arrived and once its encoded words are
-//     decoded (an encoded '"' or "(" can open a quote or comment that hides
-//     an address in one form and not the other);
+//   - exactly one "@" stands outside its quoted strings and comments, the
+//     one in the address it ends with (oneMailbox), both as it arrived and
+//     once its encoded words are decoded (an encoded '"' or "(" can open a
+//     quote or comment that hides an address in one form and not the other);
 //   - every address in its display name or a comment is that same mailbox,
 //     in any case ('"a@x" <a@x>' is one sender, 'Avery (a@old.x) <a@x>'
 //     isn't);
@@ -685,15 +685,19 @@ export function plainFromLine(value: string): boolean {
   return opens === 1 && closes === 1 && /<[^<>]+>\s*$/.test(value);
 }
 
-// Whether a From line names a single mailbox, counting the "@"s outside its
-// quoted display name and comments: '"avery@outlook.com" <avery@outlook.com>'
-// is one, 'a@x.test, b@y.test' two. One of singleSender's checks.
+// Whether a From line names a single mailbox, the one it ends with, by the
+// "@"s outside its quoted display name and comments:
+// '"avery@outlook.com" <avery@outlook.com>' is one, 'a@x.test, b@y.test' two.
+// The one "@" has to be the line's last: in 'x @evil.test ( <a@x.test>' the
+// open comment swallows the address the line ends with, and the one left
+// standing is another's. A mail parser may read no address there at all, so
+// this doesn't lean on one. One of singleSender's checks.
 function oneMailbox(value: string): boolean {
-  let ats = 0;
-  walkBare(value, (ch) => {
-    if (ch === "@") ats++;
+  const found: number[] = [];
+  walkBare(value, (ch, at) => {
+    if (ch === "@") found.push(at);
   });
-  return ats === 1;
+  return found.length === 1 && found[0] === value.lastIndexOf("@");
 }
 
 // A parsed message's headers (in order, repeats kept) as the record the

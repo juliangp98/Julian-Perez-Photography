@@ -70,13 +70,12 @@ export async function storePdf(opts: {
   return result.url;
 }
 
-// A stored file as the file route serves it: its bytes as they arrive, the
-// type storage holds for it, and its length in bytes when storage gives the
-// length of what the stream carries (null otherwise).
+// A stored file as the file route serves it: its bytes as they arrive and the
+// type storage holds for it. Its length isn't kept: Next leaves
+// Content-Length off every answer a route builds.
 export type StoredFile = {
   stream: ReadableStream<Uint8Array>;
   contentType: string | null;
-  size: number | null;
 };
 
 // Where a stored file's bytes are read: its own address, or, when
@@ -112,15 +111,9 @@ export async function readStoredFile(url: string): Promise<StoredFile | null> {
     if (res.status === 404) return null;
     throw new Error(`Storage answered ${res.status} to a file read.`);
   }
-  // Node's fetch decodes a compressed body but keeps the compressed length, so
-  // a length is passed on only for a body sent as it is stored.
-  const length = res.headers.get("content-length");
-  const size =
-    !res.headers.get("content-encoding") && length && /^\d+$/.test(length) ? Number(length) : null;
   return {
     stream: res.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() }),
     contentType: res.headers.get("content-type"),
-    size,
   };
 }
 

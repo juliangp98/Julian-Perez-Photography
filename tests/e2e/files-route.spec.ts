@@ -776,7 +776,6 @@ test.describe("who opens a project's files", () => {
       expect(res.headers(), file.contentType).toMatchObject({
         "content-type": type,
         "content-disposition": disposition,
-        "content-length": String(file.bytes.length),
         "cache-control": "private, no-store",
         "x-content-type-options": "nosniff",
         "x-robots-tag": "noindex, nofollow",
