@@ -38,12 +38,13 @@ import { createHash } from "node:crypto";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
 import type { BookingMoney, BookingSession, BookingView } from "@/lib/bookings";
+import { bundleNamed, bundleSessionNames, matchSessions, type BundleDefinition } from "@/lib/bundles";
 import { paidCents, paidUnpriced, paymentOrder } from "@/lib/booking-money";
 import { paymentLine, typedText } from "@/lib/email/money-tokens";
 import { formatDollars } from "@/lib/money";
 import type { ProjectAddOn } from "@/lib/add-ons";
 import { askedPeople, conversation, isConversation, type PeopleFor } from "@/lib/message-visibility";
-import { daysUntil, formatEventDate } from "@/lib/field-format";
+import { daysUntil, formatEventDate, listOf } from "@/lib/field-format";
 import { firstName, projectDisplayName, serviceNoun, sessionName, sessionNames } from "@/lib/project-name";
 import { personFor, projectPeople } from "@/lib/project-people";
 import { formatReferral } from "@/lib/referral";
@@ -59,11 +60,29 @@ export type ContextTier = "client" | "internal";
 // asked one (a booking read's `sessions`, the pair-checked ones,
 // src/lib/booking-thread.ts), in session order, each named as the booking
 // names it (sessionNames over all its sessions, so the numbering matches the
-// owner's switcher and the couple's sections).
+// owner's switcher and the couple's sections). When the booking is for a
+// bundle, `bundle` is that bundle with its sessions as they were booked.
 export type PromptBooking = {
   label: string;
   sessions: { id: string; name: string; eventDate?: string; status?: string }[];
+  bundle?: Pick<BundleDefinition, "name" | "sessions">;
 };
+
+// The bundle a booking is for, a session swapped to another package going by
+// that one, or undefined when its package isn't a bundle. One with no session
+// in the booking keeps the bundle's own.
+function bookedBundle(view: Pick<BookingView, "booking" | "sessions">): PromptBooking["bundle"] {
+  const bundle = bundleNamed(view.booking.money?.packageName);
+  if (!bundle) return undefined;
+  const booked = matchSessions(bundle, view.sessions);
+  return {
+    name: bundle.name,
+    sessions: bundle.sessions.map((planned) => {
+      const at = booked.findIndex((m) => m.planned === planned);
+      return (at < 0 ? undefined : booked.splice(at, 1)[0].real) ?? planned;
+    }),
+  };
+}
 
 // The booking a prompt names, from the owner's read of it (bookingOf) and the
 // sessions a thread read took in. Undefined for a one-off, and unless two or
@@ -78,7 +97,19 @@ export function promptBooking<S extends BookingSession>(
   const sessions = view.sessions
     .filter((s) => read.includes(s.id))
     .map((s) => ({ id: s.id, name: names.get(s.id) ?? sessionName(s), eventDate: s.eventDate, status: s.status }));
-  return sessions.length > 1 ? { label: view.booking.label, sessions } : undefined;
+  if (sessions.length < 2) return undefined;
+  const bundle = bookedBundle(view);
+  return { label: view.booking.label, sessions, ...(bundle ? { bundle } : {}) };
+}
+
+// The project's package as a fact names it: a bundle with its sessions
+// ("Maternity + Newborn, a bundle of Signature maternity session and Newborn
+// In-Home session"), as they were booked when the booking is for that bundle.
+function packageFact(name: string, booking: PromptBooking | undefined): string {
+  const named = bundleNamed(name);
+  if (!named) return name;
+  const bundle = booking?.bundle?.name === named.name ? booking.bundle : named;
+  return `${bundle.name}, a bundle of ${listOf(bundleSessionNames(bundle))}`;
 }
 
 // The facts' line naming a booking's sessions: "Sessions in <label>: <name>,
@@ -189,7 +220,7 @@ export function projectFacts(
       : "Event date: not provided",
     `Venue / location: ${venue != null ? theirs(venue) : "not provided"}`,
     record.guestCount != null && `Guest count: ${record.guestCount}`,
-    record.package && `Package: ${record.package}`,
+    record.package && `Package: ${packageFact(record.package, booking)}`,
     withAddOns && addOnsFact(record.addOns),
     tier === "client"
       ? record.status &&

@@ -91,7 +91,9 @@
 //   - categoryUmbrella → `/`, `/services`, `/portfolio`, `/questionnaire`,
 //                        `/sitemap.xml`
 //   - serviceCategory  → `/`, `/services`, `/questionnaire`, `/sitemap.xml`,
-//                        + `/services/<slug>`, `/questionnaire/<slug>`
+//                        + `/services/<slug>`, `/questionnaire/<slug>`, and
+//                        the pages of the services it shares a bundle with,
+//                        whose cards show its packages' prices
 //   - portfolioCategory→ `/`, `/portfolio`, `/sitemap.xml`,
 //                        + `/portfolio/<slug>`
 //   - journalPost      → `/` (featured-post section on home), `/journal`,
@@ -108,6 +110,7 @@ export const runtime = "nodejs";
 import { NextResponse } from "next/server";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { isValidSignature, SIGNATURE_HEADER_NAME } from "@sanity/webhook";
+import { servicesSharingBundles } from "@/lib/bundles";
 
 // Doc types accepted for revalidation — mirrors the filter set on the
 // Sanity side but also acts as a defensive allowlist: a typo in the
@@ -155,7 +158,7 @@ function pathsForType(type: string, slug?: string): string[] {
         "/questionnaire",
         "/sitemap.xml",
         ...(slug
-          ? [`/services/${slug}`, `/questionnaire/${slug}`]
+          ? [`/services/${slug}`, `/questionnaire/${slug}`, ...servicesSharingBundles(slug).map((s) => `/services/${s}`)]
           : []),
       ];
     case "portfolioCategory":

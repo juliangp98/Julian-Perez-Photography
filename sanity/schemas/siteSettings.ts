@@ -11,6 +11,12 @@
 // field) still renders the page.
 
 import { defineField, defineType } from "sanity";
+import {
+  STUDIO_BUNDLES,
+  studioField,
+  studioPriceNote,
+  studioPriceRefusal,
+} from "../../src/lib/bundles";
 
 // Re-usable fieldset for the four Square booking links under `calls`.
 // Inlined rather than promoted to its own document because the tuple is
@@ -157,6 +163,44 @@ export const siteSettings = defineType({
         defineField({ name: "venmo", title: "Venmo", type: "text", rows: 2 }),
         defineField({ name: "applePay", title: "Apple Pay", type: "text", rows: 2 }),
       ],
+    }),
+    // One part for each bundle this document prices, built from the
+    // definitions in src/lib/bundles.ts, which also hold what each box falls
+    // back on and what a price is refused or noted for.
+    defineField({
+      name: "bundles",
+      title: "Bundles",
+      description:
+        "The price and one-line description of each bundle on the site. An empty box uses the one shown in gray. The First Year Bundle isn't here: its price is on its package, on the Newborn page. If a page's FAQs name a bundle's price, change them too. The Collections tab on the hub's Content page lists any that don't match.",
+      type: "object",
+      fields: STUDIO_BUNDLES.map((bundle) =>
+        defineField({
+          name: studioField(bundle.id),
+          title: bundle.name,
+          type: "object",
+          fields: [
+            defineField({
+              name: "price",
+              title: "Price, in whole dollars",
+              description:
+                "Payments work themselves out from this price. Square's 'Bundle: ...' item doesn't change by itself, so change its price and payments there too.",
+              type: "number",
+              placeholder: String(bundle.price),
+              validation: (r) => [
+                r.custom((price) => studioPriceRefusal(price) ?? true),
+                r.custom((price) => studioPriceNote(price, bundle.sessions.length) ?? true).warning(),
+              ],
+            }),
+            defineField({
+              name: "description",
+              title: "One-line description",
+              description: "Shown under the bundle's name on its card.",
+              type: "string",
+              placeholder: bundle.description,
+            }),
+          ],
+        }),
+      ),
     }),
     defineField({
       name: "social",

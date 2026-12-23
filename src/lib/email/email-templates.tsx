@@ -185,6 +185,8 @@ type InquiryData = {
   email: string;
   phone?: string;
   service: string;
+  // The bundle asked about, by its name.
+  bundle?: string;
   eventDate?: string;
   location?: string;
   budget?: string;
@@ -240,6 +242,7 @@ export function InquiryEmailTemplate({
     ["Email", data.email],
     ["Phone", data.phone],
     ["Service", serviceName],
+    ["Bundle", data.bundle],
     ["Date", formatEventDate(data.eventDate) || data.eventDate],
     ["Location", data.location],
     ["Budget", data.budget],

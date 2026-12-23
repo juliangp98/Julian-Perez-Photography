@@ -9,9 +9,14 @@
 // rewritten by an unrelated save. A save the route refuses (a client email
 // that is another person's address on the project or the studio's own, or a
 // plan it can't keep) saves nothing, and its reason shows under Save changes.
-// Who else gets the emails is the people card's (AdminPeople). The client's
-// email is sent only when it changed, so a save from an older copy of the
-// page never writes back an address changed since.
+// Who else gets the emails is the people card's (AdminPeople). Only the fields
+// changed here are sent, and one left as it was follows the page
+// (useSavedFields), so a save from an older copy of the page never writes back
+// an address changed since, or the package, the date and the name that
+// starting a bundle in the booking card wrote.
+//
+// On a project in no booking, the Package list also offers the bundles that
+// include its service (`bundles`), after the service's own packages.
 //
 // On a session of a booking (`booking`), the Package list also offers
 // "Included in <package>" for each package on the booking's other sessions,
@@ -72,6 +77,7 @@ export default function AdminProjectEditForm({
   namePlaceholder,
   aiEnabled = false,
   booking,
+  bundles = [],
 }: {
   id: string;
   initial: Initial;
@@ -83,6 +89,9 @@ export default function AdminProjectEditForm({
   // On a session of a booking: its name, and the packages its other
   // sessions hold, which this one can be included in.
   booking?: { label: string; included: string[] };
+  // On a project in none: each bundle the site offers, with the services whose
+  // list it joins (not one it's a package of already).
+  bundles?: { name: string; services: string[] }[];
 }) {
   const router = useRouter();
   // A stored date that doesn't fit the native picker (legacy free text) falls
@@ -90,7 +99,7 @@ export default function AdminProjectEditForm({
   const isoEventDate = eventDay(initial.eventDate);
   const eventDateUnparseable =
     !!(initial.eventDate ?? "").trim() && !isoEventDate;
-  const [v, setV] = useState({
+  const form = useSavedFields({
     projectName: initial.projectName ?? "",
     clientName: initial.clientName ?? "",
     email: initial.email ?? "",
@@ -105,6 +114,10 @@ export default function AdminProjectEditForm({
     guestCount: initial.guestCount != null ? String(initial.guestCount) : "",
     budget: initial.budget ?? "",
   });
+  const v = form.fields;
+  // An edit still in words keeps the text box, so it can be seen, when the
+  // saved date becomes a day meanwhile.
+  const dateInWords = eventDateUnparseable || (!!v.eventDate.trim() && !eventDay(v.eventDate));
   // How they'll pay follows the page and goes only when it's changed here:
   // the booking's panel saves it for every session (BookingMoney), which a
   // form open since before then must not undo.
@@ -125,9 +138,9 @@ export default function AdminProjectEditForm({
     "idle" | "drafting" | "drafted" | "error"
   >("idle");
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setV((prev) => ({ ...prev, [k]: e.target.value }));
+    form.set({ [k]: e.target.value });
   const setStr = (k: keyof typeof v) => (val: string) =>
-    setV((prev) => ({ ...prev, [k]: val }));
+    form.set({ [k]: val });
 
   // Draft the client-facing plan summary with AI, into the editable field.
   async function draftPlan() {
@@ -160,16 +173,17 @@ export default function AdminProjectEditForm({
   // Changing the service clears a package that doesn't belong to the new
   // service, so the package selection can never contradict the service.
   function setService(serviceType: string) {
-    setV((prev) => {
-      const svc = services.find((s) => s.slug === serviceType);
-      const keepPackage = !!svc?.packages.some((p) => p.name === prev.package);
-      return { ...prev, serviceType, package: keepPackage ? prev.package : "" };
-    });
+    const svc = services.find((s) => s.slug === serviceType);
+    const keepPackage = !!svc?.packages.some((p) => p.name === v.package);
+    form.set({ serviceType, package: keepPackage ? v.package : "" });
   }
 
   // Packages offered by the currently-selected service drive the package list.
   const currentService = services.find((s) => s.slug === v.serviceType);
-  const packageOptions = currentService?.packages ?? [];
+  const packageOptions = [
+    ...(currentService?.packages ?? []).map((p) => p.name),
+    ...(booking ? [] : bundles.filter((b) => b.services.includes(v.serviceType)).map((b) => b.name)),
+  ];
   // On a booking, the packages this session can be included in, keeping one
   // it names that no session holds now, so saving it unchanged still works.
   const includedOptions = [
@@ -183,20 +197,24 @@ export default function AdminProjectEditForm({
   // One list for both kinds: the service's own packages by name, an included
   // one by INCLUDED and its name.
   function setPackage(value: string) {
-    setV((prev) =>
+    form.set(
       value.startsWith(INCLUDED)
-        ? { ...prev, package: "", includedIn: value.slice(INCLUDED.length) }
-        : { ...prev, package: value, includedIn: "" },
+        ? { package: "", includedIn: value.slice(INCLUDED.length) }
+        : { package: value, includedIn: "" },
     );
   }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const { email, includedIn, ...rest } = v;
+    const { email, includedIn, guestCount, ...rest } = form.changed;
     const paying = booking ? {} : method.changed;
+    // The package and what the session is included in are one choice, so they
+    // go together.
+    const packageChanged = rest.package !== undefined || includedIn !== undefined;
     // The email goes only when it changed. On a booking it changes on every
     // session, so that's said first.
-    const emailChanged = email.trim().toLowerCase() !== (initial.email ?? "").trim().toLowerCase();
+    const emailChanged =
+      email !== undefined && email.trim().toLowerCase() !== (initial.email ?? "").trim().toLowerCase();
     if (
       emailChanged &&
       booking &&
@@ -218,8 +236,9 @@ export default function AdminProjectEditForm({
             ...rest,
             ...paying,
             ...(emailChanged ? { email } : {}),
-            ...(sendsIncluded ? { includedIn } : {}),
-            guestCount: v.guestCount === "" ? undefined : Number(v.guestCount),
+            ...(packageChanged ? { package: v.package } : {}),
+            ...(packageChanged && sendsIncluded ? { includedIn: v.includedIn } : {}),
+            ...(guestCount ? { guestCount: Number(guestCount) } : {}),
             locations: locations.filter((l) => l.label || l.address || l.notes),
             ...(sentPlan !== undefined ? { planSummaryHtml: sentPlan } : {}),
           },
@@ -237,6 +256,7 @@ export default function AdminProjectEditForm({
       }
       if (!res.ok) throw new Error("save failed");
       if (sentPlan !== undefined) setPlanBase(sentPlan);
+      form.settle(v);
       method.settle(paying);
       setStatus("saved");
       router.refresh();
@@ -313,15 +333,13 @@ export default function AdminProjectEditForm({
               }
               clearable
               options={[
-                ...packageOptions.map((p) => p.name),
-                // Preserve an existing package that isn't in the service's list.
-                ...(v.package && !packageOptions.some((p) => p.name === v.package)
-                  ? [v.package]
-                  : []),
+                ...packageOptions,
+                // Preserve an existing package that isn't in the list.
+                ...(v.package && !packageOptions.includes(v.package) ? [v.package] : []),
                 ...includedOptions.map((name) => ({ value: `${INCLUDED}${name}`, label: `Included in ${name}` })),
               ]}
             />
-            {eventDateUnparseable ? (
+            {dateInWords ? (
               <TextField
                 id="a-date"
                 label="Event date"

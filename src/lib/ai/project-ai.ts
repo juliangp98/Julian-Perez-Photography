@@ -20,6 +20,7 @@ import {
   projectFacts,
   withoutContacts,
 } from "@/lib/ai/project-context";
+import { bundleFacts, bundleNamed, type Bundle } from "@/lib/bundles";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
 import { projectPeople } from "@/lib/project-people";
@@ -56,6 +57,7 @@ export function assessProjectInquiry(record: ClientRecordFull): Promise<InquiryT
   if (!record.inquiryMessage?.trim()) return Promise.resolve(null);
   return assessInquiry({
     serviceType: record.serviceType,
+    projectBundle: bundleNamed(record.package),
     clientName: record.clientName,
     eventDate: record.eventDate,
     budget: record.budget,
@@ -217,11 +219,13 @@ const GUIDE_SYSTEM_PROMPT = [
 ].join("\n");
 
 // The guide fitted to this client, or null without AI. Built from the
-// internal tier: only Julian reads it.
+// internal tier: only Julian reads it. `bundles` are the ones offered beside
+// the service's collections.
 export async function buildCallGuide(
   record: ClientRecordFull,
   messages: ClientMessage[],
   service: ServiceCategory | undefined,
+  bundles: readonly Bundle[],
 ): Promise<CallGuideTailoring | null> {
   const guide = discoveryGuide(record.serviceType);
   const triage = record.aiResults?.triage?.result;
@@ -246,6 +250,9 @@ export async function buildCallGuide(
       "His collections for this service:",
       collectionLines(service && pricesFor(service, record.createdAt)),
       "",
+      ...(bundles.length
+        ? ["His bundles that include this service:", ...bundles.map((b) => `- ${bundleFacts(b)}`), ""]
+        : []),
       "The sections of his general guide (id: title, then its questions):",
       guide.sections
         .map((sec) => `${sec.id}: ${sec.title}${sec.questions?.length ? `\n${sec.questions.map((q) => `  - ${q.ask}`).join("\n")}` : ""}`)
@@ -309,17 +316,19 @@ const SUMMARY_SYSTEM_PROMPT = [
   '  "priorities": "what they want from the photos: style, must-haves, coverage, add-ons",',
   '  "logistics": "budget and logistics he noted: budget range, travel, scheduling, open questions",',
   '  "actions": "his to-do list after the call, as bullet lines",',
-  '  "updates": { "guestCount": number or null, "eventDate": "YYYY-MM-DD" or null, "venue": "name" or null, "package": "one of his collection names" or null }',
+  '  "updates": { "guestCount": number or null, "eventDate": "YYYY-MM-DD" or null, "venue": "name" or null, "package": "one of his collection or bundle names" or null }',
   "}",
   "",
   "Fill an update only when the notes clearly state it and it differs from the facts; otherwise null. Leave a part as an empty string when the notes say nothing about it.",
 ].join("\n");
 
 // The call written up from the owner's notes, or null without AI or without
-// notes. Suggested updates are checked against the service's collections.
+// notes. A suggested package is one of the service's collections or of
+// `bundles`, the ones offered beside them.
 export async function summarizeCall(
   record: ClientRecordFull,
   service: ServiceCategory | undefined,
+  bundles: readonly Bundle[],
 ): Promise<DraftedCallSummary | null> {
   const call: CallNotes = record.calls?.discovery ?? {};
   const answers = call.answers ?? {};
@@ -355,6 +364,7 @@ export async function summarizeCall(
       factLines(projectFacts(record, "internal")),
       "",
       `His collections: ${service?.packages.map((p) => p.name).join(", ") || "(none listed)"}`,
+      ...(bundles.length ? [`His bundles: ${bundles.map((b) => b.name).join(", ")}`] : []),
       "",
       "His notes from the call:",
       withoutContacts(notes),
@@ -371,7 +381,7 @@ export async function summarizeCall(
   const valid = summarySchema.safeParse(json);
   if (!valid.success) throw new AiParseError("Call summary", answerProblem(json, valid.error));
   const { updates: u, ...summary } = valid.data;
-  const packageNames = new Set(service?.packages.map((p) => p.name) ?? []);
+  const packageNames = new Set([...(service?.packages ?? []), ...bundles].map((p) => p.name));
   const venue = record.locations?.[0]?.label || record.locations?.[0]?.address;
   const updates: DraftedCallSummary["updates"] = {};
   if (u.guestCount != null && u.guestCount !== record.guestCount) updates.guestCount = u.guestCount;

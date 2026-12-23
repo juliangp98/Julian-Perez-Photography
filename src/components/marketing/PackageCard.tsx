@@ -1,6 +1,9 @@
+import type { ReactNode } from "react";
 import type { Package } from "@/lib/types";
 
-export default function PackageCard({ pkg }: { pkg: Package }) {
+// A package or a bundle on a service page. `action` is a link at the card's
+// foot, which the bundles have ("Ask about this bundle").
+export default function PackageCard({ pkg, action }: { pkg: Package; action?: ReactNode }) {
   return (
     <div
       className={`rounded-lg border p-6 flex flex-col ${
@@ -60,6 +63,7 @@ export default function PackageCard({ pkg }: { pkg: Package }) {
           {pkg.honestyNote}
         </div>
       )}
+      {action && <div className="mt-6">{action}</div>}
     </div>
   );
 }

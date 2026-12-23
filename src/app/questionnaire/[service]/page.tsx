@@ -70,7 +70,7 @@ export default async function QuestionnairePage({
   // A project's form names the prices the project began under, whether or not
   // its link has the key, and a form with no project the ones for today.
   const form = formAtPrices(booking ? bookingSessionForm(q) : q, createdAt ?? new Date().toISOString());
-  // The booking form never shows the package, but the session's stored one
+  // The booking form never shows the package, but the session's real one
   // still decides which sections it shows, as the submit checks them.
   const prefill: Record<string, string | string[]> = { ...known, ...(booking?.package ? { package: booking.package } : {}) };
   const fileFields = new Set(q.sections.flatMap((s) => s.fields.filter((f) => f.type === "file").map((f) => f.id)));

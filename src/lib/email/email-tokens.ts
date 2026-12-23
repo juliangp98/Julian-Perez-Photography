@@ -3,7 +3,9 @@ import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
 import { planningCallFor, projectLinks } from "@/lib/project-links";
 import { formKey } from "@/lib/form-key";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
+import { getBundles } from "@/lib/bundle-catalog";
 import { getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
+import { BUNDLE_RETAINER_PERCENT, bundleNamed, realPackage } from "@/lib/bundles";
 import { questionnaireOutstanding } from "@/lib/next-step";
 import { sampleGalleryFor, serviceUrl } from "@/lib/services-data";
 import { emailMoney, moneyTokens } from "@/lib/email/money-tokens";
@@ -46,7 +48,8 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // contract, payments and terms the email may name, whose review session the
 // asks go by, and `pay` the id of the invoice or the booking's payment it was
 // opened for. What each of those makes of the contract, the package and the
-// payment is in money-tokens.ts.
+// payment is in money-tokens.ts. A package that is a bundle is quoted at the
+// bundle's price today, whenever the project began.
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
@@ -57,10 +60,11 @@ export async function emailTokens(
     pay,
   }: { keyed?: boolean; sent: Sent; booking?: BookingView | null; pay?: string },
 ): Promise<Record<EmailToken, string | undefined>> {
-  const [settings, catalog, portfolios] = await Promise.all([
+  const [settings, catalog, portfolios, bundles] = await Promise.all([
     getSiteSettings(),
     getServices(),
     getVisiblePortfolios(),
+    getBundles(),
   ]);
   // At the prices the project began under, so a price change never reaches a
   // client who was already quoted.
@@ -69,6 +73,9 @@ export async function emailTokens(
   const today = studioToday();
   const links = projectLinks(record, origin, keyed ? { formKey: formKey(record.id) } : {});
   const money = emailMoney(record, booking, { pay, today });
+  // A bundle's retainer is its own, whatever the service's is.
+  const quotesBundle = !!bundleNamed(money.quotesBooking ? money.money?.packageName : record.package);
+  const retainerPercent = quotesBundle ? BUNDLE_RETAINER_PERCENT : service?.retainerPercent;
   // Only a hold that's running: the one a template would start depends on the
   // template (holdUntilFor in send-effects.ts), so Compose and the drafter add it.
   const hold = heldUntil(record, undefined, today);
@@ -101,15 +108,19 @@ export async function emailTokens(
     // The contract, the payment the email names, the package (the
     // project's own, as its service offers it, or the booking's), the add-ons
     // beside it and what a booking has still to come.
-    ...moneyTokens(record, booking, money, { origin, services, retainerPercent: service?.retainerPercent }),
+    ...moneyTokens(record, booking, money, {
+      origin,
+      services,
+      bundles: bundles.offered,
+      retainerPercent,
+    }),
     // Booking terms: a gallery of the work (Studio's sample gallery, else the
     // service's portfolio page), the retainer, and the date hold that's running.
     sampleGalleryUrl: sampleGalleryFor(service, portfolios),
     // The service's own page, where its packages and prices are. Not for a
     // project that keeps earlier ones, which would then be quoted both.
     packagesUrl: service && !service.hidden && !repriced ? serviceUrl(service.slug) : undefined,
-    retainerPercent:
-      service?.retainerPercent != null ? String(service.retainerPercent) : undefined,
+    retainerPercent: retainerPercent != null ? String(retainerPercent) : undefined,
     holdUntil: hold ? formatHumanDate(hold.until) : undefined,
     // How this client is paying, and the how-to-pay line for that method
     // while the email has a payment to name (an optional line otherwise left
@@ -134,10 +145,15 @@ export async function emailTokens(
     // film, the planning call otherwise.
     planningCallUrl: planningCallFor(record.serviceType, settings.calls).url || undefined,
     // The session prep email's whole line, left out for a service with no
-    // tips. A surprise proposal's own go only in an email to the client alone,
-    // so Compose swaps the line when the Cc changes (swapOutfitTips).
+    // tips. In a bundle's booking the tips go by what this session really is,
+    // since its package names the whole bundle or nothing (realPackage). A
+    // surprise proposal's own go only in an email to the client alone, so
+    // Compose swaps the line when the Cc changes (swapOutfitTips).
     whatToWear: outfitLine(record.serviceType, {
-      packageName: record.package,
+      packageName: realPackage(
+        record,
+        booking && { packageName: booking.booking.money?.packageName, sessions: booking.sessions },
+      ),
       alone: keyed && !record.partnerEmail?.trim(),
     }),
   };

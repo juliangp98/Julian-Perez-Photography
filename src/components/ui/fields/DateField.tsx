@@ -20,6 +20,18 @@ const CALENDAR_THEME = {
     "color-mix(in srgb, var(--accent) 12%, white)",
 } as React.CSSProperties;
 
+// Whether a date box holds text that isn't a date yet. A DateField reads as
+// empty until it is one, so without this a slip while typing would clear the
+// saved day. The box says what's wrong once it's left, so it's left and
+// focused again.
+export function halfTyped(form: HTMLFormElement, id: string, value: string): boolean {
+  const box = form.elements.namedItem(id);
+  if (value || !(box instanceof HTMLInputElement) || !box.value.trim()) return false;
+  box.blur();
+  box.focus();
+  return true;
+}
+
 export default function DateField({
   id,
   name,

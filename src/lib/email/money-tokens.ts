@@ -24,6 +24,7 @@ import {
   type BookingSession,
   type BookingView,
 } from "../bookings";
+import { bundleInclusions, bundleNamed, matchSessions, type Bundle, type BundleDefinition } from "../bundles";
 import { formatHumanDate } from "../field-format";
 import { FOR_WHOLE_BOOKING } from "../labels";
 import { formatDollars } from "../money";
@@ -69,9 +70,13 @@ const servicesOf = (sessions: readonly BookingSession[]) => [...new Set(sessions
 
 // The session's package is the booking's: the names match, and every session
 // holding that name is of one service (two services can each offer a
-// "Premium").
+// "Premium"). In a bundle's booking so is each of the bundle's sessions, one
+// swapped to another package too, since the bundle's price is for it.
 function holdsBookingPackage(session: BookingSession, name: string | undefined, sessions: readonly BookingSession[]) {
-  return !!name && session.package?.trim() === name.trim() && servicesOf(holding(name, sessions)).length === 1;
+  if (!name) return false;
+  if (session.package?.trim() === name.trim() && servicesOf(holding(name, sessions)).length === 1) return true;
+  const bundle = bundleNamed(name);
+  return !!bundle && matchSessions(bundle, sessions).some((m) => !!m.planned && m.session.id === session.id);
 }
 
 // A lead added to a booking already under way, whose package isn't the
@@ -205,9 +210,9 @@ export function retainerFact({ paper, payment }: EmailMoney, percent?: string): 
 const priceOf = (pkg: Package) =>
   [pkg.price, pkg.priceNote && pkg.priceNote[0].toLowerCase() + pkg.priceNote.slice(1)].filter(Boolean).join(", ");
 
-const inclusionsOf = (pkg?: Package) => pkg?.inclusions.map((i) => `- ${i}`).join("\n");
+const listed = (inclusions?: readonly string[]) => inclusions?.map((i) => `- ${i}`).join("\n");
 
-type OfferedBy = Pick<ServiceCategory, "slug" | "packages">;
+type OfferedBy = Pick<ServiceCategory, "slug" | "packages" | "addOns">;
 
 // What the booking's package includes, as one service offers it: the service
 // whose sessions hold a package of that name or, when none does, the one
@@ -217,7 +222,25 @@ function bookingInclusions(name: string, sessions: readonly BookingSession[], se
     services.find((s) => s.slug === slug)?.packages.find((p) => p.name.trim() === name.trim());
   const holders = servicesOf(holding(name, sessions));
   const from = holders.length ? holders : servicesOf(sessions).filter(offered);
-  return from.length === 1 ? inclusionsOf(offered(from[0])) : undefined;
+  return from.length === 1 ? listed(offered(from[0])?.inclusions) : undefined;
+}
+
+// The package tokens of a bundle that isn't one of the session's service's
+// own packages: its proper name, its price today and a line for each of its
+// sessions, never with that session's price alone. In a booking (`booked`), a
+// session swapped to another package is described by that one. A bundle that
+// can't be described now has its name alone.
+function bundleTokens(
+  { id, name }: BundleDefinition,
+  bundles: readonly Bundle[],
+  booked?: Parameters<typeof bundleInclusions>[1],
+) {
+  const bundle = bundles.find((b) => b.id === id);
+  return {
+    packageName: name,
+    packagePrice: amount(bundle?.priceCents),
+    packageInclusions: bundle && listed(bundleInclusions(bundle, booked)),
+  };
 }
 
 export type MoneyToken = Extract<
@@ -237,10 +260,13 @@ export type MoneyToken = Extract<
 >;
 
 // The money tokens of an email from this session, by emailMoney's answer for
-// it. `services` is the catalog with hidden services in it, `retainerPercent`
-// the session's service's, and `origin` goes in front of a stored file's
-// address. A token with no value stays in brackets and blocks the send, or
-// leaves its paragraph out (OPTIONAL_PARAGRAPH_TOKENS in email-pipeline.ts):
+// it. `services` is the catalog with hidden services in it, `bundles` the ones
+// offered today (getBundles in src/lib/bundle-catalog.ts), `retainerPercent` the
+// session's service's, and `origin` goes in front of a stored file's address.
+// A package that names a bundle is described by the bundle, but for the First
+// Year Bundle, which is a package of its service like any other. A token with
+// no value stays in brackets and blocks the send, or leaves its paragraph out
+// (OPTIONAL_PARAGRAPH_TOKENS in email-pipeline.ts):
 //   - the contract is the session's own, else the booking's link, else the
 //     one on the session that puts the booking's in, through that session's
 //     file route;
@@ -254,25 +280,44 @@ export function moneyTokens(
   session: EmailSession,
   view: BookingView | null | undefined,
   { money, paper, payment, quotesBooking }: EmailMoney,
-  { origin, services, retainerPercent }: { origin: string; services: readonly OfferedBy[]; retainerPercent?: number | null },
+  {
+    origin,
+    services,
+    bundles = [],
+    retainerPercent,
+  }: {
+    origin: string;
+    services: readonly OfferedBy[];
+    bundles?: readonly Bundle[];
+    retainerPercent?: number | null;
+  },
 ): Record<MoneyToken, string | undefined> {
   const href = (id: string, url?: string) => (url ? fileHref(id, url, origin) : undefined);
   const holder = paper && view?.sessions.find((s) => s.id === paper.holderId);
   const ofBooking = payment?.ofBooking;
-  const own = services.find((s) => s.slug === session.serviceType)?.packages.find((p) => p.name === session.package);
-  const name = money?.packageName;
+  const sessions = view?.sessions ?? [];
+  const bundle = bundleNamed(session.package);
+  const chosen = bundle?.name ?? session.package;
+  const own = services.find((s) => s.slug === session.serviceType)?.packages.find((p) => p.name === chosen);
+  const bookedBundle = bundleNamed(money?.packageName);
+  const name = bookedBundle?.name ?? money?.packageName;
   const total = amount(money?.totalCents);
   const packageTokens = quotesBooking
     ? {
         packageName: name && typedText(name),
         packagePrice: total && `${total} ${FOR_WHOLE_BOOKING}`,
-        packageInclusions: name && bookingInclusions(name, view?.sessions ?? [], services),
+        packageInclusions:
+          bookedBundle && !bookedBundle.ownPackage
+            ? bundleTokens(bookedBundle, bundles, { sessions, services }).packageInclusions
+            : name && bookingInclusions(name, sessions, services),
       }
-    : {
-        packageName: own?.name ?? session.package,
-        packagePrice: own && priceOf(own),
-        packageInclusions: inclusionsOf(own),
-      };
+    : bundle && !own
+      ? bundleTokens(bundle, bundles)
+      : {
+          packageName: chosen,
+          packagePrice: own && priceOf(own),
+          packageInclusions: listed(own?.inclusions),
+        };
   const retainer = paper?.retainer;
   const still = paper && money && view && !quotesItsOwn(session, view)
     ? paymentOrder(money.payments).filter((p) => p.kind !== "retainer")

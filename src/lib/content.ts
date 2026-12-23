@@ -130,6 +130,8 @@ function mergeWithFallback(remote: SiteSettingsRemote): SiteSettings {
         ),
       ),
     },
+    // An empty box comes back null; src/lib/bundles.ts reads it as empty.
+    bundles: remote.bundles ?? siteSettingsFallback.bundles,
     // Testimonials are all-or-nothing — if the remote list is present
     // (even empty), it wins; otherwise fall back. Mixing curated
     // testimonials with editor-added ones would create provenance

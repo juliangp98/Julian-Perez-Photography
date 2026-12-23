@@ -1,6 +1,8 @@
 // The project page's Overview tab: what matters at the stage the project is
 // in. A lead shows the inquiry with its assessment, the call summary, and the
-// quote: the date hold, and the proposal's link when there is one. A booked
+// quote: the date hold, and the proposal's link when there is one. While the
+// project is in no booking, the bundle its package names, if any, is said above
+// the inquiry's words. A booked
 // project shows what's done toward the shoot, then the questionnaire with its
 // prep brief. After the shoot, what's done toward delivery. What came earlier
 // stays below, folded. Answers held for review head the questionnaire at any
@@ -25,6 +27,7 @@ import { SUMMARY_PARTS } from "@/lib/calls";
 import { lastOpenStatus, statusRank } from "@/lib/client-status";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { BookingStepContext } from "@/lib/bookings";
+import { bundleNamed } from "@/lib/bundles";
 import { DELIVERIES, emailedDeliveries, owes } from "@/lib/deliveries";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
 import { documentTypeLabel, paymentMethodLabel } from "@/lib/labels";
@@ -98,9 +101,13 @@ export default function ProjectOverview({
   const summary = record.calls?.discovery?.summary;
   const hasSummary = !!summary && SUMMARY_PARTS.some((p) => summary[p.key]?.trim());
 
+  const bundle = booking ? undefined : bundleNamed(record.package);
+  const bundleLine = bundle && <p className="text-sm">{`Bundle: ${bundle.name}`}</p>;
+
   const inquiry = record.inquiryMessage?.trim() ? (
     <section className="space-y-4">
       <h2 className="font-serif text-2xl">Inquiry</h2>
+      {bundleLine}
       <p className="text-sm whitespace-pre-line leading-relaxed">{record.inquiryMessage}</p>
       {(ai || triage.saved) && (
         <Panel>
@@ -172,7 +179,12 @@ export default function ProjectOverview({
     return (
       <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
         <div className="min-w-0 space-y-10">
-          {inquiry ?? <p className="text-sm text-muted">No inquiry message on this project.</p>}
+          {inquiry ?? (
+            <div className="space-y-4">
+              {bundleLine}
+              <p className="text-sm text-muted">No inquiry message on this project.</p>
+            </div>
+          )}
           {questionnaireSection}
         </div>
         <div className="min-w-0 space-y-6">
@@ -206,13 +218,13 @@ export default function ProjectOverview({
     );
   }
 
-  const earlier = (inquiry || hasSummary) && (
+  const earlier = (inquiry || bundleLine || hasSummary) && (
     <details className="group">
       <summary className="cursor-pointer text-xs uppercase tracking-[0.2em] text-muted hover:text-foreground">
         Earlier: the inquiry and the call
       </summary>
       <div className="mt-6 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-8 items-start">
-        <div className="min-w-0">{inquiry}</div>
+        <div className="min-w-0">{inquiry ?? bundleLine}</div>
         {hasSummary && <div className="min-w-0">{call}</div>}
       </div>
     </details>

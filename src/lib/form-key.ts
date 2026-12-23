@@ -29,6 +29,7 @@ import {
 import { getBooking } from "@/lib/bookings-store";
 import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
 import { answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
+import { bundleNamed, packageByName, realPackage } from "@/lib/bundles";
 import { studioToday } from "@/lib/field-format";
 import { questionnaireBody } from "@/lib/questionnaire-input";
 import { getQuestionnaire, type Questionnaire } from "@/lib/questionnaires";
@@ -121,20 +122,33 @@ export async function keyedBookingSessions(
 }
 
 // A booking's session's keyed form, as its page and its checks read it: the
-// package the owner stored on the session, if any. The form never asks for
-// it (BOOKING_FORM_OMITS), yet sections and plan PDFs show or hide by it, so
-// the page, the submit and the plan PDF all go by this stored value when the
-// answers carry no package (bookingFormAnswers).
+// session's package, if any, which in a bundle's booking is what the session
+// really is (realPackage), since its own names the whole bundle or nothing.
+// The form never asks for it (BOOKING_FORM_OMITS), yet sections and plan PDFs
+// show or hide by it, so the page, the submit and the plan PDF all go by this
+// value when the answers carry no package (bookingFormAnswers).
 export type BookingForm = { package?: string };
 
 // The keyed project as the booking form reads it: whether it is a session of
-// a booking, and its stored package. Null when the read fails (reported at
-// warning as `booking-form`).
-async function keyedSession(id: string, route: string): Promise<{ inBooking: boolean; package?: string } | null> {
+// a booking, and its package; in none, also the package its name alone gives
+// it (`named`). Null when the read fails (reported at warning as
+// `booking-form`).
+async function keyedSession(
+  id: string,
+  route: string,
+): Promise<{ inBooking: boolean; package?: string; named?: string } | null> {
   try {
     const project = await getClientById(id);
-    const inBooking = !!project?.bundleId && !!(await getBooking(project.bundleId, route));
-    return { inBooking, ...(project?.package?.trim() ? { package: project.package } : {}) };
+    if (!project) return { inBooking: false };
+    const booking = project.bundleId ? await getBooking(project.bundleId, route, { money: "client" }) : null;
+    const packageName = booking?.money?.packageName;
+    // The other sessions say which of the bundle's this one is.
+    const sessions = booking && bundleNamed(packageName) ? sessionOrder(await listBookingMembers(booking.id)) : [];
+    return {
+      inBooking: !!booking,
+      package: realPackage(project, { packageName, sessions }),
+      ...(booking ? {} : { named: packageByName(project) }),
+    };
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "booking-form" }, level: "warning" });
     return null;
@@ -143,7 +157,7 @@ async function keyedSession(id: string, route: string): Promise<{ inBooking: boo
 
 // Whether a form's link is a booking's session's keyed link (the key is the
 // project's and the project is a session of a booking), with the session's
-// stored package. Null for any other link, and when the read fails.
+// package. Null for any other link, and when the read fails.
 export async function keyedToBooking(
   projectId: string | undefined,
   key: string | undefined,
@@ -169,8 +183,8 @@ export function bookingSessionForm(q: Questionnaire): Questionnaire {
 }
 
 // The answers a booking's session's keyed form is checked and its plan PDF
-// drawn with: the client's own, with the session's stored package when they
-// carry none, so the sections a package shows or hides are the ones the
+// drawn with: the client's own, with the session's package when they carry
+// none, so the sections a package shows or hides are the ones the
 // client saw. A page from before the session joined its booking still asked
 // for the package, and the client's pick decided what it showed, so a posted
 // package stands. Neither is saved with the answers or synced onto a
@@ -194,7 +208,9 @@ export const formPostBody = questionnaireBody.extend({ bookingForm: z.boolean().
 // booking's session's (keyedToBooking), or when the form said so with a key
 // good for its project. The form's own word covers a session taken out of
 // its booking since the page loaded, and a failed read; the package isn't
-// synced on a booking's session anyway. Null for any other request.
+// synced on a booking's session anyway. One taken out of a bundle's booking
+// goes by the name the bundle gave it, so a surprise proposal's answers are
+// still checked as a proposal's. Null for any other request.
 export async function checkedAsBookingForm(
   post: { project?: string; key?: string; bookingForm?: boolean },
   route: string,
@@ -202,7 +218,7 @@ export async function checkedAsBookingForm(
   const id = keyFor(post.project, post.key);
   if (!id) return null;
   const read = await keyedSession(id, route);
-  if (read?.inBooking || post.bookingForm === true) return { package: read?.package };
+  if (read?.inBooking || post.bookingForm === true) return { package: read?.named ?? read?.package };
   return null;
 }
 

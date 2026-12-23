@@ -3,12 +3,23 @@ import Image from "next/image";
 import SubNav, { type SubNavItem } from "@/components/ui/SubNav";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
+import { getBundles } from "@/lib/bundle-catalog";
 import {
   getPortfolio,
   getService,
   getSiteSettings,
   getVisibleServices,
 } from "@/lib/content";
+import {
+  BUNDLE_RETAINER_LINE,
+  bundleCard,
+  bundleInquiryHref,
+  bundlePriceLine,
+  bundlesBeside,
+  isOwnPackage,
+  type Bundle,
+} from "@/lib/bundles";
+import type { Package } from "@/lib/types";
 import PackageCard from "@/components/marketing/PackageCard";
 import FeaturedReel from "@/components/marketing/FeaturedReel";
 import { featuredFilm } from "@/lib/film-view";
@@ -46,6 +57,17 @@ export async function generateMetadata({
   });
 }
 
+// A bundle's link to the inquiry form. Its name is read out with it, since a
+// page can hold several.
+function AskAboutBundle({ bundle, service }: { bundle: Bundle; service: string }) {
+  return (
+    <Button href={bundleInquiryHref(bundle, service)} variant="secondary">
+      <span aria-hidden>Ask about this bundle</span>
+      <span className="sr-only">{`Ask about this bundle: ${bundle.name}`}</span>
+    </Button>
+  );
+}
+
 export default async function ServiceCategoryPage({
   params,
 }: {
@@ -58,10 +80,27 @@ export default async function ServiceCategoryPage({
   // with `getSiteSettings()` so the service detail render doesn't
   // serialize two independent Sanity round-trips.
   const questionnaire = getQuestionnaire(s.slug);
-  const [portfolio, settings] = await Promise.all([
+  const [portfolio, settings, { offered }] = await Promise.all([
     getPortfolio(s.slug),
     getSiteSettings(),
+    getBundles(),
   ]);
+
+  // The bundles under the packages. One that is itself a package here (the
+  // First Year Bundle) stays among them, with the bundle's price line and
+  // link; with neither when the bundle can't be described.
+  const bundles = bundlesBeside(offered, s.slug);
+  const bundleCards = bundles.map(bundleCard);
+  const packageCard = (pkg: Package) => {
+    const own = offered.find((b) => b.name === pkg.name.trim() && isOwnPackage(b, s.slug));
+    return (
+      <PackageCard
+        key={pkg.name}
+        pkg={own ? { ...pkg, priceNote: bundlePriceLine(own) } : pkg}
+        action={own && <AskAboutBundle bundle={own} service={s.slug} />}
+      />
+    );
+  };
 
   const serviceJsonLd = {
     "@context": "https://schema.org",
@@ -82,7 +121,7 @@ export default async function ServiceCategoryPage({
     hasOfferCatalog: {
       "@type": "OfferCatalog",
       name: `${s.title} Packages`,
-      itemListElement: s.packages.map((p) => ({
+      itemListElement: [...s.packages, ...bundleCards].map((p) => ({
         "@type": "Offer",
         name: p.name,
         price: p.price.replace(/[^0-9.]/g, "") || undefined,
@@ -224,9 +263,7 @@ export default async function ServiceCategoryPage({
         if (!hasGroups) {
           return (
             <div className="mt-14 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {s.packages.map((pkg) => (
-                <PackageCard key={pkg.name} pkg={pkg} />
-              ))}
+              {s.packages.map(packageCard)}
             </div>
           );
         }
@@ -246,9 +283,7 @@ export default async function ServiceCategoryPage({
                 <div key={label}>
                   <h2 className="font-serif text-3xl">{label}</h2>
                   <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                    {items.map((pkg) => (
-                      <PackageCard key={pkg.name} pkg={pkg} />
-                    ))}
+                    {items.map(packageCard)}
                   </div>
                 </div>
               );
@@ -256,6 +291,22 @@ export default async function ServiceCategoryPage({
           </div>
         );
       })()}
+
+      {bundles.length > 0 && (
+        <div className="mt-16">
+          <h2 className="font-serif text-3xl">Bundles</h2>
+          <p className="mt-2 text-sm text-muted">{BUNDLE_RETAINER_LINE}</p>
+          <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+            {bundles.map((bundle, i) => (
+              <PackageCard
+                key={bundle.id}
+                pkg={bundleCards[i]}
+                action={<AskAboutBundle bundle={bundle} service={s.slug} />}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {s.addOns && s.addOns.length > 0 && (
         <div className="mt-16 max-w-3xl">

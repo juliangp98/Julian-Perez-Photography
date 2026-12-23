@@ -1083,6 +1083,52 @@ begin
 end
 $$;
 
+-- Starts a bundle's booking from a project in none, all of it or nothing: the
+-- booking (join_booking), the project as the session that holds the bundle's
+-- name, the bundle's other sessions (add_booking_session), the terms
+-- (set_booking_terms) and the payments (add_booking_payment). join_booking's
+-- answer is handed back when it isn't 'joined', with nothing written; after
+-- it, a step that refuses raises, so all of it rolls back. p_project holds
+-- package, event_date (given only when the project has no day yet; without it
+-- the date stays as it is) and project_name (kept only when it has none).
+-- p_sessions holds add_booking_session's keys and project_name, in the
+-- bundle's order: rows made in one transaction share one created time, so
+-- each is set a millisecond after the last to keep that order.
+create or replace function start_bundle_booking(p_id uuid, p_label text, p_project jsonb, p_sessions jsonb, p_terms jsonb, p_payments jsonb)
+returns table (outcome text, booking_id uuid)
+language plpgsql as $$
+declare v_outcome text; v_booking uuid; v_session uuid; v_item jsonb; v_place bigint;
+begin
+  select j.outcome, j.booking_id into v_outcome, v_booking from join_booking(null, p_label, array[p_id]) j;
+  if v_outcome is distinct from 'joined' then return query select v_outcome, v_booking; return; end if;
+  update client_records r set
+    package = p_project->>'package',
+    included_in = null,
+    event_date = coalesce(nullif(p_project->>'event_date', ''), r.event_date),
+    project_name = case when btrim(coalesce(r.project_name, '')) = '' then nullif(p_project->>'project_name', '') else r.project_name end,
+    updated_at = now()
+    where r.id = p_id;
+  for v_item, v_place in
+    select t.d, t.ord from jsonb_array_elements(p_sessions) with ordinality as t(d, ord) order by t.ord
+  loop
+    v_session := add_booking_session(v_booking, p_id, v_item);
+    if v_session is null then raise exception 'start_bundle_booking: session % was not added', v_place; end if;
+    update client_records r set created_at = now() + v_place * interval '1 millisecond',
+      project_name = nullif(v_item->>'project_name', '')
+      where r.id = v_session;
+  end loop;
+  v_outcome := set_booking_terms(v_booking, p_terms);
+  if v_outcome is distinct from 'saved' then raise exception 'start_bundle_booking: the terms were refused (%)', v_outcome; end if;
+  for v_item, v_place in
+    select t.d, t.ord from jsonb_array_elements(p_payments) with ordinality as t(d, ord) order by t.ord
+  loop
+    v_outcome := add_booking_payment(v_booking, v_item);
+    if v_outcome is distinct from 'added' then raise exception 'start_bundle_booking: payment % was refused (%)', v_place, v_outcome; end if;
+  end loop;
+  return query select 'joined'::text, v_booking;
+end
+$$;
+
 revoke execute on function booking_pair(text, text) from public, anon, authenticated;
 revoke execute on function join_booking(uuid, text, uuid[]) from public, anon, authenticated;
 revoke execute on function dissolve_booking(uuid) from public, anon, authenticated;
@@ -1106,11 +1152,13 @@ grant execute on function save_booking_ai_result(uuid, text, jsonb) to service_r
 revoke execute on function booking_holds_money(bookings), join_booking_as_client(uuid, uuid[]), set_booking_contract(uuid, text),
   add_booking_payment(uuid, jsonb), patch_booking_payment(uuid, text, jsonb), remove_booking_payment(uuid, text),
   set_booking_terms(uuid, jsonb), set_booking_payment_method(uuid, text), move_to_booking(uuid, uuid, text, text, text),
-  confirm_booking_sessions(uuid, uuid[], jsonb, text[]) from public, anon, authenticated;
+  confirm_booking_sessions(uuid, uuid[], jsonb, text[]),
+  start_bundle_booking(uuid, text, jsonb, jsonb, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function booking_holds_money(bookings), join_booking_as_client(uuid, uuid[]), set_booking_contract(uuid, text),
   add_booking_payment(uuid, jsonb), patch_booking_payment(uuid, text, jsonb), remove_booking_payment(uuid, text),
   set_booking_terms(uuid, jsonb), set_booking_payment_method(uuid, text), move_to_booking(uuid, uuid, text, text, text),
-  confirm_booking_sessions(uuid, uuid[], jsonb, text[]) to service_role;
+  confirm_booking_sessions(uuid, uuid[], jsonb, text[]),
+  start_bundle_booking(uuid, text, jsonb, jsonb, jsonb, jsonb) to service_role;
 
 select * from backfill_bookings();
 

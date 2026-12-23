@@ -64,12 +64,14 @@ import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-nam
 import {
   answerTarget,
   holdTarget,
+  openLead,
   sameBooking,
   sessionOpen,
   sessionOrder,
   type BookingPaper,
   type SentBySession,
 } from "@/lib/bookings";
+import { bundleHasService, bundleNamed, isOwnPackage, type BundleDefinition } from "@/lib/bundles";
 import { isRecordId } from "@/lib/record-id";
 import { shootPassed } from "@/lib/shoot-passed";
 import type { ProjectAddOn } from "@/lib/add-ons";
@@ -1196,15 +1198,48 @@ export function reportBookingPair(route: string): void {
 
 // What an inquiry's capture answers: which project, whether it now holds this
 // message, whether it existed, how the submit was trusted there (`trusted`;
-// a repeat inquiry without it is the caller's to hold for the owner) and the
-// other open projects it could have landed on.
+// a repeat inquiry without it is the caller's to hold for the owner), whether
+// it has a partner, who reads its thread in the portal (`hasPartner`), and
+// the other open projects it could have landed on.
 export type InquiryCapture = {
   id: string;
   messageStored: boolean;
   existed: boolean;
   trusted?: TrustedBy;
+  hasPartner: boolean;
   others: OtherProject[];
 };
+
+// What an inquiry reads of the project it lands on: what it fills while it's
+// blank, and what says whether a bundle may be its package.
+type InquiryRow = FormRow & {
+  phone?: string | null;
+  budget?: string | null;
+  referral?: string | null;
+  inquiry_message?: string | null;
+  package?: string | null;
+  included_in?: string | null;
+};
+const inquiryProjection = () =>
+  formProjection(", phone, budget, referral, inquiry_message, package")() + (includedGroup.present ? ", included_in" : "");
+
+// Whether the bundle a trusted inquiry asked about becomes the package of the
+// project it landed on, `service` being the project's: only a project of one
+// of the bundle's services, before Booked, with no package of its own or of
+// another session's that includes it, and in no booking (one that can't be
+// read counts as a booking). A bundle that names a surprise is never put on a
+// project with a partner, who sees the package in the portal.
+async function takesBundle(
+  row: InquiryRow,
+  service: string | null | undefined,
+  bundle: BundleDefinition,
+  findBooking: FindBooking,
+): Promise<boolean> {
+  if (!bundleHasService(bundle, service) || !openLead(row.status ?? undefined)) return false;
+  if (row.package?.trim() || row.included_in?.trim()) return false;
+  if (bundle.surprise && row.partner_email) return false;
+  return (await landingBooking(row.bundle_id, findBooking, "inquire", "booking")).kind === "none";
+}
 
 // Create or update a project from an inquiry. Lands where landFormProject
 // says, so a new service for an existing person becomes a separate project
@@ -1214,7 +1249,9 @@ export type InquiryCapture = {
 // trusted. On a booking's session (`findBooking` says) an inquiry without
 // trust writes nothing and doesn't hold its message (`messageStored`
 // false), so the caller keeps it as a repeat for the owner alone and saves
-// no assessment. New projects start at `new-inquiry`.
+// no assessment. The bundle it asked about (`bundle`) is a new project's
+// package, and an open one's only where takesBundle allows, for a trusted
+// submit. New projects start at `new-inquiry`.
 export async function upsertClientFromInquiry(input: {
   name: string;
   email: string;
@@ -1225,6 +1262,8 @@ export async function upsertClientFromInquiry(input: {
   budget?: string;
   referral?: string;
   message?: string;
+  // The bundle it asked about, one of whose sessions is of `service`.
+  bundle?: BundleDefinition;
   // The id the form's link posted (a created project's completion link):
   // attached there when the email is the project's client's or partner's.
   projectId?: string;
@@ -1236,14 +1275,8 @@ export async function upsertClientFromInquiry(input: {
   const email = normalizeEmail(input.email);
   const ts = nowIso();
 
-  type FillRow = FormRow & {
-    phone?: string | null;
-    budget?: string | null;
-    referral?: string | null;
-    inquiry_message?: string | null;
-  };
-  const { row: existing, byId, others } = await landFormProject<FillRow>(
-    formProjection(", phone, budget, referral, inquiry_message"),
+  const { row: existing, byId, others } = await landFormProject<InquiryRow>(
+    inquiryProjection,
     email,
     input.service || null,
     input.projectId,
@@ -1252,11 +1285,12 @@ export async function upsertClientFromInquiry(input: {
 
   if (existing?.id) {
     const trusted = trustOn(existing, byId, email, input.trust);
+    const hasPartner = !!existing.partner_email;
     // Without trust, a booking's session is never filled in (a failed read
     // of its booking counts as one).
     if (!trusted) {
       const booking = await landingBooking(existing.bundle_id, input.findBooking, "inquire", "booking");
-      if (booking.kind !== "none") return { id: existing.id, messageStored: false, existed: true, others };
+      if (booking.kind !== "none") return { id: existing.id, messageStored: false, existed: true, hasPartner, others };
     }
     const patch: Record<string, unknown> = { updated_at: ts };
     // The partner's submit never fills the client's own name, email or
@@ -1278,15 +1312,24 @@ export async function upsertClientFromInquiry(input: {
     if (!existing.referral && input.referral) patch.referral = input.referral;
     if (!existing.inquiry_message && input.message)
       patch.inquiry_message = input.message;
+    const { bundle } = input;
+    if (bundle && trusted && (await takesBundle(existing, existing.service_type || input.service, bundle, input.findBooking))) {
+      patch.package = bundle.name;
+    }
     // Whether the project now holds this message (a repeat inquiry keeps the
-    // first one), so what's said about it is saved only when it matches.
+    // first one), so what's said about it is saved only when it matches. The
+    // same words are a new message when they're about a bundle the project
+    // takes now, or about one other than the bundle it names. On a project
+    // that names none and takes none, they're the form sent twice.
+    const held = bundleNamed(existing.package);
+    const newBundle = !!bundle && (!!patch.package || (!!held && held.id !== bundle.id));
     const messageStored =
       !!input.message &&
       (!existing.inquiry_message ||
-        existing.inquiry_message.trim() === input.message.trim());
+        (existing.inquiry_message.trim() === input.message.trim() && !newBundle));
     const { error } = await db().from(TABLE).update(patch).eq("id", existing.id);
     if (error) throw error;
-    return { id: existing.id, messageStored, existed: true, ...(trusted ? { trusted } : {}), others };
+    return { id: existing.id, messageStored, existed: true, ...(trusted ? { trusted } : {}), hasPartner, others };
   }
 
   const locations = input.location
@@ -1298,6 +1341,7 @@ export async function upsertClientFromInquiry(input: {
       email,
       phone: input.phone || null,
       service_type: input.service || null,
+      package: input.bundle?.name ?? null,
       source: "inquiry-form",
       event_date: input.eventDate || null,
       locations,
@@ -1308,7 +1352,7 @@ export async function upsertClientFromInquiry(input: {
     "Inquiry received",
   );
   const trusted = trustOn({ id, email }, false, email, input.trust);
-  return { id, messageStored: !!input.message, existed: false, ...(trusted ? { trusted } : {}), others };
+  return { id, messageStored: !!input.message, existed: false, ...(trusted ? { trusted } : {}), hasPartner: false, others };
 }
 
 // A new inquiry's row: at new-inquiry, with its first history entry.
@@ -1641,7 +1685,9 @@ type AnswersIn = {
 // package name, etc.): the package, the date, the partner's name and the
 // guest count. On a booking's session (`booking`) the package is left out:
 // the owner sets a session's package, or the package that includes it, and
-// answers never do. A snapshot that isn't a JSON object syncs nothing.
+// answers never do. So is it on a project whose package is a bundle, unless
+// that bundle is one of its own service's packages, as the First Year Bundle
+// is of newborn. A snapshot that isn't a JSON object syncs nothing.
 function syncedAnswers(
   answersJson: string,
   row: QRow | undefined,
@@ -1652,7 +1698,9 @@ function syncedAnswers(
   const str = (k: string) => (typeof a[k] === "string" ? (a[k] as string).trim() : "");
   const synced: Record<string, unknown> = {};
   const pkg = str("package");
-  if (pkg && pkg !== "Still deciding" && !opts.booking) synced.package = pkg;
+  const bundle = bundleNamed(row?.package);
+  const keepsBundle = !!bundle && !isOwnPackage(bundle, row?.service_type);
+  if (pkg && pkg !== "Still deciding" && !opts.booking && !keepsBundle) synced.package = pkg;
   const ed = str("eventDate");
   if (ed) synced.event_date = ed;
   const pn = str("partnerFullName");

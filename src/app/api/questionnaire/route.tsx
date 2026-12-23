@@ -29,7 +29,7 @@
 // services' sessions instead of the bundle siblings, and says so
 // (`booking`). A booking's session's keyed form leaves out the package and
 // "Related sessions", and its submit is checked without them, with the
-// session's stored package deciding the sections (checkedAsBookingForm,
+// session's real package deciding the sections (checkedAsBookingForm,
 // bookingFormAnswers).
 
 export const runtime = "nodejs";
@@ -104,14 +104,14 @@ export const POST = defineRoute({
     const questionnaire = getQuestionnaire(slug);
     if (!questionnaire) return apiError(400, "Unknown questionnaire");
     // A booking's session's keyed form, without the package and "Related
-    // sessions", is checked as it was shown: with the session's stored
+    // sessions", is checked as it was shown: with the session's real
     // package deciding the sections, as it did on the page.
     const booking = await checkedAsBookingForm(body, "questionnaire");
     const q = booking ? bookingSessionForm(questionnaire) : questionnaire;
 
     const answers = body.answers ?? {};
     // What the form's sections were shown by: the answers, with a booking's
-    // session's stored package when they carry none. The answers alone are
+    // session's real package when they carry none. The answers alone are
     // saved.
     const shownBy = booking ? bookingFormAnswers(answers, booking) : answers;
 

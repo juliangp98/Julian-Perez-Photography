@@ -68,9 +68,12 @@ const SECOND_OPINION = "If you're stuck between two outfits, send me photos and 
 
 type OutfitOptions = { packageName?: string; alone?: boolean };
 
-// The tips for a session of this service, empty for one that has none. A
-// surprise proposal has its own, given only when the reader is the one asking
-// (`alone`): they give the surprise away to anyone else.
+// The tips for a session of this service, empty for one that has none.
+// `packageName` is the session's real package (realPackage in
+// src/lib/bundles.ts), since one in a bundle's booking is stored under the
+// bundle's name or under none. A surprise proposal has tips of its own, given
+// only when the reader is the one asking (`alone`): they give the surprise
+// away to anyone else.
 export function whatToWear(
   service: string | undefined,
   { packageName, alone = false }: OutfitOptions = {},

@@ -1,3 +1,4 @@
+import type { BundleSettings } from "./bundles";
 import type { PaymentMethod } from "./labels";
 
 // Top-level umbrella categories that group related services in the nav and on
@@ -257,6 +258,10 @@ export type SiteSettings = {
   // the client in their portal and available to emails as
   // {{paymentInstructions}}. Public, like the rest of the dataset.
   paymentInstructions: Record<PaymentMethod, string>;
+  // What Studio says each bundle costs and how its card describes it. What it
+  // leaves out is the bundle's own (src/lib/bundles.ts); `getBundles()` in
+  // src/lib/bundle-catalog.ts puts the two together.
+  bundles: BundleSettings;
   social: {
     instagram?: string;
     facebook?: string;

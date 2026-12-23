@@ -56,7 +56,10 @@ import ThreadSummary from "@/components/admin/ai/ThreadSummary";
 import { savedThreadSummary, shouldAutoRun, summaryBooking, summaryStatus } from "@/lib/ai/thread-summary";
 import { aiEnabled } from "@/lib/ai/ai";
 import { projectDisplayName, autoProjectName, sessionName, sessionNames } from "@/lib/project-name";
-import { pricesFor } from "@/lib/price-history";
+import { earliestMade, pricesFor } from "@/lib/price-history";
+import { bundleContract } from "@/lib/bundle-contract";
+import { bundleOffer, canStartBundle, type BundleOffer } from "@/lib/bundle-start";
+import { bundleFits, bundleNamed, isOwnPackage } from "@/lib/bundles";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { emailTokens } from "@/lib/email/email-tokens";
@@ -64,6 +67,7 @@ import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { paperLinks } from "@/lib/email/money-tokens";
 import { emailedDeliveries } from "@/lib/deliveries";
 import { heldUntil, planSendEffects, sendEffectsBooking, type SendEffectsPlan } from "@/lib/email/send-effects";
+import { getBundles } from "@/lib/bundle-catalog";
 import { getAnyService, getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
 import { sampleGalleryFor, serviceTitle } from "@/lib/services-data";
@@ -406,7 +410,9 @@ export default async function AdminProjectDetailPage({
   // session can be added for; on a booking, the client's other projects (by
   // either address of its pair), each with the booking it's in, for "Add
   // projects" and "Join another booking"; on a one-off, the projects older
-  // code grouped it with, which have other people on them.
+  // code grouped it with, which have other people on them, and the bundles it
+  // could start. The bundles' prices alone are those of the day the project,
+  // or the booking's first session, was made.
   const packagesOf = (list: ClientRecordFull[]) => [
     ...new Set(list.map((s) => s.package?.trim()).filter((p): p is string => !!p)),
   ];
@@ -417,10 +423,16 @@ export default async function AdminProjectDetailPage({
         included: string[];
         booking?: PanelBooking;
         grouped?: { id: string; name: string }[];
+        bundles?: BundleOffer;
       }
     | undefined;
+  // What the Package list offers after a service's own packages, outside a
+  // booking.
+  let bundlePackages: { name: string; services: string[] }[] = [];
+  const pricedFrom = view ? earliestMade(view.sessions) : record?.createdAt;
   if (record && tab === "details") {
-    const services = (await getServices()).map((s) => ({
+    const [catalog, bundles] = await Promise.all([getServices(), getBundles(pricedFrom)]);
+    const services = catalog.map((s) => ({
       slug: s.slug,
       title: s.title,
       packages: s.packages.map((p) => p.name),
@@ -438,6 +450,13 @@ export default async function AdminProjectDetailPage({
       // Whether a session other than `except` holds the package.
       const holds = (pkg: string, except: string) => view.sessions.some((o) => o.id !== except && o.package === pkg);
       const named = (name?: string, email?: string) => [name, email].filter(Boolean).join(" · ");
+      // The bundle the booking is for, whose name a session holds until it's
+      // swapped or taken out; else any the sessions are, to offer its name.
+      const money = view.booking.money;
+      const bundle = bundleNamed(money?.packageName);
+      const isBundle = (pkg?: string) => !!bundle && bundleNamed(pkg)?.id === bundle.id;
+      const fitting = bundle ? [] : bundles.offered.filter((b) => bundleFits(b, view.sessions, money?.packageName));
+      const contract = bundleContract({ money, sessions: view.sessions, services: catalog });
       // The booking's own paper, whichever session this page is on, and
       // Julian's contracts and invoices still on the sessions.
       const paper = bookingPaper(null, view);
@@ -470,19 +489,24 @@ export default async function AdminProjectDetailPage({
           id: view.booking.id,
           label: view.booking.label,
           notes: view.booking.notes,
+          bundled: !!bundle,
           sessions: view.sessions.map((s) => ({
             id: s.id,
             name: nameOf(s),
             date: formatEventDate(s.eventDate) || undefined,
             status: statusTitle(s.status),
             package: s.package || undefined,
-            ...(s.includedIn ? { includedIn: s.includedIn, includedGone: !holds(s.includedIn, s.id) } : {}),
+            ...(s.includedIn
+              ? { includedIn: s.includedIn, includedGone: !holds(s.includedIn, s.id) && !isBundle(s.includedIn) }
+              : {}),
+            holdsBundle: isBundle(s.package),
             contractLeaves: contractLeaves(s, view),
           })),
           paperwork: {
-            money: view.booking.money ?? { payments: [] },
+            money: money ?? { payments: [] },
+            ...(contract ? { contract } : {}),
             welcomeNext: !!paper?.contract && !paper.confirmed,
-            packages: packagesOf(view.sessions),
+            packages: [...new Set([...packagesOf(view.sessions), ...fitting.map((b) => b.name)])],
             method: record.paymentMethod ?? "",
             methods: view.sessions.map((s) => s.paymentMethod ?? ""),
             papers,
@@ -506,6 +530,17 @@ export default async function AdminProjectDetailPage({
       const group = record.bundleId
         ? (await listBookingMembers(record.bundleId)).filter((r) => r.id !== record.id)
         : [];
+      // The client's projects in no booking, which "Start a bundle" names.
+      const theirs = canStartBundle(record)
+        ? (
+            await attachBookings(await listProjectsByPair(bookingPair(record.email, record.partnerEmail)), ROUTE)
+          ).filter((r) => !r.booking)
+        : [];
+      const offer = bundleOffer(record, bundles, theirs);
+      bundlePackages = bundles.offered.map((b) => ({
+        name: b.name,
+        services: b.services.filter((s) => !isOwnPackage(b, s)),
+      }));
       panel = {
         services,
         // On a one-off, the one-off itself is the session that covers one
@@ -513,6 +548,7 @@ export default async function AdminProjectDetailPage({
         addCovered: bookingCovered(null, [record], new Map([[record.id, ownSent]])),
         included: packagesOf([record]),
         ...(group.length ? { grouped: group.map((r) => ({ id: r.id, name: projectDisplayName(r) })) } : {}),
+        ...(offer ? { bundles: offer } : {}),
       };
     }
   }
@@ -673,7 +709,7 @@ export default async function AdminProjectDetailPage({
             />
           )}
 
-          {tab === "call" && <CallTab record={record} messages={own} ai={ai} />}
+          {tab === "call" && <CallTab record={record} messages={own} ai={ai} pricedFrom={pricedFrom} />}
 
           {/* The rail's cards come before and after the thread's column, and
               nothing reorders them, so a narrow screen reads the summary,
@@ -881,7 +917,7 @@ export default async function AdminProjectDetailPage({
                           included: packagesOf(view.sessions.filter((s) => s.id !== record.id)),
                         },
                       }
-                    : {})}
+                    : { bundles: bundlePackages })}
                 />
               </div>
 
@@ -930,6 +966,7 @@ export default async function AdminProjectDetailPage({
                         included={panel.included}
                         {...(panel.booking ? { booking: panel.booking } : {})}
                         {...(panel.grouped ? { grouped: panel.grouped } : {})}
+                        {...(panel.bundles ? { bundles: panel.bundles } : {})}
                       />
                     </RailCard>
                   </div>

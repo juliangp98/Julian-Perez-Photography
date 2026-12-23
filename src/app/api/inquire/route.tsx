@@ -26,12 +26,20 @@
 // client's confirmation otherwise joins the project's conversation: once the
 // thread has a subject it goes as "Re: <thread subject>"; a project's first
 // keeps its own.
+//
+// A service page's "Ask about this bundle" link sends the bundle's id, which
+// counts only when it's one of the bundles and has a session of the posted
+// service; anything else is dropped and the inquiry goes through. The bundle
+// can become the project's package (upsertClientFromInquiry says when), the
+// alert and the assessment name it either way, and a repeat's message on the
+// thread starts with it, except where that would tell a partner of a surprise.
 
 export const runtime = "nodejs";
 
 import { z } from "zod";
 import { render } from "@react-email/components";
 import { getSiteSettings, getService } from "@/lib/content";
+import { aboutBundle, bundleById, bundleHasService } from "@/lib/bundles";
 import {
   BrandedEmailLayout,
   InquiryEmailTemplate,
@@ -79,15 +87,19 @@ const schema = z.object({
   referral: z.string().max(100).optional().or(z.literal("")),
   referralOther: z.string().max(200).optional().or(z.literal("")),
   message: z.string().min(1).max(5000),
+  // The bundle asked about, by its id. Read leniently, so one that isn't text
+  // is dropped like an unknown one.
+  bundle: z.string().optional().catch(undefined),
   // Optional id of a manually-created project this inquiry should attach to
   // (from a completion link). Validated against the email server-side.
   project: z.string().max(100).optional().or(z.literal("")),
   // That link's key (formKeyField): with it the submit is trusted on the
   // project. An empty or mangled one submits keyless.
   key: formKeyField,
-  // Honeypot — should be empty (named hp_company to avoid collision with
-  // legitimate "company" fields in questionnaires like corporate-headshots)
-  hp_company: z.string().max(0).optional().or(z.literal("")),
+  // Honeypot, empty from a real visitor (named hp_company to avoid collision
+  // with legitimate "company" fields in questionnaires like
+  // corporate-headshots). A filled one is left to defineRoute's silent success.
+  hp_company: z.unknown().optional(),
 });
 
 export const POST = defineRoute({
@@ -107,6 +119,9 @@ export const POST = defineRoute({
       : "";
     const referral = formatReferral(data.referral, data.referralOther);
 
+    const posted = bundleById(data.bundle);
+    const bundle = posted && bundleHasService(posted, data.service) ? posted : undefined;
+
     // Start the assessment now so its latency overlaps the content fetches and
     // the record write. It settles to null on any failure or after
     // TRIAGE_WAIT_MS: it adds to the owner email but never fails or stalls a
@@ -114,6 +129,7 @@ export const POST = defineRoute({
     const triagePromise = settleWithin(
       assessInquiry({
         serviceType: data.service,
+        askedBundle: bundle,
         clientName: data.name,
         eventDate: data.eventDate || undefined,
         budget: data.budget || undefined,
@@ -151,6 +167,7 @@ export const POST = defineRoute({
     let projectId: string | null = null;
     let messageStored = false;
     let repeat = false;
+    let hasPartner = false;
     let trusted: TrustedBy | undefined;
     let others: OtherProject[] = [];
     try {
@@ -164,6 +181,7 @@ export const POST = defineRoute({
         budget: data.budget || undefined,
         referral: referral || undefined,
         message: data.message,
+        bundle,
         projectId: data.project || undefined,
         trust,
         findBooking: (id) => getBooking(id, "inquire"),
@@ -172,6 +190,7 @@ export const POST = defineRoute({
       messageStored = !!filed?.messageStored;
       // A second inquiry on a project that already holds a first one.
       repeat = !!filed?.existed && !filed.messageStored && !!data.message.trim();
+      hasPartner = !!filed?.hasPartner;
       trusted = filed?.trusted;
       others = filed?.others ?? [];
     } catch (err) {
@@ -199,8 +218,11 @@ export const POST = defineRoute({
     let held = false;
     if (projectId && repeat) {
       // The same repeat sent again (a retry after an error, a double click) is
-      // the same message, kept once.
-      const key = `inquiry-${projectId}-${aiBasis(data.message)}`;
+      // the same message, kept once. About another bundle it's a new one.
+      const key = `inquiry-${projectId}-${aiBasis(bundle ? `${bundle.id}\n${data.message}` : data.message)}`;
+      // The bundle opens the message, but not one that names a surprise where
+      // the project's partner can read the thread.
+      const about = bundle && !(bundle.surprise && hasPartner) ? `${aboutBundle(bundle)}\n\n` : "";
       try {
         repeatRowId = await recordMessage({
           projectId,
@@ -208,7 +230,7 @@ export const POST = defineRoute({
           kind: "inquiry",
           fromAddr: data.email,
           subject: `${ALERT_SUBJECTS.inquiry}${serviceName}`,
-          bodyText: data.message,
+          bodyText: `${about}${data.message}`,
           idempotencyKey: key,
           ...(trusted ? { status: "received" as const } : { status: "unverified" as const, statusDetail: KEYLESS_INQUIRY_DETAIL }),
         });
@@ -279,6 +301,7 @@ export const POST = defineRoute({
       `Email:     ${data.email}`,
       `Phone:     ${data.phone || empty}`,
       `Service:   ${serviceName}`,
+      ...(bundle ? [`Bundle:    ${bundle.name}`] : []),
       `Date:      ${formatEventDate(data.eventDate) || data.eventDate || empty}`,
       `Location:  ${data.location || empty}`,
       `Budget:    ${data.budget || empty}`,
@@ -302,10 +325,10 @@ export const POST = defineRoute({
     ].join("\n");
 
     // The branded template shows the friendly source ("Venue: Foxchase Manor")
-    // rather than the internal slug. Its preheader, which an inbox or lock
-    // screen shows under the subject, leads with the verdict when there is one,
-    // after "Held: " on a held repeat.
-    const emailData = { ...data, referral: referral || undefined };
+    // rather than the internal slug, and the bundle by its name. Its
+    // preheader, which an inbox or lock screen shows under the subject, leads
+    // with the verdict when there is one, after "Held: " on a held repeat.
+    const emailData = { ...data, referral: referral || undefined, bundle: bundle?.name };
     const preview = `${held ? "Held: " : ""}${
       triage ? `${triageVerdict(triage)}. ${triage.summary}` : `New inquiry from ${data.name}: ${serviceName}`
     }`;

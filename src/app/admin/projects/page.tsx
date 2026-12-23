@@ -23,7 +23,7 @@ import NewProjectForm from "@/components/forms/NewProjectForm";
 import Badge from "@/components/ui/Badge";
 import { aiEnabled } from "@/lib/ai/ai";
 import { getServices } from "@/lib/content";
-import { todayListFor } from "@/lib/today-list";
+import { listedName, todayListFor } from "@/lib/today-list";
 import { heldUntil } from "@/lib/email/send-effects";
 import Panel from "@/components/ui/Panel";
 import { unfinishedSetup } from "@/lib/config";
@@ -76,7 +76,7 @@ function ProjectCard({ r, today }: { r: BoardRow; today: string }) {
     <Panel className="hover:border-foreground transition">
       <Link href={`/admin/projects/${r.id}`} className="block">
         <div className="flex items-start justify-between gap-3">
-          <div className="font-serif text-xl">{projectDisplayName(r)}</div>
+          <div className="font-serif text-xl">{listedName(r)}</div>
           <Badge tone="muted" className="whitespace-nowrap">
             {statusTitle(r.status)}
           </Badge>

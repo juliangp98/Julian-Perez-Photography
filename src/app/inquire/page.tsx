@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
-import InquiryForm from "@/components/forms/InquiryForm";
+import InquiryForm, { type AskedBundle } from "@/components/forms/InquiryForm";
 import GoogleReviews from "@/components/marketing/GoogleReviews";
+import { askingLine, bundleById, bundleHasService, bundleServices } from "@/lib/bundles";
+import { getBundles } from "@/lib/bundle-catalog";
 import { getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { knownDetails } from "@/lib/form-key";
@@ -17,11 +19,28 @@ export function generateMetadata(): Promise<Metadata> {
   });
 }
 
+// The bundle a service page's link names, as the form needs it: worked out
+// here, so the definitions stay out of the browser. An unknown one, or one
+// without the service the link names, is none. One the site can't describe now
+// is still named, without a price.
+async function askedBundle(id: string | undefined, service: string | undefined): Promise<AskedBundle | undefined> {
+  const bundle = bundleById(id);
+  if (!bundle || (service && !bundleHasService(bundle, service))) return undefined;
+  const { offered } = await getBundles();
+  return {
+    id: bundle.id,
+    name: bundle.name,
+    line: askingLine(offered.find((b) => b.id === bundle.id) ?? { name: bundle.name }),
+    services: bundleServices(bundle),
+  };
+}
+
 export default async function InquirePage({
   searchParams,
 }: {
   searchParams: Promise<{
     service?: string;
+    bundle?: string;
     project?: string;
     key?: string;
     fullName?: string;
@@ -33,7 +52,10 @@ export default async function InquirePage({
   // A project's link (?project=&key=) opens with what it knows about the
   // client, read here; an older link's own fields still prefill. The form
   // posts the key beside the project, so the inquiry is trusted there.
-  const { details: known } = await knownDetails(sp.project, sp.key, "inquire");
+  const [{ details: known }, bundle] = await Promise.all([
+    knownDetails(sp.project, sp.key, "inquire"),
+    askedBundle(sp.bundle, sp.service),
+  ]);
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
       <SubNav items={FUNNEL_TABS} />
@@ -70,6 +92,7 @@ export default async function InquirePage({
         <div className="mt-8 lg:mt-0 lg:order-1 lg:col-span-2">
           <InquiryForm
             defaultService={sp.service}
+            bundle={bundle}
             discoveryCall={settings.calls.discoveryCall}
             projectId={sp.project}
             projectKey={sp.key}

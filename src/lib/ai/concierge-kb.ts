@@ -1,7 +1,8 @@
 // Builds the plain-text knowledge base the public concierge is grounded in.
 //
 // Composed entirely from PUBLIC catalog content: site settings, the visible
-// service catalog (condensed), the shared FAQ set, and a short about-page bio.
+// service catalog (condensed), the bundles the service pages show, the shared
+// FAQ set, and a short about-page bio.
 // It deliberately never touches the client/CRM store, so no private data can
 // reach the model. React-cached so a burst of chat turns shares one build.
 //
@@ -9,14 +10,16 @@
 // free-tier models cap at 8k tokens/minute, and the concierge request is
 // system prompt + transcript + reserved completion; an unbounded KB (every
 // service description + every FAQ answer in full) overran that. Core facts
-// (booking, contact, condensed services) are always included; FAQs fill the
-// remaining budget and the tail is dropped. The concierge already defers
-// ("not certain → /inquire") for anything not in context, so that's safe. Set
-// AI_MODEL to a higher-tier model / provider (or upgrade Groq) to raise the
-// ceiling and carry a fuller KB.
+// (booking, contact, condensed services, bundles) are always included; FAQs
+// fill the remaining budget and the tail is dropped. The concierge already
+// defers ("not certain → /inquire") for anything not in context, so that's
+// safe. Set AI_MODEL to a higher-tier model / provider (or upgrade Groq) to
+// raise the ceiling and carry a fuller KB.
 
 import { cache } from "react";
-import { getSiteSettings, getVisibleServices, getAboutPage } from "@/lib/content";
+import { BUNDLE_RETAINER_LINE, bundleFacts } from "@/lib/bundles";
+import { getBundles } from "@/lib/bundle-catalog";
+import { getAboutPage, getSiteSettings, getVisibleServices } from "@/lib/content";
 import { getAllFaqs } from "@/lib/faq";
 import { UMBRELLAS } from "@/lib/types";
 import { turnaroundLine } from "@/lib/services-data";
@@ -30,11 +33,12 @@ const umbrellaTitle = Object.fromEntries(
 const MAX_CONTEXT_CHARS = 18_000;
 
 export const buildConciergeContext = cache(async (): Promise<string> => {
-  const [settings, services, about, faqs] = await Promise.all([
+  const [settings, services, about, faqs, { offered: bundles }] = await Promise.all([
     getSiteSettings(),
     getVisibleServices(),
     getAboutPage(),
     getAllFaqs(),
+    getBundles(),
   ]);
 
   // Core facts, always included.
@@ -85,6 +89,12 @@ export const buildConciergeContext = cache(async (): Promise<string> => {
     const turnaround = turnaroundLine(s);
     if (turnaround) line += ` ${turnaround}`;
     lines.push(line);
+  }
+
+  if (bundles.length) {
+    lines.push("");
+    lines.push("BUNDLES (sessions booked together at one price, each on its service's page):");
+    for (const b of bundles) lines.push(`- ${bundleFacts(b)} ${BUNDLE_RETAINER_LINE} (/services/${b.services[0]})`);
   }
 
   // FAQs fill the remaining budget; drop the tail once it's reached.

@@ -62,6 +62,9 @@ export const siteSettingsFallback: SiteSettings = {
     venmo: "Pay by Venmo. Ask me for the details if you don't have them.",
     "apple-pay": "Pay by Apple Pay. Ask me for the details if you don't have them.",
   },
+  // Empty: each bundle starts at the price and description in
+  // src/lib/bundles.ts, and Studio's replace them one box at a time.
+  bundles: {},
   social: {
     instagram: "https://instagram.com/julianperezphotography",
     facebook: "https://facebook.com/julianperezphotography",

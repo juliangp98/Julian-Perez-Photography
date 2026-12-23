@@ -3,7 +3,7 @@
 // the answers the same way (src/lib/questionnaire-input.ts), stores nothing
 // and sends no email. Its project and key are read only to tell a booking's
 // session's keyed form, which leaves out the package and "Related sessions"
-// and is checked without them, with the session's stored package deciding
+// and is checked without them, with the session's real package deciding
 // the sections and the PDF (checkedAsBookingForm, bookingFormAnswers).
 
 export const runtime = "nodejs";
