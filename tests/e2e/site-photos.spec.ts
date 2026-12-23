@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { test, expect } from "@playwright/test";
 import { toSiteImage } from "../../src/lib/content";
 import { getSharePicture, pageMetadata, pickSharePhoto, sharePicture } from "../../src/lib/page-metadata";
@@ -175,4 +177,18 @@ test("with no photo anywhere the picture is left out, and the extras go through"
 
   const home = await pageMetadata({ path: "/", title: "Home", description: "Hello." });
   expect(home.alternates?.canonical).toBe(SITE_URL);
+});
+
+test("a service card's photo is asked for at the width it's drawn: the whole of a phone, less on a wider screen", async () => {
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", "tests/e2e/support/render-service-cards.tsx"],
+    { timeout: 30_000, env: { ...process.env, NODE_ENV: "production" } },
+  );
+  const pages: Record<string, string> = JSON.parse(stdout);
+  expect(Object.keys(pages)).toEqual(["home", "services"]);
+  for (const [page, html] of Object.entries(pages)) {
+    const sizes = [...html.matchAll(/<img[^>]*\bsizes="([^"]*)"/g)].map((m) => m[1]);
+    expect(sizes, page).toEqual(["(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"]);
+  }
 });

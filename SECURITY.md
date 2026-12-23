@@ -358,6 +358,42 @@ suspected of being exposed, and as part of a quarterly audit.
       the portal at their next request; a removed partner's page left open
       gets no upload token, and can't attach a file already sent, since both
       check ownership.
+- [ ] A surprise proposal's partner learns nothing from the site until the
+      day after it (`isSurprise` in `src/lib/bundles.ts`). A project is
+      one while it, or a session of its booking, is a Surprise Proposal
+      whose day hasn't passed (no date, or a date in words, hasn't) and
+      that was never shot (a closed one goes by the last stage it
+      reached). One called off, Lost or Declined, keeps its booking's
+      partner out until its day, or until its package and name are
+      changed: the couple may only have put it off. Until then a partner
+      isn't its partner to any read made for a person: the sign-in lookup,
+      the portal's list, project and booking pages, the thread, `/files`,
+      uploads, the forms and starting a project all pass `surprisesAmong`
+      (`src/lib/bookings-store.ts`) to `src/lib/clients.ts`, whose
+      parameter for it is required. Compose, the drafter, relayed answers,
+      Release and the answers to form alerts take their recipients from
+      `mailPeople`, which drops the partner's address from Cc too. Saving
+      a partner or sending their invite is refused with 422, a verified
+      email from them is filed for the owner alone, and neither form sends
+      its confirmation text, which a shared phone could show. An inquiry
+      about Proposal + Engagement joins only a project that is a surprise
+      already, or one with no partner that takes the bundle as its package
+      from that same trusted submit; otherwise it starts its own, so
+      adding a partner to the project that holds it is refused until its
+      day has passed. The check fails closed: a read that fails is tried
+      once more, and while the project or its booking can't be read the
+      partner is left out and Sentry gets a warning. What they send
+      through the project's own link is then held on it for the owner,
+      untrusted. Who is left out is each session's own partner, so in a
+      booking whose sessions name the couple the other way round, the
+      person left out of the proposal can still open the other session,
+      where the client is left out in their place, until the day has
+      passed. The proposal's own project stays closed to them, but the
+      booking's name, the subject its emails share, and a bundle the other
+      session is included in don't, so a surprise's booking should name
+      the same client on every session. What was sent before the project
+      became a surprise can't be taken back: a questionnaire link the
+      partner already holds still opens that form.
 - [ ] Mail to and about the people beside the client. Saving a partner or a
       Cc address emails the client at their saved address alone (no Cc, no
       Bcc, never the new address), on the thread from julian@, naming the

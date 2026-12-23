@@ -196,6 +196,43 @@ test("bookings are read and written in bookings-store.ts alone, and the bundle c
   ).toEqual([]);
 });
 
+// ── People ──
+
+test("who an email reaches is asked in one place, so a surprise's partner is left out of all of them", () => {
+  const senders = ["src/app/api/admin/send-email/route.ts", "src/lib/email/relay.ts"];
+  expect(offenders(/\bthreadRecipients\(/, [...senders, "src/lib/project-people.ts", "src/lib/email/thread-mail.ts"])).toEqual([]);
+  for (const path of senders) {
+    const { code } = fileAt(path);
+    // Every list of recipients is worked out from people mailPeople answered,
+    // under a name nothing else in the file is given.
+    const asked = new Set([...code.matchAll(/\b(?:const|let)\s+(\w+)\s*=\s*await mailPeople(?:Of)?\(/g)].map((m) => m[1]));
+    const given = [...code.matchAll(/\bthreadRecipients\(\s*([^,)]+)/g)].map((m) => m[1].trim());
+    expect(given.length, path).toBeGreaterThan(0);
+    expect(given.filter((name) => !asked.has(name)), path).toEqual([]);
+    for (const name of asked) {
+      const made = [...code.matchAll(new RegExp(`\\b${name}\\s*=(?!=|>)\\s*(?:await\\s+)?(\\w*)`, "g"))].map((m) => m[1]);
+      expect(made.filter((from) => !/^mailPeople(Of)?$/.test(from)), `${path}: ${name}`).toEqual([]);
+    }
+  }
+  // clients.ts takes the rule from its caller; only the store answers it.
+  expect(offenders(/\bisSurprise\(/, ["src/lib/bundles.ts", BOOKINGS_STORE])).toEqual([]);
+});
+
+// ── Once each ──
+
+test("a project's first place is named by placeName, and a journal post is read only once it's out", () => {
+  expect(offenders(/locations\??\.?\[0\]\?\.(label|address)/)).toEqual([]);
+  expect(offenders(/["'`]Venue \/ location["'`]/, ["src/lib/place-name.ts"])).toEqual([]);
+  const { code } = fileAt("src/sanity/queries.ts");
+  expect(code.match(/_type == "journalPost"/g)).toHaveLength(1);
+  expect(code).toMatch(/DATED_POST = `_type == "journalPost" && defined\(publishedAt\)`/);
+  expect(code).toMatch(/PUBLISHED_POST = `\$\{DATED_POST\} && publishedAt < now\(\)`/);
+  // Only a post's own address reads one by its date alone, and checks the
+  // time itself.
+  expect(code.match(/\bDATED_POST\b/g)).toHaveLength(3);
+  expect(code).toMatch(/if \(!post \|\| Date\.parse\(post\.publishedAt\) < Date\.now\(\)\) return post;/);
+});
+
 // ── Writing ──
 //
 // Writing is held as HTML, cleaned on the server and drawn through React

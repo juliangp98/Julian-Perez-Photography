@@ -148,6 +148,29 @@ test("send-email: an inquiry reply moves the project on and sets a follow-up", a
   await expect(page.getByText(`${formatHumanDate(shiftDay(studioToday(), { days: 6 }))}: Follow up on the quote`)).toBeVisible();
 });
 
+test("compose: the recap names the place typed on the inquiry form, and one that isn't a place yet stays a bracket", async ({
+  adminRequest: request,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  // The inquiry form files what was typed as the address of this label.
+  const recap = async (address: string) => {
+    const p = await newProject(request, "typed place");
+    await patchProject(p.id, { status: "in-conversation", locations: [{ label: "Venue / location", address }] });
+    await page.goto(`/admin/projects/${p.id}?compose=discovery-recap#compose`);
+    const body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain("holding it for you");
+    return richText(body);
+  };
+
+  const named = await recap("The Lake House");
+  expect(named).toContain("at The Lake House");
+  expect(named).not.toContain("Venue / location");
+  const none = await recap("TBD");
+  expect(none).toContain("[venue]");
+  expect(none).not.toContain("at TBD");
+});
+
 test("compose: the recap sends with no proposal link, and the client reads that the quote is in their email", async ({
   adminRequest: request,
   adminPage: page,

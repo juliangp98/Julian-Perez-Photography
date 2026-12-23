@@ -663,8 +663,11 @@ test.describe("an inquiry on a booking's session", () => {
 // becomes the project's package only when the submit is trusted and the
 // project is an open lead with no package, outside a booking; the owner's
 // alert names it either way. A repeat's message on the thread opens with the
-// bundle, except where that would tell a partner of a surprise. What a new
-// project and a bundle's id that isn't one get is in bundle-pages.spec.ts.
+// bundle. One that names a surprise lands only on a project that's a surprise
+// already or takes the bundle now with no partner on it (the rest of its cases
+// are in surprise-access.spec.ts and form-landing.spec.ts).
+// What a new project and a bundle's id that isn't one get is in
+// bundle-pages.spec.ts.
 test.describe("an inquiry about a bundle, on a project the client has", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
@@ -748,7 +751,7 @@ test.describe("an inquiry about a bundle, on a project the client has", () => {
     expect(await alertText(fakes)).toMatch(/\nBundle: {4}Maternity \+ Newborn\n/);
   });
 
-  test("Proposal + Engagement on a project with a partner is only in the alert: not the package, and not on the thread", async ({
+  test("Proposal + Engagement never lands on a project whose partner would read it: it starts its own", async ({
     adminRequest,
     keyless,
     fakes,
@@ -762,8 +765,16 @@ test.describe("an inquiry about a bundle, on a project the client has", () => {
     await patchProject(partnered.id, { inquiry_message: FIRST });
     expect((await inquire(keyless, { ...withLink(partnered), ...ask })).status()).toBe(200);
     expect(await packageOf(partnered.id)).toBeNull();
-    expect(await inquiries(partnered.id)).toEqual([["Could we do both?", "received"]]);
+    expect(await inquiries(partnered.id)).toEqual([]);
     expect(await alertText(fakes)).toMatch(/\nBundle: {4}Proposal \+ Engagement\n/);
+    const own = await testStore()!
+      .from("client_records")
+      .select("package, partner_email, inquiry_message")
+      .eq("email", partnered.email)
+      .neq("id", partnered.id);
+    expect(own.data).toEqual([
+      { package: "Proposal + Engagement", partner_email: null, inquiry_message: "Could we do both?" },
+    ]);
 
     // With no partner on the project there's no one to spoil it for.
     const alone = await lead(adminRequest, "Bundle no partner", {}, "engagements-couples");
