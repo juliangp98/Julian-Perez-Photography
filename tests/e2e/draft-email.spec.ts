@@ -30,6 +30,7 @@ import { GMAIL_AUTOMATIC_DETAIL } from "../../src/lib/email/gmail-match";
 import { linkNode, serializeRich } from "../../src/lib/rich-text";
 import { cutMarked, linkRegistry, markLinks, registerOwnLinks, resolveDraft, type OwnLinks } from "../../src/lib/email/link-markers";
 import { LINK_WORDS } from "../../src/lib/labels";
+import { SURPRISE_TIP, outfitLine } from "../../src/lib/what-to-wear";
 
 // AI email drafting (/api/admin/draft-email). On a project the owner asks for
 // a draft from a pipeline template, or with none, a reply in the
@@ -815,6 +816,115 @@ test.describe("with the test store", () => {
     expect(unpriced).toContain(packageAlone);
   });
 
+  test("the outfit tips reach a draft once: in the session prep email, else when the client's last message is about clothes, with the rule that clients bring their own", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const promptFor = async (projectId: string, data: Record<string, unknown> = {}) => {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId, ...data })).drafted).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      return withoutSamples(prompt);
+    };
+    const line = outfitLine("maternity")!;
+    const rule = "- Clients bring their own clothes. Never say Julian supplies, sources or styles outfits or props;";
+    const p = await newProject(request, "Draft outfits", { serviceType: "maternity" });
+
+    // The session prep email's guide says them, and no other template's.
+    const prep = await promptFor(p.id, { templateId: "session-prep" });
+    expect(count(prep, line)).toBe(1);
+    expect(prep).not.toContain(`- ${line}`);
+    expect(prep).toContain(rule);
+    const other = await promptFor(p.id, { templateId: "timeline-details" });
+    expect(other).not.toContain("What to wear");
+    expect(other).not.toContain(rule);
+
+    // An inquiry is the client's last message until there's a conversation.
+    await patchProject(p.id, { inquiry_message: "We'd love photos in June. What should I wear?" });
+    expect(await promptFor(p.id, { templateId: "inquiry-reply" })).toContain(`- ${line}`);
+
+    // Then it's what they wrote last.
+    await addMessage(p.id, { direction: "in", body: "Is the blue dress or the white one better?", sentAt: new Date(Date.now() - 120_000).toISOString() });
+    const asked = await promptFor(p.id);
+    expect(count(asked, line)).toBe(1);
+    expect(asked).toContain(`- ${line}`);
+    expect(asked).toContain(rule);
+    expect(asked).toContain("leave [which one I'd pick] for Julian");
+    await addMessage(p.id, { direction: "in", body: "And where do we park?", sentAt: new Date(Date.now() - 60_000).toISOString() });
+    const parking = await promptFor(p.id);
+    expect(parking).not.toContain(line);
+    expect(parking).not.toContain(rule);
+
+    // A service with no tips has no line, and still the rule when asked.
+    const wedding = await newProject(request, "Draft outfits wedding");
+    const plain = await promptFor(wedding.id, { templateId: "session-prep" });
+    expect(plain).not.toContain("What to wear");
+    expect(plain).not.toContain(rule);
+    await addMessage(wedding.id, { direction: "in", body: "Do my shoes matter?" });
+    const shoes = await promptFor(wedding.id);
+    expect(shoes).toContain(rule);
+    expect(shoes).not.toContain("What to wear");
+  });
+
+  test("a surprise proposal's own outfit tip is in a draft only while the client alone will read it", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft proposal tips", { serviceType: "engagements-couples" });
+    await patchProject(p.id, { package: "Surprise Proposal" });
+    const prepFor = async (data: Record<string, unknown> = {}) => {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId: p.id, templateId: "session-prep", ...data })).drafted).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      return withoutSamples(prompt);
+    };
+    const anyCouple = outfitLine("engagements-couples")!;
+    const alone = await prepFor();
+    expect(alone).toContain(SURPRISE_TIP);
+    expect(alone).not.toContain(anyCouple);
+    const copied = await prepFor({ cc: true });
+    expect(copied).not.toContain(SURPRISE_TIP);
+    expect(copied).toContain(anyCouple);
+    await patchProject(p.id, { partner_email: stampedAddress("partner") });
+    const both = await prepFor();
+    expect(both).not.toContain(SURPRISE_TIP);
+    expect(both).toContain(anyCouple);
+  });
+
+  test("the inquiry reply links the pricing page only for a project whose prices it shows", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "Draft pricing link");
+    const replyFor = async (createdAt: string) => {
+      await patchProject(p.id, { created_at: createdAt });
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId: p.id, templateId: "inquiry-reply" })).drafted).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      return withoutSamples(prompt);
+    };
+    const earlier = await replyFor("2026-12-22T17:00:00Z");
+    expect(earlier).not.toContain("[[packages]]");
+    expect(earlier).not.toContain("a look at pricing");
+    expect(await replyFor("2027-01-02T17:00:00Z")).toContain("If you'd like a look at pricing before we talk:\n[[packages]]");
+  });
+
+  test("the package price in a draft is the one the project began under", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "Draft earlier price");
+    const priceFor = async (createdAt: string) => {
+      await patchProject(p.id, { package: "Silver", created_at: createdAt });
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await ask(request, { projectId: p.id, templateId: "proposal" })).drafted).toBe(true);
+      const [prompt] = await promptsSince(fakes, since);
+      return prompt.match(/- Package price: (.*)/)?.[1];
+    };
+    expect(await priceFor("2026-12-22T17:00:00Z")).toBe("$2,800");
+    expect(await priceFor("2027-01-02T17:00:00Z")).toBe(
+      services.find((s) => s.slug === "weddings")!.packages.find((pkg) => pkg.name === "Silver")!.price,
+    );
+  });
+
   test("an answer the cleaner won't keep (over 20,000 characters of text) is no draft", async ({ adminRequest: request, fakes }) => {
     const p = await newProject(request, "Draft too long");
     await fakes.script({ replies: [`Subject: A long one\n\nHi,\n\n${"word ".repeat(4100)}\n\nJulian`] });
@@ -1335,7 +1445,8 @@ test.describe("with the test store", () => {
     for (const c of cases) {
       expect(c.link, c.template).toMatch(/^https?:\/\//);
       const p = await newProject(request, `Draft keeps ${c.template}`);
-      if (c.status) await patchProject(p.id, { status: c.status });
+      // From the day the listed prices start, so the pricing page is linked.
+      await patchProject(p.id, { created_at: "2027-01-02T17:00:00Z", ...(c.status ? { status: c.status } : {}) });
       await fakes.script({ replies: [`Subject: Hello\n\nHi,\n\nHere it is:\n[[${c.marker}]]\n\nJulian`] });
       const drafted = await ask(request, { projectId: p.id, templateId: c.template });
       expect(drafted.bodyHtml, c.template).toBe(`<p>Hi,</p><p>Here it is:<br>${anchor(c.link, capital(c.words))}</p><p>Julian</p>`);

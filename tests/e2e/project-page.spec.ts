@@ -33,6 +33,7 @@ import { bccOf, ccOf, sentTo, toOf } from "./support/inbound";
 import { htmlOf, openComposeBar, threadStatus, SEND_WAIT } from "./support/thread";
 import { appendRich, editor, replaceInRich, richLinks, richText, writeRich } from "./support/rich-text";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
+import { SURPRISE_TIP, outfitLine } from "../../src/lib/what-to-wear";
 
 // The admin project page (/admin/projects/[id]): a header with the facts, the
 // stage tracker, the one next step, the status and the follow-up, over five
@@ -1805,6 +1806,26 @@ async function expectBareLead(c: Composer, id: string) {
 const axeViolations = async (page: Page) =>
   (await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze()).violations;
 
+test("compose: a surprise proposal's own outfit tip leaves the session prep email while anyone is in Cc", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "surprise tips", { serviceType: "engagements-couples" });
+  await patchProject(p.id, { package: "Surprise Proposal" });
+  const anyCouple = outfitLine("engagements-couples")!;
+  const c = composer(page);
+  await page.goto(`${p.page}?compose=session-prep#compose`);
+  await editor(c.panel, "Email body");
+  await expect.poll(() => richText(c.body)).toContain(SURPRISE_TIP);
+  const friend = stampedAddress("friend");
+  await addChip(c, friend);
+  await expect.poll(() => richText(c.body)).toContain(anyCouple);
+  expect(await richText(c.body)).not.toContain(SURPRISE_TIP);
+  await removeChip(c, friend);
+  await expect.poll(() => richText(c.body)).toContain(SURPRISE_TIP);
+});
+
 test("compose: To names the couple, Cc starts from the project's list, and each address added here gets its own Keep box, described by the hint", async ({
   adminRequest,
   adminPage: page,
@@ -2645,6 +2666,28 @@ test("details: an add-on is picked from the service's list or written, needs a n
   await remove("Guest book [linen]").press("Enter");
   await expect(rows).toHaveCount(0);
   await expect(name).toBeFocused();
+});
+
+test("details: the add-on list has the prices the project began under, and says so while they aren't today's", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "earlier add-ons");
+  const card = page.getByRole("heading", { name: "Add-ons", level: 2 }).locator("xpath=..");
+  const list = card.getByLabel("Add-on", { exact: true });
+  const note = card.getByText("The list has this project's 2026 prices, from when it began.");
+  const shooter = (price: string) => list.getByRole("option", { name: `Second shooter (Essentials only) · ${price}` });
+
+  await patchProject(p.id, { created_at: "2026-12-22T17:00:00Z" });
+  await page.goto(`${p.page}?tab=details`);
+  await expect(note).toBeVisible();
+  await expect(shooter("$400")).toHaveCount(1);
+
+  await patchProject(p.id, { created_at: "2027-01-02T17:00:00Z" });
+  await page.goto(`${p.page}?tab=details`);
+  await expect(shooter("$500")).toHaveCount(1);
+  await expect(note).toHaveCount(0);
 });
 
 // ── The plan summary ──

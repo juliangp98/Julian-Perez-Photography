@@ -475,6 +475,7 @@ function allTokens(keyed = true): Record<string, string | undefined> {
     paymentInstructions: "Pay by Zelle.",
     questionnaireNudge: keyed ? KEYED_NUDGE : UNKEYED_NUDGE,
     questionnaireLead: keyed ? "It's already filled in with what I have:" : "Here it is:",
+    whatToWear: "What to wear: Skip busy patterns. Wear what you can move in.",
   };
 }
 
