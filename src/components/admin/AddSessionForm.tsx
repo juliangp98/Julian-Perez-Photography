@@ -21,7 +21,8 @@ import FormStatus from "@/components/ui/FormStatus";
 import DateField from "@/components/ui/fields/DateField";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
-import { BOOKING_LABEL_MAX, BOOKING_REFUSAL } from "@/lib/bookings";
+import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
+import { BOOKING_REFUSAL } from "@/lib/bookings";
 import { CLIENT_STATUS_FLOW, CLIENT_STATUS_OPTIONS } from "@/lib/client-status";
 
 // A service as the form offers it: its slug, its title and its packages'

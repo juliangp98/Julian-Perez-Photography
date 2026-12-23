@@ -1763,7 +1763,7 @@ const maternityQuestionnaire: Questionnaire = {
           required: true,
           options: [
             "Soft / outdoor / golden hour",
-            "Studio / clean backdrop",
+            "Clean backdrop (a rented studio is an add-on)",
             "Both",
             "In-home / lifestyle",
             "Open to suggestions",
@@ -2003,7 +2003,7 @@ const portraitureQuestionnaire: Questionnaire = {
           required: true,
           options: [
             "Soft / outdoor / golden hour",
-            "Studio / clean backdrop",
+            "Clean backdrop (a rented studio is an add-on)",
             "Urban / street",
             "Editorial / moody",
             "Documentary / lifestyle",
@@ -2031,13 +2031,13 @@ const portraitureQuestionnaire: Questionnaire = {
       fields: [
         {
           id: "locationPreference",
-          label: "Studio, outdoor, or both?",
+          label: "Where would you like to shoot?",
           type: "radio",
           required: true,
           options: [
-            "Outdoor only",
-            "Studio only",
-            "Both / mixed",
+            "Outdoors",
+            "A rented studio (an add-on)",
+            "Both",
             "Open to suggestions",
           ],
         },
@@ -2046,7 +2046,7 @@ const portraitureQuestionnaire: Questionnaire = {
           label: "Specific locations you have in mind",
           type: "textarea",
           placeholder:
-            "Park, neighborhood, your studio, monument, a meaningful spot. List anything, or write 'none, surprise me'.",
+            "Park, neighborhood, monument, a meaningful spot. List anything, or write 'none, surprise me'.",
         },
       ],
     },
@@ -2301,8 +2301,8 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
           required: true,
           options: [
             "Individual (one person)",
-            "Team Bundle (5+ people, on-location or studio)",
-            "On-site Half-Day (up to 20 headshots, I bring the studio to you)",
+            "Team Bundle (5+ people)",
+            "On-site Half-Day (up to 20 headshots at your office)",
           ],
         },
         {
@@ -2318,13 +2318,13 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
             (listed) =>
               `Team Bundle has a 5-person minimum at ${listed("corporate-headshots", "Team Bundle").price}/person. On-site Half-Day covers up to 20.`,
           ),
-          showIf: { id: "sessionType", equals: "Team Bundle (5+ people, on-location or studio)" },
+          showIf: { id: "sessionType", equals: "Team Bundle (5+ people)" },
         },
         {
           id: "halfDayHeadcount",
           label: "Approximate headcount for the half-day session",
           type: "number",
-          showIf: { id: "sessionType", equals: "On-site Half-Day (up to 20 headshots, I bring the studio to you)" },
+          showIf: { id: "sessionType", equals: "On-site Half-Day (up to 20 headshots at your office)" },
         },
       ],
     },
@@ -2333,10 +2333,10 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
       fields: [
         {
           id: "locationType",
-          label: "On-site or studio?",
+          label: "Where should we shoot?",
           type: "radio",
           required: true,
-          options: ["On-site (I come to you)", "Studio", "Either / open"],
+          options: ["On-site (I come to you)", "A rented studio (an add-on)", "Either / open"],
         },
         {
           id: "locationAddress",
@@ -2362,7 +2362,7 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
             "Drop-in (people stop by when free)",
             "Mix of both",
           ],
-          showIf: { id: "sessionType", equals: "Team Bundle (5+ people, on-location or studio)" },
+          showIf: { id: "sessionType", equals: "Team Bundle (5+ people)" },
         },
         {
           id: "deadline",
@@ -3338,7 +3338,7 @@ const weddingFilmsQuestionnaire: Questionnaire = {
   slug: "wedding-films",
   title: "Wedding films planning questionnaire",
   intro:
-    "Welcome! This is the questionnaire I send to every booked wedding-films couple. It's how I learn the day inside and out, so the crew shows up ready to roll camera. Hybrid couples (photo + video) fill this alongside the photo questionnaire; on the last screen I'll offer a one-click jump to the other side with your basics already filled in. Take your time. Answers autosave in your browser.",
+    "Welcome! This is the questionnaire I send to every booked wedding-films couple. It's how I learn the day inside and out, so I show up ready to film. Hybrid couples (photo + video) fill this alongside the photo questionnaire; on the last screen I'll offer a one-click jump to the other side with your basics already filled in. Take your time. Answers autosave in your browser.",
   audience: "Booked and prospective wedding-films couples",
   estimatedMinutes: 20,
   sections: [
@@ -3364,7 +3364,7 @@ const weddingFilmsQuestionnaire: Questionnaire = {
     {
       title: "Lead-role preference",
       description:
-        "Each booking, my crew configures around your priorities. Tell me which way you're leaning and we'll lock the call on our consult. Skip this if you've booked a Solo tier, since those are solo coverage.",
+        "I plan each booking around your priorities. Tell me which way you're leaning and we'll settle it on our consult. Skip this if you've booked a Solo tier, since I lead those myself.",
       showIf: { id: "package", notEqualsAny: SOLO_TIERS },
       fields: [
         {
@@ -3383,7 +3383,7 @@ const weddingFilmsQuestionnaire: Questionnaire = {
     {
       title: "The day",
       description:
-        "Logistics that drive scheduling, crew positioning, and the multi-cam ceremony cut length.",
+        "Logistics that drive scheduling, camera positions, and the multi-cam ceremony cut length.",
       fields: [
         {
           id: "venueName",
@@ -3444,7 +3444,7 @@ const weddingFilmsQuestionnaire: Questionnaire = {
     {
       title: "Cultural and multilingual elements",
       description:
-        "Anything in the ceremony or reception that affects runtime, crew positioning, or audio coverage. The weddings I love working on most are the ones where these traditions are central, so tell me what matters.",
+        "Anything in the ceremony or reception that affects runtime, camera positions, or audio coverage. The weddings I love working on most are the ones where these traditions are central, so tell me what matters.",
       fields: [
         {
           id: "culturalElements",
@@ -3569,14 +3569,14 @@ const weddingFilmsQuestionnaire: Questionnaire = {
           label: "Scheduling preferences for the sit-down session",
           type: "textarea",
           placeholder:
-            "Date range, preferred location (home, my studio, neutral quiet space), time of day.",
+            "Date range, preferred location (home or another quiet space), time of day.",
         },
       ],
     },
     {
       title: "Music and tone",
       description:
-        "Music drives the highlight's emotional arc. I work with the editor to license tracks, but your input shapes the direction.",
+        "Music drives the highlight's emotional arc. I choose and license the tracks, and your input shapes the direction.",
       fields: [
         {
           id: "musicLove",

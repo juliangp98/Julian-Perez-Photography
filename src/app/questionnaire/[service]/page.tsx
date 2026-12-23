@@ -9,7 +9,7 @@ import { getService, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import QuestionnaireForm from "@/components/forms/QuestionnaireForm";
 import { bookingSessionForm, keyFor, keyedToBooking, knownDetails } from "@/lib/form-key";
-import { SITE_URL } from "@/lib/site-settings-data";
+import { pageMetadata } from "@/lib/page-metadata";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 
 export function generateStaticParams() {
@@ -24,19 +24,13 @@ export async function generateMetadata({
   const { service } = await params;
   const q = getQuestionnaire(service);
   if (!q) return {};
-  const url = `${SITE_URL}/questionnaire/${service}`;
-  return {
+  return pageMetadata({
+    path: `/questionnaire/${service}`,
     title: q.title,
     description: q.intro,
-    alternates: { canonical: url },
-    openGraph: {
-      title: q.title,
-      description: q.intro,
-      url,
-      type: "website",
-    },
+    image: (await getService(service))?.heroPhoto,
     robots: { index: false, follow: true },
-  };
+  });
 }
 
 export default async function QuestionnairePage({

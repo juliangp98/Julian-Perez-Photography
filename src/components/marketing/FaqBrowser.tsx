@@ -186,7 +186,7 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
                         href={`/services/${faq.serviceSlug}`}
                         className="mt-3 inline-block text-sm text-accent hover:text-foreground underline underline-offset-4"
                       >
-                        View {faq.serviceTitle} details &amp; pricing →
+                        View {faq.serviceTitle}{" "}details &amp; pricing →
                       </Link>
                     )}
                   </details>

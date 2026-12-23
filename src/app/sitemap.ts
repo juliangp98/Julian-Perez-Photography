@@ -1,11 +1,11 @@
 import type { MetadataRoute } from "next";
 import { getVisiblePortfolios, getVisibleServices } from "@/lib/content";
-import { QUESTIONNAIRES } from "@/lib/questionnaires";
 import { SITE_URL } from "@/lib/site-settings-data";
+import { getPostSlugs } from "@/sanity/queries";
 
-// Services and portfolios both come from Sanity at request time (60s
-// revalidate). The two fetches run in parallel under React's `cache()`
-// so the sitemap build pays one round-trip, not two.
+// Every page search engines should list. Services, portfolios and the journal's
+// published posts come from Sanity. Each service's questionnaire is left out:
+// those pages ask not to be indexed.
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date();
   const staticRoutes = [
@@ -17,13 +17,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     "/inquire",
     "/book",
     "/questionnaire",
+    "/journal",
   ].map((path) => ({
     url: `${SITE_URL}${path}`,
     lastModified: now,
   }));
-  const [portfolios, services] = await Promise.all([
+  const [portfolios, services, postSlugs] = await Promise.all([
     getVisiblePortfolios(),
     getVisibleServices(),
+    getPostSlugs(),
   ]);
   const portfolioRoutes = portfolios.map((p) => ({
     url: `${SITE_URL}/portfolio/${p.slug}`,
@@ -33,14 +35,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     url: `${SITE_URL}/services/${s.slug}`,
     lastModified: now,
   }));
-  const questionnaireRoutes = Object.keys(QUESTIONNAIRES).map((slug) => ({
-    url: `${SITE_URL}/questionnaire/${slug}`,
+  const journalRoutes = postSlugs.map((slug) => ({
+    url: `${SITE_URL}/journal/${slug}`,
     lastModified: now,
   }));
   return [
     ...staticRoutes,
     ...portfolioRoutes,
     ...serviceRoutes,
-    ...questionnaireRoutes,
+    ...journalRoutes,
   ];
 }

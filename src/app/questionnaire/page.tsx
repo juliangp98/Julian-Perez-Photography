@@ -2,14 +2,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { listQuestionnaires } from "@/lib/questionnaires";
 import { getUmbrellas, getVisibleServices } from "@/lib/content";
+import { pageMetadata } from "@/lib/page-metadata";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 import CalloutCard from "@/components/ui/CalloutCard";
 
-export const metadata: Metadata = {
-  title: "Planning questionnaires",
-  description:
-    "Built-in planning questionnaires for booked clients (and serious prospects). Pick your service and tell me about your day so I can show up prepared.",
-};
+export function generateMetadata(): Promise<Metadata> {
+  return pageMetadata({
+    path: "/questionnaire",
+    title: "Planning questionnaires",
+    description:
+      "Built-in planning questionnaires for booked clients (and serious prospects). Pick your service and tell me about your day so I can show up prepared.",
+  });
+}
 
 export default async function QuestionnaireIndexPage() {
   const all = listQuestionnaires();

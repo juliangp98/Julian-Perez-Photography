@@ -14,10 +14,9 @@
 // component renders as a client island when composed inside server
 // components (journal detail, journal index, portable text).
 //
-// Intentionally NOT used for `/public/*` assets (logo, OG default,
-// hero images): those ship with the build so a 404 there is a build
-// failure, not a runtime race, and the extra client-side boundary buys
-// nothing.
+// Intentionally NOT used for `/public/*` assets (logo, hero images): those
+// ship with the build so a 404 there is a build failure, not a runtime race,
+// and the extra client-side boundary buys nothing.
 
 "use client";
 

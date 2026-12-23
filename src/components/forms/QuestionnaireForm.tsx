@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AssistContext } from "@/components/forms/AssistedTextarea";
+import ThankYouHeading from "@/components/forms/ThankYouHeading";
 import ReferralField from "@/components/forms/questionnaire/ReferralField";
 import FieldRenderer from "@/components/forms/questionnaire/FieldRenderer";
+import { offeredAnswers, openingAnswers, type Answers } from "@/components/forms/questionnaire/saved-answers";
 import type { Value } from "@/components/forms/questionnaire/types";
 import type { Questionnaire } from "@/lib/questionnaires";
 import {
@@ -17,7 +19,7 @@ import {
   prefillableFieldIds,
 } from "@/lib/questionnaire-bundles";
 import { serviceNoun } from "@/lib/project-name";
-import { BOOKING_FORM_OMITS } from "@/lib/bookings";
+import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
 import { PLAN_PDF_ROUTE, planPdfFor } from "@/lib/plan-pdfs";
 import { thankYouCalls } from "@/lib/project-links";
 import { referralDetailPrompt } from "@/lib/referral";
@@ -36,7 +38,6 @@ type QuestionnaireCalls = Pick<
 >;
 
 type Status = "idle" | "submitting" | "success" | "error";
-type FormState = Record<string, Value>;
 // A sibling's keyed link, by service, as the route answers a trusted submit
 // with it: a bundle sibling's, or on a booking's session another of its
 // sessions', in the order to offer them.
@@ -103,10 +104,15 @@ export default function QuestionnaireForm({
   const project = projectId && isRecordId(projectId) ? projectId : undefined;
   // Drafts are kept per project, so the forms of two projects of one service
   // never share answers in a browser; a form with no project keeps the
-  // service's own draft.
-  const serviceDraftKey = `questionnaire-draft-${questionnaire.slug}`;
-  const draftKey = project ? `${serviceDraftKey}:${project}` : serviceDraftKey;
-  const [state, setState] = useState<FormState>(() => ({ ...(prefill || {}) }));
+  // service's own draft. The values the form was prefilled with are saved
+  // beside the answers, under their own key (openingAnswers).
+  const draftScope = project ? `${questionnaire.slug}:${project}` : questionnaire.slug;
+  const draftKey = `questionnaire-draft-${draftScope}`;
+  const prefilledKey = `questionnaire-prefilled-${draftScope}`;
+  // What the link and the project give, without a choice this form doesn't offer.
+  const [given] = useState<Answers>(() => offeredAnswers(prefill ?? {}, questionnaire));
+  const [state, setState] = useState<Answers>(given);
+  const prefilled = useRef<Answers>(given);
   const [sectionIndex, setSectionIndex] = useState(0);
   const [status, setStatus] = useState<Status>("idle");
   // Whether the answers were applied to the project the link named.
@@ -133,7 +139,7 @@ export default function QuestionnaireForm({
   // the submission's own status.
   const [pdfErrorMsg, setPdfErrorMsg] = useState<string | null>(null);
   // Preserve submitted answers for the PDF download button after localStorage is cleared.
-  const [submittedAnswers, setSubmittedAnswers] = useState<FormState | null>(
+  const [submittedAnswers, setSubmittedAnswers] = useState<Answers | null>(
     null,
   );
 
@@ -157,36 +163,42 @@ export default function QuestionnaireForm({
     return { details };
   }
 
-  // Restore the draft on mount, then layer prefill on top so query params
-  // always win. A project's form with no draft of its own takes the
-  // service's draft (the one a form with no project keeps), once, and only
-  // when that draft's email answer is the address the form opened with; the
-  // service's draft is then removed, so no other project's form takes it
+  // Restore the draft on mount: openingAnswers says which of its answers
+  // stand against what the form was prefilled with this time. A project's
+  // form with no draft of its own takes the service's draft (the one a form
+  // with no project keeps), once, and only when that draft's email answer is
+  // the address the form opened with, and the prefilled values win over it;
+  // the service's draft is then removed, so no other project's form takes it
   // too.
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(draftKey);
-      let draft = raw ? (JSON.parse(raw) as FormState) : null;
-      if (!draft && draftKey !== serviceDraftKey) {
-        const older = window.localStorage.getItem(serviceDraftKey);
-        const parsed = older ? (JSON.parse(older) as FormState) : null;
-        if (parsed && sameEmail(parsed.email, prefill?.email)) {
-          draft = parsed;
-          window.localStorage.removeItem(serviceDraftKey);
+      const read = (key: string) => JSON.parse(window.localStorage.getItem(key) || "null") as Answers | null;
+      let draft = read(draftKey);
+      const before = draft && read(prefilledKey);
+      if (!draft && project) {
+        const older = read(`questionnaire-draft-${questionnaire.slug}`);
+        if (older && sameEmail(older.email, given.email)) {
+          draft = older;
+          window.localStorage.removeItem(`questionnaire-draft-${questionnaire.slug}`);
+          window.localStorage.removeItem(`questionnaire-prefilled-${questionnaire.slug}`);
         }
       }
       if (draft) {
         // A booking's session's form leaves the package and "Related
         // sessions" out, so a draft's answers to them (from the public form,
         // or from before the session joined a booking) never steer it.
-        const restored = bookingForm
-          ? Object.fromEntries(Object.entries(draft).filter(([id]) => !BOOKING_FORM_OMITS.includes(id)))
-          : draft;
+        const opened = openingAnswers({
+          saved: offeredAnswers(draft, questionnaire),
+          prefilled: before,
+          prefill: given,
+          leaveOut: bookingForm ? BOOKING_FORM_OMITS : [],
+        });
+        prefilled.current = opened.prefilled;
         // Mount-only localStorage hydration — state can't be seeded during SSR
         // without a hydration mismatch, so the one-time post-mount set is the
         // sanctioned pattern here.
         // eslint-disable-next-line react-hooks/set-state-in-effect
-        setState((prev) => ({ ...restored, ...prev, ...(prefill || {}) }));
+        setState(opened.answers);
       }
     } catch {
       // ignore
@@ -195,18 +207,20 @@ export default function QuestionnaireForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Debounced autosave to localStorage.
+  // Debounced autosave to localStorage. The two entries are always saved
+  // together, so the prefilled values are the ones these answers came from.
   useEffect(() => {
     if (!hydrated) return;
     const t = setTimeout(() => {
       try {
         window.localStorage.setItem(draftKey, JSON.stringify(state));
+        window.localStorage.setItem(prefilledKey, JSON.stringify(prefilled.current));
       } catch {
         // ignore quota errors
       }
     }, 400);
     return () => clearTimeout(t);
-  }, [state, draftKey, hydrated]);
+  }, [state, draftKey, prefilledKey, hydrated]);
 
   // Auto-default the "sunset session time" field once the date + venue are
   // known: ask /api/sun for the ideal golden-hour start at that venue (real
@@ -401,6 +415,7 @@ export default function QuestionnaireForm({
       setStatus("success");
       try {
         window.localStorage.removeItem(draftKey);
+        window.localStorage.removeItem(prefilledKey);
       } catch {
         // ignore
       }
@@ -572,7 +587,7 @@ export default function QuestionnaireForm({
       : [];
     return (
       <div className="p-10 border border-accent rounded-lg bg-white">
-        <h2 className="font-serif text-3xl">Thank you.</h2>
+        <ThankYouHeading />
         <p className="mt-3 text-muted">
           Your answers are in my inbox. I&rsquo;ll review and reach out with next
           steps {REPLY_WITHIN}.
@@ -617,7 +632,7 @@ export default function QuestionnaireForm({
           {/* Opened from the project's own link: straight back to it (signing
               in first returns there too). */}
           <Button href={projectPage ?? "/portal"} className="mt-3">
-            {projectPage ? "Back to your project" : "Open your portal"} &rarr;
+            {projectPage ? "Back to your project" : "Open your portal"}{" "}&rarr;
           </Button>
         </Panel>
         {siblingLinks.length > 0 && (
@@ -632,7 +647,7 @@ export default function QuestionnaireForm({
             <div className="flex flex-wrap gap-3">
               {siblingLinks.map((s) => (
                 <Button key={s.slug} href={s.href} variant="secondary">
-                  Continue planning your {s.noun.toLowerCase()} &rarr;
+                  Continue planning your {s.noun.toLowerCase()}{" "}&rarr;
                 </Button>
               ))}
             </div>
@@ -648,13 +663,13 @@ export default function QuestionnaireForm({
             </p>
           </div>
           <Button href={firstCall.url} external>
-            {firstCall.label} &rarr;
+            {firstCall.label}{" "}&rarr;
           </Button>
           {otherCalls.length > 0 && (
             <div className="flex gap-3 flex-wrap">
               {otherCalls.map((c) => (
                 <Button key={c.label} href={c.url} external variant="secondary">
-                  {c.label} &rarr;
+                  {c.label}{" "}&rarr;
                 </Button>
               ))}
             </div>

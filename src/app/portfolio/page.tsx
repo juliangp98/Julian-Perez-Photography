@@ -2,14 +2,18 @@ import Link from "next/link";
 import Image from "next/image";
 import type { Metadata } from "next";
 import { getPortfoliosByUmbrella } from "@/lib/content";
+import { pageMetadata } from "@/lib/page-metadata";
 import SubNav, { MAIN_TABS } from "@/components/ui/SubNav";
 import ImageScrim, { overlayTextClass } from "@/components/ui/ImageScrim";
 
-export const metadata: Metadata = {
-  title: "Portfolio",
-  description:
-    "Wedding, engagement, family, portrait, brand, and event portfolios from across the DMV.",
-};
+export function generateMetadata(): Promise<Metadata> {
+  return pageMetadata({
+    path: "/portfolio",
+    title: "Portfolio",
+    description:
+      "Wedding, engagement, family, portrait, brand, and event portfolios from across the DMV.",
+  });
+}
 
 // Async — portfolios live in Sanity with a 60s revalidate + cache tag
 // (same pattern as /services).
@@ -62,6 +66,7 @@ export default async function PortfolioIndex() {
                           placeholder={cover.blurDataURL ? "blur" : "empty"}
                           blurDataURL={cover.blurDataURL || undefined}
                           className="object-cover transition duration-500 group-hover:scale-[1.02]"
+                          style={{ objectPosition: cover.focus }}
                         />
                         <ImageScrim />
                       </>

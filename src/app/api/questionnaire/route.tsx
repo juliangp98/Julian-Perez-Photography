@@ -365,8 +365,9 @@ export const POST = defineRoute({
     // words, or only filling empty fields), the booking's session they were
     // held on when it isn't the one they landed on, a link that named another
     // project, the other open projects the address could have landed on, a
-    // held set these trusted answers replaced, and where the uploads are when
-    // no project holds the answers.
+    // held set these trusted answers replaced, the project's own date,
+    // partner's name or guest count they replaced, and where the uploads are
+    // when no project holds the answers.
     const notes = [
       held
         ? capture?.booking
@@ -383,6 +384,7 @@ export const POST = defineRoute({
       capture?.clearedHeld && capture.trusted
         ? heldReplacedLine(capture.clearedHeld.at, capture.trusted.by)
         : undefined,
+      ...(capture?.replaced ?? []),
       listsFiles && !projectId
         ? `The uploaded files are in storage under ${QUESTIONNAIRE_UPLOAD_PREFIX}${slug}/, since the answers couldn't be linked to a project.`
         : undefined,

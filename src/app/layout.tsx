@@ -8,6 +8,7 @@ import ConciergeWidget from "@/components/marketing/ConciergeWidget";
 import SiteAnalytics from "@/components/SiteAnalytics";
 import { getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
+import { getSharePicture, siteOpenGraph } from "@/lib/page-metadata";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 const inter = Inter({
@@ -26,9 +27,11 @@ const DEFAULT_DESCRIPTION =
   "Julian Perez Photography: DMV-based wedding, engagement, graduation, portrait, family, maternity, headshot, concert, and event photographer serving Northern Virginia, Washington DC, and Maryland.";
 
 // `generateMetadata` is async so Julian-edited values in Studio (site
-// name, etc.) flow through without a redeploy. The keyword list,
-// alternates, robots, and twitter fields stay constants since they're
-// technical / SEO concerns rather than editorial content.
+// name, etc.) flow through without a redeploy. The keyword list and robots
+// stay constants since they're technical / SEO concerns rather than editorial
+// content. A page's address, share title and picture come from the page itself
+// (pageMetadata in src/lib/page-metadata.ts): set here, they'd be inherited by
+// every page that doesn't name its own.
 export async function generateMetadata(): Promise<Metadata> {
   const settings = await getSiteSettings();
   return {
@@ -76,29 +79,7 @@ export async function generateMetadata(): Promise<Metadata> {
       "Airbnb listing photographer DC",
       "Julian Perez Photography",
     ],
-    alternates: { canonical: SITE_URL },
-    openGraph: {
-      title: `${settings.siteName} · DMV Wedding, Portrait & Event Photographer`,
-      description: DEFAULT_DESCRIPTION,
-      url: SITE_URL,
-      siteName: settings.siteName,
-      locale: "en_US",
-      type: "website",
-      images: [
-        {
-          url: "/og.jpg",
-          width: 1200,
-          height: 630,
-          alt: settings.siteName,
-        },
-      ],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: `${settings.siteName} · DMV Photographer`,
-      description: DEFAULT_DESCRIPTION,
-      images: ["/og.jpg"],
-    },
+    openGraph: siteOpenGraph(settings),
     robots: {
       index: true,
       follow: true,
@@ -117,14 +98,17 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const settings = await getSiteSettings();
+  const [settings, picture] = await Promise.all([
+    getSiteSettings(),
+    getSharePicture(),
+  ]);
   const ga4 = settings.analytics.ga4Id;
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "LocalBusiness",
     "@id": `${SITE_URL}#business`,
     name: settings.siteName,
-    image: `${SITE_URL}/og.jpg`,
+    image: picture?.url,
     url: SITE_URL,
     email: settings.contactEmail,
     description: DEFAULT_DESCRIPTION,

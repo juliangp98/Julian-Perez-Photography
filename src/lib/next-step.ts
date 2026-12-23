@@ -30,6 +30,7 @@ import {
 import { formatDollars } from "./money";
 import { openInvoice } from "./project-links";
 import { firstName } from "./project-name";
+import { shootPassed } from "./shoot-passed";
 import {
   answeredByHand,
   bookingMoneyHref,
@@ -989,20 +990,6 @@ export function stillReserving(
     ? !!paper.retainer?.paidAt
     : p.documents?.some((d) => d.type === "invoice" && d.uploadedBy !== "client" && d.paidAt);
   return !paid && beforeShoot(p, today);
-}
-
-// The statuses a project can still hold after its shoot when no week-of or
-// thank-you email moved it on.
-const BEFORE_SHOOT = ["contract-signed", "planning", "scheduled"];
-
-// A project whose shoot is past while its status still reads as before it:
-// the client's page shows what comes after (the editing step), its status
-// reads Captured and its tracker moves to Editing, and the owner's step is the
-// thank-you. For the client, a date still being reserved comes first.
-export function shootPassed(p: { status?: string; eventDate?: string }, today: string): boolean {
-  if (!BEFORE_SHOOT.includes(p.status ?? "")) return false;
-  const shoot = eventDay(p.eventDate);
-  return !!shoot && daysBetween(today, shoot) < 0;
 }
 
 // Whether a project is still getting ready for its shoot: not closed, not yet

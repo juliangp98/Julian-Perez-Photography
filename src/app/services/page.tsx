@@ -2,14 +2,18 @@ import Link from "next/link";
 import Image from "next/image";
 import type { Metadata } from "next";
 import { getServicesByUmbrella } from "@/lib/content";
+import { pageMetadata } from "@/lib/page-metadata";
 import SubNav, { MAIN_TABS } from "@/components/ui/SubNav";
 import CalloutCard from "@/components/ui/CalloutCard";
 
-export const metadata: Metadata = {
-  title: "Services & Pricing",
-  description:
-    "Wedding, engagement, family, portrait, brand, and event photography packages across the DMV.",
-};
+export function generateMetadata(): Promise<Metadata> {
+  return pageMetadata({
+    path: "/services",
+    title: "Services & Pricing",
+    description:
+      "Wedding, engagement, family, portrait, brand, and event photography packages across the DMV.",
+  });
+}
 
 export default async function ServicesIndex() {
   // Async getter — `getServicesByUmbrella()` resolves from Sanity first
@@ -58,6 +62,7 @@ export default async function ServicesIndex() {
                       placeholder={s.heroPhoto.blurDataURL ? "blur" : "empty"}
                       blurDataURL={s.heroPhoto.blurDataURL || undefined}
                       className="object-cover transition duration-500 group-hover:scale-[1.02]"
+                      style={{ objectPosition: s.heroPhoto.focus }}
                     />
                   </div>
                 )}

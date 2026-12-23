@@ -52,8 +52,8 @@ import { missingColumn, missingFunction } from "@/lib/missing-column";
 import { shootAnswers } from "@/lib/questionnaire-digest";
 import { DRAFTS_KEPT, type AiResults, type SavedAiKind, type SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
-import { STUDIO_TIME_ZONE, formatHumanDate, normalizeEmail, studioToday } from "@/lib/field-format";
-import { sentTemplates, shootPassed, stillReserving, type SentEmail } from "@/lib/next-step";
+import { STUDIO_TIME_ZONE, formatEventDate, formatHumanDate, normalizeEmail, studioToday } from "@/lib/field-format";
+import { sentTemplates, stillReserving, type SentEmail } from "@/lib/next-step";
 import { pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
@@ -70,6 +70,7 @@ import {
   type SentBySession,
 } from "@/lib/bookings";
 import { isRecordId } from "@/lib/record-id";
+import { shootPassed } from "@/lib/shoot-passed";
 import type { ProjectAddOn } from "@/lib/add-ons";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
@@ -1592,7 +1593,9 @@ export type FormOutcome = "applied" | "filled" | "held";
 // the submit was trusted (`trusted`; never on a held set), and the other
 // open projects it could have landed on. Applied over held answers, the held
 // set it cleared (`clearedHeld`: when it came, as stored, and its plan PDF,
-// for the caller to delete; the activity log says so already). Held, the
+// for the caller to delete; the activity log says so already), and applied
+// over other details, a line for each one replaced (`replaced`, from
+// replacedLines; the activity log says those already too). Held, the
 // plan PDF of the held set these replaced (`replacedPdf`, for the caller to
 // delete). On a booking's session, the booking (`booking`); when the answers
 // went to another of its sessions than the one they landed on, the project
@@ -1605,6 +1608,7 @@ export type QuestionnaireCapture = {
   trusted?: TrustedBy;
   others: OtherProject[];
   clearedHeld?: { at: string; pdf?: string };
+  replaced?: string[];
   replacedPdf?: string;
   booking?: { id: string; label: string };
   heldOn?: { id: string; name: string };
@@ -1666,6 +1670,32 @@ function syncedAnswers(
   const gc = str("guestCount");
   if (gc && !Number.isNaN(Number(gc))) synced.guest_count = Number(gc);
   return synced;
+}
+
+// The synced details whose change is told, as the lines name them.
+const TOLD_DETAILS = [
+  ["Date", "event_date"],
+  ["Partner's name", "partner_name"],
+  ["Guest count", "guest_count"],
+] as const;
+
+// What the activity log and the owner's alert say of each detail on the
+// project that applied answers replace with a different one: "Date was June
+// 12, 2027 on the project, now June 14, 2027." A detail the project had none
+// of isn't replaced, and the same day or name written another way isn't
+// different. The activity log keeps the line whatever becomes of the alert: a
+// form sent again after a failed alert finds its own values on the project,
+// so the second alert has no line.
+function replacedLines(row: QRow, a: AnswersIn): string[] {
+  const synced = syncedAnswers(a.answersJson, row, partnerSubmitOf(row, a.email));
+  const words = (column: string, value: unknown) =>
+    column === "event_date" ? formatEventDate(String(value ?? "")) : String(value ?? "").trim();
+  return TOLD_DETAILS.flatMap(([label, column]) => {
+    const was = words(column, row[column]);
+    const now = words(column, synced[column]);
+    if (!was || !now || was.toLowerCase() === now.toLowerCase()) return [];
+    return [`${label} was ${was} on the project, now ${now}.`];
+  });
 }
 
 const isBlank = (v: unknown) => v === null || v === undefined || (typeof v === "string" && !v.trim());
@@ -1839,14 +1869,15 @@ export async function attachQuestionnaire(input: {
 // set is put back when the write fails, or noted as replaced. Then Booked or
 // later moves to planning and the plan PDF is listed. Only this project's
 // own held set is claimed: one held on another of a booking's sessions may
-// be that session's. On a booking's session (`booking`) the package isn't
+// be that session's. The details these replaced are noted too
+// (replacedLines). On a booking's session (`booking`) the package isn't
 // synced.
 async function applyTrusted(
   row: QRow,
   trusted: TrustedBy,
   answers: AnswersIn,
   booking: boolean,
-): Promise<Pick<QuestionnaireCapture, "id" | "outcome" | "clearedHeld">> {
+): Promise<Pick<QuestionnaireCapture, "id" | "outcome" | "clearedHeld" | "replaced">> {
   const claimed = await claimHeldSet(row.id);
   try {
     await writeAnswers(row, answers, undefined, undefined, booking);
@@ -1855,10 +1886,19 @@ async function applyTrusted(
     throw err;
   }
   if (claimed) await noteHeld(row.id, heldReplacedLine(claimed.at, trusted.by), "questionnaire");
+  const replaced = replacedLines(row, answers);
+  if (replaced.length) {
+    await noteHeld(row.id, `Changed by the questionnaire. ${replaced.join(" ")}`, "questionnaire", "replaced-note");
+  }
   await moveToPlanning(row);
   await listPlanPdf(row.id, answers.pdf);
   const clearedHeld = claimed && (claimed.held.pdf ? { at: claimed.at, pdf: claimed.held.pdf } : { at: claimed.at });
-  return { id: row.id, outcome: "applied", ...(clearedHeld ? { clearedHeld } : {}) };
+  return {
+    id: row.id,
+    outcome: "applied",
+    ...(clearedHeld ? { clearedHeld } : {}),
+    ...(replaced.length ? { replaced } : {}),
+  };
 }
 
 // A booking's sessions as the questionnaire's choices read them: those with
@@ -1993,13 +2033,14 @@ export function heldReplacedLine(at: string, by: TrustedBy["by"]): string {
   return `Answers held on ${heldDay(at)} were replaced by these, sent ${by === "key" ? "with the link" : "while signed in"}.`;
 }
 
-// Adds a note about held answers to the activity log. A side effect: a
-// failure is reported at warning and never undoes what the note is about.
-async function noteHeld(id: string, note: string, route: string): Promise<void> {
+// Adds a note about held or replaced answers to the activity log. A side
+// effect: a failure is reported at warning and never undoes what the note is
+// about.
+async function noteHeld(id: string, note: string, route: string, stage = "held-note"): Promise<void> {
   try {
     await addNote(id, note);
   } catch (err) {
-    Sentry.captureException(err, { tags: { route, stage: "held-note" }, level: "warning" });
+    Sentry.captureException(err, { tags: { route, stage }, level: "warning" });
   }
 }
 

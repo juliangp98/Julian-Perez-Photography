@@ -9,8 +9,9 @@ import {
   type SiteSettings,
   type Umbrella,
 } from "./types";
-import { urlFor } from "@/sanity/image";
+import { shareUrlFor, urlFor } from "@/sanity/image";
 import type { SanityImageAsset } from "@/sanity/types";
+import { croppedSize, focusInCrop } from "./photo-crop";
 import { portfolioManifest } from "./portfolio-manifest";
 import { aboutImages } from "./about-manifest";
 import { siteSettingsFallback } from "./site-settings-data";
@@ -97,14 +98,16 @@ export { siteSettingsFallback };
 // cleared one of the four call URLs) still renders with the rest
 // intact.
 function mergeWithFallback(remote: SiteSettingsRemote): SiteSettings {
-  // The hero photo arrives as a raw Sanity asset; resolve it to a SiteImage
-  // (absent/malformed → undefined, so the home page keeps its text hero).
-  const { heroImage: heroImageRaw, ...rest } = remote;
+  // The hero and share photos arrive as raw Sanity assets; resolve each to a
+  // SiteImage (absent/malformed → undefined, so the home page keeps its text
+  // hero, and a shared link falls to the next picture).
+  const { heroImage: heroImageRaw, shareImage: shareImageRaw, ...rest } = remote;
   const siteName = rest.siteName ?? siteSettingsFallback.siteName;
   return {
     ...siteSettingsFallback,
     ...rest,
     heroImage: toSiteImage(heroImageRaw, siteName) ?? undefined,
+    shareImage: toSiteImage(shareImageRaw, siteName) ?? undefined,
     social: {
       ...siteSettingsFallback.social,
       ...(remote.social ?? {}),
@@ -321,12 +324,14 @@ export const getServicesByUmbrella = cache(async () => {
 // Map one Studio-uploaded Sanity image asset (dereferenced url + metadata) to
 // the render-ready `SiteImage` shape every consumer expects. Uses `urlFor` for
 // a width-capped, auto-format CDN url (matching the ~2400px Lightroom export
-// target), the asset's dimensions for explicit width/height, and its LQIP for
-// the blur placeholder — the same plumbing the journal images use. Returns null
-// for a malformed/missing asset so callers can skip it, degrading to a fallback
-// rather than throwing. Shared across the home hero, about, portfolio
-// gallery/cover, and service surfaces.
-function toSiteImage(
+// target), the asset's dimensions less its Studio crop for explicit
+// width/height, and its LQIP for the blur placeholder — the same plumbing the
+// journal images use. `src` must stay as built: reviewed alt text is stored by
+// it (src/lib/portfolio-alt.ts). Returns null for a malformed/missing asset so
+// callers can skip it, degrading to a fallback rather than throwing. Shared
+// across the home hero, about, portfolio gallery/cover, and service surfaces,
+// and the journal's shared-link pictures.
+export function toSiteImage(
   img?: SanityImageAsset | null,
   fallbackAlt = "",
 ): SiteImage | null {
@@ -338,9 +343,10 @@ function toSiteImage(
     // label (e.g. the collection/page name) so a skipped photo still has a
     // meaningful alt rather than an empty string.
     alt: img.alt || fallbackAlt,
-    width: dims.width,
-    height: dims.height,
+    ...croppedSize(dims, img.crop),
     blurDataURL: img.asset.metadata?.lqip ?? "",
+    focus: focusInCrop(img.hotspot, img.crop),
+    share: shareUrlFor(img),
   };
 }
 

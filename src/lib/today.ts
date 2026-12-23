@@ -16,6 +16,7 @@ import type { BookingContactOn, BookingTodayOn } from "./bookings";
 import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
 import { firstName } from "./project-name";
+import { shootPassed } from "./shoot-passed";
 import { SITE_URL } from "./site-settings-data";
 import { draftReplyHref } from "./triage";
 
@@ -67,6 +68,7 @@ export type TodayRule =
   | "invoice"
   | "payment"
   | "questionnaire"
+  | "thank-you"
   | "editing";
 
 export type TodayRow = {
@@ -97,6 +99,14 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const DUE_AHEAD_DAYS = 7;
 export const dueSoon = (due: { dueAt?: string; paidAt?: string }, today: string): boolean =>
   !due.paidAt && !!due.dueAt && DAY.test(due.dueAt) && due.dueAt <= shiftDay(today, { days: DUE_AHEAD_DAYS });
+
+// The thank-you is asked for until this many days after the shoot.
+const THANK_YOU_DAYS = 30;
+
+// How many days past its due day a gallery stays on the list for a project
+// whose status never moved past the shoot, so one left open long ago doesn't
+// fill it. One at Captured or Editing stays until it's delivered.
+const UNMOVED_GALLERY_DAYS = 60;
 
 // How a due day reads after what's due: "due today", "overdue since June 1,
 // 2027".
@@ -272,17 +282,31 @@ function rowsFor(
     }
   }
 
-  // Still editing past the service's turnaround.
-  if (terms?.turnaroundDays && shoot && (p.status === "shot" || p.status === "editing")) {
-    const dueDay = shiftDay(shoot, { days: terms.turnaroundDays });
-    if (dueDay < today) {
-      add(
-        "editing",
-        `editing:${shoot}`,
-        `Gallery was due ${formatHumanDate(dueDay)} (${terms.turnaroundDays}-day turnaround)`,
-        dueDay,
-        { label: "Open", href: page },
-      );
+  // After the shoot, one row at a time: the gallery once it's past the
+  // service's turnaround, and until then the thank-you, from the day after the
+  // shoot. A status that never moved past the shoot counts too (shootPassed).
+  // Sending the thank-you moves the project to Editing, which is what clears
+  // its row: which emails went out isn't read here.
+  const unmoved = shootPassed(p, today);
+  if (shoot && (unmoved || p.status === "shot" || p.status === "editing")) {
+    const turnaround = terms?.turnaroundDays;
+    const galleryDue = turnaround ? shiftDay(shoot, { days: turnaround }) : "";
+    const since = daysBetween(shoot, today);
+    if (galleryDue && galleryDue < today) {
+      if (!unmoved || daysBetween(galleryDue, today) <= UNMOVED_GALLERY_DAYS) {
+        add(
+          "editing",
+          `editing:${shoot}`,
+          `Gallery was due ${formatHumanDate(galleryDue)} (${turnaround}-day turnaround)`,
+          galleryDue,
+          { label: "Open", href: page },
+        );
+      }
+    } else if (p.status !== "editing" && since > 0 && since <= THANK_YOU_DAYS) {
+      add("thank-you", `thank-you:${shoot}`, `Shoot was ${dayAgo(shoot, today)}, no thank-you yet`, shoot, {
+        label: "Write the thank-you",
+        href: compose("post-shoot-thank-you"),
+      });
     }
   }
   return rows;

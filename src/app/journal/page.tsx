@@ -9,43 +9,28 @@
 //   2. Env configured, zero posts yet  → "First story is in the works".
 //   3. Env configured, posts exist     → reverse-chronological card grid.
 //
-// OG image: when at least one post exists, use the latest post's cover so
-// social shares show something meaningful instead of the site default.
+// A shared link shows the latest post's cover, once there is one.
 
 import Link from "next/link";
 import { formatHumanDate as formatDate } from "@/lib/field-format";
 import type { Metadata } from "next";
 import SafeImage from "@/components/ui/SafeImage";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
+import { toSiteImage } from "@/lib/content";
+import { pageMetadata } from "@/lib/page-metadata";
 import { getAllPosts } from "@/sanity/queries";
 import { isSanityConfigured } from "@/sanity/client";
 import { urlFor } from "@/sanity/image";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const title = "Journal";
-  const description =
-    "Notes and stories from weddings, portraits, and sessions across the DMV.";
-  if (!isSanityConfigured()) {
-    return { title, description };
-  }
-  const posts = await getAllPosts();
-  const latestCover = posts[0]?.coverImage;
-  const ogImage = latestCover
-    ? urlFor(latestCover).width(1200).height(630).fit("crop").url()
-    : undefined;
-  return {
-    title,
-    description,
-    openGraph: {
-      title,
-      description,
-      type: "website",
-      images: ogImage ? [{ url: ogImage, width: 1200, height: 630 }] : undefined,
-    },
-    twitter: ogImage
-      ? { card: "summary_large_image", images: [ogImage] }
-      : undefined,
-  };
+  const [latest] = await getAllPosts();
+  return pageMetadata({
+    path: "/journal",
+    title: "Journal",
+    description:
+      "Notes and stories from weddings, portraits, and sessions across the DMV.",
+    image: toSiteImage(latest?.coverImage, latest?.title),
+  });
 }
 
 function JournalShell({

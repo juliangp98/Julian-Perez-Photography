@@ -5,6 +5,7 @@ import {
   getService,
   getVisiblePortfolios,
 } from "@/lib/content";
+import { pageMetadata } from "@/lib/page-metadata";
 import { getPortfolioAltOverrides } from "@/lib/portfolio-alt";
 import PortfolioGallery from "@/components/marketing/PortfolioGallery";
 import VideoGallery from "@/components/marketing/VideoGallery";
@@ -32,7 +33,12 @@ export async function generateMetadata({
   const { category } = await params;
   const p = await getPortfolio(category);
   if (!p) return {};
-  return { title: p.title, description: p.description };
+  return pageMetadata({
+    path: `/portfolio/${p.slug}`,
+    title: p.title,
+    description: p.description,
+    image: p.coverPhoto,
+  });
 }
 
 export default async function PortfolioCategoryPage({
@@ -107,14 +113,21 @@ export default async function PortfolioCategoryPage({
       ) : p.images.length === 0 ? (
         <div className="mt-16 p-10 border border-dashed border-border rounded-lg text-center">
           <p className="text-muted">
-            Gallery coming soon. Images will be added once exported from the
-            previous site.
+            Gallery coming soon. Ask and I&rsquo;ll send you photos from a
+            session like yours.
           </p>
-          {service && (
-            <Button href={`/services/${linkedServiceSlug}`} variant="secondary" className="mt-6">
-              View {p.title.toLowerCase()} pricing
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            <Button
+              href={service ? `/inquire?service=${service.slug}` : "/inquire"}
+            >
+              Inquire
             </Button>
-          )}
+            {service && (
+              <Button href={`/services/${linkedServiceSlug}`} variant="secondary">
+                View {p.title.toLowerCase()} pricing
+              </Button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="mt-12">

@@ -4,16 +4,19 @@ import Button from "@/components/ui/Button";
 import { getAllFaqs } from "@/lib/faq";
 import { UMBRELLAS } from "@/lib/types";
 import { aiEnabled } from "@/lib/ai/ai";
+import { pageMetadata } from "@/lib/page-metadata";
 import FaqBrowser from "@/components/marketing/FaqBrowser";
 import ConciergeChat from "@/components/marketing/ConciergeChat";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 
-export const metadata: Metadata = {
-  title: "FAQ",
-  description:
-    "Answers to common questions about Julian Perez Photography: services, pricing, booking, travel, and photo delivery across the DMV.",
-  alternates: { canonical: "/faq" },
-};
+export function generateMetadata(): Promise<Metadata> {
+  return pageMetadata({
+    path: "/faq",
+    title: "FAQ",
+    description:
+      "Answers to common questions about Julian Perez Photography: services, pricing, booking, travel, and photo delivery across the DMV.",
+  });
+}
 
 // Consolidated, crawlable FAQ directory. The same FAQ set grounds the
 // concierge chat, so the page and the assistant always agree.

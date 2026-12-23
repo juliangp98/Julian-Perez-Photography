@@ -135,9 +135,8 @@ export type BookingTag = {
   rawGroup?: boolean;
 };
 
-// The longest name a booking takes (its table's check), and the longest the
-// owner's notes on it may be (merge_bookings keeps joined notes to it too).
-export const BOOKING_LABEL_MAX = 100;
+// The longest the owner's notes on a booking may be (merge_bookings keeps
+// joined notes to it too).
 export const BOOKING_NOTES_MAX = 5000;
 
 // The most payments a booking takes (add_booking_payment; two joined
@@ -797,14 +796,6 @@ export function answerTarget<S extends TargetSession>(
 ): S | undefined {
   return inHoldOrder(sessions, service, today).find((s) => !answered(s));
 }
-
-// The questionnaire fields a booking's session's keyed form leaves out
-// (bookingSessionForm in src/lib/form-key.ts): the package (the owner sets a
-// session's package, or the one that includes it) and the generated "Related
-// sessions" prompt (the booking already holds them). The form also drops them
-// from a restored draft, so an answer the client gave elsewhere never decides
-// what this form shows.
-export const BOOKING_FORM_OMITS: readonly string[] = ["package", "bundleInterest"];
 
 // ── Client grouping ──
 
