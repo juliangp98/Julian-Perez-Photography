@@ -128,6 +128,11 @@ const CLOSE: GuideSection = {
   questions: [{ id: "their-questions", ask: "What questions do you have for me?" }],
 };
 
+// Said where a section asks about outfits: looking at photos is a favor, never
+// part of a package.
+const OUTFITS_ARE_THEIRS =
+  "Outfits are theirs to bring. If they ask, offer to look at photos of them a week before.";
+
 const AFTER: GuideSection = {
   id: "after",
   title: "After the call",
@@ -324,6 +329,7 @@ const FAMILY: GuideFamily = {
       id: "event",
       title: "About the session",
       minutes: "logistics and vision",
+      say: [OUTFITS_ARE_THEIRS],
       questions: [
         { id: "date-window", ask: "Do you have a date in mind, or a window?" },
         { id: "weeks-along", ask: "For maternity, how far along will you be around then?" },
@@ -332,7 +338,7 @@ const FAMILY: GuideFamily = {
         { id: "time-of-day", ask: "Golden hour, or does another time of day work better?" },
         { id: "naps-and-feeding", ask: "With a little one, what do naps and feedings look like, so we can plan around them?" },
         { id: "comfort-pacing", ask: "Anything about comfort, mobility, or pacing I should plan around?" },
-        { id: "wardrobe-help", ask: "Would you like help with outfits and styling?" },
+        { id: "wardrobe-help", ask: "Do you have an idea of what you'll wear?" },
         { id: "heirlooms", ask: "Any heirlooms or meaningful items you'd like included?" },
       ],
     },
@@ -599,12 +605,13 @@ const SERVICE_SECTIONS: Partial<Record<ServiceSlug, GuideSection[]>> = {
       id: "event",
       title: "About the session",
       minutes: "logistics and vision",
+      say: [OUTFITS_ARE_THEIRS],
       questions: [
         { id: "occasion", ask: "What's the occasion: an engagement, an anniversary, a proposal, or just the two of you?" },
         { id: "wedding-date", ask: "If there's a wedding coming up, when is it, and will the photos be used for it?" },
         { id: "location", ask: "Any places that mean something to you, or a look you're picturing?" },
         { id: "time-of-day", ask: "Golden hour, blue hour, or another time of day?" },
-        { id: "outfits", ask: "How many outfits are you thinking, and would styling help be useful?" },
+        { id: "outfits", ask: "How many outfits are you thinking?" },
         { id: "extras", ask: "Anyone or anything joining you: a pet, a ring, a favorite spot?" },
         { id: "proposal-plan", ask: "If it's a surprise proposal, how is it planned, and who knows?" },
       ],

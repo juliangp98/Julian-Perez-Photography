@@ -5,6 +5,7 @@ import { newProject, patchProject, readProject, stampedAddress } from "./support
 import { sentTo } from "./support/inbound";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { editor, richLinks, richText } from "./support/rich-text";
+import { keepsEarlierPrices } from "../../src/lib/price-history";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 
 // A project's form links and the emails that carry them. The questionnaire
@@ -65,6 +66,30 @@ test.describe("form links against the test store", () => {
     // An older link's own fields still prefill.
     await page.goto(`/questionnaire/weddings?project=${p.id}&fullName=Older+Link`);
     await expect(page.getByLabel("Your full name")).toHaveValue("Older Link");
+  });
+
+  test("a project's own form names the prices it began under, with or without its key, and a form with no project the day's", async ({ adminRequest, page }) => {
+    const p = await newProject(adminRequest, `Form prices ${Date.now()}`, { serviceType: "graduation" });
+    // The page's whole source, so a line it doesn't show isn't in it either.
+    const expectPrices = async (query: string, earlier: boolean) => {
+      const html = await (await page.request.get(`/questionnaire/graduation${query}`)).text();
+      const lines = ["each additional grad is +$60.", "each additional grad is +$50."];
+      const [shown, other] = earlier ? lines : lines.toReversed();
+      expect(html, query).toContain(shown);
+      expect(html, query).not.toContain(other);
+      return html;
+    };
+    // The link in an email with anyone in Cc carries no key.
+    const bare = `?project=${p.id}`;
+    const keyed = `${bare}&key=${key(p.id)}`;
+    await patchProject(p.id, { created_at: "2026-12-22T17:00:00Z" });
+    expect(await expectPrices(keyed, true)).toContain(p.email);
+    // The day a project began is all a link without the key gives away.
+    expect(await expectPrices(bare, true)).not.toContain(p.email);
+    await patchProject(p.id, { created_at: "2027-01-02T17:00:00Z" });
+    await expectPrices(keyed, false);
+    await expectPrices(bare, false);
+    await expectPrices("", keepsEarlierPrices(new Date().toISOString()));
   });
 
   test("a booking's session's keyed link opens the form without the package or Related sessions, and its answers go in without them", async ({

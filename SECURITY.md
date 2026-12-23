@@ -36,7 +36,8 @@ suspected of being exposed, and as part of a quarterly audit.
       Rotate if exposed.
 - [ ] A project's form links carry only the project id and its key, never
       the client's email or phone. The form reads their details on the
-      server when the key matches.
+      server when the key matches. Without it, all it reads is the day the
+      project was created, which picks the prices its help lines name.
 - [ ] `RESEND_WEBHOOK_SECRET` verifies Resend's signed events at
       `/api/email/webhook`. Without it the route refuses every event. Rotate
       it in the Resend webhook settings and the Vercel env var together; a

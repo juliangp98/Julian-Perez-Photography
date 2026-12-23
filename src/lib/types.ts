@@ -62,6 +62,9 @@ export type Package = {
   tagline?: string;
   price: string;
   priceNote?: string;
+  // On a project's own copy of the service: the year this price is from, when
+  // it isn't today's ("2026"). Set by pricesFor (price-history.ts).
+  priceYear?: string;
   duration?: string;
   inclusions: string[];
   featured?: boolean;
@@ -82,6 +85,7 @@ export type Package = {
 export type AddOn = {
   name: string;
   price: string;
+  priceYear?: string; // As on Package.
   description?: string;
 };
 

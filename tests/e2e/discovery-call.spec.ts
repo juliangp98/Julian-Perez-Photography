@@ -126,6 +126,9 @@ test("the Call tab shows the guide for each kind of shoot, without the AI", asyn
     await expect(page.getByText(heading, { exact: true })).toBeVisible();
     await expect(page.getByText("Investment and expectations", { exact: true })).toBeVisible();
     await expect(page.getByLabel("My notes")).toBeVisible();
+    // The newborn guide asks about outfits, and says whose they are.
+    await expect(page.getByLabel("Do you have an idea of what you'll wear?")).toHaveCount(service === "newborn" ? 1 : 0);
+    await expect(page.getByText("Outfits are theirs to bring.")).toHaveCount(service === "newborn" ? 1 : 0);
   }
   // Opening the tab asked the AI nothing.
   expect(await fakes.calls("ai")).toEqual([]);
@@ -135,6 +138,26 @@ test("the Call tab shows the guide for each kind of shoot, without the AI", asyn
     .disableRules(["color-contrast", "region"])
     .analyze();
   expect(scan.violations).toEqual([]);
+});
+
+test("the Call tab lists a project's collections at the prices it began under, marked with their year", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "earlier prices");
+  const silver = services.find((s) => s.slug === "weddings")!.packages.find((pkg) => pkg.name === "Silver")!;
+  const mark = page.getByText("2026 price", { exact: true });
+
+  await patchProject(p.id, { created_at: "2026-12-22T17:00:00Z" });
+  await callTab(page, p.id);
+  await expect(page.getByText("$2,800", { exact: false }).first()).toBeAttached();
+  expect(await mark.count()).toBeGreaterThan(0);
+
+  await patchProject(p.id, { created_at: "2027-01-02T17:00:00Z" });
+  await callTab(page, p.id);
+  await expect(page.getByText(silver.price, { exact: false }).first()).toBeAttached();
+  await expect(mark).toHaveCount(0);
 });
 
 test("answers and notes autosave, and survive a reload", async ({ adminRequest, adminPage: page }) => {

@@ -48,6 +48,12 @@
 // session has other people on it. The project's add-ons go in once, with their
 // prices in words: in the template that lists them, else in the facts.
 //
+// The outfit tips for the project's service (src/lib/what-to-wear.ts) go in
+// where they're needed and nowhere else: in the session prep email's guide,
+// or in the facts when the client's message is about clothes. With them comes
+// the rule that clients bring their own outfits, and a bracket for Julian's
+// pick when they sent options, since the model can't see photos.
+//
 // Links reach the prompt as markers ("[[proposal]]"), never as addresses. A
 // registry built for each request (src/lib/email/link-markers.ts) holds the
 // project's links, the thank-you calls and the portfolio pages under their
@@ -120,6 +126,7 @@ import { clientSubject } from "@/lib/email/inbound";
 import { linkParts, neutraliseLinks } from "@/lib/linkify";
 import { parseDraft } from "@/lib/ai/draft-reply";
 import { portfolioLines, portfolioUrl, turnaroundLine } from "@/lib/services-data";
+import { asksWhatToWear } from "@/lib/what-to-wear";
 import { firstName, projectDisplayName } from "@/lib/project-name";
 
 const ROUTE = "admin/draft-email";
@@ -413,6 +420,11 @@ export const POST = defineRoute({
     const retainer = retainerFact(ofMoney, tokens.retainerPercent);
     if (retainer) facts.push(`Retainer to book: ${retainer}`);
     if (tokens.holdUntil) facts.push(`Date held for the client until: ${tokens.holdUntil}`);
+    // The outfit tips, where the template doesn't already say them. Before
+    // the conversation starts, the client's last message is their inquiry.
+    const listsTips = !!template?.body.includes("{{whatToWear}}") && !!tokens.whatToWear;
+    const asksOutfits = asksWhatToWear(answering?.bodyText ?? (talk.length ? undefined : record.inquiryMessage));
+    if (asksOutfits && !listsTips && tokens.whatToWear) facts.push(tokens.whatToWear);
 
     // ── What the draft may link, each key listed once with its words ──
     // The project's links, the discovery call and the packages while a
@@ -599,6 +611,11 @@ export const POST = defineRoute({
           : "- Never mention a budget, or any price but the package price in the facts.",
       "- Link only with the [[markers]] above, each copied exactly. Write no web address.",
       "- Leave a short bracketed placeholder like [venue] for anything the email needs that isn't here.",
+      ...(listsTips || asksOutfits
+        ? [
+            "- Clients bring their own clothes. Never say Julian supplies, sources or styles outfits or props; the baby's wraps and accessories at a newborn session are the one exception. Give two or three outfit tips at most. If they sent outfit options, you can't see the photos: leave [which one I'd pick] for Julian.",
+          ]
+        : []),
       ...(toPartner
         ? ["- This email goes to the client and the partner both; answer the partner's points as theirs, not the client's."]
         : []),

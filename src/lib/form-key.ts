@@ -206,17 +206,22 @@ export async function checkedAsBookingForm(
 }
 
 // What a form opens with for this project: the client's name, email, phone,
-// partner, date and guest count, in the form's own field names. Empty for a
-// wrong or missing key, or when the project can't be read (reported).
+// partner, date and guest count, in the form's own field names, and when the
+// project was created, which decides the prices the form names (formAtPrices
+// in questionnaires.ts). No details for a wrong or missing key, but still
+// when it was created: the link in an email with anyone in Cc carries no key,
+// and the day says only which price list applies. Neither when the project
+// can't be read (reported).
 export async function knownDetails(
   projectId: string | undefined,
   key: string | undefined,
   route: string,
-): Promise<Record<string, string>> {
-  if (!projectId || !isRecordId(projectId) || !formKeyMatches(projectId, key)) return {};
+): Promise<{ details: Record<string, string>; createdAt?: string }> {
+  if (!projectId || !isRecordId(projectId)) return { details: {} };
   try {
     const r = await getClientFull(projectId);
-    if (!r) return {};
+    if (!r) return { details: {} };
+    if (!formKeyMatches(projectId, key)) return { details: {}, createdAt: r.createdAt };
     const known: Record<string, string | undefined> = {
       fullName: r.clientName,
       email: r.email,
@@ -225,9 +230,12 @@ export async function knownDetails(
       eventDate: r.eventDate,
       guestCount: r.guestCount != null ? String(r.guestCount) : undefined,
     };
-    return Object.fromEntries(Object.entries(known).filter((e): e is [string, string] => !!e[1]?.trim()));
+    return {
+      details: Object.fromEntries(Object.entries(known).filter((e): e is [string, string] => !!e[1]?.trim())),
+      createdAt: r.createdAt,
+    };
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "prefill" }, level: "warning" });
-    return {};
+    return { details: {} };
   }
 }
