@@ -284,8 +284,13 @@ test.describe("nesting and line breaks", () => {
   });
 
   test("written HTML nested deeper than the cap is cleaned, not refused or thrown on", () => {
-    const result = cleanWrittenHtml(deep(2_000, "<ul><li>", "</li></ul>"), RICH_LIMITS.portal);
+    const result = cleanWrittenHtml(deep(450, "<ul><li>", "</li></ul>"), RICH_LIMITS.portal);
     expect("html" in result && text(result.html)).toMatch(/x$/);
+  });
+
+  test("written HTML nested too deep to read to the end is refused, never cut short", () => {
+    const result = cleanWrittenHtml(`<p>Hi</p>${deep(2_000, "<ul><li>", "</li></ul>")}<p>tail</p>`, RICH_LIMITS.portal);
+    expect(result).toEqual({ refused: "too-long", over: "html" });
   });
 
   test("two links to one address on either side of a line break stay two, and the break stays", () => {
