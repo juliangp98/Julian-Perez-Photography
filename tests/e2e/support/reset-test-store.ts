@@ -35,12 +35,15 @@ async function clearOrphanBookings(db: SupabaseClient, cutoff: string) {
 // - projects on reserved test domains (example.com, *.test), which covers every
 //   address the specs use; their messages go with them (on delete cascade).
 //   Reserved domains never belong to a real client, so a TEST_SUPABASE_URL
-//   pointed at the wrong project can't lose real projects. Only rows over 30
-//   minutes old go, so a run going on at the same time against the same store
-//   (another CI shard, or CI and a local run) keeps its own: a row is needed
-//   only while the spec file that made it runs, and the longest file runs
-//   about 10 minutes. Keeping the store to its last half hour keeps the board,
-//   which reads every project, quick to load in a busy hour of runs;
+//   pointed at the wrong project can't lose real projects. Only rows both made
+//   and last changed over 30 minutes ago go, so a run going on at the same
+//   time against the same store (another CI shard, or CI and a local run) keeps
+//   its own: a row is needed only while the spec file that made it runs, and
+//   the longest file runs about 10 minutes. Both dates count because a spec may
+//   backdate either one of a new project (created_at for the prices it began
+//   under, updated_at for which project is newer), never both. Keeping the
+//   store to its last half hour keeps the board, which reads every project,
+//   quick to load in a busy hour of runs;
 // - the site's own values that runs keep under their own prefix in
 //   app_settings (keys starting "e2e-": tests/e2e/support/settings-prefix.ts),
 //   once they're as old as the projects above;
@@ -59,8 +62,8 @@ export default async function resetTestStore() {
   if (!db) return;
   const cutoff = new Date(Date.now() - 30 * 60 * 1000).toISOString();
   const steps = [
-    db.from("client_records").delete().ilike("email", "%@example.com").lt("created_at", cutoff),
-    db.from("client_records").delete().ilike("email", "%.test").lt("created_at", cutoff),
+    db.from("client_records").delete().ilike("email", "%@example.com").lt("created_at", cutoff).lt("updated_at", cutoff),
+    db.from("client_records").delete().ilike("email", "%.test").lt("created_at", cutoff).lt("updated_at", cutoff),
     db.from("app_settings").delete().like("key", "e2e-%").lt("updated_at", cutoff),
     db.from("portfolio_image_alt").delete().like("src", "/portfolio/e2e/%"),
   ];
