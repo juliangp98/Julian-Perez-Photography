@@ -341,7 +341,7 @@ test.describe("what is sent about a surprise", () => {
       text: "Held before the package changed.",
       authentication: GRAY,
     });
-    const row = await keyed(p, held, "relay-");
+    const row = await keyed(p, held);
     expect(row?.to_addr).toBe(`${p.email}, ${p.sam}`);
     await patchProject(p.id, { package: "Surprise Proposal", event_date: day(60) });
 
