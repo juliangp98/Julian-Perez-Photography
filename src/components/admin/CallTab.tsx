@@ -11,6 +11,7 @@ import { listClients, normalizeEmail, type ClientRecordFull } from "@/lib/client
 import type { ClientMessage } from "@/lib/messages";
 import { getAnyService } from "@/lib/content";
 import { discoveryGuide } from "@/lib/discovery-guides";
+import { pricesFor } from "@/lib/price-history";
 import { formatEventDate, formatHumanDate, guestCountLabel, studioToday } from "@/lib/field-format";
 import { formatReferral } from "@/lib/referral";
 import { projectDisplayName } from "@/lib/project-name";
@@ -119,7 +120,7 @@ export default async function CallTab({
               {service.title} collections
             </summary>
             <div className="mt-3">
-              <ServiceCollections service={service} />
+              <ServiceCollections service={pricesFor(service, record.createdAt)} />
             </div>
           </details>
         )}

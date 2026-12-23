@@ -54,13 +54,15 @@ export const EMAIL_TOKENS = [
   "questionnaireNudge",
   "questionnaireLead",
   "planningCallUrl",
+  "whatToWear",
 ] as const;
 export type EmailToken = (typeof EMAIL_TOKENS)[number];
 
 // Tokens a template puts on a line of their own, which is left out when the
 // project has no value for them: the questionnaire line while it isn't back
-// before the shoot, and how to pay while an invoice is open.
-export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "paymentInstructions"];
+// before the shoot, how to pay while an invoice is open, and what to wear for
+// a service that has tips (src/lib/what-to-wear.ts).
+export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "paymentInstructions", "whatToWear"];
 
 // What those tokens say before the questionnaire's link: `keyed` when the
 // link opens the form with the client's details in it, `bare` when it
@@ -501,11 +503,11 @@ Julian`,
 I'm really looking forward to your {{serviceNoun}} on {{eventDate}}! A few things to help you get ready:
 
 Where to meet: [the spot, how to find it and when to be there]
-What to wear: [a few ideas, and colors that suit the place]
+{{whatToWear}}
 What to bring: [layers, props or anything that means something to you]
 How it'll go: [how long we have, and what we'll start with]
 
-If you're stuck between a couple of outfits, send me photos and I'm happy to help you pick. And if you'd rather talk it through:
+If you'd rather talk it through:
 {{planningCallUrl}}
 
 Afterwards, your gallery will be ready within [how long].

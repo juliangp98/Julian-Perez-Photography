@@ -5,8 +5,9 @@
 // keyed by ServiceSlug. The form, the index page, the service-page CTA, and
 // the API validator all derive from this file — no other edits required.
 
-import type { ServiceSlug } from "./types";
+import type { Package, ServiceSlug } from "./types";
 import { services } from "./content";
+import { earlierPrices, keepsEarlierPrices } from "./price-history";
 import { QUESTIONNAIRE_UPLOAD_PREFIX, isProjectFile } from "./uploads";
 
 // ----------------------------------------------------------------------------
@@ -57,6 +58,10 @@ export type Field = {
   required?: boolean;
   placeholder?: string;
   help?: string;
+  // The help line for a project that keeps the prices before the catalog's,
+  // when it names a price (pricedHelp) or what one covered. formAtPrices puts
+  // it in place of `help`, or takes it off.
+  earlierHelp?: string;
   options?: string[]; // for select / radio / checkbox
   showIf?: ShowIfClause;
   // About the booking itself (the tier, an add-on, a bundle) rather than the
@@ -89,6 +94,44 @@ export type Questionnaire = {
 // ----------------------------------------------------------------------------
 
 const YES_NO = ["Yes", "No", "Not sure yet"];
+
+// A package's or an add-on's price as the forms' own words name it: without
+// the plus sign a film's carries, and what one more person adds, from the
+// package's note.
+type ListedPrice = { price: string; extra: string };
+
+function listedPrice(slug: ServiceSlug, name: string, earlier = false): ListedPrice {
+  const today = services.find((s) => s.slug === slug);
+  const service = today && earlier ? earlierPrices(today) : today;
+  const item: Pick<Package, "price" | "priceNote"> | undefined =
+    service?.packages.find((p) => p.name === name) ?? service?.addOns?.find((a) => a.name === name);
+  return {
+    price: item?.price.replace(/^\+/, "") ?? "",
+    extra: item?.priceNote?.match(/\+\$[\d,]+/)?.[0] ?? "",
+  };
+}
+
+// A help line that names prices: read from the services list, so each is
+// typed once, and written a second time at the earlier prices for a project
+// that keeps them.
+const pricedHelp = (
+  line: (price: (slug: ServiceSlug, name: string) => ListedPrice) => string,
+): Pick<Field, "help" | "earlierHelp"> => ({
+  help: line((slug, name) => listedPrice(slug, name)),
+  earlierHelp: line((slug, name) => listedPrice(slug, name, true)),
+});
+
+// The one question about what to wear, asked the same way on every form that
+// asks it. Clients bring their own outfits; looking at photos of them is a
+// favor any client can take, so no package is named as including it.
+const outfitOpinion = ({ options = YES_NO, required }: Pick<Field, "options" | "required"> = {}): Field => ({
+  id: "wardrobeHelp",
+  label: "Want a second opinion on your outfits?",
+  type: "radio",
+  ...(required ? { required } : {}),
+  options,
+  help: "You bring your own outfits. Send me photos of what you're considering and I'll tell you what will photograph well.",
+});
 
 // Every questionnaire starts with the same "your details" section. Service
 // schemas spread this in as their first section so we don't repeat the
@@ -313,7 +356,10 @@ const weddingQuestionnaire: Questionnaire = {
           type: "radio",
           required: true,
           options: YES_NO,
-          help: "Essentials is solo by default; second shooter is a $400 add-on. Lets me know whether to plan for partner getting-ready coverage.",
+          ...pricedHelp(
+            (listed) =>
+              `Essentials is solo by default; second shooter is a ${listed("weddings", "Second shooter (Essentials only)").price} add-on. Lets me know whether to plan for partner getting-ready coverage.`,
+          ),
           showIf: { id: "package", equals: "Essentials" },
         },
         {
@@ -865,7 +911,8 @@ const weddingQuestionnaire: Questionnaire = {
             "Roughly how long do you want for couple + newlywed portraits after the ceremony?",
           type: "text",
           placeholder: "e.g. 30 minutes, an hour walking the venue grounds",
-          help: "Mini coverage runs ~2 hours total. We'll plan ceremony + portraits inside that.",
+          help: "Mini coverage runs up to 90 minutes. We'll plan ceremony + portraits inside that.",
+          earlierHelp: "Mini coverage runs ~2 hours total. We'll plan ceremony + portraits inside that.",
         },
         {
           id: "elopementOutfitChange",
@@ -1722,13 +1769,7 @@ const maternityQuestionnaire: Questionnaire = {
             "Open to suggestions",
           ],
         },
-        {
-          id: "wardrobeHelp",
-          label: "Want help with wardrobe (sourcing dresses, what to wear)?",
-          type: "radio",
-          required: true,
-          options: YES_NO,
-        },
+        outfitOpinion({ required: true }),
       ],
     },
     {
@@ -1870,13 +1911,7 @@ const newbornQuestionnaire: Questionnaire = {
             "Heirlooms or meaningful items you'd like included (blanket, jewelry, books)?",
           type: "textarea",
         },
-        {
-          id: "wardrobeHelp",
-          label: "Want guidance on what to wear?",
-          type: "radio",
-          required: true,
-          options: YES_NO,
-        },
+        outfitOpinion({ required: true }),
       ],
     },
     {
@@ -1913,7 +1948,7 @@ const portraitureQuestionnaire: Questionnaire = {
   slug: "portraiture",
   title: "Portrait session planning questionnaire",
   intro:
-    "Portrait sessions feel best when we've talked through wardrobe, location, and what you want the photos to do for you before we shoot. This brief helps me plan a session you'll actually enjoy and walk away with a set of photos you love.",
+    "Portrait sessions feel best when we've talked through the location and what you want the photos to do for you before we shoot. This brief helps me plan a session you'll actually enjoy and walk away with a set of photos you love.",
   audience: "Booked and prospective portraiture clients",
   estimatedMinutes: 7,
   sections: [
@@ -1988,14 +2023,7 @@ const portraitureQuestionnaire: Questionnaire = {
           placeholder:
             "Color, formal vs. casual, anything you have in mind. I can help finalize if you're stuck.",
         },
-        {
-          id: "wardrobeHelp",
-          label: "Want a wardrobe + location planning call ahead of the session?",
-          type: "radio",
-          required: true,
-          options: YES_NO,
-          help: "Included with the Premium package; available as a brief check-in for other tiers.",
-        },
+        outfitOpinion({ required: true }),
       ],
     },
     {
@@ -2134,7 +2162,10 @@ const graduationQuestionnaire: Questionnaire = {
           id: "additionalGrads",
           label: "Number of additional graduates in your squad",
           type: "number",
-          help: "Study Group base covers 2 graduates; each additional grad is +$60.",
+          ...pricedHelp(
+            (listed) =>
+              `Study Group base covers 2 graduates; each additional grad is ${listed("graduation", "Study Group Session").extra}.`,
+          ),
           showIf: { id: "sessionType", equals: "Study Group (squad of grads)" },
         },
         {
@@ -2147,7 +2178,10 @@ const graduationQuestionnaire: Questionnaire = {
           id: "familyCount",
           label: "Number of family members joining",
           type: "number",
-          help: "Family Graduation base covers 4 people; each additional family member is +$25.",
+          ...pricedHelp(
+            (listed) =>
+              `Family Graduation base covers 4 people; each additional family member is ${listed("graduation", "Family Graduation Session").extra}.`,
+          ),
           showIf: { id: "sessionType", equals: "Family Graduation Session" },
         },
         {
@@ -2201,7 +2235,10 @@ const graduationQuestionnaire: Questionnaire = {
           type: "radio",
           required: true,
           options: YES_NO,
-          help: "Permit handling is a $150 add-on. Required for the Mall and most monument areas.",
+          ...pricedHelp(
+            (listed) =>
+              `Permit handling is a ${listed("graduation", "National Mall / Monument permit handling").price} add-on. Required for the Mall and most monument areas.`,
+          ),
         },
         {
           id: "outfits",
@@ -2277,7 +2314,10 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
           id: "teamSize",
           label: "Approximate headcount for the team session",
           type: "number",
-          help: "Team Bundle has a 5-person minimum at $125/person. On-site Half-Day covers up to 20.",
+          ...pricedHelp(
+            (listed) =>
+              `Team Bundle has a 5-person minimum at ${listed("corporate-headshots", "Team Bundle").price}/person. On-site Half-Day covers up to 20.`,
+          ),
           showIf: { id: "sessionType", equals: "Team Bundle (5+ people, on-location or studio)" },
         },
         {
@@ -2366,14 +2406,7 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
           ],
           help: "All packages include retouched final selects.",
         },
-        {
-          id: "wardrobeHelp",
-          label: "Want wardrobe guidance ahead of time?",
-          type: "radio",
-          required: true,
-          options: YES_NO,
-          help: "Included in the Professional package; available on request for others.",
-        },
+        outfitOpinion({ required: true }),
         {
           id: "endUse",
           label: "Where will the headshots be used?",
@@ -2785,20 +2818,13 @@ const familyPortraitsQuestionnaire: Questionnaire = {
           showIf: { id: "package", equals: "Premium" },
           help: "Premium is the only tier with two looks built in. Signature and Mini are single-outfit sessions.",
         },
-        {
-          id: "wardrobeHelp",
-          label: "Want a wardrobe consult ahead of the session?",
-          type: "radio",
-          options: ["Yes please", "I've got it handled"],
-          showIf: { id: "package", equals: "Premium" },
-          help: "Included in Premium. I can review outfit photos and suggest tweaks before the day.",
-        },
+        outfitOpinion({ options: ["Yes please", "I've got it handled"] }),
         {
           id: "inspirationFiles",
           label: "Upload outfit inspiration (optional)",
           type: "file",
           showIf: { id: "package", equals: "Premium" },
-          help: "Outfit photos, color palettes, or family-portrait references you love. Part of the Premium wardrobe consult. Images and PDFs, up to 10 files.",
+          help: "Outfit photos, color palettes, or family-portrait references you love. Images and PDFs, up to 10 files.",
         },
         {
           id: "wardrobeNervousAbout",
@@ -3078,7 +3104,10 @@ const brandCommercialQuestionnaire: Questionnaire = {
           label: "Number of SKUs to shoot",
           type: "number",
           required: true,
-          help: "Product / Lifestyle covers up to 15 SKUs. Additional SKUs are $75 per 5.",
+          ...pricedHelp(
+            (listed) =>
+              `Product / Lifestyle covers up to 15 SKUs. Additional SKUs are ${listed("brand-commercial", "Additional product SKUs (per 5)").price} per 5.`,
+          ),
         },
         {
           id: "styleMix",
@@ -3099,7 +3128,7 @@ const brandCommercialQuestionnaire: Questionnaire = {
         },
         {
           id: "stylingMaterials",
-          label: "Props / styling materials: who's bringing what?",
+          label: "What props or styling materials are you bringing?",
           type: "textarea",
         },
         {
@@ -3574,7 +3603,7 @@ const weddingFilmsQuestionnaire: Questionnaire = {
     {
       title: "Engagement session b-roll",
       description:
-        "Cinematic includes engagement-session b-roll capture; Story Film offers it as a $300 add-on. Cutaways from the engagement session intercut beautifully under interview voiceover.",
+        `Cinematic includes engagement-session b-roll capture; Story Film offers it as a ${listedPrice("wedding-films", "Engagement session b-roll capture").price} add-on. Cutaways from the engagement session intercut beautifully under interview voiceover.`,
       showIf: { id: "package", equalsAny: TIERS_WITH_ENGAGEMENT_BROLL },
       fields: [
         {
@@ -3652,8 +3681,10 @@ const weddingFilmsQuestionnaire: Questionnaire = {
           booking: true,
           label: "Want raw footage delivery?",
           type: "radio",
-          help:
-            "Available as a $900 a la carte; free with paid-in-full at signing.",
+          ...pricedHelp(
+            (listed) =>
+              `Available as a ${listed("wedding-films", "Raw footage delivery").price} a la carte; free with paid-in-full at signing.`,
+          ),
           options: [
             "Yes, already in my package or I want to add it",
             "No, the highlight + multi-cam cuts are enough",
@@ -3791,6 +3822,16 @@ export function getQuestionnaire(slug: string): Questionnaire | undefined {
   return bundleSection
     ? { ...base, sections: [...base.sections, bundleSection] }
     : base;
+}
+
+// The form as a project created then shows it: with the prices it began under
+// in its help lines (src/lib/price-history.ts). The lines it doesn't show come
+// off, since the whole form goes into the page's source.
+export function formAtPrices(q: Questionnaire, createdAt: string | undefined): Questionnaire {
+  const earlier = keepsEarlierPrices(createdAt);
+  const fieldAt = ({ earlierHelp, ...field }: Field): Field =>
+    earlier && earlierHelp ? { ...field, help: earlierHelp } : field;
+  return { ...q, sections: q.sections.map((s) => ({ ...s, fields: s.fields.map(fieldAt) })) };
 }
 
 export function listQuestionnaires(): Questionnaire[] {

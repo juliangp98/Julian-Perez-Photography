@@ -30,14 +30,16 @@ export default function AdminAddOns({
 }: {
   projectId: string;
   addOns: ProjectAddOn[];
-  // The service's add-ons, none before the project has a service.
-  offered: Pick<AddOn, "name" | "price">[];
+  // The service's add-ons at the prices the project began under (pricesFor in
+  // price-history.ts), none before the project has a service.
+  offered: Pick<AddOn, "name" | "price" | "priceYear">[];
 }) {
   const router = useRouter();
   // The one picked from the list, by its line there, OTHER, or "" for none. A
   // list that changed while the page was open may no longer hold it.
   const [picked, setPicked] = useState("");
   const lines = new Map(offered.map((a) => [`${a.name} · ${a.price}`, a]));
+  const earlierYear = offered.find((a) => a.priceYear)?.priceYear;
   const chosen = picked === OTHER || lines.has(picked) ? picked : "";
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
@@ -156,6 +158,9 @@ export default function AdminAddOns({
               { value: OTHER, label: "Something else" },
             ]}
           />
+        )}
+        {earlierYear && (
+          <p className="text-xs text-muted">{`The list has this project's ${earlierYear} prices, from when it began.`}</p>
         )}
         <TextField id={NAME_ID} label="Name" value={name} onChange={setName} maxLength={ADD_ON_NAME_MAX} />
         <TextField

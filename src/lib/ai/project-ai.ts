@@ -31,6 +31,7 @@ import type {
   ShootBrief,
 } from "@/lib/ai-results";
 import { discoveryGuide, guideQuestions, tailoredKey } from "@/lib/discovery-guides";
+import { pricesFor } from "@/lib/price-history";
 import { SUMMARY_PARTS, type CallNotes } from "@/lib/calls";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
 import { neutraliseLinks } from "@/lib/linkify";
@@ -243,7 +244,7 @@ export async function buildCallGuide(
       answers ? `Their questionnaire answers:\n${withoutContacts(answers).slice(0, 4000)}` : "(No questionnaire yet.)",
       "",
       "His collections for this service:",
-      collectionLines(service),
+      collectionLines(service && pricesFor(service, record.createdAt)),
       "",
       "The sections of his general guide (id: title, then its questions):",
       guide.sections

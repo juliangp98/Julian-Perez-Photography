@@ -29,7 +29,7 @@ export default async function InquirePage({
   // A project's link (?project=&key=) opens with what it knows about the
   // client, read here; an older link's own fields still prefill. The form
   // posts the key beside the project, so the inquiry is trusted there.
-  const known = await knownDetails(sp.project, sp.key, "inquire");
+  const { details: known } = await knownDetails(sp.project, sp.key, "inquire");
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
       <SubNav items={FUNNEL_TABS} />

@@ -34,7 +34,8 @@
 // and the body follows the chips (swapQuestionnaire, on the parsed body):
 // adding the first one swaps the keyed questionnaire wording and link still
 // in it for the unkeyed, and taking the last one off swaps back what swaps
-// whole, leaving what Julian wrote himself alone.
+// whole, leaving what Julian wrote himself alone. A surprise proposal's
+// outfit tips follow the chips too (swapOutfitTips).
 //
 // A Reply on the thread asks for the body through the bar's count
 // (useReplyAsk), which the field answers once its editor has mounted.
@@ -70,6 +71,7 @@ import {
   linkTokens,
   richFromText,
   subjectFromText,
+  swapOutfitTips,
   swapQuestionnaire,
 } from "@/lib/email/link-markers";
 import { normalizeEmail } from "@/lib/field-format";
@@ -206,8 +208,10 @@ export default function ComposeEmail({
     };
   };
   // The body as the chips have it: the questionnaire's wording and link
-  // keyed with nobody in Cc, unkeyed with anyone.
-  const following = (html: string, copied: boolean) => swapQuestionnaire(html, copied, context, unkeyedContext);
+  // keyed with nobody in Cc, unkeyed with anyone, and a surprise proposal's
+  // outfit tips only with nobody.
+  const following = (html: string, copied: boolean) =>
+    swapOutfitTips(swapQuestionnaire(html, copied, context, unkeyedContext), copied, context, unkeyedContext);
   // The templates this project can send: a booking's own only on a session
   // of one, and one for the client alone only with no partner to read it.
   const offered = (t: EmailTemplate) => (booking || !t.bookingOnly) && (toNames.length < 2 || !clientAlone(t.id));

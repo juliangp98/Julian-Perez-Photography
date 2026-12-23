@@ -7,10 +7,12 @@ import { getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/conten
 import { questionnaireOutstanding } from "@/lib/next-step";
 import { sampleGalleryFor, serviceUrl } from "@/lib/services-data";
 import { emailMoney, moneyTokens } from "@/lib/email/money-tokens";
+import { pricesFor } from "@/lib/price-history";
 import { heldUntil } from "@/lib/email/send-effects";
 import type { ClientRecordFull } from "@/lib/clients";
 import { QUESTIONNAIRE_LEAD, QUESTIONNAIRE_NUDGE, type EmailToken } from "@/lib/email/email-pipeline";
 import { LINK_TOKENS } from "@/lib/email/link-markers";
+import { outfitLine } from "@/lib/what-to-wear";
 import {
   bookingDay,
   reviewSession as reviewSessionOf,
@@ -61,11 +63,14 @@ export async function emailTokens(
     pay,
   }: { keyed?: boolean; reviewSession?: boolean; booking?: BookingView | null; pay?: string } = {},
 ): Promise<Record<EmailToken, string | undefined>> {
-  const [settings, services, portfolios] = await Promise.all([
+  const [settings, catalog, portfolios] = await Promise.all([
     getSiteSettings(),
     getServices(),
     getVisiblePortfolios(),
   ]);
+  // At the prices the project began under, so a price change never reaches a
+  // client who was already quoted.
+  const services = catalog.map((s) => pricesFor(s, record.createdAt));
   const service = services.find((s) => s.slug === record.serviceType);
   const today = studioToday();
   const links = projectLinks(record, origin, keyed ? { formKey: formKey(record.id) } : {});
@@ -73,6 +78,8 @@ export async function emailTokens(
   // Only a hold that's running: the one a template would start depends on the
   // template (holdUntilFor in send-effects.ts), so Compose and the drafter add it.
   const hold = heldUntil(record, undefined, today);
+  // Whether the service's page shows prices this project doesn't have.
+  const repriced = [...(service?.packages ?? []), ...(service?.addOns ?? [])].some((item) => item.priceYear);
   return {
     firstName: firstName(record.clientName),
     clientName: record.clientName,
@@ -100,8 +107,9 @@ export async function emailTokens(
     // Booking terms: a gallery of the work (Studio's sample gallery, else the
     // service's portfolio page), the retainer, and the date hold that's running.
     sampleGalleryUrl: sampleGalleryFor(service, portfolios),
-    // The service's own page, where its packages and prices are.
-    packagesUrl: service && !service.hidden ? serviceUrl(service.slug) : undefined,
+    // The service's own page, where its packages and prices are. Not for a
+    // project that keeps earlier ones, which would then be quoted both.
+    packagesUrl: service && !service.hidden && !repriced ? serviceUrl(service.slug) : undefined,
     retainerPercent:
       service?.retainerPercent != null ? String(service.retainerPercent) : undefined,
     holdUntil: hold ? formatHumanDate(hold.until) : undefined,
@@ -127,6 +135,13 @@ export async function emailTokens(
     // The call that plans the shoot: the timeline call for a wedding or its
     // film, the planning call otherwise.
     planningCallUrl: planningCallFor(record.serviceType, settings.calls).url || undefined,
+    // The session prep email's whole line, left out for a service with no
+    // tips. A surprise proposal's own go only in an email to the client alone,
+    // so Compose swaps the line when the Cc changes (swapOutfitTips).
+    whatToWear: outfitLine(record.serviceType, {
+      packageName: record.package,
+      alone: keyed && !record.partnerEmail?.trim(),
+    }),
   };
 }
 

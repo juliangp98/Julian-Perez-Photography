@@ -55,6 +55,7 @@ import ThreadSummary from "@/components/admin/ai/ThreadSummary";
 import { savedThreadSummary, shouldAutoRun, summaryBooking, summaryStatus } from "@/lib/ai/thread-summary";
 import { aiEnabled } from "@/lib/ai/ai";
 import { projectDisplayName, autoProjectName, sessionName, sessionNames } from "@/lib/project-name";
+import { pricesFor } from "@/lib/price-history";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
@@ -177,7 +178,9 @@ export default async function AdminProjectDetailPage({
   // other session's it clears, and the booking welcome says which sessions
   // move with this one.
   const today = studioToday();
-  const service = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
+  // The project's service, at the prices the project began under.
+  const catalogService = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
+  const service = record && catalogService && pricesFor(catalogService, record.createdAt);
   const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
   const sendPlans: Record<string, SendEffectsPlan> = record
     ? Object.fromEntries(
@@ -908,7 +911,7 @@ export default async function AdminProjectDetailPage({
                   <AdminAddOns
                     projectId={record.id}
                     addOns={record.addOns ?? []}
-                    offered={(service?.addOns ?? []).map((a) => ({ name: a.name, price: a.price }))}
+                    offered={(service?.addOns ?? []).map((a) => ({ name: a.name, price: a.price, priceYear: a.priceYear }))}
                   />
                 </RailCard>
 

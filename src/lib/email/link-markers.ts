@@ -9,12 +9,13 @@
 // only the keys it offered resolve in the answer (resolveDraft). The one
 // marker-to-link helper (richFromText) builds the HTML for templates and
 // drafts alike, a link's words taking a capital where a line, the subject or
-// a sentence starts. Also how the questionnaire's link and wording follow
-// the Cc chips in an HTML body (swapQuestionnaire). Pure, for the browser
-// and the server.
+// a sentence starts. Also how the questionnaire's link and wording, and the
+// outfit tips, follow the Cc chips in an HTML body (swapQuestionnaire,
+// swapOutfitTips). Pure, for the browser and the server.
 
 import { LINK_WORDS, planningCallWords, type LinkWordsKey } from "@/lib/labels";
 import { linkParts, neutraliseLinks } from "@/lib/linkify";
+import { SURPRISE_TIP } from "@/lib/what-to-wear";
 import {
   isInline,
   isSafeHref,
@@ -497,4 +498,23 @@ export function swapQuestionnaire(html: string, copied: boolean, keyed: TokenSet
   const after = mapInline(before, swap);
   const result = serializeRich(after);
   return result === serializeRich(before) ? html : serializeRich(parseRich(result));
+}
+
+// The outfit tips as the Cc chips have them. The two sets of tokens differ
+// only for a surprise proposal, whose own tips are for the client alone
+// (what-to-wear.ts): with anyone in Cc their line becomes the one any couple
+// gets, and an edited line loses the tip that gives the surprise away. With
+// nobody, a line left whole goes back. Returns the HTML as given when nothing
+// changed.
+export function swapOutfitTips(html: string, copied: boolean, keyed: TokenSet, unkeyed: TokenSet): string {
+  const from = (copied ? keyed : unkeyed).whatToWear?.trim();
+  const to = (copied ? unkeyed : keyed).whatToWear?.trim();
+  if (!from || !to || from === to) return html;
+  const swap = (text: string) => {
+    const line = text.replaceAll(from, () => to);
+    return copied ? line.replaceAll(`${SURPRISE_TIP} `, "").replaceAll(SURPRISE_TIP, "") : line;
+  };
+  const before = parseRich(html);
+  const result = serializeRich(mapInline(before, (inline) => mapNodes(inline, swap)));
+  return result === serializeRich(before) ? html : result;
 }

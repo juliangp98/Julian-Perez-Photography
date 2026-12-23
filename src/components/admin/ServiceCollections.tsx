@@ -1,12 +1,23 @@
+import Badge from "@/components/ui/Badge";
 import { Detail } from "@/components/ui/RailCard";
 import { webAddress } from "@/lib/admin-links";
 import { bookingTerms } from "@/lib/services-data";
 import type { ServiceCategory } from "@/lib/types";
 
+function EarlierPrice({ year }: { year?: string }) {
+  return year ? (
+    <Badge tone="muted" className="ml-2">
+      {`${year} price`}
+    </Badge>
+  ) : null;
+}
+
 // A service's collections and booking terms: each package with its price and
 // what it includes, the add-ons and pricing note, the retainer, date hold and
 // gallery turnaround set in Studio, and the sample gallery. A project's Call
-// tab and the Content page's Collections tab show the same.
+// tab and the Content page's Collections tab show the same, the Call tab at the
+// prices the project began under (pricesFor in src/lib/price-history.ts), each
+// marked where it isn't today's.
 export default function ServiceCollections({
   service,
 }: {
@@ -30,6 +41,7 @@ export default function ServiceCollections({
                   {p.name}
                 </span>
                 {`: ${p.price}${p.priceNote ? ` (${p.priceNote})` : ""}${p.duration ? `, ${p.duration}` : ""}`}
+                <EarlierPrice year={p.priceYear} />
               </div>
               {p.inclusions && p.inclusions.length > 0 && (
                 <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted">
@@ -52,6 +64,7 @@ export default function ServiceCollections({
               <li key={`${i}-${a.name}`}>
                 <span className="font-medium">{a.name}</span>
                 {`: ${a.price}`}
+                <EarlierPrice year={a.priceYear} />
                 {a.description && <div className="text-muted">{a.description}</div>}
               </li>
             ))}

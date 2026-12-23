@@ -5,6 +5,7 @@
 import type { PortfolioCategory, ServiceCategory } from "./types";
 import { titleCaseSlug } from "./labels";
 import { SITE_URL } from "./site-settings-data";
+import { outfitAnswer } from "./what-to-wear";
 
 export const services: ServiceCategory[] = [
   // ==========================================================================
@@ -32,7 +33,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Platinum",
         tagline: "Second shooter, album, engagement session and film, all included",
-        price: "$3,600",
+        price: "$4,200",
         duration: "Full day (prep → sendoff)",
         inclusions: [
           "500+ edited photos",
@@ -46,7 +47,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Premium",
         tagline: "A full day with a second shooter, plus an album or engagement session",
-        price: "$3,200",
+        price: "$3,700",
         duration: "Full day (prep → sendoff)",
         featured: true,
         inclusions: [
@@ -59,7 +60,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Silver",
         tagline: "A full day with a second shooter and an engagement session",
-        price: "$2,800",
+        price: "$3,200",
         duration: "Full day + formal group portraits",
         inclusions: [
           "400+ edited photos",
@@ -71,8 +72,8 @@ export const services: ServiceCategory[] = [
       {
         name: "Essentials",
         tagline: "Prep, the ceremony and the key reception moments",
-        price: "$2,400",
-        duration: "Prep, ceremony, key reception events",
+        price: "$2,500",
+        duration: "Prep, ceremony, key reception events (up to 6 hours)",
         inclusions: [
           "300+ edited photos",
           "Optional second photographer add-on",
@@ -82,14 +83,14 @@ export const services: ServiceCategory[] = [
       {
         name: "Mini",
         tagline: "Elopements, civil ceremonies, and intimate ceremonies",
-        price: "$800",
-        duration: "Ceremony + portraits + newlywed shots",
+        price: "$900",
+        duration: "Ceremony + portraits + newlywed shots (up to 90 minutes)",
         inclusions: ["100+ edited photos", "Solo photographer"],
       },
       {
         name: "Vow Renewal & Anniversary",
         tagline: "A second 'I do' or a milestone anniversary, fully covered",
-        price: "$1,400",
+        price: "$1,600",
         duration: "Ceremony + portraits + reception (up to 4 hours)",
         inclusions: [
           "Ceremony or vow-renewal coverage",
@@ -102,12 +103,12 @@ export const services: ServiceCategory[] = [
       },
     ],
     addOns: [
-      { name: "Additional hour of coverage", price: "$300" },
-      { name: "Second shooter (Essentials only)", price: "$400" },
-      { name: "Rehearsal dinner coverage (2 hours)", price: "$400" },
+      { name: "Additional hour of coverage", price: "$350" },
+      { name: "Second shooter (Essentials only)", price: "$500" },
+      { name: "Rehearsal dinner coverage (2 hours)", price: "$600" },
       { name: "Film photography (when not included)", price: "$200" },
-      { name: "Rush gallery delivery (2 weeks)", price: "$250" },
-      { name: "Premium linen wedding album", price: "$350" },
+      { name: "Rush gallery delivery (2 weeks)", price: "$350" },
+      { name: "Premium linen wedding album", price: "$700" },
     ],
     pricingNote:
       "Traveling outside the DMV? Reach out for a custom quote on destination and multi-day weddings.",
@@ -116,17 +117,17 @@ export const services: ServiceCategory[] = [
         question:
           "How much does wedding photography cost in Northern Virginia?",
         answer:
-          "My wedding packages range from $2,400 to $3,600 depending on coverage length and extras like a second shooter or album. I also offer an $800 elopement package and a $1,400 vow renewal option. Every package includes a private gallery, full print release, and a 72-hour sneak peek.",
+          "My wedding packages range from $2,500 to $4,200 depending on coverage length and extras like a second shooter or album. I also offer a $900 elopement package and a $1,600 vow renewal option. Every package includes a private gallery, full print release, and a 72-hour sneak peek.",
       },
       {
         question: "Do you include a second photographer for weddings?",
         answer:
-          "Yes. A second shooter is included with the Silver ($2,800), Premium ($3,200), and Platinum ($3,600) packages. For the Essentials package, you can add one for $400.",
+          "Yes. A second shooter is included with the Silver ($3,200), Premium ($3,700), and Platinum ($4,200) packages. For the Essentials package, you can add one for $500.",
       },
       {
         question: "How long until we get our wedding photos back?",
         answer:
-          "You'll receive a sneak peek of 10-25 photos within 72 hours of your wedding day. The full gallery is typically delivered within a few weeks, or you can add rush delivery for $250 to get it in two weeks.",
+          "You'll receive a sneak peek of 10-25 photos within 72 hours of your wedding day. The full gallery is typically delivered within a few weeks, or you can add rush delivery for $350 to get it in two weeks.",
       },
       {
         question:
@@ -156,16 +157,16 @@ export const services: ServiceCategory[] = [
       "Warming up for the wedding, marking a milestone or planning a surprise proposal? Pick the session below that fits.",
     ],
     comboNote:
-      "Booking a wedding? Engagement sessions are included with the Silver, Premium, and Platinum [wedding packages](/services/weddings).",
+      "Booking a wedding? Engagement sessions are included with the Silver, Premium, and Platinum [wedding packages](/services/weddings). Planning a proposal? The Proposal + Engagement bundle is $700 for a Surprise Proposal session and an Essentials engagement session. If I photographed your proposal, you get $100 off a wedding package of Essentials or higher booked within 12 months, or $350 off if you had the bundle and your wedding package already includes an engagement session.",
     packages: [
       {
         name: "Premium",
         tagline: "A full afternoon with room to breathe",
-        price: "$400",
+        price: "$550",
         duration: "2 hours",
         featured: true,
         inclusions: [
-          "50+ edited photos",
+          "100+ edited photos",
           "Multiple outfits and locations",
           "Prints included",
         ],
@@ -173,10 +174,10 @@ export const services: ServiceCategory[] = [
       {
         name: "Surprise Proposal",
         tagline: "I'll be hiding in the bushes. Happy to coordinate.",
-        price: "$350",
+        price: "$450",
         duration: "1 hour",
         inclusions: [
-          "40+ edited photos",
+          "50+ edited photos",
           "Discreet coverage of the moment itself",
           "Portrait session right after the yes",
           "Prints included",
@@ -185,30 +186,30 @@ export const services: ServiceCategory[] = [
       {
         name: "Essentials",
         tagline: "One location, one look, zero fuss",
-        price: "$300",
+        price: "$350",
         duration: "45 minutes",
-        inclusions: ["30+ edited photos", "One location"],
+        inclusions: ["40+ edited photos", "One location"],
       },
     ],
     addOns: [
-      { name: "Extra hour of coverage", price: "$150" },
+      { name: "Extra 30 minutes of coverage", price: "$100" },
       { name: "Additional location (within 10 mi)", price: "$50" },
-      { name: "Rush gallery delivery (48 hours)", price: "$75" },
+      { name: "Rush gallery delivery (48 hours)", price: "$100" },
       { name: "Film roll add-on", price: "$100" },
-      { name: "Print package (5 × 8×10)", price: "$85" },
+      { name: "Print package (5 × 8×10)", price: "$100" },
     ],
     faqs: [
       {
         question:
           "How much do engagement photos cost in the DC area?",
         answer:
-          "Engagement sessions start at $300 for a 45-minute session and go up to $400 for a 2-hour Premium session with multiple outfits and locations. If you're also booking a wedding package at the Silver level or above, an engagement session is included at no extra cost.",
+          "Engagement sessions start at $350 for a 45-minute session and go up to $550 for a 2-hour Premium session with multiple outfits and locations. If you're also booking a wedding package at the Silver level or above, an engagement session is included at no extra cost.",
       },
       {
         question:
           "Can you photograph a surprise proposal in Washington DC?",
         answer:
-          "Yes. I offer a dedicated Surprise Proposal package for $350. I'll coordinate timing and positioning with you ahead of time, stay hidden until the moment happens, and then transition into a portrait session right after the yes.",
+          "Yes. I offer a dedicated Surprise Proposal package for $450. I'll coordinate timing and positioning with you ahead of time, stay hidden until the moment happens, and then transition into a portrait session right after the yes. With an Essentials engagement session as well, the Proposal + Engagement bundle is $700.",
       },
       {
         question:
@@ -220,7 +221,13 @@ export const services: ServiceCategory[] = [
         question:
           "Is an engagement session included with wedding packages?",
         answer:
-          "Yes. Engagement sessions are included with the Silver ($2,800), Premium ($3,200), and Platinum ($3,600) wedding packages. It's a good way for us to get comfortable working together before the big day.",
+          "Yes. Engagement sessions are included with the Silver ($3,200), Premium ($3,700), and Platinum ($4,200) wedding packages. It's a good way for us to get comfortable working together before the big day.",
+      },
+      {
+        question:
+          "You photographed our proposal. Is there anything off our wedding photography?",
+        answer:
+          "Yes, $100 off a wedding package of Essentials or higher, when you book it within 12 months. If you had the Proposal + Engagement bundle and your wedding package already includes an engagement session, it's $350 off instead.",
       },
     ],
   },
@@ -238,22 +245,21 @@ export const services: ServiceCategory[] = [
       "Outdoor or studio maternity sessions planned around your comfort.",
     intro: [
       "Maternity sessions should feel peaceful, not performative. I plan around how you're actually feeling that week: comfortable locations, relaxed pacing, and as many breaks as you need. Partner and sibling shots are always included at no extra cost.",
-      "I can help with wardrobe ideas, sourcing flowy dresses, and scouting locations with shade and easy access. The goal is photos that look like a quiet love letter to the three, four, or five of you.",
-      "The packages below range from a short portrait session to a full styled session. Choose the one that fits how much you want covered.",
+      "I'll scout locations with shade and easy access. The goal is photos that look like a quiet love letter to the three, four, or five of you.",
+      "The packages below range from a short portrait session to two hours in the studio and outdoors. Choose the one that fits how much you want covered.",
     ],
     comboNote:
-      "Planning ahead? Bundle your maternity session with a [Newborn & First Year package](/services/newborn) for a discounted rate. Throwing a baby shower or gender reveal too? Those live on the [Family Celebrations](/services/family-celebrations) page.",
+      "Planning ahead? Maternity + Newborn is $1,200 for a Signature maternity session and a Newborn In-Home session. Maternity + First Year is $1,800 for a Signature maternity session and the whole First Year Bundle. The [Newborn & First Year page](/services/newborn) says what the baby's sessions include. Throwing a baby shower or gender reveal too? Those live on the [Family Celebrations](/services/family-celebrations) page.",
     packages: [
       {
         name: "Premium",
-        tagline: "Studio plus outdoor, with full styling support",
-        price: "$725",
+        tagline: "Studio plus outdoor, with time for as many looks as you like",
+        price: "$900",
         duration: "2 hours",
         inclusions: [
           "Studio + outdoor locations",
           "Unlimited outfit changes",
-          "60+ edited photos",
-          "Wardrobe + styling consult",
+          "100+ edited photos",
           "Partner and sibling shots included",
           "Prints included",
         ],
@@ -261,13 +267,13 @@ export const services: ServiceCategory[] = [
       {
         name: "Signature",
         tagline: "The standard experience with room to tell a full story",
-        price: "$525",
+        price: "$600",
         duration: "90 minutes",
         featured: true,
         inclusions: [
           "1–2 locations",
           "2 outfits",
-          "40+ edited photos",
+          "75+ edited photos",
           "Partner and sibling shots included",
           "Sneak peek within 72 hours",
           "Online gallery with print release",
@@ -276,12 +282,12 @@ export const services: ServiceCategory[] = [
       {
         name: "Essentials",
         tagline: "A gentle, focused session in one location",
-        price: "$350",
+        price: "$400",
         duration: "45 minutes",
         inclusions: [
           "1 location",
           "1 outfit",
-          "25+ edited photos",
+          "40+ edited photos",
           "Partner included",
           "Online gallery with print release",
         ],
@@ -291,7 +297,7 @@ export const services: ServiceCategory[] = [
       { name: "Extra 30 minutes of coverage", price: "$100" },
       { name: "Additional location (within 10 mi)", price: "$50" },
       { name: "Print package (5 × 8×10)", price: "$100" },
-      { name: "Rush gallery delivery (72 hours)", price: "$75" },
+      { name: "Rush gallery delivery (72 hours)", price: "$100" },
       { name: "Studio rental", price: "$100" },
     ],
     faqs: [
@@ -299,7 +305,7 @@ export const services: ServiceCategory[] = [
         question:
           "How much does a maternity photo session cost in Northern Virginia?",
         answer:
-          "Maternity sessions range from $350 for a 45-minute Essentials session to $725 for the Premium package, which includes both studio and outdoor locations, unlimited outfit changes, and a full styling consult. The most popular option is the Signature at $525 for 90 minutes.",
+          "Maternity sessions range from $400 for a 45-minute Essentials session to $900 for the Premium package, which includes both studio and outdoor locations and unlimited outfit changes. The most popular option is the Signature at $600 for 90 minutes.",
       },
       {
         question:
@@ -315,15 +321,14 @@ export const services: ServiceCategory[] = [
       },
       {
         question:
-          "Do you help with outfits and wardrobe for maternity sessions?",
-        answer:
-          "Yes. The Premium and Signature packages include wardrobe guidance, and I can help source flowy dresses and suggest colors that photograph beautifully. I'll also scout locations with shade and easy access so you're comfortable the whole time.",
+          "What should I wear for a maternity session?",
+        answer: outfitAnswer("maternity"),
       },
       {
         question:
           "Can I bundle maternity and newborn sessions together?",
         answer:
-          "Yes, and you'll get a discounted rate when you do. A lot of families book maternity plus the First Year Bundle, so everything from bump to first birthday is shot in one consistent style.",
+          "Yes. Maternity + Newborn is $1,200: a Signature maternity session and a Newborn In-Home session. Maternity + First Year is $1,800: a Signature maternity session and the whole First Year Bundle, so everything from bump to first birthday is shot in one consistent style.",
       },
     ],
   },
@@ -341,7 +346,7 @@ export const services: ServiceCategory[] = [
       "Sibling and parent shots are always welcome. Pick the package that fits where you are.",
     ],
     comboNote:
-      "Booked a [maternity session](/services/maternity) with me? You'll get a discounted rate on any newborn or first-year package. Ask when you book. If you'd rather mark the 1st birthday with a full party instead of the cake-smash mini, [Family Celebrations](/services/family-celebrations) has documentary event coverage built for it.",
+      "Expecting, and want [maternity photos](/services/maternity) too? Maternity + Newborn is $1,200 for a Signature maternity session and a Newborn In-Home session, and Maternity + First Year is $1,800 for a Signature maternity session and the whole First Year Bundle. If you'd rather mark the 1st birthday with a full party instead of a cake smash, [Family Celebrations](/services/family-celebrations) has documentary event coverage built for it.",
     packages: [
       {
         name: "First Year Bundle",
@@ -362,50 +367,60 @@ export const services: ServiceCategory[] = [
       {
         name: "Newborn In-Home",
         tagline: "A slow, quiet morning in your space",
-        price: "$525",
+        price: "$700",
         duration: "2 hours",
         inclusions: [
           "Posed and lifestyle frames",
-          "40+ edited photos",
+          "60+ edited photos",
           "Sibling + parent shots included",
-          "Wardrobe + wrap suggestions",
+          "Wraps and accessories for baby included",
+          "Online gallery with print release",
+        ],
+      },
+      {
+        name: "Cake Smash",
+        tagline: "A first-birthday session with a cake to destroy",
+        price: "$450",
+        duration: "60 minutes",
+        inclusions: [
+          "1 location (in-home or outdoor)",
+          "60+ edited photos",
+          "You bring the cake, the outfit and any decorations",
           "Online gallery with print release",
         ],
       },
       {
         name: "Milestone Mini",
-        tagline: "Sitter (6mo) or cake-smash (1yr) standalone session",
-        price: "$300",
+        tagline: "A standalone sitter (6mo) or 1-year session, without the cake",
+        price: "$350",
         duration: "45 minutes",
         inclusions: [
           "1 location (in-home or outdoor)",
-          "25+ edited photos",
-          "Backdrop + props provided",
+          "40+ edited photos",
           "Online gallery with print release",
         ],
       },
     ],
     addOns: [
-      { name: "Extended in-home session (+1 hour)", price: "$150" },
-      { name: "Hand-tied newborn wrap (yours to keep)", price: "$60" },
-      { name: "Cake-smash setup styling", price: "$100" },
-      { name: "Rush gallery delivery (72 hours)", price: "$75" },
-      { name: "Print package (10 × 5×7)", price: "$110" },
+      { name: "Extended in-home session (+30 minutes)", price: "$100" },
+      { name: "Hand-tied newborn wrap (yours to keep)", price: "$50" },
+      { name: "Rush gallery delivery (72 hours)", price: "$100" },
+      { name: "Print package (10 × 5×7)", price: "$100" },
     ],
     pricingNote:
-      "The First Year Bundle is interest-free over three payments, one at each session.",
+      "The First Year Bundle is interest-free over three payments, one at each session: $500, $450 and $450.",
     faqs: [
       {
         question:
           "How much does newborn photography cost in the DMV area?",
         answer:
-          "A standalone in-home newborn session is $525 for 2 hours. If you'd like to capture the whole first year, the First Year Bundle is $1,400 and includes three sessions (newborn, 6-month, and 1-year cake smash), with interest-free payments split across each session.",
+          "A standalone in-home newborn session is $700 for 2 hours. If you'd like to capture the whole first year, the First Year Bundle is $1,400 and includes three sessions (newborn, 6-month, and 1-year cake smash), with interest-free payments split across each session. A Cake Smash on its own is $450, and a Milestone Mini is $350.",
       },
       {
         question:
           "Do you come to our home for newborn photos?",
         answer:
-          "Yes. All newborn sessions are in-home so your baby stays comfortable in their own space. I use natural light from your windows and bring simple wraps and props. No packing up the diaper bag required.",
+          "Yes. All newborn sessions are in-home so your baby stays comfortable in their own space. I use natural light from your windows and bring simple wraps and accessories for the baby. No packing up the diaper bag required.",
       },
       {
         question:
@@ -417,7 +432,7 @@ export const services: ServiceCategory[] = [
         question:
           "What is the First Year Bundle and how does the payment plan work?",
         answer:
-          "The First Year Bundle ($1,400) covers three sessions across your baby's first year: newborn, 6-month sitter, and 1-year cake smash. It's split into three interest-free payments, one at each session, so you're never paying for the whole thing up front.",
+          "The First Year Bundle ($1,400) covers three sessions across your baby's first year: newborn, 6-month sitter, and 1-year cake smash. It's split into three interest-free payments, one at each session ($500, $450 and $450), so you're never paying for the whole thing up front.",
       },
     ],
   },
@@ -431,23 +446,23 @@ export const services: ServiceCategory[] = [
       "Posed and candid portrait sessions for families across the DMV.",
     intro: [
       "Family portrait sessions are part documentary, part orchestrated. I'll help organize the big group shots everyone will want printed, and then step back so the kids can be kids and the grown-ups can actually enjoy themselves.",
-      "These work for annual family photos, holiday cards, extended-family shoots when everyone's finally in town, or just because the last set of photos has the wrong people in it. I'll help you pick a location, coordinate outfits, and pace the session so even the smallest humans don't melt down.",
+      "These work for annual family photos, holiday cards, extended-family shoots when everyone's finally in town, or just because the last set of photos has the wrong people in it. I'll help you pick a location and pace the session so even the smallest humans don't melt down.",
       "Pick the size and style of session below that fits how your family actually shows up.",
     ],
     comboNote:
-      "Throwing a birthday, reunion, or milestone party instead? Check out [Family Celebrations](/services/family-celebrations) for documentary-style event coverage.",
+      "Want photos more than once a year? Family Twice a Year is two Signature sessions for $900. Throwing a birthday, reunion, or milestone party instead? Check out [Family Celebrations](/services/family-celebrations) for documentary-style event coverage.",
     packages: [
       {
         name: "Premium",
         tagline: "Two outfits, up to two locations, and a sneak peek",
-        price: "$625",
+        price: "$700",
         duration: "90 minutes",
         inclusions: [
           "Up to 15 people",
           "2 outfits",
           "1–2 locations",
-          "60+ edited photos",
-          "Wardrobe + location planning call",
+          "75+ edited photos",
+          "Planning call",
           "Sneak peek within 72 hours",
           "Online gallery with print release",
         ],
@@ -455,14 +470,14 @@ export const services: ServiceCategory[] = [
       {
         name: "Signature",
         tagline: "The standard family portrait experience",
-        price: "$425",
+        price: "$500",
         duration: "60 minutes",
         featured: true,
         inclusions: [
           "Up to 10 people",
           "1 outfit",
           "1 location",
-          "40+ edited photos",
+          "50+ edited photos",
           "Posed group shots + candids",
           "Online gallery with print release",
         ],
@@ -470,12 +485,12 @@ export const services: ServiceCategory[] = [
       {
         name: "Mini",
         tagline: "A short session for just the immediate family",
-        price: "$275",
+        price: "$300",
         duration: "30 minutes",
         inclusions: [
           "Up to 6 people",
           "1 location",
-          "20+ edited photos",
+          "25+ edited photos",
           "Online gallery with print release",
         ],
       },
@@ -484,21 +499,20 @@ export const services: ServiceCategory[] = [
       { name: "Extra 30 minutes of coverage", price: "$100" },
       { name: "Additional location (within 5 mi)", price: "$50" },
       { name: "Group of 15+ (extended family)", price: "$100" },
-      { name: "Holiday card design (digital file)", price: "$75" },
-      { name: "Print package (5 × 8×10)", price: "$85" },
+      { name: "Holiday card design (digital file)", price: "$50" },
+      { name: "Print package (5 × 8×10)", price: "$100" },
     ],
     faqs: [
       {
         question:
           "How much do family photos cost in Northern Virginia?",
         answer:
-          "Family portrait sessions start at $275 for a 30-minute mini (up to 6 people) and go up to $625 for a 90-minute Premium session that covers up to 15 people with multiple outfits and locations. The most popular is the Signature at $425 for 60 minutes.",
+          "Family portrait sessions start at $300 for a 30-minute mini (up to 6 people) and go up to $700 for a 90-minute Premium session that covers up to 15 people with multiple outfits and locations. The most popular is the Signature at $500 for 60 minutes, or $900 for two in a year.",
       },
       {
         question:
           "What should we wear for a family photo session?",
-        answer:
-          "I'll help you coordinate outfits before the session. The goal is complementary colors and textures, not everyone in matching white shirts. I send a wardrobe guide after booking and I'm always happy to review outfit options over text.",
+        answer: outfitAnswer("family-portraits"),
       },
       {
         question:
@@ -510,7 +524,7 @@ export const services: ServiceCategory[] = [
         question:
           "Do you offer holiday card photo sessions in the DC area?",
         answer:
-          "Yes. Any family session can double as your holiday card shoot. I also offer a $75 holiday card design add-on so you get a ready-to-print digital file along with your gallery.",
+          "Yes. Any family session can double as your holiday card shoot. I also offer a $50 holiday card design add-on so you get a ready-to-print digital file along with your gallery.",
       },
     ],
   },
@@ -533,7 +547,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Milestone",
         tagline: "Four hours, for groups you rarely get in one place",
-        price: "$950",
+        price: "$1,000",
         duration: "4 hours",
         inclusions: [
           "Any group size",
@@ -548,7 +562,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Celebration",
         tagline: "Full event coverage for birthdays, reunions, and parties",
-        price: "$650",
+        price: "$750",
         duration: "3 hours",
         featured: true,
         inclusions: [
@@ -562,7 +576,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Gathering",
         tagline: "Shorter coverage for intimate parties",
-        price: "$450",
+        price: "$500",
         duration: "2 hours",
         inclusions: [
           "Up to 15 people",
@@ -574,10 +588,10 @@ export const services: ServiceCategory[] = [
       },
     ],
     addOns: [
-      { name: "Extra hour of coverage", price: "$200" },
-      { name: "Additional location (within 10 mi)", price: "$75" },
+      { name: "Extra hour of coverage", price: "$250" },
+      { name: "Additional location (within 10 mi)", price: "$50" },
       { name: "Rush gallery delivery (72 hours)", price: "$100" },
-      { name: "Print package (10 × 8×10)", price: "$120" },
+      { name: "Print package (10 × 8×10)", price: "$150" },
       { name: "Same-day social selects (up to 10)", price: "$150" },
     ],
     faqs: [
@@ -585,7 +599,7 @@ export const services: ServiceCategory[] = [
         question:
           "How much does a birthday party photographer cost in the DC area?",
         answer:
-          "Event coverage starts at $450 for 2 hours (up to 15 guests) and goes up to $950 for 4 hours of full milestone coverage. The most popular Celebration package is $650 for 3 hours and covers up to 30 people.",
+          "Event coverage starts at $500 for 2 hours (up to 15 guests) and goes up to $1,000 for 4 hours of full milestone coverage. The most popular Celebration package is $750 for 3 hours and covers up to 30 people.",
       },
       {
         question:
@@ -655,7 +669,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Pre-Event Portraits",
         tagline: "A standalone session in the dress, suit, or traditional attire",
-        price: "$525",
+        price: "$550",
         duration: "90 minutes",
         inclusions: [
           "1–2 locations",
@@ -669,7 +683,7 @@ export const services: ServiceCategory[] = [
     addOns: [
       { name: "Second shooter for full day", price: "$500" },
       { name: "Extra hour of reception coverage", price: "$250" },
-      { name: "Custom photo album (linen, 30 pages)", price: "$350" },
+      { name: "Custom photo album (linen, 30 pages)", price: "$700" },
       { name: "Same-day edited social selects", price: "$200" },
       { name: "Rush gallery delivery (1 week)", price: "$200" },
     ],
@@ -698,7 +712,7 @@ export const services: ServiceCategory[] = [
         question:
           "Can I book just a portrait session in the dress without full event coverage?",
         answer:
-          "Yes. The Pre-Event Portraits package is $525 for a 90-minute session at 1-2 locations and includes solo and family portraits. No event coverage needed.",
+          "Yes. The Pre-Event Portraits package is $550 for a 90-minute session at 1-2 locations and includes solo and family portraits. No event coverage needed.",
       },
     ],
   },
@@ -719,12 +733,12 @@ export const services: ServiceCategory[] = [
       {
         name: "Pet + Family",
         tagline: "A full session that includes the humans too",
-        price: "$525",
+        price: "$550",
         duration: "75 minutes",
         inclusions: [
           "1 pet + immediate family",
           "1–2 locations (in-home or outdoor)",
-          "50+ edited photos",
+          "60+ edited photos",
           "Solo pet portraits + group shots",
           "Online gallery with print release",
         ],
@@ -732,13 +746,13 @@ export const services: ServiceCategory[] = [
       {
         name: "Outdoor Adventure",
         tagline: "A relaxed walk-and-shoot at your favorite trail or park",
-        price: "$375",
+        price: "$400",
         duration: "60 minutes",
         featured: true,
         inclusions: [
           "1 outdoor location",
           "1 pet (additional pets +$50)",
-          "40+ edited photos",
+          "50+ edited photos",
           "Action and portrait frames",
           "Online gallery with print release",
         ],
@@ -746,12 +760,12 @@ export const services: ServiceCategory[] = [
       {
         name: "In-Home",
         tagline: "A quiet session at your pet's most comfortable spot",
-        price: "$275",
+        price: "$300",
         duration: "45 minutes",
         inclusions: [
           "Your home, so no travel for your pet",
           "1 pet (additional pets +$50)",
-          "30+ edited photos",
+          "40+ edited photos",
           "Online gallery with print release",
         ],
       },
@@ -760,8 +774,8 @@ export const services: ServiceCategory[] = [
       { name: "Additional pet", price: "$50" },
       { name: "Extra 30 minutes", price: "$100" },
       { name: "Memorial session (older pet, gentle pacing)", price: "Included, just ask" },
-      { name: "Print package (5 × 8×10)", price: "$85" },
-      { name: "Custom framed canvas (16×20)", price: "$120" },
+      { name: "Print package (5 × 8×10)", price: "$100" },
+      { name: "Custom framed canvas (16×20)", price: "$150" },
     ],
     pricingNote:
       "Memorial sessions for senior pets are handled with extra care. Reach out and we'll find a pace that works.",
@@ -770,7 +784,7 @@ export const services: ServiceCategory[] = [
         question:
           "How much does pet photography cost in the DC area?",
         answer:
-          "Pet sessions start at $275 for a 45-minute in-home session and go up to $525 for a 75-minute Pet + Family session that includes portraits of the humans too. Additional pets are just $50 each.",
+          "Pet sessions start at $300 for a 45-minute in-home session and go up to $550 for a 75-minute Pet + Family session that includes portraits of the humans too. Additional pets are just $50 each.",
       },
       {
         question:
@@ -806,34 +820,34 @@ export const services: ServiceCategory[] = [
       "Individual sessions for creatives, professionals, and personal branding.",
     intro: [
       "A good portrait isn't about a perfect pose. It's about looking like yourself on a really good day. I lean on guided direction and natural conversation to make the session feel like hanging out, not a performance.",
-      "Sessions work for personal branding, creative portfolios, anniversary gifts, artist headshots, dating-app refreshes, or just because you deserve a set of photos you actually love. Studio or outdoors, I'll help you plan wardrobe, location, and pacing before we shoot.",
+      "Sessions work for personal branding, creative portfolios, anniversary gifts, artist headshots, dating-app refreshes, or just because you deserve a set of photos you actually love. Studio or outdoors, I'll help you plan the location and the pacing before we shoot.",
       "Pick the package below that gives you the time you want. Every package includes a full print release.",
     ],
     packages: [
       {
         name: "Premium",
         tagline: "A full creative session for brand, editorial, or portfolio work",
-        price: "$625",
+        price: "$700",
         duration: "90 minutes",
         inclusions: [
           "Unlimited outfit changes",
           "Multiple locations",
-          "60+ edited photos",
+          "75+ edited photos",
           "Prints included",
-          "Wardrobe + location planning call",
+          "Planning call",
           "Online gallery with print release",
         ],
       },
       {
         name: "Signature",
         tagline: "The standard portrait experience with room to explore",
-        price: "$425",
+        price: "$450",
         duration: "60 minutes",
         featured: true,
         inclusions: [
           "2 outfits",
           "1–2 locations",
-          "40+ edited photos",
+          "50+ edited photos",
           "72-hour sneak peek",
           "Online gallery with print release",
         ],
@@ -841,12 +855,12 @@ export const services: ServiceCategory[] = [
       {
         name: "Essentials",
         tagline: "A clean, efficient session for one look and one location",
-        price: "$275",
+        price: "$300",
         duration: "30 minutes",
         inclusions: [
           "1 outfit",
           "1 location",
-          "20+ edited photos",
+          "25+ edited photos",
           "Online gallery with print release",
         ],
       },
@@ -855,8 +869,8 @@ export const services: ServiceCategory[] = [
       { name: "Extra 30 minutes of coverage", price: "$100" },
       { name: "Additional outfit", price: "$50" },
       { name: "Additional location (within 5 mi)", price: "$50" },
-      { name: "Rush gallery delivery (48 hours)", price: "$75" },
-      { name: "Print package (5 × 8×10)", price: "$85" },
+      { name: "Rush gallery delivery (48 hours)", price: "$100" },
+      { name: "Print package (5 × 8×10)", price: "$100" },
       { name: "Studio rental", price: "$100" },
     ],
     faqs: [
@@ -864,13 +878,18 @@ export const services: ServiceCategory[] = [
         question:
           "How much does a portrait session cost in Northern Virginia?",
         answer:
-          "Portrait sessions start at $275 for a 30-minute Essentials session and go up to $625 for the 90-minute Premium, which includes unlimited outfit changes and multiple locations. Every package includes a full print release.",
+          "Portrait sessions start at $300 for a 30-minute Essentials session and go up to $700 for the 90-minute Premium, which includes unlimited outfit changes and multiple locations. Every package includes a full print release.",
       },
       {
         question:
           "What kinds of portraits do you shoot?",
         answer:
-          "Personal branding, creative portfolios, artist headshots, dating app refreshes, anniversary gifts, or just a set of photos you actually love. Studio or outdoor, I'll help plan wardrobe and location before the session.",
+          "Personal branding, creative portfolios, artist headshots, dating app refreshes, anniversary gifts, or just a set of photos you actually love. Studio or outdoor, I'll help plan the location before the session.",
+      },
+      {
+        question:
+          "What should I wear for a portrait session?",
+        answer: outfitAnswer("portraiture"),
       },
       {
         question:
@@ -910,7 +929,7 @@ export const services: ServiceCategory[] = [
         featured: true,
         inclusions: [
           "1–2 locations",
-          "25+ edited photos",
+          "50+ edited photos",
           "2 outfits",
           "Permit assistance",
           "Online gallery with download + print rights",
@@ -922,11 +941,11 @@ export const services: ServiceCategory[] = [
         name: "Mini Cap & Gown",
         group: "Solo",
         tagline: "Quick cap & gown portraits for grads on a budget",
-        price: "$225",
+        price: "$250",
         duration: "30 minutes",
         inclusions: [
           "1 location",
-          "15+ edited photos",
+          "25+ edited photos",
           "1 outfit",
           "Online gallery with download + print rights",
           "1-week turnaround",
@@ -937,12 +956,12 @@ export const services: ServiceCategory[] = [
         group: "Group",
         tagline:
           "Document the squad that survived your late-night study sessions (or karaoke nights)",
-        price: "$360",
-        priceNote: "Base (2 graduates) · +$60 per additional graduate",
+        price: "$350",
+        priceNote: "Base (2 graduates) · +$50 per additional graduate",
         duration: "90 minutes",
         inclusions: [
           "1–2 nearby locations",
-          "50+ edited photos",
+          "75+ edited photos",
           "5+ portraits per graduate",
           "Group shots",
           "Shared gallery with download + print rights",
@@ -954,12 +973,12 @@ export const services: ServiceCategory[] = [
         group: "Group",
         tagline:
           "Celebrate together with portraits that blend cap-and-gown pride and candid family joy",
-        price: "$325",
+        price: "$400",
         priceNote: "Base (4 people) · +$25 per additional family member",
         duration: "60 minutes",
         inclusions: [
           "1 location",
-          "30+ edited photos",
+          "50+ edited photos",
           "Solo and family combinations",
           "Posed and candid moments",
         ],
@@ -970,9 +989,9 @@ export const services: ServiceCategory[] = [
         name: "National Mall / Monument permit handling",
         price: "$150",
       },
-      { name: "Rush gallery delivery (48 hours)", price: "$75" },
+      { name: "Rush gallery delivery (48 hours)", price: "$100" },
       { name: "Additional location (within 5 mi)", price: "$50" },
-      { name: "Extra hour of coverage", price: "$150" },
+      { name: "Extra 30 minutes of coverage", price: "$100" },
     ],
     pricingNote:
       "Have a question or an idea for the shoot? Use the inquiry form or email me directly and we'll start planning.",
@@ -981,7 +1000,7 @@ export const services: ServiceCategory[] = [
         question:
           "How much do graduation photos cost in the DC area?",
         answer:
-          "Solo grad sessions start at $225 for a 30-minute Mini Cap & Gown and go up to $350 for the 60-minute Signature Graduate with two outfits and multiple locations. Group sessions start at $360 for two graduates.",
+          "Solo grad sessions start at $250 for a 30-minute Mini Cap & Gown and go up to $350 for the 60-minute Signature Graduate with two outfits and multiple locations. Group sessions start at $350 for two graduates.",
       },
       {
         question:
@@ -993,13 +1012,13 @@ export const services: ServiceCategory[] = [
         question:
           "Do you offer group graduation sessions for friends?",
         answer:
-          "Yes. The Study Group Session starts at $360 for two graduates and adds $60 per additional grad. Each person gets at least 5 individual portraits plus group shots, and you split the cost.",
+          "Yes. The Study Group Session starts at $350 for two graduates and adds $50 per additional grad. Each person gets at least 5 individual portraits plus group shots, and you split the cost.",
       },
       {
         question:
           "Can my family be in the graduation photos too?",
         answer:
-          "Yes. The Family Graduation Session ($325 for 60 minutes) mixes solo cap-and-gown portraits with family shots. Extra family members are just $25 each beyond the base group of four.",
+          "Yes. The Family Graduation Session ($400 for 60 minutes) mixes solo cap-and-gown portraits with family shots. Extra family members are just $25 each beyond the base group of four.",
       },
     ],
   },
@@ -1021,7 +1040,7 @@ export const services: ServiceCategory[] = [
         name: "On-site Half-Day",
         group: "Team",
         tagline: "I bring the studio to your office",
-        price: "$1,200",
+        price: "$2,000",
         duration: "4 hours",
         inclusions: [
           "Up to 20 headshots",
@@ -1034,7 +1053,7 @@ export const services: ServiceCategory[] = [
         name: "Team Bundle",
         group: "Team",
         tagline: "Matching headshots for teams of 5 or more",
-        price: "$125",
+        price: "$150",
         priceNote: "Per person · minimum 5 people",
         duration: "15 min per person",
         inclusions: [
@@ -1048,14 +1067,13 @@ export const services: ServiceCategory[] = [
         name: "Professional",
         group: "Individual",
         tagline: "Multiple looks for serious personal branding",
-        price: "$375",
+        price: "$400",
         duration: "45 minutes",
         featured: true,
         inclusions: [
           "2 backgrounds",
           "5 final retouched images",
           "Multiple poses and expressions",
-          "Wardrobe guidance",
           "48-hour turnaround",
         ],
       },
@@ -1063,7 +1081,7 @@ export const services: ServiceCategory[] = [
         name: "Individual",
         group: "Individual",
         tagline: "Quick turnaround for one person, one look",
-        price: "$200",
+        price: "$250",
         duration: "20 minutes",
         inclusions: [
           "1 background",
@@ -1074,23 +1092,23 @@ export const services: ServiceCategory[] = [
       },
     ],
     addOns: [
-      { name: "Additional retouched image", price: "$25 each" },
+      { name: "Additional retouched image", price: "$50 each" },
       { name: "Additional background", price: "$50" },
       { name: "Rush delivery (24 hours)", price: "$100" },
-      { name: "Extra person (Team Bundle expansion)", price: "$125" },
+      { name: "Extra person (Team Bundle expansion)", price: "$150" },
     ],
     faqs: [
       {
         question:
           "How much do corporate headshots cost in Northern Virginia?",
         answer:
-          "Individual headshots start at $200 for a quick 20-minute session with 3 retouched images. For a more in-depth personal branding session, the Professional package is $375 for 45 minutes with 5 retouched images. Team sessions start at $125 per person (minimum 5).",
+          "Individual headshots start at $250 for a quick 20-minute session with 3 retouched images. For a more in-depth personal branding session, the Professional package is $400 for 45 minutes with 5 retouched images. Team sessions start at $150 per person (minimum 5).",
       },
       {
         question:
           "Can you come to our office for team headshots?",
         answer:
-          "Yes. The On-site Half-Day package ($1,200) covers up to 20 headshots at your office. I bring a full mobile lighting kit and backdrop so we can set up in a conference room or lobby and keep everyone's day moving.",
+          "Yes. The On-site Half-Day package ($2,000) covers up to 20 headshots at your office. I bring a full mobile lighting kit and backdrop so we can set up in a conference room or lobby and keep everyone's day moving.",
       },
       {
         question:
@@ -1138,7 +1156,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Full Day",
         tagline: "End-to-end coverage for single-day events",
-        price: "$1,800",
+        price: "$2,200",
         duration: "8 hours",
         featured: true,
         inclusions: [
@@ -1151,7 +1169,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Half-Day",
         tagline: "A focused half-day of coverage",
-        price: "$950",
+        price: "$1,200",
         duration: "4 hours",
         inclusions: [
           "Full event documentation",
@@ -1163,7 +1181,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Community Event",
         tagline: "Apartment happy hours, holiday parties, and resident events",
-        price: "$750",
+        price: "$800",
         duration: "3 hours",
         inclusions: [
           "Full event documentation",
@@ -1177,7 +1195,7 @@ export const services: ServiceCategory[] = [
     ],
     addOns: [
       { name: "Second shooter", price: "$500" },
-      { name: "Extra hour of coverage", price: "$200" },
+      { name: "Extra hour of coverage", price: "$250" },
       { name: "Rush gallery delivery (24 hours)", price: "$250" },
       { name: "Same-day edited social selects", price: "$150" },
       { name: "Branded photo-booth corner (logo backdrop)", price: "$400" },
@@ -1191,7 +1209,7 @@ export const services: ServiceCategory[] = [
         question:
           "How much does event photography cost in the DC area?",
         answer:
-          "Event coverage starts at $750 for 3 hours (community events) and goes up to $1,800 for a full 8-hour day. Multi-day conferences are custom quoted. Same-day social selects are available so your team can post while the event is still happening.",
+          "Event coverage starts at $800 for 3 hours (community events) and goes up to $2,200 for a full 8-hour day. Multi-day conferences are custom quoted. Same-day social selects are available so your team can post while the event is still happening.",
       },
       {
         question:
@@ -1243,7 +1261,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Full Bill",
         tagline: "All openers + headliner, doors to load-out",
-        price: "$950",
+        price: "$1,100",
         duration: "Up to 6 hours",
         featured: true,
         inclusions: [
@@ -1271,7 +1289,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Recital / Showcase",
         tagline: "School recitals, dance showcases, and stage performances",
-        price: "$425",
+        price: "$450",
         duration: "Up to 2 hours",
         inclusions: [
           "Full performance coverage",
@@ -1284,7 +1302,7 @@ export const services: ServiceCategory[] = [
     addOns: [
       { name: "Backstage / green-room coverage", price: "$200" },
       { name: "Soundcheck coverage", price: "$150" },
-      { name: "Extra hour of coverage", price: "$200" },
+      { name: "Extra hour of coverage", price: "$250" },
       { name: "Rush gallery delivery (24 hours)", price: "$250" },
       { name: "Vertical reels / BTS clips", price: "$200" },
     ],
@@ -1295,7 +1313,7 @@ export const services: ServiceCategory[] = [
         question:
           "How much does concert photography cost in the DC area?",
         answer:
-          "Concert coverage starts at $425 for a 2-hour recital or showcase and goes up to $950 for a full-bill show covering all acts over 6 hours. Multi-night residencies and festival runs are custom quoted.",
+          "Concert coverage starts at $450 for a 2-hour recital or showcase and goes up to $1,100 for a full-bill show covering all acts over 6 hours. Multi-night residencies and festival runs are custom quoted.",
       },
       {
         question:
@@ -1313,7 +1331,7 @@ export const services: ServiceCategory[] = [
         question:
           "Do you photograph school recitals and dance showcases too?",
         answer:
-          "Yes. The Recital / Showcase package ($425 for 2 hours) covers the full performance plus posed group and cast shots afterward. It works well for dance recitals, school concerts, and theater showcases.",
+          "Yes. The Recital / Showcase package ($450 for 2 hours) covers the full performance plus posed group and cast shots afterward. It works well for dance recitals, school concerts, and theater showcases.",
       },
     ],
   },
@@ -1336,7 +1354,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Brand Half-Day",
         tagline: "Multi-class days, full studio shoots, or full product catalogs",
-        price: "$1,200",
+        price: "$1,600",
         duration: "4 hours",
         inclusions: [
           "Full studio or location coverage",
@@ -1349,7 +1367,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Class / Workshop Shoot",
         tagline: "Single fitness or yoga class with action + instructor portraits",
-        price: "$450",
+        price: "$500",
         duration: "90 minutes",
         featured: true,
         inclusions: [
@@ -1363,7 +1381,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Product / Lifestyle",
         tagline: "Flatlay or in-context product photography for small brands",
-        price: "$400",
+        price: "$550",
         duration: "2 hours",
         inclusions: [
           "Up to 15 product SKUs",
@@ -1376,7 +1394,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Brand Mini",
         tagline: "Quick instructor or storefront promo session",
-        price: "$300",
+        price: "$400",
         duration: "45 minutes",
         inclusions: [
           "1 location",
@@ -1390,9 +1408,9 @@ export const services: ServiceCategory[] = [
     addOns: [
       { name: "Same-day edited social selects", price: "$150" },
       { name: "Vertical reels / BTS clips", price: "$200" },
-      { name: "Extra hour of coverage", price: "$200" },
+      { name: "Extra hour of coverage", price: "$250" },
       { name: "Rush gallery delivery (24 hours)", price: "$150" },
-      { name: "Additional product SKUs (per 5)", price: "$75" },
+      { name: "Additional product SKUs (per 5)", price: "$100" },
     ],
     pricingNote:
       "Recurring schedules, like monthly classes or quarterly product drops, get a discounted rate. Ask about a retainer.",
@@ -1401,13 +1419,13 @@ export const services: ServiceCategory[] = [
         question:
           "How much does brand photography cost in Northern Virginia?",
         answer:
-          "Brand content starts at $300 for a 45-minute Brand Mini session and goes up to $1,200 for a half-day shoot covering multiple classes, full studio shoots, or product catalogs. Commercial usage rights are included with every package.",
+          "Brand content starts at $400 for a 45-minute Brand Mini session and goes up to $1,600 for a half-day shoot covering multiple classes, full studio shoots, or product catalogs. Commercial usage rights are included with every package.",
       },
       {
         question:
           "Do you photograph fitness classes and yoga studios?",
         answer:
-          "Yes. Class and workshop shoots are some of my favorite brand sessions. The Class/Workshop package ($450 for 90 minutes) covers in-class action, instructor portraits, and studio interior shots, all with commercial usage rights included.",
+          "Yes. Class and workshop shoots are some of my favorite brand sessions. The Class/Workshop package ($500 for 90 minutes) covers in-class action, instructor portraits, and studio interior shots, all with commercial usage rights included.",
       },
       {
         question:
@@ -1440,7 +1458,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Listing + Twilight",
         tagline: "Full daytime interior + exterior, plus a twilight exterior set",
-        price: "$525",
+        price: "$500",
         duration: "Up to 3,500 sq ft",
         featured: true,
         inclusions: [
@@ -1455,7 +1473,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Single Listing",
         tagline: "Standard listing photography for a single property",
-        price: "$325",
+        price: "$250",
         duration: "Up to 3,500 sq ft",
         inclusions: [
           "Full interior coverage",
@@ -1468,7 +1486,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Airbnb Refresh",
         tagline: "Seasonal or post-renovation refresh for short-term rentals",
-        price: "$275",
+        price: "$300",
         duration: "Up to 2,500 sq ft",
         inclusions: [
           "Full interior coverage",
@@ -1481,7 +1499,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Bulk Listing Bundle",
         tagline: "For agents and PMs who need consistent turnaround",
-        price: "$275",
+        price: "$200",
         priceNote: "Per listing · minimum 4 listings/month",
         duration: "Up to 3,500 sq ft each",
         inclusions: [
@@ -1493,12 +1511,12 @@ export const services: ServiceCategory[] = [
       },
     ],
     addOns: [
-      { name: "Twilight exterior add-on (single listing)", price: "$200" },
+      { name: "Twilight exterior add-on (single listing)", price: "$250" },
       { name: "Drone aerial shots", price: "$200" },
-      { name: "Floor plan (2D)", price: "$125" },
-      { name: "Property over 3,500 sq ft", price: "$75 per 1,000 sq ft" },
-      { name: "Same-day rush turnaround", price: "$150" },
-      { name: "Virtual staging (per room)", price: "$45" },
+      { name: "Floor plan (2D)", price: "$100" },
+      { name: "Property over 3,500 sq ft", price: "$100 per 1,000 sq ft" },
+      { name: "Same-day rush turnaround", price: "$100" },
+      { name: "Virtual staging (per room)", price: "$40" },
     ],
     pricingNote:
       "Agents shooting 4+ listings a month qualify for the Bulk Listing Bundle rate. Drone aerials are weather- and FAA-permitting.",
@@ -1507,13 +1525,13 @@ export const services: ServiceCategory[] = [
         question:
           "How much does real estate photography cost in Northern Virginia?",
         answer:
-          "A standard single listing is $325 with 24-hour turnaround. The Listing + Twilight package is $525 and adds twilight exterior shots. For agents shooting 4+ listings a month, the Bulk Bundle drops the price to $275 per listing.",
+          "A standard single listing is $250 with 24-hour turnaround. The Listing + Twilight package is $500 and adds twilight exterior shots. For agents shooting 4+ listings a month, the Bulk Bundle drops the price to $200 per listing.",
       },
       {
         question:
           "How fast do you deliver listing photos?",
         answer:
-          "Standard turnaround is 24 hours for all listing packages. If you need them faster, same-day rush delivery is available for $150. Airbnb Refresh photos are delivered within 48 hours.",
+          "Standard turnaround is 24 hours for all listing packages. If you need them faster, same-day rush delivery is available for $100. Airbnb Refresh photos are delivered within 48 hours.",
       },
       {
         question:
@@ -1525,7 +1543,7 @@ export const services: ServiceCategory[] = [
         question:
           "Do you photograph Airbnb and short-term rental properties?",
         answer:
-          "I do. The Airbnb Refresh package ($275) is built for short-term rental hosts who need seasonal or post-renovation updates. It includes lifestyle vignettes (coffee setups, towel arrangements, table settings) optimized for Airbnb and VRBO listings.",
+          "I do. The Airbnb Refresh package ($300) is built for short-term rental hosts who need seasonal or post-renovation updates. It includes lifestyle vignettes (coffee setups, towel arrangements, table settings) optimized for Airbnb and VRBO listings.",
       },
     ],
   },
@@ -1544,7 +1562,7 @@ export const services: ServiceCategory[] = [
       "Digitals, test shoots, and editorial work for working and aspiring models.",
     intro: [
       "Whether you're building your first book, updating digitals for your agency, or developing a creative concept for tear sheets, I love collaborating with models and creative teams to make something that actually stands out.",
-      "I'm happy to help coordinate hair, makeup, and styling referrals in the DMV, or work with your existing team. Every session starts with a quick concept call so we show up on the same page.",
+      "I'm happy to help coordinate hair and makeup referrals in the DMV, or work with your existing team. Every session starts with a quick concept call so we show up on the same page.",
       "The packages below run from fast-turnaround digitals to full editorial stories. Pick the one that fits where your book is headed.",
     ],
     packages: [
@@ -1612,7 +1630,7 @@ export const services: ServiceCategory[] = [
       },
       {
         question:
-          "Can you help coordinate hair, makeup, and styling for a shoot?",
+          "Can you help coordinate hair and makeup for a shoot?",
         answer:
           "Yes. I have HMUA referrals in the DMV area and I'm happy to coordinate with your existing team. Every session starts with a concept call so we're on the same page before anyone shows up on set.",
       },
@@ -1642,7 +1660,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Documentary",
         tagline: "Story-led record of the day, with a short highlight film for easy sharing",
-        price: "+$2,200 added to your photo package",
+        price: "+$2,400 added to your photo package",
         duration: "Up to 6 hr photo + up to 6 hr video",
         group: "Hybrid Photo + Video",
         crewSize: "Julian + 1 partner",
@@ -1728,7 +1746,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Solo Hybrid",
         tagline: "Ceremony video + rest-of-day photo, single shooter",
-        price: "Starting at $3,800",
+        price: "Starting at $4,000",
         duration: "Up to 4 hr video + up to 6 hr photo",
         group: "Solo",
         crewSize: "Solo",
@@ -1744,7 +1762,7 @@ export const services: ServiceCategory[] = [
       {
         name: "Solo Story Film",
         tagline: "Full-day video coverage with no photo from me",
-        price: "Starting at $5,000",
+        price: "Starting at $4,500",
         duration: "Full day",
         group: "Solo",
         crewSize: "Julian + 1 partner videographer",
@@ -1759,7 +1777,7 @@ export const services: ServiceCategory[] = [
     addOns: [
       {
         name: "Raw footage delivery",
-        price: "+$900",
+        price: "+$500",
         description: "Full SD card download.",
       },
       {
@@ -1780,7 +1798,7 @@ export const services: ServiceCategory[] = [
       },
       {
         name: "Additional videographer for the day",
-        price: "+$800/day",
+        price: "+$900/day",
       },
       {
         name: "Engagement session b-roll capture",

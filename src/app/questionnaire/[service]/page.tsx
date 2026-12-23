@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import {
   QUESTIONNAIRES,
+  formAtPrices,
   getQuestionnaire,
 } from "@/lib/questionnaires";
 import { getService, getSiteSettings } from "@/lib/content";
@@ -68,11 +69,13 @@ export default async function QuestionnairePage({
   const projectId = typeof sp.project === "string" ? sp.project : undefined;
   const key = typeof sp.key === "string" ? sp.key : undefined;
   const keyed = !!keyFor(projectId, key);
-  const [known, booking] = await Promise.all([
+  const [{ details: known, createdAt }, booking] = await Promise.all([
     knownDetails(projectId, key, "questionnaire"),
     keyedToBooking(projectId, key, "questionnaire"),
   ]);
-  const form = booking ? bookingSessionForm(q) : q;
+  // A project's form names the prices the project began under, whether or not
+  // its link has the key, and a form with no project the ones for today.
+  const form = formAtPrices(booking ? bookingSessionForm(q) : q, createdAt ?? new Date().toISOString());
   // The booking form never shows the package, but the session's stored one
   // still decides which sections it shows, as the submit checks them.
   const prefill: Record<string, string | string[]> = { ...known, ...(booking?.package ? { package: booking.package } : {}) };
