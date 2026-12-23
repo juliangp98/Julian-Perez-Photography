@@ -123,8 +123,15 @@ export type DirectMail = {
 export type DirectOutcome = { filed: boolean; reason: string; projectId?: string };
 
 const one = (s: string | undefined, max: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
-const bareAddresses = (list: { address?: string }[] | undefined) =>
-  (list ?? []).flatMap((a) => (a.address ? [a.address.toLowerCase()] : []));
+// The parser gives no address for a name with an "@" outside double quotes
+// ("'a@x.com' <a@x.com>", as Outlook writes it) and leaves the whole entry in
+// the name, so the address is read from there. A group has no address at all.
+const bareAddresses = (list: { address?: string; name?: string }[] | undefined) =>
+  (list ?? []).flatMap((a) => {
+    if (a.address) return [a.address.toLowerCase()];
+    const inName = a.address === "" ? addressOf(a.name ?? "") : "";
+    return plainAddress(inName) ? [inName] : [];
+  });
 
 // Up to the first blank line: the header block, for a cut-off message the
 // parser can't read whole.

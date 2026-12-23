@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { withSentryConfig } from "@sentry/nextjs";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 // Permanent redirects from old service / portfolio slugs to the post-restructure
 // slugs. Keeps any existing inbound links and indexed search results from 404ing.
@@ -107,6 +107,9 @@ const nextConfig: NextConfig = {
   // Emit a minimal standalone server so the Docker image stays small.
   // Safe to keep enabled for Vercel deployments too — Vercel ignores it.
   output: "standalone",
+  // Next's own upgrade reminders stop a build or a dev server that a coding
+  // agent starts. Updates go through `npm run deps:check` instead.
+  experimental: { agentUpgrade: false },
   // Whitelist hostnames that next/image is allowed to optimize.
   // `cdn.sanity.io` is required for the journal — all coverImage +
   // inline-image assets flow through that host. `i.ytimg.com` covers

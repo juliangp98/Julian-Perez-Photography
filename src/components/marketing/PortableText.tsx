@@ -22,6 +22,7 @@ import Link from "next/link";
 import {
   PortableText as BasePortableText,
   type PortableTextComponents,
+  type PortableTextListItemComponent,
   type PortableTextMarkComponentProps,
   type PortableTextTypeComponentProps,
 } from "@portabletext/react";
@@ -94,6 +95,15 @@ function ExternalLink({
   );
 }
 
+// A list that starts indented comes with an item around it that holds nothing
+// but the inner list. That item shows no marker, or the page would have a
+// bullet beside an empty line.
+const ListItem: PortableTextListItemComponent = ({ children, value }) => {
+  const held = value?.children ?? [];
+  const onlyAList = held.length === 1 && (held[0]._type as string) === "@list";
+  return <li className={onlyAList ? "list-none" : "leading-relaxed"}>{children}</li>;
+};
+
 const components: PortableTextComponents = {
   types: {
     image: InlineImage,
@@ -129,8 +139,8 @@ const components: PortableTextComponents = {
     ),
   },
   listItem: {
-    bullet: ({ children }) => <li className="leading-relaxed">{children}</li>,
-    number: ({ children }) => <li className="leading-relaxed">{children}</li>,
+    bullet: ListItem,
+    number: ListItem,
   },
 };
 

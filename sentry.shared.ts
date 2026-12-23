@@ -17,7 +17,7 @@
 // (scrubCspReport) before forwarding them. sentryEnabled says whether Sentry
 // runs at all: not in local dev unless asked, and never in the e2e suite.
 
-import type { Breadcrumb, ErrorEvent, Event } from "@sentry/nextjs";
+import type { Breadcrumb, ErrorEvent, Event, ExhaustiveDataCollection } from "@sentry/nextjs";
 import { canonicalFileUrl } from "./src/lib/uploads";
 
 export const DSN =
@@ -213,10 +213,41 @@ export function cspForward(
   };
 }
 
+// The Node server's default integrations without the one that drops an event
+// like the last one sent. It compares words and stack, never tags, so a
+// second client's failure right after a first would be lost. The browser
+// keeps it: a page can throw the same error on every render.
+export function keepRepeats<T extends { name: string }>(defaults: T[]): T[] {
+  return defaults.filter((integration) => integration.name !== "Dedupe");
+}
+
 export const sharedOptions = {
   // 10% of traces in production stays inside the free tier's quota.
   tracesSampleRate: process.env.NODE_ENV === "production" ? 0.1 : 1,
-  sendDefaultPii: false,
+  // Sentry collects everything it can unless told not to, visitors' IP
+  // addresses and form contents included, so every kind is named here and
+  // off. The type fails the build when an update adds a kind to decide on.
+  dataCollection: {
+    userInfo: false,
+    cookies: false,
+    httpHeaders: { request: false, response: false },
+    httpBodies: [],
+    urlQueryParams: false,
+    graphQL: { document: false, variables: false },
+    genAI: { inputs: false, outputs: false },
+    mcp: { inputs: false, outputs: false },
+    databaseQueryData: false,
+    queues: false,
+    stackFrameVariables: false,
+    // Lines of the site's own code around each frame, not data.
+    frameContextLines: 7,
+  } satisfies ExhaustiveDataCollection,
+  // A trace is sent whole, once it ends. Sentry's default streams its spans
+  // one by one and never calls beforeSendTransaction, so nothing would cut
+  // the addresses in them.
+  traceLifecycle: "static" as const,
+  // A message carries no stack trace, so Sentry groups it by its words.
+  attachStacktrace: false,
   beforeSend: scrub,
   beforeBreadcrumb: scrubBreadcrumb,
   beforeSendTransaction: scrubTransaction,

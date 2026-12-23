@@ -41,10 +41,9 @@ export function blobStoreHost(): string | null {
 export const BLOB_CALL_MS = 8000;
 
 // Runs one Blob call with an abort signal, and rejects with a DeadlineError at
-// BLOB_CALL_MS. At the cutoff the signal is aborted with no reason: that is an
-// AbortError, which the library gives up on, where AbortSignal.timeout()'s
-// TimeoutError would be retried with backoff. The race settles at the cutoff
-// even while the library sleeps between retries.
+// BLOB_CALL_MS. The race rejects first and the signal is aborted right after,
+// so the caller always gets the DeadlineError, and the abort ends the request
+// and any retry the library is waiting on.
 export async function blobCall<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   return settleOrThrow(fn(controller.signal), BLOB_CALL_MS, () => controller.abort());
