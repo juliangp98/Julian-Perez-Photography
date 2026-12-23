@@ -1,7 +1,7 @@
 // Small values the site keeps for itself in app_settings (service-role only):
 // the AI model choice, the last known state of each automation so the owner
-// hears when one changes rather than every day it doesn't, and the day each
-// daily email last went.
+// hears when one changes rather than every day it doesn't, the day each daily
+// email last went, and the file cleanup's mode and notes.
 
 import "server-only";
 import * as Sentry from "@sentry/nextjs";

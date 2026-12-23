@@ -1,12 +1,13 @@
 // POST /api/portal/attach-document: links a just-uploaded Blob file to one of
 // the signed-in person's own projects, as its client or its partner
-// (getProjectForEmail). Only a project upload's address in the site's own Blob
-// store (portal/, src/lib/uploads.ts) is accepted, so they can only attach a
-// real upload, and only to a project they own; it's stored
-// by its canonical address, the one Blob knows the file by. An address another
-// project already lists is refused, so a leaked address can neither open that
-// file through the file route on the client's own project nor keep it from
-// being deleted with its entry. The entry records which of the couple
+// (getProjectForEmail). Only an address in the project's own upload folder in
+// the site's own Blob store (projectUploadFolder in src/lib/uploads.ts) is
+// accepted, so they can only attach a real upload, made for that project; it's
+// stored by its canonical address, the one Blob knows the file by. An address
+// another project already lists (the owner may link one project's file on
+// another) is refused, so a leaked address can neither open that file through
+// the file route on the client's own project nor keep it from being deleted
+// with its entry. The entry records which of the couple
 // uploaded it (uploadedAs). Julian is emailed about the file
 // (fire-and-forget), with the partner named as the partner.
 
@@ -17,7 +18,7 @@ import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { blobStoreHost } from "@/lib/blob";
 import { addDocument, fileListed, getProjectForEmail } from "@/lib/clients";
-import { PROJECT_UPLOAD_PREFIX, isProjectFile, normalFileUrl } from "@/lib/uploads";
+import { isProjectFile, normalFileUrl, projectUploadFolder } from "@/lib/uploads";
 import { CLIENT_DOCUMENT_TYPES, documentTypeLabel } from "@/lib/labels";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
 import { projectDisplayName } from "@/lib/project-name";
@@ -41,11 +42,12 @@ export const POST = defineRoute({
   invalid: "Invalid document.",
   failure: { status: 500, error: "Couldn't save the document." },
   run: async ({ projectId, url, label, type }, { req, session }) => {
-    // Only a file a client could just have uploaded: a portal/ address in the
-    // site's own store, with no query or fragment. That keeps out other links,
-    // other stores and the site's plan PDFs, and with no store there were no
-    // uploads. No Blob call, so a slow Blob can't fail a finished upload.
-    if (!isProjectFile(url, blobStoreHost(), [PROJECT_UPLOAD_PREFIX])) {
+    // Only a file a client could just have uploaded here: an address in this
+    // project's folder in the site's own store, with no query or fragment. That
+    // keeps out other links, other stores, other projects' uploads and the
+    // site's plan PDFs, and with no store there were no uploads. No Blob call,
+    // so a slow Blob can't fail a finished upload.
+    if (!isProjectFile(url, blobStoreHost(), [projectUploadFolder(projectId)])) {
       return apiError(400, "Unsupported file URL.");
     }
 

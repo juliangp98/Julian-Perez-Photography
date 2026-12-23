@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { uniqueFile } from "./support/blob";
+import { suffixedFile, uniqueFile } from "./support/blob";
 import { bookingMoney, newBooking, readBooking, readBookingMoney } from "./support/bookings";
 import { newProject, patchProject, readProject, testStore } from "./support/test-store";
 
@@ -8,8 +8,9 @@ import { newProject, patchProject, readProject, testStore } from "./support/test
 // rate-limited. The well-formed delete names an id no project has, so it
 // answers `ok: true` without removing anything, with or without a store. A
 // project's stored files going with it is checked in project-files.spec.ts;
-// the plan PDF of answers held for review going with it is checked here, and
-// so is a session leaving its booking, or ending it, as it goes.
+// the plan PDF of answers held for review going with it is checked here, as
+// are the uploads its answers list, and a session leaving its booking, or
+// ending it, as it goes.
 
 test("delete-project: rejects an unauthenticated request", async ({ request }) => {
   const res = await request.post("/api/admin/delete-project", {
@@ -78,6 +79,86 @@ test("delete-project: the plan PDF of answers held for review goes with the proj
     .filter((c) => c.path === "/blob/delete")
     .flatMap((c) => (c.body?.urls as string[] | undefined) ?? []);
   expect(deletes).toEqual([held]);
+});
+
+// ── The uploads its answers list ──
+//
+// They go once the project has, each only when no other project or booking
+// holds it. Anyone can send answers, so nothing about them keeps a project.
+
+test.describe("deleting a project whose answers list uploads", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const photo = () => suffixedFile("questionnaires/weddings/1700000000000-", "mood.png");
+  const answers = (...urls: string[]) =>
+    JSON.stringify({ inspirationFiles: JSON.stringify(urls.map((url) => ({ url, name: "mood.png" }))) });
+  const held = (...urls: string[]) => ({
+    questionnaire_pending: answers(...urls),
+    questionnaire_pending_service: "weddings",
+    questionnaire_pending_at: new Date().toISOString(),
+  });
+  const portalDocument = (url: string) => ({
+    documents: [{ id: "d1", type: "other", label: "Floor plan", url, uploadedBy: "client" }],
+  });
+
+  test("the uploads in its answers and its held answers go with it; ones another project's answers or held answers list stay, and so does one with a name the site didn't make", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Delete answers");
+    const other = await newProject(adminRequest, "Delete answers other");
+    const [own, ownHeld, inAnswers, inHeld] = [photo(), photo(), photo(), photo()];
+    const byHand = uniqueFile("questionnaires/weddings/", "mood.png");
+    for (const url of [own, ownHeld, inAnswers, inHeld, byHand]) await fakes.seedBlob({ url });
+    await patchProject(p.id, {
+      questionnaire_snapshot: answers(own, inAnswers, inHeld, byHand),
+      ...held(ownHeld, own),
+    });
+    await patchProject(other.id, { questionnaire_snapshot: answers(inAnswers), ...held(inHeld) });
+
+    const res = await adminRequest.post("/api/admin/delete-project", { data: { projectId: p.id } });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(await projectExists(p.id)).toBe(false);
+    expect((await fakes.blobs()).map((f) => f.url).sort()).toEqual([inAnswers, inHeld, byHand].sort());
+  });
+
+  test("storage failing on the project's own file keeps the project and its answers' uploads; failing on an answer's upload doesn't", async ({
+    adminRequest,
+    fakes,
+  }) => {
+    const p = await newProject(adminRequest, "Delete answers failing");
+    const own = suffixedFile(`portal/${p.id}/`, "floor-plan.pdf");
+    const upload = photo();
+    for (const url of [own, upload]) await fakes.seedBlob({ url });
+    await patchProject(p.id, { ...portalDocument(own), questionnaire_snapshot: answers(upload) });
+
+    await fakes.script({ blobDeleteFailures: 1 });
+    const refused = await adminRequest.post("/api/admin/delete-project", { data: { projectId: p.id } });
+    expect(refused.status()).toBe(502);
+    expect(await projectExists(p.id)).toBe(true);
+    expect((await fakes.blobs()).map((f) => f.url).sort()).toEqual([own, upload].sort());
+
+    // With no file of its own, the answer's upload is the one that fails.
+    await patchProject(p.id, { documents: [] });
+    await fakes.script({ blobDeleteFailures: 1 });
+    const res = await adminRequest.post("/api/admin/delete-project", { data: { projectId: p.id } });
+    expect(res.status()).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(await projectExists(p.id)).toBe(false);
+    expect((await fakes.blobs()).map((f) => f.url)).toContain(upload);
+  });
+
+  test("51 uploads in its answers: the project goes with 50 of them", async ({ adminRequest, fakes }) => {
+    const p = await newProject(adminRequest, "Delete answers many");
+    const uploads = Array.from({ length: 51 }, photo);
+    for (const url of uploads) await fakes.seedBlob({ url });
+    await patchProject(p.id, { questionnaire_snapshot: answers(...uploads) });
+    const res = await adminRequest.post("/api/admin/delete-project", { data: { projectId: p.id } });
+    expect(res.status()).toBe(200);
+    expect(await projectExists(p.id)).toBe(false);
+    expect((await fakes.blobs()).map((f) => f.url)).toEqual([uploads[50]]);
+  });
 });
 
 // ── A session of a booking ──

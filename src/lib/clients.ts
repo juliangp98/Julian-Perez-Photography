@@ -3029,7 +3029,7 @@ export type ClientRecordFull = ClientRecordSafe & {
 // row added or deleted meanwhile never shifts another into a page already
 // read. A page that comes back empty ends it early (rows deleted meanwhile).
 // An error on any page is the answer.
-const PAGE_ROWS = 1000;
+export const PAGE_ROWS = 1000;
 type CountedResult = DbResult & { count?: number | null };
 async function readAll(key: string, page: (after: string | null) => PromiseLike<CountedResult>): Promise<DbResult> {
   const rows: Record<string, unknown>[] = [];
@@ -3065,6 +3065,20 @@ export async function listClients(): Promise<ClientRecordFull[]> {
       ...r,
       ...contact.get(r.id),
     }));
+}
+
+// One page of whole project rows, every column, in id order: the ones after
+// the id `after`, or the first. Empty past the last. For the file cleanup,
+// which searches each row as text and may delete what no row names, so it
+// throws when the store isn't set up or can't answer: a read that didn't
+// happen is never "no rows".
+export async function clientRowsAfter(after: string | null): Promise<Record<string, unknown>[]> {
+  if (!isClientsStoreConfigured()) throw new Error("The client store isn't configured.");
+  const rows = db().from(TABLE).select("*");
+  const { data, error } = await (after ? rows.gt("id", after) : rows).order("id").limit(PAGE_ROWS);
+  if (error) throw error;
+  if (!data) throw new Error("The store answered no rows and no error.");
+  return data;
 }
 
 // Whether the view has last_held_at (the newest email from the client's

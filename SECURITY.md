@@ -115,29 +115,53 @@ suspected of being exposed, and as part of a quarterly audit.
       request reached (`originOf`), so no other site, another `*.vercel.app`
       one included, gets a token. The path picks the kind (`UPLOAD_KINDS` in
       `src/lib/uploads.ts`), and any other path is refused. A project file
-      (`portal/`, images or PDFs up to 15 MB) needs a signed-in portal
-      session or the owner's admin session, and answers 401 otherwise. A
-      questionnaire file (`questionnaires/<slug>/`, images, GIFs or PDFs up
-      to 10 MB) needs neither. Each kind has its own rate limit, a token
-      carries no client details, and no upload asks Vercel to call the site
-      back. Every upload, and every stored plan PDF, is private: the store
-      refuses a public one, and a stored file opens only with the store's
-      token, through the site's file route.
+      (`portal/<projectId>/`, images or PDFs up to 15 MB) needs the owner's
+      admin session, or the portal session of that project's client or
+      partner: signed out answers 401, and anyone else, a second
+      photographer or a partner since removed included, gets the same 404 as
+      for a project that isn't there. A questionnaire file
+      (`questionnaires/<slug>/`, images, GIFs or PDFs up to 10 MB) needs
+      neither. Each kind has its own rate limit, a token carries no client
+      details, and no upload asks Vercel to call the site back. Every
+      upload, and every stored plan PDF, is private: the store refuses a
+      public one, and a stored file opens only with the store's token,
+      through the site's file route.
 - [ ] **Vercel Blob** lifecycle. A project's stored files (its uploads under
       `portal/` and its plan PDFs under `client-plans/`) are deleted when
-      their entry or their project is (see "Client portal & CRM" below).
+      their entry or their project is, and the uploads its questionnaire
+      answers list go with the project (see "Client portal & CRM" below).
       A plan PDF is stored only when there is a project to link it on, and
       deleted again when that capture fails. A held set's PDF
       (`questionnaire_pending_pdf`) counts as linked: it is deleted when the
-      set is discarded or replaced, and with its project. Questionnaire uploads
-      (`questionnaires/`, which open through the file route for the owner
-      and a second photographer) and uploads never linked to a project
-      persist indefinitely. The portfolio films aren't in this store: a film
-      is public, so it needs a public store of its own, or YouTube. Decide on a
-      purge cadence (e.g. 90 days) for the questionnaire and unlinked uploads
-      and either do it manually via `vercel blob rm` or schedule a cleanup
-      function. Blob contents are PII (client names, venue floorplans,
-      schedules) and should not accumulate forever.
+      set is discarded or replaced, and with its project. The portfolio films
+      aren't in this store: a film is public, so it needs a public store of
+      its own, or YouTube. Blob contents are PII (client names, venue
+      floorplans, schedules) and should not accumulate forever.
+- [ ] **Vercel Blob** files nothing uses. The daily job's file cleanup
+      (`src/lib/file-sweep.ts`) finds stored files no project or booking
+      names, and keeps the day it first found each. Once it is on, a
+      questionnaire upload (`questionnaires/`) goes after 60 days unlinked,
+      and a portal upload or a plan PDF after 7, at most 50 files a day.
+      Until then it deletes nothing: once any file has been unlinked for 7
+      days it emails Julian one list of what's unlinked, up to 100 files,
+      with the day each would go. Save anything wanted from it, then turn the
+      cleanup on in Supabase's SQL editor:
+      `insert into app_settings (key, value) values ('file-sweep', '"on"')
+      on conflict (key) do update set value = excluded.value;`
+      With `'"off"'` it stops looking, and with `'"report"'` it looks and
+      deletes nothing. To read the last run:
+      `select key, value from app_settings where key like 'file-sweep%';`
+      `file-sweep:last` has its day and its counts (or `"failed"`, with the
+      reason in Sentry), and `file-sweep:gone` the last 200 paths it deleted,
+      with `unsure` on one whose delete failed or didn't answer, so the file
+      may still be there. With more than 10 files stored and none of them
+      linked, it deletes nothing and says so in Sentry, since the wrong
+      database would look the same: `due` counts files and `deleted` stays 0
+      until a project or a booking holds a stored file.
+      `kept` counts files with no random part in their name, which the site
+      didn't make and the cleanup never deletes: remove those by hand. It
+      runs only on the live site, so a laptop or a preview holding the
+      store's token deletes nothing through it.
 
 ## Sanity
 
@@ -260,22 +284,23 @@ suspected of being exposed, and as part of a quarterly audit.
       (made only to check that) and again under the lock (`join_booking_as_client`, `leave_booking`).
 - [ ] A client or partner can file an upload only as a timeline, a moodboard
       or a general file, and only an upload: `/api/portal/attach-document`
-      accepts only an address in the site's own Blob store under `portal/`,
-      with no query or fragment, on a project they own as its client or
-      partner, and stores it by its canonical address in one spelling
-      (`normalFileUrl`), so another percent-encoding of
-      a file another project lists still counts as listed. An address another
-      project already lists is refused, so a leaked address can neither open
-      that file through the client's own project nor keep it from being
-      deleted with its entry; an unlisted stored file (never attached, or one
-      whose delete failed) can still be attached by its address. The store is
-      pinned from `BLOB_READ_WRITE_TOKEN`, so an address
-      in any other store is refused, and never sent to Blob on removal or
-      project delete. Proposals, contracts, invoices and galleries are added
-      by the owner (`/api/admin/update`), and an owner-added link must be an
-      `http(s)` address. The Postgres functions that change the `documents`
-      array (`add_document`, `remove_document`, `patch_document`) are
-      executable by the service role only.
+      accepts only an address in the site's own Blob store under that
+      project's own folder, `portal/<projectId>/`, with no query or
+      fragment, on a project they own as its client or partner, and stores
+      it by its canonical address in one spelling (`normalFileUrl`), so
+      another percent-encoding of a file another project lists still counts
+      as listed. An address another project already lists is refused, so a
+      leaked address can neither open that file through the client's own
+      project nor keep it from being deleted with its entry; an unlisted
+      stored file in the project's own folder (never attached, or one whose
+      delete failed) can still be attached by its address, and one anywhere
+      else can't. The store is pinned from `BLOB_READ_WRITE_TOKEN`, so an
+      address in any other store is refused, and never sent to Blob on
+      removal or project delete. Proposals, contracts, invoices and
+      galleries are added by the owner (`/api/admin/update`), and an
+      owner-added link must be an `http(s)` address. The Postgres functions
+      that change the `documents` array (`add_document`, `remove_document`,
+      `patch_document`) are executable by the service role only.
 - [ ] Magic links are signed tokens that expire after 20 minutes. They are
       not single-use: the verify routes (`/portal/verify`, `/admin/verify`)
       don't record used tokens, so a link works again until it expires. Anyone
@@ -327,8 +352,9 @@ suspected of being exposed, and as part of a quarterly audit.
       in turn. An address copied for one send in Compose may be a second
       photographer's, whose replies stay owner-only, but it is never kept.
       Taking someone off ends their portal access and their mail's place in
-      the portal at their next request; an upload from a removed partner's
-      page left open can't be attached, since attaching checks ownership.
+      the portal at their next request; a removed partner's page left open
+      gets no upload token, and can't attach a file already sent, since both
+      check ownership.
 - [ ] Mail to and about the people beside the client. Saving a partner or a
       Cc address emails the client at their saved address alone (no Cc, no
       Bcc, never the new address), on the thread from julian@, naming the
@@ -687,8 +713,14 @@ suspected of being exposed, and as part of a quarterly audit.
       unless another project still lists it. A delete that fails on removal
       leaves the entry removed and names the stored path to delete in the
       Vercel Blob dashboard; one that fails on project delete keeps the
-      project, so deleting again retries. Questionnaire uploads and uploads
-      never linked stay; see the lifecycle item under Vercel.
+      project, so deleting again retries. Once the project has gone, the
+      uploads its answers and held answers list go too, up to 50, each only
+      when no other project or booking holds it. Anyone can send answers, so
+      a failure there is reported and never keeps the project. What it leaves,
+      and uploads never linked, are the file cleanup's; see "Vercel Blob files
+      nothing uses" under Vercel. On a laptop or a preview the answers'
+      uploads are left alone, since another database can't say who else uses
+      them.
 - [ ] The Sanity dataset is public, and that includes site settings' how-to-pay
       lines and each service's booking terms. Put a Zelle or Venmo handle there
       only if it can be public.

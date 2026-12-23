@@ -8,10 +8,13 @@
 // the browser builds paths and links with the same rules the routes check.
 
 import { PLAN_PDF_PREFIX } from "./plan-pdfs";
+import { RECORD_ID_PATTERN } from "./record-id";
 
 export const UPLOAD_ROUTE = "/api/upload";
 
-// Where a project's uploads go, from the portal (a client) or the admin (the owner).
+// Where every project's uploads go, from the portal (its client or partner) or
+// the admin (the owner), each project's in a folder of its own
+// (projectUploadFolder). Older uploads sit here with no folder.
 export const PROJECT_UPLOAD_PREFIX = "portal/";
 
 export type UploadKindName = "project" | "questionnaire";
@@ -23,8 +26,8 @@ export type UploadKind = {
   pattern: RegExp;
   contentTypes: string[];
   maxBytes: number;
-  // "signed-in": a client or the owner, with a session. "anyone": any visitor
-  // on the site's own pages.
+  // "signed-in": the owner, or the client or partner of the project the path
+  // names, with a session. "anyone": any visitor on the site's own pages.
   who: "signed-in" | "anyone";
   rateLimit: { key: string; max: number; windowMs: number };
 };
@@ -41,11 +44,16 @@ const IMAGES_AND_PDF = [
 const MB = 1024 * 1024;
 const TEN_MINUTES = 10 * 60 * 1000;
 
+// A project id in lower case, as the store writes it, so a project has one
+// folder whatever case its id was asked for in.
+const FOLDER_ID_PATTERN = RECORD_ID_PATTERN.replace(/A-F/g, "");
+
 export const UPLOAD_KINDS: Record<UploadKindName, UploadKind> = {
-  // A file for a project: portal/<name>.
+  // A file for a project: portal/<projectId>/<name>. The id is captured
+  // (uploadProjectId).
   project: {
     name: "project",
-    pattern: /^portal\/(?!\.\.?$)[^/\\]{1,200}$/,
+    pattern: new RegExp(`^${PROJECT_UPLOAD_PREFIX}(${FOLDER_ID_PATTERN})/(?!\\.\\.?$)[^/\\\\]{1,200}$`),
     contentTypes: IMAGES_AND_PDF,
     maxBytes: 15 * MB,
     who: "signed-in",
@@ -68,6 +76,39 @@ export function uploadKindFor(pathname: string): UploadKind | null {
   return Object.values(UPLOAD_KINDS).find((k) => k.pattern.test(pathname)) ?? null;
 }
 
+// The project a project upload's path names, or null for any other path.
+export function uploadProjectId(pathname: string): string | null {
+  return UPLOAD_KINDS.project.pattern.exec(pathname)?.[1] ?? null;
+}
+
+// What the person uploading a file to a project reads when it can't go up.
+export const UPLOAD_WORDS = {
+  tooBig: `That file is over ${UPLOAD_KINDS.project.maxBytes / MB} MB. Choose a smaller one.`,
+  wrongType: "That file type can't be uploaded. Use a photo or a PDF.",
+  // Anything else. A reload answers the likely causes: a session that ended,
+  // or a project that has changed since the page loaded.
+  failed: "Upload failed. Reload the page and try again.",
+} as const;
+
+// Why a picked file can't go to a project, or null when it can be sent. The
+// type comes first, since a smaller file of the wrong type is refused too. A
+// file the browser gives no type (a HEIC photo, on many computers) is sent, and
+// storage decides from its name.
+export function projectFileRefusal(file: { type: string; size: number }): string | null {
+  const { contentTypes, maxBytes } = UPLOAD_KINDS.project;
+  if (file.type && !contentTypes.includes(file.type)) return UPLOAD_WORDS.wrongType;
+  return file.size > maxBytes ? UPLOAD_WORDS.tooBig : null;
+}
+
+// The words for an upload that was sent and failed. Storage's refusal of a
+// type is known by the Blob library's message, since its browser build doesn't
+// export the error's class.
+export function uploadFailureWords(err: unknown): string {
+  return err instanceof Error && err.message.includes("Content type mismatch")
+    ? UPLOAD_WORDS.wrongType
+    : UPLOAD_WORDS.failed;
+}
+
 const LONGEST_NAME = 200;
 
 // A file name that fits a single path segment: slashes, backslashes, control
@@ -82,8 +123,14 @@ export function safeName(name: string): string {
   return safe === "" || safe === "." || safe === ".." ? "file" : safe;
 }
 
-export function projectUploadPath(name: string): string {
-  return `${PROJECT_UPLOAD_PREFIX}${safeName(name)}`;
+// The folder one project's uploads go to, and the only one a client's upload is
+// attached to that project from.
+export function projectUploadFolder(projectId: string): string {
+  return `${PROJECT_UPLOAD_PREFIX}${projectId.toLowerCase()}/`;
+}
+
+export function projectUploadPath(projectId: string, name: string): string {
+  return `${projectUploadFolder(projectId)}${safeName(name)}`;
 }
 
 // Where a questionnaire file field's uploads go, each form under its own slug.

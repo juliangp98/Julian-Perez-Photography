@@ -9,6 +9,7 @@ import {
   fileHref,
   fileKey,
   isPrivateBlobUrl,
+  projectUploadFolder,
 } from "../../src/lib/uploads";
 import {
   FALLBACK_TYPE,
@@ -374,12 +375,13 @@ async function expectRefused(res: APIResponse, status = 404, text = NOT_FOUND) {
 const fileReads = async (fakes: Fakes) =>
   (await fakes.calls("blob")).filter((c) => c.path.startsWith("/blob/object/")).length;
 
-// A wedding with a file of each kind: the client's floor plan and moodboard,
-// Julian's contract and timeline, the plan PDF the site filed, a Square
-// invoice, and an inspiration photo in the questionnaire answers.
+// A wedding with a file of each kind: the client's floor plan, in the project's
+// own folder, and moodboard, in portal/ alone as older uploads are, Julian's
+// contract and timeline, the plan PDF the site filed, a Square invoice, and an
+// inspiration photo in the questionnaire answers.
 async function weddingWithFiles(adminRequest: APIRequestContext, fakes: Fakes, tag: string) {
   const p = await newProject(adminRequest, `Files route ${tag}`);
-  const upload = await storeFile(fakes, "portal/", "floor-plan.pdf");
+  const upload = await storeFile(fakes, projectUploadFolder(p.id), "floor-plan.pdf");
   const moodboard = await storeFile(fakes, "portal/", "moodboard.png", "image/png");
   const contract = await storeFile(fakes, "portal/", "contract.pdf");
   const timeline = await storeFile(fakes, "portal/", "timeline.pdf");
