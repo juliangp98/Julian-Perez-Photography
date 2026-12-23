@@ -316,6 +316,7 @@ export default function AdminProjectLinks({
             Add link
           </Button>
           <UploadButton
+            projectId={projectId}
             variant="ghost"
             size="sm"
             disabled={busy !== null}
@@ -326,9 +327,9 @@ export default function AdminProjectLinks({
             onUploaded={async (file) => {
               if (await post(entry(file.url, file.name), "upload", "Uploaded.")) reset();
             }}
-            onError={() => {
+            onError={(words) => {
               setBusy(null);
-              setError("Upload failed. Try again.");
+              setError(words);
             }}
           >
             Upload a file instead

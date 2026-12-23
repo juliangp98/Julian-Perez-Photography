@@ -386,7 +386,7 @@ export const POST = defineRoute({
         : undefined,
       ...(capture?.replaced ?? []),
       listsFiles && !projectId
-        ? `The uploaded files are in storage under ${QUESTIONNAIRE_UPLOAD_PREFIX}${slug}/, since the answers couldn't be linked to a project.`
+        ? `The uploaded files are in storage under ${QUESTIONNAIRE_UPLOAD_PREFIX}${slug}/, since the answers couldn't be linked to a project. They're kept for at least 60 days.`
         : undefined,
     ].filter((note): note is string => !!note);
 

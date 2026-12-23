@@ -1,6 +1,7 @@
 // Server-only access to the site's own Vercel Blob store: storing a generated
-// plan PDF, reading a stored file for the file route, and deleting a project's
-// stored file when its entry or its project goes.
+// plan PDF, reading a stored file for the file route, deleting a project's
+// stored file when its entry or its project goes, and listing and deleting for
+// the daily file cleanup (src/lib/file-sweep.ts).
 //
 // The store is pinned from the token (blobStoreHost), the way the Blob library
 // builds addresses, so an address in any other store is never sent to Blob.
@@ -16,7 +17,7 @@
 
 import "server-only";
 import * as Sentry from "@sentry/nextjs";
-import { BlobNotFoundError, del, head, put, type HeadBlobResult } from "@vercel/blob";
+import { BlobNotFoundError, del, head, list, put, type HeadBlobResult } from "@vercel/blob";
 import { fileListed } from "@/lib/clients";
 import { isSet } from "@/lib/config";
 import { PLAN_PDF_PREFIX } from "@/lib/plan-pdfs";
@@ -238,4 +239,42 @@ export async function discardStoredFile(
     return failed(err, "file-delete", addresses, opts);
   }
   return "deleted";
+}
+
+// ── The file cleanup ──
+
+// One page of the files stored under a folder, as storage lists them, and
+// where the next page starts when more follow.
+export type StoredPage = {
+  files: { url: string; pathname: string; uploadedAt: Date }[];
+  cursor?: string;
+  hasMore: boolean;
+};
+
+// Reads one page of a folder's files, up to 1,000, from `cursor` or the start.
+// Throws with no token, or when storage fails or doesn't answer in time.
+export async function listStoredPage(folder: string, cursor?: string): Promise<StoredPage> {
+  const token = blobToken();
+  if (!token) throw new Error("File storage isn't set up.");
+  const page = await blobCall((abortSignal) => list({ prefix: folder, cursor, limit: 1000, token, abortSignal }));
+  return {
+    files: page.blobs.map(({ url, pathname, uploadedAt }) => ({ url, pathname, uploadedAt })),
+    cursor: page.cursor,
+    hasMore: page.hasMore,
+  };
+}
+
+// Deletes one file the caller has found nothing uses, in the site's own store
+// under the served prefixes. Throws for any other address, and when the delete
+// fails or doesn't finish in time, with no address in the error.
+export async function deleteStoredFile(url: string): Promise<void> {
+  const token = blobToken();
+  if (!token || !isProjectFile(url, blobStoreHost(), SERVED_PREFIXES)) {
+    throw new Error("Not a file in the site's own store.");
+  }
+  try {
+    await blobCall((abortSignal) => del(url, { token, abortSignal }));
+  } catch (err) {
+    throw withoutAddresses(err, [url, decodedPath(url)]);
+  }
 }
