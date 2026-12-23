@@ -19,6 +19,7 @@
 
 import { sanityClient, isSanityConfigured } from "./client";
 import type { JournalPost, JournalPostCard, SanityImageAsset } from "./types";
+import type { StudioFilm } from "@/lib/film-view";
 import type {
   AboutPage,
   PortfolioCategory,
@@ -32,13 +33,16 @@ import type {
 // by the resolver in src/lib/content.ts, which prefers the Sanity gallery,
 // then the Lightroom-generated src/lib/portfolio-manifest.ts, then a
 // placeholder. So GROQ returns the metadata + the raw Sanity gallery; it
-// never returns the resolved `images[]`.
+// never returns the resolved `images[]`. Films come as Studio stores them,
+// each with its plain source fields and its raw poster; the resolver builds
+// their `source` and picture. `videos` is null for a photo portfolio.
 export type PortfolioMetadata = Omit<
   PortfolioCategory,
-  "images" | "coverPhoto"
+  "images" | "coverPhoto" | "videos"
 > & {
   gallery?: SanityImageAsset[];
   cover?: SanityImageAsset;
+  videos?: (StudioFilm & { poster?: SanityImageAsset | null })[] | null;
 };
 
 // Time-based revalidation window for all content fetches below. The Sanity
@@ -443,25 +447,25 @@ const PORTFOLIO_FIELDS = `
   // Optional hand-picked cover for cards/teasers; resolver falls back to
   // gallery[0] when unset.
   cover { ${IMAGE_FIELDS} },
-  // GROQ select() collapses the flat sourceKind+youtubeId/blobUrl Studio
-  // shape back into the discriminated VideoSource union the renderer
-  // expects. Editors see two conditional fields; consumers see one
-  // structured object.
+  // The plain source fields, handed over as they are: filmSource
+  // (src/lib/film-view.ts) turns them into the discriminated VideoSource
+  // the renderer expects, so an old entry with no sourceKind is read there.
   videos[] {
     id,
     title,
     date,
     venue,
     description,
+    sourceKind,
+    youtubeId,
+    blobUrl,
+    linkUrl,
+    poster { ${IMAGE_FIELDS} },
     thumbnail,
     durationSeconds,
     featured,
     hidden,
-    order,
-    "source": select(
-      sourceKind == "youtube" => { "kind": "youtube", "videoId": youtubeId },
-      sourceKind == "blob" => { "kind": "blob", "url": blobUrl }
-    )
+    order
   },
   serviceSlug,
   hidden,

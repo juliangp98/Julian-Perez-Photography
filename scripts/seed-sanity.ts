@@ -222,7 +222,7 @@ async function seedPortfolios() {
   // `videos[]` IS seeded when present — wedding-films starts empty
   // and is populated through Studio after seeding. Each video's
   // discriminated `source` is unpacked back into the flat
-  // sourceKind+youtubeId/blobUrl fields the schema expects.
+  // sourceKind+youtubeId/blobUrl/linkUrl fields the schema expects.
   for (let i = 0; i < portfoliosFallback.length; i++) {
     const p = portfoliosFallback[i];
     const doc = omitUndefined({
@@ -246,12 +246,13 @@ async function seedPortfolios() {
           venue: v.venue,
           description: v.description,
           // Reverse the runtime discriminated union into the flat
-          // editor-friendly Studio fields. The query projection (in
-          // src/sanity/queries.ts) does the inverse on read.
-          sourceKind: v.source.kind,
+          // editor-friendly Studio fields. filmSource (in
+          // src/lib/film-view.ts) does the inverse on read.
+          sourceKind: v.source?.kind,
           youtubeId:
-            v.source.kind === "youtube" ? v.source.videoId : undefined,
-          blobUrl: v.source.kind === "blob" ? v.source.url : undefined,
+            v.source?.kind === "youtube" ? v.source.videoId : undefined,
+          blobUrl: v.source?.kind === "blob" ? v.source.url : undefined,
+          linkUrl: v.source?.kind === "link" ? v.source.url : undefined,
           thumbnail: v.thumbnail,
           durationSeconds: v.durationSeconds,
           featured: v.featured,

@@ -1,21 +1,22 @@
 "use client";
 
 // The owner's list of a project's links and files: the proposal, contract,
-// invoice, highlights and gallery links Julian adds, plus anything the client
-// uploaded. Adds a link or uploads a file (the shared UploadButton), removes
-// one (deleting a file the site stored for the project along with it), and
-// marks an invoice paid. A stored file opens through the file route
-// (fileHref), since the store is private. Every change posts to
-// /api/admin/update and refreshes the page, or shows why it was refused;
-// nothing here emails the client. On a session of a booking (`booking`), a
-// line above the form leads to where the whole booking's contract and
-// payments go.
+// invoice, highlights, gallery and film links Julian adds, plus anything the
+// client uploaded. Adds a link or uploads a file (the shared UploadButton; a
+// film takes a link alone), removes one (deleting a file the site stored for
+// the project along with it), and marks an invoice paid. A stored file opens
+// through the file route (fileHref), since the store is private. Every change
+// posts to /api/admin/update and refreshes the page, or shows why it was
+// refused; nothing here emails the client. On a session of a booking
+// (`booking`), a line above the form leads to where the whole booking's
+// contract and payments go.
 
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { StoredFileOutcome } from "@/lib/blob";
 import type { ClientDocumentEntry } from "@/lib/clients";
+import type { DeliveryKind } from "@/lib/deliveries";
 import {
   OWNER_DOCUMENT_TYPES,
   documentType,
@@ -46,6 +47,16 @@ const REMOVED_LINE: Record<StoredFileOutcome, string> = {
 
 const FAILED = "Couldn't save that. Try again.";
 
+// Where adding a first look, a gallery or a full film moves the project, by
+// what it owes (stageAfter in src/lib/deliveries.ts).
+function movesLine(owes: readonly DeliveryKind[]): string {
+  const moves =
+    owes.length > 1
+      ? "it moves to Delivered once the gallery and the full film are both here"
+      : `the ${owes[0] === "film" ? "full film" : "gallery"} to Delivered`;
+  return `Adding highlights or a highlight film moves the project to Editing, and ${moves}. Nothing is emailed: use Compose to tell the client.`;
+}
+
 // A stored file's path, as Vercel Blob's dashboard lists it.
 function storedPath(url: string): string {
   const path = new URL(url).pathname.slice(1);
@@ -60,6 +71,7 @@ export default function AdminProjectLinks({
   projectId,
   documents,
   announceIds,
+  owes,
   storeHost,
   booking,
 }: {
@@ -68,6 +80,8 @@ export default function AdminProjectLinks({
   // The entries a Compose template would carry: the current link of each kind
   // that has one. Only those offer "Tell the client".
   announceIds: string[];
+  // What the project hands over at the end (owes in src/lib/deliveries.ts).
+  owes: readonly DeliveryKind[];
   // The site's own Blob store (blobStoreHost in src/lib/blob.ts), so the
   // remove prompt knows a stored file the way the route does.
   storeHost: string | null;
@@ -84,6 +98,8 @@ export default function AdminProjectLinks({
   const [done, setDone] = useState("");
   // After a removal whose file couldn't be deleted: where to delete it by hand.
   const [fileError, setFileError] = useState("");
+  // The kind chosen takes a link alone, so no upload is offered for it.
+  const linkOnly = !!documentType(type)?.linkOnly;
 
   function clearLines() {
     setError("");
@@ -187,8 +203,8 @@ export default function AdminProjectLinks({
     <div>
       {documents.length === 0 ? (
         <p className="text-sm text-muted">
-          Nothing here yet. Add the contract, invoice, highlights or gallery
-          link below and the client finds it in their portal.
+          Nothing here yet. Add the contract, invoice, highlights, gallery or
+          film link below and the client finds it in their portal.
         </p>
       ) : (
         <ul className="space-y-2">
@@ -300,6 +316,11 @@ export default function AdminProjectLinks({
           value={url}
           onChange={setUrl}
           placeholder="https://…"
+          help={
+            linkOnly
+              ? "Paste the video's YouTube address. Your client sees it in their portal as soon as it's added. The WeTransfer copy goes in the email, since its link stops working after a while."
+              : undefined
+          }
         />
         {type === "invoice" && (
           <DateField id="link-due" label="Due (optional)" value={dueAt} onChange={setDueAt} />
@@ -315,25 +336,28 @@ export default function AdminProjectLinks({
           >
             Add link
           </Button>
-          <UploadButton
-            projectId={projectId}
-            variant="ghost"
-            size="sm"
-            disabled={busy !== null}
-            onStart={() => {
-              setBusy("upload");
-              clearLines();
-            }}
-            onUploaded={async (file) => {
-              if (await post(entry(file.url, file.name), "upload", "Uploaded.")) reset();
-            }}
-            onError={(words) => {
-              setBusy(null);
-              setError(words);
-            }}
-          >
-            Upload a file instead
-          </UploadButton>
+          {/* An upload already under way keeps its button until it's done. */}
+          {(!linkOnly || busy === "upload") && (
+            <UploadButton
+              projectId={projectId}
+              variant="ghost"
+              size="sm"
+              disabled={busy !== null}
+              onStart={() => {
+                setBusy("upload");
+                clearLines();
+              }}
+              onUploaded={async (file) => {
+                if (await post(entry(file.url, file.name), "upload", "Uploaded.")) reset();
+              }}
+              onError={(words) => {
+                setBusy(null);
+                setError(words);
+              }}
+            >
+              Upload a file instead
+            </UploadButton>
+          )}
         </div>
         <FormStatus
           state={error ? "error" : done ? "ok" : "idle"}
@@ -342,10 +366,7 @@ export default function AdminProjectLinks({
           className="block"
         />
         {done && fileError && <FormStatus state="error" error={fileError} className="block" />}
-        <p className="text-xs text-muted">
-          Adding highlights moves the project to Editing, and the gallery to
-          Delivered. Nothing is emailed: use Compose to tell the client.
-        </p>
+        <p className="text-xs text-muted">{movesLine(owes)}</p>
       </div>
     </div>
   );

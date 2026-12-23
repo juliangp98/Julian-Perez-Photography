@@ -8,7 +8,7 @@ import type { ClientDocumentEntry, ClientRecordSafe } from "@/lib/clients";
 
 // The one builder for every link that belongs to a project: the portal page,
 // the prefilled questionnaire or inquiry, and the typed links Julian adds
-// (proposal, contract, invoice, highlights, gallery). The admin page, the
+// (proposal, contract, invoice, highlights, gallery, films). The admin page, the
 // portal page and the email tokens all read from here, so a link is built the
 // same way wherever it shows up. A stored file among the typed links opens
 // through the file route (fileHref), never at its private address. Also the
@@ -118,6 +118,10 @@ export type ProjectLinks = {
   invoiceUrl?: string;
   highlightsUrl?: string;
   galleryUrl?: string;
+  highlightFilmUrl?: string;
+  // Every full film Julian added, in the order he added them, each by the
+  // name he gave it: one email carries them all.
+  films: { label?: string; url: string }[];
   timelineUrl?: string;
 };
 
@@ -156,6 +160,10 @@ export function projectLinks(record: ClientRecordSafe, origin: string, opts: { f
     invoiceUrl: href(openInvoice(record, studioToday())?.url),
     highlightsUrl: href(projectLink(record, "highlights")?.url),
     galleryUrl: href(projectLink(record, "gallery")?.url),
+    highlightFilmUrl: href(projectLink(record, "highlight-film")?.url),
+    films: (record.documents ?? [])
+      .filter((d) => d.type === "film" && d.uploadedBy !== "client" && d.url)
+      .map((d) => ({ label: d.label, url: fileHref(record.id, d.url, origin) })),
     timelineUrl: href(projectLink(record, "timeline", { fromOwner: true })?.url),
   };
 }

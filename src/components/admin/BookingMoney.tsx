@@ -35,6 +35,7 @@ import {
   type BookingMoney as Money,
   type BookingPayment,
 } from "@/lib/bookings";
+import { SOLO_HYBRID } from "@/lib/deliveries";
 import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { BOOKING_PLANS, invoiceState, PAYMENT_KINDS, PAYMENT_METHODS, paymentKindLabel } from "@/lib/labels";
 import { formatDollars, parseDollars } from "@/lib/money";
@@ -576,6 +577,11 @@ function Plan({ booking, money, packages }: { booking: Named; money: Money; pack
           value={fields.package}
           onChange={(value) => form.set({ package: value })}
           maxLength={BOOKING_PACKAGE_MAX}
+          help={
+            fields.package.trim() === SOLO_HYBRID && !packages.includes(SOLO_HYBRID)
+              ? "Set Solo Hybrid on the film session too, so the hub waits for both the gallery and the film."
+              : undefined
+          }
         />
         {packages.length > 0 && (
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">

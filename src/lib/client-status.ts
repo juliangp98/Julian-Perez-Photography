@@ -3,6 +3,8 @@
 // friendly-status display. Zero runtime imports so it stays a tiny, safe
 // dependency anywhere it's pulled in.
 
+import type { DeliveryKind } from "./deliveries";
+
 export type ClientStatus =
   | "new-inquiry"
   | "responded"
@@ -81,7 +83,7 @@ export const CLIENT_STATUS_CLIENT_LABEL: Record<ClientStatus, string> = {
   scheduled: "On the calendar",
   shot: "Captured",
   editing: "In editing",
-  delivered: "Gallery delivered",
+  delivered: "Delivered",
   complete: "Complete",
   archived: "Closed",
   lost: "Closed",
@@ -148,6 +150,10 @@ export type StageProject = {
   // The quote went out by email (the recap after a call, or the one without),
   // whether or not a proposal link is on the project.
   proposalSent?: boolean;
+  // The deliveries whose email went out (emailedDeliveries in
+  // src/lib/deliveries.ts), whether or not the link is on the project: the
+  // client's card counts them as out.
+  deliveriesEmailed?: DeliveryKind[];
   // The shoot is past while the status still reads as before it
   // (shootPassed): their status reads Captured and their tracker moves to
   // Editing.

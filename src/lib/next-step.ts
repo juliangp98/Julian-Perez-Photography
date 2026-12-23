@@ -16,6 +16,21 @@ import {
 } from "./client-status";
 import { nextPayment, paymentOrder } from "./booking-money";
 import type { BookingContactOn, BookingPaper, BookingPayment, BookingStepContext } from "./bookings";
+import {
+  addNext,
+  BOTH_READY,
+  comesNext,
+  DELIVERIES,
+  deliverablesWord,
+  deliveriesOn,
+  deliveryDue,
+  deliveryNames,
+  emailedDeliveries,
+  missing,
+  owes,
+  READY,
+  type DeliveryKind,
+} from "./deliveries";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
 import {
   dayAgo,
@@ -72,6 +87,10 @@ const REPEATS = new Set(["payment-reminder", "proposal-follow-up", "questionnair
 export type NextStepProject = {
   id: string;
   status?: string;
+  // What it hands over at the end is worked out from these two (owes in
+  // src/lib/deliveries.ts).
+  serviceType?: string;
+  package?: string;
   clientName?: string;
   email?: string;
   eventDate?: string;
@@ -111,7 +130,7 @@ export type NextStepContext = {
   sent: ReadonlyMap<string, string>;
   // Whether the service has a planning questionnaire.
   questionnaire: boolean;
-  // Days from the shoot to the delivered gallery, when the service says.
+  // Days from the shoot to the delivery, when the service says.
   turnaroundDays?: number;
   // On a session of a booking, what the booking says about it
   // (bookingStepContext in src/lib/bookings.ts): the welcome sent on another
@@ -355,6 +374,21 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
   // conversation by hand had no call.
   const callHeld = !!call?.heldAt;
   const shoot = eventDay(p.eventDate);
+
+  // The email that carries a gallery, a full film or a first look, by the kind
+  // of its link.
+  const send = (title: string, template: string, detail?: string): NextStep => ({
+    title,
+    ...(detail ? { detail } : {}),
+    action: { label: "Write the email", href: compose(template) },
+  });
+  const sendDelivery = (kind: DeliveryKind): NextStep =>
+    kind === "film" ? send("Send the full film", "film-delivery") : send("Send the gallery", "gallery-delivery");
+  // The deliveries whose email went, and those on the project whose email
+  // hasn't, in the order they were added.
+  const emailed = emailedDeliveries(sent);
+  const on = deliveriesOn(p);
+  const unsent = on.filter((kind) => !emailed.includes(kind));
 
   // After the shoot: the thank-you, which moves it to Editing.
   const thankYou = (): NextStep => ({
@@ -792,44 +826,48 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       };
 
     case "editing": {
+      const left = missing(p, emailed);
       const due =
-        shoot && ctx.turnaroundDays
-          ? `The gallery is due ${formatHumanDate(shiftDay(shoot, { days: ctx.turnaroundDays }))}.`
+        shoot && ctx.turnaroundDays && left.length
+          ? `${deliveryDue(left)} ${formatHumanDate(shiftDay(shoot, { days: ctx.turnaroundDays }))}.`
           : undefined;
-      // The gallery already on (the status set back by hand): its email next.
-      if (has("gallery") && !sent.has("gallery-delivery")) {
-        return {
-          title: "Send the gallery",
-          action: { label: "Write the email", href: compose("gallery-delivery") },
-        };
+      // A gallery or a full film already on: its email next.
+      if (unsent.length) return sendDelivery(unsent[0]);
+      // Then a first look nobody was told about, while what it looks ahead to
+      // is still to come; with both, the one added first.
+      const out = (kind: DeliveryKind) => on.includes(kind) || emailed.includes(kind);
+      const added = (type: string) => docs.findIndex((d) => d.type === type && d.uploadedBy !== "client");
+      const sneakPeek = has("highlights") && !sent.has("sneak-peek") && !out("gallery");
+      const highlightFilm = has("highlight-film") && !sent.has("highlight-film") && !out("film");
+      if (sneakPeek && !(highlightFilm && added("highlight-film") < added("highlights"))) {
+        return send("Send the sneak peek", "sneak-peek", due);
       }
-      if (has("highlights") && !sent.has("sneak-peek")) {
+      if (highlightFilm) return send("Send the highlight film", "highlight-film", due);
+      if (left.length) {
         return {
-          title: "Send the sneak peek",
-          detail: due,
-          action: { label: "Write the email", href: compose("sneak-peek") },
-        };
-      }
-      return {
-        title: has("highlights") || sent.has("sneak-peek") ? "Add the gallery" : "Add the highlights or the gallery",
-        detail: [due, "Adding a link emails no one."].filter(Boolean).join(" "),
-        action: { label: "Add a link", href: tab("links") },
-      };
-    }
-
-    case "delivered":
-      if (!has("gallery")) {
-        return {
-          title: "Add the gallery",
+          title: addNext(left, {
+            highlights: has("highlights") || sent.has("sneak-peek"),
+            highlightFilm: has("highlight-film") || sent.has("highlight-film"),
+          }),
+          detail: [due, "Adding a link emails no one."].filter(Boolean).join(" "),
           action: { label: "Add a link", href: tab("links") },
         };
       }
-      if (!sent.has("gallery-delivery")) {
+      // Everything it owes is out and sent, and the status was set back, or
+      // its package changed.
+      return { title: "Set the status to Delivered" };
+    }
+
+    case "delivered":
+      // A status set by hand wins: with either one on, the other is never
+      // asked for.
+      if (!on.length) {
         return {
-          title: "Send the gallery",
-          action: { label: "Write the email", href: compose("gallery-delivery") },
+          title: addNext(owes(p), { highlights: true, highlightFilm: true }),
+          action: { label: "Add a link", href: tab("links") },
         };
       }
+      if (unsent.length) return sendDelivery(unsent[0]);
       if (unpaid.length) {
         return {
           title: overdue ? "The final invoice is overdue" : "Waiting on the final invoice",
@@ -862,6 +900,9 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       return askReview();
 
     case "complete": {
+      // A full film added after everything else: its email first. A missing
+      // one is never asked for here, since it may have gone outside the site.
+      if (unsent.includes("film")) return sendDelivery("film");
       // On a booking, the review and referral asks go once, on its review
       // session, which asks for the review here when every session got to
       // Complete before it was asked; another session at Complete waits.
@@ -1028,12 +1069,19 @@ export type ClientStepProject = {
   // (fileHref).
   id: string;
   status?: string;
+  // What it hands over at the end is worked out from these two (owes in
+  // src/lib/deliveries.ts).
+  serviceType?: string;
+  package?: string;
   eventDate?: string;
   questionnaireSnapshot?: string;
   documents?: { type?: string; url?: string; uploadedBy?: string; dueAt?: string; paidAt?: string }[];
   planSummary?: string;
   // The quote went out by email: the recap after a call, or the one without.
   proposalSent?: boolean;
+  // The deliveries whose email went out, whether or not their link is on the
+  // project (emailedDeliveries in src/lib/deliveries.ts).
+  deliveriesEmailed?: readonly DeliveryKind[];
   // The date is being reserved though the status says otherwise (a lead with
   // Julian's contract, or a project moved past Booked before the booking was
   // done: stillReserving, worked out with the emails sent).
@@ -1142,13 +1190,72 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   const invoice = openInvoice(p, today);
   const invoiceLink = link("Pay the invoice", invoice?.url);
   const shoot = eventDay(p.eventDate);
-  const editing: ClientStep = own("highlights")
-    ? {
+  // What the project hands over: Julian's links to them, the newest of each,
+  // and their buttons. The gallery sign-in is for a gallery whose link isn't on
+  // the project; it holds no films.
+  const deliveries = { gallery: own("gallery"), film: own("film") };
+  const open = (kind: DeliveryKind) => link(READY[kind].button, deliveries[kind]?.url);
+  const signIn = link("Sign in to your galleries", ctx.galleryLoginUrl);
+  // Those on the project, the one added last first.
+  const added = (d?: (typeof docs)[number]) => (d ? docs.indexOf(d) : -1);
+  const on = DELIVERIES.filter((kind) => deliveries[kind]).sort((a, b) => added(deliveries[b]) - added(deliveries[a]));
+  // Sent in an email with no link on the project to open.
+  const inYourEmail = (kinds: readonly DeliveryKind[], after?: string): ClientStep => ({
+    title: kinds.length > 1 ? BOTH_READY.title : READY[kinds[0]].title,
+    detail: [kinds.length > 1 ? "The links are in your email." : "The link is in your email.", after]
+      .filter(Boolean)
+      .join(" "),
+    action: kinds.includes("gallery") ? signIn : undefined,
+  });
+
+  // After the shoot, until it's delivered: the newest link leads. A first look
+  // drops out once what it looks ahead to is out, by its link or its email.
+  const editing = (): ClientStep => {
+    const emailed = p.deliveriesEmailed ?? [];
+    const out = (kind: DeliveryKind) => !!deliveries[kind] || emailed.includes(kind);
+    const left = missing(p, emailed);
+    const next = comesNext(left);
+    const highlights = out("gallery") ? undefined : own("highlights");
+    const highlightFilm = out("film") ? undefined : own("highlight-film");
+    const [lead] = [highlights, highlightFilm, deliveries.gallery, deliveries.film]
+      .filter((d) => d !== undefined)
+      .sort((a, b) => added(b) - added(a));
+    // A gallery or a full film that isn't leading has the second button.
+    const other = on.find((kind) => deliveries[kind] !== lead);
+    const secondary = other && open(other);
+    if (lead && lead === highlights) {
+      return {
         title: "Your highlights are ready",
-        detail: "A first look while I finish your gallery.",
-        action: link("View your highlights", own("highlights")?.url),
-      }
-    : { title: "I'm editing your photos", detail: "Your gallery comes next. I'll email you the moment it's ready." };
+        detail: left.length ? `A first look while I finish your ${deliveryNames(left)}.` : undefined,
+        action: link("View your highlights", lead.url),
+        secondary,
+      };
+    }
+    if (lead && lead === highlightFilm) {
+      return {
+        title: "Your highlight film is ready",
+        detail: next ?? READY.film.line,
+        action: link("Watch your highlight film", lead.url),
+        secondary,
+      };
+    }
+    if (lead) {
+      const kind = lead === deliveries.film ? "film" : "gallery";
+      return {
+        title: READY[kind].title,
+        detail: [READY[kind].line, next].filter(Boolean).join(" "),
+        action: open(kind),
+        secondary,
+      };
+    }
+    if (emailed.length) return inYourEmail(emailed, next);
+    if (left.length > 1) {
+      return { title: "I'm editing your photos and film", detail: "I'll email you the moment they're ready." };
+    }
+    return left[0] === "film"
+      ? { title: "I'm editing your film", detail: "I'll email you the moment it's ready." }
+      : { title: "I'm editing your photos", detail: "Your gallery comes next. I'll email you the moment it's ready." };
+  };
 
   // Reserving the date, read as the owner's step reads it: the date is
   // reserved once one of Julian's invoices is paid (a balance invoice left
@@ -1179,11 +1286,11 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   };
   // After delivery, what's still owed: the invoice the button pays, when it's
   // due, and how to pay.
-  const open = invoices.filter((d) => !d.paidAt).length;
+  const unpaid = invoices.filter((d) => !d.paidAt).length;
   const owed = invoiceLink
     ? [
-        open > 1 ? `There are ${open} invoices still open.` : "There's one invoice still open.",
-        dueLine(open > 1 ? "The next one" : "It", invoice?.dueAt),
+        unpaid > 1 ? `There are ${unpaid} invoices still open.` : "There's one invoice still open.",
+        dueLine(unpaid > 1 ? "The next one" : "It", invoice?.dueAt),
         ctx.paymentLine,
       ]
         .filter(Boolean)
@@ -1278,7 +1385,7 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
       return reserving();
 
     case "contract-signed": {
-      if (shot) return editing;
+      if (shot) return editing();
       // The week of the shoot: the shoot itself.
       if (days !== undefined && days < 7) return shootStep();
       // Only a service with a questionnaire gets one, and only once: answers
@@ -1299,7 +1406,7 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
 
     case "planning": {
       if (p.reserving) return reserving();
-      if (shot) return editing;
+      if (shot) return editing();
       // The eve of the shoot, or the day: the shoot itself.
       if (days !== undefined && days <= 1) return shootStep();
       if (ctx.questionnaireUrl && !p.questionnaireSnapshot?.trim()) {
@@ -1339,24 +1446,23 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
     case "scheduled":
       // Until the shoot, a booking left undone comes first.
       if (p.reserving) return reserving();
-      return shot ? editing : shootStep();
+      return shot ? editing() : shootStep();
 
     case "shot":
     case "editing":
-      return editing;
+      return editing();
 
     case "delivered": {
-      const gallery = own("gallery");
-      // Delivered with no gallery link on the project (sent in an email, or
-      // set by hand): it's in their email, and their galleries are a sign-in
-      // away.
+      // By the links alone, whatever is owed. With neither on the project
+      // (sent in an email, or set by hand), what it owes is in their email.
+      if (!on.length) return { ...inYourEmail(owes(p), owed), secondary: invoiceLink };
+      const [newest, other] = on;
+      const ready = other ? BOTH_READY : READY[newest];
       return {
-        title: "Your gallery is ready",
-        detail: gallery
-          ? (owed ?? "View, download and share your photos.")
-          : ["The link is in your email.", owed].filter(Boolean).join(" "),
-        action: gallery ? link("View your gallery", gallery.url) : link("Sign in to your galleries", ctx.galleryLoginUrl),
-        secondary: invoiceLink,
+        title: ready.title,
+        detail: owed ?? ready.line,
+        action: open(newest),
+        secondary: invoiceLink ?? (other && open(other)),
       };
     }
 
@@ -1366,7 +1472,7 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
         // An invoice still open (the review asked for first) stays on the card.
         detail: [
           ctx.reviewUrl
-            ? "If you loved your photos, a few words help the next client find me."
+            ? `If you loved your ${deliverablesWord(on.length ? on : owes(p))}, a few words help the next client find me.`
             : ctx.lookingForwardTo
               ? `I'm looking forward to ${ctx.lookingForwardTo}.`
               : "It was a joy working with you.",
@@ -1375,12 +1481,9 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
           .filter(Boolean)
           .join(" "),
         action: link("Write a review", ctx.reviewUrl),
-        // The invoice to pay, else back to the photos: Julian's gallery link,
-        // else the gallery sign-in.
-        secondary:
-          invoiceLink ??
-          link("View your gallery", own("gallery")?.url) ??
-          link("Sign in to your galleries", ctx.galleryLoginUrl),
+        // The invoice to pay, else back to what they were given: the link
+        // added last, else the gallery sign-in where there's a gallery.
+        secondary: invoiceLink ?? (on.length ? open(on[0]) : owes(p).includes("gallery") ? signIn : undefined),
       };
 
     default:

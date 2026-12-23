@@ -1,6 +1,8 @@
 // Video grid and lightbox for video portfolios. The featured entry spans two
 // columns at md+; YouTube slides use a custom iframe renderer and blob videos
-// use the lightbox Video plugin. Blob videos must supply their own thumbnail.
+// use the lightbox Video plugin. A film that is a link opens in a new tab from
+// its tile, so the lightbox neither holds nor counts it. Which films show, in
+// what order and with what picture is decided in src/lib/film-view.ts.
 
 "use client";
 
@@ -12,40 +14,12 @@ import Fullscreen from "yet-another-react-lightbox/plugins/fullscreen";
 import Video from "yet-another-react-lightbox/plugins/video";
 import "yet-another-react-lightbox/styles.css";
 import "yet-another-react-lightbox/plugins/counter.css";
+import { filmPicture, filmSlides, filmYear, shownFilms } from "@/lib/film-view";
 import type { VideoEntry } from "@/lib/types";
+import FilmTile from "@/components/marketing/FilmTile";
 import ImageScrim from "@/components/ui/ImageScrim";
 
 type Props = { videos: VideoEntry[] };
-
-// Tolerant parser for YouTube IDs. Studio's `youtubeId` field expects a
-// bare 11-char ID, but a quick paste from the address bar often lands a
-// full URL or a youtu.be short link in there instead. Accepts the most
-// common forms and returns just the ID; falls through unchanged when no
-// pattern matches so a malformed value still surfaces visibly in the
-// embed rather than getting silently coerced.
-function normalizeYouTubeId(input: string): string {
-  // Already a bare ID — YouTube IDs are 11 chars of [A-Za-z0-9_-].
-  if (/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
-  // youtu.be/<id>
-  const shortMatch = input.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
-  if (shortMatch) return shortMatch[1];
-  // youtube.com/watch?...v=<id>
-  const watchMatch = input.match(/[?&]v=([A-Za-z0-9_-]{11})/);
-  if (watchMatch) return watchMatch[1];
-  // youtube.com/embed/<id> or youtube.com/shorts/<id>
-  const pathMatch = input.match(
-    /youtube\.com\/(?:embed|shorts|v)\/([A-Za-z0-9_-]{11})/,
-  );
-  if (pathMatch) return pathMatch[1];
-  return input;
-}
-
-// YouTube's auto-generated thumbnail. `maxresdefault.jpg` is the highest
-// resolution that's reliably available; some videos only have hqdefault
-// (480x360) so consumers should be tolerant of either size at render time.
-function youtubeThumbnail(videoId: string): string {
-  return `https://i.ytimg.com/vi/${normalizeYouTubeId(videoId)}/maxresdefault.jpg`;
-}
 
 function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -53,29 +27,11 @@ function formatDuration(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-// Stable sort: featured first (most recent date wins among featured),
-// then manual `order` (lower first), then date descending. Hidden
-// entries are filtered out.
-function sortedForDisplay(videos: VideoEntry[]): VideoEntry[] {
-  return [...videos]
-    .filter((v) => !v.hidden)
-    .sort((a, b) => {
-      if (!!a.featured !== !!b.featured) return a.featured ? -1 : 1;
-      if (a.order != null && b.order != null) return a.order - b.order;
-      if (a.order != null) return -1;
-      if (b.order != null) return 1;
-      if (a.date && b.date) return b.date.localeCompare(a.date);
-      if (a.date) return -1;
-      if (b.date) return 1;
-      return 0;
-    });
-}
-
 export default function VideoGallery({ videos }: Props) {
-  const ordered = useMemo(() => sortedForDisplay(videos), [videos]);
+  const films = useMemo(() => shownFilms(videos), [videos]);
   const [index, setIndex] = useState(-1);
 
-  if (ordered.length === 0) {
+  if (films.length === 0) {
     return (
       <div className="mt-16 p-10 border border-dashed border-border rounded-lg text-center">
         <p className="text-muted">
@@ -89,45 +45,20 @@ export default function VideoGallery({ videos }: Props) {
   // Slides for the lightbox. The Video plugin recognizes `type: "video"`
   // with a `sources` array; the custom render below handles the YouTube
   // case via its videoId.
-  const slides = ordered.map((v) => {
-    if (v.source.kind === "youtube") {
-      return {
-        type: "youtube" as const,
-        videoId: normalizeYouTubeId(v.source.videoId),
-        title: v.title,
-      };
-    }
-    return {
-      type: "video" as const,
-      sources: [{ src: v.source.url, type: "video/mp4" }],
-      title: v.title,
-    };
-  });
+  const slides = filmSlides(films);
 
   return (
     <>
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 lg:gap-6">
-        {ordered.map((v, i) => {
-          const thumbSrc =
-            v.thumbnail ??
-            (v.source.kind === "youtube"
-              ? youtubeThumbnail(v.source.videoId)
-              : null);
+        {films.map((v, i) => {
+          const thumbSrc = filmPicture(v);
           const featuredHero = v.featured && i === 0;
           return (
-            <button
+            <FilmTile
               key={v.id}
-              type="button"
-              onClick={() => setIndex(i)}
-              className={[
-                "group relative block w-full overflow-hidden rounded-lg",
-                "bg-border/40",
-                "focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2",
-                featuredHero ? "md:col-span-2 md:row-span-2" : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              style={{ aspectRatio: "16 / 9" }}
+              film={v}
+              onPlay={() => setIndex(slides.findIndex((s) => s.film === v))}
+              className={featuredHero ? "md:col-span-2 md:row-span-2" : ""}
             >
               {thumbSrc ? (
                 <Image
@@ -174,13 +105,13 @@ export default function VideoGallery({ videos }: Props) {
                 </div>
                 {(v.venue || v.date) && (
                   <div className="mt-1 text-xs uppercase tracking-[0.16em] text-white/85">
-                    {[v.venue, v.date ? new Date(v.date).getFullYear() : null]
+                    {[v.venue, filmYear(v.date)]
                       .filter(Boolean)
                       .join(" · ")}
                   </div>
                 )}
               </div>
-            </button>
+            </FilmTile>
           );
         })}
       </div>

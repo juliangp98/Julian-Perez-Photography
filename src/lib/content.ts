@@ -11,6 +11,7 @@ import {
 } from "./types";
 import { shareUrlFor, urlFor } from "@/sanity/image";
 import type { SanityImageAsset } from "@/sanity/types";
+import { filmEntry } from "./film-view";
 import { croppedSize, focusInCrop } from "./photo-crop";
 import { portfolioManifest } from "./portfolio-manifest";
 import { aboutImages } from "./about-manifest";
@@ -329,8 +330,8 @@ export const getServicesByUmbrella = cache(async () => {
 // journal images use. `src` must stay as built: reviewed alt text is stored by
 // it (src/lib/portfolio-alt.ts). Returns null for a malformed/missing asset so
 // callers can skip it, degrading to a fallback rather than throwing. Shared
-// across the home hero, about, portfolio gallery/cover, and service surfaces,
-// and the journal's shared-link pictures.
+// across the home hero, about, portfolio gallery/cover, film poster, and
+// service surfaces, and the journal's shared-link pictures.
 export function toSiteImage(
   img?: SanityImageAsset | null,
   fallbackAlt = "",
@@ -368,6 +369,22 @@ function galleryToImages(
   });
 }
 
+// A Studio portfolio with its films as the players read them: each one's plain
+// source fields built into its source, and its poster, when it has one, as its
+// picture. A photo portfolio has no films (Sanity answers null for them).
+type ResolvedPortfolio = Omit<PortfolioMetadata, "videos"> &
+  Pick<PortfolioCategory, "videos">;
+
+function withFilms({ videos, ...portfolio }: PortfolioMetadata): ResolvedPortfolio {
+  if (!videos) return portfolio;
+  return {
+    ...portfolio,
+    videos: videos.map(({ poster, ...film }) =>
+      filmEntry(film, toSiteImage(poster, film.title)),
+    ),
+  };
+}
+
 // Resolve a portfolio's gallery from the first available source — the seam
 // that keeps the render layer source-agnostic:
 //   1. Sanity `gallery[]` uploaded in Studio (cover = first image).
@@ -378,13 +395,13 @@ function galleryToImages(
 // Shared between the sync fallback and the async getter. A future
 // Blob+Supabase uploader slots in as branch 0 here with no consumer changes.
 function spliceManifest(
-  entries: Array<PortfolioMetadata | PortfolioCategory>,
+  entries: Array<ResolvedPortfolio | PortfolioCategory>,
 ): PortfolioCategory[] {
   return entries.map((entry) => {
     const images = "images" in entry ? entry.images : [];
     // Pull the raw Sanity `gallery` + `cover` off (Sanity entries only); they're
     // resolved below and aren't part of `PortfolioCategory`.
-    const { gallery, cover, ...rest } = entry as PortfolioMetadata;
+    const { gallery, cover, ...rest } = entry as ResolvedPortfolio;
     const base: PortfolioCategory = { ...rest, images };
 
     // A hand-picked Studio cover wins for the card/teaser thumbnail; otherwise
@@ -430,16 +447,16 @@ export const portfolios: PortfolioCategory[] = spliceManifest(portfoliosFallback
 export const visiblePortfolios = portfolios.filter((p) => !p.hidden);
 
 // All-or-nothing merge policy, same as services. Dropped entries: those
-// with broken umbrella references or missing slugs. Manifest splicing
-// runs after normalization so the returned shape always satisfies
-// `PortfolioCategory`.
+// with broken umbrella references or missing slugs. Films are resolved, and
+// the manifest spliced in, after normalization so the returned shape always
+// satisfies `PortfolioCategory`.
 function normalizeRemotePortfolios(
   remote: PortfolioMetadata[] | null,
 ): PortfolioCategory[] | null {
   if (!remote || remote.length === 0) return null;
   const valid = remote.filter((p) => !!p.umbrella && !!p.slug);
   if (valid.length === 0) return null;
-  return spliceManifest(valid);
+  return spliceManifest(valid.map(withFilms));
 }
 
 /**

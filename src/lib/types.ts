@@ -114,7 +114,7 @@ export type ServiceCategory = {
   sampleGalleryUrl?: string; // A full gallery to send a prospect.
   retainerPercent?: number; // Share of the total that reserves the date.
   holdDays?: number; // How long a date is held after a quote.
-  turnaroundDays?: number; // Days from the shoot to the delivered gallery.
+  turnaroundDays?: number; // Days from the shoot to the gallery, or the full film.
 };
 
 // A resolved, render-ready image: a src (Sanity CDN or /public) plus the
@@ -140,11 +140,14 @@ export type PortfolioImage = SiteImage;
 
 // Discriminated source for a single portfolio video. YouTube entries embed
 // via iframe and can pull thumbnails automatically from i.ytimg.com; blob
-// entries play through an HTML5 <video> tag against a Vercel Blob URL and
-// require a manual thumbnail in /public.
+// entries play through an HTML5 <video> tag against a public Vercel Blob URL;
+// link entries open the film's page in a new tab. A blob or link entry has no
+// picture of its own: it takes a poster uploaded in Studio, or a thumbnail in
+// /public.
 export type VideoSource =
   | { kind: "youtube"; videoId: string }
-  | { kind: "blob"; url: string };
+  | { kind: "blob"; url: string }
+  | { kind: "link"; url: string };
 
 export type VideoEntry = {
   id: string; // slug-safe identifier; used as the React key + URL anchor
@@ -152,16 +155,19 @@ export type VideoEntry = {
   date?: string; // ISO date "YYYY-MM-DD"; powers the natural-fill sort
   venue?: string;
   description?: string;
-  source: VideoSource;
-  // /public path to a manually-exported thumbnail. For YouTube entries
-  // this can be omitted — the renderer falls back to
+  // Null when Studio holds no address for it. What can play, and so what
+  // shows, is decided in src/lib/film-view.ts.
+  source: VideoSource | null;
+  // The film's picture: the poster uploaded in Studio, else a /public path to
+  // a manually-exported thumbnail. For YouTube entries both can be omitted —
+  // the renderer falls back to
   // https://i.ytimg.com/vi/<videoId>/maxresdefault.jpg.
   thumbnail?: string;
   thumbnailWidth?: number;
   thumbnailHeight?: number;
-  thumbnailBlurDataURL?: string;
+  thumbnailBlurDataURL?: string; // the poster's blur; a /public path has none
   durationSeconds?: number; // optional — rendered as M:SS overlay on the tile
-  featured?: boolean; // pin to the hero tile; most-recent-by-date wins ties
+  featured?: boolean; // pin to the hero tile; lowest order, then latest date, leads
   hidden?: boolean;
   order?: number; // manual ordering in Studio; lower shows first
 };

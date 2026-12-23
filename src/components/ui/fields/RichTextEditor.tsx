@@ -13,9 +13,12 @@
 // only those. A link is accepted only by the one link rule (isSafeHref), so a
 // javascript:, data: or relative address pasted or typed stays text. A typed
 // http:// or https:// address links itself, a bare domain never does, and
-// the editor writes no target, rel or class on a link. Tab always leaves the
-// editor, from a list too: nothing here indents or nests on Tab. Typing right
-// after a link's words never extends the link.
+// the editor writes no target, rel or class on a link. An address given to
+// selected words makes them the link, but when they are one whole blank to
+// fill ("[WeTransfer link]") it takes their place, pasted or typed in the
+// dialog: a blank left as a link's words would still count as unfilled. Tab
+// always leaves the editor, from a list too: nothing here indents or nests on
+// Tab. Typing right after a link's words never extends the link.
 //
 // Controlled: each change goes out through onChange and is remembered, so
 // when it comes back as `value` (even late, or behind newer typing) it is
@@ -38,13 +41,13 @@ import StarterKit from "@tiptap/starter-kit";
 import { ListItem, ListKeymap } from "@tiptap/extension-list";
 import { Placeholder } from "@tiptap/extensions";
 import { keydownHandler } from "@tiptap/pm/keymap";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
-import type { Node as PmNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import type { Node as PmNode, Slice } from "@tiptap/pm/model";
 import type { EditorView } from "@tiptap/pm/view";
 import Button from "@/components/ui/Button";
 import TextField from "./TextField";
 import RichTextToolbar, { type FormatCommand, type FormatState } from "./RichTextToolbar";
-import { isSafeHref, sameRich } from "@/lib/rich-text";
+import { isSafeHref, sameRich, unfilledParts } from "@/lib/rich-text";
 
 export type RichTextEditorProps = {
   id: string;
@@ -221,6 +224,36 @@ function withoutEdges(doc: PmNode, { from, to }: Range): Range {
   return start < end ? { from: start, to: end } : { from, to: from };
 }
 
+// Whether a range's words are one whole blank and nothing else.
+function isBlank(doc: PmNode, { from, to }: Range): boolean {
+  const words = doc.textBetween(from, to, "\n", "\n");
+  return unfilledParts(words)[0] === words;
+}
+
+// A web address pasted over one whole blank takes its place, as a link that
+// shows itself. It keeps the blank's own marks (bold stays bold). A link
+// copied from a page that shortens its words ("https://…/3b1c9e…") shows and
+// goes to the address behind it. Anything else is pasted as usual.
+function pasteOverBlank(view: EditorView, _event: ClipboardEvent, slice: Slice): boolean {
+  const words = slice.content.textBetween(0, slice.content.size, "\n", "\n").trim();
+  if (!TYPED_WEB.test(words) || /\s/.test(words)) return false;
+  const { state } = view;
+  const link = state.schema.marks.link;
+  let behind: string | undefined;
+  slice.content.descendants((node) => {
+    behind ??= node.marks.find((mark) => mark.type === link)?.attrs.href as string | undefined;
+  });
+  const address = (behind ?? words).trim();
+  if (!TYPED_WEB.test(address) || !isSafeHref(address)) return false;
+  const { from, to } = withoutEdges(state.doc, state.selection);
+  if (!link || !isBlank(state.doc, { from, to })) return false;
+  const kept = state.doc.nodeAt(from)?.marks ?? [];
+  const tr = state.tr.replaceWith(from, to, state.schema.text(address, link.create({ href: address }).addToSet(kept)));
+  tr.setSelection(TextSelection.create(tr.doc, from + address.length));
+  view.dispatch(tr.setMeta("preventAutolink", true).scrollIntoView());
+  return true;
+}
+
 type LinkEdit = {
   // Where the link goes: the link being edited, the selected words, or the
   // cursor. Read against `doc`, the text when the dialog opened.
@@ -268,7 +301,7 @@ export default function RichTextEditor({
     if (describedBy) attributes["aria-describedby"] = describedBy;
     if (invalid) attributes["aria-invalid"] = "true";
     if (placeholder) attributes["aria-placeholder"] = placeholder;
-    return { attributes, transformPastedHTML: withoutLinkAttributes };
+    return { attributes, transformPastedHTML: withoutLinkAttributes, handlePaste: pasteOverBlank };
   }, [id, areaClass, minHeight, labelledBy, ariaLabel, describedBy, invalid, placeholder]);
 
   const editor = useEditor({
@@ -352,7 +385,8 @@ export default function RichTextEditor({
     const href = existing ? state.doc.nodeAt(existing.from)?.marks.find((m) => m.type === type)?.attrs.href : "";
     setLink({ range, was: { from, to }, editing: !!existing, doc: state.doc });
     setAddress(typeof href === "string" ? href : "");
-    setWords(state.doc.textBetween(range.from, range.to, " "));
+    // A blank to fill opens with no words, so the address takes its place.
+    setWords(isBlank(state.doc, range) ? "" : state.doc.textBetween(range.from, range.to, " "));
     setAddressError(undefined);
     linkOpen.current = true;
     dialog.current?.showModal();

@@ -17,7 +17,9 @@
 // still lists it; the answer's `file` says what happened to it, and the
 // removal stands either way. A change to, or removal of, an entry the project
 // no longer lists (removed, or moved up to its booking, since the page loaded)
-// answers 404, and so does a link or file for a project that isn't there. An
+// answers 404, and so does a link or file for a project that isn't there. A
+// film is a link to watch it on: a stored file's address under either film
+// kind is refused (422) with nothing from the request saved. An
 // add-on is added (`addAddOn`, its price in words) or taken
 // off (`removeAddOnId`): one with no name, or past what a project holds, is
 // refused (422), and a store without the add-ons SQL answers 503. A changed
@@ -91,13 +93,14 @@ import { normalizeEmail, shiftDay, studioToday } from "@/lib/field-format";
 import { addressOf } from "@/lib/email/inbound";
 import { studioMatch, type StudioMatch } from "@/lib/email/email-helpers";
 import { isStudioAddress, PEOPLE_REFUSALS, projectPeople, type PeopleRecord } from "@/lib/project-people";
-import { OWNER_DOCUMENT_TYPES, PAYMENT_METHODS } from "@/lib/labels";
+import { OWNER_DOCUMENT_TYPES, PAYMENT_METHODS, documentType } from "@/lib/labels";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
 import { RECAP_FOLLOW_UP_NOTE } from "@/lib/email/send-effects";
 import { notedAsSent } from "@/lib/next-step";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { RICH_LIMITS, refusalMessage } from "@/lib/rich-text";
+import { isStoredFileLink } from "@/lib/uploads";
 import { webUrl } from "@/lib/web-url";
 
 const TEMPLATE_IDS = EMAIL_TEMPLATES.map((t) => t.id) as [string, ...string[]];
@@ -115,6 +118,8 @@ const documentLabel = z.string().trim().min(1).max(200);
 
 const ROUTE = "admin/update";
 const GONE = "That project wasn't found.";
+const PRIVATE_FILM_LINK =
+  "That's a private file, so your client couldn't open it. Add a link to watch the film.";
 
 // Why a new client email can't be saved on this project, or null: another
 // person's address on it (the partner, the Cc list, a second photographer,
@@ -328,6 +333,11 @@ export const POST = defineRoute({
     note,
     sent,
   }) => {
+    // A kind that takes a link alone (a film) is refused a stored file's
+    // address, before anything is saved.
+    if (add && documentType(add.type)?.linkOnly && isStoredFileLink(add.url)) {
+      return apiError(422, PRIVATE_FILM_LINK);
+    }
     // The plan's HTML, cleaned before anything is written: its text is
     // derived here and replaces any text sent beside it.
     let edits: Record<string, unknown> | undefined = fields;

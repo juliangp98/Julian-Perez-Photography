@@ -256,15 +256,16 @@ export async function sessionViewProps(
   // In-app links (no origin): the prefilled questionnaire, or the inquiry for
   // a project with no service yet.
   const links = projectLinks(record, "", { formKey: formKey(record.id) });
+  const { reserving, proposalSent, deliveriesEmailed } = stage;
   // A hold stops showing once the date is being reserved.
-  const hold = stage.reserving ? undefined : heldUntil(record, undefined, today);
+  const hold = reserving ? undefined : heldUntil(record, undefined, today);
   const paymentLine = record.paymentMethod
     ? settings.paymentInstructions[record.paymentMethod as PaymentMethod]
     : undefined;
   const lookingForwardTo = booking && !booking.review ? booking.lookingForwardTo : undefined;
   const next =
     viewerRole === "owner"
-      ? clientNextStep({ ...record, reserving: stage.reserving, proposalSent: stage.proposalSent }, {
+      ? clientNextStep({ ...record, reserving, proposalSent, deliveriesEmailed }, {
           today,
           holdUntil: hold?.until,
           questionnaireUrl: links.questionnaireUrl,

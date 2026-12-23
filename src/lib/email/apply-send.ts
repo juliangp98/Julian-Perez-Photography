@@ -23,6 +23,12 @@
 // contract and retainer a session reads. The short welcome to a
 // session added later moves that session alone, once the booking covers it.
 //
+// A delivery's email moves the project to Delivered once nothing it owes is
+// missing, and to Editing at most until then. What's out is the links on the
+// project and the emails already sent, which are read only while the links
+// leave something missing. When they can't be read the status stays, and
+// `notMoved` says so.
+//
 // A template for a booking's sessions alone (bookingOnly) is refused on a
 // one-off before it's sent or noted (bookingOnlyRefused).
 
@@ -38,7 +44,8 @@ import {
   type ClientRecordFull,
 } from "@/lib/clients";
 import { getAnyService } from "@/lib/content";
-import type { ClientStatus } from "@/lib/client-status";
+import { statusRank, type ClientStatus } from "@/lib/client-status";
+import { deliveryOf, emailedDeliveries, missing, type DeliveryKind } from "@/lib/deliveries";
 import type { EmailTemplate } from "@/lib/email/email-pipeline";
 import {
   earlierFollowUps,
@@ -47,8 +54,17 @@ import {
   type SendEffectsBooking,
 } from "@/lib/email/send-effects";
 import { studioToday } from "@/lib/field-format";
-import { BOOKING_NOTE, holdsAnniversary, sameBooking, welcomeMoves, type BookingView } from "@/lib/bookings";
+import {
+  BOOKING_NOTE,
+  holdsAnniversary,
+  sameBooking,
+  sessionLive,
+  welcomeMoves,
+  type BookingView,
+} from "@/lib/bookings";
 import { bookingOf, confirmBookingSessions, getBooking } from "@/lib/bookings-store";
+import { listSentEmails } from "@/lib/messages";
+import { sentTemplates } from "@/lib/next-step";
 import { sessionName, sessionNames } from "@/lib/project-name";
 
 // What the send changed on the project, for the caller to confirm, and what
@@ -171,16 +187,34 @@ export async function applySendEffects(
     }
   }
 
+  // A delivery's email counts the ones that went before it as out too, read
+  // only where they can change what's missing and the status can still move.
+  // Without them, how far it moves isn't known, so the status is left alone.
+  const delivery = deliveryOf(template.id);
+  const readsSent =
+    !!delivery &&
+    sessionLive(record.status) &&
+    statusRank(record.status) < statusRank("delivered") &&
+    missing(record, [delivery]).length > 0;
+  let emailed: DeliveryKind[] | "unread" | undefined;
+  if (readsSent) {
+    emailed = "unread";
+    await step("status", async () => {
+      const went = (await listSentEmails([record.id])).get(record.id) ?? [];
+      emailed = emailedDeliveries(sentTemplates(went, record.statusHistory));
+    });
+  }
+
   let plan;
   try {
     const service = record.serviceType ? await getAnyService(record.serviceType) : undefined;
-    plan = planSendEffects(template, record, { today: studioToday(), holdDays: service?.holdDays, booking });
+    plan = planSendEffects(template, record, { today: studioToday(), holdDays: service?.holdDays, booking, emailed });
   } catch (err) {
     report(err, "advance");
     return { moved, notMoved: ["status", "hold", "followUp"] };
   }
 
-  const { closeAs, advanceTo, hold, clearFollowUp } = plan;
+  const { advanceTo, closeAs, hold, clearFollowUp } = plan;
   const followUp = bookingFailed && afterEvent ? undefined : plan.followUp;
   if (bookingFailed && afterEvent) notMoved.push("followUp");
   // Whether the booking covers this session isn't known, so a session at

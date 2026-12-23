@@ -7,21 +7,14 @@ import { getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/conten
 import { questionnaireOutstanding } from "@/lib/next-step";
 import { sampleGalleryFor, serviceUrl } from "@/lib/services-data";
 import { emailMoney, moneyTokens } from "@/lib/email/money-tokens";
+import { deliveryAsksReview, deliveryTokens, type Sent } from "@/lib/email/delivery-tokens";
 import { pricesFor } from "@/lib/price-history";
 import { heldUntil } from "@/lib/email/send-effects";
 import type { ClientRecordFull } from "@/lib/clients";
 import { QUESTIONNAIRE_LEAD, QUESTIONNAIRE_NUDGE, type EmailToken } from "@/lib/email/email-pipeline";
 import { LINK_TOKENS } from "@/lib/email/link-markers";
 import { outfitLine } from "@/lib/what-to-wear";
-import {
-  bookingDay,
-  reviewSession as reviewSessionOf,
-  sameBooking,
-  sessionLive,
-  type BookingSession,
-  type BookingView,
-} from "@/lib/bookings";
-import { statusRank } from "@/lib/client-status";
+import type { BookingView } from "@/lib/bookings";
 
 // The questionnaire's link marker, as the questionnaire line holds it.
 const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
@@ -32,7 +25,8 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // projectLinks(), except the contract and the invoice, which a booking may
 // hold (moneyTokens in money-tokens.ts); booking terms come from the service
 // (Studio) and site settings. Link tokens hold addresses; the fill turns
-// each into a named link (src/lib/email/link-markers.ts). The questionnaire
+// each into a named link (src/lib/email/link-markers.ts), but for a film's,
+// which the email shows written out (delivery-tokens.ts). The questionnaire
 // line holds the questionnaire's marker in place of its address, so it links
 // like any token.
 //
@@ -43,25 +37,25 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // filled-in form. The key stays with the couple, since it can't be taken
 // back once sent.
 //
-// `reviewSession` says whether the gallery email on this project asks for a
-// review (galleryAsksReview, below): always on a one-off (the default), and
-// on a booking only on its review session, since the asks go once per
-// booking. Without it the gallery email's review paragraph is left out
-// (OPTIONAL_PARAGRAPH_TOKENS in email-pipeline.ts).
+// `sent` is the templates that went out on this project (sentTemplates),
+// which say whether its full film is still to come and whether each delivery
+// email asks for a review (deliveryAsksReview). Where one doesn't, its review
+// paragraph is left out (OPTIONAL_PARAGRAPH_TOKENS in email-pipeline.ts).
 //
 // `booking` is the booking the project is a session of (bookingOf), whose
-// contract, payments and terms the email may name, and `pay` the id of the
-// invoice or the booking's payment it was opened for. What each of those
-// makes of the contract, the package and the payment is in money-tokens.ts.
+// contract, payments and terms the email may name, whose review session the
+// asks go by, and `pay` the id of the invoice or the booking's payment it was
+// opened for. What each of those makes of the contract, the package and the
+// payment is in money-tokens.ts.
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
   {
     keyed = true,
-    reviewSession = true,
+    sent,
     booking,
     pay,
-  }: { keyed?: boolean; reviewSession?: boolean; booking?: BookingView | null; pay?: string } = {},
+  }: { keyed?: boolean; sent: Sent; booking?: BookingView | null; pay?: string },
 ): Promise<Record<EmailToken, string | undefined>> {
   const [settings, catalog, portfolios] = await Promise.all([
     getSiteSettings(),
@@ -95,12 +89,15 @@ export async function emailTokens(
     inquireUrl: `${origin}/inquire`,
     discoveryCallUrl: settings.calls.discoveryCall.url,
     reviewUrl: settings.googleProfileUrl,
-    // The review ask in the gallery email: only where the review is asked.
-    galleryReviewUrl: reviewSession ? settings.googleProfileUrl : undefined,
+    // The review ask in each delivery's email, where that email asks.
+    galleryReviewUrl: deliveryAsksReview("gallery", record, sent, booking) ? settings.googleProfileUrl : undefined,
+    filmReviewUrl: deliveryAsksReview("film", record, sent, booking) ? settings.googleProfileUrl : undefined,
     proposalUrl: links.proposalUrl,
     highlightsUrl: links.highlightsUrl,
     galleryUrl: links.galleryUrl,
     timelineUrl: links.timelineUrl,
+    // The films, and the words that name what the project hands over.
+    ...deliveryTokens(record, links, sent),
     // The contract, the payment the email names, the package (the
     // project's own, as its service offers it, or the booking's), the add-ons
     // beside it and what a booking has still to come.
@@ -144,22 +141,4 @@ export async function emailTokens(
       alone: keyed && !record.partnerEmail?.trim(),
     }),
   };
-}
-
-// Whether the gallery email on a project asks for a review: always on a
-// one-off (no booking), and on a booking's session only when it is the
-// review session (reviewSession in src/lib/bookings.ts) as the email leaves
-// it, at Delivered: the gallery email goes out from Editing, which would
-// otherwise count the session as still below Delivered, so the last
-// session's gallery asks and an earlier one's (the engagement's, before the
-// wedding) doesn't. Decided within the same booking (sameBooking).
-export function galleryAsksReview(record: BookingSession, view: BookingView | null): boolean {
-  if (!view) return true;
-  const delivered = statusRank("delivered");
-  const members = sameBooking(record, view.sessions).map((s) =>
-    s.id === record.id && sessionLive(s.status) && statusRank(s.status) < delivered
-      ? { ...s, status: "delivered" }
-      : s,
-  );
-  return reviewSessionOf(members, view.sent, bookingDay(view.booking))?.id === record.id;
 }

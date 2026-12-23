@@ -7,7 +7,9 @@
 // session holds (applySendEffects in apply-send.ts). On a booking with its
 // own contract or retainer, the booking welcome also moves the other
 // sessions that read them and are still at Booked, and the short welcome to
-// a session added later moves that session once they cover it.
+// a session added later moves that session once they cover it. A delivery's
+// email moves the project to Delivered once nothing it owes is missing, and
+// to Editing at most until then (stageAfter in src/lib/deliveries.ts).
 
 import { EMAIL_TEMPLATES, type EmailTemplate } from "./email-pipeline";
 import {
@@ -15,6 +17,7 @@ import {
   statusRank,
   type ClientStatus,
 } from "../client-status";
+import { deliveryOf, stageAfter, type DeliveryKind, type DeliveryProject } from "../deliveries";
 import { formatHumanDate, listOf, shiftDay } from "../field-format";
 import { statusTitle } from "../labels";
 import {
@@ -29,8 +32,9 @@ import {
 } from "../bookings";
 import { sessionName, sessionNames } from "../project-name";
 
-// The parts of a project the rules read.
-export type SendEffectsProject = {
+// The parts of a project the rules read: with what it owes and has out, for a
+// delivery's email.
+export type SendEffectsProject = DeliveryProject & {
   status?: string;
   eventDate?: string;
   holdUntil?: string;
@@ -164,11 +168,20 @@ export function holdUntilFor(
 
 // What sending `template` on `project` today does. `today` is the studio's
 // calendar day; `holdDays` the service's hold, when it has one; `booking`
-// the booking's part on one of its sessions (sendEffectsBooking).
+// the booking's part on one of its sessions (sendEffectsBooking); `emailed`
+// the deliveries whose email has gone already (emailedDeliveries), the one
+// being sent counting either way, or "unread" when that couldn't be read:
+// how far a delivery's email moves the project isn't known then, so the
+// status is left alone.
 export function planSendEffects(
   template: EmailTemplate,
   project: SendEffectsProject,
-  { today, holdDays, booking }: { today: string; holdDays?: number; booking?: SendEffectsBooking },
+  {
+    today,
+    holdDays,
+    booking,
+    emailed,
+  }: { today: string; holdDays?: number; booking?: SendEffectsBooking; emailed?: readonly DeliveryKind[] | "unread" },
 ): SendEffectsPlan {
   const plan: SendEffectsPlan = {};
 
@@ -179,13 +192,9 @@ export function planSendEffects(
   }
 
   // Forward only, and a closed project stays closed until reopened by hand.
-  if (
-    template.advancesTo &&
-    !isClosed(project.status) &&
-    statusRank(template.advancesTo) > statusRank(project.status)
-  ) {
-    plan.advanceTo = template.advancesTo;
-  }
+  const delivery = deliveryOf(template.id);
+  const to = !delivery ? template.advancesTo : emailed === "unread" ? undefined : stageAfter(delivery, project, emailed);
+  if (to && !isClosed(project.status) && statusRank(to) > statusRank(project.status)) plan.advanceTo = to;
   if (template.confirmsCovered && booking?.covered && project.status === "booked") plan.advanceTo = CONFIRMED;
 
   // A running hold is left as it is; a new one starts only when the service
@@ -271,14 +280,16 @@ const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // What sending a template does to any project, in a line, by the same rules
 // planSendEffects applies to one (the Content page lists every template with
-// it): a close and nothing else, else a forward move, a date hold, a
-// follow-up, or clearing a follow-up an earlier stage set when it sets none;
-// then what the two welcomes do on a booking.
+// it): a close and nothing else, else a forward move (a delivery's once the
+// project's others are out), a date hold, a follow-up, or clearing a follow-up
+// an earlier stage set when it sets none; then what the two welcomes do on a
+// booking.
 export function templateEffectsLine(
-  t: Pick<
-    EmailTemplate,
-    "advancesTo" | "closesAs" | "followUp" | "holdsDate" | "settlesFollowUp" | "confirmsBooking" | "confirmsCovered"
-  >,
+  t: Partial<Pick<EmailTemplate, "id">> &
+    Pick<
+      EmailTemplate,
+      "advancesTo" | "closesAs" | "followUp" | "holdsDate" | "settlesFollowUp" | "confirmsBooking" | "confirmsCovered"
+    >,
 ): string {
   if (t.closesAs) {
     return `Sending this closes the project as ${statusTitle(t.closesAs)} and clears its follow-up and date hold.`;
@@ -287,7 +298,10 @@ export function templateEffectsLine(
     return `Once the booking is confirmed and its retainer is paid, sending this moves a session still at Booked to ${statusTitle(CONFIRMED)}. Otherwise it leaves the project as it is.`;
   }
   const parts: string[] = [];
-  if (t.advancesTo) parts.push(`moves the project forward to ${statusTitle(t.advancesTo)}`);
+  if (t.advancesTo) {
+    const once = t.id && deliveryOf(t.id) ? ", once everything it owes is out" : "";
+    parts.push(`moves the project forward to ${statusTitle(t.advancesTo)}${once}`);
+  }
   if (t.holdsDate) parts.push("holds the date for the service's hold days");
   const f = t.followUp;
   if (f) {

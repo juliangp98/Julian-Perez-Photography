@@ -29,12 +29,19 @@ export const EMAIL_TOKENS = [
   "discoveryCallUrl",
   "reviewUrl",
   "galleryReviewUrl",
+  "filmReviewUrl",
   "proposalUrl",
   "contractUrl",
   "invoiceUrl",
   "invoiceDueDate",
   "highlightsUrl",
   "galleryUrl",
+  "highlightFilmUrl",
+  "filmUrl",
+  "filmNext",
+  "deliverables",
+  "making",
+  "makingProject",
   "timelineUrl",
   "packageName",
   "packagePrice",
@@ -60,9 +67,20 @@ export type EmailToken = (typeof EMAIL_TOKENS)[number];
 
 // Tokens a template puts on a line of their own, which is left out when the
 // project has no value for them: the questionnaire line while it isn't back
-// before the shoot, how to pay while an invoice is open, and what to wear for
-// a service that has tips (src/lib/what-to-wear.ts).
-export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "paymentInstructions", "whatToWear"];
+// before the shoot, how to pay while an invoice is open, what to wear for a
+// service that has tips (src/lib/what-to-wear.ts), and the full film still to
+// come, which leaves the highlight film's email once it's out or when the
+// project owes none.
+export const OPTIONAL_TOKENS: readonly EmailToken[] = [
+  "questionnaireNudge",
+  "paymentInstructions",
+  "whatToWear",
+  "filmNext",
+];
+
+// What the highlight film's email says while the project's full film is still
+// to come.
+export const FILM_NEXT = "I'm still working on your full film, and I'll send it over as soon as it's ready.";
 
 // What those tokens say before the questionnaire's link: `keyed` when the
 // link opens the form with the client's details in it, `bare` when it
@@ -76,15 +94,18 @@ export const QUESTIONNAIRE_LEAD = { keyed: "It's already filled in with what I h
 
 // Tokens a template puts on a line of their own at the end of a paragraph
 // that exists for them, so with no value the whole paragraph is left out:
-// the gallery email's review ask, which only the review session's carries
-// (the ask goes once per booking), the link to a proposal, which a project
-// may never have, the link to the service's packages, which a service hidden
-// from the site has no page for, the add-ons, which most don't have, and a
-// booking's list of payments still to come and of the sessions it reserves,
-// which a one-off never has. An optional token above keeps its line alone, since
-// `{{paymentInstructions}}` shares its paragraph with the invoice link.
+// the review ask in the gallery's and the full film's email, which only a
+// project's one delivery carries, and on a booking only the review session's
+// (deliveryAsksReview in delivery-tokens.ts), the link to a proposal, which a
+// project may never have, the link to the service's packages, which a service
+// hidden from the site has no page for, the add-ons, which most don't have,
+// and a booking's list of payments still to come and of the sessions it
+// reserves, which a one-off never has. An optional token above keeps its line
+// alone, since `{{paymentInstructions}}` shares its paragraph with the invoice
+// link.
 export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = [
   "galleryReviewUrl",
+  "filmReviewUrl",
   "proposalUrl",
   "packagesUrl",
   "addOns",
@@ -378,7 +399,7 @@ Julian`,
     subject: "You're booked for {{eventDate}}",
     body: `Hi {{firstName}},
 
-It's official, I'm photographing {{projectName}}!! Thanks so much for choosing me, and for getting the agreement and retainer back to me.
+It's official, I'm {{makingProject}} {{projectName}}!! Thanks so much for choosing me, and for getting the agreement and retainer back to me.
 
 You're booked for:
 {{bookedSessions}}
@@ -562,7 +583,7 @@ What to bring: [details]
 Weather backup: [plan]
 Anything else to know: [details]
 
-If anything has changed, just reply and let me know. Otherwise, enjoy the day and leave the photos to me.
+If anything has changed, just reply and let me know. Otherwise, enjoy the day and leave the {{deliverables}} to me.
 
 {{questionnaireNudge}}
 
@@ -581,10 +602,10 @@ Julian`,
 
 Thanks so much for having me! [A specific favorite moment from the day.]
 
-Your photos are in editing now, and you can expect [a sneak peek within X days / the full gallery in X weeks]. I'll keep you posted, and everything will arrive here:
+I'm editing your {{deliverables}} now, and you can expect [a sneak peek within X days / everything in X weeks]. I'll keep you posted, and everything will arrive here:
 {{portalUrl}}
 
-Looking forward to sharing them with you!
+Looking forward to sharing it all with you!
 
 Thanks,
 Julian`,
@@ -594,15 +615,39 @@ Julian`,
     id: "sneak-peek",
     name: "Sneak peek",
     stage: "editing",
-    subject: "A first look at your {{serviceNoun}} photos",
+    subject: "A first look at your {{serviceNoun}}",
     body: `Hi {{firstName}},
 
 Here's a first look at your {{serviceNoun}} while I finish editing the rest:
 {{highlightsUrl}}
 
-The full gallery is on its way. [Optional: feel free to share these, and tag me if you post them.]
+The rest is on its way. [Optional: feel free to share these, and tag me if you post them.]
 
 Hope you love them!
+
+Thanks,
+Julian`,
+    advancesTo: "editing",
+    formerly: { subject: "A first look at your {{serviceNoun}} photos" },
+  },
+  {
+    id: "highlight-film",
+    name: "Highlight film",
+    stage: "editing",
+    subject: "Your highlight film is ready",
+    body: `Hi {{firstName}},
+
+I'm excited to share this one with you!! Your highlight film is finished, and I had a great time putting it together. [A favorite moment from the day, or a part of the edit you love.]
+
+Find a comfy spot, turn the sound up, and watch it here:
+{{highlightFilmUrl}}
+
+You'll also want your own copy. You can download the original video file here until [last day of the WeTransfer link]:
+[WeTransfer link]
+
+{{filmNext}}
+
+Let me know what you think!
 
 Thanks,
 Julian`,
@@ -626,6 +671,32 @@ And if you have a minute to spare, a few words from you really make a difference
 {{galleryReviewUrl}}
 
 Hope you love them!
+
+Thanks,
+Julian`,
+    advancesTo: "delivered",
+  },
+  {
+    id: "film-delivery",
+    name: "Full film",
+    stage: "delivered",
+    subject: "Your full film is ready",
+    body: `Hi {{firstName}},
+
+I've been looking forward to sending you this one!! Your full film is finished, so now you can relive the whole thing and not just the highlights. [What's in it: the ceremony from start to finish, the speeches, the first dance.]
+
+[A favorite moment or two from the film.] Whenever you have some time to sit down together, you can watch it here:
+{{filmUrl}}
+
+The original video file is yours to keep too. You can download it here until [last day of the WeTransfer link]:
+[WeTransfer link]
+
+I'd save a copy in at least two places, so it's always safe.
+
+And if you have a minute to spare, a few words from you really make a difference to a small business like mine:
+{{filmReviewUrl}}
+
+Thanks again for letting me be part of it, and I hope you love it!
 
 Thanks,
 Julian`,
@@ -657,7 +728,7 @@ Julian`,
     subject: "Would you leave a review?",
     body: `Hi {{firstName}},
 
-I really enjoyed photographing your {{serviceNoun}}, and thanks again for trusting me with it!
+I really enjoyed {{making}} your {{serviceNoun}}, and thanks again for trusting me with it!
 
 If you have a couple of minutes, would you mind writing a few words about working together? Most of my clients find me through people like you, and a review helps them decide. Here's the link:
 {{reviewUrl}}
@@ -765,16 +836,6 @@ export function fillTemplate(
     const v = ctx[key];
     return v && v.trim() ? v : `[${key}]`;
   });
-}
-
-// What's still in brackets in an email: an unfilled token, a template's prompt
-// ("[2 or 3 of their priorities]"), a placeholder the AI left, a link
-// written as "[text](url)" or one that didn't resolve ("[link]"), or a
-// "{{token}}" a model or a paste left behind (a template fill never leaves
-// one: fillTemplate turns each unfilled token into "[token]"). Compose
-// won't send while any remain.
-export function unfilledParts(text: string): string[] {
-  return [...new Set(text.match(/\[[^\[\]\n]{1,200}\]|\{\{\s*\w+\s*\}\}/g) ?? [])];
 }
 
 // Consecutive same-stage templates grouped together, so the compose picker

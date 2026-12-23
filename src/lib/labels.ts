@@ -48,7 +48,8 @@ export function sourceLabel(source?: string): string {
 
 // Every kind of link or file a project can hold, in the order the lists show
 // them. One list drives the labels, who may add each kind, what a
-// second photographer sees, and which kinds move the project along when added.
+// second photographer sees, which kinds move the project along when added, and
+// which take a link alone.
 export type DocumentTypeInfo = {
   value: string;
   label: string;
@@ -57,11 +58,16 @@ export type DocumentTypeInfo = {
   addedBy: "owner" | "both" | "system";
   // Whether a second photographer with read access sees entries of this kind.
   collaborator: boolean;
-  // Adding one moves the project forward to this status (never backward).
+  // Adding one moves the project forward to this status (never backward). A
+  // gallery or a full film gets there once nothing else the project owes is
+  // missing (stageAfter in src/lib/deliveries.ts).
   advancesTo?: ClientStatus;
   // The Compose template that tells the client about it, when one carries the
   // link (an id from src/lib/email/email-pipeline.ts).
   template?: string;
+  // Only a link to watch it on, never a stored file: none is offered as an
+  // upload, and a private file's address is refused.
+  linkOnly?: boolean;
 };
 
 export const DOCUMENT_TYPES: DocumentTypeInfo[] = [
@@ -71,6 +77,8 @@ export const DOCUMENT_TYPES: DocumentTypeInfo[] = [
   { value: "timeline", label: "Timeline", addedBy: "both", collaborator: true },
   { value: "highlights", label: "Highlights", addedBy: "owner", collaborator: false, advancesTo: "editing" },
   { value: "gallery", label: "Gallery", addedBy: "owner", collaborator: false, advancesTo: "delivered", template: "gallery-delivery" },
+  { value: "highlight-film", label: "Highlight film", addedBy: "owner", collaborator: false, advancesTo: "editing", template: "highlight-film", linkOnly: true },
+  { value: "film", label: "Full film", addedBy: "owner", collaborator: false, advancesTo: "delivered", template: "film-delivery", linkOnly: true },
   { value: "moodboard", label: "Moodboard", addedBy: "both", collaborator: true },
   { value: "other", label: "General", addedBy: "both", collaborator: true },
   { value: "questionnaire-pdf", label: "Questionnaire PDF", addedBy: "system", collaborator: false },
@@ -112,6 +120,8 @@ export const LINK_WORDS = {
   invoice: "your invoice",
   highlights: "a few favorites",
   gallery: "your gallery",
+  "highlight-film": "your highlight film",
+  film: "your full film",
   timeline: "the photography timeline",
   review: "a short review",
   booking: "my booking page",

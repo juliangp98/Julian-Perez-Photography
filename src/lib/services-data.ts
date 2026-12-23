@@ -3,6 +3,8 @@
 // app code imports `services` through `@/lib/content`.
 
 import type { PortfolioCategory, ServiceCategory } from "./types";
+import { owes } from "./deliveries";
+import { shownFilms } from "./film-view";
 import { titleCaseSlug } from "./labels";
 import { SITE_URL } from "./site-settings-data";
 import { outfitAnswer } from "./what-to-wear";
@@ -1889,10 +1891,10 @@ export function sampleGalleryFor(
   return page ? portfolioUrl(page.slug) : undefined;
 }
 
-// A portfolio page worth sending someone to: shown on the site, with photos
-// or films on it.
+// A portfolio page worth sending someone to: shown on the site, with photos on
+// it, or films that show there.
 export function showsWork(p: Pick<PortfolioCategory, "hidden" | "images" | "videos">): boolean {
-  return !p.hidden && (p.images.length > 0 || (p.videos?.length ?? 0) > 0);
+  return !p.hidden && (p.images.length > 0 || shownFilms(p.videos).length > 0);
 }
 
 export const portfolioUrl = (slug: string) => `${SITE_URL}/portfolio/${slug}`;
@@ -1913,25 +1915,32 @@ export function portfolioLines(
   return sampleGalleryUrl ? [`A sample gallery for this service: ${sampleGalleryUrl}`, ...pages] : pages;
 }
 
-// The service's gallery turnaround as a line for a prompt, when Studio sets
-// one (0 counts as none set, as everywhere it's read).
-export function turnaroundLine(service: Pick<ServiceCategory, "turnaroundDays"> | undefined): string | undefined {
+// What a service's turnaround counts to: the film where the service hands one
+// over (owes in src/lib/deliveries.ts), the gallery everywhere else.
+const turnaroundLabel = (slug?: string) =>
+  owes({ serviceType: slug }).includes("film") ? "Film turnaround" : "Gallery turnaround";
+
+// The service's turnaround as a line for a prompt, when Studio sets one (0
+// counts as none set, as everywhere it's read).
+export function turnaroundLine(
+  service: Partial<Pick<ServiceCategory, "slug" | "turnaroundDays">> | undefined,
+): string | undefined {
   const days = service?.turnaroundDays;
-  return days && days > 0 ? `Gallery turnaround: ${days} days after the shoot.` : undefined;
+  return days && days > 0 ? `${turnaroundLabel(service.slug)}: ${days} days after the shoot.` : undefined;
 }
 
 // A service's booking terms set in Studio, as rows: the retainer, the date
-// hold and the gallery turnaround. A hold or turnaround of 0 counts as none
+// hold and the turnaround. A hold or turnaround of 0 counts as none
 // set, as everywhere they're read; a retainer of 0 is a real 0%.
 const NOT_SET = "Not set in Studio";
 export function bookingTerms(
-  s: Pick<ServiceCategory, "retainerPercent" | "holdDays" | "turnaroundDays">,
+  s: Partial<Pick<ServiceCategory, "slug" | "retainerPercent" | "holdDays" | "turnaroundDays">>,
 ): { label: string; value: string }[] {
   const days = (n?: number | null) => (n ? `${n} ${n === 1 ? "day" : "days"}` : NOT_SET);
   return [
     { label: "Retainer", value: s.retainerPercent != null ? `${s.retainerPercent}%` : NOT_SET },
     { label: "Date hold", value: days(s.holdDays) },
-    { label: "Gallery turnaround", value: days(s.turnaroundDays) },
+    { label: turnaroundLabel(s.slug), value: days(s.turnaroundDays) },
   ];
 }
 
