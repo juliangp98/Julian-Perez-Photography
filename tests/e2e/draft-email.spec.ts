@@ -5,10 +5,13 @@ import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { bookingMoney, engagementAndWedding } from "./support/bookings";
 import {
   addMessage,
+  clearSetting,
   newProject,
   patchMessage,
   patchProject,
+  putSetting,
   readMessage,
+  readProject,
   seedSummary,
   stampedAddress,
   testStore,
@@ -22,6 +25,7 @@ import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
 import { portfolioLines, services, turnaroundLine } from "../../src/lib/services-data";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
+import { EMAIL_TEMPLATES, fillTemplate } from "../../src/lib/email/email-pipeline";
 import { GMAIL_AUTOMATIC_DETAIL } from "../../src/lib/email/gmail-match";
 import { linkNode, serializeRich } from "../../src/lib/rich-text";
 import { cutMarked, linkRegistry, markLinks, registerOwnLinks, resolveDraft, type OwnLinks } from "../../src/lib/email/link-markers";
@@ -88,7 +92,8 @@ const sentSince = async (fakes: { calls: (p: "ai") => Promise<FakeCall[]> }, sin
 // project, and specs running at the same time in other CI shards send mail
 // of their own. A test about which rows become samples dates its own an hour
 // ahead while the draft is asked for, so nothing sent meanwhile comes first,
-// and puts their times back after.
+// and puts their times back after. It drafts a reply, with no template, since
+// mail sent from the same template would come before it.
 async function asNewest<T>(rowIds: string[], run: () => Promise<T>): Promise<T> {
   const kept = await Promise.all(rowIds.map(async (id) => ({ id, sentAt: (await readMessage(id, "sent_at"))?.sent_at })));
   const ahead = new Date(Date.now() + 3_600_000).toISOString();
@@ -103,7 +108,7 @@ async function asNewest<T>(rowIds: string[], run: () => Promise<T>): Promise<T> 
 // A prompt's voice samples, and a prompt without them: Julian's mail to
 // other clients may carry any template's wording, so a check that a phrase is
 // absent reads the rest.
-const SAMPLES = /Emails Julian actually sent other clients recently[\s\S]*?(?=\nRules for this draft:)/;
+const SAMPLES = /Emails Julian actually sent other clients, closest in kind first[\s\S]*?(?=\nRules for this draft:)/;
 const samplesOf = (prompt: string) => prompt.match(SAMPLES)?.[0] ?? "";
 const withoutSamples = (prompt: string) => prompt.replace(SAMPLES, "");
 
@@ -1458,72 +1463,186 @@ test.describe("with the test store", () => {
     expect(prompts[0]).toContain(PARTNER_RULE);
   });
 
-  test("a sent AI draft is recorded as one, and never becomes a voice sample", async ({ adminRequest: request, fakes }) => {
-    const a = await newProject(request, "Draft sent");
-    const mine = "OWN-WORDS-SENTINEL Thanks so much for the call today. I loved hearing about the day you have planned, and I'll send the proposal over by the end of the week.";
-    const ai = "AI-WORDS-SENTINEL Thank you for a lovely call today. It was a joy to hear about everything you have planned, and the proposal will follow by the end of the week.";
+  // What an email teaches the drafter is worked out as it goes: his own
+  // sentences (own_text) and how much of the draft is left (kept_share). The
+  // markers are in lower case, since a word in capitals reads as a name.
+  const taught = async (projectId: string) => {
+    const { data } = await testStore()!
+      .from("client_messages")
+      .select("id, body_text, ai_drafted, own_text, kept_share")
+      .eq("project_id", projectId)
+      .eq("direction", "out");
+    type Row = { id: string; body_text: string; ai_drafted: boolean; own_text: string | null; kept_share: number | null };
+    return (data ?? []) as Row[];
+  };
+  const reply = (request: APIRequestContext, projectId: string) => draft(request, { projectId, instructions: "Say hello." });
+
+  test("an untouched AI draft teaches nothing, a rewritten one teaches his sentences alone, and an email of his own counts whole", async ({
+    adminRequest: request,
+    adminPage: page,
+    fakes,
+  }) => {
+    const a = await newProject(request, "Draft taught");
+    const drafted =
+      "Hi there,\n\nIt was a joy to hear about everything you have planned, and the proposal will follow by the end of the week.\n\nTell me if anything changes before then, and we can adjust the plan.\n\nJulian";
+    const mine =
+      "Thanks so much for the call, the tulipsentinel story made my whole week and I already have a few spots in mind for the two of you and the dog.";
+    await fakes.script({ replies: [`Subject: After our call\n\n${drafted}`] });
+    expect((await ask(request, { projectId: a.id, instructions: "Say hello." })).drafted).toBe(true);
+    const kept = (await readProject(a.id, "ai_results")).ai_results as { drafts?: { result: string[] } };
+    expect(kept.drafts?.result).toEqual([drafted]);
+
     const send = (body: string, aiDrafted?: boolean) =>
       request.post("/api/admin/send-email", {
         data: { projectId: a.id, subject: "After our call", body, idempotencyKey: randomUUID(), aiDrafted },
       });
-    expect((await send(ai, true)).status()).toBe(200);
-    expect((await send(mine)).status()).toBe(200);
+    const rewritten = drafted.replace(/It was a joy.*week\./, mine);
+    const own = "Hi there,\n\nQuick one from me: the lanternsentinel walk is still on, so bring a warm layer and the good shoes, and I'll meet you by the big gate at the top.\n\nThanks,\nJulian";
+    expect((await send(drafted, true)).status()).toBe(200);
+    expect((await send(rewritten, true)).status()).toBe(200);
+    expect((await send(own)).status()).toBe(200);
 
-    const { data } = await testStore()!
-      .from("client_messages").select("id, body_text, ai_drafted").eq("project_id", a.id).eq("direction", "out");
-    const rows = (data ?? []) as { id: string; body_text: string; ai_drafted: boolean }[];
-    expect(rows.find((r) => r.body_text.startsWith("AI-WORDS"))?.ai_drafted).toBe(true);
-    expect(rows.find((r) => r.body_text.startsWith("OWN-WORDS"))?.ai_drafted).toBe(false);
+    const rows = await taught(a.id);
+    const row = (body: string) => rows.find((r) => r.body_text === body);
+    expect(row(drafted)).toMatchObject({ ai_drafted: true, own_text: "", kept_share: 100 });
+    expect(row(rewritten)).toMatchObject({ ai_drafted: true, own_text: mine });
+    expect(row(rewritten)!.kept_share).toBeGreaterThan(20);
+    expect(row(rewritten)!.kept_share).toBeLessThan(80);
+    expect(row(own)).toMatchObject({ ai_drafted: false, own_text: own, kept_share: null });
 
+    // On another client's project, the drafter sees his words and none of its
+    // own.
     const b = await newProject(request, "Draft samples");
     const since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [REPLY] });
-    await asNewest(
-      rows.map((r) => r.id),
-      () => draft(request, { projectId: b.id, templateId: "inquiry-reply" }),
-    );
-    const [prompt] = await promptsSince(fakes, since);
-    expect(prompt).toContain("OWN-WORDS-SENTINEL");
-    expect(prompt).not.toContain("AI-WORDS-SENTINEL");
+    await asNewest(rows.map((r) => r.id), () => reply(request, b.id));
+    const samples = samplesOf((await promptsSince(fakes, since))[0]);
+    expect(samples).toContain("tulipsentinel");
+    expect(samples).toContain("lanternsentinel");
+    expect(samples).not.toContain("It was a joy to hear");
+    // Never on the project's own drafts: its words are in the conversation.
+    const again = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    await asNewest(rows.map((r) => r.id), () => reply(request, a.id));
+    expect(samplesOf((await promptsSince(fakes, again))[0])).not.toMatch(/tulipsentinel|lanternsentinel/);
+
+    // Neither column reaches the thread's page.
+    await page.goto(`/admin/projects/${a.id}?tab=messages`);
+    await expect(page.getByText("lanternsentinel").first()).toBeAttached();
+    expect(await page.content()).not.toMatch(/own_?text|kept_?share|voice_?skip/i);
   });
 
-  // Julian's mail from Gmail as julian@ (a gmail row) is his own writing
-  // whoever it went to, so it teaches the drafter his voice on other
-  // projects even when it reached only a venue. An automatic reply from his
-  // Gmail, kept dropped, never went as his writing and never does.
-  test("Julian's mail from Gmail is a voice sample on another project, whoever it went to; an automatic one isn't", async ({
+  test("a project keeps its last three drafts", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "Draft kept");
+    for (const n of ["one", "two", "three", "four"]) {
+      await fakes.script({ replies: [`Subject: Hello\n\nHi there,\n\nThis is draft ${n}.\n\nJulian`] });
+      expect((await ask(request, { projectId: p.id, instructions: "Say hello." })).drafted).toBe(true);
+    }
+    const { drafts } = (await readProject(p.id, "ai_results")).ai_results as { drafts: { result: string[] } };
+    expect(drafts.result.map((d) => d.match(/draft (\w+)/)?.[1])).toEqual(["two", "three", "four"]);
+  });
+
+  test("a template sent with only its blanks filled in teaches nothing, and one he added to teaches what he added", async ({
+    adminRequest: request,
+  }) => {
+    const p = await newProject(request, "Draft template taught");
+    const template = EMAIL_TEMPLATES.find((t) => t.id === "sneak-peek")!;
+    const filled = fillTemplate(template.body, { firstName: "Avery", highlightsUrl: "https://site.example/peek" }).replace(
+      /\[[^\]]+\]/g,
+      "Rose Garden at 4pm",
+    );
+    const added = "The one by the window with the tulipsentinel light is my favourite of the whole day, and I keep going back to it.";
+    const send = (body: string) =>
+      request.post("/api/admin/send-email", {
+        data: { projectId: p.id, templateId: template.id, subject: "A few favourites", body, idempotencyKey: randomUUID() },
+      });
+    for (const body of [filled, filled.replace("\n\n", `\n\n${added}\n\n`)]) {
+      const res = await send(body);
+      expect(res.status(), await res.text()).toBe(200);
+    }
+    const rows = await taught(p.id);
+    expect(rows.map((r) => [r.own_text, r.kept_share]).sort()).toEqual([["", null], [added, null]]);
+  });
+
+  // Mail that was never measured (own_text null) counts whole when he wrote it
+  // himself, to the client or the partner, and not where a template says it.
+  // His mail from Gmail as julian@ (a gmail row) does too, and an automatic
+  // reply, kept dropped, never does. Who an email went to is read off its row
+  // as it is now: a row filed for a planner's copy gains the client's later.
+  test("unmeasured mail counts when it's his own and went to the client; a template's, one to a venue, an automatic one and one he took out don't", async ({
     adminRequest: request,
     fakes,
   }) => {
     const source = await newProject(request, "Draft Gmail source");
     const julian = "Julian Perez <julian@julianperezphotography.com>";
-    const voice = await addMessage(source.id, {
-      direction: "out",
-      kind: "gmail",
-      status: "delivered",
-      fromAddr: julian,
-      toAddr: "events@venue.example",
-      subject: "Load-in on the 14th",
-      body: "GMAILVOICESENTINEL Thanks for walking me through the space yesterday. I'll be there an hour before the ceremony to scout the light, and I'll keep out of your team's way.",
-    });
-    const automatic = await addMessage(source.id, {
-      direction: "out",
-      kind: "gmail",
-      status: "dropped",
-      statusDetail: GMAIL_AUTOMATIC_DETAIL,
-      fromAddr: julian,
-      toAddr: source.email,
-      subject: "Out of the office",
-      body: "GMAILAUTOSENTINEL I'm away from my desk until Monday with limited access to email. I'll reply to every message as soon as I'm back in the studio next week.",
-    });
+    const words = (marker: string) =>
+      `Thanks for walking me through the ${marker} yesterday, it helped a lot. I'll be there an hour before we start to look at the light, and I'll keep out of everyone's way.`;
+    const add = (marker: string, over: Parameters<typeof addMessage>[1] | object) =>
+      addMessage(source.id, {
+        direction: "out",
+        kind: "gmail",
+        status: "delivered",
+        fromAddr: julian,
+        toAddr: source.email,
+        body: words(marker),
+        ...over,
+      });
+    const ids = [
+      await add("clientsentinel", { body: `${words("clientsentinel")}\n> And the quotedsentinel part?` }),
+      await add("venuesentinel", { toAddr: "events@venue.example" }),
+      await add("autosentinel", { status: "dropped", statusDetail: GMAIL_AUTOMATIC_DETAIL }),
+      await add("skippedsentinel", {}),
+      await add("copied", { body: fillTemplate(EMAIL_TEMPLATES.find((t) => t.id === "week-of")!.body, { firstName: "Avery" }) }),
+      await add("measuredvenue", { toAddr: "events@venue.example" }),
+      await add("plannersentinel", { toAddr: "planner@venue.example" }),
+    ];
+    await patchMessage(ids[3], { voice_skip: true });
+    for (const [i, marker] of [[5, "measuredvenue"], [6, "plannersentinel"]] as const) {
+      await patchMessage(ids[i], { own_text: words(marker) });
+    }
+    await patchMessage(ids[6], { to_addr: `planner@venue.example, ${source.email}` });
 
     const other = await newProject(request, "Draft Gmail samples");
     const since = (await fakes.calls("ai")).length;
     await fakes.script({ replies: [REPLY] });
-    await asNewest([voice, automatic], () => draft(request, { projectId: other.id, templateId: "inquiry-reply" }));
-    const [prompt] = await promptsSince(fakes, since);
-    expect(prompt).toContain("GMAILVOICESENTINEL");
-    expect(prompt).not.toContain("GMAILAUTOSENTINEL");
+    await asNewest(ids, () => reply(request, other.id));
+    const samples = samplesOf((await promptsSince(fakes, since))[0]);
+    expect(samples).toContain("clientsentinel");
+    expect(samples).toContain("plannersentinel");
+    expect(samples).not.toMatch(/quotedsentinel|venuesentinel|autosentinel|skippedsentinel|measuredvenue/);
+    const weekOf = EMAIL_TEMPLATES.find((t) => t.id === "week-of")!.body.split("\n\n")[1].split(/[.!{]/)[0];
+    expect(weekOf.length).toBeGreaterThan(10);
+    expect(samples).not.toContain(weekOf);
+  });
+
+  test("with learning off, a draft has no examples", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "Draft no learning");
+    const source = await newProject(request, "Draft no learning source");
+    const id = await addMessage(source.id, {
+      direction: "out",
+      toAddr: source.email,
+      body: "Thanks for the switchsentinel yesterday, it helped a lot. I'll be there an hour before we start to look at the light, and I'll keep out of everyone's way.",
+    });
+    try {
+      // The same draft with it on, so an example is there to leave out.
+      const before = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      await asNewest([id], () => reply(request, p.id));
+      expect(samplesOf((await promptsSince(fakes, before))[0])).toContain("switchsentinel");
+
+      await putSetting("voice-learning", false);
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      expect((await reply(request, p.id)).status()).toBe(200);
+      const [prompt] = await promptsSince(fakes, since);
+      expect(prompt).toContain("Rules for this draft:");
+      expect(samplesOf(prompt)).toBe("");
+      expect(prompt).not.toContain("<example");
+      expect(prompt).not.toContain("switchsentinel");
+    } finally {
+      await clearSetting("voice-learning");
+      await testStore()!.from("client_messages").delete().eq("id", id);
+    }
   });
 
   // Julian's answer from Gmail as julian@ that reached the client is his side
@@ -1782,14 +1901,15 @@ test.describe("with the test store", () => {
       wedding: { status: "planning" },
     });
     // Stamped, since an earlier run's samples can still be in the store; in
-    // letters, since a prompt leaves out anything that reads as a phone number.
-    const stamp = String(Date.now()).replace(/\d/g, (d) => "ABCDEFGHIJ"[Number(d)]);
-    const [engSample, wedSample] = [`ENGSAMPLE${stamp}`, `WEDSAMPLE${stamp}`];
-    const long =
-      "Thanks for walking me through the day. I'll be there an hour before the ceremony to scout the light, and I'll send the plan over by the end of the week.";
+    // lower-case letters, since a prompt leaves out anything that reads as a
+    // name or a number.
+    const stamp = String(Date.now()).replace(/\d/g, (d) => "abcdefghij"[Number(d)]);
+    const [engSample, wedSample] = [`engsample${stamp}`, `wedsample${stamp}`];
+    const long = (marker: string) =>
+      `Thanks for walking me through the ${marker} today. I'll be there an hour before the ceremony to scout the light, and I'll send the plan over by the end of the week.`;
     const rows = [
-      await addMessage(engagement.id, { direction: "out", toAddr: engagement.email, body: `${engSample} ${long}` }),
-      await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: `${wedSample} ${long}` }),
+      await addMessage(engagement.id, { direction: "out", toAddr: engagement.email, body: long(engSample) }),
+      await addMessage(wedding.id, { direction: "out", toAddr: wedding.email, body: long(wedSample) }),
     ];
     const other = await newProject(request, "Draft booking voice other");
     const samples = await asNewest(rows, async () => {
@@ -1797,7 +1917,7 @@ test.describe("with the test store", () => {
       for (const id of [engagement.id, wedding.id, other.id]) {
         const since = (await fakes.calls("ai")).length;
         await fakes.script({ replies: [REPLY] });
-        expect((await ask(request, { projectId: id, templateId: "proposal-follow-up" })).drafted).toBe(true);
+        expect((await ask(request, { projectId: id, instructions: "Say hello." })).drafted).toBe(true);
         read[id] = samplesOf((await promptsSince(fakes, since))[0]);
       }
       return read;

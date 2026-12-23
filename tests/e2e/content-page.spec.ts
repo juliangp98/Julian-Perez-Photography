@@ -125,8 +125,13 @@ test("emails: every template by stage, with what sending it does and its words a
   adminPage: page,
 }) => {
   await page.goto("/admin/content?tab=emails");
-  await expect(page.getByRole("heading", { level: 2 })).toHaveText(GROUPED_TEMPLATES.map((g) => statusTitle(g.stage)));
-  await expect(page.locator("details")).toHaveCount(EMAIL_TEMPLATES.length);
+  // What drafts learn from comes first (voice-learning.spec.ts), then the
+  // templates.
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText([
+    "What drafts learn from",
+    ...GROUPED_TEMPLATES.map((g) => statusTitle(g.stage)),
+  ]);
+  await expect(page.locator('details:not(section[aria-labelledby="voice-heading"] *)')).toHaveCount(EMAIL_TEMPLATES.length);
   const lines = new Map<string, number>();
   for (const t of EMAIL_TEMPLATES) {
     await expect(page.getByText(t.name, { exact: true }), t.id).toBeVisible();

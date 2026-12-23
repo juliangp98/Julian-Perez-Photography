@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import type { Metadata } from "next";
+import * as Sentry from "@sentry/nextjs";
 import { getAdminSession } from "@/lib/auth-cookies";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import { CONTENT_TABS } from "@/lib/admin-tabs";
@@ -12,9 +13,14 @@ import GuideView from "@/components/admin/GuideView";
 import ServiceCollections from "@/components/admin/ServiceCollections";
 import CopyDrafter, { type CopySubject } from "@/components/admin/ai/CopyDrafter";
 import AltDrafter, { type AltGallery } from "@/components/admin/ai/AltDrafter";
+import VoiceExamples, { type VoiceGroup } from "@/components/admin/VoiceExamples";
 import { getServices, getVisibleServices, getVisiblePortfolios } from "@/lib/content";
 import { getPortfolioAltOverrides } from "@/lib/portfolio-alt";
 import { aiEnabled } from "@/lib/ai/ai";
+import { VOICE_KINDS, voiceKindOf } from "@/lib/ai/voice-kinds";
+import { exampleOf, shortened } from "@/lib/ai/voice-samples";
+import { keptByKind, listVoiceRows, voiceLearning, type Kept } from "@/lib/ai/voice-store";
+import { formatHumanDate, studioDayOf } from "@/lib/field-format";
 import { discoveryGuide, guideFamilies, guideFamily, knownService } from "@/lib/discovery-guides";
 import { GROUPED_TEMPLATES } from "@/lib/email/email-pipeline";
 import { templateEffectsLine } from "@/lib/email/send-effects";
@@ -54,7 +60,7 @@ export default async function AdminContentPage({
       <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
       <h1 className="mt-8 font-serif text-4xl">Content</h1>
       <p className="mt-2 text-muted">
-        What you say to clients: the call guides, the emails and the collections. The guides and emails live in the
+        What you say to clients: the call guides, the emails and the collections. The guides and templates live in the
         site&rsquo;s code, so they&rsquo;re read-only here.
       </p>
 
@@ -107,9 +113,54 @@ async function CallGuides({ service }: { service?: string }) {
   );
 }
 
+function keptLine(kept: Kept | undefined) {
+  if (!kept) return undefined;
+  return `You kept about ${kept.percent}% of ${kept.drafts === 1 ? "the last draft" : `the last ${kept.drafts} drafts`}.`;
+}
+
+// What the drafter can learn from, by kind, each email as a draft sees it. An
+// email from a template the code no longer has is listed under "Other".
+async function voiceGroups(): Promise<{ learning: boolean; groups: VoiceGroup[] }> {
+  const [learning, rows, kept] = await Promise.all([voiceLearning(), listVoiceRows(), keptByKind()]);
+  const examples = rows.flatMap((row) => {
+    const example = exampleOf(row);
+    if (!example) return [];
+    return [
+      {
+        kind: row.kind ?? voiceKindOf(row.template),
+        id: row.id,
+        source: row.source,
+        text: shortened(example),
+        from: `${row.source === "sent" ? "Sent" : "Added"} ${row.at ? formatHumanDate(studioDayOf(row.at)) : ""}`.trim(),
+      },
+    ];
+  });
+  const of = (key: string | undefined) =>
+    examples.filter((e) => e.kind === key).map(({ id, source, text, from }) => ({ id, source, text, from }));
+  return {
+    learning,
+    groups: [
+      ...VOICE_KINDS.map((k) => ({ key: k.key, label: k.label, kept: keptLine(kept[k.key]), examples: of(k.key) })),
+      { key: "other", label: "Other", examples: of(undefined) },
+    ],
+  };
+}
+
+async function Voice() {
+  const voice = await voiceGroups().catch((err) => {
+    Sentry.captureException(err, { tags: { route: "admin/content", stage: "voice" }, level: "warning" });
+    return null;
+  });
+  if (!voice) {
+    return <p className="text-sm text-muted">Couldn&rsquo;t load what drafts learn from. Refresh to try again.</p>;
+  }
+  return <VoiceExamples {...voice} />;
+}
+
 function Emails() {
   return (
     <div className="mt-8 space-y-10">
+      <Voice />
       <p className="text-sm text-muted">
         {
           "Every email template, grouped by stage, as Compose starts it. Tokens like {{firstName}} fill in from the project, and the [brackets] are yours to finish before it sends. A line holding only {{questionnaireNudge}} or {{paymentInstructions}} is left out when there's nothing for it: the questionnaire once it's back, how to pay while no invoice is open. A paragraph that ends in {{proposalUrl}} or {{galleryReviewUrl}} is left out the same way: with no proposal link on the project, or before a booking's last gallery. To send one, open the project and use Compose on its Messages tab."

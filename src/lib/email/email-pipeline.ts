@@ -62,6 +62,16 @@ export type EmailToken = (typeof EMAIL_TOKENS)[number];
 // before the shoot, and how to pay while an invoice is open.
 export const OPTIONAL_TOKENS: readonly EmailToken[] = ["questionnaireNudge", "paymentInstructions"];
 
+// What those tokens say before the questionnaire's link: `keyed` when the
+// link opens the form with the client's details in it, `bare` when it
+// doesn't.
+export const QUESTIONNAIRE_NUDGE = {
+  keyed:
+    "When you have a few minutes, there's one thing that helps me prepare, and it's already filled in with what I have:",
+  bare: "When you have a few minutes, there's one thing that helps me prepare:",
+};
+export const QUESTIONNAIRE_LEAD = { keyed: "It's already filled in with what I have:", bare: "Here it is:" };
+
 // Tokens a template puts on a line of their own at the end of a paragraph
 // that exists for them, so with no value the whole paragraph is left out:
 // the gallery email's review ask, which only the review session's carries

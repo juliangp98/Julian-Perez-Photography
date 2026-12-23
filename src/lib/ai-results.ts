@@ -56,13 +56,19 @@ export type SavedAiResult<T> = {
 
 // What a project holds (client_records.ai_results), keyed by kind. The
 // thread summary is Julian's alone, and no prompt reads it
-// (src/lib/ai/thread-summary.ts).
+// (src/lib/ai/thread-summary.ts). The drafts are the text of the latest email
+// drafts (DRAFTS_KEPT, oldest first), which an email is compared with when it
+// goes (src/lib/ai/measure-sent.ts).
 export type AiResults = {
   triage?: SavedAiResult<InquiryTriage>;
   "shoot-brief"?: SavedAiResult<ShootBrief>;
   "call-guide"?: SavedAiResult<CallGuideTailoring>;
   "thread-summary"?: SavedThreadSummary;
+  drafts?: SavedAiResult<string[]>;
 };
+
+// How many email drafts a project keeps.
+export const DRAFTS_KEPT = 3;
 
 // A call summary as the AI drafts it, for the owner to edit.
 export type DraftedCallSummary = { summary: CallSummary; updates: CallUpdates };

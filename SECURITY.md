@@ -371,6 +371,24 @@ suspected of being exposed, and as part of a quarterly audit.
       whether they were held, filled an empty project or started a new one, so
       the answer never says whether the address has a project; a held set's
       confirmation carries no PDF and stays off the thread.
+- [ ] The email drafter's examples come from other clients' mail, so
+      nothing naming one may reach a prompt or the Content page: every
+      example goes through `redactForStyle()`
+      (`src/lib/ai/voice-samples.ts`), and an email pasted on the
+      Content page is saved to `voice_examples` only after it, never as
+      pasted. An email that mentions a password, a code or a login
+      teaches nothing (`givesWayIn`), since no rule can tell a password
+      from any other word, and the Content page refuses one. The table
+      has RLS on and no policies, and is read and written only by
+      `src/lib/ai/voice-store.ts`, for the owner. Nothing ties an added
+      example to a project, so deleting a project leaves it: it's
+      removed by hand on the Content page. A sent email's `own_text`,
+      `kept_share` and `voice_skip` are selected by the drafter's and
+      the Content page's reads alone, never by the thread's
+      (`threadSelect()`) or the portal's, and go with their row. A
+      project's last three AI drafts (`ai_results.drafts`) are read by
+      `readKeptDrafts()` and `keepDraft()` in `src/lib/clients.ts`, on
+      the server only.
 - [ ] `client_messages` holds the body of every email and portal message on
       each project's thread, including client replies, and the cleaned HTML
       (`body_html`) of mail written in a mail client, Compose sends and

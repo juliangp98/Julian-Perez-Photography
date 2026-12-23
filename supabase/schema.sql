@@ -1289,6 +1289,30 @@ revoke all on client_last_contact from public, anon, authenticated;
 
 notify pgrst, 'reload schema';
 
+-- What an email Julian sent teaches the email drafter, worked out as it goes
+-- (src/lib/ai/measure-sent.ts): the sentences that are his own rather than a
+-- template's or an AI draft's ('' when none are, null for mail from before),
+-- how much of the draft it kept (a whole percent, only when one was used),
+-- and whether he took it out of what the drafter learns from. Read by the
+-- drafter and the Content page alone.
+alter table client_messages add column if not exists own_text text;
+alter table client_messages add column if not exists kept_share smallint check (kept_share between 0 and 100);
+alter table client_messages add column if not exists voice_skip boolean not null default false;
+
+-- Emails he sent elsewhere and added on the Content page for the drafter to
+-- learn from. `body` has the names and details already out: the email as
+-- pasted is never stored, and nothing ties one to a project.
+create table if not exists voice_examples (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('first-contact', 'quote', 'booking', 'planning', 'delivery', 'after', 'reply')),
+  body text not null check (char_length(body) between 1 and 20000),
+  added_at timestamptz not null default now()
+);
+alter table voice_examples enable row level security;
+revoke all on voice_examples from anon, authenticated;
+
+notify pgrst, 'reload schema';
+
 -- Retired columns: the gallery link (now a 'gallery' entry in the documents
 -- array), the portal notes and the owner's reply (now on the thread), the
 -- private notes box (now the activity log's first entry) and the client's last

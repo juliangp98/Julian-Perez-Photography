@@ -25,6 +25,7 @@ import {
   type BookingView,
 } from "../bookings";
 import { formatHumanDate } from "../field-format";
+import { FOR_WHOLE_BOOKING } from "../labels";
 import { formatDollars } from "../money";
 import { bookingLinks, openInvoice, projectLink, type StudioLink } from "../project-links";
 import { projectDisplayName, sessionName, sessionNames } from "../project-name";
@@ -264,7 +265,7 @@ export function moneyTokens(
   const packageTokens = quotesBooking
     ? {
         packageName: name && typedText(name),
-        packagePrice: total && `${total} for your whole booking`,
+        packagePrice: total && `${total} ${FOR_WHOLE_BOOKING}`,
         packageInclusions: name && bookingInclusions(name, view?.sessions ?? [], services),
       }
     : {
@@ -290,7 +291,7 @@ export function moneyTokens(
         .join("\n") || undefined,
     retainer: retainer
       ? ofBooking?.id === retainer.id
-        ? `${["retainer", amount(retainer.amountCents)].filter(Boolean).join(" of ")} for your whole booking`
+        ? `${["retainer", amount(retainer.amountCents)].filter(Boolean).join(" of ")} ${FOR_WHOLE_BOOKING}`
         : undefined
       : ofBooking
         ? undefined

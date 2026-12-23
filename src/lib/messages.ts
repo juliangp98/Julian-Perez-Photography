@@ -20,6 +20,7 @@
 
 import "server-only";
 import { randomBytes } from "node:crypto";
+import * as Sentry from "@sentry/nextjs";
 import {
   db,
   isClientsStoreConfigured,
@@ -50,6 +51,8 @@ import { missingColumn, missingFunction } from "@/lib/missing-column";
 import { pgTextArray, projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { cleanMessageId, plainAddress } from "@/lib/email/inbound";
 import { SITE_SENDS, type ThreadRow } from "@/lib/email/thread-mail";
+import { measureSent, unmeasuredWords } from "@/lib/ai/measure-sent";
+import type { VoiceRow } from "@/lib/ai/voice-samples";
 
 const TABLE = "client_messages";
 
@@ -140,13 +143,16 @@ const SELECT_BASE =
 // copy columns
 // (copy_resend_ids, copy_message_ids) are one entry: until they exist no
 // gmail row is written (copyColumnsPresent), and the lookups by a copy's ids
-// read the other columns alone.
+// read the other columns alone. What an email teaches the drafter (own_text,
+// kept_share, voice_skip) is one entry too, read by listOwnerWriting and
+// listKeptShares alone: no thread read selects it.
 const laterColumns = {
   template: { present: true, match: /\btemplate\b/ },
   aiDrafted: { present: true, match: /\bai_drafted\b/ },
   threadColumns: { present: true, match: /\b(owner_message_id|owner_resend_id|cc_addr|single_sender)\b/ },
   bodyHtml: { present: true, match: /\bbody_html\b/ },
   copyIds: { present: true, match: /\bcopy_(resend|message)_ids\b/ },
+  ownWords: { present: true, match: /\b(own_text|kept_share|voice_skip)\b/ },
 };
 const has = (column: keyof typeof laterColumns) => laterColumns[column].present;
 const THREAD_COLUMNS =
@@ -252,6 +258,25 @@ export type NewMessage = {
   copyMessageIds?: string[];
 };
 
+// Saves what an email Julian wrote teaches the drafter
+// (src/lib/ai/measure-sent.ts) on its row, once the row is in: a delivery
+// event can come right behind a send, and must find it. A failure is
+// reported and leaves the row as it was.
+async function keepOwnWords(id: string, m: NewMessage): Promise<void> {
+  if (!has("ownWords") || m.kind === "portal" || !wentOut(m) || !m.bodyText?.trim()) return;
+  const words = await measureSent(m);
+  if (!words) return;
+  try {
+    const { error } = await db()
+      .from(TABLE)
+      .update({ own_text: words.ownText, kept_share: words.keptShare ?? null })
+      .eq("id", id);
+    if (error && !laterColumnMissing(error)) throw error;
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "messages", stage: "own-words" }, level: "warning" });
+  }
+}
+
 // Records a message and returns the new row's id. A repeat of the same Resend
 // id or idempotency key (a webhook retry, a double-submitted send) is ignored
 // rather than duplicated, and returns null, so a caller can test the answer
@@ -268,7 +293,9 @@ export async function recordMessage(m: NewMessage): Promise<string | null> {
   }
   if (error?.code === "23505") return null;
   if (error) throw error;
-  return (data as { id?: string } | null)?.id ?? null;
+  const id = (data as { id?: string } | null)?.id ?? null;
+  if (id) await keepOwnWords(id, m);
+  return id;
 }
 
 function insertMessage(m: NewMessage) {
@@ -1195,39 +1222,127 @@ export async function fileOverGmail(key: string, row: NewMessage): Promise<strin
     ({ data, error } = await update());
   }
   if (error) throw error;
-  return (data as { id?: string } | null)?.id ?? null;
+  const id = (data as { id?: string } | null)?.id ?? null;
+  if (id) await keepOwnWords(id, row);
+  return id;
 }
 
-// The owner's own recent writing to clients (composed here, answered from
-// Gmail, filed from Gmail, or sent from Gmail as julian@, to whoever it
-// went), newest first, leaving out what began as an AI draft so the drafter
-// never learns from itself, and every project in `excludeIds` (the project
-// drafted for, or every session of its booking). The email drafter learns
-// his voice from it; src/lib/ai/voice-samples.ts redacts it first.
-export async function listOwnerWriting(
-  excludeIds: readonly string[],
-  limit = 12,
-): Promise<{ bodyText: string; names: string[] }[]> {
+// The kinds the drafter learns from, and how many rows it reads at most.
+const VOICE_SOURCES: MessageKind[] = ["compose", "relay", "imported", "gmail"];
+const VOICE_LIMIT = 60;
+
+// The owner's own recent writing to clients, newest first, for the email
+// drafter to learn his voice from (src/lib/ai/voice-samples.ts redacts it),
+// leaving out every project in `excludeIds` (the project drafted for, or
+// every session of its booking), any email he took out, and any that didn't go
+// to the client or the partner. One measured as it went
+// (src/lib/ai/measure-sent.ts) gives its own words. One that wasn't, from
+// before that or when it failed, counts only when nothing says it started
+// from a template or an AI draft, and then for what no template says.
+export async function listOwnerWriting(excludeIds: readonly string[] = [], limit = VOICE_LIMIT): Promise<VoiceRow[]> {
   if (!isClientsStoreConfigured()) return [];
   const excluded = [...new Set(excludeIds.filter(isRecordId))];
-  const read = () => {
+  const base = "id, sentAt:sent_at, client:client_records(client_name, partner_name, email, partner_email)";
+  const rows = (columns: string) => {
     let q = db()
       .from(TABLE)
-      .select("bodyText:body_text, client:client_records(client_name, partner_name)")
+      .select(columns)
       .eq("direction", "out")
-      .in("kind", ["compose", "relay", "imported", "gmail"])
-      .in("status", WENT_OUT)
-      .not("body_text", "is", null);
+      .in("kind", VOICE_SOURCES)
+      .in("status", WENT_OUT);
     if (excluded.length) q = q.filter("project_id", "not.in", `(${excluded.join(",")})`);
-    if (has("aiDrafted")) q = q.eq("ai_drafted", false);
-    return q.order("sent_at", { ascending: false }).limit(limit);
+    if (has("ownWords")) q = q.eq("voice_skip", false);
+    return q;
   };
-  let { data, error } = await read();
-  if (laterColumnMissing(error)) ({ data, error } = await read());
+  const newest = (q: ReturnType<typeof rows>) => q.order("sent_at", { ascending: false }).limit(limit);
+  const measured = async () =>
+    has("ownWords")
+      ? newest(rows(`${base}, toAddr:to_addr, ownText:own_text${has("template") ? ", template" : ""}`).not("own_text", "is", null).neq("own_text", ""))
+      : { data: [], error: null };
+  const earlier = async () => {
+    let q = rows(`${base}, toAddr:to_addr, bodyText:body_text`).not("body_text", "is", null);
+    if (has("ownWords")) q = q.is("own_text", null);
+    if (has("template")) q = q.is("template", null);
+    if (has("aiDrafted")) q = q.eq("ai_drafted", false);
+    return newest(q);
+  };
+  const read = () => Promise.all([measured(), earlier()]);
+  let results = await read();
+  // Each error is looked at, so a column missing from both is noted once.
+  if (results.map((r) => laterColumnMissing(r.error)).includes(true)) results = await read();
+  const error = results.find((r) => r.error)?.error;
   if (error) throw error;
-  type Row = { bodyText: string; client: { client_name?: string; partner_name?: string } | null };
-  return ((data as unknown as Row[] | null) ?? []).map((r) => ({
-    bodyText: r.bodyText,
-    names: [r.client?.client_name, r.client?.partner_name].filter((n): n is string => !!n),
+  type Row = {
+    id: string;
+    sentAt: string;
+    ownText?: string;
+    bodyText?: string;
+    toAddr?: string;
+    template?: string | null;
+    client: { client_name?: string; partner_name?: string; email?: string; partner_email?: string } | null;
+  };
+  return results
+    .flatMap((r) => (r.data as unknown as Row[] | null) ?? [])
+    .flatMap((r): VoiceRow[] => {
+      const couple = addressesIn([r.client?.email, r.client?.partner_email].filter(Boolean).join(", "));
+      if (!addressesIn(r.toAddr).some((a) => couple.includes(a))) return [];
+      const text = r.ownText ?? unmeasuredWords(r.bodyText ?? "");
+      if (!text) return [];
+      return [
+        {
+          id: r.id,
+          source: "sent",
+          text,
+          names: [r.client?.client_name, r.client?.partner_name].filter((n): n is string => !!n),
+          template: r.template ?? undefined,
+          at: r.sentAt,
+        },
+      ];
+    })
+    .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))
+    .slice(0, limit);
+}
+
+// How much of its AI draft each email that used one kept, newest first, with
+// the template it was for.
+export async function listKeptShares(limit = 200): Promise<{ template?: string; keptShare: number }[]> {
+  if (!isClientsStoreConfigured() || !has("ownWords")) return [];
+  const read = () =>
+    db()
+      .from(TABLE)
+      .select(has("template") ? "keptShare:kept_share, template" : "keptShare:kept_share")
+      .eq("direction", "out")
+      .in("status", WENT_OUT)
+      .not("kept_share", "is", null)
+      .order("sent_at", { ascending: false })
+      .limit(limit);
+  let { data, error } = await read();
+  if (laterColumnMissing(error)) {
+    if (!has("ownWords")) return [];
+    ({ data, error } = await read());
+  }
+  if (error) throw error;
+  return ((data as unknown as { template?: string | null; keptShare: number }[] | null) ?? []).map((r) => ({
+    keptShare: r.keptShare,
+    template: r.template ?? undefined,
   }));
+}
+
+// Takes one of his emails out of what the drafter learns from; the email
+// itself stays on its thread. False when there's no such email, null when
+// there's no column for it yet.
+export async function skipForVoice(id: string): Promise<boolean | null> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return false;
+  if (!has("ownWords")) return null;
+  const { data, error } = await db()
+    .from(TABLE)
+    .update({ voice_skip: true })
+    .eq("id", id)
+    .eq("direction", "out")
+    .in("kind", VOICE_SOURCES)
+    .select("id")
+    .maybeSingle();
+  if (laterColumnMissing(error)) return null;
+  if (error) throw error;
+  return !!data;
 }
