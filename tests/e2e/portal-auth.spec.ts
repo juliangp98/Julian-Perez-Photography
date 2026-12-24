@@ -2,9 +2,10 @@ import { test, expect, hasTestStore, magicLinkFor } from "./support/fixtures";
 import { ALERTS, bccOf, ccOf, ccTo, headersOf, sentTo, toOf } from "./support/inbound";
 import { newProject, patchProject, readMessages, stampedAddress } from "./support/test-store";
 
-// Auth-guard coverage for the client portal: the login page, the proxy gate,
-// invalid-token handling, and the anti-enumeration response, none of which
-// need a client record. The full loop (request a link, verify it, use the
+// Auth-guard coverage for the client portal: the login page (what it says when
+// a link couldn't be asked for included), the proxy gate, invalid-token
+// handling, and the anti-enumeration response, none of which need a client
+// record. The full loop (request a link, verify it, use the
 // session) runs against the test store in email-webhook.spec.ts, where a
 // client signs in and writes on their project's thread. With the test store,
 // a client's link is checked for who it comes from: the site's alerts
@@ -18,6 +19,40 @@ test("portal: login page renders the email form", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.getByLabel("Email")).toBeVisible();
 });
+
+// The portal's and the studio's sign-in are one form (PortalLoginForm).
+for (const [where, path, api] of [
+  ["portal", "/portal", "**/api/portal/request-link"],
+  ["studio", "/admin", "**/api/admin/request-link"],
+] as const) {
+  test(`${where}: the sign-in form says a link is on its way only when the route has said so, and keeps the address otherwise`, async ({
+    page,
+  }) => {
+    const TOO_MANY = "Too many requests. Wait a moment and try again.";
+    const FAILED = "Something went wrong. Try again.";
+    const sent = page.getByText(/sign-in link is on its way/);
+    const email = page.getByLabel("Email");
+    let answer: { status: number; json: unknown } | null = null;
+    await page.route(api, (route) => (answer ? route.fulfill(answer) : route.abort()));
+    await page.goto(path);
+    await email.fill("avery.lane@example.com");
+    for (const [given, line] of [
+      [{ status: 429, json: { error: TOO_MANY } }, TOO_MANY],
+      [{ status: 500, json: { error: "An internal detail" } }, FAILED],
+      [{ status: 200, json: {} }, FAILED],
+      [null, "Couldn't reach the site. Check your connection and try again."],
+    ] as const) {
+      answer = given;
+      await page.getByRole("button", { name: "Send my sign-in link" }).click();
+      await expect(page.getByRole("alert").filter({ hasText: line })).toBeVisible();
+      await expect(email).toHaveValue("avery.lane@example.com");
+      await expect(sent).toHaveCount(0);
+    }
+    answer = { status: 200, json: { ok: true } };
+    await page.getByRole("button", { name: "Send my sign-in link" }).click();
+    await expect(sent).toBeVisible();
+  });
+}
 
 test("portal: protected page without a session redirects to login", async ({
   page,

@@ -16,7 +16,7 @@ import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import EmailField from "@/components/ui/fields/EmailField";
 import PhoneField from "@/components/ui/fields/PhoneField";
-import DateField from "@/components/ui/fields/DateField";
+import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Panel from "@/components/ui/Panel";
@@ -87,6 +87,7 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
 
   async function create(force: boolean) {
     if (withContact && !v.email.trim()) return;
+    if (halfTyped(document.getElementById(`${c.idPrefix}-date`), v.eventDate)) return;
     setStatus("saving");
     setDup(null);
     try {

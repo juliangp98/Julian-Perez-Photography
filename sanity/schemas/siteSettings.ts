@@ -17,6 +17,7 @@ import {
   studioPriceNote,
   studioPriceRefusal,
 } from "../../src/lib/bundles";
+import { monthYear } from "../../src/lib/field-format";
 
 // Re-usable fieldset for the four Square booking links under `calls`.
 // Inlined rather than promoted to its own document because the tuple is
@@ -245,8 +246,18 @@ export const siteSettings = defineType({
             defineField({
               name: "relativeTime",
               type: "string",
-              description: "Free-form, e.g. 'a month ago' or 'Sep 24, 2023'.",
-              validation: (r) => r.required(),
+              title: "Date",
+              description: "Month and year, e.g. September 2024",
+              validation: (r) => [
+                r.required(),
+                r
+                  .custom((date) =>
+                    typeof date === "string" && date.trim() && !monthYear(date)
+                      ? "There's no month and year here, so the site shows no date for this review. Write them out, e.g. September 2024."
+                      : true,
+                  )
+                  .warning(),
+              ],
             }),
             defineField({
               name: "text",

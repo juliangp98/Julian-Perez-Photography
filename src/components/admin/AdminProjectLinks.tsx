@@ -29,7 +29,7 @@ import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-form
 import ComposeLink from "@/components/admin/ComposeLink";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
-import DateField from "@/components/ui/fields/DateField";
+import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import Button, { buttonClass } from "@/components/ui/Button";
 import UploadButton from "@/components/ui/UploadButton";
 import FormStatus from "@/components/ui/FormStatus";
@@ -165,6 +165,9 @@ export default function AdminProjectLinks({
     setDueAt("");
   }
 
+  // An invoice's due date half typed: its box takes the focus and says so.
+  const dueHalfTyped = () => halfTyped(document.getElementById("link-due"), dueAt);
+
   async function addLink() {
     const href = url.trim();
     if (!/^https?:\/\/\S+$/i.test(href)) {
@@ -172,6 +175,7 @@ export default function AdminProjectLinks({
       setError("Enter the full link, starting with https://");
       return;
     }
+    if (dueHalfTyped()) return;
     if (await post(entry(href, documentTypeLabel(type)), "add", "Added.")) reset();
   }
 
@@ -343,6 +347,7 @@ export default function AdminProjectLinks({
               variant="ghost"
               size="sm"
               disabled={busy !== null}
+              ready={() => !dueHalfTyped()}
               onStart={() => {
                 setBusy("upload");
                 clearLines();

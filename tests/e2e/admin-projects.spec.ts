@@ -246,6 +246,36 @@ test.describe("the client's email and the people on the project", () => {
     expect(await readProject(p.id, "email, client_name")).toEqual({ email: p.email, client_name: "E2E Renamed" });
   });
 
+  test("a stored phone nobody edits is saved back as it was, in the studio and in the portal", async ({
+    adminRequest,
+    adminPage: page,
+    portalPage,
+  }) => {
+    test.slow();
+    for (const phone of ["+44 20 7946 0958", "7035550142 x12", "703-555-0142"]) {
+      const p = await newProject(adminRequest, "Details phone");
+      await patchProject(p.id, { phone });
+      await page.goto(`/admin/projects/${p.id}?tab=details`);
+      await expect(page.locator("#a-phone")).toHaveValue(phone);
+      // Through the box and out again, which tidies only what was edited.
+      await page.locator("#a-phone").focus();
+      await page.locator("#a-name").fill("E2E Phone Kept");
+      await page.getByRole("button", { name: "Save changes" }).click();
+      await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+      expect(await readProject(p.id, "phone, client_name")).toEqual({ phone, client_name: "E2E Phone Kept" });
+
+      const client = await portalPage(p.email);
+      await client.goto(`/portal/projects/${p.id}`);
+      const box = client.getByLabel("Phone");
+      await expect(box).toHaveValue(phone);
+      await box.focus();
+      await client.getByLabel("Partner name").fill("Sam Lane");
+      await client.getByRole("button", { name: "Save changes" }).click();
+      await expect(client.getByText("Saved. Thank you!")).toBeVisible();
+      expect(await readProject(p.id, "phone, partner_name")).toEqual({ phone, partner_name: "Sam Lane" });
+    }
+  });
+
   test("admin projects: the board's search finds a project by its partner's address or name, or an address on its Cc list", async ({
     adminRequest,
     adminPage: page,

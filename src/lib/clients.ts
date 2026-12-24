@@ -60,7 +60,7 @@ import { pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
-import { heldPdfName, snapshotAnswers } from "@/lib/project-files";
+import { answersWithin, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
 import {
   answerTarget,
@@ -1707,8 +1707,11 @@ export async function findDuplicateProject(
 //   PDF listed;
 // - held: keyless onto a project with answers, or onto any session of a
 //   booking: held for the owner's review, the project unchanged but for
-//   `updated_at`, the plan PDF stored with the held answers and not listed.
-export type FormOutcome = "applied" | "filled" | "held";
+//   `updated_at`, the plan PDF stored with the held answers and not listed;
+// - already: sent without the link's say, and every one of them is on the
+//   project, or on a session of its booking, word for word (sameAnswersOn):
+//   nothing written.
+export type FormOutcome = "applied" | "filled" | "held" | "already";
 
 // What a questionnaire's capture answers: the project and what became of the
 // answers there (FormOutcome), whether the project was made for them, how
@@ -1719,10 +1722,15 @@ export type FormOutcome = "applied" | "filled" | "held";
 // over other details, a line for each one replaced (`replaced`, from
 // replacedLines; the activity log says those already too). Held, the
 // plan PDF of the held set these replaced (`replacedPdf`, for the caller to
-// delete). On a booking's session, the booking (`booking`); when the answers
-// went to another of its sessions than the one they landed on, the project
-// is that session, `others` are worked out again from it, and a hold there
-// names it (`heldOn`, by its name in the booking).
+// delete), or that the same answers were waiting there already (`waiting`),
+// that set left as it came. There already, that a different set still waits
+// for review there (`otherWaiting`), left as it came too. The plan PDF these
+// came with, when no project lists or holds it because one is there already
+// (`unlistedPdf`, for the caller to delete). On a booking's session, the
+// booking (`booking`); when the answers went to another of its sessions than
+// the one they landed on, the project is that session, `others` are worked
+// out again from it, and a hold there names it (`session`, by its name in the
+// booking). Answers that were there already always name their session.
 export type QuestionnaireCapture = {
   id: string;
   outcome: FormOutcome;
@@ -1732,8 +1740,11 @@ export type QuestionnaireCapture = {
   clearedHeld?: { at: string; pdf?: string };
   replaced?: string[];
   replacedPdf?: string;
+  waiting?: true;
+  otherWaiting?: true;
+  unlistedPdf?: string;
   booking?: { id: string; label: string };
-  heldOn?: { id: string; name: string };
+  session?: { id: string; name: string };
 };
 
 // A questionnaire's read of a project: the form's columns and the synced
@@ -1881,6 +1892,36 @@ async function moveToPlanning(row: QRow): Promise<void> {
   }
 }
 
+// When these very answers came in before, if their plan PDF is listed
+// already, so the same answers sent again with the link don't list a second:
+// they're the answers the project had (`row`, as read before they're
+// written), and an entry with their plan's name was added since they came. A
+// failed read is reported at warning and answers none, so the PDF is listed.
+async function listedSince(row: QRow, a: AnswersIn): Promise<string | undefined> {
+  const had = row.questionnaire_snapshot;
+  if (!a.pdf || !had || !sameAnswers(a.answersJson, had)) return undefined;
+  const { label } = a.pdf;
+  try {
+    const { data, error } = await readWithOptionalColumns(
+      () => "documents" + (questionnaireAtGroup.present ? ", questionnaire_at" : ""),
+      (sel) => db().from(TABLE).select(sel).eq("id", row.id).maybeSingle(),
+    );
+    if (error) throw error;
+    const read = data as { documents?: unknown; questionnaire_at?: string | null } | null;
+    const came = read?.questionnaire_at;
+    const docs = Array.isArray(read?.documents) ? (read.documents as ClientDocumentEntry[]) : [];
+    const listed =
+      !!came &&
+      docs.some(
+        (d) => d.type === "questionnaire-pdf" && d.label === label && Date.parse(d.uploadedAt ?? "") >= Date.parse(came),
+      );
+    return listed ? came : undefined;
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "questionnaire", stage: "plan-pdf-listed" }, level: "warning" });
+    return undefined;
+  }
+}
+
 // A project's snapshot is blank: the filter a fill is guarded by.
 const BLANK_SNAPSHOT = 'questionnaire_snapshot.is.null,questionnaire_snapshot.eq.""';
 
@@ -1917,8 +1958,9 @@ async function fillAnswers(row: QRow, a: AnswersIn): Promise<boolean> {
 // first, then the answers written over it, with a note in its activity log,
 // or the set put back when the write fails. Keyless, they fill a project
 // with no answers (fillAnswers), or are held (holdAnswers) when it has some
-// or gained some meanwhile. A booking's session is never filled
-// (attachOnBooking), nor is a project landFormProject couldn't check
+// or gained some meanwhile, unless it has or holds the very same ones
+// (sameAnswersOn), as a form sent twice does. A booking's session is never
+// filled (attachOnBooking), nor is a project landFormProject couldn't check
 // (`unread`): the answers are held, whoever sent them. Throws when the store
 // fails, holding included.
 export async function attachQuestionnaire(input: {
@@ -1985,6 +2027,8 @@ export async function attachQuestionnaire(input: {
   if (!unread && isBlank(existing.questionnaire_snapshot) && (await fillAnswers(existing, answers))) {
     return { id, outcome: "filled", created: false, others };
   }
+  const same = await sameAnswersOn([id], answers);
+  if (same) return { id, created: false, others, ...thereAlready(same, answers) };
   const { replacedPdf } = await holdAnswers(id, {
     snapshot: input.answersJson,
     service,
@@ -2000,18 +2044,20 @@ export async function attachQuestionnaire(input: {
 // set is put back when the write fails, or noted as replaced. Then Booked or
 // later moves to planning and the plan PDF is listed. Only this project's
 // own held set is claimed: one held on another of a booking's sessions may
-// be that session's. The details these replaced are noted too
-// (replacedLines). On a booking's session (`booking`) the package isn't
-// synced.
+// be that session's. The very answers it had, with their plan PDF listed,
+// keep the time they came in and list no second PDF (listedSince). The
+// details these replaced are noted too (replacedLines). On a booking's
+// session (`booking`) the package isn't synced.
 async function applyTrusted(
   row: QRow,
   trusted: TrustedBy,
   answers: AnswersIn,
   booking: boolean,
-): Promise<Pick<QuestionnaireCapture, "id" | "outcome" | "clearedHeld" | "replaced">> {
+): Promise<Pick<QuestionnaireCapture, "id" | "outcome" | "clearedHeld" | "replaced" | "unlistedPdf">> {
+  const listed = await listedSince(row, answers);
   const claimed = await claimHeldSet(row.id);
   try {
-    await writeAnswers(row, answers, undefined, undefined, booking);
+    await writeAnswers(row, answers, undefined, listed, booking);
   } catch (err) {
     if (claimed) await restoreHeld(row.id, claimed.held, claimed.at, "questionnaire");
     throw err;
@@ -2022,13 +2068,73 @@ async function applyTrusted(
     await noteHeld(row.id, `Changed by the questionnaire. ${replaced.join(" ")}`, "questionnaire", "replaced-note");
   }
   await moveToPlanning(row);
-  await listPlanPdf(row.id, answers.pdf);
+  if (!listed) await listPlanPdf(row.id, answers.pdf);
   const clearedHeld = claimed && (claimed.held.pdf ? { at: claimed.at, pdf: claimed.held.pdf } : { at: claimed.at });
   return {
     id: row.id,
     outcome: "applied",
     ...(clearedHeld ? { clearedHeld } : {}),
     ...(replaced.length ? { replaced } : {}),
+    ...(listed && answers.pdf ? { unlistedPdf: answers.pdf.url } : {}),
+  };
+}
+
+// Where answers are already: on the project (`waiting` false) or held there.
+type AnswersThere = { id: string; waiting: boolean; otherWaiting: boolean };
+
+// The first of these projects that has or holds these very answers for their
+// questionnaire already: every one posted is there with the same value
+// (answersWithin). A project's own answers come before a set waiting for
+// review (`waiting`) on any of them, and say whether a different set waits on
+// that project (`otherWaiting`). Read afresh, so a form sent twice at once
+// finds what its first send wrote. A failed read is reported at warning and
+// finds none, so the answers are held.
+async function sameAnswersOn(
+  ids: readonly string[],
+  a: AnswersIn,
+): Promise<AnswersThere | undefined> {
+  type Row = {
+    id: string;
+    service_type?: string | null;
+    questionnaire_snapshot?: string | null;
+    questionnaire_pending?: string | null;
+    questionnaire_pending_service?: string | null;
+  };
+  try {
+    const { data, error } = await readWithOptionalColumns(
+      () =>
+        "id, service_type, questionnaire_snapshot" +
+        (pendingGroup.present ? ", questionnaire_pending, questionnaire_pending_service" : ""),
+      (sel) => db().from(TABLE).select(sel).in("id", [...ids]),
+    );
+    if (error) throw error;
+    const read = rowsOf<Row>(data);
+    const rows = ids.flatMap((id) => read.filter((r) => r.id === id));
+    const has = (service: string | null | undefined, snapshot: string | null | undefined) =>
+      (!service || service === a.service) && answersWithin(a.answersJson, snapshot ?? undefined);
+    const own = rows.find((r) => has(r.service_type, r.questionnaire_snapshot));
+    if (own) {
+      const pending = own.questionnaire_pending ?? undefined;
+      return { id: own.id, waiting: false, otherWaiting: !isBlank(pending) && !sameAnswers(a.answersJson, pending) };
+    }
+    const held = rows.find((r) => has(r.questionnaire_pending_service, r.questionnaire_pending));
+    return held && { id: held.id, waiting: true, otherWaiting: false };
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: "questionnaire", stage: "same-answers" }, level: "warning" });
+    return undefined;
+  }
+}
+
+// What a capture answers for answers that were there already: nothing
+// written, and their plan PDF listed nowhere.
+function thereAlready(
+  same: AnswersThere,
+  a: AnswersIn,
+): Pick<QuestionnaireCapture, "outcome" | "waiting" | "otherWaiting" | "unlistedPdf"> {
+  return {
+    ...(same.waiting ? { outcome: "held", waiting: true } : { outcome: "already" }),
+    ...(same.otherWaiting ? { otherWaiting: true } : {}),
+    ...(a.pdf ? { unlistedPdf: a.pdf.url } : {}),
   };
 }
 
@@ -2071,8 +2177,10 @@ function othersAfterMove(landing: QRow, to: string, others: readonly OtherProjec
 // first open session of the form's service with no answers (answerTarget),
 // else held. Without trust they're held: here when the link named this
 // session, else on the session the hold picks (holdTarget), else here. A
-// held set is never trusted, so the poster's answer reads as held. Every
-// choice is made among the sessions with this session's pair
+// held set is never trusted, so the poster's answer reads as held. Answers
+// one of the sessions has already (sameAnswersOn), as a form sent twice has,
+// go to no other: nothing is written, and ones waiting for review aren't held
+// again. Every choice is made among the sessions with this session's pair
 // (sessionsForAnswers); when those can't be read (or the booking couldn't,
 // `unread`), the answers are held here.
 async function attachOnBooking(
@@ -2092,6 +2200,22 @@ async function attachOnBooking(
   let sessions = booking ? await sessionsForAnswers(landing, booking.id) : undefined;
   const service = answers.service ?? null;
   const today = studioToday();
+  // This session first, then the rest in session order.
+  const rest = (sessions?.same ?? []).map((s) => s.id).filter((id) => id !== landing.id);
+  const same = await sameAnswersOn([landing.id, ...rest], answers);
+  const already = (found: AnswersThere): QuestionnaireCapture => {
+    const session = sessions?.same.find((s) => s.id === found.id);
+    const name = sessions?.names.get(found.id) ?? (session && sessionName(session));
+    return {
+      id: found.id,
+      created: false,
+      others: found.id === landing.id ? others : othersAfterMove(landing, found.id, others),
+      ...tag,
+      ...(name ? { session: { id: found.id, name } } : {}),
+      ...thereAlready(found, answers),
+    };
+  };
+  if (same && !same.waiting) return { ...already(same), ...(trusted ? { trusted } : {}) };
   if (trusted && sessions) {
     const target = answerTarget(sessions.same, service, today);
     let row: QRow | null = null;
@@ -2115,6 +2239,7 @@ async function attachOnBooking(
       };
     }
   }
+  if (same) return already(same);
   const holder = !byId && sessions ? holdTarget(sessions.same, service, today) : undefined;
   const holdId = holder?.id ?? landing.id;
   const { replacedPdf } = await holdAnswers(holdId, {
@@ -2129,7 +2254,7 @@ async function attachOnBooking(
     created: false,
     others: moved ? othersAfterMove(landing, holdId, others) : others,
     ...tag,
-    ...(moved && holder ? { heldOn: { id: holdId, name: sessions?.names.get(holdId) ?? sessionName(holder) } } : {}),
+    ...(moved && holder ? { session: { id: holdId, name: sessions?.names.get(holdId) ?? sessionName(holder) } } : {}),
     ...(replacedPdf ? { replacedPdf } : {}),
   };
 }

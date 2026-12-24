@@ -22,9 +22,11 @@ import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 // another project's key, a second photographer's or the studio's sign-in)
 // answers onto a project that has some are held for the owner's review
 // (Accept or Discard, at /api/admin/questionnaire/held), and onto one with
-// none they only fill what's empty. Applied answers that replace a different
-// date, partner's name or guest count say so in the alert and the activity
-// log; the poster gets the same neutral answer
+// none they only fill what's empty. The same answers sent again without the
+// link change nothing, and the same send (its sendId) emails and texts once
+// (the describe block "a questionnaire sent twice"). Applied answers that
+// replace a different date, partner's name or guest count say so in the alert
+// and the activity log; the poster gets the same neutral answer
 // whatever became of them, a new project included. Answers written to a
 // project carry when they came in (questionnaire_at): the submit's time, or
 // for an accepted held set, the time it was held. `keyless` (the shared
@@ -49,6 +51,11 @@ const HELD_LINE =
   "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.";
 const FILLED_LINE =
   "These came without the project's link, so they only filled empty fields and the status didn't move.";
+// What it opens with when the same answers are there already.
+const ALREADY_LINE = "These answers are already on the project.";
+// What follows it while other answers are held on that project.
+const OTHER_WAITING_LINE = "A different set is still waiting for review.";
+const WAITING_LINE = "These answers are already waiting for your review.";
 // What a held set's Accept or Discard answers once newer answers replaced it,
 // and once nothing is held.
 const STALE = "Newer answers came in. Reload the page.";
@@ -145,7 +152,7 @@ test("questionnaire: unknown service slug → 400", async ({ request }) => {
       data: { service, answers: {} },
     });
     expect(res.status(), service).toBe(400);
-    expect((await res.json()).error, service).toBe("Unknown questionnaire");
+    expect((await res.json()).error, service).toBe("This questionnaire isn't on the site any more.");
   }
 });
 
@@ -161,6 +168,17 @@ test("questionnaire: missing required fields → 400 (not a 500)", async ({
   expect(res.status()).toBe(400);
   const text = await res.text();
   expect(text.toLowerCase()).toContain("missing required field");
+});
+
+test("questionnaire: an answer over the limit → 400, naming its question", async ({ request, fakes }) => {
+  const form = portraiture("e2e-q-long@example.com", "", { answers: { vibe: "a".repeat(5001) } });
+  const res = await submit(request, form);
+  expect(res.status()).toBe(400);
+  const { label } = getQuestionnaire("portraiture")!
+    .sections.flatMap((s) => s.fields)
+    .find((f) => f.id === "vibe")!;
+  expect((await res.json()).error).toBe(`Your answer to “${label}” is too long. Keep it under 5,000 characters.`);
+  expect(await fakes.calls("resend")).toEqual([]);
 });
 
 // A complete portraiture questionnaire (the shortest one) for this project,
@@ -1033,6 +1051,173 @@ test.describe("answers without the link onto a project with none", () => {
   });
 });
 
+test.describe("a questionnaire sent twice", () => {
+  // The emails the fake Resend took, by who they went to. A repeat it knows
+  // answers the first one's id, so what went is told by the ids.
+  const went = async (fakes: Fakes, address: string) => {
+    const calls = sendsTo(await fakes.calls("resend"), address).filter((c) => c.status === 200);
+    return new Set(calls.map((c) => (c.response as { id: string }).id)).size;
+  };
+  const texts = async (fakes: Fakes) => (await fakes.calls("twilio")).filter((c) => c.body?.To === "+17035550177");
+  // The owner's newest alert that went, as its subject and its first line.
+  const newestAlert = async (fakes: Fakes) => {
+    const alert = sendsTo(await fakes.calls("resend"), OWNER).filter((c) => c.status === 200).at(-1);
+    return { subject: String(alert?.body?.subject), text: String(alert?.body?.text), line: String(alert?.body?.text).split("\n")[0] };
+  };
+
+  test("questionnaire: the same send twice is one alert, one confirmation and one text, and changed answers under the same id go again", async ({
+    keyless,
+    fakes,
+  }) => {
+    const email = stampedAddress("q twice");
+    const sendId = crypto.randomUUID();
+    const send = async (vibe: string) => {
+      const res = await submit(keyless, { ...portraiture(email, "", { answers: { vibe } }), sendId });
+      expect(res.status(), vibe).toBe(200);
+      expect((await res.json()).ok, vibe).toBe(true);
+    };
+    await send("Relaxed");
+    await send("Relaxed");
+    expect([await went(fakes, OWNER), await went(fakes, email), (await texts(fakes)).length]).toEqual([1, 1, 1]);
+    await send("Playful");
+    expect([await went(fakes, OWNER), await went(fakes, email), (await texts(fakes)).length]).toEqual([2, 2, 2]);
+  });
+
+  test("questionnaire: with the texts not answering, the alert and the confirmation go and the visitor hears it worked", async ({
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const email = stampedAddress("q texts stuck");
+    await fakes.script({ smsDelayMs: 20_000 });
+    const res = await submit(keyless, { ...portraiture(email, ""), sendId: crypto.randomUUID() });
+    expect(res.status()).toBe(200);
+    expect([await went(fakes, OWNER), await went(fakes, email), (await texts(fakes)).length]).toEqual([1, 1, 1]);
+  });
+
+  test("questionnaire: the first send saves and its alert fails; sent again there's one alert, saying the answers are there, and nothing new held", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    // Onto a project with none they're saved, onto one with others they're
+    // held, and the second alert says which.
+    for (const { tag, had, line } of [
+      { tag: "Twice filled", had: null, line: ALREADY_LINE },
+      { tag: "Twice held", had: EARLIER, line: WAITING_LINE },
+    ]) {
+      const p = await newProject(adminRequest, tag, { serviceType: "portraiture" });
+      if (had) await patchProject(p.id, { questionnaire_snapshot: had });
+      const form = { ...portraiture(p.email, p.id), sendId: crypto.randomUUID() };
+      const before = await went(fakes, OWNER);
+      await fakes.script({ emailFailures: 3 });
+      const failed = await submit(keyless, form);
+      expect(failed.status(), tag).toBe(500);
+      expect((await failed.json()).error, tag).toMatch(/^Could not send right now\. Email \S+@\S+ directly\.$/);
+      const first = await readProject(p.id, `questionnaire_snapshot, ${HELD}`);
+
+      const again = await submit(keyless, form);
+      expect(again.status(), tag).toBe(200);
+      expect(await again.json(), tag).toEqual(NEUTRAL);
+      expect(await went(fakes, OWNER), tag).toBe(before + 1);
+      expect((await newestAlert(fakes)).line, tag).toBe(line);
+      expect(await readProject(p.id, `questionnaire_snapshot, ${HELD}`), tag).toEqual(first);
+      expect(await went(fakes, p.email), tag).toBe(1);
+    }
+  });
+
+  test("questionnaire: without the link, answers already on the project aren't held: the alert says so, and whether a different set still waits, and the repeat's plan PDF is deleted", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.slow();
+    const p = await newProject(adminRequest, "Twice on the project");
+    const sent = (partnerFullName: string) => weddings(p.id, { fullName: p.name, email: p.email, partnerFullName });
+    expect(await (await submit(keyless, sent("Sam Lane"))).json()).toEqual(NEUTRAL);
+    expect((await newestAlert(fakes)).line).toBe(FILLED_LINE);
+    const before = await readProject(p.id, ANSWERS);
+    const [pdf] = await planPdfs(fakes);
+
+    expect(await (await submit(keyless, sent("Sam Lane"))).json()).toEqual(NEUTRAL);
+    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    expect(await readProject(p.id, ANSWERS)).toEqual(before);
+    expect(await planPdfs(fakes)).toEqual([pdf]);
+    const alert = await newestAlert(fakes);
+    expect(alert.subject).toMatch(/^New questionnaire: /);
+    expect(alert.line).toBe(ALREADY_LINE);
+    expect(alert.text).toContain(`/admin/projects/${p.id}\n`);
+    expect(alert.text).not.toContain(OTHER_WAITING_LINE);
+
+    // One answer changed isn't the same answers: held.
+    expect(await (await submit(keyless, sent("Sam Rivers"))).json()).toEqual(NEUTRAL);
+    const held = await heldSet(p.id);
+    expect(String(held.questionnaire_pending)).toContain("Sam Rivers");
+    expect((await newestAlert(fakes)).line).toBe(HELD_LINE);
+
+    // The first answers again: the changed set still waits, and the alert's
+    // second line says so.
+    expect(await (await submit(keyless, sent("Sam Lane"))).json()).toEqual(NEUTRAL);
+    expect(await heldSet(p.id)).toEqual(held);
+    expect(await readProject(p.id, ANSWERS)).toMatchObject({ questionnaire_snapshot: before.questionnaire_snapshot });
+    const back = await newestAlert(fakes);
+    expect(back.subject).toMatch(/^New questionnaire: /);
+    expect(back.text.split("\n").filter(Boolean).slice(0, 2)).toEqual([ALREADY_LINE, OTHER_WAITING_LINE]);
+  });
+
+  test("questionnaire: without the link, answers already waiting for review keep the set, its time and its plan PDF, and the alert says so", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.slow();
+    const p = await newProject(adminRequest, "Twice waiting");
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER });
+    const form = weddings(p.id, { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" });
+    expect(await (await submit(keyless, form)).json()).toEqual(NEUTRAL);
+    const held = await heldSet(p.id);
+    expect(await planPdfs(fakes)).toEqual([held.questionnaire_pending_pdf]);
+
+    expect(await (await submit(keyless, form)).json()).toEqual(NEUTRAL);
+    expect(await heldSet(p.id)).toEqual(held);
+    expect(await planPdfs(fakes)).toEqual([held.questionnaire_pending_pdf]);
+    const alert = await newestAlert(fakes);
+    expect(alert.subject).toMatch(/^\[Held for review\] New questionnaire: /);
+    expect(alert.line).toBe(WAITING_LINE);
+    expect(alert.text).toContain(`/admin/projects/${p.id}#held-answers`);
+  });
+
+  test("questionnaire: the same send without the project's link and then with it is two alerts; with it twice, one, and its plan PDF is listed once", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.slow();
+    const p = await newProject(adminRequest, "Twice link later");
+    await patchProject(p.id, { questionnaire_snapshot: EARLIER, status: "booked" });
+    const who = { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" };
+    const sendId = crypto.randomUUID();
+    expect(await (await submit(keyless, { ...weddings(p.id, who), sendId })).json()).toEqual(NEUTRAL);
+    expect(await went(fakes, OWNER)).toBe(1);
+
+    const applied = { ok: true, attachedToProject: true, planEmailed: true };
+    for (const time of ["once", "twice"]) {
+      const res = await submit(keyless, { ...weddings(p.id, who, formKeyFor(p.id)), sendId });
+      expect(await res.json(), time).toEqual(applied);
+      expect(await went(fakes, OWNER), time).toBe(2);
+      const { documents, status } = (await readProject(p.id, "documents, status")) as { documents: { url: string }[]; status: string };
+      expect(status, time).toBe("planning");
+      expect(await planPdfs(fakes), time).toEqual(documents.map((d) => d.url));
+      expect(documents, time).toHaveLength(1);
+    }
+    expect((await newestAlert(fakes)).subject).toMatch(/^New questionnaire: /);
+  });
+});
+
 test.describe("where answers without the link land", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
@@ -1296,6 +1481,62 @@ test.describe("a booking's sessions", () => {
       BOOKING_HELD,
       `Held on ${nameIn(later)} in ${label}.`,
       `Also open for this address: ${await displayName(landing.id)}, ${await displayName(soonest.id)}`,
+    ]);
+  });
+
+  test("questionnaire: the same keyless answers sent twice on a booking stay on one session, held or accepted, and different ones go to the next", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const { email, label, sessions } = await seedBooking(adminRequest, "Booking twice", [
+      { service: "portraiture", date: inYears(4, "08-01") },
+      { service: "portraiture", date: inYears(5, "06-01") },
+    ]);
+    const [soonest, later] = sessions;
+    const send = async (vibe: string) =>
+      expect(await (await submit(keyless, portraiture(email, "", { answers: { vibe } }))).json(), vibe).toEqual(NEUTRAL);
+
+    await send("E2E same set");
+    const held = await heldSet(soonest.id);
+    await send("E2E same set");
+    expect(await heldSet(soonest.id)).toEqual(held);
+    expect(await answersAndHeld(later.id)).toEqual(nothing);
+    expect(String((await lastAlert(fakes))?.body?.subject)).toMatch(/^\[Held for review\] New questionnaire: /);
+    expect((await alertNotes(fakes)).slice(0, 2)).toEqual([WAITING_LINE, `Held on ${nameIn(soonest)} in ${label}.`]);
+
+    // Once they're on the session, the same ones are held nowhere.
+    expect((await accept(adminRequest, soonest.id, held.questionnaire_pending_at)).status()).toBe(200);
+    await send("E2E same set");
+    expect(await heldSet(soonest.id)).toEqual(NOTHING_HELD);
+    expect(await answersAndHeld(later.id)).toEqual(nothing);
+    const alert = await lastAlert(fakes);
+    expect(String(alert?.body?.subject)).toMatch(/^New questionnaire: /);
+    expect(String(alert?.body?.text)).toContain(`/admin/projects/${soonest.id}\n`);
+    // Accepting them moved the session to the day they give, so its name is
+    // read again.
+    const { event_date: day } = (await readProject(soonest.id, "event_date")) as { event_date: string };
+    const accepted = nameIn({ ...soonest, date: day });
+    expect(accepted).not.toBe(nameIn(later));
+    expect((await alertNotes(fakes)).slice(0, 2)).toEqual([ALREADY_LINE, `They're on ${accepted} in ${label}.`]);
+
+    await send("E2E another set");
+    expect(String((await heldSet(later.id)).questionnaire_pending)).toContain("E2E another set");
+    expect(await heldSet(soonest.id)).toEqual(NOTHING_HELD);
+
+    // A changed set held on that session by its own link: the first answers
+    // again leave it there, and the alert says it still waits.
+    const changed = await submit(keyless, portraiture(email, soonest.id, { answers: { vibe: "E2E changed set" } }));
+    expect(await changed.json()).toEqual(NEUTRAL);
+    const waiting = await heldSet(soonest.id);
+    expect(String(waiting.questionnaire_pending)).toContain("E2E changed set");
+    await send("E2E same set");
+    expect(await heldSet(soonest.id)).toEqual(waiting);
+    expect((await alertNotes(fakes)).slice(0, 3)).toEqual([
+      ALREADY_LINE,
+      OTHER_WAITING_LINE,
+      `They're on ${accepted} in ${label}.`,
     ]);
   });
 

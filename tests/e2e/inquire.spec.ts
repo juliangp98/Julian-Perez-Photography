@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
@@ -167,6 +167,12 @@ test("inquiry form: phone / budget / date auto-format and a bad email flags", as
   await budget.fill("2500");
   await budget.blur();
   await expect(budget).toHaveValue("$2,500");
+  // Anything that isn't an amount alone stays as typed.
+  for (const said of ["around 3000", "Not sure", "2500 to 3500"]) {
+    await budget.fill(said);
+    await budget.blur();
+    await expect(budget).toHaveValue(said);
+  }
 
   const email = page.getByLabel("Email");
   await email.fill("not-an-email");
@@ -174,6 +180,476 @@ test("inquiry form: phone / budget / date auto-format and a bad email flags", as
   await expect(
     page.getByText("Please enter a valid email address."),
   ).toBeVisible();
+});
+
+// What the form keeps, says and sends when things don't go to plan. The
+// route's answers are made up in the browser: what the route itself does is
+// further down.
+test.describe("the inquiry form's sends", () => {
+  const NO_ANSWER =
+    "I couldn't tell whether that went through. Check your connection and send it again. It won't reach me twice. Your answers are still here.";
+  const STILL_SENDING = "Still sending. This can take a minute.";
+  const SLOW =
+    "This is taking longer than usual, and your message may already be with me. If you don't get a confirmation email in a few minutes, send it again. Your answers are still here.";
+  const HALF_DATE = "Enter the full date, like 06/07/2027, or leave it blank.";
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const VISION = "E2E: a morning by the river.";
+
+  const vision = (page: Page) => page.getByLabel("Tell me about your vision");
+  const date = (page: Page) => page.getByLabel("Event date (if known)");
+  const alertOf = (page: Page, words: string) => page.getByRole("alert").filter({ hasText: words });
+  const thanks = (page: Page) => page.getByRole("heading", { name: "Thank you." });
+  const press = (page: Page) => page.getByRole("button", { name: /Send inquiry/i }).click();
+  const kept = (page: Page) => page.evaluate(() => JSON.stringify({ ...window.sessionStorage }));
+
+  async function fillIn(page: Page) {
+    await page.getByLabel("Name").fill("Avery Lane");
+    await page.getByLabel("Email").fill("avery.lane@example.com");
+    await page.getByLabel("Service").selectOption("maternity");
+    await vision(page).fill(VISION);
+  }
+
+  // Answers /api/inquire for as long as the page is open, and keeps each
+  // post. "none" drops the connection, "never" leaves it waiting.
+  async function answering(page: Page, first: "ok" | "none" | "never") {
+    const route = { answer: first, posts: [] as Record<string, unknown>[] };
+    await page.route("**/api/inquire", async (r) => {
+      route.posts.push(r.request().postDataJSON());
+      if (route.answer === "ok") await r.fulfill({ json: { ok: true } });
+      if (route.answer === "none") await r.abort();
+    });
+    return route;
+  }
+
+  test("a send that gets no answer says so in its own words, with the focus, and keeps everything; the same words go again under the same id, through a reload too, and changed ones under a new id", async ({
+    page,
+  }) => {
+    const route = await answering(page, "none");
+    await page.goto("/inquire");
+    await fillIn(page);
+    await press(page);
+    await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+    await expect(page.getByText(/Failed to fetch|NetworkError|Load failed/)).toHaveCount(0);
+    await expect(page.getByLabel("Name")).toHaveValue("Avery Lane");
+    await expect(page.getByLabel("Service")).toHaveValue("maternity");
+    await expect(vision(page)).toHaveValue(VISION);
+
+    // Loaded again, the tab still has what was typed.
+    await page.reload();
+    await expect(vision(page)).toHaveValue(VISION);
+    await expect(page.getByLabel("Email")).toHaveValue("avery.lane@example.com");
+    await press(page);
+    await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+
+    await vision(page).fill(`${VISION} With the dog.`);
+    route.answer = "ok";
+    await press(page);
+    await expect(thanks(page)).toBeVisible();
+
+    const ids = route.posts.map((post) => String(post.sendId));
+    expect(ids).toHaveLength(3);
+    for (const id of ids) expect(id).toMatch(UUID);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+    // Sent, so the tab keeps none of it.
+    expect(await kept(page)).not.toContain("Avery");
+    await page.goto("/inquire");
+    await expect(page.getByRole("button", { name: /Send inquiry/i })).toBeVisible();
+    await expect(vision(page)).toHaveValue("");
+  });
+
+  test("a send that's slow says it's still going after 10 seconds and gives up after 75, with the button back", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const route = await answering(page, "never");
+    await page.goto("/inquire");
+    await fillIn(page);
+    await press(page);
+    await expect(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    await expect(page.getByText(STILL_SENDING)).toHaveCount(0);
+    await expect.poll(() => route.posts.length).toBe(1);
+    await page.clock.fastForward(11_000);
+    await expect(page.getByText(STILL_SENDING)).toBeVisible();
+    await page.clock.fastForward(65_000);
+    await expect(alertOf(page, SLOW)).toBeFocused();
+    await expect(page.getByText(STILL_SENDING)).toHaveCount(0);
+    await expect(vision(page)).toHaveValue(VISION);
+
+    route.answer = "ok";
+    await press(page);
+    await expect(thanks(page)).toBeVisible();
+    expect(route.posts[1].sendId).toBe(route.posts[0].sendId);
+  });
+
+  test("with the browser's storage blocked the form still sends, and sends again under the same id", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "sessionStorage", {
+        get() {
+          throw new DOMException("The operation is insecure.", "SecurityError");
+        },
+      });
+    });
+    const route = await answering(page, "none");
+    await page.goto("/inquire");
+    await fillIn(page);
+    await press(page);
+    await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+    route.answer = "ok";
+    await press(page);
+    await expect(thanks(page)).toBeVisible();
+    expect(route.posts[1].sendId).toBe(route.posts[0].sendId);
+  });
+
+  test("a message typed before a bundle's button is still there after it, with the bundle; one that's removed stays removed", async ({
+    page,
+  }) => {
+    const LINK = "/inquire?service=maternity&bundle=maternity-newborn";
+    const asking = page.getByText(/^You're asking about /);
+    const route = await answering(page, "ok");
+    await page.goto("/inquire");
+    await page.getByLabel("Service").selectOption("weddings");
+    await vision(page).fill(VISION);
+
+    await page.goto("/services/maternity");
+    await page.getByRole("link", { name: "Ask about this bundle: Maternity + Newborn", exact: true }).click();
+    await expect(page).toHaveURL(LINK);
+    await expect(asking).toBeVisible();
+    await expect(page.getByLabel("Service")).toHaveValue("maternity");
+    await expect(vision(page)).toHaveValue(VISION);
+
+    await page.getByRole("button", { name: "Remove Maternity + Newborn", exact: true }).click();
+    await expect(asking).toHaveCount(0);
+    await page.reload();
+    await expect(vision(page)).toHaveValue(VISION);
+    await expect(asking).toHaveCount(0);
+
+    // Another bundle's link is another choice.
+    await page.goto("/inquire?service=newborn&bundle=first-year");
+    await expect(asking).toBeVisible();
+    await expect(vision(page)).toHaveValue(VISION);
+    await page.getByLabel("Name").fill("Avery Lane");
+    await page.getByLabel("Email").fill("avery.lane@example.com");
+    await press(page);
+    await expect(thanks(page)).toBeVisible();
+    expect(route.posts).toEqual([expect.objectContaining({ service: "newborn", bundle: "first-year", message: VISION })]);
+  });
+
+  test("another link wins with its service and its bundle together, even one that shares either with the link before it", async ({ page }) => {
+    const asking = page.getByText(/^You're asking about /);
+    const service = page.getByLabel("Service");
+    const about = (from: string) => `/inquire?service=${from}&bundle=maternity-newborn`;
+    // Opens a link, and waits for what the tab kept to be back.
+    const open = async (link: string) => {
+      await page.goto(link);
+      await expect(vision(page)).toHaveValue(VISION);
+    };
+
+    // A service's link, its service changed by hand, then a bundle's link that
+    // names the first service again.
+    await page.goto("/inquire?service=maternity");
+    await vision(page).fill(VISION);
+    await service.selectOption("family-portraits");
+    await open("/inquire?service=maternity");
+    await expect(service).toHaveValue("family-portraits");
+    await open(about("maternity"));
+    await expect(service).toHaveValue("maternity");
+    await expect(asking).toBeVisible();
+
+    // The bundle removed stays so on the same link, also after a visit with
+    // no link, until another of its services' links asks about it.
+    await page.getByRole("button", { name: "Remove Maternity + Newborn", exact: true }).click();
+    await expect(asking).toHaveCount(0);
+    await open("/inquire");
+    await open(about("maternity"));
+    await expect(asking).toHaveCount(0);
+    await open(about("newborn"));
+    await expect(service).toHaveValue("newborn");
+    await expect(asking).toBeVisible();
+  });
+
+  test("a budget or a phone number sent with Enter, before its box is left, goes as the box leaves it, and again under the same id", async ({
+    page,
+  }) => {
+    const route = await answering(page, "none");
+    await page.goto("/inquire");
+    await fillIn(page);
+    for (const [label, typed, tidy] of [
+      ["Budget", "3000", "$3,000"],
+      ["Phone", "7035550177 ", "(703) 555-0177"],
+    ]) {
+      const box = page.getByLabel(label);
+      await box.pressSequentially(typed);
+      await box.press("Enter");
+      await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+      // The error took the focus, so the box was left.
+      await expect(box).toHaveValue(tidy);
+      await press(page);
+      await expect.poll(() => route.posts.length).toBe(2);
+      await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+      const [first, again] = route.posts.splice(0);
+      expect(first).toMatchObject({ [label.toLowerCase()]: tidy });
+      expect(again).toEqual(first);
+    }
+  });
+
+  test("a project's link brings its own name and email over what was kept, keeps a correction on a reload, and never keeps its key", async ({
+    page,
+  }) => {
+    // No such project, so its older link's own fields fill the form.
+    const project = "00000000-0000-4000-8000-0000000000b2";
+    const link = (email: string) =>
+      `/inquire?${new URLSearchParams({ project, key: "not-the-key", fullName: "Avery Lane", email })}`;
+    await page.goto(link("avery.lane@example.com"));
+    const email = page.getByLabel("Email");
+    await expect(email).toHaveValue("avery.lane@example.com");
+    await email.fill("avery.home@example.com");
+    await vision(page).fill(VISION);
+    await expect.poll(() => kept(page)).toContain(VISION);
+    expect(await kept(page)).not.toContain("not-the-key");
+    expect(await kept(page)).not.toContain("hp_company");
+
+    await page.reload();
+    await expect(email).toHaveValue("avery.home@example.com");
+    // The project's address has changed since: the link's wins.
+    await page.goto(link("avery.new@example.com"));
+    await expect(email).toHaveValue("avery.new@example.com");
+    await expect(vision(page)).toHaveValue(VISION);
+    // It's kept for that project alone.
+    await page.goto("/inquire");
+    await expect(page.getByRole("button", { name: /Send inquiry/i })).toBeVisible();
+    await expect(vision(page)).toHaveValue("");
+  });
+
+  test("a date half typed stops the send with the focus on its box, and 6/7/2027 goes as that day", async ({ page }) => {
+    const route = await answering(page, "ok");
+    await page.goto("/inquire");
+    await fillIn(page);
+    for (const half of ["06/07", "6/7/27"]) {
+      await date(page).fill(half);
+      await press(page);
+      await expect(date(page)).toBeFocused();
+      await expect(date(page)).toHaveAccessibleDescription(HALF_DATE);
+    }
+    expect(route.posts).toEqual([]);
+
+    // Typed key by key, with its slashes. Backspace over one leaves it off.
+    await date(page).fill("");
+    await date(page).pressSequentially("12");
+    await date(page).pressSequentially("2");
+    await expect(date(page)).toHaveValue("12/2");
+    await date(page).press("Backspace");
+    await expect(date(page)).toHaveValue("12/");
+    await date(page).press("Backspace");
+    await expect(date(page)).toHaveValue("12");
+    await date(page).fill("");
+    await date(page).pressSequentially("6/7/2027");
+    await expect(date(page)).toHaveValue("6/7/2027");
+    await date(page).blur();
+    await expect(date(page)).toHaveValue("06/07/2027");
+    await press(page);
+    await expect(thanks(page)).toBeVisible();
+    expect(route.posts).toEqual([expect.objectContaining({ eventDate: "2027-06-07" })]);
+  });
+
+  test("a phone number that isn't whole is pointed out and still goes, and one with a country code goes as typed", async ({
+    page,
+  }) => {
+    const LINE = "Enter a 10-digit US number, or start with + for another country.";
+    const route = await answering(page, "none");
+    await page.goto("/inquire");
+    await fillIn(page);
+    const phone = page.getByLabel("Phone");
+    await phone.pressSequentially("+44 20 7946 0958");
+    await phone.blur();
+    await expect(phone).toHaveValue("+44 20 7946 0958");
+    await expect(page.getByText(LINE)).toHaveCount(0);
+    await press(page);
+    await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+
+    await phone.fill("555-01");
+    await phone.blur();
+    await expect(phone).toHaveAccessibleDescription(LINE);
+    route.answer = "ok";
+    await press(page);
+    await expect(thanks(page)).toBeVisible();
+    expect(route.posts.map((post) => post.phone)).toEqual(["+44 20 7946 0958", "555-01"]);
+  });
+
+  test("a message over the limit is named and never sent, and the route's own refusal shows in its words", async ({ page }) => {
+    const LONG = "Your answer to “Tell me about your vision” is too long. Keep it under 5,000 characters.";
+    let posts = 0;
+    await page.route("**/api/inquire", (r) => {
+      posts += 1;
+      return r.fulfill({ status: 429, json: { error: "Too many requests. Wait a moment and try again." } });
+    });
+    await page.goto("/inquire");
+    await fillIn(page);
+    await vision(page).fill("x".repeat(5_001));
+    await press(page);
+    await expect(vision(page)).toBeFocused();
+    await expect(vision(page)).toHaveAccessibleDescription(LONG);
+    expect(posts).toBe(0);
+    await vision(page).fill("x".repeat(5_000));
+    await press(page);
+    await expect(alertOf(page, "Too many requests. Wait a moment and try again.")).toBeFocused();
+    expect(posts).toBe(1);
+  });
+});
+
+// The route's own part of a form sent more than once: the send id the form
+// posts makes its alert, its confirmation and its texts go once, while changed
+// words, or the project's link this time, always go. The stand-in's usual
+// answer isn't an assessment, so these run with none.
+test.describe("the inquiry route's sends", () => {
+  const CONFIRMATION = "Thanks for your inquiry | Julian Perez Photography";
+  const CLIENT_PHONE = "+17035550177";
+  let sent = 0;
+  // Each from its own address, so a rerun on a server still up stays under
+  // the inquiry limit.
+  const inquire = (request: APIRequestContext, data: Record<string, unknown>) =>
+    request.post("/api/inquire", {
+      headers: { "x-forwarded-for": `10.249.${Math.floor(Math.random() * 250)}.${1 + (++sent % 250)}` },
+      data: { name: "Avery Lane", service: "newborn", phone: "(703) 555-0177", hp_company: "", ...data },
+    });
+  const taken = (calls: FakeCall[]) => calls.filter((c) => c.path === "/emails" && c.status === 200);
+  const alerts = (calls: FakeCall[]) => taken(calls).filter((c) => toOf(c).includes(OWNER));
+  const confirmations = (calls: FakeCall[], email: string) =>
+    taken(calls).filter((c) => toOf(c).includes(email) && c.body?.subject === CONFIRMATION);
+  // A repeat of a send answers the first one's id, so what went is told by
+  // the ids.
+  const went = (calls: FakeCall[]) => new Set(calls.map((c) => (c.response as { id: string }).id)).size;
+  const textsTo = (calls: FakeCall[], to: string) => calls.filter((c) => c.body?.To === to);
+
+  test("the same form sent twice is one alert, one confirmation and one text each, and the visitor hears the same", async ({
+    keyless,
+    fakes,
+  }) => {
+    const email = stampedAddress("inquire twice");
+    const form = { email, message: "A morning at home with the baby.", sendId: crypto.randomUUID() };
+    for (const time of ["once", "twice"]) {
+      const res = await inquire(keyless, form);
+      expect(res.status(), time).toBe(200);
+      expect(await res.json(), time).toEqual({ ok: true });
+    }
+    const emails = await fakes.calls("resend");
+    expect(went(alerts(emails))).toBe(1);
+    expect(went(confirmations(emails, email))).toBe(1);
+    const texts = await fakes.calls("twilio");
+    expect(textsTo(texts, OWNER_PHONE)).toHaveLength(1);
+    expect(textsTo(texts, CLIENT_PHONE)).toHaveLength(1);
+  });
+
+  test("one word changed is another alert and another confirmation, even under the same id; with no id every send goes", async ({
+    keyless,
+    fakes,
+  }) => {
+    const email = stampedAddress("inquire changed");
+    const sendId = crypto.randomUUID();
+    for (const message of ["A morning at home.", "An evening at home."]) {
+      expect((await inquire(keyless, { email, message, sendId })).status()).toBe(200);
+    }
+    let emails = await fakes.calls("resend");
+    expect(went(alerts(emails))).toBe(2);
+    expect(went(confirmations(emails, email))).toBe(2);
+    expect(String(ownerAlert(emails)?.body?.text)).toContain("An evening at home.");
+
+    const other = stampedAddress("inquire no id");
+    // An id that isn't one counts as none.
+    for (const id of [undefined, "not-an-id"]) {
+      expect((await inquire(keyless, { email: other, message: "Sent as it always was.", sendId: id })).status()).toBe(200);
+    }
+    emails = await fakes.calls("resend");
+    expect(went(alerts(emails))).toBe(4);
+  });
+
+  test("a send whose alert couldn't go is sent again as one alert", async ({ keyless, fakes }) => {
+    const email = stampedAddress("inquire alert failed");
+    const form = { email, message: "A morning at home with the baby.", sendId: crypto.randomUUID() };
+    // Every try of the alert fails.
+    await fakes.script({ emailFailures: 3 });
+    const failed = await inquire(keyless, form);
+    expect(failed.status()).toBe(500);
+    expect((await failed.json()).error).toMatch(/^Could not send right now\. Email \S+@\S+ directly\.$/);
+    expect(await fakes.calls("twilio")).toEqual([]);
+
+    expect((await inquire(keyless, form)).status()).toBe(200);
+    const emails = await fakes.calls("resend");
+    expect(went(alerts(emails))).toBe(1);
+    expect(went(confirmations(emails, email))).toBe(1);
+    expect(textsTo(await fakes.calls("twilio"), CLIENT_PHONE)).toHaveLength(1);
+  });
+
+  test("with the texts not answering, the alert and the confirmation go and the visitor hears it worked", async ({
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const email = stampedAddress("inquire texts stuck");
+    await fakes.script({ smsDelayMs: 20_000 });
+    // A filled honeypot stops short of everything, so the route is compiled
+    // before the clock starts.
+    expect((await inquire(keyless, { email, message: "Bot.", hp_company: "Bot" })).status()).toBe(200);
+    const from = Date.now();
+    const res = await inquire(keyless, { email, message: "A morning at home.", sendId: crypto.randomUUID() });
+    expect(res.status()).toBe(200);
+    // Both texts are given up on together, 8 seconds after they started.
+    expect(Date.now() - from).toBeLessThan(15_000);
+    const emails = await fakes.calls("resend");
+    expect(went(alerts(emails))).toBe(1);
+    expect(went(confirmations(emails, email))).toBe(1);
+    // Neither was tried again, since the first may still have gone.
+    const texts = await fakes.calls("twilio");
+    expect(textsTo(texts, OWNER_PHONE)).toHaveLength(1);
+    expect(textsTo(texts, CLIENT_PHONE)).toHaveLength(1);
+  });
+
+  test("a number outside the US and Canada gets no text, and the inquiry goes through with it as typed", async ({
+    keyless,
+    fakes,
+  }) => {
+    const email = stampedAddress("inquire abroad");
+    const phone = "+44 20 7946 0958";
+    expect((await inquire(keyless, { email, message: "A morning at home.", phone })).status()).toBe(200);
+    expect(String(ownerAlert(await fakes.calls("resend"))?.body?.text)).toContain(phone);
+    expect((await fakes.calls("twilio")).map((c) => c.body?.To)).toEqual([OWNER_PHONE]);
+  });
+
+  test("a message over the limit → 400, naming its question", async ({ keyless, fakes }) => {
+    const email = stampedAddress("inquire too long");
+    const res = await inquire(keyless, { email, message: "a".repeat(5001) });
+    expect(res.status()).toBe(400);
+    expect((await res.json()).error).toBe(
+      "Your answer to “Tell me about your vision” is too long. Keep it under 5,000 characters.",
+    );
+    expect(await fakes.calls("resend")).toEqual([]);
+    expect((await inquire(keyless, { email, message: "a".repeat(5000) })).status()).toBe(200);
+  });
+
+  test("the same id and words without the project's link and then with it are two alerts, the first held and the second not", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    const p = await newProject(adminRequest, "Inquire link later", { serviceType: "newborn" });
+    await patchProject(p.id, { inquiry_message: "Our first note to you." });
+    const form = { email: p.email, message: "Could we move to May?", sendId: crypto.randomUUID(), project: p.id };
+    // Sent twice each way.
+    for (const key of [undefined, undefined, formKeyFor(p.id), formKeyFor(p.id)]) {
+      const res = await inquire(keyless, { ...form, key });
+      expect(res.status()).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+    }
+    const kept = alerts(await fakes.calls("resend"));
+    expect(went(kept)).toBe(2);
+    const HELD = "This inquiry came without the project's link, so it's held for you only.";
+    expect(String(kept[0].body?.text).startsWith(HELD)).toBe(true);
+    expect(String(kept.at(-1)?.body?.text).startsWith(HELD)).toBe(false);
+    // One message on the thread, received now.
+    const rows = (await readMessages(p.id, "kind, status, body_text")).filter((m) => m.kind === "inquiry");
+    expect(rows).toEqual([{ kind: "inquiry", status: "received", body_text: form.message }]);
+  });
 });
 
 // A second inquiry from someone already on the books: on an open project it

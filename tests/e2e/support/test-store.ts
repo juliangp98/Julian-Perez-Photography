@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SETTINGS_PREFIX } from "./settings-prefix";
+import { storeKeys } from "./store-keys";
 import type { SavedThreadSummary, ThreadSummaryResult } from "../../../src/lib/ai/thread-summary";
 import { parseRich, textOf } from "../../../src/lib/rich-text";
 
@@ -11,9 +12,8 @@ import { parseRich, textOf } from "../../../src/lib/rich-text";
 // alert whose saved id was lost), and for reading back the rows the site
 // wrote. Returns null when the test store isn't configured.
 export function testStore(): SupabaseClient | null {
-  const url = process.env.TEST_SUPABASE_URL;
-  const key = process.env.TEST_SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) return null;
+  if (storeKeys(process.env) !== "ready") return null;
+  const { TEST_SUPABASE_URL: url = "", TEST_SUPABASE_SERVICE_ROLE_KEY: key = "" } = process.env;
   return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 

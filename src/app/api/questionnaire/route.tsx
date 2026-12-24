@@ -13,13 +13,15 @@
 // portal session). Trusted answers are applied as they always were, and
 // replace any held for review. Without the link they only fill a project
 // that has no answers, or are held for the owner's review on one that has.
-// The alert says which ("[Held for review]" before the subject of a held
-// set), and names the address's other open projects. A held set's
-// confirmation goes without the plan PDF and off the thread. The poster's
-// answer turns on trust alone: a submit without the link gets the same
-// neutral answer whether its answers were held, filled an empty project or
-// started a new one, so it never says whether the typed address has a
-// project or the project had answers. A trusted submit's answer carries the
+// Ones that are there already word for word, on the project or waiting for
+// review, change nothing. The alert says which ("[Held for review]" before
+// the subject of a held set), and names the address's other open projects. A
+// held set's confirmation goes without the plan PDF and off the thread, and
+// so does one of answers already there. The poster's answer turns on trust
+// alone: a submit without the link gets the same neutral answer whether its
+// answers were held, were there already, filled an empty project or started a
+// new one, so it never says whether the typed address has a project or the
+// project had answers. A trusted submit's answer carries the
 // keyed links of its bundle siblings the trusting address has open.
 //
 // On a booking's session answers without the session's link are always held,
@@ -32,6 +34,11 @@
 // session's real package deciding the sections (checkedAsBookingForm,
 // bookingFormAnswers).
 //
+// The same form sent again posts the same send id, and its alert and its
+// confirmation go once under keys made from it (formSendKeys): an alert that
+// went before counts as sent, no text goes out again, and the confirmation is
+// still tried under its own key.
+//
 // While a surprise proposal's day hasn't passed (surprisesAmong), a partner on
 // the project isn't one of its people here: their answers start their own
 // project, and an answer to the alert never reaches them. When that can't be
@@ -40,9 +47,12 @@
 // wrong person; the confirmation email still goes.
 
 export const runtime = "nodejs";
+// Lowers the platform's own limit, 300 seconds, so the function has always
+// ended before the form gives up on it (FORM_TIMEOUT_MS in
+// src/lib/post-json.ts).
+export const maxDuration = 60;
 
 import { render } from "@react-email/components";
-import { getSiteSettings, getService } from "@/lib/content";
 import {
   answerLabel,
   getQuestionnaire,
@@ -52,7 +62,8 @@ import {
   fileAnswers,
 } from "@/lib/questionnaires";
 import { fileHref, QUESTIONNAIRE_UPLOAD_PREFIX } from "@/lib/uploads";
-import { answersProblem } from "@/lib/questionnaire-input";
+import { answersProblem } from "@/lib/form-body";
+import { formContent, formSendKeys, sendFormAlert, sentOnce, wentBefore } from "@/lib/form-send";
 import {
   BrandedEmailLayout,
   QuestionnaireEmailTemplate,
@@ -111,7 +122,7 @@ export const POST = defineRoute({
   run: async (body, { req }) => {
     const slug = body.service;
     const questionnaire = getQuestionnaire(slug);
-    if (!questionnaire) return apiError(400, "Unknown questionnaire");
+    if (!questionnaire) return apiError(400, "This questionnaire isn't on the site any more.");
     // A booking's session's keyed form, without the package and "Related
     // sessions", is checked as it was shown: with the session's real
     // package deciding the sections, as it did on the page.
@@ -132,9 +143,7 @@ export const POST = defineRoute({
     if (problem) return apiError(400, problem);
     const visibleSections = visibleSectionsFor(q, shownBy);
 
-    // Async: the service catalog lives in Sanity.
-    const svc = await getService(slug);
-    const serviceTitle = svc?.title || slug;
+    const { settings, serviceName: serviceTitle } = await formContent(slug);
     // The name the client gave, if any; the email names "Unknown client"
     // without one.
     const namedClient = typeof answers["fullName"] === "string" ? answers["fullName"].trim() || undefined : undefined;
@@ -194,7 +203,6 @@ export const POST = defineRoute({
       : "";
     const subject = `${ALERT_SUBJECTS.questionnaire}${serviceTitle}, ${clientName}${formatSubjectDate(eventDateForSubject)}${referralLabel ? ` [via: ${referralLabel}]` : ""}`;
 
-    const settings = await getSiteSettings();
     const toAddress = ownerAddress(settings);
 
     // ── The plan PDF, for questionnaires that have one ──
@@ -239,9 +247,12 @@ export const POST = defineRoute({
     // even if the owner email then fails.
     const capture = await captureRecord(planPdfUrl);
     const projectId = capture?.id ?? null;
-    // Held for review: the project's answers are unchanged, and the stored
-    // plan PDF is the held set's.
+    // Held for review, now or by an earlier send of the same answers
+    // (`waiting`): the project's answers are unchanged, and the stored plan
+    // PDF is the held set's.
     const held = capture?.outcome === "held";
+    // On the project already, word for word, so nothing was written.
+    const already = capture?.outcome === "already";
     // Where an answer to the alert goes, read while the alert is built. Every
     // questionnaire asks for an email, so the answers always have one. Never
     // throws.
@@ -263,9 +274,12 @@ export const POST = defineRoute({
     // A capture that failed links the stored PDF nowhere, so it goes again.
     if (planPdfUrl && !projectId) await discardUnlinkedPlanPdf(planPdfUrl);
     // The plan PDF of a held set these answers cleared or replaced is listed
-    // nowhere now. discardStoredFile keeps a file something still lists,
+    // nowhere now, nor is this submit's own when the same answers' PDF is
+    // there already. discardStoredFile keeps a file something still lists,
     // reports its own failures at warning and never throws.
-    const unlisted = [capture?.clearedHeld?.pdf, capture?.replacedPdf].filter((url): url is string => !!url);
+    const unlisted = [capture?.clearedHeld?.pdf, capture?.replacedPdf, capture?.unlistedPdf].filter(
+      (url): url is string => !!url,
+    );
     const discards = Promise.all(
       unlisted.map((url) => discardStoredFile(url, { route: "questionnaire", level: "warning" })),
     );
@@ -374,21 +388,29 @@ export const POST = defineRoute({
     const text = lines.join("\n");
     // What the alert says first, in its HTML and its text: what became of
     // answers without the link (held, on a booking's session in its own
-    // words, or only filling empty fields), the booking's session they were
-    // held on when it isn't the one they landed on, a link that named another
-    // project, the other open projects the address could have landed on, a
-    // held set these trusted answers replaced, the project's own date,
-    // partner's name or guest count they replaced, and where the uploads are
-    // when no project holds the answers.
+    // words, only filling empty fields, or there already), a different set
+    // still waiting for review there, the booking's session they were held on
+    // when it isn't the one they landed on, or that has them already, a link
+    // that named another project, the other open projects the address could
+    // have landed on, a held set these trusted answers replaced, the project's
+    // own date, partner's name or guest count they replaced, and where the
+    // uploads are when no project holds the answers.
     const notes = [
       held
-        ? capture?.booking
-          ? KEYLESS_ANSWERS.bookingHeld
-          : KEYLESS_ANSWERS.held
-        : capture?.outcome === "filled"
-          ? KEYLESS_ANSWERS.filled
-          : undefined,
-      capture?.heldOn && capture.booking ? `Held on ${capture.heldOn.name} in ${capture.booking.label}.` : undefined,
+        ? capture?.waiting
+          ? KEYLESS_ANSWERS.waiting
+          : capture?.booking
+            ? KEYLESS_ANSWERS.bookingHeld
+            : KEYLESS_ANSWERS.held
+        : already
+          ? KEYLESS_ANSWERS.already
+          : capture?.outcome === "filled"
+            ? KEYLESS_ANSWERS.filled
+            : undefined,
+      capture?.otherWaiting ? KEYLESS_ANSWERS.otherWaiting : undefined,
+      capture?.session && capture.booking
+        ? `${already ? "They're" : "Held"} on ${capture.session.name} in ${capture.booking.label}.`
+        : undefined,
       otherProject
         ? `Its link named another project, so the answers were ${held ? "held" : "saved"} on this one.`
         : undefined,
@@ -424,9 +446,9 @@ export const POST = defineRoute({
       </BrandedEmailLayout>,
     );
 
-    try {
-      await sendEmail({
-        sender: "site",
+    const keys = formSendKeys("questionnaire", body, !!capture?.trusted);
+    const alert = await sendFormAlert(
+      {
         to: toAddress,
         replyTo: reply?.replyTo,
         // A held set's alert says so before its subject, as a held relay's
@@ -440,35 +462,28 @@ export const POST = defineRoute({
           ...(footer.length ? [text.trimEnd(), "", ...footer] : [text]),
         ].join("\n"),
         ...(attachments.length > 0 ? { attachments } : {}),
-      });
-    } catch (err: unknown) {
-      console.error("[questionnaire] Resend error:", err);
-      Sentry.captureException(err, {
-        tags: { route: "questionnaire", stage: "owner-email" },
-      });
-      const msg =
-        err instanceof Error ? err.message?.toLowerCase() ?? "" : "";
-      const userMessage = msg.includes("valid")
-        ? "The email address doesn't appear to be valid. Please double-check and try again."
-        : msg.includes("rate")
-          ? "Too many submissions. Wait a moment and try again."
-          : `Could not send right now. Email ${settings.contactEmail} directly.`;
-      return apiError(500, userMessage);
-    }
+      },
+      { key: keys.alert, route: "questionnaire", contactEmail: settings.contactEmail },
+    );
+    if (alert.sent === "no") return apiError(500, alert.error);
 
     // ── Client confirmation email — fire and forget ──
-    // It joins the project's conversation: "Re: <thread subject>" once the
-    // thread has one, its own subject otherwise. The owner's alert above
-    // keeps its own subject. A held set's goes to the typed address without
-    // the plan PDF and off the thread: the answers aren't the project's yet,
-    // and whoever sent them may not be part of its conversation.
+    // It goes before the text, which can take a while, and on a form sent
+    // again too, in case the first send stopped short of it. It joins the
+    // project's conversation: "Re: <thread subject>" once the thread has one,
+    // its own subject otherwise. The owner's alert above keeps its own subject.
+    // A held set's goes to the typed address without the plan PDF and off the
+    // thread: the answers aren't the project's yet, and whoever sent them may
+    // not be part of its conversation. So does one of answers that were there
+    // already, unless it's trusted.
+    const aside = held || (already && !capture?.trusted);
 
     // Whether the confirmation went out with the plan PDF, so the thank-you can
     // say a copy was emailed.
     let planEmailed = false;
     if (clientEmail) {
-      const confirmPlan = held ? undefined : planLabel;
-      const confirmFiles = held ? [] : attachments;
+      const confirmPlan = aside ? undefined : planLabel;
+      const confirmFiles = aside ? [] : attachments;
       try {
         const confirmHtml = await render(
           <BrandedEmailLayout
@@ -485,30 +500,35 @@ export const POST = defineRoute({
         const sent = await sendEmail({
           replyTo: settings.contactEmail,
           to: clientEmail,
-          ...(projectId && !held
+          ...(projectId && !aside
             ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } }
             : {}),
           subject: `Thanks for your ${q.title.toLowerCase()} | Julian Perez Photography`,
+          ...sentOnce(keys.confirmation),
           html: confirmHtml,
           text: `Hi ${clientName.split(" ")[0]},\n\nThanks so much for filling out your ${q.title.toLowerCase().replace(" questionnaire", "")} questionnaire! It's in my inbox. I'll review everything and reach out with next steps ${REPLY_WITHIN}.${confirmPlan ? ` A PDF copy of your ${confirmPlan} is attached to this email. Save or print it if you like.` : ""}\n\nIn the meantime, feel free to reply anytime with questions.\n\nTalk soon,\nJulian\n\nJulian Perez Photography\njulianperezphotography.com`,
           ...(confirmFiles.length > 0 ? { attachments: confirmFiles } : {}),
         });
-        planEmailed = confirmFiles.length > 0 && !!sent.id;
+        planEmailed = confirmFiles.length > 0 && (!!sent.id || !!sent.repeated);
       } catch (err) {
-        console.error("[questionnaire] Client confirmation error:", err);
-        Sentry.captureException(err, {
-          tags: { route: "questionnaire", stage: "client-confirmation" },
-          level: "warning",
-        });
+        if (wentBefore(err)) planEmailed = confirmFiles.length > 0;
+        else {
+          console.error("[questionnaire] Client confirmation error:", err);
+          Sentry.captureException(err, {
+            tags: { route: "questionnaire", stage: "client-confirmation" },
+            level: "warning",
+          });
+        }
       }
     }
 
-    // SMS confirmation — fire and forget. Every questionnaire shares the
-    // `yourDetailsSection` block, which includes a required phone number,
-    // so this path is available on all services. Never about a surprise, by
-    // the package the form named or by the project the answers landed on.
+    // SMS confirmation — fire and forget, once however often the form is
+    // sent. Every questionnaire shares the `yourDetailsSection` block, which
+    // includes a required phone number, so this path is available on all
+    // services. Never about a surprise, by the package the form named or by
+    // the project the answers landed on.
     const clientPhone =
-      typeof answers["phone"] === "string" ? (answers["phone"] as string) : "";
+      alert.sent === "now" && typeof answers["phone"] === "string" ? (answers["phone"] as string) : "";
     const surprise =
       namesSurprise(typeof shownBy["package"] === "string" ? shownBy["package"] : undefined) ||
       (await surpriseOn(projectId, "questionnaire"));
@@ -534,15 +554,18 @@ export const POST = defineRoute({
     const siblings = await siblingsPromise;
     return {
       ok: true,
-      // Whether the answers were applied to the project the link named (a
-      // different email lands them elsewhere), so the thank-you knows where
-      // to send them back. Only the answer leaves, never the id of the
-      // project they landed on.
-      attachedToProject: capture?.outcome === "applied" && !!body.project && projectId === body.project,
-      // A submit without the link answers alike, held, filled or new, with
-      // no word of the plan PDF, so the poster never learns whether the
-      // address has a project or the project had answers; the thank-you
-      // then says Julian will add them.
+      // Whether the answers are on the project the link named, applied now or
+      // there already for someone signed in (a different email lands them
+      // elsewhere), so the thank-you knows where to send them back. Only the
+      // answer leaves, never the id of the project they landed on.
+      attachedToProject:
+        (capture?.outcome === "applied" || (already && !!capture?.trusted)) &&
+        !!body.project &&
+        projectId === body.project,
+      // A submit without the link answers alike, held, there already, filled
+      // or new, with no word of the plan PDF, so the poster never learns
+      // whether the address has a project or the project had answers; the
+      // thank-you then says Julian will add them.
       ...(untrusted ? { applied: false } : {}),
       ...(planEmailed && !untrusted ? { planEmailed: true } : {}),
       // A trusted submit's bundle siblings the trusting address has open:

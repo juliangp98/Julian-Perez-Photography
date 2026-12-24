@@ -84,6 +84,9 @@ function fresh() {
     // models the run's choice names.
     // cutOff: models whose answer runs out of room before it begins (no text,
     // finish_reason "length"), as a model that spends its limit reasoning does.
+    // aiDelayMs: how long each AI answer is held first, as a slow model's is.
+    // smsDelayMs: how long each text's answer is held first (its sender may
+    // give up on it meanwhile).
     // blobDeleteFailures / blobHeadFailures / blobReadFailures: how many
     // upcoming Blob deletes, lookups or file reads answer 503. blobDelayMs: how
     // long each lookup and each read is held first.
@@ -110,7 +113,8 @@ function fresh() {
     // email that keeps failing does.
     // emailListFailures: how many upcoming lists (GET /emails) answer 500.
     script: {
-      replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], emailFailures: 0,
+      replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], aiDelayMs: 0,
+      smsDelayMs: 0, emailFailures: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
       blobListPageSize: 0, blobListFailPage: 0,
       receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
@@ -402,6 +406,34 @@ function storedPathname(pathname, suffix) {
   return dot > pathname.lastIndexOf("/") ? `${pathname.slice(0, dot)}-${tag}${pathname.slice(dot)}` : `${pathname}-${tag}`;
 }
 
+// The AI provider's answer to one request, as the script steers it.
+function completion(body) {
+  if (state.script.retired.includes(body?.model)) {
+    return [404, { error: { message: `The model \`${body.model}\` has been decommissioned.`, type: "invalid_request_error", code: "model_decommissioned" } }];
+  }
+  if (state.script.rateLimited.includes(body?.model)) {
+    return [429, { error: { message: `Rate limit reached for model \`${body.model}\`.`, type: "tokens", code: "rate_limit_exceeded" } }];
+  }
+  if (state.script.tooLarge.includes(body?.model) || state.script.tooLarge.includes("*")) {
+    return [413, { error: { message: `Request too large for model \`${body.model}\` on tokens per minute (TPM).`, type: "tokens", code: "rate_limit_exceeded" } }];
+  }
+  if (state.script.cutOff.includes(body?.model)) {
+    return [200, {
+      id: `fake-chat-${RUN}-${++seq}`,
+      object: "chat.completion",
+      model: body?.model,
+      choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "length" }],
+    }];
+  }
+  const content = state.script.replies.length ? state.script.replies.shift() : DEFAULT_REPLY;
+  return [200, {
+    id: `fake-chat-${RUN}-${++seq}`,
+    object: "chat.completion",
+    model: body?.model,
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+  }];
+}
+
 const routes = [
   ["POST", /^\/emails$/, "resend", (body, headers) => {
     if (state.script.emailFailures > 0) {
@@ -520,36 +552,19 @@ const routes = [
   ["GET", /^\/domains$/, "resend", () =>
     [200, { object: "list", data: [{ id: "fake-domain", name: "example.test", status: "verified" }] }]],
   ["GET", /^\/models$/, "ai", () => [200, { object: "list", data: state.script.models ?? DEFAULT_MODELS }]],
-  ["POST", /^\/chat\/completions$/, "ai", (body) => {
-    if (state.script.retired.includes(body?.model)) {
-      return [404, { error: { message: `The model \`${body.model}\` has been decommissioned.`, type: "invalid_request_error", code: "model_decommissioned" } }];
-    }
-    if (state.script.rateLimited.includes(body?.model)) {
-      return [429, { error: { message: `Rate limit reached for model \`${body.model}\`.`, type: "tokens", code: "rate_limit_exceeded" } }];
-    }
-    if (state.script.tooLarge.includes(body?.model) || state.script.tooLarge.includes("*")) {
-      return [413, { error: { message: `Request too large for model \`${body.model}\` on tokens per minute (TPM).`, type: "tokens", code: "rate_limit_exceeded" } }];
-    }
-    if (state.script.cutOff.includes(body?.model)) {
-      return [200, {
-        id: `fake-chat-${RUN}-${++seq}`,
-        object: "chat.completion",
-        model: body?.model,
-        choices: [{ index: 0, message: { role: "assistant", content: "" }, finish_reason: "length" }],
-      }];
-    }
-    const content = state.script.replies.length ? state.script.replies.shift() : DEFAULT_REPLY;
-    return [200, {
-      id: `fake-chat-${RUN}-${++seq}`,
-      object: "chat.completion",
-      model: body?.model,
-      choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
-    }];
+  // The answer is chosen, from the script as it stands when it's asked for,
+  // before the hold, so one held past a reset never takes a later test's.
+  ["POST", /^\/chat\/completions$/, "ai", async (body) => {
+    const answer = completion(body);
+    if (state.script.aiDelayMs > 0) await sleep(state.script.aiDelayMs);
+    return answer;
   }],
-  ["POST", /^\/2010-04-01\/Accounts\/[^/]+\/Messages\.json$/, "twilio", (body) =>
-    String(body?.To ?? "").endsWith("0000")
+  ["POST", /^\/2010-04-01\/Accounts\/[^/]+\/Messages\.json$/, "twilio", async (body) => {
+    if (state.script.smsDelayMs > 0) await sleep(state.script.smsDelayMs);
+    return String(body?.To ?? "").endsWith("0000")
       ? [400, { code: 21211, message: "The 'To' number is not a valid phone number." }]
-      : [201, { sid: `SMfake${RUN}${++seq}`, status: "queued", to: body?.To }]],
+      : [201, { sid: `SMfake${RUN}${++seq}`, status: "queued", to: body?.To }];
+  }],
   // head(): GET ?url=<address>, and list(): GET ?prefix=&limit=&cursor=, on
   // the same path, told apart by the address a lookup always names.
   // The state is taken before the hold, so a lookup held past a reset only

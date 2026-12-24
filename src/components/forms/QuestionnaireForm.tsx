@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AssistContext } from "@/components/forms/AssistedTextarea";
+import SendLines from "@/components/forms/SendLines";
 import ThankYouHeading from "@/components/forms/ThankYouHeading";
+import { dropKept, keep, readKept, sendFor, type KeptSend } from "@/components/forms/kept";
 import ReferralField from "@/components/forms/questionnaire/ReferralField";
 import FieldRenderer from "@/components/forms/questionnaire/FieldRenderer";
 import { offeredAnswers, openingAnswers, type Answers } from "@/components/forms/questionnaire/saved-answers";
@@ -21,13 +23,17 @@ import {
 } from "@/lib/questionnaire-bundles";
 import { serviceNoun } from "@/lib/project-name";
 import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
+import { ANSWER_MAX, tooLongLine } from "@/lib/answer-limit";
 import { PLAN_PDF_ROUTE, planPdfFor } from "@/lib/plan-pdfs";
+import { postForFile, postForm } from "@/lib/post-json";
 import { thankYouCalls } from "@/lib/project-links";
+import { tooLongAnswer } from "@/lib/questionnaire-input";
 import { referralDetailPrompt } from "@/lib/referral";
 import { isRecordId } from "@/lib/record-id";
 import type { SiteSettings } from "@/lib/types";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
+import { halfTyped } from "@/components/ui/fields/DateField";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
 // Three of the four Square call URLs (post-questionnaire wrap-up needs
@@ -65,12 +71,11 @@ function siblingKeysOf(value: unknown): SiblingKeys {
   return keys;
 }
 
-// A preview the plan PDF route refused, with its reason when it gave one.
-class PreviewProblem extends Error {
-  constructor(readonly reason: string | null) {
-    super(reason ?? "PDF preview failed");
-  }
-}
+// How long a PDF's address lasts once it's done with, so the tab or the
+// download that was given it has time to read it.
+const PDF_KEPT_MS = 60_000;
+
+const releaseLater = (url: string) => setTimeout(() => URL.revokeObjectURL(url), PDF_KEPT_MS);
 
 export default function QuestionnaireForm({
   questionnaire,
@@ -110,6 +115,9 @@ export default function QuestionnaireForm({
   const draftScope = project ? `${questionnaire.slug}:${project}` : questionnaire.slug;
   const draftKey = `questionnaire-draft-${draftScope}`;
   const prefilledKey = `questionnaire-prefilled-${draftScope}`;
+  // The last send's id and answers (kept.ts), beside the draft.
+  const sendKey = `questionnaire-send-${draftScope}`;
+  const lastSend = useRef<KeptSend | null>(null);
   // What the link and the project give, without a choice this form doesn't offer.
   const [given] = useState<Answers>(() => offeredAnswers(prefill ?? {}, questionnaire));
   const [state, setState] = useState<Answers>(given);
@@ -131,9 +139,14 @@ export default function QuestionnaireForm({
   // Whether the confirmation email went out with the plan PDF attached.
   const [planEmailed, setPlanEmailed] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // How many sends have failed (SendLines).
+  const [failed, setFailed] = useState(0);
   const [hydrated, setHydrated] = useState(false);
   const [pdfDownloading, setPdfDownloading] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
+  // The last preview's address, and the answers it was made from: its link
+  // shows only while those are the form's.
+  const [preview, setPreview] = useState<{ url: string; of: Answers } | null>(null);
   // Displayed beneath the Download / Preview buttons on the success
   // screen when a PDF generation attempt fails. Separate from the form's
   // primary `errorMsg` so a post-submit PDF hiccup doesn't overwrite
@@ -172,37 +185,31 @@ export default function QuestionnaireForm({
   // the service's draft is then removed, so no other project's form takes it
   // too.
   useEffect(() => {
-    try {
-      const read = (key: string) => JSON.parse(window.localStorage.getItem(key) || "null") as Answers | null;
-      let draft = read(draftKey);
-      const before = draft && read(prefilledKey);
-      if (!draft && project) {
-        const older = read(`questionnaire-draft-${questionnaire.slug}`);
-        if (older && sameEmail(older.email, given.email)) {
-          draft = older;
-          window.localStorage.removeItem(`questionnaire-draft-${questionnaire.slug}`);
-          window.localStorage.removeItem(`questionnaire-prefilled-${questionnaire.slug}`);
-        }
+    let draft = readKept<Answers>("local", draftKey);
+    const before = draft && readKept<Answers>("local", prefilledKey);
+    if (!draft && project) {
+      const older = readKept<Answers>("local", `questionnaire-draft-${questionnaire.slug}`);
+      if (older && sameEmail(older.email, given.email)) {
+        draft = older;
+        dropKept("local", ...["draft", "prefilled", "send"].map((part) => `questionnaire-${part}-${questionnaire.slug}`));
       }
-      if (draft) {
-        // A booking's session's form leaves the package and "Related
-        // sessions" out, so a draft's answers to them (from the public form,
-        // or from before the session joined a booking) never steer it.
-        const opened = openingAnswers({
-          saved: offeredAnswers(draft, questionnaire),
-          prefilled: before,
-          prefill: given,
-          leaveOut: bookingForm ? BOOKING_FORM_OMITS : [],
-        });
-        prefilled.current = opened.prefilled;
-        // Mount-only localStorage hydration — state can't be seeded during SSR
-        // without a hydration mismatch, so the one-time post-mount set is the
-        // sanctioned pattern here.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        setState(opened.answers);
-      }
-    } catch {
-      // ignore
+    }
+    if (draft) {
+      // A booking's session's form leaves the package and "Related
+      // sessions" out, so a draft's answers to them (from the public form,
+      // or from before the session joined a booking) never steer it.
+      const opened = openingAnswers({
+        saved: offeredAnswers(draft, questionnaire),
+        prefilled: before,
+        prefill: given,
+        leaveOut: bookingForm ? BOOKING_FORM_OMITS : [],
+      });
+      prefilled.current = opened.prefilled;
+      // Mount-only localStorage hydration — state can't be seeded during SSR
+      // without a hydration mismatch, so the one-time post-mount set is the
+      // sanctioned pattern here.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setState(opened.answers);
     }
     setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -211,24 +218,24 @@ export default function QuestionnaireForm({
   // Debounced autosave to localStorage. The two entries are always saved
   // together, so the prefilled values are the ones these answers came from.
   useEffect(() => {
-    if (!hydrated) return;
+    // Sending clears the draft, so a save still waiting then is dropped.
+    if (!hydrated || status === "success") return;
     const t = setTimeout(() => {
-      try {
-        window.localStorage.setItem(draftKey, JSON.stringify(state));
-        window.localStorage.setItem(prefilledKey, JSON.stringify(prefilled.current));
-      } catch {
-        // ignore quota errors
-      }
+      keep("local", draftKey, state);
+      keep("local", prefilledKey, prefilled.current);
     }, 400);
     return () => clearTimeout(t);
-  }, [state, draftKey, prefilledKey, hydrated]);
+  }, [state, draftKey, prefilledKey, hydrated, status]);
 
   // Auto-default the "sunset session time" field once the date + venue are
   // known: ask /api/sun for the ideal golden-hour start at that venue (real
-  // sunset in the venue's own timezone, ~25 min before). Only fills an empty
-  // field while the field is actually shown, so a manual choice is never
-  // overwritten. Gated by the field's own showIf so it matches exactly when the
-  // question appears. Deduped by date+venue so it fires once per combination.
+  // sunset in the venue's own timezone, ~25 min before). Only fills a field the
+  // answers have no entry for, so a manual choice is never overwritten and a
+  // cleared time stays cleared, a draft's included. Never while a send is kept
+  // for this draft: the time would change its answers, and the same form sent
+  // again would go as another. Gated by the field's own showIf so it matches
+  // exactly when the question appears. Deduped by date+venue so it fires once
+  // per combination.
   const sunsetField = useMemo(
     () =>
       questionnaire.sections
@@ -244,9 +251,8 @@ export default function QuestionnaireForm({
     const venue = [state.receptionVenue, state.venueAddress, state.venueName]
       .filter((v): v is string => typeof v === "string" && v.trim().length >= 3)
       .at(0);
-    const current = state.sunsetTime;
-    if (!date || !venue || (typeof current === "string" && current.trim()))
-      return;
+    const sendKept = () => !!(lastSend.current ?? readKept<KeptSend>("local", sendKey));
+    if (!date || !venue || state.sunsetTime !== undefined || sendKept()) return;
 
     const key = `${date}|${venue}`;
     if (lastSunKey.current === key) return; // already resolved this combination
@@ -262,13 +268,12 @@ export default function QuestionnaireForm({
           signal: controller.signal,
         });
         const data = await res.json().catch(() => null);
-        if (data?.sessionTime) {
+        // Sent while the request was in flight: the answers stay as they went.
+        if (data?.sessionTime && !sendKept()) {
           // Functional update so we never clobber a value the client typed
           // while the request was in flight.
           setState((prev) =>
-            typeof prev.sunsetTime === "string" && prev.sunsetTime.trim()
-              ? prev
-              : { ...prev, sunsetTime: data.sessionTime as string },
+            prev.sunsetTime === undefined ? { ...prev, sunsetTime: data.sessionTime as string } : prev,
           );
         }
       } catch {
@@ -283,6 +288,7 @@ export default function QuestionnaireForm({
     hydrated,
     sunsetField,
     state,
+    sendKey,
   ]);
 
   // Sections can be hidden by their own showIf clause (e.g. "Reception"
@@ -316,6 +322,16 @@ export default function QuestionnaireForm({
     setState((prev) => ({ ...prev, [id]: value }));
   }
 
+  // A date half typed in this section: its box takes the focus and says so.
+  // The box goes with its section, so no step leaves one on it.
+  function stoppedByDate(): boolean {
+    const stopped = visibleFields.some(
+      (f) => f.type === "date" && halfTyped(document.getElementById(f.id), (state[f.id] as string) || ""),
+    );
+    if (stopped) setErrorMsg(null);
+    return stopped;
+  }
+
   function validateCurrentSection(): string | null {
     for (const f of visibleFields) {
       if (!f.required) continue;
@@ -324,16 +340,34 @@ export default function QuestionnaireForm({
         return `Please answer: ${f.label}`;
       }
     }
-    return null;
+    const long = visibleFields.find(({ id }) => typeof state[id] === "string" && state[id].length > ANSWER_MAX);
+    return long ? tooLongLine(long.label) : null;
+  }
+
+  // The answers as they're posted: only questions the form shows, since the
+  // server checks the same way and won't ask for one left out here.
+  function shownAnswers(): Answers {
+    const shown: Answers = {};
+    for (const sec of visibleSections) {
+      for (const f of sec.fields) {
+        if (!evaluateShowIf(f.showIf, state)) continue;
+        const v = state[f.id];
+        if (isAnswerEmpty(f.type, v)) continue;
+        shown[f.id] = v as Value;
+      }
+    }
+    return shown;
+  }
+
+  function stop(line: string) {
+    setErrorMsg(line);
+    setStatus("error");
   }
 
   function next() {
+    if (stoppedByDate()) return;
     const err = validateCurrentSection();
-    if (err) {
-      setErrorMsg(err);
-      setStatus("error");
-      return;
-    }
+    if (err) return stop(err);
     setErrorMsg(null);
     setStatus("idle");
     setSectionIndex((i) => Math.min(i + 1, visibleSections.length - 1));
@@ -341,6 +375,7 @@ export default function QuestionnaireForm({
   }
 
   function prev() {
+    if (stoppedByDate()) return;
     setErrorMsg(null);
     setStatus("idle");
     setSectionIndex((i) => Math.max(i - 1, 0));
@@ -348,25 +383,8 @@ export default function QuestionnaireForm({
   }
 
   async function submit() {
-    const err = validateCurrentSection();
-    if (err) {
-      setErrorMsg(err);
-      setStatus("error");
-      return;
-    }
-
-    // Strip hidden fields (and fields from hidden sections) from the
-    // payload before sending — the server validates the same way, so
-    // anything omitted here won't be required there either.
-    const payload: Record<string, Value> = {};
-    for (const sec of visibleSections) {
-      for (const f of sec.fields) {
-        if (!evaluateShowIf(f.showIf, state)) continue;
-        const v = state[f.id];
-        if (isAnswerEmpty(f.type, v)) continue;
-        payload[f.id] = v as Value;
-      }
-    }
+    if (stoppedByDate()) return;
+    const payload = shownAnswers();
     // `referralOther` isn't declared in the questionnaire schema: it's the
     // companion input shown when the chosen source asks which group, venue or
     // vendor (or "Other"). It goes in the payload when present so the owner
@@ -378,52 +396,47 @@ export default function QuestionnaireForm({
     ) {
       payload.referralOther = state.referralOther;
     }
+    const err = validateCurrentSection() ?? tooLongAnswer(questionnaire.slug, payload);
+    if (err) return stop(err);
 
     setStatus("submitting");
     setErrorMsg(null);
-    try {
-      const res = await fetch("/api/questionnaire", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          service: questionnaire.slug,
-          // Honeypot — keyed `hp_company` to match the route + the inquiry
-          // convention (previously sent as `company`, which the route ignored).
-          hp_company: state["hp_company"] || "",
-          answers: payload,
-          project: projectId,
-          key: formKey,
-          ...(bookingForm ? { bookingForm: true } : {}),
-        }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Something went wrong. Please try again.");
-      }
-      const data = (await res.json().catch(() => ({}))) as {
-        attachedToProject?: boolean;
-        applied?: boolean;
-        planEmailed?: boolean;
-        siblings?: unknown;
-        booking?: boolean;
-      };
-      setAttached(!!data.attachedToProject);
-      setWithJulian(data.applied === false);
-      setSiblingKeys(siblingKeysOf(data.siblings));
-      setBookingSiblings(data.booking === true);
-      setPlanEmailed(data.planEmailed === true);
-      setSubmittedAnswers(payload);
-      setStatus("success");
-      try {
-        window.localStorage.removeItem(draftKey);
-        window.localStorage.removeItem(prefilledKey);
-      } catch {
-        // ignore
-      }
-    } catch (err) {
-      setStatus("error");
-      setErrorMsg(err instanceof Error ? err.message : "Unknown error");
+    lastSend.current = sendFor(lastSend.current ?? readKept<KeptSend>("local", sendKey), payload);
+    // The draft is kept with the id, before the post goes out: a reload then
+    // sends these very answers under it, the ones typed just now included.
+    keep("local", draftKey, state);
+    keep("local", prefilledKey, prefilled.current);
+    keep("local", sendKey, lastSend.current);
+    const sent = await postForm("/api/questionnaire", {
+      service: questionnaire.slug,
+      // The honeypot, under the name the route reads.
+      hp_company: state["hp_company"] || "",
+      answers: payload,
+      project: projectId,
+      key: formKey,
+      sendId: lastSend.current.id,
+      ...(bookingForm ? { bookingForm: true } : {}),
+    });
+    if (!sent.ok) {
+      stop(sent.error);
+      setFailed((n) => n + 1);
+      return;
     }
+    const data = sent.json as {
+      attachedToProject?: boolean;
+      applied?: boolean;
+      planEmailed?: boolean;
+      siblings?: unknown;
+      booking?: boolean;
+    };
+    setAttached(!!data.attachedToProject);
+    setWithJulian(data.applied === false);
+    setSiblingKeys(siblingKeysOf(data.siblings));
+    setBookingSiblings(data.booking === true);
+    setPlanEmailed(data.planEmailed === true);
+    setSubmittedAnswers(payload);
+    setStatus("success");
+    dropKept("local", draftKey, prefilledKey, sendKey);
   }
 
   // The questionnaire's plan PDF (its label and filename), when it has one.
@@ -431,116 +444,74 @@ export default function QuestionnaireForm({
   // one for Preview and Download, from the answers, the form's link (which
   // tells a booking's session's keyed form) and whether the form is that one.
   const pdfPlan = planPdfFor(questionnaire.slug);
-  const planPdfBody = useCallback(
-    (answers: Record<string, Value>) => ({
-      service: questionnaire.slug,
-      answers,
-      project: projectId,
-      key: formKey,
-      ...(bookingForm ? { bookingForm: true } : {}),
-    }),
-    [questionnaire.slug, projectId, formKey, bookingForm],
-  );
+  const planPdfBody = (answers: Answers) => ({
+    service: questionnaire.slug,
+    answers,
+    project: projectId,
+    key: formKey,
+    ...(bookingForm ? { bookingForm: true } : {}),
+  });
 
   // Cross-prefill into bundle siblings is computed in the success block below
   // (see `src/lib/questionnaire-bundles.ts`).
 
+  useEffect(() => {
+    if (preview) return () => void releaseLater(preview.url);
+  }, [preview]);
+
   // Mid-form PDF preview. Validates required fields across every visible
   // section (not just the current one, so clients don't get a half-empty
-  // plan), then opens the rendered PDF in a new tab. Read-only: no state
-  // change, no submission, and the plan PDF route stores nothing and sends
-  // no email.
-  const previewPdf = useCallback(async () => {
-    if (!pdfPlan) return;
+  // plan), then shows a link to the rendered PDF: a tab opened after the wait
+  // would be a pop-up the browser blocks. Read-only: no submission, and the
+  // plan PDF route stores nothing and sends no email.
+  async function previewPdf() {
+    if (!pdfPlan || stoppedByDate()) return;
     const missing = missingRequired(questionnaire, state);
     if (missing) {
       // Jump to the offending section and surface the message.
       const targetIdx = visibleSections.indexOf(missing.section);
       if (targetIdx !== -1) setSectionIndex(targetIdx);
-      setErrorMsg(`Please answer: ${missing.field.label}`);
-      setStatus("error");
+      stop(`Please answer: ${missing.field.label}`);
       if (typeof window !== "undefined") {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
       return;
     }
-    // Build the same payload submit() would, but without side effects.
-    const payload: Record<string, Value> = {};
-    for (const sec of visibleSections) {
-      for (const f of sec.fields) {
-        if (!evaluateShowIf(f.showIf, state)) continue;
-        const v = state[f.id];
-        if (isAnswerEmpty(f.type, v)) continue;
-        payload[f.id] = v as Value;
-      }
-    }
+    const answers = shownAnswers();
+    const err = tooLongAnswer(questionnaire.slug, answers);
+    if (err) return stop(err);
 
+    setErrorMsg(null);
+    setPreview(null);
     setPreviewLoading(true);
-    try {
-      const res = await fetch(PLAN_PDF_ROUTE, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(planPdfBody(payload)),
-      });
-      if (!res.ok) {
-        // The route's own reason (an answer that's too long, say), when it
-        // gives one; otherwise the general message below.
-        const problem = (await res.json().catch(() => null)) as { error?: unknown } | null;
-        throw new PreviewProblem(typeof problem?.error === "string" ? problem.error : null);
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank", "noopener,noreferrer");
-      // Keep the blob alive briefly so the new tab has time to load it.
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (err) {
-      console.error("PDF preview error:", err);
-      setErrorMsg(
-        err instanceof PreviewProblem && err.reason ? err.reason : "Couldn't generate the preview. Try again.",
-      );
-      setStatus("error");
-    } finally {
-      setPreviewLoading(false);
-    }
-  }, [visibleSections, state, pdfPlan, questionnaire, planPdfBody]);
+    const made = await postForFile(PLAN_PDF_ROUTE, planPdfBody(answers), {
+      fallback: "Couldn't generate the preview. Try again.",
+      visitorWords: true,
+    });
+    setPreviewLoading(false);
+    if (made.ok) setPreview({ url: URL.createObjectURL(made.file), of: state });
+    else stop(made.error);
+  }
 
-  const downloadPdf = useCallback(async () => {
+  async function downloadPdf() {
     if (!submittedAnswers || !pdfPlan) return;
     setPdfDownloading(true);
     // Clear any previous error message so a fresh attempt starts with a
     // clean slate. The surfaced error below replaces whatever was there.
     setPdfErrorMsg(null);
-    try {
-      const res = await fetch(PLAN_PDF_ROUTE, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(planPdfBody(submittedAnswers)),
-      });
-      if (!res.ok) {
-        // Attempt to parse the JSON envelope (`{ error }`) for a
-        // server-supplied message; fall back to a generic line if the
-        // body isn't JSON or the key is missing.
-        const payload = await res.json().catch(() => null);
-        throw new Error(payload?.error ?? "PDF generation failed");
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = pdfPlan.filename;
-      link.click();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      console.error("PDF download error:", err);
-      setPdfErrorMsg(
-        err instanceof Error && err.message
-          ? err.message
-          : "Couldn't generate the PDF. Please try again, or reply to the confirmation email and I'll send it over.",
-      );
-    } finally {
-      setPdfDownloading(false);
-    }
-  }, [pdfPlan, planPdfBody, submittedAnswers]);
+    const made = await postForFile(PLAN_PDF_ROUTE, planPdfBody(submittedAnswers), {
+      fallback:
+        "Couldn't generate the PDF. Please try again, or reply to the confirmation email and I'll send it over.",
+      visitorWords: true,
+    });
+    setPdfDownloading(false);
+    if (!made.ok) return setPdfErrorMsg(made.error);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(made.file);
+    link.download = pdfPlan.filename;
+    link.click();
+    releaseLater(link.href);
+  }
 
   if (status === "success") {
     const [firstCall, ...otherCalls] = thankYouCalls(questionnaire.slug, calls);
@@ -763,15 +734,12 @@ export default function QuestionnaireForm({
         })}
       </div>
 
-      {/* aria-live so the error announces when it changes — the user
-          doesn't need to tab back to find out why submit was blocked. */}
-      <div
-        role="alert"
-        aria-live="polite"
-        className="mt-6 text-sm text-danger min-h-[1.25rem]"
-      >
-        {errorMsg || null}
-      </div>
+      <SendLines
+        error={errorMsg}
+        sending={status === "submitting"}
+        failed={failed}
+        className="mt-6 min-h-[1.25rem]"
+      />
 
       <div className="mt-10 flex gap-3 flex-wrap">
         {!isFirst && (
@@ -802,12 +770,28 @@ export default function QuestionnaireForm({
             disabled={status === "submitting"}
             loading={previewLoading}
             loadingLabel="Generating preview…"
-            title={`Open a PDF preview of your ${pdfPlan.label} in a new tab`}
           >
             Preview my plan (PDF)
           </Button>
         )}
       </div>
+      {isLast && pdfPlan && (
+        <p role="status" className="mt-4 text-sm">
+          {preview?.of === state && (
+            <>
+              Your preview is ready.{" "}
+              <a
+                href={preview.url}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-4 hover:text-accent"
+              >
+                Open the PDF
+              </a>
+            </>
+          )}
+        </p>
+      )}
 
       {hydrated && (
         <p className="mt-6 text-xs text-muted">

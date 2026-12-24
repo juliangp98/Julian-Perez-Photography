@@ -138,14 +138,15 @@ export async function getPostBySlug(slug: string): Promise<JournalPost | null> {
   return null;
 }
 
-// Drives `generateStaticParams` for /journal/[slug]. On a fresh clone
+// Each published post's slug and date: `generateStaticParams` for
+// /journal/[slug] takes the slugs, and the sitemap both. On a fresh clone
 // this returns [] so the build doesn't try to prerender anything — the
 // route still exists and renders on demand once Julian publishes.
-export async function getPostSlugs(): Promise<string[]> {
+export async function getPostSlugs(): Promise<{ slug: string; publishedAt: string }[]> {
   if (!isSanityConfigured()) return [];
   try {
-    return await sanityClient.fetch<string[]>(
-      `*[${PUBLISHED_POST}].slug.current`,
+    return await sanityClient.fetch<{ slug: string; publishedAt: string }[]>(
+      `*[${PUBLISHED_POST}] { "slug": slug.current, publishedAt }`,
       {},
       {
         next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] },

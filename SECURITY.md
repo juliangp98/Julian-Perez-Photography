@@ -436,7 +436,13 @@ suspected of being exposed, and as part of a quarterly audit.
       posts answers without the link is told only that Julian will add them,
       whether they were held, filled an empty project or started a new one, so
       the answer never says whether the address has a project; a held set's
-      confirmation carries no PDF and stays off the thread.
+      confirmation carries no PDF and stays off the thread. The same answers
+      sent again without the link get the same words, and only the owner's
+      alert says they were there already.
+- [ ] What the inquiry form keeps stays in the visitor's own tab
+      (`sessionStorage`), gone with the tab or once it's sent, since the
+      browser may be shared: the answers and the send id, never the link's
+      key or the honeypot.
 - [ ] The email drafter's examples come from other clients' mail, so
       nothing naming one may reach a prompt or the Content page: every
       example goes through `redactForStyle()`
@@ -484,10 +490,11 @@ suspected of being exposed, and as part of a quarterly audit.
       the portal's post read at most 640 KB and 256 KB (`maxBytes`), and a
       link whose address the allowlist would drop is refused with a 422
       naming its words, nothing saved or sent. No page sets HTML with
-      `dangerouslySetInnerHTML` except around JSON-LD
-      (`style-system.spec.ts` fails on any other): stored writing is drawn
-      by `RichText` as React elements, which checks every tag and href
-      again (`parseRich`, `isSafeHref`). On the site, every link that isn't
+      `dangerouslySetInnerHTML` except `src/components/JsonLd.tsx`, which
+      writes every `<` in the structured data as its code, so no text can
+      close the tag (`style-system.spec.ts` fails on any other): stored
+      writing is drawn by `RichText` as React elements, which checks every
+      tag and href again (`parseRich`, `isSafeHref`). On the site, every link that isn't
       the site's own shows its host after its words (an email or phone link
       its address or number), whoever wrote it, unless the words already
       say it, so a link can't pass as something it isn't; the owner's alerts
@@ -878,7 +885,10 @@ suspected of being exposed, and as part of a quarterly audit.
 
 - [ ] Twilio Console → **Account Settings** → 2FA enabled.
 - [ ] Messaging Service → **Geo-Permissions** — restrict to the United
-      States unless the business starts serving internationally.
+      States and Canada. The site texts no other number
+      (`textableNumber` in `src/lib/sms.ts`), and its logs and errors say
+      that a text wasn't sent, never to whom, what it said, or Twilio's own
+      words, which can repeat the number.
 - [ ] **Spend cap** configured at Account Settings → Usage Triggers — alert
       and/or auto-suspend at a low monthly ceiling (e.g. $20).
 - [ ] Rotate `TWILIO_AUTH_TOKEN` if it has ever been shared, including via
@@ -933,7 +943,9 @@ suspected of being exposed, and as part of a quarterly audit.
       separate test Supabase project, never production. These keys live
       nowhere else: not in the repo, not in Vercel. CI points every other
       provider at the fake server, so nothing production-critical lives
-      here.
+      here. A pull request from a fork or Dependabot never gets them, even
+      once someone else updates its branch: its run skips the tests that need
+      the store and says so.
 
 ## Ongoing hygiene
 

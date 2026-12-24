@@ -26,6 +26,7 @@ export default function UploadButton({
   variant = "secondary",
   size = "md",
   disabled,
+  ready,
   onStart,
   onUploaded,
   onError,
@@ -35,6 +36,8 @@ export default function UploadButton({
   variant?: ButtonVariant;
   size?: ButtonSize;
   disabled?: boolean;
+  // Asked when the button is pressed; false keeps the file picker shut.
+  ready?: () => boolean;
   onStart?: () => void;
   // Links the stored file to its project. A throw counts as a failed upload.
   onUploaded: (file: { url: string; name: string }) => Promise<void>;
@@ -82,7 +85,9 @@ export default function UploadButton({
       <Button
         variant={variant}
         size={size}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => {
+          if (!ready || ready()) inputRef.current?.click();
+        }}
         disabled={disabled}
         loading={uploading}
         loadingLabel="Uploading…"

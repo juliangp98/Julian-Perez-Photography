@@ -2,8 +2,9 @@
 // with each query evaluated over the posts given as JSON rather than sent to
 // Sanity, which the suite has none of. An answer is kept and given again, as
 // Next keeps one, so what a page reads two hours later is what was kept.
-// Prints what each read found, by slug, and how long each read of a post's
-// address may be kept. Run with node --import tsx.
+// Prints what each read found, by slug, how long each read of a post's address
+// may be kept, and the pages the sitemap gives a date. Run with node --import
+// tsx.
 
 async function main() {
   // Before the client is imported, so the queries take the site as configured.
@@ -12,6 +13,7 @@ async function main() {
   const { evaluate, parse } = await import("groq-js");
   const { sanityClient } = await import("../../../src/sanity/client");
   const queries = await import("../../../src/sanity/queries");
+  const { default: sitemap } = await import("../../../src/app/sitemap");
 
   const dataset: unknown[] = JSON.parse(process.argv[2]);
   const answers = new Map<string, unknown>();
@@ -43,9 +45,10 @@ async function main() {
   const now = await open();
   const lists = {
     listed: (await queries.getAllPosts()).map((p) => p.slug),
-    addresses: await queries.getPostSlugs(),
+    addresses: (await queries.getPostSlugs()).map((p) => [p.slug, p.publishedAt]),
     featured: (await queries.getFeaturedPostFromSanity())?.slug ?? null,
     related: (await queries.getRelatedPosts("another")).map((p) => p.slug),
+    dated: (await sitemap()).filter((page) => page.lastModified),
   };
   const clock = Date.now;
   Date.now = () => clock() + 2 * 3_600_000;

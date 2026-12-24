@@ -6,10 +6,12 @@ import "react-day-picker/style.css";
 import Field, { controlClass, describedBy } from "./Field";
 import { maskDate, displayToIso, isoToDisplay, isoFromDate } from "@/lib/field-format";
 
-// Date entry that types as `MM/DD/YYYY` (auto-slashes, auto-advances) and opens
-// a site-styled react-day-picker calendar (a callout-card popover, the selected
-// day ringed in the brand accent). The stored `value` is ISO `yyyy-MM-dd`; a
-// hidden `name` input carries it for FormData-based forms.
+// Date entry that types as `MM/DD/YYYY` (slashes typed by hand stay, digits
+// alone get them; `6/7/2027`, `2027-06-07` and `June 7, 2027` all count, and
+// read `06/07/2027` once the box is left) and opens a site-styled
+// react-day-picker calendar (a callout-card popover, the selected day ringed
+// in the brand accent). The stored `value` is ISO `yyyy-MM-dd`; a hidden
+// `name` input carries it for FormData-based forms.
 
 // Map react-day-picker's theme variables onto the site palette: the selected
 // day is ringed in --accent, today's number is --accent, hover/range tint is a
@@ -21,11 +23,11 @@ const CALENDAR_THEME = {
 } as React.CSSProperties;
 
 // Whether a date box holds text that isn't a date yet. A DateField reads as
-// empty until it is one, so without this a slip while typing would clear the
-// saved day. The box says what's wrong once it's left, so it's left and
-// focused again.
-export function halfTyped(form: HTMLFormElement, id: string, value: string): boolean {
-  const box = form.elements.namedItem(id);
+// empty until it is one, so without this a slip while typing would send no
+// date, or clear the saved one. `box` is the field's input, found by its id,
+// since not every form draws a <form>. The box says what's wrong once it's
+// left, so it's left and focused again.
+export function halfTyped(box: HTMLElement | null, value: string): boolean {
   if (value || !(box instanceof HTMLInputElement) || !box.value.trim()) return false;
   box.blur();
   box.focus();
@@ -96,12 +98,18 @@ export default function DateField({
   const invalidTyped =
     touched && display.trim() !== "" && !displayToIso(display);
   const shownError =
-    error || (invalidTyped ? "Enter a valid date as MM/DD/YYYY." : undefined);
+    error || (invalidTyped ? "Enter the full date, like 06/07/2027, or leave it blank." : undefined);
 
   function onType(raw: string) {
-    const masked = maskDate(raw);
+    const masked = maskDate(raw, display);
     setDisplay(masked);
     onChange(displayToIso(masked)); // "" while incomplete
+  }
+
+  function onLeave() {
+    const iso = displayToIso(display);
+    if (iso) setDisplay(isoToDisplay(iso));
+    setTouched(true);
   }
 
   function pick(date: Date | undefined) {
@@ -123,7 +131,7 @@ export default function DateField({
           inputMode="numeric"
           value={display}
           onChange={(e) => onType(e.target.value)}
-          onBlur={() => setTouched(true)}
+          onBlur={onLeave}
           placeholder={placeholder}
           autoComplete="off"
           aria-invalid={shownError ? true : undefined}

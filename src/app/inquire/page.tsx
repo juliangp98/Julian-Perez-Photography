@@ -90,7 +90,10 @@ export default async function InquirePage({
           />
         </aside>
         <div className="mt-8 lg:mt-0 lg:order-1 lg:col-span-2">
+          {/* One form per link: another one opens afresh, with what the tab
+              kept and what that link fills in. */}
           <InquiryForm
+            key={JSON.stringify([sp.project, sp.service, sp.bundle])}
             defaultService={sp.service}
             bundle={bundle}
             discoveryCall={settings.calls.discoveryCall}

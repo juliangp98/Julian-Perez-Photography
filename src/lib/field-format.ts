@@ -3,27 +3,54 @@
 // sentence, plus the human-readable date formatters used in UI and emails.
 // Pure functions, safe on client and server.
 
-// ── Phone ──
+// What's typed is never rewritten under the cursor: the two masks below only
+// add punctuation as the end of the value grows, and leave a deletion, or an
+// edit in the middle, as it was typed (`before` is the box's value until now).
+// The fields tidy the rest once the box is left, and only when it was edited.
 
-// Progressive US/DMV display mask: digits → "(703) 555-1234". Formats partial
-// input live and ignores anything past 10 digits. A leading US country code
-// "1" is dropped so "+1 703…" and "1703…" both land correctly.
-export function formatPhone(raw: string): string {
-  let digits = raw.replace(/\D/g, "");
-  if (digits.length === 11 && digits.startsWith("1")) digits = digits.slice(1);
-  digits = digits.slice(0, 10);
-  const len = digits.length;
-  if (len === 0) return "";
-  if (len < 4) return `(${digits}`;
-  if (len < 7) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
-  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+// Whether `raw` is `before` with only something taken out.
+function isDeletion(raw: string, before: string): boolean {
+  if (raw.length >= before.length) return false;
+  let same = 0;
+  while (same < raw.length && raw[same] === before[same]) same++;
+  return before.endsWith(raw.slice(same));
 }
 
-// A phone is "complete enough" when it has exactly 10 digits (or 11 with a
-// leading 1) — used to flag a too-short number on blur.
+// ── Phone ──
+
+// A US number as it's typed: "7035551234" → "(703) 555-1234", a leading
+// country code 1 dropped once it's whole. A number starting with + stays as
+// typed, and so does anything a US number can't be: words, an extension, a
+// digit too many.
+export function formatPhone(raw: string, before = ""): string {
+  if (/[^\d\s().-]/.test(raw)) return raw;
+  let digits = raw.replace(/\D/g, "");
+  if (!digits) return "";
+  // Digits alone over another number are a new one, typed or filled in whole.
+  if (!raw.startsWith(before) && (raw !== digits || isDeletion(raw, before))) return raw;
+  if (digits.length === 11 && digits.startsWith("1")) digits = digits.slice(1);
+  const len = digits.length;
+  if (len > 10) return raw;
+  if (len < 4) return `(${digits}`;
+  if (len < 7) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+  const masked = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  // A space after a whole number may be the start of an extension.
+  return len === 10 && raw.startsWith(masked) ? raw : masked;
+}
+
+// Whether a phone number is whole: 10 US digits (or 11 with the leading 1),
+// or, starting with +, the 8 to 15 a number anywhere has. Only words about it
+// hang on this; an incomplete one is still sent and saved.
 export function isCompletePhone(raw: string): boolean {
   const digits = raw.replace(/\D/g, "");
+  if (raw.trim().startsWith("+")) return digits.length >= 8 && digits.length <= 15;
   return digits.length === 10 || (digits.length === 11 && digits.startsWith("1"));
+}
+
+// A number once its box is left. An edit in the middle leaves its punctuation
+// as typed, so a whole US number is written out again here.
+export function tidyPhone(typed: string): string {
+  return (isCompletePhone(typed) ? formatPhone(typed) : typed).trim();
 }
 
 // ── Lists ──
@@ -91,53 +118,57 @@ export function suggestEmailFix(email: string): string | null {
 
 // ── Budget ──
 
-// Prepend "$" if missing (used on each keystroke so the sign appears as you
-// type) — cursor-safe because it only ever inserts at the start.
-export function withDollar(raw: string): string {
-  const v = raw.trim();
-  if (!v) return "";
-  return v.startsWith("$") ? v : `$${v}`;
-}
-
-// Full pass for blur: leading "$" plus thousands commas on a plain number,
-// while a range ("$2,500 – $3,500") is left as typed (just the "$").
+// A budget once its box is left: a plain number gets its "$" and commas
+// ("3000" → "$3,000"). A range, words or a hedge ("2500 to 3500", "around
+// 3000", "Not sure") stay as typed.
 export function formatBudget(raw: string): string {
-  let v = raw.trim().replace(/^\$\s*/, "");
-  if (!v) return "";
-  const isRange = /[-–—]|\bto\b/i.test(v);
-  if (!isRange && /^\d[\d,]*$/.test(v)) {
-    v = Number(v.replace(/,/g, "")).toLocaleString("en-US");
-  }
-  return `$${v}`;
+  const text = raw.trim();
+  const plain = text.match(/^\$?\s*(\d[\d,]{0,14})(\.\d{1,2})?$/);
+  if (!plain) return text;
+  return `$${Number(plain[1].replace(/,/g, "")).toLocaleString("en-US")}${plain[2] ?? ""}`;
 }
 
 // ── Date ──
 
-// Mask a typed date to MM/DD/YYYY as digits arrive (auto-insert slashes,
-// auto-advance month→day→year). Caps at 8 digits.
-export function maskDate(raw: string): string {
-  const d = raw.replace(/\D/g, "").slice(0, 8);
-  if (d.length < 3) return d;
-  if (d.length < 5) return `${d.slice(0, 2)}/${d.slice(2)}`;
-  return `${d.slice(0, 2)}/${d.slice(2, 4)}/${d.slice(4)}`;
+// How many of the next digits are the month or the day: two when they make a
+// real one ("12", "06"), else one ("67" is a 6, then a 7).
+const partSize = (digits: string, max: number) =>
+  digits.startsWith("0") || Number(digits.slice(0, 2)) <= max ? 2 : 1;
+
+// A date as it's typed: slashes typed by hand stay, and digits alone get them
+// where the month and the day end ("06152027" → "06/15/2027", "672027" →
+// "6/7/2027"). After a 10, 11 or 12 the day takes two digits unless a slash
+// ends it sooner: "1152027" is January 15 as much as November 5, so it's left
+// unreadable rather than guessed. Anything else ("2027-06-07", "June 7, 2027")
+// is left alone.
+export function maskDate(raw: string, before = ""): string {
+  // A year typed first took slashes until its dash told it apart.
+  const yearFirst = raw.match(/^2\/0(\d)\/(\d)-$/);
+  if (yearFirst) return `20${yearFirst[1]}${yearFirst[2]}-`;
+  if (/[^\d/]/.test(raw) || isDeletion(raw, before)) return raw;
+  if (!raw.startsWith(before) && raw.includes("/")) return raw;
+  const parts = raw.split("/");
+  let rest = parts.pop() ?? "";
+  if (parts.some((part) => part.length > 2)) return raw;
+  while (parts.length < 2) {
+    const size = Number(parts[0]) >= 10 ? 2 : partSize(rest, parts.length === 0 ? 12 : 31);
+    if (rest.length <= size) break;
+    parts.push(rest.slice(0, size));
+    rest = rest.slice(size);
+  }
+  return [...parts, rest].join("/");
 }
 
-// MM/DD/YYYY (display) → ISO yyyy-MM-dd, or "" when incomplete/impossible.
+// What a date box holds as a calendar day, `yyyy-MM-dd`, or "" when it isn't
+// one: "6/7/2027" and "06-07-2027" (month first), digits alone, and what
+// eventDay reads ("2027-06-07", "June 7, 2027"). A year needs its four digits,
+// so "6/7/27" is never guessed at.
 export function displayToIso(display: string): string {
-  const m = display.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!m) return "";
-  const [, mm, dd, yyyy] = m;
-  const month = Number(mm);
-  const day = Number(dd);
-  const year = Number(yyyy);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return "";
-  const dt = new Date(year, month - 1, day);
-  // Reject impossible dates (02/31 etc.) — the Date constructor rolls them over.
-  if (dt.getMonth() !== month - 1 || dt.getDate() !== day) return "";
-  return `${yyyy}-${mm}-${dd}`;
+  const text = display.trim().replace(/^(\d{1,2}) ?[/. -] ?(\d{1,2}) ?[/. -] ?(\d{4})$/, "$1/$2/$3");
+  return eventDay(text) || eventDay(maskDate(text));
 }
 
-// ISO yyyy-MM-dd → MM/DD/YYYY display, or "" .
+// ISO yyyy-MM-dd → MM/DD/YYYY display, or "".
 export function isoToDisplay(iso: string): string {
   const m = (iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return "";
@@ -342,6 +373,26 @@ export function eventMonthYear(d?: string | null): { month: number | null; year:
   if (years.length !== 1) return null;
   const m = text.match(/^([a-z]+\.?),? \d{4}$/i);
   return { month: m ? monthNumber(m[1]) || null : null, year: +years[0] };
+}
+
+// The month and year a day was, written out ("September 2024"), from text that
+// names both ("Sept 2024", "2024-09-12", "September 12, 2024"). Null for
+// anything that doesn't: "3 days ago" is only true on the day it's written.
+export function monthYear(value: string): string | null {
+  const named = eventMonthYear(value);
+  if (!named?.month) return null;
+  const month = MONTH_NAMES[named.month - 1];
+  return `${month[0].toUpperCase()}${month.slice(1)} ${named.year}`;
+}
+
+// A time box's value on the clock: "16:30" reads "4:30 PM". The hour needs its
+// two digits, since a typed "4:30" may mean the afternoon. Anything that isn't
+// a full 24-hour time ("around 4", "4:30 PM") comes back as written.
+export function formatClock(value: string): string {
+  const m = value.trim().match(/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/);
+  if (!m) return value;
+  const hour = Number(m[1]);
+  return `${hour % 12 || 12}:${m[2]} ${hour < 12 ? "AM" : "PM"}`;
 }
 
 // A calendar day moved by whole days or months, `yyyy-MM-dd` in and out.

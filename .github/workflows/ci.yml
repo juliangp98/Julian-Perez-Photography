@@ -56,11 +56,30 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5]
     env:
-      # Store-backed specs run when the test Supabase project's keys are set as
-      # repository secrets; without them those specs skip.
-      TEST_SUPABASE_URL: ${{ secrets.TEST_SUPABASE_URL }}
-      TEST_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.TEST_SUPABASE_SERVICE_ROLE_KEY }}
+      # The test Supabase project's keys, set as repository secrets. A missing
+      # one stops the job where it picks its spec files, before the build
+      # (tests/e2e/support/store-keys.ts).
+      #
+      # A fork's or Dependabot's pull request never gets them, and those two
+      # alone run without the store: they run code nobody has read yet, and the
+      # service key can do anything in the store. GitHub itself withholds
+      # secrets only from a run the fork or Dependabot caused, and one started
+      # by updating Dependabot's branch by hand is the updater's. So who opened
+      # the pull request counts as much as who caused the run, and the keys are
+      # blanked under the same condition that sets the switch. A job's env can't
+      # read its own values, so the condition is written on each line.
+      TEST_SUPABASE_URL: ${{ !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') && secrets.TEST_SUPABASE_URL || '' }}
+      TEST_SUPABASE_SERVICE_ROLE_KEY: ${{ !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') && secrets.TEST_SUPABASE_SERVICE_ROLE_KEY || '' }}
+      E2E_WITHOUT_STORE: ${{ (github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') && '1' || '' }}
     steps:
+      # Said once, by the first shard: a warning on the run and a line on its
+      # summary page.
+      - name: Say what this run leaves out
+        if: env.E2E_WITHOUT_STORE == '1' && matrix.shard == 1
+        run: |
+          words="A pull request from a fork or Dependabot never gets the test store's keys, so this run skips every test that needs the store. The whole suite runs on main after the merge."
+          echo "::warning title=Run without the test store::$words"
+          echo "$words" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -85,8 +104,9 @@ jobs:
           path: test-results/
           retention-days: 7
       # A green shard's JSON report, which the timings are refreshed from
-      # (scripts/e2e-shards.mjs --update).
-      - if: success()
+      # (scripts/e2e-shards.mjs --update). A run without the store says nothing
+      # about how long the files take.
+      - if: success() && env.E2E_WITHOUT_STORE != '1'
         uses: actions/upload-artifact@v4
         with:
           name: e2e-timings-${{ matrix.shard }}

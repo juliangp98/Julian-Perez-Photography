@@ -15,6 +15,7 @@ import SelectField from "@/components/ui/fields/SelectField";
 import { inputClass, labelClass } from "@/components/ui/fields/Field";
 import { VOICE_KINDS } from "@/lib/ai/voice-kinds";
 import { PASTED_MAX } from "@/lib/ai/voice-samples";
+import { postJson } from "@/lib/post-json";
 
 export type VoiceExample = { id: string; source: "sent" | "added"; text: string; from: string };
 export type VoiceGroup = { key: string; label: string; kept?: string; examples: VoiceExample[] };
@@ -23,19 +24,12 @@ type Report = { state: "ok" | "error"; text: string };
 const FAILED = "Couldn't save. Try again.";
 const TOP = "top";
 
-async function post(body: Record<string, unknown>): Promise<{ json: Record<string, unknown> } | Report> {
-  try {
-    const res = await fetch("/api/admin/voice", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.ok) return { json };
-    return { state: "error", text: typeof json.error === "string" ? json.error : FAILED };
-  } catch {
-    return { state: "error", text: FAILED };
-  }
+async function post(
+  body: Record<string, unknown>,
+  typed = true,
+): Promise<{ json: Record<string, unknown> } | Report> {
+  const sent = await postJson("/api/admin/voice", body, { fallback: FAILED, typed });
+  return sent.ok ? { json: sent.json } : { state: "error", text: sent.error };
 }
 
 export default function VoiceExamples({ learning, groups }: { learning: boolean; groups: VoiceGroup[] }) {
@@ -49,7 +43,7 @@ export default function VoiceExamples({ learning, groups }: { learning: boolean;
 
   async function toggle() {
     setBusy("learning");
-    const answer = await post({ action: "learning", on: !on });
+    const answer = await post({ action: "learning", on: !on }, false);
     setBusy("");
     if ("state" in answer) return setReport({ ...answer, at: TOP });
     setOn(!on);
@@ -68,7 +62,7 @@ export default function VoiceExamples({ learning, groups }: { learning: boolean;
         : "Stop learning from this email? It stays in the client's messages.";
     if (!window.confirm(question)) return;
     setBusy(id);
-    const answer = await post({ action: "remove", source, id });
+    const answer = await post({ action: "remove", source, id }, false);
     setBusy("");
     if ("state" in answer) return setReport({ ...answer, at: id });
     // The button goes with its email, so the focus moves to the kind it was

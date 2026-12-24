@@ -204,7 +204,10 @@ export type PortfolioCategory = {
 export type Testimonial = {
   author: string;
   rating: number; // 1–5
-  relativeTime: string; // free-form, e.g. "a month ago" or "2024"
+  // When it was left: a month and year ("September 2024"), or a day, which
+  // shows as its month and year. Anything else ("3 days ago", or nothing
+  // when the month isn't known) shows no date (monthYear in field-format.ts).
+  relativeTime: string;
   text: string;
   source?: string; // defaults to "Google"
 };

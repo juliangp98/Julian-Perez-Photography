@@ -2,11 +2,14 @@
 
 import { useState, type ReactNode } from "react";
 import Field, { controlClass, describedBy } from "./Field";
-import { formatPhone, isCompletePhone } from "@/lib/field-format";
+import { formatPhone, isCompletePhone, tidyPhone } from "@/lib/field-format";
 
-// Phone input that masks to "(703) 555-1234" as the user types. The stored
-// value is the formatted string; `normalizeE164` (sms.ts) strips it back to
-// digits server-side. Flags a too-short number on blur.
+// Phone input that masks a US number to "(703) 555-1234" as it's typed and
+// leaves any other as it is: a number starting with +, or one with an
+// extension. The value is the text in the box; `textableNumber` (sms.ts) reads
+// it server-side. A number that isn't whole is pointed out once the box is
+// left, and never stops a send or a save. A stored number changes only when
+// it's edited.
 export default function PhoneField({
   id,
   name,
@@ -31,11 +34,19 @@ export default function PhoneField({
   autoComplete?: string;
 }) {
   const [touched, setTouched] = useState(false);
+  const [edited, setEdited] = useState(false);
   const internalError =
     touched && value.trim() && !isCompletePhone(value)
-      ? "Enter a 10-digit phone number."
+      ? "Enter a 10-digit US number, or start with + for another country."
       : undefined;
   const shownError = error || internalError;
+
+  function onLeave(typed: string) {
+    setTouched(true);
+    const tidy = tidyPhone(typed);
+    if (edited && tidy !== typed) onChange(tidy);
+  }
+
   return (
     <Field id={id} label={label} required={required} help={help} error={shownError}>
       <input
@@ -44,8 +55,11 @@ export default function PhoneField({
         type="tel"
         inputMode="tel"
         value={value}
-        onChange={(e) => onChange(formatPhone(e.target.value))}
-        onBlur={() => setTouched(true)}
+        onChange={(e) => {
+          setEdited(true);
+          onChange(formatPhone(e.target.value, value));
+        }}
+        onBlur={(e) => onLeave(e.target.value)}
         placeholder={placeholder}
         autoComplete={autoComplete}
         aria-invalid={shownError ? true : undefined}

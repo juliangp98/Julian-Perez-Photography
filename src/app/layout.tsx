@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
-import Script from "next/script";
 import "./globals.css";
 import Nav from "@/components/marketing/Nav";
 import Footer from "@/components/marketing/Footer";
 import ConciergeWidget from "@/components/marketing/ConciergeWidget";
 import SiteAnalytics from "@/components/SiteAnalytics";
+import JsonLd from "@/components/JsonLd";
 import { getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { getSharePicture, siteOpenGraph } from "@/lib/page-metadata";
@@ -158,12 +158,7 @@ export default async function RootLayout({
       className={`${inter.variable} ${playfair.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <Script
-          id="ld-localbusiness"
-          type="application/ld+json"
-          strategy="beforeInteractive"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-        />
+        <JsonLd data={jsonLd} />
         <Nav />
         <main className="flex-1">{children}</main>
         <Footer />

@@ -66,6 +66,29 @@ test("a film that can't play stops a publish, one with no picture only warns, an
   expect(await said({ sourceKind: "youtube", youtubeId: "https://youtu.be/dQw4w9WgXcQ" })).toEqual([]);
 });
 
+test("a review's date asks for a month and year, and only warns about one the site can't show", async () => {
+  const said = async (relativeTime?: string) => {
+    const found = await validated({
+      _id: "siteSettings",
+      _type: "siteSettings",
+      testimonials: [{ _key: "a", author: "Casey Vale", rating: 5, text: "Lovely.", ...(relativeTime !== undefined && { relativeTime }) }],
+    });
+    return found.filter((m) => m.path[0] === "testimonials").map((m) => `${m.level} on ${String(m.path.at(-1))}: ${m.message}`);
+  };
+  const note = "warning on relativeTime: There's no month and year here, so the site shows no date for this review. Write them out, e.g. September 2024.";
+  for (const read of ["September 2024", "Sep 24, 2023"]) expect(await said(read), read).toEqual([]);
+  for (const unread of ["3 days ago", "a month ago"]) expect(await said(unread), unread).toEqual([note]);
+  expect(await said()).toEqual([expect.stringMatching(/^error on relativeTime: /)]);
+
+  type Entry = { name: string; fields?: Entry[]; of?: Entry[] };
+  const settings = (schema?.types as Entry[]).find((t) => t.name === "siteSettings")!;
+  const review = settings.fields!.find((f) => f.name === "testimonials")!.of![0];
+  expect(review.fields!.find((f) => f.name === "relativeTime")).toMatchObject({
+    title: "Date",
+    description: "Month and year, e.g. September 2024",
+  });
+});
+
 type StudioFieldOf = { name: string; title?: string; type: string; description?: string; placeholder?: string; fields?: StudioFieldOf[] };
 
 test("each bundle but First Year has its price and description in Site settings, with the code's in gray", () => {

@@ -6,108 +6,22 @@
 // the questionnaire confirmation email and downloadable from the
 // success screen.
 
+import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { formatClock } from "@/lib/field-format";
 import {
-  Document,
-  Page,
-  Text,
-  View,
-  StyleSheet,
-  Font,
-} from "@react-pdf/renderer";
-import path from "path";
-
-const fontsDir = path.join(process.cwd(), "public", "fonts");
-
-Font.register({
-  family: "Playfair",
-  fonts: [
-    { src: path.join(fontsDir, "PlayfairDisplay-Variable.ttf"), fontWeight: 400 },
-    { src: path.join(fontsDir, "PlayfairDisplay-Variable.ttf"), fontWeight: 700 },
-  ],
-});
-
-Font.register({
-  family: "Inter",
-  fonts: [
-    { src: path.join(fontsDir, "Inter-Variable.ttf"), fontWeight: 400 },
-    { src: path.join(fontsDir, "Inter-Variable.ttf"), fontWeight: 500 },
-  ],
-});
-
-const ACCENT = "#8a6e4b";
-const FOREGROUND = "#0e0e0e";
-const MUTED = "#6b6b6b";
+  a,
+  ACCENT,
+  aList,
+  coupleNames,
+  Field,
+  FOREGROUND,
+  PageFooter,
+  SectionHeader,
+  styles,
+  type Answers,
+} from "./parts";
 
 const s = StyleSheet.create({
-  page: {
-    fontFamily: "Inter",
-    fontSize: 10,
-    color: FOREGROUND,
-    paddingTop: 48,
-    paddingBottom: 48,
-    paddingHorizontal: 48,
-  },
-  coverPage: {
-    fontFamily: "Inter",
-    color: FOREGROUND,
-    paddingHorizontal: 48,
-    paddingVertical: 48,
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "center",
-  },
-  coverBrand: {
-    fontFamily: "Playfair",
-    fontSize: 18,
-    color: FOREGROUND,
-    marginBottom: 4,
-  },
-  coverRule: {
-    width: 60,
-    height: 2,
-    backgroundColor: ACCENT,
-    marginBottom: 48,
-  },
-  coverTitle: {
-    fontFamily: "Playfair",
-    fontSize: 32,
-    color: FOREGROUND,
-    marginBottom: 16,
-  },
-  coverMeta: {
-    fontSize: 12,
-    color: MUTED,
-    marginBottom: 6,
-    lineHeight: 1.5,
-  },
-  sectionHeader: {
-    fontFamily: "Playfair",
-    fontSize: 16,
-    color: FOREGROUND,
-    marginBottom: 4,
-  },
-  sectionRule: {
-    height: 1.5,
-    backgroundColor: ACCENT,
-    marginBottom: 16,
-    width: 40,
-  },
-  row: {
-    flexDirection: "row",
-    marginBottom: 6,
-  },
-  label: {
-    fontSize: 9,
-    color: MUTED,
-    width: 160,
-    flexShrink: 0,
-  },
-  value: {
-    fontSize: 10,
-    color: FOREGROUND,
-    flex: 1,
-    lineHeight: 1.5,
-  },
   paragraph: {
     fontSize: 10,
     color: FOREGROUND,
@@ -136,77 +50,14 @@ const s = StyleSheet.create({
     fontSize: 10,
     color: FOREGROUND,
   },
-  footer: {
-    position: "absolute",
-    bottom: 24,
-    left: 48,
-    right: 48,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    fontSize: 8,
-    color: MUTED,
-  },
-  footerText: { fontSize: 8, color: MUTED },
 });
-
-type Answers = Record<string, string | string[] | undefined>;
-
-function a(answers: Answers, key: string): string {
-  const v = answers[key];
-  if (v === undefined || v === null) return "";
-  return Array.isArray(v) ? v.join(", ") : String(v);
-}
-
-function aList(answers: Answers, key: string): string[] {
-  const v = answers[key];
-  if (!v) return [];
-  return Array.isArray(v) ? v : [];
-}
-
-function formatTime(t: string): string {
-  if (!t) return "";
-  const [h, m] = t.split(":");
-  const hour = parseInt(h, 10);
-  if (Number.isNaN(hour)) return t;
-  const ampm = hour >= 12 ? "PM" : "AM";
-  const h12 = hour === 0 ? 12 : hour > 12 ? hour - 12 : hour;
-  return `${h12}:${m} ${ampm}`;
-}
-
-function SectionHeader({ title }: { title: string }) {
-  return (
-    <View style={{ marginTop: 24 }}>
-      <Text style={s.sectionHeader}>{title}</Text>
-      <View style={s.sectionRule} />
-    </View>
-  );
-}
-
-function Field({ label, value }: { label: string; value: string }) {
-  if (!value) return null;
-  return (
-    <View style={s.row}>
-      <Text style={s.label}>{label}</Text>
-      <Text style={s.value}>{value}</Text>
-    </View>
-  );
-}
 
 function Paragraph({ label, value }: { label: string; value: string }) {
   if (!value) return null;
   return (
     <View style={{ marginBottom: 12 }}>
-      <Text style={s.label}>{label}</Text>
+      <Text style={styles.label}>{label}</Text>
       <Text style={[s.paragraph, { marginTop: 4 }]}>{value}</Text>
-    </View>
-  );
-}
-
-function PageFooter({ pageLabel }: { pageLabel: string }) {
-  return (
-    <View style={s.footer} fixed>
-      <Text style={s.footerText}>Julian Perez Photography · Wedding Films</Text>
-      <Text style={s.footerText}>{pageLabel}</Text>
     </View>
   );
 }
@@ -221,12 +72,7 @@ const AUDIO_OPTIONS = [
 ];
 
 export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
-  const coupleName = [
-    a(answers, "fullName"),
-    a(answers, "partnerFullName"),
-  ]
-    .filter(Boolean)
-    .join(" & ");
+  const coupleName = coupleNames(answers);
   const eventDate = a(answers, "eventDate");
   const venueName = a(answers, "venueName");
   const tier = a(answers, "package");
@@ -240,15 +86,15 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
   return (
     <Document>
       {/* Cover */}
-      <Page size="LETTER" style={s.coverPage}>
-        <Text style={s.coverBrand}>Julian Perez Photography</Text>
-        <View style={s.coverRule} />
-        <Text style={s.coverTitle}>{coupleName || "Wedding Films Plan"}</Text>
-        {eventDate && <Text style={s.coverMeta}>Wedding date: {eventDate}</Text>}
-        {venueName && <Text style={s.coverMeta}>Venue: {venueName}</Text>}
-        {tier && <Text style={s.coverMeta}>Coverage: {tier}</Text>}
+      <Page size="LETTER" style={styles.coverPage}>
+        <Text style={styles.coverBrand}>Julian Perez Photography</Text>
+        <View style={styles.coverRule} />
+        <Text style={styles.coverTitle}>{coupleName || "Wedding Films Plan"}</Text>
+        {eventDate && <Text style={styles.coverMeta}>Wedding date: {eventDate}</Text>}
+        {venueName && <Text style={styles.coverMeta}>Venue: {venueName}</Text>}
+        {tier && <Text style={styles.coverMeta}>Coverage: {tier}</Text>}
         <View style={{ marginTop: 32 }}>
-          <Text style={[s.coverMeta, { fontSize: 10 }]}>
+          <Text style={[styles.coverMeta, { fontSize: 10 }]}>
             Wedding Films planning summary, generated from your questionnaire
             answers. Bring this to the consult call so we can lock the lead-role
             decision, audio plan, and ceremony coverage strategy.
@@ -257,7 +103,7 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
       </Page>
 
       {/* Body */}
-      <Page size="LETTER" style={s.page}>
+      <Page size="LETTER" style={styles.page}>
         <SectionHeader title="Coverage overview" />
         <Field label="Couple" value={coupleName} />
         <Field label="Wedding date" value={eventDate} />
@@ -270,15 +116,15 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
         />
         <Field
           label="Getting ready start"
-          value={formatTime(a(answers, "gettingReadyTime"))}
+          value={formatClock(a(answers, "gettingReadyTime"))}
         />
         <Field
           label="Ceremony start"
-          value={formatTime(a(answers, "ceremonyStartTime"))}
+          value={formatClock(a(answers, "ceremonyStartTime"))}
         />
         <Field
           label="Reception end"
-          value={formatTime(a(answers, "receptionEnd"))}
+          value={formatClock(a(answers, "receptionEnd"))}
         />
 
         <SectionHeader title="Ceremony" />
@@ -387,7 +233,7 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
           </>
         )}
 
-        <PageFooter pageLabel="Page 2" />
+        <PageFooter name="Julian Perez Photography · Wedding Films" pageLabel="Page 2" />
       </Page>
     </Document>
   );

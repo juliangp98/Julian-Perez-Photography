@@ -4,120 +4,25 @@
 // and hand to his second shooter, or share with the couple. The PDF is attached
 // to the questionnaire email and downloadable from the success screen.
 
+import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { formatClock } from "@/lib/field-format";
 import {
-  Document,
-  Page,
-  Text,
-  View,
-  StyleSheet,
-  Font,
-} from "@react-pdf/renderer";
-import path from "path";
+  a,
+  ACCENT,
+  aList,
+  coupleNames,
+  Field,
+  FOREGROUND,
+  MUTED,
+  PageFooter,
+  SectionHeader,
+  styles,
+  type Answers,
+} from "./parts";
 
-// ---------------------------------------------------------------------------
-// Font registration — variable TTFs bundled in public/fonts/
-// ---------------------------------------------------------------------------
-
-const fontsDir = path.join(process.cwd(), "public", "fonts");
-
-Font.register({
-  family: "Playfair",
-  fonts: [
-    { src: path.join(fontsDir, "PlayfairDisplay-Variable.ttf"), fontWeight: 400 },
-    { src: path.join(fontsDir, "PlayfairDisplay-Variable.ttf"), fontWeight: 700 },
-  ],
-});
-
-Font.register({
-  family: "Inter",
-  fonts: [
-    { src: path.join(fontsDir, "Inter-Variable.ttf"), fontWeight: 400 },
-    { src: path.join(fontsDir, "Inter-Variable.ttf"), fontWeight: 500 },
-  ],
-});
-
-// ---------------------------------------------------------------------------
-// Design tokens
-// ---------------------------------------------------------------------------
-
-const ACCENT = "#8a6e4b";
-const FOREGROUND = "#0e0e0e";
-const MUTED = "#6b6b6b";
 const BORDER = "#e7e4dd";
 
 const s = StyleSheet.create({
-  page: {
-    fontFamily: "Inter",
-    fontSize: 10,
-    color: FOREGROUND,
-    paddingTop: 48,
-    paddingBottom: 48,
-    paddingHorizontal: 48,
-  },
-  // Cover
-  coverPage: {
-    fontFamily: "Inter",
-    color: FOREGROUND,
-    paddingHorizontal: 48,
-    paddingVertical: 48,
-    display: "flex",
-    flexDirection: "column",
-    justifyContent: "center",
-  },
-  coverBrand: {
-    fontFamily: "Playfair",
-    fontSize: 18,
-    color: FOREGROUND,
-    marginBottom: 4,
-  },
-  coverRule: {
-    width: 60,
-    height: 2,
-    backgroundColor: ACCENT,
-    marginBottom: 48,
-  },
-  coverTitle: {
-    fontFamily: "Playfair",
-    fontSize: 32,
-    color: FOREGROUND,
-    marginBottom: 16,
-  },
-  coverMeta: {
-    fontSize: 12,
-    color: MUTED,
-    marginBottom: 6,
-    lineHeight: 1.5,
-  },
-  // Section headers
-  sectionHeader: {
-    fontFamily: "Playfair",
-    fontSize: 16,
-    color: FOREGROUND,
-    marginBottom: 4,
-  },
-  sectionRule: {
-    height: 1.5,
-    backgroundColor: ACCENT,
-    marginBottom: 16,
-    width: 40,
-  },
-  // Content
-  row: {
-    flexDirection: "row",
-    marginBottom: 6,
-  },
-  label: {
-    fontSize: 9,
-    color: MUTED,
-    width: 160,
-    flexShrink: 0,
-  },
-  value: {
-    fontSize: 10,
-    color: FOREGROUND,
-    flex: 1,
-    lineHeight: 1.5,
-  },
   // Timeline table
   tableRow: {
     flexDirection: "row",
@@ -196,61 +101,7 @@ const s = StyleSheet.create({
     color: FOREGROUND,
     lineHeight: 1.6,
   },
-  // Footer
-  footer: {
-    position: "absolute",
-    bottom: 24,
-    left: 48,
-    right: 48,
-    flexDirection: "row",
-    justifyContent: "space-between",
-  },
-  footerText: {
-    fontSize: 8,
-    color: MUTED,
-  },
 });
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-type Answers = Record<string, string | string[] | undefined>;
-
-function a(answers: Answers, key: string): string {
-  const v = answers[key];
-  if (v === undefined || v === null) return "";
-  return Array.isArray(v) ? v.join(", ") : String(v);
-}
-
-function aList(answers: Answers, key: string): string[] {
-  const v = answers[key];
-  if (!v) return [];
-  return Array.isArray(v) ? v : [];
-}
-
-function formatTime(t: string): string {
-  if (!t) return "";
-  // Input is HH:MM from <input type="time">, convert to 12h
-  const [h, m] = t.split(":");
-  const hour = parseInt(h, 10);
-  const ampm = hour >= 12 ? "PM" : "AM";
-  const h12 = hour === 0 ? 12 : hour > 12 ? hour - 12 : hour;
-  return `${h12}:${m} ${ampm}`;
-}
-
-// ---------------------------------------------------------------------------
-// Section header component
-// ---------------------------------------------------------------------------
-
-function SectionHeader({ title }: { title: string }) {
-  return (
-    <View style={{ marginTop: 24 }}>
-      <Text style={s.sectionHeader}>{title}</Text>
-      <View style={s.sectionRule} />
-    </View>
-  );
-}
 
 function CheckItem({
   label,
@@ -267,45 +118,26 @@ function CheckItem({
   );
 }
 
-function Field({ label, value }: { label: string; value: string }) {
-  if (!value) return null;
-  return (
-    <View style={s.row}>
-      <Text style={s.label}>{label}</Text>
-      <Text style={s.value}>{value}</Text>
-    </View>
-  );
-}
-
-function PageFooter({ pageLabel }: { pageLabel: string }) {
-  return (
-    <View style={s.footer} fixed>
-      <Text style={s.footerText}>Julian Perez Photography</Text>
-      <Text style={s.footerText}>{pageLabel}</Text>
-    </View>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Document
 // ---------------------------------------------------------------------------
 
 export function WeddingDayPlan({ answers }: { answers: Answers }) {
-  const coupleName = `${a(answers, "fullName")} & ${a(answers, "partnerFullName")}`;
+  const coupleName = coupleNames(answers);
   const eventDate = a(answers, "eventDate");
   const ceremonyVenue = a(answers, "venueName");
   const isMini = a(answers, "package") === "Mini";
 
   // Timeline entries
   const timeline: [string, string][] = [
-    ["Photo / video start", formatTime(a(answers, "photoStartTime"))],
-    ["Getting ready", formatTime(a(answers, "gettingReadyTime"))],
-    ["First look / first touch", formatTime(a(answers, "firstLookTime"))],
-    ["Ceremony", formatTime(a(answers, "ceremonyStartTime"))],
-    ["Cocktail hour", formatTime(a(answers, "cocktailHourTime"))],
-    ["Reception", formatTime(a(answers, "receptionStartTime"))],
-    ["Sunset session", formatTime(a(answers, "sunsetTime"))],
-    ["Sendoff", formatTime(a(answers, "sendoffTime"))],
+    ["Photo / video start", formatClock(a(answers, "photoStartTime"))],
+    ["Getting ready", formatClock(a(answers, "gettingReadyTime"))],
+    ["First look / first touch", formatClock(a(answers, "firstLookTime"))],
+    ["Ceremony", formatClock(a(answers, "ceremonyStartTime"))],
+    ["Cocktail hour", formatClock(a(answers, "cocktailHourTime"))],
+    ["Reception", formatClock(a(answers, "receptionStartTime"))],
+    ["Sunset session", formatClock(a(answers, "sunsetTime"))],
+    ["Sendoff", formatClock(a(answers, "sendoffTime"))],
   ].filter(([, time]) => time) as [string, string][];
 
   // Shot preferences
@@ -388,17 +220,17 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
   return (
     <Document>
       {/* ── Page 1: Cover ── */}
-      <Page size="LETTER" style={s.coverPage}>
-        <Text style={s.coverBrand}>Julian Perez Photography</Text>
-        <View style={s.coverRule} />
-        <Text style={s.coverTitle}>Wedding Day Plan</Text>
-        <Text style={s.coverMeta}>{coupleName}</Text>
-        {eventDate && <Text style={s.coverMeta}>{eventDate}</Text>}
-        {ceremonyVenue && <Text style={s.coverMeta}>{ceremonyVenue}</Text>}
+      <Page size="LETTER" style={styles.coverPage}>
+        <Text style={styles.coverBrand}>Julian Perez Photography</Text>
+        <View style={styles.coverRule} />
+        <Text style={styles.coverTitle}>Wedding Day Plan</Text>
+        {coupleName && <Text style={styles.coverMeta}>{coupleName}</Text>}
+        {eventDate && <Text style={styles.coverMeta}>{eventDate}</Text>}
+        {ceremonyVenue && <Text style={styles.coverMeta}>{ceremonyVenue}</Text>}
       </Page>
 
       {/* ── Couple, Style & Engagement ── */}
-      <Page size="LETTER" style={s.page}>
+      <Page size="LETTER" style={styles.page}>
         <SectionHeader title="The Couple" />
         <Field label="Names" value={coupleName} />
         <Field label="Pronouns" value={a(answers, "partnerPronouns")} />
@@ -434,7 +266,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
 
       {/* ── Page 2: Timeline ── */}
       {timeline.length > 0 && (
-        <Page size="LETTER" style={s.page}>
+        <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Timeline" />
           <View style={s.tableHeader}>
             <Text style={s.tableColEvent}>Event</Text>
@@ -461,7 +293,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
       )}
 
       {/* ── Page 3: Venues & Logistics ── */}
-      <Page size="LETTER" style={s.page}>
+      <Page size="LETTER" style={styles.page}>
         <SectionHeader title="Venues & Logistics" />
         <Field
           label="Getting-ready location"
@@ -519,7 +351,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
       </Page>
 
       {/* ── Page 4: Shot Preferences — Details & Getting Ready ── */}
-      <Page size="LETTER" style={s.page}>
+      <Page size="LETTER" style={styles.page}>
         <SectionHeader title="Shot Preferences: Details & Getting Ready" />
 
         {detailPhotos.length > 0 && (
@@ -566,7 +398,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
       </Page>
 
       {/* ── Page 5: Shot Preferences — Ceremony & Reception ── */}
-      <Page size="LETTER" style={s.page}>
+      <Page size="LETTER" style={styles.page}>
         <SectionHeader title="Shot Preferences: Ceremony & Reception" />
 
         {ceremonyMoments.length > 0 && (
@@ -624,7 +456,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
 
       {/* ── Page 6: Family Portraits (skip if no formal portraits) ── */}
       {!isMini && !noFamilyPortraits && familyGroupings.length > 0 && (
-        <Page size="LETTER" style={s.page}>
+        <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Family Portraits" />
           <Text style={{ fontSize: 9, color: MUTED, marginBottom: 12 }}>
             {familyPlanned}
@@ -648,7 +480,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
 
       {/* ── Vendors & Coordination (skip if none provided) ── */}
       {!isMini && vendorEntries.length > 0 && (
-        <Page size="LETTER" style={s.page}>
+        <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Vendors & Coordination" />
           {a(answers, "bookedVendors") && (
             <Text style={{ fontSize: 9, color: MUTED, marginBottom: 12 }}>
@@ -663,7 +495,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
       )}
 
       {/* ── Page 7: Notes & Special Requests ── */}
-      <Page size="LETTER" style={s.page}>
+      <Page size="LETTER" style={styles.page}>
         <SectionHeader title="Notes & Special Requests" />
         <Field
           label="Additional reception notes"

@@ -80,18 +80,20 @@ export const siteSettingsFallback: SiteSettings = {
   // Manually curated testimonials sourced from Julian's Google Business
   // Profile dashboard. Used as the fallback when the Google Places API
   // can't reach the business (service-area profiles without published
-  // address). Reviews are pasted verbatim with consent.
+  // address). Reviews are pasted verbatim with consent, each with the month
+  // and year it was left. One whose month isn't known has an empty date, and
+  // shows none.
   testimonials: [
     {
       author: "Josh Drake",
       rating: 5,
-      relativeTime: "3 days ago",
+      relativeTime: "",
       text: "My wife & I hired Julian to photograph our wedding last June. He was very responsive, easy to work with, & helpful throughout the planning process. He made himself available for several planning calls, guided us through creating our shot list, & even gave us some tips on posing ahead of our wedding day. On our special day, Julian was busy ensuring he captured all of the specific shots we wanted. He later provided us with a curated selection of around 1,100 photos to choose from. Again, he was very accommodating in the review & editing process. We are truly thrilled with the finished product and our photos look absolutely stunning! Thank you, Julian, for a wonderful experience!",
     },
     {
       author: "Jahnavi Patel",
       rating: 5,
-      relativeTime: "6 months ago",
+      relativeTime: "",
       text: "Julian Perez did an amazing job with both my maternity and baby shower photography! He captured every special moment beautifully and made me feel so comfortable throughout the sessions. The photos came out stunning \u2014 natural, warm, and exactly what I had envisioned. Highly recommend him to anyone looking for a talented and professional photographer who truly cares about his work!",
     },
     {
@@ -103,13 +105,13 @@ export const siteSettingsFallback: SiteSettings = {
     {
       author: "Stephani Sotomayor Yzaguirre",
       rating: 5,
-      relativeTime: "10 months ago",
+      relativeTime: "",
       text: "I'm amazed by Julian's work. It was a pleasure to work with him on such an important day as my graduation. He made me and my family feel really comfortable and the photographs were amazing, a memory I'll always treasure.",
     },
     {
       author: "Wesley Schaire",
       rating: 5,
-      relativeTime: "11 months ago",
+      relativeTime: "",
       text: "Julian was an absolute pleasure to work with! He was very professional and prepared! He perfectly captured our special day while working around last-minute changes to the schedule.",
     },
     {

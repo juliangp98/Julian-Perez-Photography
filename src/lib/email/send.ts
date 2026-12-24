@@ -89,6 +89,9 @@ export type OutgoingEmail = {
   headers?: Record<string, string>;
   attachments?: CreateEmailOptions["attachments"];
   idempotencyKey?: string;
+  // Whether this send may well be a repeat, as a form sent twice is, so one
+  // Resend knows as already sent is thrown for the caller without a report.
+  mayRepeat?: boolean;
   // Who it's from: Julian, for mail to clients on a thread (the default), or
   // the site, for its alerts to him. Mail with no thread goes from the site
   // whatever this says.
@@ -268,7 +271,9 @@ export async function sendEmail(email: OutgoingEmail): Promise<SendResult> {
     if (err instanceof EmailError && err.reason === "already-sent") {
       const went = email.idempotencyKey ? await sendUnderKey(email.idempotencyKey) : null;
       if (went) return { id: went.resendId, repeated: true };
-      Sentry.captureException(err, { tags: { route: "email/send", stage: "repeat-key" }, level: "warning" });
+      if (!email.mayRepeat) {
+        Sentry.captureException(err, { tags: { route: "email/send", stage: "repeat-key" }, level: "warning" });
+      }
       throw err;
     }
     if (err instanceof EmailError && email.recordFailure !== false) {

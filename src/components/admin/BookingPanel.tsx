@@ -210,11 +210,17 @@ export default function BookingPanel({
     return r ? <FormStatus state={r.state} ok={r.text} error={r.text} className={className} /> : null;
   };
 
-  // One action: the post, its line, then the page drawn again.
-  async function act(section: Section, body: Record<string, unknown>, done: (json: Record<string, unknown>) => string) {
+  // One action: the post, its line, then the page drawn again. `typed` is
+  // false for one that sends nothing anyone typed.
+  async function act(
+    section: Section,
+    body: Record<string, unknown>,
+    done: (json: Record<string, unknown>) => string,
+    typed = true,
+  ) {
     setBusy(section);
     report(section, undefined);
-    const out = await post(body);
+    const out = await post(body, typed);
     setBusy(null);
     if (!("ok" in out)) {
       report(section, out);
@@ -271,7 +277,7 @@ export default function BookingPanel({
       return count > 1
         ? `Taken out. ${booking.label} ended, since one session was left.`
         : `Taken out. ${booking.label} ended with it.`;
-    });
+    }, false);
   }
 
   async function join() {
@@ -280,7 +286,7 @@ export default function BookingPanel({
     if (!from) return;
     const question = `Join ${from.label} into ${booking.label}? Its sessions, contract and payments move here, its notes are added to these, and ${from.label} ends.`;
     if (!window.confirm(question)) return;
-    if (await act("merge", { action: "merge", bookingId: booking.id, fromBookingId: from.id }, () => "Joined.")) {
+    if (await act("merge", { action: "merge", bookingId: booking.id, fromBookingId: from.id }, () => "Joined.", false)) {
       setOther("");
     }
   }
@@ -469,9 +475,8 @@ export default function BookingPanel({
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!picked.length) return;
-                  if (await act("link", { action: "link", bookingId: booking.id, projectIds: picked }, () => "Added.")) {
-                    setPicked([]);
-                  }
+                  const body = { action: "link", bookingId: booking.id, projectIds: picked };
+                  if (await act("link", body, () => "Added.", false)) setPicked([]);
                 }}
                 className="space-y-3"
               >

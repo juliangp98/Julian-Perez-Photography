@@ -107,8 +107,8 @@ test("colors come from theme tokens, not hex or rgb in components", () => {
   // without the layout; the image scrim is a gradient over photos.
   const outsideTheCss = [
     "src/lib/email/email-templates.tsx",
+    "src/lib/pdf/parts.tsx",
     "src/lib/pdf/wedding-day-plan.tsx",
-    "src/lib/pdf/wedding-films-plan.tsx",
     "src/app/global-error.tsx",
     "src/components/ui/ImageScrim.tsx",
   ];
@@ -256,8 +256,28 @@ test("Tiptap is imported only by the rich-text editor", () => {
   expect(fileAt(RICH_EDITOR).code).toMatch(/["']@tiptap\/react["']/);
 });
 
-test("raw HTML goes into a page only as JSON-LD, around JSON.stringify", () => {
-  expect(offenders(/dangerouslySetInnerHTML(?!\s*=\s*\{\{\s*__html:\s*JSON\.stringify\()/)).toEqual([]);
+const JSON_LD = "src/components/JsonLd.tsx";
+
+test("raw HTML goes into a page only as JSON-LD, in one component that escapes it as it's written", () => {
+  expect(offenders(/dangerouslySetInnerHTML/, [JSON_LD])).toEqual([]);
+  // The escape is chained on JSON.stringify, so no text goes in without it.
+  const { code } = fileAt(JSON_LD);
+  expect(code.match(/dangerouslySetInnerHTML/g)).toHaveLength(1);
+  expect(code).toContain('dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, "\\\\u003c") }}');
+  // A plain tag, in the page's first answer. next/script would queue it for
+  // the browser's scripts.
+  expect(offenders(/application\/ld\+json/, [JSON_LD])).toEqual([]);
+  expect(code).not.toMatch(/next\/script/);
+  for (const path of ["layout.tsx", "faq/page.tsx", "services/[category]/page.tsx", "journal/[slug]/page.tsx"]) {
+    expect(fileAt(`src/app/${path}`).code, path).toMatch(/<JsonLd data=\{/);
+  }
+});
+
+test("the plan PDFs register their fonts, and read and label an answer, in one place", () => {
+  const PARTS = "src/lib/pdf/parts.tsx";
+  expect(offenders(/Font\.register\(/, [PARTS])).toEqual([]);
+  // render.tsx loads a document, and its fonts, only when a PDF is made.
+  expect(offenders(/["'](?:@\/lib\/pdf|\.\.?\/(?:pdf\/)?)\/?parts["']/, ["src/lib/pdf/wedding-day-plan.tsx", "src/lib/pdf/wedding-films-plan.tsx"])).toEqual([]);
 });
 
 test("sanitize-html is imported only in mail-html.ts, and htmlparser2 only in rich-text.ts", () => {

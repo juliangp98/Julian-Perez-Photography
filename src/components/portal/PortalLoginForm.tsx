@@ -1,14 +1,19 @@
 "use client";
 
 // Passwordless sign-in: posts an email to `endpoint` (portal by default, admin
-// passes its own), which mails a magic link. The reply is uniform to avoid
-// enumeration; in dev it carries a `devLink`, shown as a clickable link.
+// passes its own), which mails a magic link. The reply is the same for a known
+// and an unknown address; in dev it carries a `devLink`, shown as a clickable
+// link. The form says the link is on its way only once the route has said so;
+// anything else shows its line, with the address still in the box.
 
 import { useState } from "react";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { postJson } from "@/lib/post-json";
 
 type Status = "idle" | "sending" | "sent" | "error";
+
+const FAILED = "Something went wrong. Try again.";
 
 export default function PortalLoginForm({
   endpoint = "/api/portal/request-link",
@@ -22,26 +27,25 @@ export default function PortalLoginForm({
 } = {}) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<Status>("idle");
+  const [error, setError] = useState("");
   const [devLink, setDevLink] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setStatus("sending");
     setDevLink(null);
-    try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, hp_company: "", ...(next ? { next } : {}) }),
-      });
-      const data = (await res.json().catch(() => null)) as
-        | { devLink?: string }
-        | null;
-      if (data?.devLink) setDevLink(data.devLink);
-      setStatus("sent");
-    } catch {
+    const sent = await postJson(
+      endpoint,
+      { email, hp_company: "", ...(next ? { next } : {}) },
+      { fallback: FAILED },
+    );
+    if (!sent.ok || sent.json.ok !== true) {
+      setError(sent.ok ? FAILED : sent.error);
       setStatus("error");
+      return;
     }
+    if (typeof sent.json.devLink === "string") setDevLink(sent.json.devLink);
+    setStatus("sent");
   }
 
   if (status === "sent") {
@@ -100,7 +104,7 @@ export default function PortalLoginForm({
       </Button>
       <FormStatus
         state={status}
-        error="Something went wrong. Try again."
+        error={error}
         className="block"
       />
     </form>

@@ -8,6 +8,7 @@ import EmailField from "@/components/ui/fields/EmailField";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import { labelClass } from "@/components/ui/fields/Field";
 import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT, SURPRISE_OVER, SURPRISE_REFUSAL } from "@/lib/people-limits";
+import { postJson } from "@/lib/post-json";
 
 // Who gets a project's emails beside the client, on the Details tab: the
 // partner (who gets them with the client, writes on the thread and signs in
@@ -25,24 +26,9 @@ import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT, SURPRISE_OVER, SURPRISE_REFUSAL } fr
 // What to change when it's no longer one (SURPRISE_OVER) shows under that
 // line, or under the field when a new partner was refused for it.
 
-type Answer = { ok: boolean; status: number; json: Record<string, unknown> };
-
-async function postPeople(body: Record<string, unknown>): Promise<Answer | null> {
-  try {
-    const res = await fetch("/api/admin/people", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    return { ok: res.ok, status: res.status, json };
-  } catch {
-    return null;
-  }
-}
-
-const errorOf = (answer: Answer | null, fallback = "Couldn't save. Try again.") =>
-  typeof answer?.json.error === "string" ? answer.json.error : fallback;
+// `typed` is false for a button that sends nothing anyone typed.
+const postPeople = (body: Record<string, unknown>, { fallback = "Couldn't save. Try again.", typed = true } = {}) =>
+  postJson("/api/admin/people", body, { fallback, typed });
 
 export default function AdminPeople({
   projectId,
@@ -105,12 +91,9 @@ export default function AdminPeople({
     setState("idle");
     const answer = await postPeople({ projectId, action: "set-partner", email: address, key: crypto.randomUUID() });
     setBusy(null);
-    if (answer?.status === 422) {
-      setPartnerError(errorOf(answer));
-      return;
-    }
-    if (!answer?.ok) {
-      say("error", errorOf(answer));
+    if (!answer.ok) {
+      if (answer.status === 422) setPartnerError(answer.error);
+      else say("error", answer.error);
       return;
     }
     say("ok", addedLine(answer.json));
@@ -127,15 +110,13 @@ export default function AdminPeople({
     if (!window.confirm(question)) return;
     setBusy("remove");
     setState("idle");
-    const answer = await postPeople({
-      projectId,
-      action: "remove-partner",
-      email: partnerEmail,
-      key: crypto.randomUUID(),
-    });
+    const answer = await postPeople(
+      { projectId, action: "remove-partner", email: partnerEmail, key: crypto.randomUUID() },
+      { typed: false },
+    );
     setBusy(null);
-    if (!answer?.ok) {
-      say("error", errorOf(answer));
+    if (!answer.ok) {
+      say("error", answer.error);
       return;
     }
     say("ok", "Removed.");
@@ -148,18 +129,16 @@ export default function AdminPeople({
     if (invite.current?.for !== partnerEmail) invite.current = { for: partnerEmail, key: crypto.randomUUID() };
     setBusy("invite");
     setState("idle");
-    const answer = await postPeople({
-      projectId,
-      action: "invite-partner",
-      email: partnerEmail,
-      key: invite.current.key,
-    });
+    const answer = await postPeople(
+      { projectId, action: "invite-partner", email: partnerEmail, key: invite.current.key },
+      { fallback: "Couldn't send. Try again.", typed: false },
+    );
     setBusy(null);
     // A retry after a failure or a lost answer reuses the key; once the
     // route has answered for sure, the next invite is a new one.
-    if (answer?.ok || answer?.status === 409) invite.current = null;
-    if (answer?.ok) say("ok", "Sent. The link works for 20 minutes.");
-    else say("error", errorOf(answer, "Couldn't send. Try again."));
+    if (answer.ok || answer.status === 409) invite.current = null;
+    if (answer.ok) say("ok", "Sent. The link works for 20 minutes.");
+    else say("error", answer.error);
   }
 
   async function addCc(address: string): Promise<boolean> {
@@ -171,12 +150,9 @@ export default function AdminPeople({
     setState("idle");
     const answer = await postPeople({ projectId, action: "add-cc", email: address, key: crypto.randomUUID() });
     setBusy(null);
-    if (answer?.status === 422) {
-      setCcError(errorOf(answer));
-      return false;
-    }
-    if (!answer?.ok) {
-      say("error", errorOf(answer));
+    if (!answer.ok) {
+      if (answer.status === 422) setCcError(answer.error);
+      else say("error", answer.error);
       return false;
     }
     say("ok", addedLine(answer.json));
@@ -188,9 +164,12 @@ export default function AdminPeople({
     if (!window.confirm(`Take ${address} off the Cc list? They stop getting copies.`)) return false;
     setCcError(undefined);
     setState("idle");
-    const answer = await postPeople({ projectId, action: "remove-cc", email: address, key: crypto.randomUUID() });
-    if (!answer?.ok) {
-      say("error", errorOf(answer));
+    const answer = await postPeople(
+      { projectId, action: "remove-cc", email: address, key: crypto.randomUUID() },
+      { typed: false },
+    );
+    if (!answer.ok) {
+      say("error", answer.error);
       return false;
     }
     say("ok", "Removed.");

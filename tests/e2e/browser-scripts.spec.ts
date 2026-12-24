@@ -43,6 +43,15 @@ pure("a booking's limits for the browser come from a file that imports nothing",
   }
 });
 
+pure("what the public forms post with, keep and check with imports nothing from the server", () => {
+  const read = (path: string) => readFileSync(join(__dirname, "../..", path), "utf8");
+  const importsOf = (path: string) => [...read(path).matchAll(/^\s*(?:import|export) [^;]*?from "([^"]+)"/gm)].map((m) => m[1]);
+  for (const path of ["src/lib/post-json.ts", "src/lib/answer-limit.ts", "src/components/forms/kept.ts"]) {
+    expect(importsOf(path), path).toEqual([]);
+  }
+  expect(importsOf("src/lib/questionnaire-input.ts").sort()).toEqual(["./answer-limit", "./questionnaires"]);
+});
+
 test("the questionnaire's scripts hold no email template", async ({ page }) => {
   await page.goto("/questionnaire/weddings");
   await expect(page.getByText("Your answers autosave in this browser.")).toBeVisible();

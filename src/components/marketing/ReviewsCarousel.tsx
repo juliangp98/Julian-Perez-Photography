@@ -10,7 +10,9 @@ export type CarouselReview = {
   author: string;
   authorPhotoUrl: string | null;
   rating: number;
-  relativeTime: string;
+  // Google's own words for one of its reviews ("a month ago"), or the month
+  // and year of a typed-in one. Null when it isn't known, and nothing shows.
+  when: string | null;
   text: string;
 };
 
@@ -131,9 +133,7 @@ export default function ReviewsCarousel({
               )}
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium truncate">{r.author}</div>
-                <div className="text-xs text-muted">
-                  {r.relativeTime}
-                </div>
+                {r.when && <div className="text-xs text-muted">{r.when}</div>}
               </div>
             </div>
             <div className="mt-3">
