@@ -4,6 +4,7 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
+import { storeKeys } from "./store-keys";
 
 // Shared fixtures for the e2e suite:
 // - every request from a test carries its own x-forwarded-for, so the
@@ -24,9 +25,7 @@ export const ADMIN_EMAIL = "admin@example.com";
 export const productionBuild = !!process.env.CI;
 export const FAKE_PROVIDERS_URL = `http://localhost:${process.env.FAKE_PROVIDERS_PORT ?? 4010}`;
 // Store-backed specs need the separate test Supabase project (.env.test).
-export const hasTestStore = !!(
-  process.env.TEST_SUPABASE_URL && process.env.TEST_SUPABASE_SERVICE_ROLE_KEY
-);
+export const hasTestStore = storeKeys(process.env) === "ready";
 
 type Provider = "resend" | "ai" | "twilio" | "blob";
 export type FakeCall = {
@@ -66,6 +65,9 @@ export type Fakes = {
     rateLimited?: string[];
     tooLarge?: string[];
     cutOff?: string[];
+    // How long each AI answer, and each text's, is held first.
+    aiDelayMs?: number;
+    smsDelayMs?: number;
     emailFailures?: number;
     blobDeleteFailures?: number;
     blobHeadFailures?: number;

@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
 import { SITE_URL } from "../../src/lib/site-settings-data";
+import { structured } from "./support/structured-data";
 
 // What each public page tells search engines and shared links: its own address
 // and title, not the home page's. The pages are read as a link preview reads
@@ -36,6 +37,9 @@ test("the sitemap lists the journal, and no page that asks not to be indexed", a
   expect(new Set(paths).size, "each page once").toBe(paths.length);
   for (const service of Object.keys(QUESTIONNAIRES)) expect(paths).not.toContain(`/questionnaire/${service}`);
   expect(paths).not.toContain("/client");
+  // When a page changed is known only for a journal post, and there are none
+  // here (journal-body.spec.ts has some).
+  expect(await (await request.get("/sitemap.xml")).text()).not.toContain("<lastmod>");
 });
 
 test("every page in the sitemap names its own address and title", async ({ request }) => {
@@ -63,6 +67,15 @@ test("every page in the sitemap names its own address and title", async ({ reque
     expect.soft(tag(html, "og:image"), `${path}: picture`).toBeUndefined();
     expect.soft(tag(html, "twitter:image"), `${path}: twitter picture`).toBeUndefined();
     expect.soft(html, `${path}: the missing picture`).not.toContain("/og.jpg");
+    // The business once on every page, and the page's own beside it.
+    const { LocalBusiness: business = [], Service = [], FAQPage = [], ...others } = structured(html);
+    expect.soft(business.map((b) => b.url), `${path}: the business`).toEqual([SITE_URL]);
+    expect.soft(Service.map((b) => b.url), `${path}: the service`).toEqual(path.startsWith("/services/") ? [url] : []);
+    expect.soft(FAQPage.length, `${path}: questions`).toBeLessThanOrEqual(1);
+    if (path === "/faq" || path === "/services/weddings") expect.soft(FAQPage, `${path}: questions`).toHaveLength(1);
+    expect.soft(Object.keys(others), `${path}: nothing else`).toEqual([]);
+    // Nothing is left to next/script, which queues a tag for the browser.
+    expect.soft(html, `${path}: queued scripts`).not.toMatch(/__next_s[^<]*ld\+json/);
   }
 });
 

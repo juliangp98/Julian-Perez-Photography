@@ -1,9 +1,10 @@
 // Runs the forms' captures (src/lib/clients.ts) and the surprise check
 // (src/lib/bookings-store.ts) over projects given as JSON, with an in-memory
 // table answering what they ask of the store: what each submit wrote, where
-// the surprise check can't be read, can't be tried on the test store. Prints
-// each submit's answer, how many projects each check was asked about, and the
-// table as it ends. Run with node --import tsx.
+// the surprise check can't be read, can't be tried on the test store, and the
+// same answers sent twice are quicker to try here. Prints each submit's
+// answer, how many projects each check was asked about, and the table as it
+// ends. Run with node --import tsx.
 
 import { registerHooks } from "node:module";
 import type { attachQuestionnaire, upsertClientFromInquiry } from "../../../src/lib/clients";
@@ -16,6 +17,8 @@ export type LandForms = {
   rows: Row[];
   // The store's first reads of the surprise check that fail.
   failing?: number;
+  // The bookings there are: a session's bundle_id names one.
+  bookings?: { id: string; label: string }[];
   submits: { form: "inquiry" | "questionnaire"; input: Row; bundle?: string }[];
 };
 
@@ -47,7 +50,7 @@ async function main() {
   });
   process.env.SUPABASE_URL = "http://store.test";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "none";
-  const { rows, failing = 0, submits }: LandForms = JSON.parse(process.argv[2]);
+  const { rows, failing = 0, bookings = [], submits }: LandForms = JSON.parse(process.argv[2]);
   const reply = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   let left = failing;
@@ -57,10 +60,22 @@ async function main() {
     const body = init?.body ? (JSON.parse(String(init.body)) as Row) : {};
     const one = String(new Headers(init?.headers).get("accept")).includes("vnd.pgrst.object");
     if (table === "hold_answers") {
-      Object.assign(rows.find((r) => r.id === body.p_id)!, { questionnaire_pending: body.p_snapshot });
-      return reply([{ replaced_pdf: null }]);
+      const row = rows.find((r) => r.id === body.p_id)!;
+      const replaced = row.questionnaire_pending_pdf ?? null;
+      Object.assign(row, {
+        questionnaire_pending: body.p_snapshot,
+        questionnaire_pending_at: new Date().toISOString(),
+        questionnaire_pending_service: body.p_service,
+        questionnaire_pending_pdf: body.p_pdf,
+      });
+      return reply([{ replaced_pdf: replaced }]);
     }
-    // No bookings, and nothing held to claim.
+    if (table === "add_document") {
+      const row = rows.find((r) => r.id === body.p_id)!;
+      row.documents = [...((row.documents as Row[] | undefined) ?? []), body.p_doc];
+      return reply(null);
+    }
+    // Nothing held to claim, and no other table.
     if (table !== "client_records") return reply([]);
     if (init?.method === "POST") rows.push({ id: `00000000-0000-4000-8000-0000000000${90 + rows.length}`, ...body });
     // What the surprise check reads, and nothing else does.
@@ -81,7 +96,7 @@ async function main() {
   for (const { form, input, bundle } of submits) {
     const shared = {
       ...input,
-      findBooking: async () => null,
+      findBooking: async (id: string) => bookings.find((b) => b.id === id) ?? null,
       surprises: (ids: readonly string[]) => {
         if (ids.length) asked.push(ids.length);
         return surprisesAmong(ids, "test");

@@ -17,7 +17,9 @@ import { getQuestionnaire } from "../../src/lib/questionnaires";
 // with it. Beside each draft the form keeps the values it was prefilled with
 // (questionnaire-prefilled-<the same>), so a return keeps the answers the
 // client corrected and follows the project where it changed since
-// (openingAnswers). Sending the form clears both.
+// (openingAnswers). Beside them it keeps the last send's id and answers
+// (questionnaire-send-<the same>), so sending the same answers again is the
+// same send to the route. Sending the form clears all three.
 
 const SERVICE_DRAFT = "questionnaire-draft-portraiture";
 const SERVICE_PREFILLED = "questionnaire-prefilled-portraiture";
@@ -170,6 +172,165 @@ test("questionnaire: sending the form clears its draft and what it was prefilled
   await expectThankYouInView(page);
   await expect.poll(() => stored(page, SERVICE_DRAFT)).toBeNull();
   expect(await stored(page, SERVICE_PREFILLED)).toBeNull();
+});
+
+// A send that doesn't go through, and what stops one. The route's answers are
+// made up in the browser.
+test.describe("the questionnaire's sends", () => {
+  const SERVICE_SEND = "questionnaire-send-portraiture";
+  const DETAILS = new URLSearchParams({
+    fullName: "E2E Sends",
+    email: "e2e-sends@example.com",
+    phone: "(703) 555-0177",
+    bookingStatus: "I'm already booked, let's plan",
+  });
+  const alertOf = (page: Page, words: string) => page.getByRole("alert").filter({ hasText: words });
+  const next = (page: Page) => page.getByRole("button", { name: /Next →/ });
+
+  test("questionnaire: a send that gets no answer says so with the focus and keeps the draft; the same answers go again under the same id, through a reload too, and changed ones under a new id", async ({
+    page,
+  }) => {
+    test.slow();
+    const NO_ANSWER =
+      "I couldn't tell whether that went through. Check your connection and send it again. It won't reach me twice. Your answers are still here.";
+    const posts: { sendId?: string; answers: Record<string, unknown> }[] = [];
+    // The draft and the send as they were kept when each post went out.
+    const atPost: { draft: Record<string, unknown>; prefilled: Record<string, unknown>; send: { id?: string } }[] = [];
+    const parsed = async (key: string) => JSON.parse((await stored(page, key)) ?? "{}");
+    let up = false;
+    await page.route("**/api/questionnaire", async (route) => {
+      posts.push(route.request().postDataJSON());
+      atPost.push({
+        draft: await parsed(SERVICE_DRAFT),
+        prefilled: await parsed(SERVICE_PREFILLED),
+        send: await parsed(SERVICE_SEND),
+      });
+      return up ? route.fulfill({ json: { ok: true, attachedToProject: false } }) : route.abort();
+    });
+    const submit = page.getByRole("button", { name: "Submit questionnaire" });
+
+    await openForm(page, `?${DETAILS}`);
+    await advanceToLastSection(page);
+    await satisfyVisible(page);
+    await submit.click();
+    await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+    await expect(page.getByText(/Failed to fetch|NetworkError|Load failed/)).toHaveCount(0);
+    // The last section's answers, typed just before the send, are in the
+    // draft too, kept before the post went out.
+    expect(posts[0].answers.anythingElse).toBeTruthy();
+    expect(atPost[0].draft).toMatchObject(posts[0].answers);
+    expect(atPost[0].prefilled).toMatchObject({ fullName: "E2E Sends" });
+    expect(atPost[0].send.id).toBe(posts[0].sendId);
+    await expect.poll(async () => (await parsed(SERVICE_DRAFT)).anythingElse).toBe(posts[0].answers.anythingElse);
+
+    // Opened again, on the kept answers.
+    await openForm(page, `?${DETAILS}`);
+    await advanceToLastSection(page);
+    await submit.click();
+    await expect(alertOf(page, NO_ANSWER)).toBeFocused();
+
+    await page.getByRole("textbox", { name: "Anything else?" }).fill("E2E: and one more thing.");
+    up = true;
+    await submit.click();
+    await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
+    expect(posts).toHaveLength(3);
+    expect(posts[1].answers).toEqual(posts[0].answers);
+    expect(posts[0].sendId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(posts[1].sendId).toBe(posts[0].sendId);
+    expect(posts[2].sendId).not.toBe(posts[0].sendId);
+    expect(await stored(page, SERVICE_SEND)).toBeNull();
+    expect(await stored(page, SERVICE_DRAFT)).toBeNull();
+  });
+
+  test("questionnaire: the sunset time fills in by itself on a draft with none, never over an entry, a cleared one included, nor while a send is kept", async ({
+    page,
+  }) => {
+    const DRAFT = "questionnaire-draft-weddings";
+    const PREFILLED = "questionnaire-prefilled-weddings";
+    const SEND = "questionnaire-send-weddings";
+    const answers = { eventDate: "2027-06-12", venueName: "The Example Barn", sunsetPortraits: "Yes, please" };
+    let asked = 0;
+    await page.route("**/api/sun", (route) => {
+      asked += 1;
+      return route.fulfill({ json: { sessionTime: "19:50" } });
+    });
+    await page.clock.install();
+    // Opens the form on a draft, lets its pauses pass (the save's and the
+    // lookup's), and answers the draft it kept then.
+    const openedOn = async (kept: Record<string, unknown>) => {
+      await page.goto("/robots.txt");
+      await page.evaluate((all) => {
+        window.localStorage.clear();
+        for (const [key, value] of Object.entries(all)) window.localStorage.setItem(key, JSON.stringify(value));
+      }, kept);
+      asked = 0;
+      await page.goto("/questionnaire/weddings");
+      await expect(page.getByText("Your answers autosave in this browser.")).toBeVisible();
+      // Saved once the form has read its draft: the lookup would be under way.
+      await expect
+        .poll(async () => {
+          await page.clock.runFor(1_000);
+          return stored(page, PREFILLED);
+        })
+        .not.toBeNull();
+      await page.clock.runFor(2_000);
+      return JSON.parse((await stored(page, DRAFT)) ?? "{}");
+    };
+
+    await openedOn({ [DRAFT]: answers });
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(1_000);
+        return JSON.parse((await stored(page, DRAFT)) ?? "{}").sunsetTime;
+      })
+      .toBe("19:50");
+    expect(asked).toBe(1);
+
+    expect(await openedOn({ [DRAFT]: { ...answers, sunsetTime: "" } })).toMatchObject({ ...answers, sunsetTime: "" });
+    expect(asked, "a cleared time").toBe(0);
+    const sent = await openedOn({ [DRAFT]: answers, [SEND]: { id: crypto.randomUUID(), of: "{}" } });
+    expect(sent).toMatchObject(answers);
+    expect(sent.sunsetTime).toBeUndefined();
+    expect(asked, "a send kept").toBe(0);
+  });
+
+  test("questionnaire: a date half typed stops Next and Previous on its box, before what else the section asks", async ({ page }) => {
+    await openForm(page, `?${DETAILS}`);
+    await next(page).click();
+    const date = page.getByLabel("Date of your event / session");
+    // The package, asked here too, isn't answered.
+    await date.fill("06/07");
+    for (const step of [next(page), page.getByRole("button", { name: "← Previous" })]) {
+      await step.click();
+      await expect(date).toBeFocused();
+      await expect(date).toHaveAccessibleDescription("Enter the full date, like 06/07/2027, or leave it blank.");
+      await expect(page.getByText(/^Please answer/)).toHaveCount(0);
+    }
+    await date.fill("6/7/2027");
+    await next(page).click();
+    await expect(alertOf(page, "Please answer")).toBeVisible();
+    await expect(date).toHaveValue("06/07/2027");
+    await expect.poll(() => stored(page, SERVICE_DRAFT)).toContain('"eventDate":"2027-06-07"');
+  });
+
+  test("questionnaire: an answer over the limit is named at its own section, and goes no further until it's shorter", async ({ page }) => {
+    await openForm(page, `?${DETAILS}`);
+    const ideas = page.getByRole("textbox", { name: "Specific locations you have in mind" });
+    for (let i = 0; i < 6 && !(await ideas.isVisible()); i++) {
+      await satisfyVisible(page);
+      await next(page).click();
+    }
+    await satisfyVisible(page);
+    await ideas.fill("x".repeat(5_001));
+    await next(page).click();
+    await expect(
+      alertOf(page, "Your answer to “Specific locations you have in mind” is too long. Keep it under 5,000 characters."),
+    ).toBeVisible();
+    await expect(ideas).toBeVisible();
+    await ideas.fill("x".repeat(5_000));
+    await next(page).click();
+    await expect(ideas).toHaveCount(0);
+  });
 });
 
 // The rules of a return (openingAnswers), without a browser: what was saved,

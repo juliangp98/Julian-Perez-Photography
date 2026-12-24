@@ -132,4 +132,37 @@ test.describe("a bundle's booking's forms against the test store", () => {
     expect(passed.status(), await passed.text()).toBe(200);
     expect(await passed.json()).toMatchObject({ ok: true, attachedToProject: true, booking: true });
   });
+
+  test("the same answers sent twice without a session's link are held once, on one of its two sessions, and never texted about", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const { proposal, engagement } = await proposalAndEngagement(adminRequest, "twice", "proposal");
+    const form = completeQuestionnaire(SERVICE, undefined, {
+      fullName: "E2E Bundle",
+      email: proposal.email,
+      package: "Surprise Proposal",
+    });
+    // Both sessions are of the form's service, so the second send has another
+    // to go to.
+    const onBoth = () =>
+      Promise.all(
+        [proposal, engagement].map((s) =>
+          readProject(s.id, "questionnaire_snapshot, questionnaire_pending, questionnaire_pending_at"),
+        ),
+      );
+    let first: Awaited<ReturnType<typeof onBoth>> | undefined;
+    for (const time of ["once", "twice"]) {
+      const res = await keyless.post("/api/questionnaire", { data: form });
+      expect(res.status(), time).toBe(200);
+      expect(await res.json(), time).toEqual({ ok: true, attachedToProject: false, applied: false });
+      const now = await onBoth();
+      expect(now.filter((row) => row.questionnaire_pending), time).toHaveLength(1);
+      expect(now.filter((row) => row.questionnaire_snapshot), time).toEqual([]);
+      if (first) expect(now, time).toEqual(first);
+      first = now;
+    }
+    expect(await fakes.calls("twilio")).toEqual([]);
+  });
 });

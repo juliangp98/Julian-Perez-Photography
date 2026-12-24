@@ -396,6 +396,8 @@ test("weddings: a booking's session's keyed form previews and downloads its plan
   expect(previewPost).toMatchObject({ service: "weddings", project: wedding.id, key, bookingForm: true });
   expect(previewPost.answers).not.toHaveProperty("package");
   await expectPdf(preview, "Wedding-Day-Plan.pdf", { bytes: false });
+  await expect(page.getByText("Your preview is ready.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open the PDF" })).toHaveAttribute("href", /^blob:/);
   await expect(page.getByText(/Missing required field|Please answer/)).toHaveCount(0);
 
   const submitted = page.waitForResponse(
@@ -433,6 +435,58 @@ test("weddings: a booking's session's keyed form previews and downloads its plan
   const bare = await post({});
   expect(bare.status()).toBe(400);
   expect((await bare.json()).error).toBe(`Missing required field: ${fieldLabel("weddings", "package")}`);
+});
+
+// The page's side of the plan, its answers made up in the browser: the link a
+// preview leaves, and what a failure says.
+test("weddings: a ready preview leaves a link that any changed answer takes away, and a failed preview or download says why with none", async ({
+  page,
+}) => {
+  test.slow();
+  let answer: { status: number; contentType: string; body: string } = {
+    status: 200,
+    contentType: "application/pdf",
+    body: "%PDF-1.4",
+  };
+  await page.route(`**${PLAN_PDF_ROUTE}`, (route) => route.fulfill(answer));
+  await page.route("**/api/questionnaire", (route) => route.fulfill({ json: { ok: true, attachedToProject: false } }));
+  await page.goto(
+    `/questionnaire/weddings?${new URLSearchParams({
+      fullName: "E2E Preview",
+      email: "e2e-preview@example.com",
+      phone: "(703) 555-0177",
+      partnerFullName: "E2E Partner",
+      bookingStatus: "I'm already booked, let's plan",
+    })}`,
+  );
+  await advanceToLastSection(page);
+  const preview = page.getByRole("button", { name: "Preview my plan (PDF)" });
+  const link = page.getByRole("link", { name: "Open the PDF" });
+  await expect(link).toHaveCount(0);
+  await preview.click();
+  await expect(page.getByRole("status").filter({ hasText: "Your preview is ready." })).toBeVisible();
+  await expect(link).toHaveAttribute("href", /^blob:/);
+  await expect(link).toHaveAttribute("target", "_blank");
+  const box = page.getByRole("checkbox").first();
+  await box.setChecked(!(await box.isChecked()));
+  await expect(link).toHaveCount(0);
+  await expect(page.getByText("Your preview is ready.")).toHaveCount(0);
+
+  const busy = "Too many requests. Wait a moment and try again.";
+  answer = { status: 429, contentType: "application/json", body: JSON.stringify({ error: busy }) };
+  await preview.click();
+  await expect(page.getByRole("alert").filter({ hasText: busy })).toBeVisible();
+  await expect(link).toHaveCount(0);
+
+  // The host's own page, which holds no words for a visitor.
+  answer = { status: 504, contentType: "text/html", body: "<h1>FUNCTION_INVOCATION_TIMEOUT</h1>" };
+  await page.getByRole("button", { name: "Submit questionnaire" }).click();
+  await page.getByRole("button", { name: "Download Wedding Day Plan (PDF)" }).click();
+  await expect(
+    page.getByText(
+      "Couldn't generate the PDF. Please try again, or reply to the confirmation email and I'll send it over.",
+    ),
+  ).toBeVisible();
 });
 
 test("wedding films: a refused confirmation means no emailed line, and the plan still renders", async ({

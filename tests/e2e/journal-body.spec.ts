@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { test, expect } from "@playwright/test";
+import { SITE_URL } from "../../src/lib/site-settings-data";
 
 // A journal post's body as it's drawn (components/marketing/PortableText),
-// and which posts the site's queries find, run without a browser or server:
-// the suite has no Sanity posts to open.
+// and which posts the site's queries find and the sitemap dates, run without a
+// browser or server: the suite has no Sanity posts to open.
 
 const item = (text: string, level: number, listItem: "bullet" | "number" = "bullet") => ({
   _type: "block",
@@ -75,8 +76,18 @@ test("a post dated ahead, or with no date, is at no address and on no list, and 
       kept: { out: [3600], ahead: [3600], undated: [3600], shared: [3600] },
     },
     listed: ["out", "shared"],
-    addresses: ["out", "shared"],
+    // With the date each was published, for the sitemap.
+    addresses: [
+      ["out", posts[0].publishedAt],
+      ["shared", posts[4].publishedAt],
+    ],
     featured: "out",
     related: ["out", "shared"],
+    // The sitemap says when a page changed only where that's known: a post, by
+    // its own date.
+    dated: [
+      { url: `${SITE_URL}/journal/out`, lastModified: posts[0].publishedAt },
+      { url: `${SITE_URL}/journal/shared`, lastModified: posts[4].publishedAt },
+    ],
   });
 });

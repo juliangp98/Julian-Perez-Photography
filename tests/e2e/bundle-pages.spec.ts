@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import { toOf } from "./support/inbound";
+import { structured } from "./support/structured-data";
 import { stampedAddress, testStore } from "./support/test-store";
 
 // The bundles from the visitor's side: the cards on the four service pages
@@ -110,11 +111,12 @@ test.describe("the cards on a service page", () => {
     }
   });
 
-  test("the page's offers for search engines include the bundles", async ({ page }) => {
-    await page.goto("/services/maternity");
-    // Next puts the script in the page as it starts, under its own id.
-    const data = JSON.parse((await page.locator("#ld-service-maternity").textContent()) ?? "null");
-    const offers = data.hasOfferCatalog.itemListElement as { name: string; price?: string; description?: string }[];
+  test("the page's offers for search engines include the bundles", async ({ request }) => {
+    const { Service = [] } = structured(await (await request.get("/services/maternity")).text());
+    expect(Service).toHaveLength(1);
+    const { itemListElement: offers } = Service[0].hasOfferCatalog as {
+      itemListElement: { name: string; price?: string; description?: string }[];
+    };
     expect(offers.map((o) => o.name)).toEqual([
       "Premium",
       "Signature",

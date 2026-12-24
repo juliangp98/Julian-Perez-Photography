@@ -517,7 +517,7 @@ test.describe("picking and starting a bundle on the project page", () => {
     const button = form.getByRole("button", { name: "Start Maternity + Newborn", exact: true });
     await dateFor(form, "Newborn In-Home session").fill("0110");
     await button.click();
-    await expect(form.getByText("Enter a valid date as MM/DD/YYYY.")).toBeVisible();
+    await expect(form.getByText("Enter the full date, like 06/07/2027, or leave it blank.")).toBeVisible();
     expect((await readProject(p.id, "bundle_id")).bundle_id).toBeNull();
     await dateFor(form, "Newborn In-Home session").fill(typedDay(second));
     const label = stamp("form");

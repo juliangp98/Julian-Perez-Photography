@@ -1311,7 +1311,7 @@ test.describe("the panel's contract and payments", () => {
     await add.getByLabel("Amount (optional)").fill("$ 840");
     await add.getByLabel("Due (optional)").fill("0110");
     await addButton.click();
-    await expect(add.getByText("Enter a valid date as MM/DD/YYYY.")).toBeVisible();
+    await expect(add.getByText("Enter the full date, like 06/07/2027, or leave it blank.")).toBeVisible();
     expect((await moneyOf(b.id)).payments).toEqual([]);
     await add.getByLabel("Due (optional)").fill("01102027");
     await addButton.click();
