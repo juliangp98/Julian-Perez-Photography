@@ -5,7 +5,7 @@ import { EMAIL_TEMPLATES, fillTemplate } from "../../src/lib/email/email-pipelin
 import { linkRegistry, linkTokens, richFromText, swapOutfitTips } from "../../src/lib/email/link-markers";
 import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
 import { services } from "../../src/lib/services-data";
-import { SURPRISE_TIP, asksWhatToWear, outfitAnswer, outfitLine, whatToWear } from "../../src/lib/what-to-wear";
+import { SURPRISE_TIP, asksWhatToWear, outfitAnswer, outfitLine, prepEmailFor, whatToWear } from "../../src/lib/what-to-wear";
 
 // What to wear (src/lib/what-to-wear.ts): two or three tips for each kind of
 // session that has any, in the session prep email, the drafter and the
@@ -109,6 +109,71 @@ test("in a bundle's booking the tips go by what each session is, not by the pack
     expect(alone.engagement, project).toEqual(whatToWear("engagements-couples"));
     expect(tips("Proposal + Engagement", sessions, false).proposal, project).not.toContain(SURPRISE_TIP);
   }
+});
+
+test.describe("which email gets a session ready in the weeks before it", () => {
+  type Session = Parameters<typeof prepEmailFor>[0];
+  const partnerEmail = "sam@example.com";
+  const inBooking = (packageName: string | undefined, sessions: Session[]) => {
+    const booking = {
+      id: "b",
+      label: "Booking",
+      notes: "",
+      createdAt: "2027-01-01T17:00:00Z",
+      ...(packageName ? { money: { packageName, payments: [] } } : {}),
+    };
+    return Object.fromEntries(sessions.map((s) => [s.id, prepEmailFor(s, { booking, sessions })]));
+  };
+
+  test("the session prep for a service with tips, and none for one without", () => {
+    for (const { slug } of services) {
+      const has = (WITH_TIPS as readonly string[]).includes(slug);
+      expect(prepEmailFor({ id: "p", serviceType: slug }, null), slug).toBe(has ? "session-prep" : undefined);
+    }
+    expect(prepEmailFor({ id: "p" }, null)).toBeUndefined();
+    // A partner is on most projects, and changes nothing but a proposal's.
+    expect(prepEmailFor({ id: "p", serviceType: "family-portraits", partnerEmail }, null)).toBe("session-prep");
+  });
+
+  test("the plan for a surprise proposal, and nothing while a partner is on it", () => {
+    const proposal = { id: "p", serviceType: "engagements-couples", package: "Surprise Proposal" };
+    expect(prepEmailFor(proposal, null)).toBe("surprise-plan");
+    expect(prepEmailFor({ ...proposal, partnerEmail: "  " }, null)).toBe("surprise-plan");
+    expect(prepEmailFor({ ...proposal, partnerEmail }, null)).toBeUndefined();
+    expect(prepEmailFor({ ...proposal, package: "Premium" }, null)).toBe("session-prep");
+  });
+
+  test("in a proposal's booking, the proposal gets the plan and the engagement session the ordinary one", () => {
+    const BUNDLE = "Proposal + Engagement";
+    const proposal: Session = { id: "proposal", serviceType: "engagements-couples", projectName: "Surprise proposal" };
+    const engagement: Session = { id: "engagement", serviceType: "engagements-couples" };
+    const both = { proposal: "surprise-plan", engagement: "session-prep" };
+    // Whichever of them holds the bundle's name as its package.
+    expect(inBooking(BUNDLE, [{ ...proposal, package: BUNDLE }, engagement])).toEqual(both);
+    expect(inBooking(BUNDLE, [proposal, { ...engagement, package: BUNDLE }])).toEqual(both);
+    // The booking's package not given: the names alone still say so.
+    expect(inBooking(undefined, [proposal, { ...engagement, package: BUNDLE }])).toEqual(both);
+    // The proposal renamed: the place the bundle gives it.
+    expect(inBooking(BUNDLE, [{ ...proposal, projectName: "Rock Creek at sunset" }, engagement])).toEqual(both);
+    // A partner on the engagement session alone, then on the proposal.
+    expect(inBooking(BUNDLE, [proposal, { ...engagement, partnerEmail }])).toEqual(both);
+    expect(inBooking(BUNDLE, [{ ...proposal, partnerEmail }, engagement])).toEqual({ ...both, proposal: undefined });
+  });
+
+  test("in any other bundle's booking, each session with tips gets the session prep", () => {
+    const sessions = [
+      { id: "bump", serviceType: "maternity", package: "Maternity + First Year" },
+      { id: "home", serviceType: "newborn" },
+      { id: "cake", serviceType: "newborn", projectName: "1-year cake smash" },
+      { id: "party", serviceType: "family-celebrations" },
+    ];
+    expect(inBooking("Maternity + First Year", sessions)).toEqual({
+      bump: "session-prep",
+      home: "session-prep",
+      cake: "session-prep",
+      party: undefined,
+    });
+  });
 });
 
 const prep = EMAIL_TEMPLATES.find((t) => t.id === "session-prep")!;

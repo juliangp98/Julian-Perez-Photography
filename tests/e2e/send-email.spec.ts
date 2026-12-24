@@ -4,6 +4,7 @@ import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import {
   addMessage,
   deleteMessageByKey,
+  freeDay,
   newProject as createProject,
   patchMessage,
   patchProject,
@@ -45,6 +46,7 @@ import { uniqueFile } from "./support/blob";
 import { addSession, bookingMoney, engagementAndWedding } from "./support/bookings";
 import { formKeyFor } from "./support/auth-secret";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import { projectDisplayName } from "../../src/lib/project-name";
 import { mailHash } from "../../src/lib/email/inbound";
 import { unfilledParts } from "../../src/lib/rich-text";
 import { CLIENT_ALONE_REFUSAL } from "../../src/lib/message-visibility";
@@ -70,6 +72,10 @@ import type { BookingPayment } from "../../src/lib/bookings";
 // thread headers carry only the ids the site and the owner made. Keep saves a
 // Cc address on the project once the email has gone and sends the client one
 // notice naming it.
+//
+// The recap, the quote and its follow-up are checked against the date right
+// before they go: one whose words promise a date a booked or held wedding has
+// is refused, naming the projects on it, and nothing is sent or moved.
 //
 // Every send the site makes carries the sent_by=site tag, which is how
 // Resend's sent side tells it from Julian's own mail from Gmail.
@@ -110,10 +116,11 @@ test("send-email: rejects a template it doesn't know", async ({ adminRequest: re
   expect(res.status()).toBe(400);
 });
 
-// A fresh wedding project for one test, with the partner and the Cc list
-// when given (written straight onto the project, so no notice goes).
+// A fresh wedding project for one test, on a day of its own, with the partner
+// and the Cc list when given (written straight onto the project, so no notice
+// goes).
 const newProject = (request: APIRequestContext, tag: string, people: PeopleSeed = {}) =>
-  createProject(request, `Send ${tag}`, { eventDate: "2027-06-12", ...people });
+  createProject(request, `Send ${tag}`, { eventDate: freeDay(), ...people });
 
 const send = (request: APIRequestContext, projectId: string, templateId: string) =>
   request.post("/api/admin/send-email", {
@@ -395,6 +402,368 @@ test("send-email: a project whose email is one of the site's own reply addresses
   expect(res.status()).toBe(502);
   expect((await res.json()).error).toBe("Not sent: it was addressed to one of the site's own reply addresses.");
   expect((await fakes.calls("resend")).filter((c) => c.path === "/emails" && [c.body?.to].flat().includes(own))).toEqual([]);
+});
+
+// ── The date an email promises ──
+
+test.describe("a quote's date", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const HOLD = "December 20, 2099";
+  const OPEN = `Your date is open, and I'm holding it for you until ${HOLD}, so no pressure while you decide.`;
+  const HELD = `I know choosing a photographer takes time, so your date is held for you until ${HOLD}.`;
+  const STILL = "The hold on your date has ended, but it's still open if you'd like it.";
+  const TAKEN = "Your date is booked, but I'd love to find another one with you.";
+  const refusal = (says: string) =>
+    `This email says the date is ${says}, but it's taken. Say what you can offer. Nothing was sent.`;
+
+  // A lead at In conversation, and another client's project on the same day,
+  // as `columns` make it (a booked wedding unless given).
+  async function sharing(
+    request: APIRequestContext,
+    tag: string,
+    { serviceType = "weddings", columns = { status: "booked" } }: { serviceType?: string; columns?: Record<string, unknown> } = {},
+  ) {
+    const day = freeDay();
+    const lead = await createProject(request, `Date ${tag}`, { eventDate: day });
+    await patchProject(lead.id, { status: "in-conversation" });
+    const other = await createProject(request, `Date ${tag} other`, { serviceType, eventDate: day });
+    await patchProject(other.id, columns);
+    const name = projectDisplayName({ clientName: other.name, serviceType, eventDate: day });
+    return { day, lead, other: { ...other, title: name } };
+  }
+  const quote = (request: APIRequestContext, projectId: string, templateId: string, words: string, key = randomUUID()) =>
+    request.post("/api/admin/send-email", {
+      data: { projectId, templateId, subject: "Your quote", body: `Hi,\n\n${words}\n\nJulian`, idempotencyKey: key },
+    });
+  const state = (id: string) => readProject(id, "status, hold_until, follow_up_at, follow_up_note");
+
+  test("the recap, the quote and its follow-up are refused while they promise a booked or held wedding's date, with who has it, and nothing goes or moves", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    for (const columns of [
+      { status: "booked" },
+      { status: "proposal-sent", hold_until: shiftDay(studioToday(), { days: 5 }) },
+    ]) {
+      const { lead, other } = await sharing(request, `refused ${columns.status}`, { columns });
+      const before = await state(lead.id);
+      for (const [templateId, words, says] of [
+        ["discovery-recap", OPEN, "open"],
+        ["proposal", OPEN, "open"],
+        ["proposal-follow-up", HELD, "held"],
+        ["proposal-follow-up", STILL, "still open"],
+      ]) {
+        const res = await quote(request, lead.id, templateId, words);
+        expect(res.status(), `${templateId}: ${says}`).toBe(422);
+        expect(await res.json()).toEqual({ error: refusal(says), taken: [{ id: other.id, name: other.title }] });
+      }
+      expect(sentTo(await fakes.calls("resend"), lead.email)).toEqual([]);
+      expect(await readMessages(lead.id, "id")).toEqual([]);
+      expect(await state(lead.id)).toEqual(before);
+
+      // The same words are his to send from anything but a quote.
+      expect((await quote(request, lead.id, "discovery-invite", OPEN)).status()).toBe(200);
+      // A quote that says what he can offer instead goes, and starts no hold.
+      const offered = await quote(request, lead.id, "proposal", TAKEN);
+      expect(offered.status(), await offered.text()).toBe(200);
+      expect((await offered.json()).moved).toMatchObject({ status: "proposal-sent", followUpNote: "Follow up on the quote" });
+      expect((await state(lead.id)).hold_until).toBeNull();
+    }
+  });
+
+  test("a clash that only warns, a closed project or a lead with no hold on the day, and a date that can't be checked stop no quote", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    // Two short sessions can share a day.
+    const day = freeDay();
+    const short = await createProject(request, "Date two sessions", { serviceType: "maternity", eventDate: day });
+    const beside = await createProject(request, "Date two sessions other", { serviceType: "newborn", eventDate: day });
+    await patchProject(beside.id, { status: "booked" });
+    // Nobody has it: a lost wedding, and a lead that isn't holding it.
+    const lost = await sharing(request, "lost", { columns: { status: "lost" } });
+    const asking = await sharing(request, "asking", { columns: { status: "responded" } });
+    const undated = await createProject(request, "Date in words", { eventDate: "Fall 2031" });
+    for (const p of [short, lost.lead, asking.lead, undated]) {
+      const res = await quote(request, p.id, "proposal", OPEN);
+      expect(res.status(), `${p.name}: ${await res.text()}`).toBe(200);
+      expect((await res.json()).noHold, p.name).toBeUndefined();
+      expect(sentTo(await fakes.calls("resend"), p.email), p.name).toHaveLength(1);
+    }
+  });
+
+  test("a quote that went, sent again under its key, is answered as sent though the date was taken since", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const { lead, other } = await sharing(request, "retry", { columns: { status: "responded" } });
+    const key = randomUUID();
+    const first = await quote(request, lead.id, "proposal", OPEN, key);
+    expect(first.status(), await first.text()).toBe(200);
+    const went = await first.json();
+    await patchProject(other.id, { status: "booked" });
+
+    const again = await quote(request, lead.id, "proposal", OPEN, key);
+    expect(again.status(), await again.text()).toBe(200);
+    expect(await again.json()).toMatchObject({ sent: true, id: went.id });
+    expect(sendsUnder(await fakes.calls("resend"), key)).toHaveLength(1);
+    // Under a key of its own it's another email, and is refused.
+    const fresh = await quote(request, lead.id, "proposal", OPEN);
+    expect(fresh.status()).toBe(422);
+    expect((await fresh.json()).error).toBe(refusal("open"));
+  });
+
+  test("compose: a taken date shows in the quote and above Send with who has it, and one taken since the page was drawn is refused with the same link", async ({
+    adminRequest: request,
+    adminPage: page,
+    fakes,
+  }) => {
+    const { lead, other } = await sharing(request, "compose", { columns: { status: "responded" } });
+    const warnings = page.getByRole("list", { name: "Before you send" });
+    await page.goto(`/admin/projects/${lead.id}?compose=proposal#compose`);
+    let body = await editor(page, "Email body");
+    // Free: nothing to warn of, and the line waits only for the hold's day,
+    // since the service has no hold days.
+    await expect.poll(() => richText(body)).toContain("Your date is open, and I'm holding it for you until [holdUntil]");
+    await expect(warnings).toHaveCount(0);
+
+    // Booked while the page is open: the send says so, and nothing goes.
+    await patchProject(other.id, { status: "booked" });
+    await writeRich(body, `Hi,\n\n${OPEN}\n\nJulian`);
+    const subject = page.getByRole("textbox", { name: "Subject" });
+    await subject.fill("Your quote");
+    await page.getByRole("button", { name: "Send to client" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: refusal("open") })).toBeVisible(SEND_WAIT);
+    const link = (name: string) => page.locator("#compose").getByRole("link", { name });
+    await expect(link(other.title).first()).toHaveAttribute("href", `/admin/projects/${other.id}`);
+    // The page's own warning catches up, against the words in the box.
+    await expect(warnings).toContainText(`This email says the date is open, but this date is taken: Booked: ${other.title}.`);
+    expect(sentTo(await fakes.calls("resend"), lead.email)).toEqual([]);
+
+    // The template opens saying the date is taken, in brackets to fill in, and
+    // the warning no longer says the email promises it.
+    const fresh = await createProject(request, "Date compose fresh", { eventDate: lead.eventDate });
+    await page.goto(`/admin/projects/${fresh.id}?compose=proposal#compose`);
+    body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain("[This date is taken. Say what you can offer.]");
+    await expect(warnings).toContainText(`This date is taken: Booked: ${other.title}.`);
+    await expect(warnings.getByRole("link", { name: other.title })).toHaveAttribute("href", `/admin/projects/${other.id}`);
+    // An email that says nothing of the date has nothing to warn of.
+    await page.goto(`/admin/projects/${fresh.id}?compose=discovery-invite#compose`);
+    body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain("Julian");
+    await expect(warnings).toHaveCount(0);
+  });
+
+  test("a quote noted as sent on a taken date moves the project on with no hold, and the page says none started when one would have", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const { lead } = await sharing(request, "noted");
+    await patchProject(lead.id, {
+      documents: [{ id: "pr", type: "proposal", label: "Proposal", url: "https://links.example.com/pr", uploadedBy: "julian" }],
+    });
+    // The built-in services carry no hold days, so the answer is given the
+    // flag a service with them gets (the rule itself is in
+    // send-effects.spec.ts).
+    await page.route("**/api/admin/update", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), noHold: true } });
+    });
+    await page.goto(`/admin/projects/${lead.id}`);
+    const step = page.getByRole("region", { name: "Next step" });
+    await expect(step).toContainText("Send the proposal");
+    await step.getByRole("button", { name: "Already sent" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toContainText(
+      "Noted as sent. No date hold started, since the date is taken.",
+    );
+    expect(await state(lead.id)).toEqual({
+      status: "proposal-sent",
+      hold_until: null,
+      follow_up_at: shiftDay(studioToday(), { days: 6 }),
+      follow_up_note: "Follow up on the quote",
+    });
+  });
+
+  test("the follow-up on a quote says what's true of the hold: held, ended, or nothing once there was none", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const p = await newProject(request, "hold line");
+    const hold = shiftDay(studioToday(), { days: 5 });
+    const CALL = "If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:\n";
+    const filled = async (columns: Record<string, unknown>) => {
+      await patchProject(p.id, columns);
+      // From another page: the same address again, with its hash, doesn't reload.
+      await page.goto("/admin/projects");
+      await page.goto(`/admin/projects/${p.id}?compose=proposal-follow-up#compose`);
+      const body = await editor(page, "Email body");
+      await expect.poll(() => richText(body)).toContain(CALL);
+      return richText(body);
+    };
+    expect(await filled({ status: "proposal-sent", hold_until: hold })).toContain(
+      `I know choosing a photographer takes time, so your date is held for you until ${formatHumanDate(hold)}.\n\n${CALL}`,
+    );
+    expect(await filled({ hold_until: shiftDay(studioToday(), { days: -3 }) })).toContain(`${STILL}\n\n${CALL}`);
+    const none = await filled({ hold_until: null });
+    expect(none).not.toMatch(/choosing a photographer|held for you|\[hold/);
+  });
+});
+
+// ── The follow-ups a send sets and clears ──
+
+test.describe("a send's follow-ups", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const ANNIVERSARY = "Anniversary email";
+  const followUp = (id: string) => readProject(id, "follow_up_at, follow_up_note");
+  const NONE = { follow_up_at: null, follow_up_note: null };
+  const lastNote = async (id: string) =>
+    ((await readProject(id, "status_history")).status_history as { note?: string }[] | null)?.at(-1)?.note;
+  const CHECK = "Check the questionnaire came back";
+
+  test("the kickoff asks for the questionnaire and waits for it only while there's one to come, and otherwise leaves a follow-up of his own alone", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const own = { follow_up_at: shiftDay(studioToday(), { days: 40 }), follow_up_note: "Ask about the album" };
+    const waiting = await newProject(request, "kickoff waiting");
+    const answered = await newProject(request, "kickoff answered");
+    await patchProject(answered.id, { questionnaire_snapshot: JSON.stringify({ gettingReady: "At the inn" }) });
+    // A service with no questionnaire.
+    const formless = await createProject(request, "Send kickoff no form", { serviceType: "pet", eventDate: freeDay() });
+    const over = await createProject(request, "Send kickoff after", { eventDate: shiftDay(studioToday(), { days: -3 }) });
+
+    for (const [p, asks] of [
+      [waiting, true],
+      [answered, false],
+      [formless, false],
+      [over, false],
+    ] as const) {
+      await patchProject(p.id, { status: "contract-signed", ...own });
+      await page.goto(`/admin/projects/${p.id}?compose=planning-kickoff#compose`);
+      const body = await editor(page, "Email body");
+      await expect.poll(() => richText(body), p.name).toContain("You can grab a time to plan the day together here:\n");
+      const text = await richText(body);
+      expect(text.includes("could you fill out a form for me?"), p.name).toBe(asks);
+      expect(text.includes("the planning questionnaire"), p.name).toBe(asks);
+      expect(text, p.name).not.toContain("questionnaireAsk");
+
+      const json = await (await send(request, p.id, "planning-kickoff")).json();
+      expect(json.moved, p.name).toEqual(
+        asks
+          ? { status: "planning", followUpAt: shiftDay(studioToday(), { days: 7 }), followUpNote: CHECK }
+          : { status: "planning" },
+      );
+      expect(await followUp(p.id), p.name).toEqual(
+        asks ? { follow_up_at: shiftDay(studioToday(), { days: 7 }), follow_up_note: CHECK } : own,
+      );
+    }
+
+    // The reminder, on the one whose answers are in, waits for nothing.
+    const reminded = await (await send(request, answered.id, "questionnaire-reminder")).json();
+    expect(reminded.moved).toEqual({});
+    expect(await followUp(answered.id)).toEqual(own);
+  });
+
+  test("the anniversary email clears its own follow-up on a one-off, and no other", async ({ adminRequest: request }) => {
+    const p = await newProject(request, "anniversary");
+    const at = studioToday();
+    await patchProject(p.id, { status: "complete", follow_up_at: at, follow_up_note: ANNIVERSARY });
+    expect((await (await send(request, p.id, "anniversary")).json()).moved).toEqual({ followUpCleared: true });
+    expect(await followUp(p.id)).toEqual(NONE);
+
+    const own = { follow_up_at: at, follow_up_note: "Ask about the album" };
+    await patchProject(p.id, own);
+    expect((await (await send(request, p.id, "anniversary")).json()).moved).toEqual({});
+    expect(await followUp(p.id)).toEqual(own);
+  });
+
+  test("on a booking, the anniversary email clears it on whichever session holds it, sent or noted as sent, with a note there", async ({
+    adminRequest: request,
+  }) => {
+    const held = { follow_up_at: studioToday(), follow_up_note: ANNIVERSARY };
+    const b = await engagementAndWedding(request, "Anniversary sent", {
+      engagement: { status: "complete" },
+      wedding: { status: "complete", ...held },
+    });
+    // Sent from the engagement, while the wedding holds it.
+    const sent = await (await send(request, b.engagement.id, "anniversary")).json();
+    expect(sent.moved).toEqual({ anniversaryCleared: [b.wedding.session] });
+    expect(sent.notMoved).toBeUndefined();
+    expect(await followUp(b.wedding.id)).toEqual(NONE);
+    expect(await lastNote(b.wedding.id)).toBe(`Anniversary email cleared. It was sent from ${b.engagement.session}.`);
+
+    // Noted as sent on the session that holds it: nothing on the other moves.
+    await patchProject(b.wedding.id, held);
+    await patchProject(b.engagement.id, { follow_up_at: studioToday(), follow_up_note: "Ask about the album" });
+    const noted = await request.post("/api/admin/update", { data: { id: b.wedding.id, sent: "anniversary" } });
+    expect(noted.status(), await noted.text()).toBe(200);
+    expect((await noted.json()).moved).toEqual({ followUpCleared: true });
+    expect(await followUp(b.wedding.id)).toEqual(NONE);
+    expect(await followUp(b.engagement.id)).toEqual({ follow_up_at: studioToday(), follow_up_note: "Ask about the album" });
+  });
+
+  test("a follow-up set or reworded while the email was going stays, here and on another session, and nothing is said of it", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const held = { follow_up_at: studioToday(), follow_up_note: ANNIVERSARY };
+    const b = await engagementAndWedding(request, "Anniversary changed", {
+      engagement: { status: "complete", ...held },
+      wedding: { status: "complete" },
+    });
+    // The email is held at Resend while the follow-up changes under it.
+    const during = async (projectId: string, change: () => Promise<unknown>) => {
+      const before = sentTo(await fakes.calls("resend"), b.engagement.email).length;
+      await fakes.script({ emailSendDelayMs: 4000 });
+      try {
+        const going = send(request, projectId, "anniversary");
+        await expect.poll(async () => sentTo(await fakes.calls("resend"), b.engagement.email).length).toBe(before + 1);
+        await change();
+        const res = await going;
+        expect(res.status(), await res.text()).toBe(200);
+        return await res.json();
+      } finally {
+        await fakes.script({ emailSendDelayMs: 0 });
+      }
+    };
+
+    // Here: the same day, for something else now.
+    const reworded = { follow_up_at: studioToday(), follow_up_note: "Ask about the album" };
+    const here = await during(b.engagement.id, () => patchProject(b.engagement.id, reworded));
+    expect(here.moved).toEqual({});
+    expect(here.notMoved).toBeUndefined();
+    expect(await followUp(b.engagement.id)).toEqual(reworded);
+
+    // On another session: read after the email went, so what's there then
+    // decides, and one that isn't the anniversary's stays.
+    await patchProject(b.engagement.id, held);
+    const there = await during(b.wedding.id, () => patchProject(b.engagement.id, reworded));
+    expect(there.moved).toEqual({});
+    expect(there.notMoved).toBeUndefined();
+    expect(await followUp(b.engagement.id)).toEqual(reworded);
+  });
+
+  test("the follow-up editor's change is refused once the day or the note it was made against changed", async ({
+    adminRequest: request,
+  }) => {
+    const p = await newProject(request, "expect note");
+    const at = shiftDay(studioToday(), { days: 9 });
+    await patchProject(p.id, { follow_up_at: at, follow_up_note: "Call the venue" });
+    const clear = (expectNote?: string) =>
+      request.post("/api/admin/update", { data: { id: p.id, followUp: { at: null, expect: at, ...(expectNote === undefined ? {} : { expectNote }) } } });
+    for (const other of ["Call the florist", ""]) {
+      const res = await clear(other);
+      expect(res.status(), other).toBe(409);
+      expect((await res.json()).error).toBe("That follow-up changed since this page loaded.");
+    }
+    expect((await clear("x".repeat(201))).status()).toBe(400);
+    expect(await followUp(p.id)).toEqual({ follow_up_at: at, follow_up_note: "Call the venue" });
+    expect((await clear("Call the venue")).status()).toBe(200);
+    expect(await followUp(p.id)).toEqual(NONE);
+  });
 });
 
 // ── One conversation ──

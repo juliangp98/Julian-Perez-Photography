@@ -517,19 +517,22 @@ test("the review steps on a booking: one review session asks, the others wait on
   });
 
   // Another session at Complete with the review asked but not the referral;
-  // then both, with the anniversary on the review session.
-  view = viewOf([e({ status: "complete" }), w({ status: "complete", followUpNote: "Anniversary email" })], {
+  // then both, with the anniversary on the review session: ahead, then due.
+  const anniversary = (followUpAt: string) => ({ status: "complete", followUpAt, followUpNote: "Anniversary email" });
+  view = viewOf([e({ status: "complete" }), w(anniversary("2028-04-05"))], {
     w: { "review-request": "2027-07-20" },
   });
   expect(stepOn(view, "e", AFTER)).toEqual({ title: "Done for now", detail: `The referral ask goes out on ${WEDDING_NAME}.` });
-  view = viewOf([e({ status: "complete" }), w({ status: "complete", followUpNote: "Anniversary email" })], {
-    w: { "review-request": "2027-07-20", "referral-ask": "2027-07-25" },
-  });
+  const bothAsked = { w: { "review-request": "2027-07-20", "referral-ask": "2027-07-25" } };
+  view = viewOf([e({ status: "complete" }), w(anniversary("2028-04-05"))], bothAsked);
   expect(stepOn(view, "e", AFTER)).toEqual({ title: "All done", detail: `The anniversary email is on ${WEDDING_NAME}.` });
   expect(stepOn(view, "w", AFTER)).toEqual({
     title: "All done",
     detail: "The anniversary email is there when the date comes around.",
   });
+  view = viewOf([e({ status: "complete" }), w(anniversary(AFTER))], bothAsked);
+  expect(stepOn(view, "e", AFTER)).toEqual({ title: "All done", detail: `The anniversary email is on ${WEDDING_NAME}.` });
+  expect(stepOn(view, "w", AFTER)).toMatchObject({ title: "Send the anniversary email", once: "anniversary" });
   // With none holding it, no detail.
   view = viewOf([e({ status: "complete" }), w({ status: "complete" })], {
     w: { "review-request": "2027-07-20", "referral-ask": "2027-07-25" },

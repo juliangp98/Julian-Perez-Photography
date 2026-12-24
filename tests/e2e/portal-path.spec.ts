@@ -1061,7 +1061,20 @@ test("a second photographer's invite opens the project, with a call sheet, not t
   await expect(sheet).toContainText(formatHumanDate(p.eventDate));
   await expect(sheet).toContainText(`${p.name} and Sam, 1 guest`);
   await expect(sheet).toContainText("Stone Barn");
+  // Julian's number to call (DAY_OF_PHONE in playwright.config.ts), with his
+  // email under it, each a link.
   await expect(sheet).toContainText("Day-of contact");
+  await expect(sheet).toContainText("Julian, (703) 555-0123");
+  await expect(sheet.getByRole("link", { name: "(703) 555-0123" })).toHaveAttribute("href", "tel:+17035550123");
+  const write = sheet.getByRole("link", { name: /@/ });
+  await expect(write).toHaveAttribute("href", `mailto:${(await write.innerText()).trim()}`);
+  // Nobody else's page holds the number, drawn or not: the owner's View as
+  // client, and the project's page as the client reads it.
+  const viewed = await adminRequest.get(`/admin/projects/${p.id}/client`);
+  expect(viewed.status()).toBe(200);
+  const viewAsClient = await viewed.text();
+  expect(viewAsClient).toContain("Viewing as the client");
+  for (const number of ["(703) 555-0123", "703-555-0123", "7035550123"]) expect(viewAsClient).not.toContain(number);
   await expect(sheet.getByRole("link", { name: "Day-of timeline" })).toHaveAttribute("href", "https://links.example.com/timeline");
   await expect(page.getByRole("region", { name: "Your next step" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Messages" })).toHaveCount(0);

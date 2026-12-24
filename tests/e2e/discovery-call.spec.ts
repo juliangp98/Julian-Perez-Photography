@@ -3,6 +3,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import {
   addMessage,
+  freeDay,
   newProject as createProject,
   patchProject,
   readProject,
@@ -23,7 +24,7 @@ import {
   knownService,
   tailoredKey,
 } from "../../src/lib/discovery-guides";
-import { shiftDay, studioToday } from "../../src/lib/field-format";
+import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 
 // The discovery call, on a project's Call tab: a guide per kind of shoot
 // (src/lib/discovery-guides.ts) with an answer box under each question and
@@ -755,19 +756,48 @@ test("the recap draft reads the summary's client parts and acts on the to-dos, n
   expect(user).toContain("never quote the list");
 });
 
-test("the date check names a project already booked on the date", async ({
+test("the header names a project already booked on the date, on every tab, and the Call tab says when nothing is", async ({
   adminRequest,
   adminPage: page,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
-  const day = shiftDay(studioToday(), { days: 400 + Math.floor(Math.random() * 300) });
+  const day = freeDay();
   const booked = await newProject(adminRequest, "booked");
   await patchProject(booked.id, { status: "contract-signed", event_date: day, project_name: "E2E Booked Wedding" });
   const lead = await newProject(adminRequest, "lead");
   await patchProject(lead.id, { event_date: day });
 
+  // One line, in the header, with the project's name a link to it.
+  const free = page.getByText("Nothing else is booked or held on this date.");
+  for (const tab of ["", "?tab=call"]) {
+    await page.goto(`/admin/projects/${lead.id}${tab}`);
+    const line = page.getByText(/^This date:/);
+    await expect(line).toHaveCount(1);
+    await expect(line).toContainText("Booked: E2E Booked Wedding");
+    await expect(line).not.toContainText("Their portal says");
+    await expect(line.getByRole("link", { name: "E2E Booked Wedding" }).first()).toHaveAttribute(
+      "href",
+      /^\/admin\/projects\/[0-9a-f-]{36}$/,
+    );
+    await expect(free).toHaveCount(0);
+  }
+  // The lead's own hold is still what its portal says.
+  const until = shiftDay(studioToday(), { days: 5 });
+  await patchProject(lead.id, { status: "proposal-sent", hold_until: until });
   await callTab(page, lead.id);
-  await expect(page.getByText(/This date: Booked: E2E Booked Wedding/)).toBeVisible();
+  await expect(page.getByText(/^This date:/)).toContainText(`Their portal says it's held until ${formatHumanDate(until)}.`);
+  await patchProject(lead.id, { status: "in-conversation", hold_until: null });
+  // A date in words is the same day.
+  await patchProject(lead.id, { event_date: formatHumanDate(day) });
+  await callTab(page, lead.id);
+  await expect(page.getByText(/^This date:/)).toContainText("Booked: E2E Booked Wedding");
+  // One that isn't a day can't be checked, so nothing says it's free.
+  await patchProject(lead.id, { event_date: "Spring 2028" });
+  await callTab(page, lead.id);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByText(/^This date:/)).toHaveCount(0);
+  await expect(free).toHaveCount(0);
+  await patchProject(lead.id, { event_date: day });
 
   // The same client's own project on that date isn't a clash.
   const { id: filmId } = await createProject(adminRequest, "Call film", { serviceType: "wedding-films", email: lead.email });
@@ -803,6 +833,7 @@ test("the date check names a project already booked on the date", async ({
   await expect(theirs).toContainText(names.partnerFilm);
   await expect(theirs).toContainText("E2E Their Film");
   await expect(taken).toContainText(`Booked: ${names.plannerOwn}`);
+  await expect(taken.getByRole("link", { name: names.plannerOwn })).toHaveAttribute("href", `/admin/projects/${plannerOwn.id}`);
   await expect(taken).toContainText("Booked: E2E Booked Wedding");
   await expect(taken).not.toContainText(names.partnerFilm);
 
@@ -818,7 +849,7 @@ test("the date check names another session of the booking as theirs, never as a 
   adminPage: page,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
-  const day = shiftDay(studioToday(), { days: 400 + Math.floor(Math.random() * 300) });
+  const day = freeDay();
   const lead = await newProject(adminRequest, "booking lead");
   await patchProject(lead.id, { status: "in-conversation", event_date: day });
   await newBooking(adminRequest, [lead], `E2E Call booking ${Date.now()}`);

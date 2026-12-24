@@ -452,6 +452,21 @@ suspected of being exposed, and as part of a quarterly audit.
       confirmation carries no PDF and stays off the thread. The same answers
       sent again without the link get the same words, and only the owner's
       alert says they were there already.
+- [ ] Julian's own number (`DAY_OF_PHONE`, server scope) reaches one page: the
+      call sheet a second photographer signs in to see. It's read only while
+      that page is built (`src/lib/portal-view.ts`), as its own prop, so the
+      client's and partner's pages, View as client, emails and AI prompts
+      never hold it. Anyone given second-photographer access to a project can
+      read it, so remove access that's no longer wanted.
+- [ ] An inquiry or questionnaire alert to Julian can name another client:
+      the line that starts "This date" gives the project booked on the same
+      date, or the first name of the lead holding it. It goes into the alert
+      alone, never into anything the sender of the form gets. An answer to
+      the alert that still quotes the line is never sent (`quotesAlert`).
+      Where the alert replies straight to the client, nothing can check the
+      answer, so the line says only that someone else is on the date
+      (`formDateLine`).
+      The drafter is told only that a date is free or taken, never whose.
 - [ ] The questionnaire answers a project already has are shown to its client
       or partner signed in to the portal, and to the owner, and to nobody
       else. `openForm` (`src/lib/form-key.ts`) decides it on the server at
@@ -626,7 +641,8 @@ suspected of being exposed, and as part of a quarterly audit.
       checks before anything reaches the client. Only an alert with no
       project, or no reply address set up, replies straight to the client;
       its footer names what to take out of the quote when the alert holds
-      it (the assessment, the project links, a questionnaire's file links). Where his answer from Gmail
+      it (the line on who else is on the date, the assessment, the project
+      links, a questionnaire's file links). Where his answer from Gmail
       goes follows the people rule (`ownerReply` in `src/lib/email/relay.ts`):
       one that also went to someone not on the project is filed, never
       relayed, and he is told when that left out the client or the partner;

@@ -6,6 +6,7 @@ import { bookingMoney, engagementAndWedding, newBooking } from "./support/bookin
 import {
   addMessage,
   clearSetting,
+  freeDay,
   newProject,
   patchMessage,
   patchProject,
@@ -19,7 +20,7 @@ import {
 import { seedEmailInquiry } from "./support/inbound";
 import { opened, openComposeBar, rowOn, SEND_WAIT } from "./support/thread";
 import { editor, replaceInRich, richText } from "./support/rich-text";
-import { formatEventDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import { formatEventDate, formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
@@ -60,6 +61,9 @@ import { SURPRISE_TIP, outfitLine } from "../../src/lib/what-to-wear";
 // "[link]", which Compose won't send. A project's films are markers too: the
 // highlight film and a single full film by their kind, several full films each
 // by its name.
+//
+// Before they're booked, the draft is told whether their date is free or
+// taken, never whose project has it.
 //
 // On a booking's session the conversation is the booking's one conversation,
 // each line naming its session, while the inquiry's wait and a held email
@@ -548,6 +552,59 @@ test.describe("with the test store", () => {
     for (const s of ["REFERRAL-SENTINEL", "e2e-q-contact@example.com", "555-0177", "not back yet"]) {
       expect(prompt).not.toContain(s);
     }
+
+    // Nor does the kickoff's guide, which goes straight to the call.
+    since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    await draft(request, { projectId: p.id, templateId: "planning-kickoff" });
+    [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("You can grab a time to plan the day together here:");
+    expect(withoutSamples(prompt)).not.toContain("could you fill out a form for me?");
+    expect(prompt).not.toContain("[[questionnaire]]");
+  });
+
+  test("the date: the draft hears it's free, or taken but never by whom, and nothing of it once they're booked", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const day = freeDay();
+    const p = await newProject(request, "Draft date", { eventDate: day });
+    await patchProject(p.id, { status: "in-conversation" });
+    const promptFor = async (templateId: string) => {
+      const since = (await fakes.calls("ai")).length;
+      await fakes.script({ replies: [REPLY] });
+      await draft(request, { projectId: p.id, templateId });
+      return withoutSamples((await promptsSince(fakes, since))[0]);
+    };
+    const [FREE, TAKEN] = ["The date is free.", "The date is already taken."];
+    const HELD = "Date held for the client until:";
+
+    const hold = shiftDay(studioToday(), { days: 5 });
+    await patchProject(p.id, { hold_until: hold });
+    const free = await promptFor("proposal");
+    expect(free).toContain(FREE);
+    expect(free).toContain(`${HELD} ${formatHumanDate(hold)}`);
+    expect(free).toContain(`Your date is open, and I'm holding it for you until ${formatHumanDate(hold)}, so no pressure`);
+
+    // Another client's wedding is booked on it.
+    const other = await newProject(request, "Draft date other", { eventDate: day });
+    await patchProject(other.id, { status: "booked", client_name: "Marlowe Sentinel", project_name: "Sentinel wedding" });
+    for (const [templateId, line] of [
+      ["proposal", "[This date is taken. Say what you can offer.]"],
+      ["proposal-follow-up", "but it's taken now. Say what you can offer.]"],
+    ]) {
+      const taken = await promptFor(templateId);
+      expect(taken, templateId).toContain(TAKEN);
+      expect(taken, templateId).toContain(line);
+      for (const gone of [FREE, HELD, "Your date is open", "Sentinel", "Marlowe", other.id, other.email]) {
+        expect(taken, `${templateId}: ${gone}`).not.toContain(gone);
+      }
+    }
+
+    // Booked themselves: the date is theirs, and nothing is said of it.
+    await patchProject(p.id, { status: "booked" });
+    const booked = await promptFor("booking-welcome");
+    for (const gone of [FREE, TAKEN, HELD, "Sentinel"]) expect(booked, gone).not.toContain(gone);
   });
 
   test("one highlight film and one full film reach the model by their words, never their addresses, and the draft links each", async ({

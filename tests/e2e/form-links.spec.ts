@@ -353,6 +353,15 @@ test.describe("form links against the test store", () => {
     await expect
       .poll(() => richLinks(body))
       .toContainEqual({ words: "The planning call", href: siteSettingsFallback.calls.planningCall.url });
+    expect(await richText(body)).toContain("could you fill out a form for me?");
+
+    // A service with no questionnaire: the kickoff asks for none, and still
+    // offers the call.
+    const pet = await newProject(adminRequest, `Pet kickoff ${Date.now()}`, { serviceType: "pet" });
+    await page.goto(`/admin/projects/${pet.id}?compose=planning-kickoff#compose`);
+    body = await editor(page, "Email body");
+    await expect.poll(() => richText(body)).toContain("You can grab a time to plan the day together here:\n");
+    expect(await richText(body)).not.toMatch(/fill out a form|questionnaire|\n\n\n/i);
   });
 
   test("Compose and the send route refuse anything left in brackets, written as text or as HTML", async ({

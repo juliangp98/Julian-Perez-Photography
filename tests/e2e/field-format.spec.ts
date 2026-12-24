@@ -8,6 +8,7 @@ import {
   isoToDisplay,
   maskDate,
   monthYear,
+  phoneLink,
   tidyPhone,
 } from "../../src/lib/field-format";
 
@@ -134,6 +135,17 @@ test.describe("a phone number", () => {
     ]) {
       expect(tidyPhone(text), text).toBe(tidy);
       expect(tidyPhone(tidy), tidy).toBe(tidy);
+    }
+  });
+
+  test("a link to call it: written one way with its whole address, or none for a number that isn't complete", () => {
+    const us = { text: "(703) 555-0142", href: "tel:+17035550142" };
+    for (const typed of ["7035550142", "703-555-0142", " (703) 555-0142 ", "703.555.0142", "1 703 555 0142", "+17035550142", "+1 (703) 555-0142"]) {
+      expect(phoneLink(typed), typed).toEqual(us);
+    }
+    expect(phoneLink("+44 20 7946 0958")).toEqual({ text: "+44 20 7946 0958", href: "tel:+442079460958" });
+    for (const none of [undefined, "", "  ", "555-0142", "(703) 555-014", "+1 703 555 014", "27035550142", "+4420", "(703) 555-0142 x12", "call the studio", "555-CALL-NOW"]) {
+      expect(phoneLink(none), String(none)).toBeUndefined();
     }
   });
 
