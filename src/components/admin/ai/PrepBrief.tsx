@@ -34,10 +34,10 @@ export default function PrepBrief({
   // False when AI isn't set up: the saved brief shows, without the button.
   canRun?: boolean;
 }) {
-  const { run, status, result, error } = useAiAction<SavedAiResult<Brief>>(
+  const { run, status, line, result } = useAiAction<SavedAiResult<Brief>>(
     "/api/admin/ai",
     (json) => (json.generated ? (json.saved as SavedAiResult<Brief>) : null),
-    { initial: saved ?? null, keepOnEmpty: true },
+    { initial: saved ?? null },
   );
   const brief = result?.result;
   // A fresh run replaces the out-of-date one.
@@ -57,7 +57,7 @@ export default function PrepBrief({
           </Button>
         )}
         {brief && <CopyButton text={briefToText(brief)} label="Copy brief" />}
-        <FormStatus state={status === "done" ? "ok" : status} ok="Brief ready." error={error} />
+        <FormStatus {...line} ok="Brief ready." />
       </div>
 
       {brief && (

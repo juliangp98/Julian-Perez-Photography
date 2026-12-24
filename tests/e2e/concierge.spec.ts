@@ -1,4 +1,7 @@
+import type { Page } from "@playwright/test";
 import { test, expect, type Fakes } from "./support/fixtures";
+import { chatOn, openChat } from "./support/chat";
+import { PHONE } from "./support/thank-you";
 import { getBundles } from "../../src/lib/bundle-catalog";
 import { BUNDLE_RETAINER_LINE, bundleFacts } from "../../src/lib/bundles";
 
@@ -7,7 +10,10 @@ import { BUNDLE_RETAINER_LINE, bundleFacts } from "../../src/lib/bundles";
 // empty, wrong-last-role, and honeypot cases are deterministic (no provider
 // call); the well-formed case depends on whether a key is configured in the
 // runner, so it asserts a past-validation status rather than a fixed reply. A
-// follow-up carries the assistant's earlier replies back, however long.
+// follow-up carries the assistant's earlier replies back, however long. Then
+// the chat itself, in the corner and on /faq: one conversation for the tab,
+// whatever the visitor does with the page. What it keeps, and every way a
+// question can fail, is in concierge-store.spec.ts.
 
 test("concierge: rejects a non-array messages body", async ({ request }) => {
   const res = await request.post("/api/concierge", {
@@ -127,7 +133,7 @@ test("concierge: the chat still answers a question after a reply over 800 charac
   await box.fill("And how do I book?");
   await send.click();
   await expect(chat).toContainText("Send an inquiry and I'll take it from there.");
-  await expect(chat.getByRole("alert")).toHaveCount(0);
+  await expect(chat.getByRole("button", { name: "Try again" })).toHaveCount(0);
   // The visitor reads the whole reply; only the AI's copy is cut.
   expect(long.length).toBeGreaterThan(2000);
   expect((await askedTurns(fakes)).map((m) => m.content.length)).toEqual([29, 2000, 18]);
@@ -171,4 +177,493 @@ test("concierge: the prompt lists each bundle with its sessions, payments and pa
     expect(at, b.name).toBeGreaterThan(-1);
     expect(at, b.name).toBeLessThan(faqs);
   }
+});
+
+// ── The chat, for the visitor ──
+
+const DESKTOP = { width: 1280, height: 720 };
+const Q = "How do I book?";
+const A = "Send an inquiry and I'll take it from there.";
+
+// Answers the chat's questions in the route's place, each once the test says
+// so (null for no connection), and keeps what each one asked.
+async function holdAnswers(page: Page) {
+  const asked: string[][] = [];
+  const held: ((reply: string | null) => void)[] = [];
+  await page.route("**/api/concierge", async (route) => {
+    asked.push((route.request().postDataJSON().messages as Turn[]).map((m) => m.content));
+    const reply = await new Promise<string | null>((resolve) => held.push(resolve));
+    // A page that has reloaded since isn't waiting any more.
+    await (reply === null ? route.abort() : route.fulfill({ json: { ok: true, reply } })).catch(() => {});
+  });
+  return {
+    asked,
+    answer: async (n: number, reply: string | null) => {
+      await expect.poll(() => held.length).toBeGreaterThanOrEqual(n);
+      held[n - 1](reply);
+    },
+  };
+}
+
+// The site's name in the header, on every page and never under the panel.
+const homeLink = (page: Page) => page.getByRole("banner").locator('a[href="/"]').first();
+// 30s: under next dev the first visit to a page waits on its compile.
+const arrivesAt = (page: Page, path: string | RegExp) => expect(page).toHaveURL(path, { timeout: 30_000 });
+const scrolled = (page: Page) => page.evaluate(() => window.scrollY);
+
+test("concierge: minimized by its button, the corner button or Escape, the chat comes back as it was, with the focus where the visitor left it", async ({
+  page,
+}) => {
+  const { corner, panel, minimize, box } = chatOn(page);
+  await page.goto("/portfolio");
+  await expect(panel).toHaveCount(0);
+  await openChat(page);
+  await expect(minimize).toBeFocused();
+  await expect(corner).toHaveAttribute("aria-expanded", "true");
+  await box.fill("And do you tra");
+
+  await box.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(corner).toBeFocused();
+  await expect(corner).toHaveAttribute("aria-expanded", "false");
+
+  await corner.press("Enter");
+  await expect(minimize).toBeFocused();
+  await expect(box).toHaveValue("And do you tra");
+  await minimize.click();
+  await expect(panel).toHaveCount(0);
+  await expect(corner).toBeFocused();
+
+  await corner.click();
+  await expect(box).toHaveValue("And do you tra");
+  await corner.click();
+  await expect(panel).toHaveCount(0);
+  await expect(corner).toBeFocused();
+});
+
+for (const [size, viewport] of [
+  ["a desktop", DESKTOP],
+  ["a phone", PHONE],
+] as const) {
+  test(`concierge: on ${size}, a page change and a reload leave the open chat as it was, and the page behind it stays the visitor's`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    const { corner, panel, minimize, log, box } = chatOn(page);
+    const { asked, answer } = await holdAnswers(page);
+    await page.goto("/portfolio");
+    await openChat(page);
+    await box.fill(Q);
+    await box.press("Enter");
+    await answer(1, A);
+    await expect(log).toContainText(A);
+    await box.fill("And do you tra");
+
+    // Text on the page can be selected, and the page scrolls.
+    await page.getByRole("heading", { level: 1 }).click({ clickCount: 3 });
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toContain("Collections");
+    await page.mouse.move(100, 200);
+    await page.mouse.wheel(0, 500);
+    await expect.poll(() => scrolled(page)).toBeGreaterThan(0);
+
+    const asItWas = async () => {
+      await expect(panel).toBeVisible();
+      await expect(log).toContainText(Q);
+      await expect(log).toContainText(A);
+      await expect(box).toHaveValue("And do you tra");
+      await expect(panel.locator(":focus")).toHaveCount(0);
+    };
+    await homeLink(page).click();
+    await arrivesAt(page, "/");
+    await asItWas();
+    await page.reload();
+    await asItWas();
+    expect(await scrolled(page)).toBe(0);
+
+    // Minimized, it stays that way too.
+    await minimize.click();
+    await page.goto("/portfolio");
+    await expect(corner).toHaveAttribute("aria-expanded", "false");
+    await openChat(page);
+    await minimize.click();
+    await homeLink(page).click();
+    await arrivesAt(page, "/");
+    await expect(corner).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    expect(asked).toEqual([[Q]]);
+  });
+}
+
+test("concierge: on a phone the chat is a little over half the screen, and its text is large enough that an iPhone doesn't zoom", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  const { panel, box } = chatOn(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  const area = (await panel.boundingBox())!;
+  expect(area.height / PHONE.height).toBeGreaterThan(0.5);
+  expect(area.height / PHONE.height).toBeLessThan(0.6);
+  expect(area.y).toBeGreaterThan(PHONE.height * 0.3);
+  const textSize = () => box.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(await textSize()).toBeGreaterThanOrEqual(16);
+  await page.goto("/faq");
+  await expect(box).toBeVisible();
+  expect(await textSize()).toBeGreaterThanOrEqual(16);
+});
+
+test("concierge: a reply that lands while it's minimized, on another page, shows on the corner button until the chat is opened", async ({
+  page,
+}) => {
+  const { quiet, newReply, minimize, log, box, told } = chatOn(page);
+  const { answer } = await holdAnswers(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  await box.fill(Q);
+  await box.press("Enter");
+  await expect(told).toHaveText("Thinking…");
+  await minimize.click();
+  await expect(quiet).toBeVisible();
+  await homeLink(page).click();
+  await arrivesAt(page, "/");
+
+  const focused = await page.evaluateHandle(() => document.activeElement);
+  await answer(1, A);
+  await expect(newReply).toBeVisible();
+  expect(await page.evaluate((before) => before === document.activeElement, focused)).toBe(true);
+  await expect(log).toHaveCount(0);
+
+  await page.reload();
+  await expect(newReply).toBeVisible();
+  await openChat(page);
+  await expect(log).toContainText(A);
+  await minimize.click();
+  await expect(quiet).toBeVisible();
+});
+
+test("concierge: a question that gets no answer while the chat is minimized says so on the corner button, and Try again clears it", async ({
+  page,
+}) => {
+  const { noAnswer, quiet, minimize, box, log, tryAgain } = chatOn(page);
+  const { answer } = await holdAnswers(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  await box.fill(Q);
+  await box.press("Enter");
+  await minimize.click();
+  await expect(quiet).toBeVisible();
+  await answer(1, null);
+  await expect(noAnswer).toBeVisible();
+  await openChat(page);
+  await tryAgain.click();
+  await answer(2, A);
+  await expect(log).toContainText(A);
+  await minimize.click();
+  await expect(quiet).toBeVisible();
+});
+
+test("concierge: with the chat open on a phone, a form's first error stops above it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  const { panel } = chatOn(page);
+  await page.goto("/inquire");
+  await openChat(page);
+  await page.locator("#inq-name").fill("Avery Lane");
+  const email = page.getByLabel(/^Email/);
+  await page.getByRole("button", { name: "Send inquiry" }).press("Enter");
+  await expect(email).toBeFocused();
+  await expect(async () => {
+    const [field, over] = [(await email.boundingBox())!, (await panel.boundingBox())!];
+    expect(field.y).toBeGreaterThan(64);
+    expect(field.y + field.height).toBeLessThan(over.y);
+  }).toPass({ timeout: 5_000 });
+});
+
+test("concierge: words typed on /faq before the page is ready stay when a conversation was kept", async ({ page }) => {
+  const { log, box } = chatOn(page);
+  const { answer } = await holdAnswers(page);
+  await page.goto("/faq");
+  await expect(async () => {
+    await box.fill(Q);
+    await box.press("Enter");
+    await expect(log).toContainText(Q, { timeout: 1_000 });
+  }).toPass();
+  await answer(1, A);
+  await expect(log).toContainText(A);
+
+  let scripts!: () => void;
+  const ready = new Promise<void>((resolve) => (scripts = resolve));
+  await page.route("**/_next/static/**/*.js*", async (route) => {
+    await ready;
+    await route.continue();
+  });
+  await page.goto("/faq", { waitUntil: "commit" });
+  await box.fill("And do you tra");
+  await expect(log).not.toContainText(A);
+  scripts();
+  await expect(log).toContainText(A);
+  await expect(box).toHaveValue("And do you tra");
+});
+
+test("concierge: /faq shows the same conversation and unsent text, and what's done there is in the corner chat after", async ({
+  page,
+}) => {
+  const { corner, panel, log, box } = chatOn(page);
+  const { asked, answer } = await holdAnswers(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  await box.fill(Q);
+  await box.press("Enter");
+  await box.fill("And do you tra");
+
+  // Its own link to the FAQ, with the reply still on its way.
+  await panel.getByRole("link", { name: "FAQ" }).click();
+  await arrivesAt(page, "/faq");
+  await expect(corner).toHaveCount(0);
+  await expect(panel).toHaveCount(0);
+  await expect(log).toContainText(Q);
+  await expect(box).toHaveValue("And do you tra");
+  await answer(1, A);
+  await expect(log).toContainText(A);
+  expect(await scrolled(page)).toBeLessThan(50);
+
+  await box.fill("And do you travel?");
+  await homeLink(page).click();
+  await arrivesAt(page, "/");
+  await expect(panel).toBeVisible();
+  await expect(log).toContainText(A);
+  await expect(box).toHaveValue("And do you travel?");
+  expect(asked).toEqual([[Q]]);
+});
+
+test("concierge: on a phone, /faq clears a new reply once its chat is on screen", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const { newReply, quiet, minimize, log, box } = chatOn(page);
+  const { answer } = await holdAnswers(page);
+  await page.goto("/inquire");
+  await openChat(page);
+  await box.fill(Q);
+  await box.press("Enter");
+  await minimize.click();
+  await answer(1, A);
+  await expect(newReply).toBeVisible();
+
+  const toFaq = async () => {
+    await page.getByRole("main").locator('a[href="/faq"]').first().click();
+    await arrivesAt(page, "/faq");
+    await expect(log).toContainText(A);
+  };
+  await toFaq();
+  // Below the questions, so not seen yet.
+  await expect(log).not.toBeInViewport();
+  await page.getByRole("main").locator('a[href="/inquire"]').first().click();
+  await arrivesAt(page, "/inquire");
+  await expect(newReply).toBeVisible();
+
+  await toFaq();
+  await log.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await expect
+    .poll(() => page.evaluate(() => JSON.parse(sessionStorage.getItem("concierge-chat") ?? "{}").unread))
+    .toBe(false);
+  await homeLink(page).click();
+  await arrivesAt(page, "/");
+  await expect(quiet).toBeVisible();
+});
+
+test("concierge: a reload before the answer leaves the question with Try again, which asks once and never by itself", async ({
+  page,
+}) => {
+  const { panel, log, box, tryAgain } = chatOn(page);
+  const { asked, answer } = await holdAnswers(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  await box.fill(Q);
+  await box.press("Enter");
+  // A second press while it's out does nothing, and keeps what's typed.
+  await box.fill("And do you travel?");
+  await box.press("Enter");
+  await expect(box).toHaveValue("And do you travel?");
+  await expect.poll(() => asked.length).toBe(1);
+
+  await page.reload();
+  await expect(panel).toBeVisible();
+  await expect(log).toContainText(Q);
+  await expect(log).toContainText("Something went wrong.");
+  await expect(box).toHaveValue("And do you travel?");
+  await expect(tryAgain).toBeVisible();
+  expect(asked).toEqual([[Q]]);
+
+  // With no connection it says so, and the question is still there.
+  await tryAgain.click();
+  await expect(tryAgain).toHaveCount(0);
+  await expect(log).toBeFocused();
+  await answer(2, null);
+  await expect(log).toContainText("Couldn't reach the site. Check your connection and try again.");
+  await tryAgain.click();
+  await answer(3, A);
+  await expect(log).toContainText(A);
+  await expect(tryAgain).toHaveCount(0);
+  await expect(box).toHaveValue("And do you travel?");
+  expect(asked).toEqual([[Q], [Q], [Q]]);
+});
+
+test("concierge: a keyed link opened before the reply reloads the page, and the question is there with Try again", async ({
+  page,
+}) => {
+  const { panel, log, box, tryAgain } = chatOn(page);
+  const { asked, answer } = await holdAnswers(page);
+  // A page GA4 counts, so the way into one it doesn't is a full load
+  // (SiteAnalytics). The link is one the assistant wrote, which never names a
+  // project, so the form opens blank.
+  await page.goto("/portfolio");
+  await openChat(page);
+  await box.fill("Where's the form?");
+  await box.press("Enter");
+  await answer(1, "It's [your questionnaire](/questionnaire/weddings?project=none&key=none).");
+  const keyed = log.getByRole("link", { name: "your questionnaire" });
+  await expect(keyed).toBeVisible();
+  await box.fill(Q);
+  await box.press("Enter");
+  await expect.poll(() => asked.length).toBe(2);
+  await box.fill("And do you tra");
+
+  // The reload's load event; the soft navigation before it may wait on the
+  // page's compile under next dev.
+  const reloaded = page.waitForEvent("load", { timeout: 60_000 });
+  await keyed.click();
+  await reloaded;
+  await arrivesAt(page, /\/questionnaire\/weddings\?project=none&key=none$/);
+  expect(
+    await page.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type),
+  ).toBe("reload");
+
+  await expect(panel).toBeVisible();
+  await expect(log).toContainText("It's your questionnaire.");
+  await expect(log).toContainText(Q);
+  await expect(box).toHaveValue("And do you tra");
+  await expect(tryAgain).toBeVisible();
+  expect(asked).toHaveLength(2);
+  await tryAgain.click();
+  await answer(3, A);
+  await expect(log).toContainText(A);
+  expect(asked[2]).toEqual(asked[1]);
+});
+
+test("concierge: Start over clears the conversation, the unsent text and a reply still on its way", async ({ page }) => {
+  const { panel, log, box, startOver } = chatOn(page);
+  const { asked, answer } = await holdAnswers(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  await expect(startOver).toHaveCount(0);
+  // A suggested question goes out as it is, and leaves the box alone.
+  await box.fill("And do you tra");
+  await log.getByRole("button", { name: Q }).click();
+  await expect(log).toBeFocused();
+  await expect(box).toHaveValue("And do you tra");
+  await expect.poll(() => asked.length).toBe(1);
+
+  const cleared = async () => {
+    await expect(panel).toBeVisible();
+    await expect(log.getByRole("button", { name: Q })).toBeVisible();
+    await expect(log).not.toContainText(A);
+    await expect(box).toHaveValue("");
+    await expect(startOver).toHaveCount(0);
+  };
+  await startOver.click();
+  await cleared();
+  await expect(log).toBeFocused();
+  const late = page.waitForResponse("**/api/concierge");
+  await answer(1, A);
+  await late;
+  await cleared();
+  await page.reload();
+  await cleared();
+});
+
+test("concierge: a kept conversation opens at its latest turn without moving the page or being read out, and a new reply is read out once", async ({
+  page,
+}) => {
+  const { log, box, told } = chatOn(page);
+  const { answer } = await holdAnswers(page);
+  const long = `${"Every wedding collection has an online gallery. ".repeat(40)}That's all of it.`;
+  await page.goto("/portfolio");
+  await openChat(page);
+  await expect(log).toHaveAttribute("aria-live", "off");
+  await box.fill(Q);
+  await box.press("Enter");
+  await expect(told).toHaveText("Thinking…");
+  await answer(1, `**Yes.** ${long}`);
+  await expect(told).toHaveText(`Yes. ${long}`);
+
+  // In the corner, then on /faq, each on a full load.
+  for (const path of ["/portfolio", "/faq"]) {
+    await page.goto(path);
+    await expect(log).toContainText("That's all of it.");
+    await expect
+      .poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThan(2);
+    expect(await log.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await scrolled(page)).toBeLessThan(50);
+    await expect(told).toHaveText("");
+  }
+});
+
+test("concierge: the server renders the chat closed, and a page that opens with it kept open hydrates cleanly", async ({
+  page,
+  request,
+}) => {
+  const html = await (await request.get("/")).text();
+  expect(html).toContain('aria-label="Open chat"');
+  expect(html).not.toContain('aria-label="Booking assistant"');
+
+  const { panel, box } = chatOn(page);
+  await page.goto("/");
+  await openChat(page);
+  await box.fill("And do you tra");
+  const wrong: string[] = [];
+  // React's words in development, and its numbers in a production build.
+  const mismatch = /hydrat|did not match|Minified React error #(418|423|425)/i;
+  page.on("console", (m) => m.type() === "error" && mismatch.test(m.text()) && wrong.push(m.text()));
+  page.on("pageerror", (e) => mismatch.test(e.message) && wrong.push(e.message));
+  for (const path of ["/", "/faq"]) {
+    await page.goto(path);
+    await expect(box).toHaveValue("And do you tra");
+  }
+  await page.goto("/");
+  await expect(panel).toBeVisible();
+  expect(wrong).toEqual([]);
+});
+
+test.describe("with the browser's storage blocked", () => {
+  // The fixtures' own script reads sessionStorage on every page.
+  test.use({ summaryAutoRun: true });
+
+  test("concierge: the chat still answers, and a page change keeps it", async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "sessionStorage", {
+        get() {
+          throw new DOMException("Access is denied for this document.", "SecurityError");
+        },
+      });
+    });
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const { corner, panel, log, box } = chatOn(page);
+    const { answer } = await holdAnswers(page);
+    await page.goto("/portfolio");
+    await openChat(page);
+    await box.fill(Q);
+    await box.press("Enter");
+    await answer(1, A);
+    await expect(log).toContainText(A);
+    await box.fill("And do you tra");
+    await homeLink(page).click();
+    await arrivesAt(page, "/");
+    await expect(log).toContainText(A);
+    await expect(box).toHaveValue("And do you tra");
+    // Nothing could be kept, so a reload starts it afresh.
+    await page.reload();
+    await expect(corner).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
 });

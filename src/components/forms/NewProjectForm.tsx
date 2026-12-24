@@ -6,7 +6,11 @@
 // In the portal the duplicate can be one the person is the partner on, and the
 // warning then names its client ("…project with Avery."): the routes answer
 // findDuplicateProject's shape, where `as` is which of the couple the email
-// is on it and `clientFirst` names its client.
+// is on it and `clientFirst` names its client. Why one wasn't made shows beside
+// the button pressed, with everything filled in still there. Create project
+// pressed again finds the project the first press made; "Create another
+// anyway" would make one more, so with no answer its line says to look first
+// (`once`).
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -21,8 +25,11 @@ import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Panel from "@/components/ui/Panel";
 import type { DuplicateProject } from "@/lib/clients";
+import { errorMessage, postJson } from "@/lib/post-json";
 
 type Audience = "admin" | "portal";
+
+const FAILED = "Couldn't create. Try again.";
 
 const CONFIG = {
   admin: {
@@ -78,6 +85,9 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
     eventDate: "",
   });
   const [status, setStatus] = useState<"idle" | "saving" | "error">("idle");
+  const [error, setError] = useState("");
+  // Whether the last press was "Create another anyway".
+  const [forced, setForced] = useState(false);
   const [dup, setDup] = useState<DuplicateProject | null>(null);
 
   const setStr =
@@ -89,44 +99,41 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
     if (withContact && !v.email.trim()) return;
     if (halfTyped(document.getElementById(`${c.idPrefix}-date`), v.eventDate)) return;
     setStatus("saving");
-    setDup(null);
-    try {
-      const res = await fetch(c.endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          withContact
-            ? {
-                email: v.email.trim(),
-                clientName: v.clientName.trim() || undefined,
-                phone: v.phone.trim() || undefined,
-                serviceType: v.serviceType || undefined,
-                eventDate: v.eventDate || undefined,
-                force,
-              }
-            : {
-                serviceType: v.serviceType || undefined,
-                eventDate: v.eventDate || undefined,
-                force,
-              },
-        ),
-      });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (data.duplicate) {
-        setDup(data.duplicate);
-        setStatus("idle");
-        return;
-      }
-      if (data.id) {
-        router.push(`${c.projectPath}/${data.id}`);
-        return;
-      }
+    setForced(force);
+    // The warning stays up for its own button, whose line shows beside it.
+    if (!force) setDup(null);
+    const once = force ? { once: withContact ? ("hub" as const) : ("portal" as const) } : {};
+    const sent = await postJson(
+      c.endpoint,
+      {
+        ...(withContact
+          ? {
+              email: v.email.trim(),
+              clientName: v.clientName.trim() || undefined,
+              phone: v.phone.trim() || undefined,
+            }
+          : {}),
+        serviceType: v.serviceType || undefined,
+        eventDate: v.eventDate || undefined,
+        force,
+      },
+      { fallback: FAILED, ...once },
+    );
+    if (sent.ok && sent.json.duplicate) {
+      setDup(sent.json.duplicate as DuplicateProject);
       setStatus("idle");
-    } catch {
-      setStatus("error");
+      return;
     }
+    if (sent.ok && sent.json.id) {
+      router.push(`${c.projectPath}/${sent.json.id}`);
+      return;
+    }
+    // A success that names no project says no more than no answer does.
+    setError(sent.ok ? await errorMessage(null, FAILED, once) : sent.error);
+    setStatus("error");
   }
+
+  const failure = <FormStatus state={status === "error" ? "error" : "idle"} error={error} />;
 
   if (!open) {
     return (
@@ -207,10 +214,12 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
               <button
                 type="button"
                 onClick={() => create(true)}
+                disabled={status === "saving"}
                 className="underline underline-offset-2 hover:text-accent"
               >
                 {c.forceLabel}
               </button>
+              {forced && failure}
             </div>
           </div>
         )}
@@ -224,7 +233,7 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
           >
             Create project
           </Button>
-          <FormStatus state={status} error="Couldn't create. Try again." />
+          {!(dup && forced) && failure}
         </div>
       </form>
     </Panel>

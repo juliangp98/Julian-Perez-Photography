@@ -18,6 +18,7 @@ import DateField from "@/components/ui/fields/DateField";
 import TextField from "@/components/ui/fields/TextField";
 import { formatHumanDate } from "@/lib/field-format";
 import { FOLLOW_UP_QUIET, type FollowUpState } from "@/lib/follow-up";
+import { postJson } from "@/lib/post-json";
 
 const CHANGED = "That follow-up changed since this page loaded. Here's the new one.";
 
@@ -73,39 +74,39 @@ export default function FollowUpEditor({
     const note = text.trim();
     setState("saving");
     setError("");
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: projectId,
-          followUp: {
-            at: next,
-            ...(next ? { note } : {}),
-            expect: against?.at ?? null,
-            ...(against ? { expectNote: against.note } : {}),
-          },
-        }),
-      });
-      // The refresh brings a different follow-up only when this page still
-      // showed the one the change was made against, or the change made one.
-      if (res.status === 409) {
-        setError(CHANGED);
-        setState("error");
-        setEditing(false);
-        setOwnChange(same(against, now));
-        router.refresh();
-        return;
-      }
-      if (!res.ok) throw new Error("save failed");
-      setState("ok");
-      setEditing(false);
-      setOwnChange(!same(next ? { at: next, note } : null, now));
-      router.refresh();
-    } catch {
-      setError("Couldn't save the follow-up. Try again.");
+    const sent = await postJson(
+      "/api/admin/update",
+      {
+        id: projectId,
+        followUp: {
+          at: next,
+          ...(next ? { note } : {}),
+          expect: against?.at ?? null,
+          ...(against ? { expectNote: against.note } : {}),
+        },
+      },
+      // Clearing one sends nothing typed.
+      { fallback: "Couldn't save the follow-up. Try again.", typed: next !== null },
+    );
+    // The refresh brings a different follow-up only when this page still
+    // showed the one the change was made against, or the change made one.
+    if (sent.status === 409) {
+      setError(CHANGED);
       setState("error");
+      setEditing(false);
+      setOwnChange(same(against, now));
+      router.refresh();
+      return;
     }
+    if (!sent.ok) {
+      setError(sent.error);
+      setState("error");
+      return;
+    }
+    setState("ok");
+    setEditing(false);
+    setOwnChange(!same(next ? { at: next, note } : null, now));
+    router.refresh();
   }
 
   const status = (

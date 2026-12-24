@@ -3,12 +3,13 @@
 // Permanently delete a project, and the files stored with it, from the admin
 // detail page. Two-step with a type-to-confirm gate so it can't fire by
 // accident. On success it returns to the projects list; on a failure it stays
-// on the project and shows the route's message (a file that couldn't be
-// deleted keeps the project, so deleting again retries). On a session of a
-// booking (`booking`) the warning says it leaves the booking, or, when that
-// leaves the booking bare, that the booking ends with it and what goes too:
-// its notes, contract, payments and terms. A warning that named any but the
-// notes is posted (`money`), so the route can refuse one that didn't.
+// on the project and shows why (a file that couldn't be deleted keeps the
+// project, so deleting again retries), and deleting one that's gone already
+// leaves the page too. On a session of a booking (`booking`) the warning says
+// it leaves the booking, or, when that leaves the booking bare, that the
+// booking ends with it and what goes too: its notes, contract, payments and
+// terms. A warning that named any but the notes is posted (`money`), so the
+// route can refuse one that didn't.
 
 import { useState } from "react";
 import Button from "@/components/ui/Button";
@@ -16,6 +17,7 @@ import Panel from "@/components/ui/Panel";
 import FormStatus from "@/components/ui/FormStatus";
 import { bookingEndsLine, holdsMoney } from "@/lib/booking-money";
 import type { BookingMoney } from "@/lib/bookings";
+import { postJson } from "@/lib/post-json";
 
 const FAILED = "Couldn't delete. Try again.";
 
@@ -40,24 +42,19 @@ export default function DeleteProjectButton({
   async function remove() {
     setBusy(true);
     setError("");
-    try {
-      const res = await fetch("/api/admin/delete-project", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId, ...(money ? { money: true } : {}) }),
-      });
-      if (res.ok) {
-        // A full load: a push with a refresh right behind it can be dropped,
-        // which leaves the deleted project's page up.
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.assign("/admin/projects");
-        return;
-      }
-      const answer = (await res.json().catch(() => ({}))) as { error?: string };
-      setError(answer.error || FAILED);
-    } catch {
-      setError(FAILED);
+    const sent = await postJson(
+      "/api/admin/delete-project",
+      { projectId, ...(money ? { money: true } : {}) },
+      { fallback: FAILED, typed: false },
+    );
+    if (sent.ok) {
+      // A full load: a push with a refresh right behind it can be dropped,
+      // which leaves the deleted project's page up.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/admin/projects");
+      return;
     }
+    setError(sent.error);
     setBusy(false);
   }
 
@@ -109,6 +106,7 @@ export default function DeleteProjectButton({
           onClick={() => {
             setConfirming(false);
             setText("");
+            setError("");
           }}
         >
           Cancel

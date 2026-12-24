@@ -41,10 +41,10 @@ export default function InquiryTriage({
   // False where Compose is already open on the reply, beside it.
   draftLink?: boolean;
 }) {
-  const { run, status, result, error } = useAiAction<SavedAiResult<Triage>>(
+  const { run, status, line, result } = useAiAction<SavedAiResult<Triage>>(
     "/api/admin/ai",
     (json) => (json.generated ? (json.saved as SavedAiResult<Triage>) : null),
-    { initial: saved ?? null, keepOnEmpty: true },
+    { initial: saved ?? null },
   );
   const triage = result?.result;
   // A fresh run replaces the out-of-date one.
@@ -62,7 +62,7 @@ export default function InquiryTriage({
           >
             {triage ? "Assess again" : "Assess this inquiry"}
           </Button>
-          <FormStatus state={status === "done" ? "ok" : status} ok="Assessed." error={error} />
+          <FormStatus {...line} ok="Assessed." />
         </div>
       )}
 

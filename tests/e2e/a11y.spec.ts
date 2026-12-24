@@ -3,7 +3,9 @@ import AxeBuilder from "@axe-core/playwright";
 import { test as signedIn, hasTestStore } from "./support/fixtures";
 import { newProject, patchProject, stampedAddress } from "./support/test-store";
 import { bookingMoney, newBooking } from "./support/bookings";
+import { chatOn, openChat } from "./support/chat";
 import { editor } from "./support/rich-text";
+import { PHONE } from "./support/thank-you";
 import { shiftDay, studioToday } from "../../src/lib/field-format";
 
 // Automated a11y smoke test covering the highest-stakes public surfaces, and,
@@ -76,6 +78,40 @@ test("a11y: /faq directory + docked concierge has no violations", async ({
   const results = await runAxe(page);
   expect(results.violations).toEqual([]);
 });
+
+for (const [size, viewport] of [
+  ["a desktop", { width: 1280, height: 720 }],
+  ["a phone", PHONE],
+] as const) {
+  test(`a11y: the open chat on ${size} has no violations, empty, answered and unanswered, nor does /faq with the same conversation`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(viewport);
+    // The first question gets a reply long enough to scroll, the next none.
+    let asked = 0;
+    await page.route("**/api/concierge", (route) =>
+      asked++ ? route.abort() : route.fulfill({ json: { ok: true, reply: "Every wedding has an online gallery.\n".repeat(30) } }),
+    );
+    const { log, box, tryAgain } = chatOn(page);
+    await page.goto("/portfolio");
+    await openChat(page);
+    expect((await runAxe(page)).violations).toEqual([]);
+
+    await box.fill("What's included in a wedding?");
+    await box.press("Enter");
+    await expect(log).toContainText("Every wedding has an online gallery.");
+    expect((await runAxe(page)).violations).toEqual([]);
+
+    await box.fill("How do I book?");
+    await box.press("Enter");
+    await expect(tryAgain).toBeVisible();
+    expect((await runAxe(page)).violations).toEqual([]);
+
+    await page.goto("/faq");
+    await expect(tryAgain).toBeVisible();
+    expect((await runAxe(page)).violations).toEqual([]);
+  });
+}
 
 test("a11y: /portfolio index (with section sub-nav) has no violations", async ({
   page,

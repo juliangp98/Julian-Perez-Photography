@@ -3,7 +3,9 @@
 // Client-portal document upload: the shared UploadButton sends the file to
 // Vercel Blob, then it is linked to the project through
 // /api/portal/attach-document under the chosen kind, and the page refreshes to
-// list it.
+// list it. A file that couldn't be linked says why beside the button, and the
+// kind stays chosen. With no answer it may be listed already, and picking it
+// again would list it twice, so the line says to look first (`once`).
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -11,6 +13,8 @@ import Select from "@/components/ui/fields/Select";
 import UploadButton from "@/components/ui/UploadButton";
 import FormStatus from "@/components/ui/FormStatus";
 import { CLIENT_DOCUMENT_TYPES } from "@/lib/labels";
+import { postJson } from "@/lib/post-json";
+import { UPLOAD_WORDS } from "@/lib/uploads";
 
 type Status = "idle" | "uploading" | "done" | "error";
 
@@ -26,17 +30,16 @@ export default function PortalDocumentUpload({
   const [kind, setKind] = useState("other");
 
   async function attach(file: { url: string; name: string }) {
-    const res = await fetch("/api/portal/attach-document", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        projectId,
-        url: file.url,
-        label: file.name,
-        type: kind,
-      }),
-    });
-    if (!res.ok) throw new Error("attach failed");
+    const sent = await postJson(
+      "/api/portal/attach-document",
+      { projectId, url: file.url, label: file.name, type: kind },
+      { fallback: UPLOAD_WORDS.failed, typed: false, once: "portal" },
+    );
+    if (!sent.ok) {
+      setError(sent.error);
+      setStatus("error");
+      return;
+    }
     setStatus("done");
     router.refresh();
   }

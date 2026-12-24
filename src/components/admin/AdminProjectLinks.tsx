@@ -6,10 +6,12 @@
 // film takes a link alone), removes one (deleting a file the site stored for
 // the project along with it), and marks an invoice paid. A stored file opens
 // through the file route (fileHref), since the store is private. Every change
-// posts to /api/admin/update and refreshes the page, or shows why it was
-// refused; nothing here emails the client. On a session of a booking
-// (`booking`), a line above the form leads to where the whole booking's
-// contract and payments go.
+// posts to /api/admin/update and refreshes the page, or shows why it didn't
+// work beside the button pressed, with what was typed still there; nothing
+// here emails the client. With no answer, or a failure partway, adding again
+// could list an entry twice, so that line says to look first (`once`). On a
+// session of a booking (`booking`), a line above the form leads to where the
+// whole booking's contract and payments go.
 
 import { useState } from "react";
 import Link from "next/link";
@@ -26,13 +28,14 @@ import {
 } from "@/lib/labels";
 import { fileHref, isProjectFile } from "@/lib/uploads";
 import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
+import { errorMessage, postJson } from "@/lib/post-json";
 import ComposeLink from "@/components/admin/ComposeLink";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import Button, { buttonClass } from "@/components/ui/Button";
 import UploadButton from "@/components/ui/UploadButton";
-import FormStatus from "@/components/ui/FormStatus";
+import FormStatus, { lineCleared } from "@/components/ui/FormStatus";
 
 // The line after a removal that asked for the entry's file to go too, by what
 // happened to the file. A failed delete keeps "Removed." here, and a second
@@ -94,7 +97,9 @@ export default function AdminProjectLinks({
   const [url, setUrl] = useState("");
   const [dueAt, setDueAt] = useState("");
   const [busy, setBusy] = useState<string | null>(null); // "add" | "upload" | an entry id
-  const [error, setError] = useState("");
+  // Why the last change didn't work, and where: "add" for the form, or an
+  // entry id.
+  const [error, setError] = useState<{ at: string; text: string } | null>(null);
   const [done, setDone] = useState("");
   // After a removal whose file couldn't be deleted: where to delete it by hand.
   const [fileError, setFileError] = useState("");
@@ -102,7 +107,7 @@ export default function AdminProjectLinks({
   const linkOnly = !!documentType(type)?.linkOnly;
 
   function clearLines() {
-    setError("");
+    setError(null);
     setDone("");
     setFileError("");
   }
@@ -118,33 +123,26 @@ export default function AdminProjectLinks({
   ) {
     setBusy(busyKey);
     clearLines();
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, ...body }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { file?: StoredFileOutcome; error?: string };
-      if (!res.ok) {
-        // The route's own words, like an entry that isn't listed any more.
-        setError(typeof json.error === "string" ? json.error : FAILED);
-        return false;
-      }
-      const { file } = json;
-      setDone((file && REMOVED_LINE[file]) || doneText);
-      if (file === "failed" && fileUrl) {
-        setFileError(
-          `The file couldn't be deleted, so it's still in storage. Delete ${storedPath(fileUrl)} in Vercel Blob.`,
-        );
-      }
-      router.refresh();
-      return true;
-    } catch {
-      setError(FAILED);
+    const adding = busyKey === "add" || busyKey === "upload";
+    const opts = { typed: adding && !!(label || url || dueAt), ...(adding ? { once: "hub" as const } : {}) };
+    const sent = await postJson("/api/admin/update", { id: projectId, ...body }, { fallback: FAILED, ...opts });
+    setBusy(null);
+    if (!sent.ok) {
+      // The route lists an entry before it moves the project on, so one that
+      // failed on the way may have listed it.
+      const text = adding && sent.status === 500 ? await errorMessage(null, FAILED, opts) : sent.error;
+      setError({ at: adding ? "add" : busyKey, text });
       return false;
-    } finally {
-      setBusy(null);
     }
+    const file = sent.json.file as StoredFileOutcome | undefined;
+    setDone((file && REMOVED_LINE[file]) || doneText);
+    if (file === "failed" && fileUrl) {
+      setFileError(
+        `The file couldn't be deleted, so it's still in storage. Delete ${storedPath(fileUrl)} in Vercel Blob.`,
+      );
+    }
+    router.refresh();
+    return true;
   }
 
   // The entry to add, with the name falling back to the kind ("Proposal").
@@ -172,7 +170,8 @@ export default function AdminProjectLinks({
     const href = url.trim();
     if (!/^https?:\/\/\S+$/i.test(href)) {
       clearLines();
-      setError("Enter the full link, starting with https://");
+      await lineCleared();
+      setError({ at: "add", text: "Enter the full link, starting with https://" });
       return;
     }
     if (dueHalfTyped()) return;
@@ -280,6 +279,9 @@ export default function AdminProjectLinks({
                     )}
                   </div>
                 )}
+                {d.id && error?.at === d.id && (
+                  <FormStatus state="error" error={error.text} className="mt-2 block" />
+                )}
               </li>
             );
           })}
@@ -357,7 +359,7 @@ export default function AdminProjectLinks({
               }}
               onError={(words) => {
                 setBusy(null);
-                setError(words);
+                setError({ at: "add", text: words });
               }}
             >
               Upload a file instead
@@ -365,9 +367,9 @@ export default function AdminProjectLinks({
           )}
         </div>
         <FormStatus
-          state={error ? "error" : done ? "ok" : "idle"}
+          state={error?.at === "add" ? "error" : done ? "ok" : "idle"}
           ok={done}
-          error={error}
+          error={error?.text}
           className="block"
         />
         {done && fileError && <FormStatus state="error" error={fileError} className="block" />}

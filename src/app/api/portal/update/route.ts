@@ -47,7 +47,7 @@ export const POST = defineRoute({
   run: async ({ projectId, ...posted }, { req, session }) => {
     // Ownership gate: the project must belong to the signed-in person.
     const owned = await getProjectForEmail(projectId, session.email, surprisesAmong);
-    if (!owned) return apiError(404, "Not found.");
+    if (!owned) return apiError(404, "That project isn't on your account.");
     const { as } = owned.viewer;
 
     // Only what this side of the couple may edit (the partner's phone never).

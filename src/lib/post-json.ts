@@ -9,6 +9,9 @@ const SIGNED_OUT = "You're signed out. Sign in again in another tab, then try ag
 const STILL_HERE = "What you typed is still here.";
 const TOO_LONG = "That's too long to send. Shorten it and try again.";
 const NO_ANSWER = "Couldn't reach the site. Check your connection and try again.";
+// For a press that mustn't be repeated blind, when nothing says whether it went
+// through. It never says to reload, which would lose what's typed on the page.
+const UNSURE = "tell whether that went through. Open this page in another tab to check before trying again.";
 
 // The statuses whose words are written for whoever pressed the button: what's
 // gone, what changed meanwhile, what was refused and why, slow down, and which
@@ -22,22 +25,41 @@ export type LineOptions = {
   // True for a route that writes its 400 and 500 words for a visitor: the
   // inquiry, the questionnaire and its plan PDF.
   visitorWords?: boolean;
+  // For a control whose route does the same thing again on a second press (a
+  // message sent twice, a second entry on a list), or refuses it as if the
+  // first had failed. With no answer, or the host's own error page, which a
+  // route cut off partway leaves, the line then says to look before trying
+  // again: as Julian on the portal, and with no "I" in the hub, where he's the
+  // reader.
+  once?: "portal" | "hub";
 };
 
 // The line for an answer: its status (0 for no answer) and its body as read.
-function lineFor(status: number, body: unknown, fallback: string, { typed = true, visitorWords = false }: LineOptions) {
-  if (status === 0) return NO_ANSWER;
+function lineFor(
+  status: number,
+  body: unknown,
+  fallback: string,
+  { typed = true, visitorWords = false, once }: LineOptions,
+) {
   if (status === 401) return typed ? `${SIGNED_OUT} ${STILL_HERE}` : SIGNED_OUT;
   if (status === 413) return TOO_LONG;
-  const words = (body as { error?: unknown } | null)?.error;
+  const error = (body as { error?: unknown } | null)?.error;
+  const words = typeof error === "string" && error.trim() ? error : null;
+  if (once && (status === 0 || (status >= 500 && !words))) {
+    const line = `${once === "portal" ? "I couldn't" : "Couldn't"} ${UNSURE}`;
+    return typed ? `${line} ${STILL_HERE}` : line;
+  }
+  if (status === 0) return NO_ANSWER;
   const shown = WORDED.has(status) || (visitorWords && (status === 400 || status === 500));
-  return shown && typeof words === "string" && words.trim() ? words : fallback;
+  return (shown && words) || fallback;
 }
 
 // The line to show for a failed request: `res` is the answer, or null when
-// none came. A body that's already been read leaves the fallback.
+// none came. A body that's already been read leaves the fallback. A control
+// that got a success with nothing to go on in it (the answer broke off) asks
+// for the line with null.
 export async function errorMessage(res: Response | null, fallback: string, opts: LineOptions = {}): Promise<string> {
-  if (!res) return NO_ANSWER;
+  if (!res) return lineFor(0, null, fallback, opts);
   return lineFor(res.status, await res.json().catch(() => null), fallback, opts);
 }
 

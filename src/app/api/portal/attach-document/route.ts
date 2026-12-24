@@ -53,7 +53,7 @@ export const POST = defineRoute({
     }
 
     const owned = await getProjectForEmail(projectId, session.email, surprisesAmong);
-    if (!owned) return apiError(404, "Not found.");
+    if (!owned) return apiError(404, "That project isn't on your account.");
 
     // A fresh upload is listed nowhere, since Blob's random suffix makes each
     // address unique; the project's own entries don't count, so attaching an

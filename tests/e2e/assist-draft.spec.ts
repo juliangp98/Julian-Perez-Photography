@@ -102,3 +102,63 @@ test("assist-draft: the prompt carries the site's writing rules", async ({ reque
   expect(system).toContain("Never use these words or phrases");
   expect(system).toContain("No em dashes");
 });
+
+// On the inquiry form: a try that brings nothing says so, and the notes and a
+// draft already there, with what was changed in it, stay.
+test("assist: a draft that doesn't come says why, and the notes and an edited draft stay", async ({ page }) => {
+  // null: no answer at all.
+  let answer: { status?: number; json: unknown } | null = { json: { ok: true, draft: null } };
+  await page.route("**/api/assist/draft", (route) => (answer ? route.fulfill(answer) : route.abort()));
+  await page.goto("/inquire");
+  await page.getByLabel("Tell me about your vision").fill("spring wedding, barn");
+  await page.getByRole("button", { name: "Help me write this" }).click();
+  const draftThis = page.getByRole("button", { name: "Draft this" });
+  const line = page.getByRole("button", { name: "Cancel, keep mine" }).locator("xpath=..").getByRole("alert");
+  await draftThis.click();
+  await expect(line).toHaveText("Nothing came back. Try again.");
+  await expect(page.getByLabel("Your rough notes")).toHaveValue("spring wedding, barn");
+
+  answer = { json: { ok: true, draft: "We'd love a spring wedding at the barn." } };
+  await draftThis.click();
+  const draft = page.getByLabel(/^Suggested draft/);
+  await expect(draft).toHaveValue("We'd love a spring wedding at the barn.");
+  await expect(line).toHaveCount(0);
+  await draft.fill("We'd love a small spring wedding at the barn.");
+  const again = page.getByRole("button", { name: "Try again" });
+  for (const [given, words] of [
+    [{ status: 429, json: { error: "Too many requests. Wait a moment and try again." } }, "Too many requests. Wait a moment and try again."],
+    [null, "Couldn't reach the site. Check your connection and try again."],
+  ] as const) {
+    answer = given;
+    await again.click();
+    await expect(line).toHaveText(words);
+    await expect(draft).toHaveValue("We'd love a small spring wedding at the barn.");
+  }
+});
+
+test("assist: the answer to a try that was cancelled never replaces a newer draft", async ({ page }) => {
+  const held: ((draft: string) => Promise<void>)[] = [];
+  await page.route("**/api/assist/draft", (route) => {
+    held.push((draft) => route.fulfill({ json: { ok: true, draft } }));
+  });
+  await page.goto("/inquire");
+  await page.getByLabel("Tell me about your vision").fill("spring wedding, barn");
+  const help = page.getByRole("button", { name: "Help me write this" });
+  const draftThis = page.getByRole("button", { name: "Draft this" });
+  await help.click();
+  await draftThis.click();
+  await expect.poll(() => held.length).toBe(1);
+  await page.getByRole("button", { name: "Cancel, keep mine" }).click();
+  await help.click();
+  await draftThis.click();
+  await expect.poll(() => held.length).toBe(2);
+  await held[1]("The second draft.");
+  const draft = page.getByLabel(/^Suggested draft/);
+  await expect(draft).toHaveValue("The second draft.");
+  await draft.fill("The second draft, in my words.");
+  const late = page.waitForResponse("**/api/assist/draft");
+  await held[0]("The first draft.");
+  await late;
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 200)));
+  await expect(draft).toHaveValue("The second draft, in my words.");
+});

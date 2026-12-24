@@ -8,9 +8,10 @@ import ts from "typescript";
 // theme tokens, the retired patterns, routes and columns stay gone, the site's
 // address and its reply-time promise live in one place, a stored file is
 // linked only through the file route, what the AI is told carries no em
-// dashes, bookings are read and written in one module, and writing goes
-// through the one rich-text field, with Tiptap, the HTML libraries and the
-// server's mail code each kept where they belong.
+// dashes, bookings are read and written in one module, controls post through
+// the one helper that words a failure, and writing goes through the one
+// rich-text field, with Tiptap, the HTML libraries and the server's mail code
+// each kept where they belong.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -179,6 +180,16 @@ test("no route loading boundaries", () => {
 const BOOKINGS_STORE = "src/lib/bookings-store.ts";
 const BOOKING_FUNCTIONS =
   /["'](join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address|save_booking_ai_result|backfill_bookings|booking_pair|booking_holds_money|join_booking_as_client|set_booking_contract|add_booking_payment|patch_booking_payment|remove_booking_payment|set_booking_terms|set_booking_payment_method|move_to_booking|confirm_booking_sessions|start_bundle_booking)["']/;
+
+test("a control posts through post-json.ts, the chat asks only from its store, and only cron-monitor.ts checks in with Sentry", () => {
+  // An address lookup and the sun's times fill a field in, and say nothing
+  // when they can't.
+  const quiet = ["src/components/ui/fields/LocationField.tsx", "src/components/forms/QuestionnaireForm.tsx"];
+  for (const path of quiet) expect(fileAt(path).code.match(/\bfetch\(/g), path).toHaveLength(1);
+  expect(offenders(/\bfetch\(/, quiet).filter((path) => path.startsWith("src/components/"))).toEqual([]);
+  expect(offenders(/\/api\/concierge\b/, ["src/components/marketing/concierge-store.ts"])).toEqual([]);
+  expect(offenders(/captureCheckIn/, ["src/lib/cron-monitor.ts"])).toEqual([]);
+});
 
 test("bookings are read and written in bookings-store.ts alone, and the bundle code stays gone", () => {
   expect(offenders(/\.from\(\s*["'`]bookings["'`]\s*\)/, [BOOKINGS_STORE])).toEqual([]);

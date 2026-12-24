@@ -75,7 +75,7 @@ export const POST = defineRoute({
   // 15 messages / 5 min / IP: plenty for a real conversation, a hard ceiling
   // for scripted abuse of a provider-backed endpoint.
   rateLimit: { max: 15, windowMs: 5 * 60 * 1000 },
-  failure: { status: 502, error: "I'm having trouble responding right now. Try again." },
+  failure: { status: 502, error: "I'm having trouble responding right now." },
   tags: () => ({ model: aiModel() }),
   run: async (data) => {
     // Honeypot triggered: pretend success silently so bots move on.

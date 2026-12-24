@@ -1,6 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { newProject as createProject, patchProject } from "./support/test-store";
+import { newProject as createProject, patchProject, readProject } from "./support/test-store";
+import { editor, richText, writeRich } from "./support/rich-text";
 import { uniqueFile } from "./support/blob";
 import { answerProblem, lineText, proseText } from "../../src/lib/ai/answer-shapes";
 import { z } from "zod";
@@ -11,6 +12,8 @@ import { z } from "zod";
 // draft for the edit form and isn't saved. The fake provider is scripted with
 // the model's answers. A prompt names uploaded files, never their addresses,
 // and an address the plan summary's draft makes up comes back as "[link]".
+// An answer with nothing in it, or a request that fails, says so beside the
+// button that was pressed, and what was there stays.
 //
 // Without the test store, the guards still run: the auth check, the schema and
 // an id no project has (accepted, nothing generated).
@@ -374,4 +377,85 @@ test("ai: a saved brief says when the client's answers have changed since", asyn
   await page.getByRole("button", { name: "Re-generate brief" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Brief ready." })).toBeVisible();
   await expect(page.getByText(/changed their answers since this brief/)).toHaveCount(0);
+});
+
+test("ai: a brief that comes back empty, or not at all, says so beside its button, and the saved one stays", async ({
+  adminRequest: request,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const id = await newProject(request, "nothing back");
+  await patchProject(id, { questionnaire_snapshot: JSON.stringify({ gettingReady: "Yes" }) });
+  await fakes.script({ replies: [brief, ""] });
+  await request.post("/api/admin/ai", { data: { projectId: id, kind: "shoot-brief" } });
+  const saved = (await readProject(id, "ai_results")).ai_results;
+
+  await page.goto(`/admin/projects/${id}`);
+  const again = page.getByRole("button", { name: "Re-generate brief" });
+  const alert = again.locator("xpath=..").getByRole("alert");
+  // The provider's own empty answer.
+  await again.click();
+  await expect(alert).toHaveText("Nothing came back. Try again.");
+  await expect(page.getByText("Getting ready at 1 PM")).toBeVisible();
+
+  // null: no answer at all.
+  let answer: { status: number; json: unknown } | null = null;
+  await page.route("**/api/admin/ai", (route) => (answer ? route.fulfill(answer) : route.abort()));
+  for (const [given, line] of [
+    [{ status: 429, json: { error: "Too many requests. Wait a moment and try again." } }, "Too many requests. Wait a moment and try again."],
+    [{ status: 401, json: { error: "Not authorized." } }, "You're signed out. Sign in again in another tab, then try again."],
+    [null, "Couldn't reach the site. Check your connection and try again."],
+    [{ status: 500, json: { error: "An internal detail" } }, "That didn't work. Try again."],
+  ] as const) {
+    answer = given;
+    await again.click();
+    await expect(alert, line).toHaveText(line);
+    await expect(page.getByText("Getting ready at 1 PM")).toBeVisible();
+  }
+  expect((await readProject(id, "ai_results")).ai_results).toEqual(saved);
+});
+
+test("ai: a plan summary that comes back empty, not at all or too late says so under its button, and the plan stays as typed", async ({
+  adminRequest: request,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const id = await newProject(request, "no plan");
+  await page.goto(`/admin/projects/${id}?tab=details`);
+  const plan = await editor(page, "Plan summary");
+  await writeRich(plan, "Portraits at four.");
+  page.on("dialog", (d) => void d.accept());
+  await fakes.script({ replies: [""] });
+  const draft = page.locator("div", { has: page.locator("#a-plan-label") }).last().getByRole("button", { name: "Draft with AI" });
+  await draft.click();
+  const alert = page.getByRole("alert").filter({ hasText: "No summary came back. Try again, or write it yourself." });
+  await expect(alert).toBeVisible();
+  expect(await richText(plan)).toBe("Portraits at four.");
+
+  await page.route("**/api/admin/ai", (route) => route.abort());
+  await draft.click();
+  await expect(page.getByRole("alert").filter({ hasText: "Couldn't reach the site. Check your connection and try again." })).toBeVisible();
+  await expect(alert).toHaveCount(0);
+  expect(await richText(plan)).toBe("Portraits at four.");
+
+  // One that lands after more was typed isn't put in; asked again, it is.
+  let release = () => {};
+  const typed = new Promise<void>((resolve) => (release = resolve));
+  await page.unroute("**/api/admin/ai");
+  await page.route("**/api/admin/ai", async (route) => {
+    await typed;
+    await route.fulfill({ json: { ok: true, generated: true, summary: "A relaxed spring day." } });
+  });
+  await draft.click();
+  await expect(page.getByRole("button", { name: "Drafting…" })).toBeVisible();
+  await writeRich(plan, "Portraits at five.");
+  release();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "The plan changed while this was drafting, so the draft wasn't used. Draft it again." }),
+  ).toBeVisible();
+  expect(await richText(plan)).toBe("Portraits at five.");
+  await draft.click();
+  await expect.poll(() => richText(plan)).toBe("A relaxed spring day.");
 });

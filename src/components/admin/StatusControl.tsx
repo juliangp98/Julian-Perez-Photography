@@ -6,7 +6,7 @@
 // and the select follows a status that moved elsewhere (a link added, an email
 // sent). Closing a project asks first, since it clears the follow-up and the
 // date hold; so does moving a closed one to another closed status, when it
-// has either to clear.
+// has either to clear. A pick that couldn't be saved stays picked.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -14,6 +14,7 @@ import Select from "@/components/ui/fields/Select";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { CLIENT_STATUS_OPTIONS, CLIENT_STATUS_TERMINAL, type ClientStatus } from "@/lib/client-status";
+import { postJson } from "@/lib/post-json";
 
 export default function StatusControl({
   projectId,
@@ -30,6 +31,7 @@ export default function StatusControl({
   const [value, setValue] = useState(recorded);
   const [seen, setSeen] = useState(recorded);
   const [state, setState] = useState<"idle" | "saving" | "ok" | "error">("idle");
+  const [error, setError] = useState("");
   // What this control saved last, so a status moved elsewhere since (a link
   // added, an email sent) clears its line.
   const [savedAs, setSavedAs] = useState<string | null>(null);
@@ -52,19 +54,19 @@ export default function StatusControl({
       : "Close this project? Its follow-up and date hold are cleared.";
     if (ask && !window.confirm(question)) return;
     setState("saving");
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, fields: { status: value } }),
-      });
-      if (!res.ok) throw new Error("save failed");
-      setSavedAs(value);
-      setState("ok");
-      router.refresh();
-    } catch {
+    const sent = await postJson(
+      "/api/admin/update",
+      { id: projectId, fields: { status: value } },
+      { fallback: "Couldn't save. Try again.", typed: false },
+    );
+    if (!sent.ok) {
+      setError(sent.error);
       setState("error");
+      return;
     }
+    setSavedAs(value);
+    setState("ok");
+    router.refresh();
   }
 
   return (
@@ -107,6 +109,7 @@ export default function StatusControl({
       )}
       <FormStatus
         state={state === "ok" ? "ok" : state === "error" ? "error" : "idle"}
+        error={error}
         className="text-xs"
       />
     </div>

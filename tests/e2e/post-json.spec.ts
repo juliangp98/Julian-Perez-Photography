@@ -1,18 +1,21 @@
 import { test, expect } from "@playwright/test";
 import { dropKept, keep, readKept, sendFor } from "../../src/components/forms/kept";
+import { post as bookingPost } from "../../src/components/admin/booking-post";
 import { errorMessage, postForFile, postForm, postJson } from "../../src/lib/post-json";
 
 // What a control says when a post doesn't work (src/lib/post-json.ts), and
 // the id a public form's send goes out under (src/components/forms/kept.ts),
 // without a browser or server: each answer is made up here. What the forms do
 // with them is in inquire.spec.ts, questionnaire-drafts.spec.ts and
-// portal-auth.spec.ts.
+// portal-auth.spec.ts, and what the hub's and the portal's controls do is in
+// control-lines.spec.ts.
 
 const FALLBACK = "Couldn't save. Try again.";
 const SIGNED_OUT = "You're signed out. Sign in again in another tab, then try again.";
 const STILL_HERE = "What you typed is still here.";
 const TOO_LONG = "That's too long to send. Shorten it and try again.";
 const NO_ANSWER = "Couldn't reach the site. Check your connection and try again.";
+const UNSURE = "tell whether that went through. Open this page in another tab to check before trying again.";
 const WORDS = "They're already on this project.";
 
 const answer = (status: number, body: unknown = { error: WORDS }) => Response.json(body, { status });
@@ -70,6 +73,52 @@ test("the line for each answer, in order: signed out, too long, the route's word
     expect(await errorMessage(answer(status), FALLBACK, { visitorWords: true }), String(status)).toBe(FALLBACK);
   }
   expect(await errorMessage(null, FALLBACK)).toBe(NO_ANSWER);
+});
+
+test("a press that mustn't be repeated blind says to look first when nothing says whether it went through, and the usual lines otherwise", async () => {
+  for (const [once, line] of [
+    ["portal", `I couldn't ${UNSURE}`],
+    ["hub", `Couldn't ${UNSURE}`],
+  ] as const) {
+    // No answer, an answer that broke off, and the host's own page for a route
+    // that was cut off.
+    expect(await errorMessage(null, FALLBACK, { once }), once).toBe(`${line} ${STILL_HERE}`);
+    expect(await errorMessage(null, FALLBACK, { once, typed: false }), once).toBe(line);
+    for (const status of [500, 502, 503, 504]) {
+      expect(await errorMessage(page(status), FALLBACK, { once, typed: false }), `${once} ${status}`).toBe(line);
+    }
+    answering(offline);
+    expect(await postJson("/api/x", {}, { fallback: FALLBACK, once }), once).toMatchObject({
+      status: 0,
+      error: `${line} ${STILL_HERE}`,
+    });
+    // The route's own answer says it didn't happen.
+    for (const [res, said] of [
+      [answer(500), FALLBACK],
+      [answer(502), WORDS],
+      [answer(503), WORDS],
+      [answer(409), WORDS],
+      [answer(400), FALLBACK],
+      [page(404), FALLBACK],
+      [page(413), TOO_LONG],
+      [page(401), `${SIGNED_OUT} ${STILL_HERE}`],
+    ] as const) {
+      expect(await errorMessage(res, FALLBACK, { once }), `${once} ${res.status}`).toBe(said);
+    }
+  }
+});
+
+test("the booking panel's posts: another payment says to look first, and the rest can be tried again", async () => {
+  const none = () => answering(offline);
+  none();
+  expect(await bookingPost({ action: "payment-add", bookingId: "b" })).toEqual({
+    state: "error",
+    text: `Couldn't ${UNSURE} ${STILL_HERE}`,
+  });
+  for (const action of ["payment-edit", "payment-remove", "rename", "unlink"]) {
+    none();
+    expect(await bookingPost({ action }, false), action).toEqual({ state: "error", text: NO_ANSWER });
+  }
 });
 
 test("a post sends JSON and hands back the answer, whatever its body", async () => {

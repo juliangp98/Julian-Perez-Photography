@@ -512,6 +512,13 @@ suspected of being exposed, and as part of a quarterly audit.
       (`sessionStorage`), gone with the tab or once it's sent, since the
       browser may be shared: the answers and the send id, never the link's
       key or the honeypot.
+- [ ] What the "Ask" chat keeps stays there too (`sessionStorage`, under
+      `concierge-chat`): its last 40 messages, up to 40,000 characters, what
+      was typed and not sent, whether it's open and whether a reply is unread.
+      It goes with the tab, or when the visitor presses Start over, and
+      nothing is written until the chat is used. The site stores no copy: a
+      question goes to the AI provider with the 7 messages before it, and
+      nowhere else (`src/components/marketing/concierge-store.ts`).
 - [ ] The email drafter's examples come from other clients' mail, so
       nothing naming one may reach a prompt or the Content page: every
       example goes through `redactForStyle()`
@@ -903,6 +910,15 @@ suspected of being exposed, and as part of a quarterly audit.
       browser (`NEXT_PUBLIC_SENTRY_OFF=1` in `playwright.config.ts`, read by
       `sentryEnabled` in `sentry.shared.ts`), so no run reaches the live
       project. Never set it in production.
+- [ ] The daily job's check-ins (`src/lib/cron-monitor.ts`) pass none of
+      those scrubbers, so nothing read from a project may go in one. A
+      check-in holds its id, the monitor's name and settings, the status, how
+      long the run took, the release, the environment and its trace's ids.
+      Around it go the time it was sent, the SDK's name and version, the
+      project's public key, the sampling values and the route's name. Only
+      production sends them, and a call that's refused, or that finds no store,
+      sends nothing. `cron-monitor.spec.ts` runs the real SDK and fails if
+      anything else is in one, so run it after a Sentry upgrade too.
 - [ ] The DSN in `sentry.shared.ts` is public by design. It can submit
       events but not read them. Rotate the project key in Sentry only if
       spam events start arriving.

@@ -37,6 +37,7 @@ import {
 } from "@/lib/calls";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { placeName } from "@/lib/place-name";
+import { postJson } from "@/lib/post-json";
 import { useAiAction } from "./ai/useAiAction";
 import { composeDraft } from "@/components/admin/compose-draft";
 import { useCallDraft, type CallSaveState } from "./call-draft";
@@ -46,6 +47,8 @@ type Place = { label?: string; address?: string; notes?: string };
 
 const SAVE_ERRORS: Partial<Record<CallSaveState, string>> = {
   error: "Not saved yet. Trying again.",
+  "signed-out":
+    "You're signed out, so nothing new is saving. Keep this page open and sign in again in another tab. Your notes are still here, and they save by themselves once you're in.",
   rejected: "Couldn't save the last change. Typing again retries it.",
   conflict:
     "These notes were saved in another window since this page opened, so this copy has stopped saving. Copy anything new, then reload.",
@@ -115,7 +118,7 @@ export default function DiscoveryCall({
   const tailor = useAiAction<SavedAiResult<CallGuideTailoring>>(
     "/api/admin/ai",
     (json) => (json.generated ? (json.saved as SavedAiResult<CallGuideTailoring>) : null),
-    { initial: tailoring ?? null, keepOnEmpty: true },
+    { initial: tailoring ?? null },
   );
   const fitted = tailor.result?.result;
   // One box per question, even if a tailoring repeats one.
@@ -133,6 +136,8 @@ export default function DiscoveryCall({
       onBlur={() => void draft.flush()}
     />
   );
+
+  const noted = !!notes.trim() || Object.values(answers).some((a) => a.trim());
 
   // Answers to questions no longer on screen, so nothing typed is hidden. One
   // emptied here stays listed until the page is next opened.
@@ -183,12 +188,7 @@ export default function DiscoveryCall({
               </Button>
             )}
           </div>
-          <FormStatus
-            state={tailor.status === "done" ? "ok" : tailor.status}
-            ok="Tailored."
-            error={tailor.error}
-            className="block"
-          />
+          <FormStatus {...tailor.line} ok="Tailored." className="block" />
           {!fitted ? (
             <p className="text-sm text-muted">
               {canRun
@@ -252,8 +252,10 @@ export default function DiscoveryCall({
           canRun={canRun}
           locations={locations}
           onSaved={() => router.refresh()}
+          noted={noted}
           flush={() => draft.flush()}
           saveState={state}
+          allSaved={state === "saved" && !draft.hasPending()}
         />
       </div>
 
@@ -278,6 +280,9 @@ export default function DiscoveryCall({
   );
 }
 
+// How an accepted update went, with the line for one that didn't save.
+type Accepted = { state: "ok" | "error"; error?: string };
+
 const UPDATE_LABEL: Record<keyof CallUpdates, string> = {
   guestCount: "Guest count",
   eventDate: "Event date",
@@ -291,26 +296,33 @@ function CallSummaryPanel({
   canRun,
   locations = [],
   onSaved,
+  noted,
   flush,
   saveState: notesState,
+  allSaved,
 }: {
   projectId: string;
   call?: CallNotes;
   canRun: boolean;
   locations?: Place[];
   onSaved: () => void;
+  // Whether there's an answer or a note for the summary to read.
+  noted: boolean;
   // Saves the notes typed so far; false when they couldn't be saved.
   flush: () => Promise<boolean>;
   // How the notes' autosave stands, for why they couldn't be read.
   saveState: CallSaveState;
+  // Everything typed has been saved.
+  allSaved: boolean;
 }) {
   const router = useRouter();
   const [summary, setSummary] = useState<CallSummary>(call?.summary ?? EMPTY_SUMMARY);
   // The summary as last saved, to tell when the one on screen has changed.
   const [savedSummary, setSavedSummary] = useState<CallSummary>(call?.summary ?? EMPTY_SUMMARY);
   const [updates, setUpdates] = useState<CallUpdates>({});
-  const [accepted, setAccepted] = useState<Partial<Record<keyof CallUpdates, "ok" | "error">>>({});
+  const [accepted, setAccepted] = useState<Partial<Record<keyof CallUpdates, Accepted>>>({});
   const [saveState, setSaveState] = useState<"idle" | "saving" | "ok" | "error">("idle");
+  const [saveError, setSaveError] = useState("");
   // What the save did: marked the call held, and set the follow-up.
   const [saved, setSaved] = useState({ held: false, followUp: false });
   // Why Summarize didn't draft: the notes hadn't saved, or there was nothing.
@@ -336,10 +348,15 @@ function CallSummaryPanel({
     }
     const drafted = await draft.run({ projectId, kind: "call-summary" });
     if (drafted) {
-      setSummary(drafted.summary);
+      // Not over a part written while the draft was on its way.
+      setSummary((now) => {
+        const next = { ...now };
+        for (const { key } of SUMMARY_PARTS) if (now[key] === summary[key]) next[key] = drafted.summary[key];
+        return next;
+      });
       setUpdates(drafted.updates);
       setAccepted({});
-    } else {
+    } else if (!noted) {
       setSummarizeNote("empty");
     }
   }
@@ -358,41 +375,35 @@ function CallSummaryPanel({
                 : [{ label: String(value) }, ...locations],
           }
         : { [field]: value };
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, fields }),
-      });
-      if (!res.ok) throw new Error();
-      // A recap left unsent was written from the old details.
-      composeDraft.dropTemplate(projectId, "discovery-recap");
-      setAccepted((prev) => ({ ...prev, [field]: "ok" }));
-    } catch {
-      setAccepted((prev) => ({ ...prev, [field]: "error" }));
-    }
+    setAccepted((prev) => ({ ...prev, [field]: undefined }));
+    const sent = await postJson(
+      "/api/admin/update",
+      { id: projectId, fields },
+      { fallback: "Couldn't save. Try again.", typed: false },
+    );
+    // A recap left unsent was written from the old details.
+    if (sent.ok) composeDraft.dropTemplate(projectId, "discovery-recap");
+    setAccepted((prev) => ({ ...prev, [field]: sent.ok ? { state: "ok" } : { state: "error", error: sent.error } }));
   }
 
   async function save(): Promise<boolean> {
     setSaveState("saving");
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, callSummary: summary }),
-      });
-      if (!res.ok) throw new Error();
-      const json = await res.json().catch(() => ({}));
-      // A recap left unsent was written from the old summary.
-      composeDraft.dropTemplate(projectId, "discovery-recap");
-      setSavedSummary(summary);
-      setSaved({ held: !!json.held, followUp: !!json.followUp });
-      setSaveState("ok");
-      return true;
-    } catch {
+    const sent = await postJson(
+      "/api/admin/update",
+      { id: projectId, callSummary: summary },
+      { fallback: "Couldn't save the summary. Try again." },
+    );
+    if (!sent.ok) {
+      setSaveError(sent.error);
       setSaveState("error");
       return false;
     }
+    // A recap left unsent was written from the old summary.
+    composeDraft.dropTemplate(projectId, "discovery-recap");
+    setSavedSummary(summary);
+    setSaved({ held: !!sent.json.held, followUp: !!sent.json.followUp });
+    setSaveState("ok");
+    return true;
   }
 
   // The recap draft reads the saved summary: an edited one is saved first, and
@@ -407,11 +418,13 @@ function CallSummaryPanel({
   }
 
   const unsaved =
-    notesState === "conflict"
-      ? "These notes stopped saving because they changed in another window, so the summary can't read them. Copy anything new, then reload."
-      : notesState === "rejected"
-        ? "Your latest change couldn't save, so the summary can't read it. Edit it and try again."
-        : "Your latest notes haven't saved, so the summary can't read them yet. Try again in a moment.";
+    notesState === "signed-out"
+      ? "You're signed out, so your latest notes haven't saved and the summary can't read them. Sign in again in another tab, then try again."
+      : notesState === "conflict"
+        ? "These notes stopped saving because they changed in another window, so the summary can't read them. Copy anything new, then reload."
+        : notesState === "rejected"
+          ? "Your latest change couldn't save, so the summary can't read it. Edit it and try again."
+          : "Your latest notes haven't saved, so the summary can't read them yet. Try again in a moment.";
 
   const suggested = (Object.keys(updates) as (keyof CallUpdates)[]).filter(
     (k) => updates[k] !== undefined && updates[k] !== null,
@@ -433,18 +446,17 @@ function CallSummaryPanel({
           </Button>
         )}
       </div>
-      {/* This click's outcome first: a skipped run leaves the last one's status. */}
+      {/* This click's outcome first: a skipped run leaves the last one's status.
+          Notes that hadn't saved and since have leave nothing to say. */}
       <FormStatus
-        state={summarizeNote || draft.status === "error" ? "error" : draft.status === "done" ? "ok" : "idle"}
+        state={summarizeNote === "unsaved" && allSaved ? "idle" : summarizeNote ? "error" : draft.line.state}
         ok="Drafted from your notes. Edit, then save."
         error={
           summarizeNote === "unsaved"
             ? unsaved
-            : draft.status === "error"
-              ? draft.error
-              : summarizeNote === "empty"
-                ? "Nothing to summarize yet. Add answers or notes first."
-                : draft.error
+            : summarizeNote === "empty" && draft.status === "empty"
+              ? "Nothing to summarize yet. Add answers or notes first."
+              : draft.line.error
         }
         className="block"
       />
@@ -484,20 +496,16 @@ function CallSummaryPanel({
                   <strong>
                     {field === "eventDate" ? formatHumanDate(String(updates[field])) : String(updates[field])}
                   </strong>
-                  {field === "venue" && venueNow && accepted.venue !== "ok" && (
+                  {field === "venue" && venueNow && accepted.venue?.state !== "ok" && (
                     <span className="text-muted"> (now {venueNow})</span>
                   )}
                 </span>
-                {accepted[field] !== "ok" && (
+                {accepted[field]?.state !== "ok" && (
                   <Button variant="text" onClick={() => accept(field)}>
                     Accept
                   </Button>
                 )}
-                <FormStatus
-                  state={accepted[field] ?? "idle"}
-                  ok="Saved."
-                  error="Couldn't save. Try again."
-                />
+                <FormStatus state={accepted[field]?.state ?? "idle"} error={accepted[field]?.error} />
               </li>
             ))}
           </ul>
@@ -528,7 +536,7 @@ function CallSummaryPanel({
               : "Saved. The call is marked held."
             : "Saved."
         }
-        error="Couldn't save the summary. Try again."
+        error={saveError}
         className="block"
       />
     </Panel>

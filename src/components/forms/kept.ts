@@ -1,11 +1,13 @@
-// What the two public forms keep in the browser: a small safe way to read and
-// write a store that can be blocked, full or holding something else, and the
-// id each send goes out under.
+// What the public site keeps in the browser: a small safe way to read and write
+// a store that can be blocked, full or holding something else, for the two
+// forms and the chat (concierge-store.ts), and the id each form's send goes out
+// under.
 
 const STORES = {
   // The questionnaires' drafts: there until they're sent.
   local: () => window.localStorage,
-  // The inquiry: gone with the tab, since the browser may be shared.
+  // The inquiry and the chat: gone with the tab, since the browser may be
+  // shared.
   session: () => window.sessionStorage,
 };
 type Where = keyof typeof STORES;
@@ -23,7 +25,7 @@ export function keep(where: Where, key: string, value: unknown): void {
   try {
     STORES[where]().setItem(key, JSON.stringify(value));
   } catch {
-    // Blocked or full: the form still works, and forgets when it's closed.
+    // Blocked or full: the page still works, and forgets when it's closed.
   }
 }
 

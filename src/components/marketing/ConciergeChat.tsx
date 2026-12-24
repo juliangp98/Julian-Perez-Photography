@@ -1,15 +1,14 @@
 "use client";
 
 // Multi-turn concierge chat against /api/concierge, shown in the ConciergeWidget
-// popover ("panel") or docked on /faq ("docked"). State holds only the real
-// transcript; the greeting is presentational.
+// popover ("panel") or docked on /faq ("docked"). Both show the one
+// conversation in concierge-store.ts, which also asks the questions; the
+// greeting is presentational.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
-
-type Role = "user" | "assistant";
-type Msg = { role: Role; content: string };
+import { chat, QUESTION_MAX, useChat, type Turn } from "./concierge-store";
 
 const STARTERS = [
   "How much is wedding photography?",
@@ -20,8 +19,8 @@ const STARTERS = [
 const GREETING =
   "Hi there! I can help with questions about services, pricing, and booking. What are you planning?";
 
-const ERROR_REPLY =
-  "Sorry, I couldn't answer just now. Please try again, or send an inquiry and Julian will follow up.";
+// How much of the docked chat is on screen before a new reply counts as seen.
+const SEEN = 0.5;
 
 export type ConciergeChatProps = {
   inquireHref?: string;
@@ -34,57 +33,54 @@ export default function ConciergeChat({
   faqHref,
   variant = "panel",
 }: ConciergeChatProps) {
-  const [messages, setMessages] = useState<Msg[]>([]);
-  const [input, setInput] = useState("");
-  const [status, setStatus] = useState<"idle" | "sending" | "error">("idle");
+  const { turns, draft, sending, problem } = useChat();
+  const unanswered = !sending && turns.at(-1)?.role === "user";
   const logRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
   const hpRef = useRef<HTMLInputElement>(null);
+  const trap = () => hpRef.current?.value || "";
+
+  // Words typed into the server's empty box before the page's scripts ran are
+  // taken before a kept conversation is drawn, which would empty it.
+  useLayoutEffect(() => {
+    const early = boxRef.current?.value;
+    if (early && !chat.snapshot().draft) chat.type(early);
+  }, []);
+
+  // What a screen reader is told: each reply once, as it lands, or the line
+  // shown in its place. The log itself isn't live, since a kept conversation
+  // is put into it whole on a full load.
+  const [said, setSaid] = useState("");
+  useEffect(() => chat.onAnswer((words) => setSaid(words.replace(/\*\*|`/g, ""))), []);
 
   useEffect(() => {
     // Keep the transcript pinned to the latest turn by scrolling the log
-    // container itself — never the page. Skip the initial empty state so the
-    // docked /faq variant doesn't yank the viewport down to the chat on load.
-    if (messages.length === 0) return;
+    // container itself, never the page. An empty chat stays at its greeting.
+    if (turns.length === 0) return;
     const el = logRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, status]);
+  }, [turns, sending]);
 
-  async function request(convo: Msg[]) {
-    setStatus("sending");
-    try {
-      const res = await fetch("/api/concierge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: convo.slice(-8),
-          hp_company: hpRef.current?.value || "",
-        }),
-      });
-      if (!res.ok) throw new Error(String(res.status));
-      const data = await res.json();
-      const reply =
-        typeof data.reply === "string" && data.reply.trim()
-          ? data.reply.trim()
-          : ERROR_REPLY;
-      setMessages([...convo, { role: "assistant", content: reply }]);
-      setStatus("idle");
-    } catch {
-      setStatus("error");
-    }
-  }
+  // On /faq a new reply is seen once the chat is on screen: on a phone it sits
+  // below the questions.
+  useEffect(() => {
+    const log = logRef.current;
+    if (variant !== "docked" || !log) return;
+    const watch = new IntersectionObserver(
+      (entries) => chat.showing((entries.at(-1)?.intersectionRatio ?? 0) >= SEEN),
+      { threshold: SEEN },
+    );
+    watch.observe(log);
+    return () => {
+      watch.disconnect();
+      chat.showing(false);
+    };
+  }, [variant]);
 
-  function send(text: string) {
-    const content = text.trim();
-    if (!content || status === "sending") return;
-    const convo: Msg[] = [...messages, { role: "user", content }];
-    setMessages(convo);
-    setInput("");
-    void request(convo);
-  }
-
-  function retry() {
-    if (status === "sending") return;
-    if (messages[messages.length - 1]?.role === "user") void request(messages);
+  // A button that goes away once it's pressed leaves the focus on the
+  // conversation rather than nowhere, so Escape and Tab carry on from there.
+  function toLog() {
+    logRef.current?.focus({ preventScroll: true });
   }
 
   const rootHeight = variant === "docked" ? "h-[28rem]" : "h-full";
@@ -95,13 +91,14 @@ export default function ConciergeChat({
       <div
         ref={logRef}
         role="log"
-        aria-live="polite"
+        aria-live="off"
         aria-label="Conversation with the booking assistant"
-        className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3"
+        tabIndex={0}
+        className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3 -outline-offset-2"
       >
         <Bubble role="assistant">{GREETING}</Bubble>
 
-        {messages.length === 0 && (
+        {turns.length === 0 && (
           <div className="pt-1">
             <p className="text-xs text-muted mb-2">Try asking:</p>
             <div className="flex flex-wrap gap-2">
@@ -109,7 +106,10 @@ export default function ConciergeChat({
                 <button
                   key={s}
                   type="button"
-                  onClick={() => send(s)}
+                  onClick={() => {
+                    chat.ask(s, trap());
+                    toLog();
+                  }}
                   className="text-xs rounded-full border border-border px-3 py-1.5 text-left hover:border-foreground transition"
                 >
                   {s}
@@ -119,7 +119,7 @@ export default function ConciergeChat({
           </div>
         )}
 
-        {messages.map((m, i) =>
+        {turns.map((m, i) =>
           m.role === "assistant" ? (
             <Bubble key={i} role="assistant" plain={false}>
               <FormattedMessage content={m.content} />
@@ -131,30 +131,42 @@ export default function ConciergeChat({
           ),
         )}
 
-        {status === "sending" && (
+        {sending && (
           <Bubble role="assistant">
-            <span className="inline-flex gap-1 items-center text-muted">
+            <span aria-hidden className="inline-flex gap-1 items-center text-muted">
               <Dot /> <Dot /> <Dot />
-              <span className="sr-only">Thinking…</span>
             </span>
           </Bubble>
         )}
 
-        {status === "error" && (
-          <div role="alert" className="text-xs text-danger flex items-center gap-2">
-            Something went wrong.
-            <Button variant="text" onClick={retry}>
+        {unanswered && (
+          <div className="text-xs text-danger flex items-center gap-2">
+            {problem}
+            <Button
+              variant="text"
+              className="shrink-0"
+              onClick={() => {
+                chat.retry(trap());
+                toLog();
+              }}
+            >
               Try again
             </Button>
           </div>
         )}
       </div>
 
+      <p role="status" className="sr-only">
+        {sending ? "Thinking…" : said}
+      </p>
+
       {/* Composer */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          send(input);
+          chat.send(trap());
+          // Send is disabled while a question is out, so it can't hold the focus.
+          if (document.activeElement !== boxRef.current) toLog();
         }}
         className="border-t border-border p-3"
       >
@@ -172,45 +184,63 @@ export default function ConciergeChat({
           <label htmlFor={`cc-input-${variant}`} className="sr-only">
             Ask a question
           </label>
+          {/* An iPhone zooms the page in on a box whose text is under 16px, so
+              the smaller size is only for a wide screen with a mouse. */}
           <textarea
+            ref={boxRef}
             id={`cc-input-${variant}`}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
+            value={draft}
+            onChange={(e) => chat.type(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                send(input);
+                chat.send(trap());
               }
             }}
             rows={2}
-            maxLength={800}
+            maxLength={QUESTION_MAX}
             placeholder="Ask about services, pricing, or booking…"
-            className="flex-1 resize-none rounded-lg border border-border bg-white px-3 py-2 text-sm focus:outline-none focus:border-foreground transition"
+            className="flex-1 resize-none rounded-lg border border-border bg-white px-3 py-2 text-base sm:pointer-fine:text-sm focus:outline-none focus:border-foreground transition"
           />
           <Button
             type="submit"
-            disabled={!input.trim() || status === "sending"}
+            disabled={!draft.trim() || sending}
             className="shrink-0"
           >
             Send
           </Button>
         </div>
-        <p className="mt-2 text-[11px] leading-snug text-muted">
-          AI assistant. Answers may be wrong, so confirm details by{" "}
-          <Link href={inquireHref} className="underline underline-offset-2">
-            sending an inquiry
-          </Link>
-          {faqHref ? (
-            <>
-              {" "}
-              or browsing the{" "}
-              <Link href={faqHref} className="underline underline-offset-2">
-                FAQ
-              </Link>
-            </>
-          ) : null}
-          .
-        </p>
+        <div className="mt-2 flex items-start justify-between gap-3">
+          <p className="text-[11px] leading-snug text-muted">
+            AI assistant. Answers may be wrong, so confirm details by{" "}
+            <Link href={inquireHref} className="underline underline-offset-2">
+              sending an inquiry
+            </Link>
+            {faqHref ? (
+              <>
+                {" "}
+                or browsing the{" "}
+                <Link href={faqHref} className="underline underline-offset-2">
+                  FAQ
+                </Link>
+              </>
+            ) : null}
+            .
+          </p>
+          {turns.length > 0 && (
+            <Button
+              variant="text"
+              className="shrink-0"
+              onClick={() => {
+                chat.startOver();
+                setSaid("");
+                toLog();
+              }}
+            >
+              Start over
+            </Button>
+          )}
+        </div>
       </form>
     </div>
   );
@@ -221,7 +251,7 @@ function Bubble({
   plain = true,
   children,
 }: {
-  role: Role;
+  role: Turn["role"];
   // Plain bubbles (user turns, the greeting) preserve newlines with
   // `whitespace-pre-line`. Formatted assistant replies render their own block
   // elements via `FormattedMessage`, so they opt out.

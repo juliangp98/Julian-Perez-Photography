@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { postJson } from "@/lib/post-json";
 import { useThreadStatus } from "./ThreadStatus";
 
 // Sends a held reply of the owner's to the people it was held for who are
@@ -14,9 +15,9 @@ import { useThreadStatus } from "./ThreadStatus";
 // the button then going away, else in the button's place. The refreshed
 // thread then marks the held copy as sent after review. The button shows
 // only while `active` (canRelease), and the route checks again; it stays
-// mounted on its row, so its own line outlasts the refresh. A refusal shows
-// beside the button. Pressed twice, the route answers as sent and sends
-// nothing.
+// mounted on its row, so its own line outlasts the refresh. A failure shows
+// its line beside the button. Pressed twice, the route answers as sent and
+// sends nothing, so trying again after no answer is safe.
 export default function ReleaseHeldReply({
   projectId,
   messageId,
@@ -39,18 +40,18 @@ export default function ReleaseHeldReply({
 
   async function release() {
     setState("sending");
-    const res = await fetch("/api/admin/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "release", projectId, messageId }),
-    }).catch(() => null);
-    if (res?.ok) {
+    const sent = await postJson(
+      "/api/admin/messages",
+      { action: "release", projectId, messageId },
+      { fallback: "Couldn't send. Try again.", typed: false },
+    );
+    if (sent.ok) {
       setState("ok");
       status?.report({ line: `Sent to ${who}.` });
       router.refresh();
       return;
     }
-    setError((await res?.json().catch(() => null))?.error ?? "Couldn't send. Try again.");
+    setError(sent.error);
     setState("error");
   }
 

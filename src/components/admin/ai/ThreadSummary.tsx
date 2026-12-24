@@ -11,9 +11,9 @@
 // (shouldAutoRun in src/lib/ai/thread-summary.ts), once per browser tab: the
 // sessionStorage key is written before the call, and while it's there the
 // panel never runs itself. So a tab switched mid-run makes no second call,
-// and a failed run shows its error and waits for Update. A ref keeps a
-// double mount to one run. Julian's alone: never in the portal or View as
-// client.
+// and a failed run shows its error and waits for Update. One that finds
+// nothing to sum up says nothing, since nobody asked. A ref keeps a double
+// mount to one run. Julian's alone: never in the portal or View as client.
 //
 // On a booking's session (`bookingId`) the summary is the booking's, the same
 // on every session's tab: `saved` is the booking's (savedThreadSummary, never
@@ -102,7 +102,7 @@ export default function ThreadSummary({
   const { run, status, result, error } = useAiAction<SavedThreadSummary>(
     "/api/admin/ai",
     (json) => (json.generated ? (json.saved as SavedThreadSummary) : null),
-    { initial: saved ?? null, keepOnEmpty: true },
+    { initial: saved ?? null },
   );
   // How the last run ended, for the line under the button.
   const [outcome, setOutcome] = useState<"" | "made" | "updated" | "empty">("");
@@ -126,14 +126,17 @@ export default function ThreadSummary({
     started.current = true;
     if (!claimFirstRun(autoKey(projectId, bookingId))) return;
     run({ projectId, kind: "thread-summary" }).then((made) => {
-      setOutcome(made ? "made" : "empty");
-      if (made) router.refresh();
+      if (!made) return;
+      setOutcome("made");
+      router.refresh();
     });
   }, [autoRun, aiEnabled, projectId, bookingId, run, router]);
 
   const r = shown?.result;
   const covered = shown && coveredParts(shown, current ? { newer, changed } : undefined);
-  const statusState = status === "error" ? "error" : status !== "loading" && outcome ? "ok" : "idle";
+  // An empty answer beside a summary isn't an empty thread: it was cut off.
+  const failed = status === "error" || (outcome === "empty" && !!shown);
+  const statusState = status === "loading" ? "idle" : failed ? "error" : outcome ? "ok" : "idle";
   const okText =
     outcome === "empty"
       ? "There's nothing on the thread to sum up yet."

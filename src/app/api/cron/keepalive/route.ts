@@ -15,7 +15,10 @@
 // failing never stops the rest; the JSON reports what each did. The Gmail
 // stage keeps to its own budget (120 seconds), and the file cleanup starts no
 // work later than 240 seconds into the job, inside the 300 seconds fluid
-// compute gives a function, so no maxDuration is set here.
+// compute gives a function, so no maxDuration is set here. A run that gets
+// past the secret and the store check is watched from Sentry, which hears when
+// it starts and how it ends (src/lib/cron-monitor.ts); one refused, or with no
+// store, sends it nothing.
 
 export const runtime = "nodejs";
 // Every run must reach Postgres to count as activity.
@@ -31,6 +34,7 @@ import { bearerMatches } from "@/lib/secret-match";
 import { sendMorningEmail } from "@/lib/morning-email";
 import { aiEnabled, refreshAiModels } from "@/lib/ai/ai";
 import { sweepStoredFiles } from "@/lib/file-sweep-store";
+import { watchDailyJob } from "@/lib/cron-monitor";
 
 export async function GET(req: Request) {
   const startedAt = Date.now();
@@ -50,6 +54,12 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: true, skipped: "store-unconfigured" });
   }
 
+  return watchDailyJob(() => runDailyJob(startedAt));
+}
+
+// The job itself. A store that can't be reached is its one failure (a 500):
+// every stage after the ping only reports its own.
+async function runDailyJob(startedAt: number): Promise<Response> {
   let count: number;
   try {
     count = await pingClientsStore();
@@ -110,11 +120,13 @@ export async function GET(req: Request) {
     });
     morning = "failed";
   }
-  // Re-choose the AI models from the live catalogue (the owner hears if they change).
-  let models: string | undefined;
+  // Re-choose the AI models from the live catalogue (the owner hears if they
+  // change). The answer names all three, null for one there isn't.
+  let models: { primary: string; fallback: string | null; vision: string | null } | undefined;
   if (aiEnabled()) {
     try {
-      models = (await refreshAiModels("daily check")).primary;
+      const { primary, fallback = null, vision = null } = await refreshAiModels("daily check");
+      models = { primary, fallback, vision };
     } catch (err) {
       Sentry.captureException(err, {
         tags: { route: "cron/keepalive", stage: "ai-models" },

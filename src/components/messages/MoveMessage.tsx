@@ -4,11 +4,17 @@ import { useEffect, useId, useRef, useState } from "react";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
+import { postJson } from "@/lib/post-json";
 import { useThreadStatus } from "./ThreadStatus";
 
 // A project a message can move to, as the Move list shows it, and whether
 // it's another session of the booking the message is on (`inBooking`).
 export type MoveOption = { id: string; label: string; inBooking?: boolean };
+
+const FAILED = {
+  move: "Couldn't move it. Try again.",
+  new: "Couldn't start the project. Try again.",
+};
 
 // Moves one message on Julian's view of a thread to another project, or
 // starts a new project from it (/api/admin/messages/move). "Move" opens the
@@ -24,7 +30,8 @@ export type MoveOption = { id: string; label: string; inBooking?: boolean };
 // row's Move buttons hide. On a thread with a status line (ThreadStatus) the
 // line goes there, which takes focus and reads it out; elsewhere it shows in
 // the buttons' place and takes focus itself (the button that had it is
-// gone). A refusal shows the server's reason beside the buttons. The page
+// gone). A failure shows its line beside the buttons; pressed again after no
+// answer, the route answers as moved and moves nothing twice. The page
 // isn't refreshed, so the row stays on this thread until the next load.
 export default function MoveMessage({
   projectId,
@@ -70,21 +77,21 @@ export default function MoveMessage({
     if (!window.confirm(question)) return;
     setBusy(kind);
     setError("");
-    const res = await fetch("/api/admin/messages/move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId, messageId, to: target }),
-    }).catch(() => null);
-    const json = await res?.json().catch(() => null);
+    const sent = await postJson(
+      "/api/admin/messages/move",
+      { projectId, messageId, to: target },
+      { fallback: FAILED[kind], typed: false },
+    );
     setBusy(null);
-    if (res?.ok && typeof json?.projectId === "string") {
+    const { json } = sent;
+    if (sent.ok && typeof json.projectId === "string") {
       const label = typeof json.label === "string" ? json.label : undefined;
       const result = { line: line(label), href: `/admin/projects/${json.projectId}?tab=messages` };
       setDone(result);
       status?.report(result);
       return;
     }
-    setError(typeof json?.error === "string" ? json.error : "Couldn't move it. Try again.");
+    setError(sent.ok ? FAILED[kind] : sent.error);
   }
 
   function move() {

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { postJson } from "@/lib/post-json";
 import { useThreadStatus } from "./ThreadStatus";
 
 // Confirms a held message is really from who it names ("It's from Avery",
@@ -16,7 +17,9 @@ import { useThreadStatus } from "./ThreadStatus";
 // (ThreadStatus) the line goes there and the button goes away; elsewhere it
 // shows in the button's place. The button shows only while `active`
 // (canConfirm), and the route checks again; it stays mounted on its row, so
-// its own line outlasts the refresh. A refusal shows beside the button.
+// its own line outlasts the refresh. A failure shows its line beside the
+// button. A message already confirmed is no longer held, so pressing again is
+// refused: after no answer the line says to look first (`once`).
 export default function ConfirmHeldMessage({
   projectId,
   messageId,
@@ -38,21 +41,20 @@ export default function ConfirmHeldMessage({
 
   async function confirm() {
     setState("sending");
-    const res = await fetch("/api/admin/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "confirm", projectId, messageId }),
-    }).catch(() => null);
-    const json = await res?.json().catch(() => null);
-    if (res?.ok) {
-      const missing: string[] = Array.isArray(json?.notSent) ? json.notSent : [];
+    const sent = await postJson(
+      "/api/admin/messages",
+      { action: "confirm", projectId, messageId },
+      { fallback: "Couldn't confirm it. Try again.", typed: false, once: "hub" },
+    );
+    if (sent.ok) {
+      const missing: string[] = Array.isArray(sent.json.notSent) ? sent.json.notSent : [];
       setNotSent(missing);
       setState("ok");
       status?.report({ line: confirmedLine(missing) });
       router.refresh();
       return;
     }
-    setError(json?.error ?? "Couldn't confirm it. Try again.");
+    setError(sent.error);
     setState("error");
   }
 

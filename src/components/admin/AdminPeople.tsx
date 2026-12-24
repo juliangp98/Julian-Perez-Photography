@@ -17,9 +17,10 @@ import { postJson } from "@/lib/post-json";
 // first and posted to /api/admin/people with its own key; saving a partner or
 // a Cc address emails the client a note naming it, and the line after the
 // action says whether that note went. A refusal shows under the field it is
-// about. The invite keeps one key for the partner on the card, so a retry
-// after a failure goes once, and a new partner gets a new key. On a session
-// of a booking (`booking`) the partner is every session's, which the
+// about, and any other failure beside the partner's buttons or under the Cc
+// list, whichever it was. The invite keeps one key for the partner on the card,
+// so a retry after a failure goes once, and a new partner gets a new key. On a
+// session of a booking (`booking`) the partner is every session's, which the
 // partner's confirms say; the Cc list stays this session's own. While the
 // project is a surprise (`partnerLeftOut`), a partner on it shows with a line
 // saying they're left out, and the route refuses a new one and the invite.
@@ -59,6 +60,8 @@ export default function AdminPeople({
   const [busy, setBusy] = useState<"partner" | "remove" | "invite" | "cc" | null>(null);
   const [state, setState] = useState<"idle" | "ok" | "error">("idle");
   const [line, setLine] = useState("");
+  // Whether the line is about the partner and didn't work, so it shows there.
+  const [atPartner, setAtPartner] = useState(false);
   // The invite's key, for the partner it was made for.
   const invite = useRef<{ for: string; key: string } | null>(null);
 
@@ -68,6 +71,11 @@ export default function AdminPeople({
   function say(next: "ok" | "error", text: string) {
     setState(next);
     setLine(text);
+    setAtPartner(false);
+  }
+  function partnerFailed(text: string) {
+    say("error", text);
+    setAtPartner(true);
   }
 
   // The line after a saved add, by whether the client's note went.
@@ -93,7 +101,7 @@ export default function AdminPeople({
     setBusy(null);
     if (!answer.ok) {
       if (answer.status === 422) setPartnerError(answer.error);
-      else say("error", answer.error);
+      else partnerFailed(answer.error);
       return;
     }
     say("ok", addedLine(answer.json));
@@ -116,7 +124,7 @@ export default function AdminPeople({
     );
     setBusy(null);
     if (!answer.ok) {
-      say("error", answer.error);
+      partnerFailed(answer.error);
       return;
     }
     say("ok", "Removed.");
@@ -138,7 +146,7 @@ export default function AdminPeople({
     // route has answered for sure, the next invite is a new one.
     if (answer.ok || answer.status === 409) invite.current = null;
     if (answer.ok) say("ok", "Sent. The link works for 20 minutes.");
-    else say("error", answer.error);
+    else partnerFailed(answer.error);
   }
 
   async function addCc(address: string): Promise<boolean> {
@@ -177,6 +185,8 @@ export default function AdminPeople({
     return true;
   }
 
+  const partnerLine = <FormStatus state={atPartner ? state : "idle"} error={line} />;
+
   return (
     <div className="space-y-6">
       <div>
@@ -214,11 +224,13 @@ export default function AdminPeople({
                     setEditing(false);
                     setPartnerText("");
                     setPartnerError(undefined);
+                    setState("idle");
                   }}
                 >
                   Cancel
                 </Button>
               )}
+              {partnerLine}
             </div>
           </div>
         ) : (
@@ -248,6 +260,7 @@ export default function AdminPeople({
                   onClick={() => {
                     setEditing(true);
                     setPartnerText("");
+                    setState("idle");
                   }}
                 >
                   Change
@@ -255,6 +268,7 @@ export default function AdminPeople({
                 <Button variant="text" onClick={removePartner} loading={busy === "remove"} loadingLabel="Removing…">
                   Remove
                 </Button>
+                {partnerLine}
               </div>
             </div>
             <p className="mt-1.5 text-xs text-muted">{partnerHelp}</p>
@@ -276,7 +290,7 @@ export default function AdminPeople({
         adding={busy === "cc"}
       />
 
-      <FormStatus state={state} ok={line} error={line} className="block" />
+      <FormStatus state={atPartner ? "idle" : state} ok={line} error={line} className="block" />
     </div>
   );
 }

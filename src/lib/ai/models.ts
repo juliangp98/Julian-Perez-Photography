@@ -11,7 +11,9 @@
 //   provider still serves them and they answer.
 // - The choice is stored in app_settings and read through a short cache. The
 //   daily cron refreshes it, and a request refreshes it at once when a model
-//   turns out to be gone. The owner hears when the choice changes.
+//   turns out to be gone. The owner hears when the choice changes, from either,
+//   with what each changed model was; an email that fails goes with the next
+//   refresh (noteOwnerOnChange in app-settings.ts).
 
 import "server-only";
 import { getSetting, noteOwnerOnChange, setSetting } from "@/lib/app-settings";
@@ -138,23 +140,53 @@ export async function refreshModels(reason: string, probe: Probe): Promise<Model
   await setSetting(SETTING, choice);
   cache = { choice, at: Date.now() };
 
-  const summary = `${primary} / ${fallback ?? "none"} / ${vision ?? "none"}`;
-  await noteOwnerOnChange(
-    "ai-models",
-    { ok: notes.length === 0, summary },
-    {
-      subject: `AI models: now ${primary}`,
-      text: [
-        `The site's AI models changed (${reason}).`,
-        "",
-        `Main: ${primary}`,
-        `Fallback: ${fallback ?? "none"}`,
-        `Images: ${vision ?? "none"}`,
-        ...(notes.length ? ["", ...notes.map((n) => `Note: ${n}.`)] : []),
-        "",
-        "Nothing to do unless you want different ones: set AI_MODEL, AI_FALLBACK_MODEL or AI_VISION_MODEL.",
-      ].join("\n"),
-    },
+  await noteOwnerOnChange("ai-models", { ok: notes.length === 0, summary: summaryOf(choice) }, (lastHeard) =>
+    changeNotice(choice, lastHeard, reason, notes),
   );
   return choice;
+}
+
+// The three models as the owner reads them, in the order the notice records
+// them.
+const ROLES = [
+  ["Main", "primary"],
+  ["Fallback", "fallback"],
+  ["Images", "vision"],
+] as const;
+const BETWEEN = " / ";
+
+function summaryOf(choice: ModelChoice): string {
+  return ROLES.map(([, role]) => choice[role] ?? "none").join(BETWEEN);
+}
+
+// The email about a change: each model, and what it was when it isn't the one
+// the owner last heard of. `lastHeard` is that choice's summary, null when he
+// has heard of none. The subject names the main model when it changed, or
+// else the first that did.
+function changeNotice(
+  choice: ModelChoice,
+  lastHeard: string | null,
+  reason: string,
+  notes: string[],
+): { subject: string; text: string } {
+  const before = lastHeard?.split(BETWEEN) ?? [];
+  const models = ROLES.map(([label, role], i) => {
+    const id = choice[role] ?? "none";
+    return { label, id, was: before[i] === id ? undefined : before[i] };
+  });
+  const changed = models.find((m) => m.was);
+  return {
+    subject:
+      changed && changed.label !== "Main"
+        ? `AI models: ${changed.label.toLowerCase()} now ${changed.id}`
+        : `AI models: now ${choice.primary}`,
+    text: [
+      `The site's AI models changed (${reason}).`,
+      "",
+      ...models.map((m) => `${m.label}: ${m.id}${m.was ? ` (was ${m.was})` : ""}`),
+      ...(notes.length ? ["", ...notes.map((n) => `Note: ${n}.`)] : []),
+      "",
+      "Nothing to do unless you want different ones: set AI_MODEL, AI_FALLBACK_MODEL or AI_VISION_MODEL.",
+    ].join("\n"),
+  };
 }

@@ -5,7 +5,8 @@
 // phone field and posts no phone, and the partner's name field, being their
 // own, reads "Your name". /api/portal/update enforces the same list and the
 // session. On success, refreshes the server component so the new values
-// render. `scope` suffixes every field's id, so a booking page with a form
+// render; a failure shows its line by the button, and the fields keep what was
+// typed. `scope` suffixes every field's id, so a booking page with a form
 // per session keeps each label on its own field.
 
 import { useState } from "react";
@@ -16,6 +17,7 @@ import NumberField from "@/components/ui/fields/NumberField";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import type { ClientEditableKey, MatchedBy } from "@/lib/clients";
+import { postJson } from "@/lib/post-json";
 
 type Initial = {
   phone?: string;
@@ -53,28 +55,29 @@ export default function PortalEditForm({
   );
   const [projectName, setProjectName] = useState(initial.projectName ?? "");
   const [status, setStatus] = useState<Status>("idle");
+  const [error, setError] = useState("");
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setStatus("saving");
-    try {
-      const res = await fetch("/api/portal/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId,
-          phone: shows("phone") ? phone : undefined,
-          partnerName: shows("partnerName") ? partnerName : undefined,
-          guestCount: !shows("guestCount") || guestCount === "" ? undefined : Number(guestCount),
-          projectName: shows("projectName") ? projectName : undefined,
-        }),
-      });
-      if (!res.ok) throw new Error("save failed");
-      setStatus("saved");
-      router.refresh();
-    } catch {
+    const sent = await postJson(
+      "/api/portal/update",
+      {
+        projectId,
+        phone: shows("phone") ? phone : undefined,
+        partnerName: shows("partnerName") ? partnerName : undefined,
+        guestCount: !shows("guestCount") || guestCount === "" ? undefined : Number(guestCount),
+        projectName: shows("projectName") ? projectName : undefined,
+      },
+      { fallback: "Couldn’t save. Try again." },
+    );
+    if (!sent.ok) {
+      setError(sent.error);
       setStatus("error");
+      return;
     }
+    setStatus("saved");
+    router.refresh();
   }
 
   return (
@@ -127,7 +130,7 @@ export default function PortalEditForm({
         <FormStatus
           state={status === "saved" ? "ok" : status}
           ok="Saved. Thank you!"
-          error="Couldn’t save. Try again."
+          error={error}
         />
       </div>
     </form>

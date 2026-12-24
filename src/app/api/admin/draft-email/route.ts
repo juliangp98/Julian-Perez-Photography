@@ -70,8 +70,9 @@
 // answer, as named links: any other marker, and any address the model wrote
 // that isn't one of theirs, reads "[link]" for Julian to fill in. The draft
 // comes back as HTML cleaned the way a send is (cleanWrittenHtml, Compose's
-// limits) with the text derived from it, or as no draft when the cleaner
-// refuses it.
+// limits) with the text derived from it, or as no draft when the model
+// answered with nothing (reason "empty") or the cleaner refuses it (reason
+// "refused"). Neither the answer nor what was wrong with it is said.
 
 export const runtime = "nodejs";
 
@@ -711,8 +712,8 @@ export const POST = defineRoute({
       temperature: 0.7,
     });
 
-    // Key vanished between the check and the call: fall back, don't error.
-    if (!raw) return { ok: true, drafted: false };
+    // The model answered with nothing (or its key vanished since the check).
+    if (!raw) return { ok: true, drafted: false, reason: "empty" };
 
     // A reply's subject is the conversation's, whatever the model wrote. It
     // never goes to the model: the client wrote it, and it may carry their
@@ -752,7 +753,7 @@ export const POST = defineRoute({
           ...(clean.refused === "too-long" ? { over: clean.over } : {}),
         },
       });
-      return { ok: true, drafted: false };
+      return { ok: true, drafted: false, reason: "refused" };
     }
     // Kept beside the ones before it, so the email that goes can be compared
     // with the draft it started from (src/lib/ai/measure-sent.ts).

@@ -8,7 +8,10 @@
 // row came from: its stored day and note go with the change, since the day
 // shown can be a later one (src/lib/follow-up.ts). Any other row is marked on
 // the project, so the same rule firing for something new shows again. Posts
-// to /api/admin/update and refreshes the board.
+// to /api/admin/update and refreshes the board. What was done shows at the
+// top, since its row goes, and so does a follow-up that changed meanwhile,
+// with the list as it is now. Any other failure shows beside the buttons it's
+// about.
 
 import { useState } from "react";
 import Link from "next/link";
@@ -17,6 +20,7 @@ import Panel from "@/components/ui/Panel";
 import Button, { buttonClass } from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { shiftDay } from "@/lib/field-format";
+import { postJson } from "@/lib/post-json";
 import { groupTodayRows, type TodayRow } from "@/lib/today";
 
 const SNOOZE_DAYS = 3;
@@ -25,7 +29,8 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
   const [done, setDone] = useState("");
-  const [error, setError] = useState("");
+  // Why the last one didn't work, and its row, or "" for the list.
+  const [error, setError] = useState<{ at: string; text: string } | null>(null);
 
   async function act(row: TodayRow, how: "handled" | "snooze") {
     const until = shiftDay(today, { days: SNOOZE_DAYS });
@@ -39,28 +44,27 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
             },
           }
         : { dismiss: { key: row.key, ...(how === "snooze" ? { until } : {}) } };
-    setBusy(`${row.projectId}|${row.key}`);
-    setError("");
+    const at = `${row.projectId}|${row.key}`;
+    setBusy(at);
+    setError(null);
     setDone("");
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: row.projectId, ...body }),
-      });
-      if (res.status === 409) {
-        setError("That follow-up changed since the page loaded. Here's the list as it is now.");
-        router.refresh();
-        return;
-      }
-      if (!res.ok) throw new Error();
-      setDone(how === "handled" ? "Marked handled." : `Snoozed for ${SNOOZE_DAYS} days.`);
+    const sent = await postJson(
+      "/api/admin/update",
+      { id: row.projectId, ...body },
+      { fallback: "Couldn't save that. Try again.", typed: false },
+    );
+    setBusy(null);
+    if (sent.status === 409) {
+      setError({ at: "", text: "That follow-up changed since the page loaded. Here's the list as it is now." });
       router.refresh();
-    } catch {
-      setError("Couldn't save that. Try again.");
-    } finally {
-      setBusy(null);
+      return;
     }
+    if (!sent.ok) {
+      setError({ at, text: sent.error });
+      return;
+    }
+    setDone(how === "handled" ? "Marked handled." : `Snoozed for ${SNOOZE_DAYS} days.`);
+    router.refresh();
   }
 
   return (
@@ -68,7 +72,7 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
       <Panel tone="accent" className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
           <h2 id="today-heading" className="font-serif text-2xl">Today</h2>
-          <FormStatus state={error ? "error" : done ? "ok" : "idle"} ok={done} error={error} />
+          <FormStatus state={error?.at === "" ? "error" : done ? "ok" : "idle"} ok={done} error={error?.text} />
         </div>
         {rows.length === 0 ? (
           <p className="text-sm text-muted">Nothing needs you right now.</p>
@@ -119,6 +123,7 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
                           >
                             Snooze
                           </Button>
+                          <FormStatus state={error?.at === id ? "error" : "idle"} error={error?.text} />
                         </div>
                       </li>
                     );

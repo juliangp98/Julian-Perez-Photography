@@ -4,18 +4,21 @@
 // album): lists them with their prices, adds one and removes one. One is
 // picked from the service's list in Studio, which fills in its name and price
 // to keep or change, or written from scratch. Each change posts to
-// /api/admin/update, says how it went (the route's words when it refuses) and
-// refreshes the page. A Remove button ends with the add-on it acts on, for
+// /api/admin/update, says how it went and refreshes the page. Why one didn't
+// work shows beside the button pressed, with what was typed still there. With
+// no answer, a second press on Add could list one twice, so its line says to
+// look first (`once`). A Remove button ends with the add-on it acts on, for
 // screen readers, and once its row is gone the focus goes to the next one's,
 // or to the Name box when none is left.
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
-import FormStatus from "@/components/ui/FormStatus";
+import FormStatus, { lineCleared } from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import { ADD_ON_NAME_MAX, ADD_ON_PRICE_MAX, ADD_ON_REFUSAL, addOnText, type ProjectAddOn } from "@/lib/add-ons";
+import { postJson } from "@/lib/post-json";
 import type { AddOn } from "@/lib/types";
 
 const FAILED = "Couldn't save that. Try again.";
@@ -44,7 +47,9 @@ export default function AdminAddOns({
   const [name, setName] = useState("");
   const [price, setPrice] = useState("");
   const [busy, setBusy] = useState<string | null>(null); // "add" | the add-on being removed
-  const [error, setError] = useState("");
+  // Why the last change didn't work, and what it was: "add", or the add-on
+  // being removed.
+  const [error, setError] = useState<{ at: string; text: string } | null>(null);
   const [done, setDone] = useState("");
   // The add-on being removed and where its row stood, until it leaves the list.
   const listRef = useRef<HTMLUListElement>(null);
@@ -62,28 +67,22 @@ export default function AdminAddOns({
 
   async function post(body: Record<string, unknown>, busyKey: string, doneText: string) {
     setBusy(busyKey);
-    setError("");
+    setError(null);
     setDone("");
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, ...body }),
-      });
-      if (!res.ok) {
-        const json = (await res.json().catch(() => ({}))) as { error?: unknown };
-        setError(typeof json.error === "string" ? json.error : FAILED);
-        return false;
-      }
-      setDone(doneText);
-      router.refresh();
-      return true;
-    } catch {
-      setError(FAILED);
+    const adding = busyKey === "add";
+    const sent = await postJson(
+      "/api/admin/update",
+      { id: projectId, ...body },
+      { fallback: FAILED, typed: adding, ...(adding ? { once: "hub" as const } : {}) },
+    );
+    setBusy(null);
+    if (!sent.ok) {
+      setError({ at: busyKey, text: sent.error });
       return false;
-    } finally {
-      setBusy(null);
     }
+    setDone(doneText);
+    router.refresh();
+    return true;
   }
 
   // A listed one fills both boxes. "Something else" clears what a listed one
@@ -109,7 +108,9 @@ export default function AdminAddOns({
     e.preventDefault();
     if (!name.trim()) {
       setDone("");
-      setError(ADD_ON_REFUSAL.unnamed);
+      setError(null);
+      await lineCleared();
+      setError({ at: "add", text: ADD_ON_REFUSAL.unnamed });
       focusName();
       return;
     }
@@ -126,21 +127,24 @@ export default function AdminAddOns({
       {addOns.length > 0 && (
         <ul ref={listRef} className="mb-4 divide-y divide-border border-b border-border">
           {addOns.map((a, i) => (
-            <li key={a.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-              <span className="min-w-0 break-words">
-                {a.name}
-                {a.price && <span className="text-muted">{` · ${a.price}`}</span>}
-              </span>
-              <Button
-                variant="text"
-                className="whitespace-nowrap"
-                disabled={busy !== null}
-                loading={busy === a.id}
-                loadingLabel="Removing…"
-                onClick={() => void remove(a.id, i)}
-              >
-                Remove<span className="sr-only"> {addOnText(a)}</span>
-              </Button>
+            <li key={a.id} className="py-2 text-sm">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 break-words">
+                  {a.name}
+                  {a.price && <span className="text-muted">{` · ${a.price}`}</span>}
+                </span>
+                <Button
+                  variant="text"
+                  className="whitespace-nowrap"
+                  disabled={busy !== null}
+                  loading={busy === a.id}
+                  loadingLabel="Removing…"
+                  onClick={() => void remove(a.id, i)}
+                >
+                  Remove<span className="sr-only"> {addOnText(a)}</span>
+                </Button>
+              </div>
+              {error?.at === a.id && <FormStatus state="error" error={error.text} className="mt-1 block" />}
             </li>
           ))}
         </ul>
@@ -181,7 +185,7 @@ export default function AdminAddOns({
           >
             Add
           </Button>
-          <FormStatus state={error ? "error" : done ? "ok" : "idle"} ok={done} error={error} />
+          <FormStatus state={error?.at === "add" ? "error" : done ? "ok" : "idle"} ok={done} error={error?.text} />
         </div>
         <p className="text-xs text-muted">The client sees these with their price. Bill them on an invoice.</p>
       </form>
