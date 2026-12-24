@@ -12,10 +12,8 @@ import VideoGallery from "@/components/marketing/VideoGallery";
 import SubNav, { type SubNavItem } from "@/components/ui/SubNav";
 
 import Button from "@/components/ui/Button";
-// Slugs come from Sanity when configured and fall back to
-// `portfoliosFallback` otherwise. Wrapped in try/catch so a network
-// hiccup at build time doesn't break the build; pages still render
-// on demand.
+// Slugs come from Studio, or from the code where src/lib/content.ts gives its
+// own. A deploy made while Studio can't be read stops at the pages themselves.
 export async function generateStaticParams() {
   try {
     const portfolios = await getVisiblePortfolios();

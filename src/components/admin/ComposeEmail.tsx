@@ -71,6 +71,7 @@ import {
   type SendEffectsPlan,
 } from "@/lib/email/send-effects";
 import { dateLine, dateWarning } from "@/lib/email/date-lines";
+import { STUDIO_UNREAD } from "@/lib/studio-unread";
 import type { DateCheck } from "@/lib/date-check";
 import { inputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
@@ -173,6 +174,7 @@ export default function ComposeEmail({
   sendPlans = {},
   date,
   reminderNote,
+  oldPrices,
   hasEmail,
   aiEnabled = false,
   initialTemplateId,
@@ -213,6 +215,9 @@ export default function ComposeEmail({
   // Why there's nothing to remind them of, when the questionnaire is in or
   // the service has none.
   reminderNote?: string;
+  // Studio couldn't be read, so the prices the templates fill in are the
+  // code's.
+  oldPrices?: boolean;
   hasEmail: boolean;
   // When true, an "Draft with AI" affordance is offered; otherwise the panel is
   // the static template picker. Mirrors the server's AI configuration.
@@ -325,6 +330,9 @@ export default function ComposeEmail({
   // Whether the text began as an AI draft: the send records it, so the
   // drafter never takes it for Julian's own writing.
   const [aiDrafted, setAiDrafted] = useState(kept?.aiDrafted ?? false);
+  // Whether the text was filled or drafted from the code's prices. It goes
+  // with the text, kept or not, since Studio may answer again before it's sent.
+  const [textOldPrices, setTextOldPrices] = useState(kept ? !!kept.oldPrices : !!initial && !!oldPrices);
   // The New subject switch, kept with the email, and on from the start for
   // one that never goes under the thread's subject.
   const [newSubject, setNewSubject] = useState(kept?.newSubject ?? clientAlone(initial?.id));
@@ -354,11 +362,12 @@ export default function ComposeEmail({
         instructions,
         sendKey,
         aiDrafted,
+        oldPrices: textOldPrices,
         newSubject,
         ...(ccOwn ? { cc: ccOwn, keep } : {}),
       });
     }
-  }, [touched, projectId, keepAs, templateId, subject, body, instructions, sendKey, aiDrafted, newSubject, ccOwn, keep]);
+  }, [touched, projectId, keepAs, templateId, subject, body, instructions, sendKey, aiDrafted, textOldPrices, newSubject, ccOwn, keep]);
 
   const same = (a: string, b: string) => normalizeEmail(a) === normalizeEmail(b);
   const isSaved = (a: string) => savedCc.some((c) => same(c, a));
@@ -392,6 +401,7 @@ export default function ComposeEmail({
       setInstructions(left.draft.instructions);
       setVersion(sameRich(leftBody, left.draft.body) ? left.draft.sendKey : crypto.randomUUID());
       setAiDrafted(left.draft.aiDrafted ?? false);
+      setTextOldPrices(!!left.draft.oldPrices);
       setNewSubject(left.draft.newSubject ?? false);
       setCcOwn(left.draft.cc ?? null);
       setKeep(left.draft.cc ? (left.draft.keep ?? []) : []);
@@ -405,6 +415,7 @@ export default function ComposeEmail({
     setAiDrafted(false);
     setNewSubject(clientAlone(id));
     const t = EMAIL_TEMPLATES.find((x) => x.id === id);
+    setTextOldPrices(!!t && !!oldPrices);
     const filled = t ? fillFor(t, chips.length > 0) : undefined;
     setSubject(filled?.subject ?? "");
     setBody(filled?.body ?? "");
@@ -454,6 +465,7 @@ export default function ComposeEmail({
       typeof data.bodyHtml === "string" ? data.bodyHtml : textToHtml(typeof data.body === "string" ? data.body : ""),
     );
     newVersion();
+    setTextOldPrices(data.oldPrices === true);
     setAiDrafted(true);
     setStatus("drafted");
   }
@@ -548,6 +560,7 @@ export default function ComposeEmail({
     setStatus("sent");
     newVersion();
     setAiDrafted(false);
+    setTextOldPrices(false);
     // The next email starts from the project's list again, which now holds
     // what was kept.
     setCcOwn(null);
@@ -561,6 +574,7 @@ export default function ComposeEmail({
   const effects = templateId ? planEffectsLine(sendPlans[templateId]) : "";
   const dateNote = dateWarning(date, templateId || undefined, bodyText);
   const nothingToRemind = templateId === "questionnaire-reminder" ? reminderNote : undefined;
+  const pricesOld = oldPrices || textOldPrices;
   // What Copy puts on the clipboard as HTML: the subject as a paragraph, then
   // the body, so a paste into a mail client keeps the named links.
   const copyHtml = serializeRich([{ type: "p", children: [{ type: "text", text: `Subject: ${shownSubject}` }] }, ...nodes]);
@@ -749,8 +763,9 @@ export default function ComposeEmail({
           get a copy, and it joins the thread.
         </p>
         {effects && <p className="text-xs text-muted">{effects}</p>}
-        {(dateNote || nothingToRemind) && (
+        {(pricesOld || dateNote || nothingToRemind) && (
           <ul aria-label="Before you send" className="space-y-1 text-xs text-muted">
+            {pricesOld && <li>{STUDIO_UNREAD.oldPrices}</li>}
             {dateNote && (
               <li>
                 {dateNote.text}

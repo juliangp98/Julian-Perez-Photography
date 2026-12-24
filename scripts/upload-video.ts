@@ -89,10 +89,10 @@ async function upload() {
     "  Optional: also backfill the entry into wedding-films.videos[] in",
   );
   console.log(
-    "  src/lib/portfolios-data.ts so the film keeps rendering if Sanity is",
+    "  src/lib/portfolios-data.ts, for a page made when Studio can't be",
   );
   console.log(
-    "  ever unreachable. Studio is the source of truth for ongoing edits;",
+    "  read. Studio is the source of truth for ongoing edits;",
   );
   console.log(
     "  the data file is a fallback safety net.",

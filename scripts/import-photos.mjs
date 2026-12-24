@@ -28,8 +28,8 @@
 //   3. Promotes any file named cover.* or hero.* to position 1 so it
 //      becomes the cover image. Otherwise the alphabetically-first file
 //      wins the cover slot.
-//   4. Regenerates src/lib/portfolio-manifest.ts. content.ts merges that
-//      manifest onto the static portfolio metadata at import time.
+//   4. Regenerates src/lib/portfolio-manifest.ts. catalog.ts lays that
+//      manifest over the code's portfolios, and content.ts over Studio's.
 //   5. Slugs you don't pass via --source still get preserved in the
 //      manifest by reading whatever is currently in public/portfolio/<slug>/,
 //      so a single-slug import never wipes the others.
@@ -395,8 +395,8 @@ if (!dryRun) {
 // regenerate after exporting fresh JPEGs from Lightroom Classic.
 //
 // Maps each portfolio slug to the cover image and full gallery list,
-// derived from files copied into public/portfolio/<slug>/. content.ts
-// merges this map onto the static portfolio metadata so adding or
+// derived from files copied into public/portfolio/<slug>/. catalog.ts and
+// content.ts lay this map over the portfolios' own details, so adding or
 // removing images is a single command instead of a manual edit.
 
 export type PortfolioManifestEntry = {

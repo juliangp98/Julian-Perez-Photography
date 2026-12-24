@@ -15,8 +15,6 @@ export function generateMetadata(): Promise<Metadata> {
   });
 }
 
-// Async — portfolios live in Sanity with a 60s revalidate + cache tag
-// (same pattern as /services).
 export default async function PortfolioIndex() {
   const groups = (await getPortfoliosByUmbrella()).filter(
     (g) => g.items.length > 0,

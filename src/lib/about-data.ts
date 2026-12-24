@@ -4,9 +4,7 @@
 // (`scripts/seed-sanity.ts`) imports from here under `tsx` without
 // pulling React, Next, or the Sanity client into scope.
 //
-// Everyday call sites keep importing from `@/lib/content` (it re-exports
-// `aboutPageFallback` from here) — only the seed script reaches into
-// this file directly.
+// The server reads it through `getAboutPage()` in content.ts.
 //
 // Dual role, same as `siteSettingsFallback` and `portfoliosFallback`:
 //   1. **Fallback** — `getAboutPage()` in content.ts merges remote

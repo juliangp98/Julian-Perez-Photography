@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { visibleServices as services } from "@/lib/content";
+import { visibleServices as services } from "@/lib/catalog";
 import { REFERRAL_OPTIONS, referralDetailPrompt } from "@/lib/referral";
 import AssistedTextarea, {
   type AssistContext,

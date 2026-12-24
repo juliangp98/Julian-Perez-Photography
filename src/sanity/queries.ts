@@ -6,20 +6,22 @@
 //    would request intrinsic sizes client-side (layout shift) and there
 //    would be no base64 available for `blurDataURL`.
 //
-// 2. Every query passes `next: { revalidate: CONTENT_REVALIDATE_SECONDS,
-//    tags: [...] }` to Next's fetch. The Sanity webhook at
-//    /api/sanity-webhook calls `revalidateTag("journalPost")` on publish,
-//    so that tag invalidation is the primary path and a Studio edit shows
-//    up within seconds. The time window is a long safety net for a missed
-//    webhook rather than the freshness mechanism — see the constant below.
+// 2. Every query goes through `read`, which keeps Studio's answer under its
+//    kind's tag and says when Studio couldn't be read. The webhook at
+//    /api/sanity-webhook marks the tag on publish, so a Studio edit shows up
+//    within seconds. The time window (CONTENT_REVALIDATE_SECONDS) is only a
+//    safety net for a missed notice.
 //
 // Every list of posts goes through PUBLISHED_POST, which keeps out one with
 // no date or dated ahead. A post's own address reads it by its date
 // (getPostBySlug), so it has no page until the moment it's dated.
 
-import { sanityClient, isSanityConfigured } from "./client";
+import { ANSWER_WITHIN_MS, sanityClient, isSanityConfigured } from "./client";
 import type { JournalPost, JournalPostCard, SanityImageAsset } from "./types";
 import type { StudioFilm } from "@/lib/film-view";
+import { settleOrThrow } from "@/lib/settle-within";
+import { studioRead } from "@/lib/studio-read";
+import type { StudioKind } from "@/lib/studio-unread";
 import type {
   AboutPage,
   PortfolioCategory,
@@ -99,64 +101,87 @@ const POST_FULL_FIELDS = `
   }
 `;
 
-// Guard every fetch — fresh clones without env should render the
-// "coming soon" placeholder, not crash the route.
-function guard<T>(fallback: T): Promise<T> {
-  return Promise.resolve(fallback);
+// One read of Studio, kept by Next under the kind's own tag, which the webhook
+// marks for a refresh on publish, and under any `tags` beside it. A read that fails, or has
+// no answer in time, is StudioUnread (src/lib/studio-read.ts). The time is kept
+// here as well as by the client, since Next drops the client's signal to stop
+// while it refreshes an answer. With no project set there's nothing to read,
+// so each caller asks isSanityConfigured first.
+function read<T>(
+  kind: StudioKind,
+  query: string,
+  params: Record<string, string> = {},
+  { tags = [], revalidate = CONTENT_REVALIDATE_SECONDS }: { tags?: string[]; revalidate?: number } = {},
+): Promise<T> {
+  return studioRead(kind, () =>
+    settleOrThrow(
+      sanityClient.fetch<T>(query, params, { next: { revalidate, tags: [...tags, kind] } }),
+      ANSWER_WITHIN_MS,
+    ),
+  );
 }
 
 export async function getAllPosts(): Promise<JournalPostCard[]> {
-  if (!isSanityConfigured()) return guard<JournalPostCard[]>([]);
-  return sanityClient.fetch<JournalPostCard[]>(
+  if (!isSanityConfigured()) return [];
+  return read<JournalPostCard[]>(
+    "journalPost",
     `*[${PUBLISHED_POST}]
       | order(publishedAt desc) { ${POST_CARD_FIELDS} }`,
-    {},
-    { next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] } },
   );
 }
 
 // The post at an address, or null when there's none or its time hasn't come.
+// Anyone can ask for any address, so it's looked for first among the ones there
+// are, a single answer kept for them all: one that was never a post's costs no
+// read of its own.
 // The read is kept for the usual hour, so the time is checked here, on each
 // render, and never kept with it. A page is kept as long as its shortest read,
 // so for a post dated ahead one small read with a short life has the "not
 // found" page made again within a minute of the post's time, rather than an
 // hour after someone looked. Two posts at one address: the earlier one.
 export async function getPostBySlug(slug: string): Promise<JournalPost | null> {
-  if (!isSanityConfigured()) return guard<JournalPost | null>(null);
-  const tags = [`journalPost:${slug}`, "journalPost"];
-  const post = await sanityClient.fetch<JournalPost | null>(
+  if (!isSanityConfigured()) return null;
+  const addresses = await read<string[]>("journalPost", `*[${DATED_POST}].slug.current`);
+  if (!addresses.includes(slug)) return null;
+  const tags = [`journalPost:${slug}`];
+  const post = await read<JournalPost | null>(
+    "journalPost",
     `*[${DATED_POST} && slug.current == $slug] | order(publishedAt asc)[0] { ${POST_FULL_FIELDS} }`,
     { slug },
-    { next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags } },
+    { tags },
   );
   if (!post || Date.parse(post.publishedAt) < Date.now()) return post;
-  await sanityClient.fetch<number>(
+  await read<number>(
+    "journalPost",
     `count(*[${PUBLISHED_POST} && slug.current == $slug])`,
     { slug },
-    { next: { revalidate: NOT_YET_REVALIDATE_SECONDS, tags } },
+    { tags, revalidate: NOT_YET_REVALIDATE_SECONDS },
   );
   return null;
 }
 
 // Each published post's slug and date: `generateStaticParams` for
-// /journal/[slug] takes the slugs, and the sitemap both. On a fresh clone
-// this returns [] so the build doesn't try to prerender anything — the
-// route still exists and renders on demand once Julian publishes.
+// /journal/[slug] takes the slugs, and the sitemap both.
 export async function getPostSlugs(): Promise<{ slug: string; publishedAt: string }[]> {
   if (!isSanityConfigured()) return [];
-  try {
-    return await sanityClient.fetch<{ slug: string; publishedAt: string }[]>(
-      `*[${PUBLISHED_POST}] { "slug": slug.current, publishedAt }`,
-      {},
-      {
-        next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] },
-      },
-    );
-  } catch {
-    // Network hiccup at build time shouldn't break the whole build — the
-    // pages will render on demand in that case.
-    return [];
-  }
+  return read<{ slug: string; publishedAt: string }[]>(
+    "journalPost",
+    `*[${PUBLISHED_POST}] { "slug": slug.current, publishedAt }`,
+  );
+}
+
+// Asks Studio, past everything kept, about a document that was just published:
+// when a post is dated (null for no such post, or another kind), and that
+// Studio answers at all, which is StudioUnread when it doesn't.
+export async function readForPublish(kind: StudioKind, slug = ""): Promise<number | null> {
+  if (!isSanityConfigured()) return null;
+  const date = await read<string | null>(
+    kind,
+    `*[_type == $kind && slug.current == $slug] | order(publishedAt asc)[0].publishedAt`,
+    { kind, slug },
+    { revalidate: 0 },
+  );
+  return date ? Date.parse(date) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -216,12 +241,10 @@ export type SiteSettingsRemote = Omit<
 
 export async function getSiteSettings(): Promise<SiteSettingsRemote | null> {
   if (!isSanityConfigured()) return null;
-  return sanityClient.fetch<SiteSettingsRemote | null>(
+  return read<SiteSettingsRemote | null>(
+    "siteSettings",
     `*[_type == "siteSettings" && _id == $id][0] { ${SITE_SETTINGS_FIELDS} }`,
     { id: SITE_SETTINGS_ID },
-    {
-      next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["siteSettings"] },
-    },
   );
 }
 
@@ -235,23 +258,15 @@ export async function getSiteSettings(): Promise<SiteSettingsRemote | null> {
 //
 // Same `JournalPostCard` shape as the journal index so the rendering
 // component can share the LQIP / dims / tags plumbing — no new type
-// needed. Tagged `journalPost` so the webhook's existing
-// `revalidateTag("journalPost")` + `revalidatePath("/")` combo covers it
-// without any new wiring.
+// needed. Tagged `journalPost`, so the webhook refreshes it with the rest
+// of the journal.
 export async function getFeaturedPostFromSanity(): Promise<JournalPostCard | null> {
   if (!isSanityConfigured()) return null;
-  try {
-    return await sanityClient.fetch<JournalPostCard | null>(
-      `*[${PUBLISHED_POST} && featured == true]
-        | order(publishedAt desc)[0] { ${POST_CARD_FIELDS} }`,
-      {},
-      {
-        next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] },
-      },
-    );
-  } catch {
-    return null;
-  }
+  return read<JournalPostCard | null>(
+    "journalPost",
+    `*[${PUBLISHED_POST} && featured == true]
+      | order(publishedAt desc)[0] { ${POST_CARD_FIELDS} }`,
+  );
 }
 
 // Used by /journal/[slug] to show "more stories" after the post body.
@@ -260,11 +275,11 @@ export async function getRelatedPosts(
   currentSlug: string,
 ): Promise<JournalPostCard[]> {
   if (!isSanityConfigured()) return [];
-  return sanityClient.fetch<JournalPostCard[]>(
+  return read<JournalPostCard[]>(
+    "journalPost",
     `*[${PUBLISHED_POST} && slug.current != $currentSlug]
       | order(publishedAt desc)[0...3] { ${POST_CARD_FIELDS} }`,
     { currentSlug },
-    { next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] } },
   );
 }
 
@@ -338,96 +353,24 @@ const SERVICE_FIELDS = `
   turnaroundDays
 `;
 
-export async function getServicesFromSanity(): Promise<
-  ServiceCategoryRemote[] | null
-> {
+export async function getServicesFromSanity(): Promise<ServiceCategoryRemote[] | null> {
   if (!isSanityConfigured()) return null;
-  try {
-    const rows = await sanityClient.fetch<ServiceCategoryRemote[]>(
-      `*[_type == "serviceCategory"] | order(order asc) { ${SERVICE_FIELDS} }`,
-      {},
-      {
-        next: {
-          revalidate: CONTENT_REVALIDATE_SECONDS,
-          tags: ["serviceCategory"],
-        },
-      },
-    );
-    return Array.isArray(rows) ? rows : null;
-  } catch {
-    return null;
-  }
-}
-
-// Individual fetch kept separate from `getServicesFromSanity()` so the
-// detail page doesn't pay to pull all 16 services just to render one.
-// Same projection, per-slug cache tag so a publish on a single service
-// only invalidates that page.
-export async function getServiceBySlugFromSanity(
-  slug: string,
-): Promise<ServiceCategoryRemote | null> {
-  if (!isSanityConfigured()) return null;
-  try {
-    return await sanityClient.fetch<ServiceCategoryRemote | null>(
-      `*[_type == "serviceCategory" && slug.current == $slug][0] {
-        ${SERVICE_FIELDS}
-      }`,
-      { slug },
-      {
-        next: {
-          revalidate: CONTENT_REVALIDATE_SECONDS,
-          tags: [`serviceCategory:${slug}`, "serviceCategory"],
-        },
-      },
-    );
-  } catch {
-    return null;
-  }
-}
-
-// Drives `generateStaticParams` for /services/[category]. Parallels
-// `getPostSlugs()` above — a network hiccup at build time returns an
-// empty array so the build stays green and pages render on demand.
-export async function getServiceSlugsFromSanity(): Promise<string[] | null> {
-  if (!isSanityConfigured()) return null;
-  try {
-    const rows = await sanityClient.fetch<string[]>(
-      `*[_type == "serviceCategory" && hidden != true].slug.current`,
-      {},
-      {
-        next: {
-          revalidate: CONTENT_REVALIDATE_SECONDS,
-          tags: ["serviceCategory"],
-        },
-      },
-    );
-    return Array.isArray(rows) ? rows : null;
-  } catch {
-    return null;
-  }
+  return read<ServiceCategoryRemote[]>(
+    "serviceCategory",
+    `*[_type == "serviceCategory"] | order(order asc) { ${SERVICE_FIELDS} }`,
+  );
 }
 
 export async function getUmbrellasFromSanity(): Promise<UmbrellaDoc[] | null> {
   if (!isSanityConfigured()) return null;
-  try {
-    const rows = await sanityClient.fetch<UmbrellaDoc[]>(
-      `*[_type == "categoryUmbrella"] | order(order asc) {
-        id,
-        title,
-        tagline
-      }`,
-      {},
-      {
-        next: {
-          revalidate: CONTENT_REVALIDATE_SECONDS,
-          tags: ["categoryUmbrella"],
-        },
-      },
-    );
-    return Array.isArray(rows) ? rows : null;
-  } catch {
-    return null;
-  }
+  return read<UmbrellaDoc[]>(
+    "categoryUmbrella",
+    `*[_type == "categoryUmbrella"] | order(order asc) {
+      id,
+      title,
+      tagline
+    }`,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -488,70 +431,12 @@ const PORTFOLIO_FIELDS = `
   order
 `;
 
-export async function getPortfoliosFromSanity(): Promise<
-  PortfolioMetadata[] | null
-> {
+export async function getPortfoliosFromSanity(): Promise<PortfolioMetadata[] | null> {
   if (!isSanityConfigured()) return null;
-  try {
-    const rows = await sanityClient.fetch<PortfolioMetadata[]>(
-      `*[_type == "portfolioCategory"] | order(order asc) { ${PORTFOLIO_FIELDS} }`,
-      {},
-      {
-        next: {
-          revalidate: CONTENT_REVALIDATE_SECONDS,
-          tags: ["portfolioCategory"],
-        },
-      },
-    );
-    return Array.isArray(rows) ? rows : null;
-  } catch {
-    return null;
-  }
-}
-
-// Individual fetch for the detail page — same pattern as
-// getServiceBySlugFromSanity. Per-slug cache tag so a publish on a
-// single portfolio only invalidates that page.
-export async function getPortfolioBySlugFromSanity(
-  slug: string,
-): Promise<PortfolioMetadata | null> {
-  if (!isSanityConfigured()) return null;
-  try {
-    return await sanityClient.fetch<PortfolioMetadata | null>(
-      `*[_type == "portfolioCategory" && slug.current == $slug][0] {
-        ${PORTFOLIO_FIELDS}
-      }`,
-      { slug },
-      {
-        next: {
-          revalidate: CONTENT_REVALIDATE_SECONDS,
-          tags: [`portfolioCategory:${slug}`, "portfolioCategory"],
-        },
-      },
-    );
-  } catch {
-    return null;
-  }
-}
-
-// Drives `generateStaticParams` for /portfolio/[category].
-export async function getPortfolioSlugsFromSanity(): Promise<string[] | null> {
-  if (!isSanityConfigured()) return null;
-  try {
-    const rows = await sanityClient.fetch<string[]>(
-      `*[_type == "portfolioCategory" && hidden != true].slug.current`,
-      {},
-      {
-        next: {
-          revalidate: CONTENT_REVALIDATE_SECONDS,
-          tags: ["portfolioCategory"],
-        },
-      },
-    );
-    return Array.isArray(rows) ? rows : null;
-  } catch {
-    return null;
-  }
+  return read<PortfolioMetadata[]>(
+    "portfolioCategory",
+    `*[_type == "portfolioCategory"] | order(order asc) { ${PORTFOLIO_FIELDS} }`,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -583,9 +468,9 @@ export type AboutPageRemote = Partial<AboutPage> & {
 
 export async function getAboutPageFromSanity(): Promise<AboutPageRemote | null> {
   if (!isSanityConfigured()) return null;
-  return sanityClient.fetch<AboutPageRemote | null>(
+  return read<AboutPageRemote | null>(
+    "aboutPage",
     `*[_type == "aboutPage" && _id == $id][0] { ${ABOUT_PAGE_FIELDS} }`,
     { id: ABOUT_PAGE_ID },
-    { next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["aboutPage"] } },
   );
 }

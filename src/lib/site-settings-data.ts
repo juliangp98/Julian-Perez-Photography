@@ -1,12 +1,11 @@
 // Pure-data module: exports the hard-coded `siteSettingsFallback` object
 // with zero runtime imports (just types). This isolation matters because
 // the seed script (`scripts/seed-sanity.ts`) imports from here under tsx
-// without pulling React, Next, or the Sanity client into scope — all of
-// which `src/lib/content.ts` transitively pulls in via `getSiteSettings`.
+// without pulling React, Next, or the Sanity client into scope.
 //
-// Everyday call sites keep importing `siteSettingsFallback` from
-// `@/lib/content` (it re-exports from here). `CONTACT_EMAIL` and `SITE_URL`
-// are imported from here directly, since they're needed where Sanity isn't.
+// The server reads the settings through `getSiteSettings()` in content.ts.
+// What runs in the browser, or can't use Studio, imports from here: the whole
+// object, `CONTACT_EMAIL` and `SITE_URL`.
 
 import type { SiteSettings } from "./types";
 

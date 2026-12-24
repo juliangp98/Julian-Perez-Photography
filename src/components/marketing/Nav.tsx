@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { siteSettingsFallback } from "@/lib/content";
+import { siteSettingsFallback } from "@/lib/site-settings-data";
 import {
   serviceGroups,
   portfolioGroups,
@@ -16,7 +16,7 @@ import Button from "@/components/ui/Button";
 
 // Sticky site header: hover menus on desktop, a drawer on mobile. Menu contents
 // live in `nav/menu-data.ts`; Nav owns the open state and hides on /studio, so
-// it reads the sync *Fallback content getters.
+// it reads the code's own content, never Studio's.
 
 type Submenu = "portfolio" | "services" | "about" | "clients";
 

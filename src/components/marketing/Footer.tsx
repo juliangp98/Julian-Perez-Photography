@@ -3,19 +3,11 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FaInstagram, FaFacebook, FaYoutube } from "react-icons/fa6";
-import { siteSettingsFallback } from "@/lib/content";
+import { siteSettingsFallback } from "@/lib/site-settings-data";
 
-// Footer stays a client component because of the `usePathname()` gate
-// below. That means it can't `await getSiteSettings()` — it reads from
-// `siteSettingsFallback` directly instead. Every field used here
-// (siteName, tagline, coverageArea, contactEmail, social.*,
-// clientGalleryUrl, bookingStatus) either changes rarely (siteName,
-// social URLs, gallery portal) or rolls forward with the seed source
-// (bookingStatus → "Booking YYYY-YYYY" updates annually via code + seed).
-// Moving the /studio pathname gate to the root layout would let this
-// become a server component, but it'd also couple root-layout rendering
-// to a routing prop that nothing else uses — not worth it for fields
-// that basically never change at runtime.
+// A client component because of the `usePathname()` gate below, so it can't
+// read Studio: it shows the code's own settings (`siteSettingsFallback`), and a
+// change to one of them in Studio doesn't reach the footer.
 export default function Footer() {
   const pathname = usePathname();
   // Mirror Nav.tsx — Studio owns its viewport. Skip the footer too so Studio's

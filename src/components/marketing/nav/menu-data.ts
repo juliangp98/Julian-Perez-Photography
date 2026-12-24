@@ -1,16 +1,9 @@
-import {
-  servicesByUmbrellaFallback,
-  portfoliosByUmbrellaFallback,
-} from "@/lib/content";
-
 // The nav's menu contents, shared by the desktop megamenus/dropdowns and the
 // mobile drawer so the two presentations can never drift. The grouped catalogs
-// come from the sync *Fallback content getters (the nav is a client component
-// and can't await the async ones); staleness cadence is "restructure the
-// catalog → redeploy," which matches how that class of change ships anyway.
+// are the code's own (src/lib/catalog.ts): the nav runs in the browser and
+// can't read Studio, so a change to them there shows at the next deploy.
 
-export const serviceGroups = servicesByUmbrellaFallback();
-export const portfolioGroups = portfoliosByUmbrellaFallback();
+export { portfolioGroups, serviceGroups } from "@/lib/catalog";
 
 export type NavLink = { href: string; label: string };
 

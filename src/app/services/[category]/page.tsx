@@ -29,9 +29,8 @@ import { getQuestionnaire } from "@/lib/questionnaires";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 import Button from "@/components/ui/Button";
-// Slugs come from Sanity when configured and fall back to the
-// hard-coded array otherwise. Wrapped so a network hiccup at build
-// time doesn't break the build; pages still render on demand.
+// Slugs come from Studio, or from the code where src/lib/content.ts gives its
+// own. A deploy made while Studio can't be read stops at the pages themselves.
 export async function generateStaticParams() {
   try {
     const services = await getVisibleServices();

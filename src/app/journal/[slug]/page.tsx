@@ -1,8 +1,7 @@
 // Journal post detail.
 //
 // Server component with `generateStaticParams` so published posts prerender
-// at build time (wrapped in try/catch — a missing Sanity project shouldn't
-// break the build). `dynamicParams: true` lets new posts render on demand
+// at build time. `dynamicParams: true` lets new posts render on demand
 // between deploys, and one dated ahead once its time comes (getPostBySlug).
 //
 // JSON-LD `BlogPosting` is emitted inline so search engines can index the
@@ -37,8 +36,9 @@ export async function generateStaticParams(): Promise<Params[]> {
     const posts = await getPostSlugs();
     return posts.map(({ slug }) => ({ slug }));
   } catch {
-    // Fail open: missing env or Sanity outage at build time shouldn't take
-    // down the build. Pages render on demand instead.
+    // A failed read gives no list here, and each post's page is made when it's
+    // first opened. With Studio still down, the build stops at the journal
+    // index (src/lib/studio-read.ts).
     return [];
   }
 }

@@ -1,10 +1,11 @@
 // Shared Sanity read client. Every server-side fetch goes through this so
 // caching and API version stay uniform across the site.
 //
-// `useCdn: true` is correct here even when fresh content is desired: Next's
-// `fetch` layer holds the real freshness contract via `next: { revalidate }`
-// / `tags`, so the Sanity CDN is just a low-latency origin. Bypassing it
-// only trades stale-reads-under-network-hiccup for no benefit.
+// `useCdn: false`: every read is of Studio itself, never of its CDN's copy.
+// Next keeps each answer for up to an hour, so there are few reads, and one
+// made right after a publish has to see what was published: the webhook can
+// arrive before the CDN's copy has caught up, and the old words would then be
+// kept for that hour.
 //
 // Why the placeholder projectId: `createClient({ projectId: "" })` throws
 // synchronously ("Configuration must contain `projectId`"), which breaks
@@ -90,11 +91,18 @@ const dataset = validate(
   PLACEHOLDER_DATASET,
 );
 
+// How long a read may take, its two more tries included, before it counts as
+// failed (src/lib/studio-read.ts). Well inside Sanity's own wait for the
+// webhook, and what any function may run.
+export const ANSWER_WITHIN_MS = 10_000;
+
 export const sanityClient = createClient({
   projectId: projectId.value,
   dataset: dataset.value,
   apiVersion: API_VERSION,
-  useCdn: true,
+  useCdn: false,
+  timeout: ANSWER_WITHIN_MS,
+  maxRetries: 2,
 });
 
 // Single truth for "is there enough env to actually call Sanity?". The

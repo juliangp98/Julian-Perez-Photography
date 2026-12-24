@@ -1,8 +1,7 @@
 // Journal index — a reverse-chronological list of published posts.
 //
-// Server component: all data fetching happens in `getAllPosts()` which
-// already hits Sanity with `next: { revalidate: 60 }`. No client-side state
-// is needed.
+// Server component: `getAllPosts()` reads Studio, and the answer is kept for an
+// hour or until a publish. No client-side state is needed.
 //
 // Three render paths:
 //   1. No Sanity env configured        → "Coming soon" placeholder.

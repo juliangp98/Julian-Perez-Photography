@@ -5,15 +5,15 @@
 // can import it under tsx without pulling React, Next, or the Sanity
 // client into scope.
 //
-// What lives here vs. portfolio-manifest.ts vs. content.ts:
+// What lives here vs. portfolio-manifest.ts vs. catalog.ts:
 //   - **portfolios-data.ts (this file)** — metadata fallback + seed
 //     source: slug, umbrella, title, description, placeholder
 //     coverImage, hidden flag. Zero runtime imports.
 //   - **portfolio-manifest.ts** — auto-generated from Lightroom via
 //     `npm run import-photos`. Maps slug → {coverImage, images[]}
 //     with real dimensions + LQIP. Not checked in to Sanity.
-//   - **content.ts** — splices the manifest over `portfoliosFallback`
-//     at module load, exposes async `getPortfolios()` etc.
+//   - **catalog.ts** — lays the manifest over `portfoliosFallback`
+//     (`withManifest`). content.ts reads Studio's portfolios over that.
 //
 // Consequence: editing `portfoliosFallback` + re-running the seed
 // changes the metadata (title, description, umbrella). Changing an
@@ -180,13 +180,10 @@ export const portfoliosFallback: PortfolioCategory[] = [
   //     "Blob URL" field in Studio. Studio is the source of truth for
   //     ongoing edits.
   //
-  //   - The `videos` array below is a fallback safety net. When Sanity
-  //     is unreachable the runtime falls through to this file wholesale
-  //     (all-or-nothing, same policy as services + photo portfolios),
-  //     so any entry that lives here keeps rendering during an outage.
-  //     Backfilling Studio-added films into this array is optional —
-  //     do it for the films you most want available offline (e.g. the
-  //     featured one, or anything actively driving inquiries).
+  //   - The `videos` array below stands in where the code's portfolios do:
+  //     Studio not set up or holding none, or a read that fails for a page
+  //     drawn per visit (src/lib/studio-read.ts). A stored page keeps its
+  //     last copy instead. Backfilling Studio-added films here is optional.
   //
   //   - `npm run seed:sanity` is `createOrReplace` and overwrites the
   //     wedding-films doc wholesale, including its videos array. Run
@@ -208,8 +205,8 @@ export const portfoliosFallback: PortfolioCategory[] = [
     images: [],
     videos: [
       // Optional fallback entries. Studio-managed by default; backfill
-      // here only for films that should keep rendering during a Sanity
-      // outage. Example shape (commented out — uncomment and fill in
+      // here only for films that should show when the code's portfolios
+      // stand in. Example shape (commented out — uncomment and fill in
       // when backfilling, then re-run `npm run seed:sanity` only if
       // you want to overwrite Studio with the code state):
       //
