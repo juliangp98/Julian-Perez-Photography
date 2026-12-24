@@ -8,8 +8,16 @@
 // booking's: planned from the latest date among its live sessions, set on
 // the session that sent it, and cleared from every other session of the
 // same booking (sameBooking in src/lib/bookings.ts) that held one, each with
-// a note naming where it went. A session whose follow-up changed since it
-// was read keeps it and is named in `notMoved`.
+// a note naming where it went. The anniversary email itself clears it from
+// whichever of them holds it, the sending session included.
+//
+// Every clear is checked against the day and the note the follow-up had when
+// the project was read. One set or changed while the email was going stays,
+// and nothing is said of it: it isn't what the send settles.
+//
+// A date hold starts only on a date nobody else has (planSendEffects), by the
+// check the caller made before the email went, or one made here. When it
+// starts none for that, `noHold` says so.
 //
 // The booking welcome moves its own session as on a one-off. Then, on a
 // booking whose own contract or retainer this session reads, it confirms the
@@ -46,14 +54,16 @@ import {
 import { getAnyService } from "@/lib/content";
 import { statusRank, type ClientStatus } from "@/lib/client-status";
 import { deliveryOf, emailedDeliveries, missing, type DeliveryKind } from "@/lib/deliveries";
+import type { DateCheck } from "@/lib/date-check";
+import { readDateCheck } from "@/lib/date-check-store";
 import type { EmailTemplate } from "@/lib/email/email-pipeline";
 import {
-  earlierFollowUps,
   planSendEffects,
   sendEffectsBooking,
   type SendEffectsBooking,
 } from "@/lib/email/send-effects";
 import { studioToday } from "@/lib/field-format";
+import { earlierFollowUps } from "@/lib/follow-up";
 import {
   BOOKING_NOTE,
   holdsAnniversary,
@@ -64,7 +74,8 @@ import {
 } from "@/lib/bookings";
 import { bookingOf, confirmBookingSessions, getBooking } from "@/lib/bookings-store";
 import { listSentEmails } from "@/lib/messages";
-import { sentTemplates } from "@/lib/next-step";
+import { questionnaireOutstanding, sentTemplates } from "@/lib/next-step";
+import { getQuestionnaire } from "@/lib/questionnaires";
 import { sessionName, sessionNames } from "@/lib/project-name";
 
 // What the send changed on the project, for the caller to confirm, and what
@@ -88,8 +99,10 @@ export type SendNotMoved =
   | "the booking's other sessions";
 
 // The note on a session whose anniversary email a send on another session
-// of its booking cleared.
+// of its booking cleared: a review request, which plans the booking's there,
+// or the anniversary email itself.
 const anniversaryClearedNote = (name: string) => `Anniversary email cleared. The booking's is on ${name}.`;
+const anniversarySentNote = (name: string) => `Anniversary email cleared. It was sent from ${name}.`;
 
 // Whether a send (or an Already sent) of `template` is refused on this
 // project: a template for a booking's sessions alone, on a project that
@@ -124,13 +137,15 @@ export async function bookingBeforeSend(
 // Each step is applied on its own, so a failed one doesn't undo the record of
 // the ones that worked. A failure is reported at warning, tagged with the
 // caller's route: the email has gone either way. `note` is what the status
-// move says in the activity log, and `before` the booking as it was read
-// before the send; without it, it's read here.
+// move says in the activity log, `before` the booking as it was read before
+// the send, and `date` the check on the project's date; without either, it's
+// read here.
 export async function applySendEffects(
   record: ClientRecordFull,
   template: EmailTemplate,
-  { note, route, before }: { note: string; route: string; before?: BookingBeforeSend },
-): Promise<{ moved: SendMoved; notMoved: SendNotMoved[] }> {
+  { note, route, before, date: checked }: { note: string; route: string; before?: BookingBeforeSend; date?: DateCheck },
+): Promise<{ moved: SendMoved; notMoved: SendNotMoved[]; noHold?: true }> {
+  const today = studioToday();
   const moved: SendMoved = {};
   const notMoved: SendNotMoved[] = [];
   const report = (err: unknown, stage: string) =>
@@ -146,16 +161,21 @@ export async function applySendEffects(
 
   // A follow-up after the event (the anniversary) on a booking's session is
   // the booking's, so the booking is read for it. A failed read sets none,
-  // and says so, rather than one from this session's own date. The two
-  // welcomes read it for the sessions they move.
+  // and says so, rather than one from this session's own date. The
+  // anniversary email reads it for the session that holds its follow-up, the
+  // two welcomes for the sessions they move, and an email that waits for an
+  // answer for whether the booking's contract books this one already, when a
+  // failed read sets its follow-up all the same.
+  const settlesAnniversary = !!template.settlesAnniversary;
   const afterEvent = !!template.followUp && "monthsAfterEvent" in template.followUp;
   const welcomes = !!template.confirmsBooking || !!template.confirmsCovered;
-  let others: { id: string; name: string; followUpAt?: string }[] = [];
+  const waitsForReply = template.followUp?.waitsFor === "reply";
+  let others: { id: string; name: string; followUpAt?: string; followUpNote?: string }[] = [];
   let confirms: { bookingId: string; ids: string[]; names: Map<string, string> } | undefined;
   let thisName = "";
   let booking: SendEffectsBooking | undefined;
   let bookingFailed = !!before && "failed" in before;
-  if ((afterEvent || welcomes) && record.bundleId && !bookingFailed) {
+  if ((afterEvent || settlesAnniversary || welcomes || waitsForReply) && record.bundleId && !bookingFailed) {
     try {
       const view = before && "view" in before ? before.view : await bookingOf(record, route);
       // Still a session of it: one taken out since the page read it plans as
@@ -174,16 +194,18 @@ export async function applySendEffects(
         const nameOf = (s: ClientRecordFull) => names.get(s.id) ?? sessionName(s);
         booking = sendEffectsBooking(record, view);
         thisName = nameOf(members.find((s) => s.id === record.id) ?? record);
-        others = members
-          .filter((s) => s.id !== record.id && holdsAnniversary(s))
-          .map((s) => ({ id: s.id, name: nameOf(s), followUpAt: s.followUpAt }));
+        if (afterEvent || settlesAnniversary) {
+          others = members
+            .filter((s) => s.id !== record.id && holdsAnniversary(s))
+            .map((s) => ({ id: s.id, name: nameOf(s), followUpAt: s.followUpAt, followUpNote: s.followUpNote }));
+        }
         if (template.confirmsBooking) {
           confirms = { bookingId: view.booking.id, ids: welcomeMoves(record, view), names };
         }
       }
     } catch (err) {
       bookingFailed = true;
-      report(err, welcomes ? "welcome" : "anniversary");
+      report(err, welcomes ? "welcome" : waitsForReply ? "follow-up" : "anniversary");
     }
   }
 
@@ -207,8 +229,21 @@ export async function applySendEffects(
 
   let plan;
   try {
-    const service = record.serviceType ? await getAnyService(record.serviceType) : undefined;
-    plan = planSendEffects(template, record, { today: studioToday(), holdDays: service?.holdDays, booking, emailed });
+    const [service, date] = await Promise.all([
+      record.serviceType ? getAnyService(record.serviceType) : undefined,
+      checked ?? (template.holdsDate ? readDateCheck(record, route) : undefined),
+    ]);
+    plan = planSendEffects(template, record, {
+      today,
+      holdDays: service?.holdDays,
+      booking,
+      emailed,
+      date,
+      asksQuestionnaire: questionnaireOutstanding(record, {
+        today,
+        hasQuestionnaire: !!getQuestionnaire(record.serviceType ?? ""),
+      }),
+    });
   } catch (err) {
     report(err, "advance");
     return { moved, notMoved: ["status", "hold", "followUp"] };
@@ -245,21 +280,19 @@ export async function applySendEffects(
   }
   if (clearFollowUp) {
     await step("followUp", async () => {
-      await setFollowUp(record.id, null);
-      moved.followUpCleared = true;
+      if (await setFollowUp(record.id, null, undefined, record.followUpAt, record.followUpNote ?? "")) {
+        moved.followUpCleared = true;
+      }
     });
   }
-  // The booking's anniversary is set on this session now, so another
-  // session's goes, unless its follow-up changed since it was read (the day
-  // it held is the guard).
-  if (moved.followUpAt && others.length) {
+  // The booking's anniversary is set on this session now, or its email has
+  // gone, so another session's goes.
+  if (bookingFailed && settlesAnniversary && !clearFollowUp) notMoved.push("the booking's other sessions");
+  if (moved.followUpAt || settlesAnniversary) {
     const cleared: string[] = [];
     for (const other of others) {
       try {
-        if (!(await setFollowUp(other.id, null, undefined, other.followUpAt ?? null))) {
-          notMoved.push(`the anniversary email on ${other.name}`);
-          continue;
-        }
+        if (!(await setFollowUp(other.id, null, undefined, other.followUpAt ?? null, other.followUpNote ?? ""))) continue;
         cleared.push(other.name);
       } catch (err) {
         notMoved.push(`the anniversary email on ${other.name}`);
@@ -267,7 +300,7 @@ export async function applySendEffects(
         continue;
       }
       try {
-        await addNote(other.id, anniversaryClearedNote(thisName));
+        await addNote(other.id, (settlesAnniversary ? anniversarySentNote : anniversaryClearedNote)(thisName));
       } catch (err) {
         report(err, "anniversary");
       }
@@ -293,12 +326,12 @@ export async function applySendEffects(
   }
   // A follow-up on the quote sent on or after its hold's last day settles
   // the Today row about that hold, as it settles the project page's step.
-  if (template.id === "proposal-follow-up" && record.holdUntil && record.holdUntil <= studioToday()) {
+  if (template.id === "proposal-follow-up" && record.holdUntil && record.holdUntil <= today) {
     try {
       await dismissToday(record.id, `hold:${record.holdUntil}`, "handled");
     } catch (err) {
       report(err, "hold-row");
     }
   }
-  return { moved, notMoved };
+  return { moved, notMoved, ...(plan.noHold ? { noHold: true } : {}) };
 }

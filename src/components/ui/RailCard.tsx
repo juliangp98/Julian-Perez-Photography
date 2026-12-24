@@ -21,9 +21,10 @@ export function RailCard({
   );
 }
 
-// A labeled read-only field. Renders nothing when the value is empty. `preLine`
-// preserves newlines (for multi-line values like a locations list); `className`
-// lets a caller add list spacing (e.g. `py-2` inside a divided list).
+// A labeled read-only field: words, or words with a link in them. Renders
+// nothing when the value is empty. `preLine` preserves newlines (for
+// multi-line values like a locations list); `className` lets a caller add list
+// spacing (e.g. `py-2` inside a divided list).
 export function Detail({
   label,
   value,
@@ -31,7 +32,7 @@ export function Detail({
   preLine,
 }: {
   label: string;
-  value?: string;
+  value?: ReactNode;
   className?: string;
   preLine?: boolean;
 }) {

@@ -53,6 +53,21 @@ export function tidyPhone(typed: string): string {
   return (isCompletePhone(typed) ? formatPhone(typed) : typed).trim();
 }
 
+// A number as a link that calls it: how it reads ("(703) 555-1234" for a US
+// one, however it was typed) and its whole address. Undefined for one that
+// isn't whole, or with anything beside it, which would ring nobody.
+export type PhoneLink = { text: string; href: string };
+export function phoneLink(raw?: string): PhoneLink | undefined {
+  const typed = raw?.trim() ?? "";
+  if (/[^\d\s().+-]/.test(typed)) return undefined;
+  const digits = typed.replace(/\D/g, "");
+  if (typed.startsWith("+") && !digits.startsWith("1")) {
+    return isCompletePhone(typed) ? { text: typed, href: `tel:+${digits}` } : undefined;
+  }
+  const us = digits.replace(/^1/, "");
+  return us.length === 10 ? { text: formatPhone(us), href: `tel:+1${us}` } : undefined;
+}
+
 // ── Lists ──
 
 // "a, b and c"

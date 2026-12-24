@@ -9,14 +9,15 @@
 // It lives as long as the project's page, so its confirmation stays on screen
 // when the next step it brings in has no such button. A review request noted
 // on a booking's session says which other sessions' anniversary emails it
-// cleared, and a booking welcome which others it moved, as Compose does.
+// cleared, and a booking welcome which others it moved, as Compose does. A
+// quote noted on a date someone else has says it started no hold.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { composeDraft } from "@/components/admin/compose-draft";
-import { alsoMovedLine, anniversaryClearedLine, notMovedLine } from "@/lib/email/send-effects";
+import { alsoMovedLine, anniversaryClearedLine, noHoldLine, notMovedLine } from "@/lib/email/send-effects";
 
 export default function StepSettled({
   projectId,
@@ -76,6 +77,7 @@ export default function StepSettled({
               json.moved?.followUpCleared ? "Follow-up cleared." : "",
               anniversaryClearedLine(json.moved?.anniversaryCleared),
               alsoMovedLine(json.moved?.alsoMoved),
+              noHoldLine(json.noHold),
             ]
               .filter(Boolean)
               .join(" ")

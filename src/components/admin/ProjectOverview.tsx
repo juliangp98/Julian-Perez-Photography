@@ -6,7 +6,8 @@
 // project shows what's done toward the shoot, then the questionnaire with its
 // prep brief. After the shoot, what's done toward delivery. What came earlier
 // stays below, folded. Answers held for review head the questionnaire at any
-// stage. Server-rendered.
+// stage, then what the client's answers say otherwise than the project
+// (`differs`), until the two agree. Server-rendered.
 //
 // The contract, the retainer and the invoices are ticked by
 // src/lib/paperwork-checks.ts, which on a session of a booking (`booking`,
@@ -71,6 +72,7 @@ export default function ProjectOverview({
   brief,
   answerGroups,
   held,
+  differs = [],
   booking,
 }: {
   record: ClientRecordFull;
@@ -87,6 +89,9 @@ export default function ProjectOverview({
   answerGroups: AnswerGroup[] | null;
   // Questionnaire answers held for review, when there are.
   held?: HeldSet;
+  // A line for the date and the package where their answers and the project
+  // name different ones (apartLines in src/lib/questionnaire-merge.ts).
+  differs?: string[];
   // The booking, on one of its sessions.
   booking?: BookingStepContext;
 }) {
@@ -158,6 +163,13 @@ export default function ProjectOverview({
     <section className="space-y-4">
       <h2 className="font-serif text-2xl">Questionnaire</h2>
       <HeldAnswers projectId={record.id} held={held} />
+      {record.questionnaireSnapshot && differs.length > 0 && (
+        <div className="space-y-1 text-sm text-muted">
+          {differs.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+      )}
       {plan && (
         <p className="text-sm">
           <a

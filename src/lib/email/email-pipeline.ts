@@ -50,7 +50,8 @@ export const EMAIL_TOKENS = [
   "sampleGalleryUrl",
   "packagesUrl",
   "retainerPercent",
-  "holdUntil",
+  "dateLine",
+  "holdLine",
   "retainer",
   "paymentName",
   "paymentFor",
@@ -60,6 +61,7 @@ export const EMAIL_TOKENS = [
   "paymentInstructions",
   "questionnaireNudge",
   "questionnaireLead",
+  "questionnaireAsk",
   "planningCallUrl",
   "whatToWear",
 ] as const;
@@ -68,14 +70,16 @@ export type EmailToken = (typeof EMAIL_TOKENS)[number];
 // Tokens a template puts on a line of their own, which is left out when the
 // project has no value for them: the questionnaire line while it isn't back
 // before the shoot, how to pay while an invoice is open, what to wear for a
-// service that has tips (src/lib/what-to-wear.ts), and the full film still to
+// service that has tips (src/lib/what-to-wear.ts), the full film still to
 // come, which leaves the highlight film's email once it's out or when the
-// project owes none.
+// project owes none, and what's true of the hold on their date (holdLine in
+// date-lines.ts), which a date never held, or already theirs, has none of.
 export const OPTIONAL_TOKENS: readonly EmailToken[] = [
   "questionnaireNudge",
   "paymentInstructions",
   "whatToWear",
   "filmNext",
+  "holdLine",
 ];
 
 // What the highlight film's email says while the project's full film is still
@@ -99,10 +103,11 @@ export const QUESTIONNAIRE_LEAD = { keyed: "It's already filled in with what I h
 // (deliveryAsksReview in delivery-tokens.ts), the link to a proposal, which a
 // project may never have, the link to the service's packages, which a service
 // hidden from the site has no page for, the add-ons, which most don't have,
-// and a booking's list of payments still to come and of the sessions it
-// reserves, which a one-off never has. An optional token above keeps its line
-// alone, since `{{paymentInstructions}}` shares its paragraph with the invoice
-// link.
+// a booking's list of payments still to come and of the sessions it
+// reserves, which a one-off never has, and the kickoff's ask for the
+// questionnaire, once it's back or for a service with no form. An optional
+// token above keeps its line alone, since `{{paymentInstructions}}` shares its
+// paragraph with the invoice link.
 export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = [
   "galleryReviewUrl",
   "filmReviewUrl",
@@ -111,6 +116,7 @@ export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = [
   "addOns",
   "paymentSchedule",
   "bookedSessions",
+  "questionnaireAsk",
 ];
 
 // The most a steer for Draft with AI may say: the draft's prompt is sized
@@ -118,10 +124,15 @@ export const OPTIONAL_PARAGRAPH_TOKENS: readonly EmailToken[] = [
 export const STEER_MAX = 600;
 
 // A follow-up a template sets when it's sent: so many days out, or so many
-// months after the event date. `note` says what the follow-up is for.
-export type TemplateFollowUp =
-  | { days: number; note: string }
-  | { monthsAfterEvent: number; note: string };
+// months after the event date. `note` says what the follow-up is for, and
+// `waitsFor` what settles or moves it once it's set (src/lib/follow-up.ts):
+// the couple's answer, their signed agreement, their questionnaire, or the
+// anniversary email itself. Every template's follow-up names one.
+export type FollowUpWait = "reply" | "agreement" | "questionnaire" | "anniversary";
+export type TemplateFollowUp = { note: string; waitsFor?: FollowUpWait } & (
+  | { days: number }
+  | { monthsAfterEvent: number }
+);
 
 export type EmailTemplate = {
   id: string;
@@ -140,12 +151,16 @@ export type EmailTemplate = {
   closesAs?: ClientStatus;
   // sets the project's next follow-up;
   followUp?: TemplateFollowUp;
-  // and holds the date for the service's hold days, unless a hold is running;
+  // and holds the date for the service's hold days, unless a hold is running
+  // or someone else has the date;
   holdsDate?: boolean;
   // and clears a follow-up the pipeline set at a stage before the one it
   // moves to (one a template for an earlier stage or the call summary set),
   // which it settles; one set by hand, or by a later stage, stays.
   settlesFollowUp?: boolean;
+  // or clears the follow-up that planned this very email, on whichever of the
+  // booking's sessions holds it.
+  settlesAnniversary?: boolean;
   // On a booking with its own contract or retainer, it also moves the other
   // sessions that read them and are still at Booked, and settles their
   // follow-ups (welcomeMoves in src/lib/bookings.ts);
@@ -192,7 +207,7 @@ If it feels like a good fit, I'll send over the agreement and invoice to lock in
 Talk soon,
 Julian`,
     advancesTo: "responded",
-    followUp: { days: 3, note: "Follow up on the inquiry reply" },
+    followUp: { days: 3, note: "Follow up on the inquiry reply", waitsFor: "reply" },
   },
   {
     id: "not-available",
@@ -232,7 +247,7 @@ Hope to chat soon!
 Thanks,
 Julian`,
     advancesTo: "responded",
-    followUp: { days: 3, note: "Follow up on the call invite" },
+    followUp: { days: 3, note: "Follow up on the call invite", waitsFor: "reply" },
   },
   {
     id: "discovery-recap",
@@ -257,7 +272,7 @@ Here's everything in full:
 And to see how I'd tell your story, have a look here:
 {{sampleGalleryUrl}}
 
-To book, I'll need a signed agreement and a {{retainer}}. Your date is open, and I'm holding it for you until {{holdUntil}}, so no pressure while you decide.
+To book, I'll need a signed agreement and a {{retainer}}. {{dateLine}}
 
 Take your time, and feel free to reply anytime with questions. I'm always happy to talk again too:
 {{discoveryCallUrl}}
@@ -270,7 +285,7 @@ Thanks,
 Julian`,
     advancesTo: "proposal-sent",
     holdsDate: true,
-    followUp: { days: 6, note: "Follow up on the quote" },
+    followUp: { days: 6, note: "Follow up on the quote", waitsFor: "reply" },
     formerly: { name: "Recap and proposal (after the call)", note: "Follow up on the proposal" },
   },
   {
@@ -294,7 +309,7 @@ Here's everything in full:
 To help you picture the day, have a look here too:
 {{sampleGalleryUrl}}
 
-To book, I'll need a signed agreement and a {{retainer}}. Your date is open, and I'm holding it for you until {{holdUntil}} while you decide.
+To book, I'll need a signed agreement and a {{retainer}}. {{dateLine}}
 
 If you have any questions, feel free to reply here or grab a time to talk:
 {{discoveryCallUrl}}
@@ -307,7 +322,7 @@ Thanks,
 Julian`,
     advancesTo: "proposal-sent",
     holdsDate: true,
-    followUp: { days: 6, note: "Follow up on the quote" },
+    followUp: { days: 6, note: "Follow up on the quote", waitsFor: "reply" },
     formerly: {
       name: "Proposal (no call)",
       subject: "Your proposal for {{projectName}}",
@@ -326,14 +341,16 @@ Hope you've been well! No rush at all, just wanted to float my last email about 
 Here it is again:
 {{proposalUrl}}
 
-I know choosing a photographer takes time, so your date is held for you until {{holdUntil}}. If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:
+{{holdLine}}
+
+If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:
 {{discoveryCallUrl}}
 
 {{questionnaireNudge}}
 
 Thanks,
 Julian`,
-    followUp: { days: 7, note: "Last check-in on the quote" },
+    followUp: { days: 7, note: "Last check-in on the quote", waitsFor: "reply" },
     formerly: {
       name: "Proposal follow-up",
       subject: "Following up on your proposal",
@@ -368,7 +385,7 @@ If anything comes up, just let me know!
 Thanks,
 Julian`,
     advancesTo: "booked",
-    followUp: { days: 3, note: "Check the agreement and retainer came in" },
+    followUp: { days: 3, note: "Check the agreement and retainer came in", waitsFor: "agreement" },
   },
   {
     id: "payment-reminder",
@@ -454,9 +471,9 @@ Julian`,
 Hope you've been well! Your {{serviceNoun}} is getting close, so it's time to plan.
 
 When you have a few minutes, could you fill out a form for me? It covers your timeline, the shots you care about most, the key people, and any details you want me to catch.
-{{questionnaireLead}} {{questionnaireUrl}}
+{{questionnaireAsk}}
 
-Once it's in, you can grab a time to plan the day together:
+You can grab a time to plan the day together here:
 {{planningCallUrl}}
 
 And for everything else:
@@ -467,7 +484,7 @@ Let me know if you have any questions!
 Thanks,
 Julian`,
     advancesTo: "planning",
-    followUp: { days: 7, note: "Check the questionnaire came back" },
+    followUp: { days: 7, note: "Check the questionnaire came back", waitsFor: "questionnaire" },
   },
   {
     id: "questionnaire-reminder",
@@ -487,7 +504,7 @@ Once it's in, we can plan the day together:
 Thanks so much!
 
 Julian`,
-    followUp: { days: 5, note: "Check the questionnaire came back" },
+    followUp: { days: 5, note: "Check the questionnaire came back", waitsFor: "questionnaire" },
   },
   {
     id: "timeline-details",
@@ -738,7 +755,7 @@ No pressure either way!
 Thanks,
 Julian`,
     advancesTo: "complete",
-    followUp: { monthsAfterEvent: 11, note: "Anniversary email" },
+    followUp: { monthsAfterEvent: 11, note: "Anniversary email", waitsFor: "anniversary" },
   },
   {
     id: "referral-ask",
@@ -770,6 +787,7 @@ If you'd like new portraits, an anniversary session or family photos, I'd love t
 
 Best,
 Julian`,
+    settlesAnniversary: true,
   },
   {
     id: "re-engagement",
@@ -787,7 +805,7 @@ If now's a good time, reply here or grab a time:
 
 Thanks,
 Julian`,
-    followUp: { days: 7, note: "Last check-in, then close the lead" },
+    followUp: { days: 7, note: "Last check-in, then close the lead", waitsFor: "reply" },
   },
   {
     id: "booked-elsewhere",

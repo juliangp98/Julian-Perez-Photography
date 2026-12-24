@@ -229,8 +229,8 @@ export function InquiryEmailTemplate({
   serviceName: string;
   // What it says first, in the order given: a repeat inquiry held for the
   // owner (KEYLESS_INQUIRY) or one that couldn't be put on the project's
-  // thread, and the address's other open projects. The text part says the
-  // same lines.
+  // thread, who else is on the date, and the address's other open projects.
+  // The text part says the same lines.
   notes?: string[];
   // The AI assessment, when one came back in time. Owner-only.
   triage?: InquiryTriage | null;
@@ -405,11 +405,12 @@ export function QuestionnaireEmailTemplate({
   changes?: { title: string; rows: ChangedRow[] };
   // Then the lines about where the answers went, in the order given: nothing
   // changed (CHANGED_ANSWERS), the project's details they replaced, held for
-  // review, only filling empty fields or there already (KEYLESS_ANSWERS), a
-  // link that named another project, the address's other open projects, held
-  // answers these replaced, and where uploads are when no project holds them
-  // (the rows then list their names, with no links). The text part says the
-  // same lines in the same order.
+  // review, only filling empty fields or there already (KEYLESS_ANSWERS), what
+  // a booked project keeps though they gave another, who else is on the date
+  // they gave it, a link that named another project, the address's other open
+  // projects, held answers these replaced, and where uploads are when no
+  // project holds them (the rows then list their names, with no links). The
+  // text part says the same lines in the same order.
   notes?: string[];
   // The lines it ends with: where an answer goes.
   footer: string[];

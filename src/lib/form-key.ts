@@ -16,6 +16,9 @@
 // On a booking's session the keyed form is the booking's: it leaves out the
 // package and "Related sessions" (bookingSessionForm), and a trusted submit's
 // sibling links go to the booking's other services (keyedBookingSessions).
+// Answers held for review are accepted by the same form (heldForm), and the
+// held panel's list of what that changes is worked out with it
+// (heldChangesOn).
 
 import "server-only";
 import { createHmac } from "node:crypto";
@@ -25,6 +28,7 @@ import {
   answersSeen,
   getClientById,
   getClientFull,
+  heldChanges,
   isRecordId,
   listBookingMembers,
   normalizeEmail,
@@ -35,12 +39,13 @@ import {
 } from "@/lib/clients";
 import { getBooking, surprisesAmong } from "@/lib/bookings-store";
 import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
-import { answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
+import { answerTarget, bookingTodayOn, sameBooking, sessionOrder, type BookingView } from "@/lib/bookings";
 import { bundleNamed, packageByName, realPackage } from "@/lib/bundles";
-import { formatEventDate, studioToday } from "@/lib/field-format";
+import { studioToday } from "@/lib/field-format";
 import { questionnaireBody } from "@/lib/form-body";
 import { snapshotAnswers } from "@/lib/project-files";
 import {
+  detailsApart,
   earlierAnswers,
   isBlankAnswer,
   keptOpen,
@@ -191,6 +196,42 @@ export function bookingSessionForm(q: Questionnaire): Questionnaire {
   return { ...q, sections };
 }
 
+// The questionnaire a held set answers, as the project taking it asks it: the
+// booking's form on a booking's session (`onBooking`). None for a service with
+// no questionnaire.
+export function heldForm(service: string | null | undefined, onBooking: boolean): Questionnaire | undefined {
+  const form = service ? getQuestionnaire(service) : undefined;
+  return form && onBooking ? bookingSessionForm(form) : form;
+}
+
+// What accepting the set held on `holder` changes on each project it may go
+// to, a line for each of that project's own details (heldChanges in
+// src/lib/clients.ts), as the owner's page has read them: `view` is the
+// holder's booking, whose bundle says what package a session really is
+// (keyedSession). Reads nothing.
+export function heldChangesOn(
+  holder: ClientRecordFull,
+  view: Pick<BookingView<ClientRecordFull>, "booking" | "sessions"> | null,
+): (onto: ClientRecordFull) => string[] {
+  const form = heldForm(holder.questionnairePendingService, !!view);
+  const packageName = view?.booking.money?.packageName;
+  return (onto) =>
+    heldChanges(holder, onto, {
+      form,
+      booking: !!view,
+      ...(view ? { sessionPackage: realPackage(onto, { packageName, sessions: view.sessions }) } : {}),
+    });
+}
+
+// Whether the contract on a lead's booking books it (bookingTodayOn, as Today
+// counts it), for attachQuestionnaire. Throws when the booking can't be read.
+export async function bookingContractIn(project: { id: string; bundleId: string }, route: string): Promise<boolean> {
+  const booking = await getBooking(project.bundleId, route, { money: "owner" });
+  if (!booking) return false;
+  const sessions = sessionOrder(await listBookingMembers(booking.id));
+  return !!bookingTodayOn(booking, sessions, studioToday()).get(project.id)?.contractIn;
+}
+
 // The answers a booking's session's keyed form is checked and its plan PDF
 // drawn with: the client's own, with the session's package when they carry
 // none, so the sections a package shows or hides are the ones the
@@ -286,27 +327,33 @@ export type FormOpening = {
   answered: string[];
 };
 
-// The details a different earlier answer is shown under.
-const WROTE = ["eventDate", "fullName", "partnerFullName", "guestCount", "package"];
+// The other details a different earlier answer is shown under.
+const WROTE = ["fullName", "partnerFullName", "guestCount"];
 
 // What the visitor wrote for each detail the project now says otherwise, as
-// their form shows it. Not the two names when the answers came from the
-// partner's address: theirs are read from the other side.
+// their form shows it: the date and the package as everything else tells them
+// apart (detailsApart), where the form asks for them. Not the two names when
+// the answers came from the partner's address: theirs are read from the other
+// side.
 function wroteFor(form: Questionnaire, saved: Answers, details: Answers, fromPartner: boolean): Record<string, string> {
   const asked = new Set(form.sections.flatMap((s) => s.fields.map((f) => f.id)));
   const own = offeredAnswers(details, form);
-  const words = (id: string, answers: Answers) => {
-    if (isBlankAnswer(answers[id])) return "";
-    const said = [answers[id]].flat().join(", ").trim();
-    return id === "eventDate" ? formatEventDate(said) : said;
-  };
-  return Object.fromEntries(
-    WROTE.flatMap((id): [string, string][] => {
+  const words = (id: string, answers: Answers) =>
+    isBlankAnswer(answers[id]) ? "" : [answers[id]].flat().join(", ").trim();
+  const text = (id: string) => words(id, own) || undefined;
+  const apart = detailsApart(saved, {
+    eventDate: text("eventDate"),
+    package: text("package"),
+    serviceType: form.slug,
+  });
+  return Object.fromEntries([
+    ...apart.filter((d) => asked.has(d.id)).map((d) => [d.id, d.wrote]),
+    ...WROTE.flatMap((id) => {
       if (!asked.has(id) || (fromPartner && /fullname$/i.test(id))) return [];
       const [was, now] = [words(id, saved), words(id, own)];
       return was && now && was.toLowerCase() !== now.toLowerCase() ? [[id, was]] : [];
     }),
-  );
+  ]);
 }
 
 // Whether this address is the project's client's, or its partner's while the

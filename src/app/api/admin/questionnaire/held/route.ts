@@ -5,12 +5,14 @@
 //   - accept: joins them to the project's own answers, as a trusted submit
 //     of their questionnaire would (acceptHeldAnswers in src/lib/clients.ts):
 //     each one that differs takes its place, the rest stay, and the synced
-//     fields follow (never the package on a booking's session). A booked
-//     project moves to planning. On a project with no answers the set's plan
-//     PDF is listed; on one with some a new one is drawn from them all and
-//     listed, and the set's own is deleted. When that can't be made or listed
-//     the answers are accepted all the same, no PDF is listed, and the answer
-//     says so (`withoutPlan`). With a `target` other than the holding
+//     fields follow, a booked project's date and package included (never the
+//     package on a booking's session); the panel listed those before
+//     (heldChangesOn in src/lib/form-key.ts). A booked project moves to
+//     planning. On a project with no answers the set's plan PDF is listed; on
+//     one with some a new one is drawn from them all and listed, and the
+//     set's own is deleted. When that can't be made or listed the answers are
+//     accepted all the same, no PDF is listed, and the answer says so
+//     (`withoutPlan`). With a `target` other than the holding
 //     project, onto that session instead: one of the booking's other open
 //     sessions of the answers' service, with the same people, else 422 with
 //     nothing claimed. When the target's answers aren't the ones the page
@@ -38,11 +40,10 @@ import { apiError, defineRoute } from "@/lib/api-route";
 import { discardStoredFile } from "@/lib/blob";
 import { getBooking } from "@/lib/bookings-store";
 import { acceptHeldAnswers, discardHeldAnswers, type AcceptWith } from "@/lib/clients";
-import { bookingSessionForm, sessionPackage } from "@/lib/form-key";
+import { heldForm, sessionPackage } from "@/lib/form-key";
 import { drawPlanPdf, storePlanPdf } from "@/lib/pdf/plan";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { serviceNoun } from "@/lib/project-name";
-import { getQuestionnaire } from "@/lib/questionnaires";
 
 const ROUTE = "admin/questionnaire/held";
 // Why nothing was done: a newer set came in, or this one was already handled.
@@ -74,10 +75,7 @@ const dropPdf = (url: string) => discardStoredFile(url, { route: ROUTE, level: "
 // What Accept joins the answers with.
 const ACCEPT_WITH: AcceptWith = {
   findBooking: (bundleId) => getBooking(bundleId, ROUTE),
-  formFor: (service, onBooking) => {
-    const form = service ? getQuestionnaire(service) : undefined;
-    return form && onBooking ? bookingSessionForm(form) : form;
-  },
+  formFor: heldForm,
   sessionPackage: (id) => sessionPackage(id, ROUTE),
   drawPlan: async (service, read) => {
     const plan = planPdfFor(service);

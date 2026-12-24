@@ -747,6 +747,25 @@ export function packageByName(session: MatchableSession): string | undefined {
 
 // ── A surprise ──
 
+// A session that is a surprise proposal, by the package it holds as its own
+// or by the name a bundle gave it.
+const isProposal = (s: MatchableSession): boolean =>
+  folded(ownPackageOf(s)) === folded(SURPRISE_PACKAGE) || goesBy(s, SURPRISE_SESSION);
+
+// Whether this very session is its booking's surprise proposal, for what's
+// written to its client about the day: the one that is by its own package or
+// name, else the one its booking's bundle gives that place, or that holds a
+// surprise's bundle as its package. The booking's other sessions aren't, though
+// the secret covers them too (isSurprise). `booking` is as in realPackage.
+export function isProposalSession<S extends MatchableSession & { id: string }>(
+  session: MatchableSession & { id: string },
+  booking: { packageName?: string | null; sessions: readonly S[] } | null | undefined,
+): boolean {
+  if (isProposal(session)) return true;
+  if (booking?.sessions.some(isProposal)) return false;
+  return namesSurprise(realPackage(session, booking));
+}
+
 // Whether a package's name gives a surprise away: the proposal's own, or a
 // bundle's that has it. The name an inquiry asked about counts, before any
 // booking exists.
@@ -780,9 +799,7 @@ export function isSurprise(
 ): boolean {
   const listed = booking?.sessions ?? [];
   const sessions = listed.some((s) => s.id === project.id) ? listed : [...listed, project];
-  const proposals = sessions.filter(
-    (s) => folded(ownPackageOf(s)) === folded(SURPRISE_PACKAGE) || goesBy(s, SURPRISE_SESSION),
-  );
+  const proposals = sessions.filter(isProposal);
   const named =
     namesSurprise(booking?.packageName) || sessions.some((s) => namesSurprise(s.package) || namesSurprise(s.includedIn));
   const couldBe = (s: SurpriseSession) =>

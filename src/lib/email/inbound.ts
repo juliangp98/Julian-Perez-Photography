@@ -15,6 +15,7 @@
 import { createHash } from "node:crypto";
 import { addressParser, decodeWords } from "postal-mime";
 import { z } from "zod";
+import { THIS_DATE_BEGINS } from "../date-check";
 import { normalizeEmail } from "../field-format";
 import {
   linkBeside,
@@ -913,6 +914,10 @@ export const ALERT_FRAGMENTS = {
   // answer."
   answeredNote: " answered the note about ",
   takeOffFirst: " off first if they shouldn't get your answer.",
+  // A form alert's line on who else is on the date (thisDateLine), which
+  // names other clients.
+  dateBooked: THIS_DATE_BEGINS.booked,
+  dateHeld: THIS_DATE_BEGINS.held,
 } as const;
 
 // An admin project page's path, as every alert links to it.

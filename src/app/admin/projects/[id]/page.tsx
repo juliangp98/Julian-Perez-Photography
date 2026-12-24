@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import {
   contactLine,
+  eventDay,
   formatEventDate,
   formatHumanDate,
   formatOtherDates,
@@ -10,6 +11,10 @@ import {
   studioToday,
 } from "@/lib/field-format";
 import { owes } from "@/lib/deliveries";
+import { UNREAD } from "@/lib/date-check";
+import { readDateCheck } from "@/lib/date-check-store";
+import { followUpState } from "@/lib/follow-up";
+import { isBooked, isClosed } from "@/lib/project-state";
 import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel, statusTitle } from "@/lib/labels";
 import { formatReferral } from "@/lib/referral";
 import Link from "next/link";
@@ -32,11 +37,11 @@ import {
   bookingPair,
   bookingPaper,
   bookingStepContext,
+  bookingTodayOn,
   contactOn,
   contractLeaves,
   sameBooking,
   samePair,
-  type BookingContactOn,
 } from "@/lib/bookings";
 import { endsOneFewer } from "@/lib/booking-money";
 import { attachBookings, bookingOf, mailPeople } from "@/lib/bookings-store";
@@ -63,6 +68,7 @@ import { bundleContract } from "@/lib/bundle-contract";
 import { bundleOffer, canStartBundle, type BundleOffer } from "@/lib/bundle-start";
 import { bundleFits, bundleNamed, isOwnPackage } from "@/lib/bundles";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
+import { apartLines, detailsApart } from "@/lib/questionnaire-merge";
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { emailTokens } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
@@ -76,10 +82,11 @@ import { sampleGalleryFor, serviceTitle } from "@/lib/services-data";
 import { planningCallFor, projectLink, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
 import { requestOrigin } from "@/lib/portal-view";
 import { planHtmlOf, serializeRich, textNodes, type SiteWords } from "@/lib/rich-text";
-import { heldPdfName } from "@/lib/project-files";
+import { heldPdfName, snapshotAnswers } from "@/lib/project-files";
 import { fileHref, isStoredFileLink } from "@/lib/uploads";
-import { formKey } from "@/lib/form-key";
-import { ownerNextStep, sentTemplates } from "@/lib/next-step";
+import { formKey, heldChangesOn } from "@/lib/form-key";
+import { ownerNextStep, questionnaireOutstanding, sentTemplates, type NextStepProject } from "@/lib/next-step";
+import { prepEmailFor } from "@/lib/what-to-wear";
 import { sharingView } from "@/lib/sharing-words";
 import DeleteProjectButton from "@/components/admin/DeleteProjectButton";
 import AdminCollaborators from "@/components/admin/AdminCollaborators";
@@ -93,6 +100,7 @@ import NextStepStrip from "@/components/admin/NextStepStrip";
 import ProjectOverview from "@/components/admin/ProjectOverview";
 import type { HeldSet } from "@/components/admin/HeldAnswers";
 import StatusControl from "@/components/admin/StatusControl";
+import ThisDate from "@/components/admin/ThisDate";
 import StageTracker from "@/components/ui/StageTracker";
 import CopyField from "@/components/ui/CopyField";
 import Button, { buttonClass } from "@/components/ui/Button";
@@ -174,16 +182,19 @@ export default async function AdminProjectDetailPage({
   // session, every session's rows whose pair is this one's, each judged by
   // its own session's people (listBookingMessages); on a one-off, its own.
   // Its light read (readThreadRows) for the conversation's subject, which
-  // Compose sends under, read as a send reads it, and the studio's own
-  // addresses, which the thread's To and Cc lines name as "You".
-  const [read, replyToken, thread, settings] = record
+  // Compose sends under, read as a send reads it, the studio's own
+  // addresses, which the thread's To and Cc lines name as "You", and who else
+  // is on the project's date (readDateCheck, which never throws): one check
+  // for the header, the Call tab, the emails and the next step.
+  const [read, replyToken, thread, settings, date] = record
     ? await Promise.all([
         listBookingMessages(record, { html: true, route: ROUTE }),
         ensureReplyToken(record.id),
         readThreadRows(record.id, { route: ROUTE }),
         getSiteSettings(),
+        readDateCheck(record, ROUTE),
       ])
-    : [null, null, null, null];
+    : [null, null, null, null, UNREAD];
   const messages = read?.messages ?? [];
   // This session's own rows, and the templates that have gone out on it (one
   // whose email bounced or failed doesn't count), which the templates below
@@ -195,27 +206,37 @@ export default async function AdminProjectDetailPage({
   // read its own contract, payments and terms.
   const [emailContext, unkeyedContext] = record
     ? await Promise.all([
-        emailTokens(record, origin, { sent: ownSent, booking: view, pay }),
-        emailTokens(record, origin, { keyed: false, sent: ownSent, booking: view, pay }),
+        emailTokens(record, origin, { sent: ownSent, booking: view, pay, date }),
+        emailTokens(record, origin, { keyed: false, sent: ownSent, booking: view, pay, date }),
       ])
     : [{}, {}];
   // What sending each template would do to this project today, for Compose to
-  // say before sending and to name the hold a quote starts. A delivery's
-  // email counts the deliveries emailed before it. On a booking,
-  // an anniversary is planned from the booking's last date, and says which
-  // other session's it clears, and the booking welcome says which sessions
-  // move with this one.
+  // say before sending and to name the hold a quote starts, which none does on
+  // a date someone else has. A delivery's email counts the deliveries emailed
+  // before it, and no follow-up waits for a questionnaire that isn't still to
+  // come. On a booking, an anniversary is planned from the booking's last
+  // date, and says which other session's it clears, and the booking welcome
+  // says which sessions move with this one.
   const today = studioToday();
+  const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
   // The project's service, at the prices the project began under.
   const catalogService = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
   const service = record && catalogService && pricesFor(catalogService, record.createdAt);
   const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
   const emailed = emailedDeliveries(ownSent);
+  const asksQuestionnaire = !!record && questionnaireOutstanding(record, { today, hasQuestionnaire });
   const sendPlans: Record<string, SendEffectsPlan> = record
     ? Object.fromEntries(
         EMAIL_TEMPLATES.map((t) => [
           t.id,
-          planSendEffects(t, record, { today, holdDays: service?.holdDays, emailed, ...sendBooking }),
+          planSendEffects(t, record, {
+            today,
+            holdDays: service?.holdDays,
+            emailed,
+            date,
+            asksQuestionnaire,
+            ...sendBooking,
+          }),
         ]),
       )
     : {};
@@ -330,19 +351,39 @@ export default async function AdminProjectDetailPage({
   // the board works it out from the view's values (bookingContact, with the
   // marks of each session), as this session reads it: the newest either side
   // wrote, and the session that holds the answer, which the next step,
-  // Today's reply row and Reply open.
-  let contact: BookingContactOn | undefined;
+  // Today's reply row and Reply open. With it, as the board has it too,
+  // whether the booking's contract stands in for this session's own
+  // (bookingTodayOn).
+  let contact: NextStepProject["booking"];
   if (record && view) {
     const members = view.sessions.filter((s) => threadIds.includes(s.id)).map((s) => sessionOf.get(s.id) ?? s);
     const across = members.some((s) => s.id === record.id)
       ? bookingContact(
-          members.map((s) => ({ id: s.id, status: s.status, todayDismissed: s.todayDismissed, ...lastContact(s.id) })),
+          members.map((s) => ({
+            id: s.id,
+            status: s.status,
+            statusHistory: s.statusHistory,
+            todayDismissed: s.todayDismissed,
+            ...lastContact(s.id),
+          })),
           today,
         )
       : undefined;
-    if (across) contact = contactOn(record.id, across, names.get(across.holderId) ?? "");
+    if (across) {
+      contact = {
+        ...contactOn(record.id, across, names.get(across.holderId) ?? ""),
+        ...bookingTodayOn(view.booking, view.sessions, today).get(record.id),
+      };
+    }
   }
   const last = contact ?? { lastInAt, lastOutAt };
+  // The project as its rules read it, with when each side last wrote.
+  const standing = record && { ...record, lastInAt, lastOutAt, ...(contact ? { booking: contact } : {}) };
+  // Whether the header may say who else is on the date: on an open project
+  // whose day hasn't passed. This project's own running hold is named beside
+  // them, since its portal shows it, but not once the date is theirs.
+  const showsDate = !!record && !isClosed(record.status) && eventDay(record.eventDate) >= today;
+  const theirHold = standing && !isBooked(standing) ? runningHold?.until : undefined;
   // Who of the couple sent it, when it was the partner, named as the drafter
   // names a held reply: the next step's detail says so.
   const heldFrom = held && people.partner && fromPartner(held, people) ? partnerFirst(people.partner) : undefined;
@@ -350,7 +391,13 @@ export default async function AdminProjectDetailPage({
   // On a booking the review and referral asks are the booking's (bookingAsks);
   // every other template is this session's own.
   const sent = record && view ? bookingAsks(record, view) : ownSent;
-  const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
+  // Why there's nobody to remind of the questionnaire, for Compose to say
+  // beside the reminder. With no service chosen, there may yet be one.
+  const reminderNote = record?.questionnaireSnapshot?.trim()
+    ? "Their answers are already in."
+    : record?.serviceType && !hasQuestionnaire
+      ? "This service has no questionnaire."
+      : undefined;
   const currentSubject = thread ? threadSubject(thread.rows, thread.rowPeople) : undefined;
   // When the page was drawn, for the Release button's 30 days. A server
   // component renders once per request, so this is stable for the page.
@@ -403,14 +450,16 @@ export default async function AdminProjectDetailPage({
     summaryView ? threadIds : undefined,
   );
   const autoRun = shouldAutoRun({ aiEnabled: ai, saved: savedSummary, readable: readable.length });
-  const next = record
+  const next = standing
     ? ownerNextStep(
-        { ...record, lastInAt, lastOutAt, lastHeldAt, heldFrom, heldLeftOut, ...(contact ? { booking: contact } : {}) },
+        { ...standing, lastHeldAt, heldFrom, heldLeftOut },
         {
           today,
           sent,
           questionnaire: hasQuestionnaire,
           turnaroundDays: service?.turnaroundDays,
+          date,
+          prep: prepEmailFor(standing, view),
           ...(step ? { booking: step } : {}),
         },
       )
@@ -579,15 +628,23 @@ export default async function AdminProjectDetailPage({
   const answerGroups = record?.questionnaireSnapshot
     ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot, { projectId: record.id })
     : null;
+  // The date and the package, where those answers and the project name
+  // different ones, until the two agree or the project closes.
+  const differs =
+    record?.questionnaireSnapshot && !isClosed(record.status)
+      ? apartLines(detailsApart(snapshotAnswers(record.questionnaireSnapshot), { ...record, session: !!view }))
+      : undefined;
   // Answers held for review, read the same way with the questionnaire they
   // answer, and their plan PDF, both opened through the file route (the
   // studio's alone). Their time goes back exactly as read, for Accept and
   // Discard to claim the set by. On a booking's session, Accept may put them
-  // on another of its open sessions of their service ("Answers for").
+  // on another of its open sessions of their service ("Answers for"). Each
+  // project they may go to says which of its details an Accept changes.
   const heldService = record?.questionnairePendingService || undefined;
   const heldPdf = record?.questionnairePendingPdf;
+  const changesOn = record?.questionnairePendingAt ? heldChangesOn(record, view) : undefined;
   const heldChoices =
-    record?.questionnairePendingAt && view ? heldAnswerChoices(record, view.sessions, heldService) : null;
+    record && view && changesOn ? heldAnswerChoices(record, view.sessions, heldService, changesOn) : null;
   const heldAnswers: HeldSet | undefined = record?.questionnairePendingAt
     ? {
         at: record.questionnairePendingAt,
@@ -596,6 +653,7 @@ export default async function AdminProjectDetailPage({
         snapshot: record.questionnairePending ?? "",
         ...(heldService && heldService !== record.serviceType ? { otherService: serviceTitle(heldService) } : {}),
         ...(heldPdf ? { pdf: { name: heldPdfName(heldService), href: fileHref(record.id, heldPdf) } } : {}),
+        ...(changesOn ? { changes: changesOn(record) } : {}),
         ...(heldChoices ? { choices: heldChoices } : {}),
       }
     : undefined;
@@ -675,6 +733,7 @@ export default async function AdminProjectDetailPage({
               </p>
             )}
             {facts.length > 0 && <p className="mt-2 text-sm">{facts.join(" · ")}</p>}
+            {showsDate && <ThisDate check={date} heldUntil={theirHold} />}
           </div>
 
           <div className="mt-6">
@@ -691,8 +750,7 @@ export default async function AdminProjectDetailPage({
               />
               <FollowUpEditor
                 projectId={record.id}
-                at={record.followUpAt}
-                note={record.followUpNote}
+                state={standing ? followUpState(standing, today) : undefined}
                 today={today}
               />
               <div className="flex flex-wrap gap-3">
@@ -725,11 +783,12 @@ export default async function AdminProjectDetailPage({
               brief={{ saved: savedBrief, current: briefCurrent }}
               answerGroups={answerGroups}
               held={heldAnswers}
+              differs={differs}
               booking={step}
             />
           )}
 
-          {tab === "call" && <CallTab record={record} messages={own} ai={ai} pricedFrom={pricedFrom} />}
+          {tab === "call" && <CallTab record={record} date={date} messages={own} ai={ai} pricedFrom={pricedFrom} />}
 
           {/* The rail's cards come before and after the thread's column, and
               nothing reorders them, so a narrow screen reads the summary,
@@ -805,6 +864,8 @@ export default async function AdminProjectDetailPage({
                       savedCc={people.cc}
                       photographers={people.photographers.map((p) => p.email)}
                       sendPlans={sendPlans}
+                      date={date}
+                      reminderNote={reminderNote}
                       aiEnabled={ai}
                       threadSubject={currentSubject}
                       clientFirst={first}

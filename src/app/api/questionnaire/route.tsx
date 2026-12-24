@@ -22,7 +22,12 @@
 // no answers, or are held for the owner's review on one that has. Ones that
 // are there already word for word, on the project or waiting for review,
 // change nothing. The alert says which ("[Held for review]" before the subject of a
-// held set), and names the address's other open projects. A held set's
+// held set), and names the address's other open projects. A booked project
+// keeps the day and the package it has whatever answers that come by
+// themselves say, unless the package makes it a surprise, and the alert says
+// what they gave (`kept` in QuestionnaireCapture). When they gave a project its date, or another, the
+// alert says who else is on that day (formDateLine); nothing the client is
+// sent ever does. A held set's
 // confirmation goes without the plan PDF and off the thread, and so does one
 // of answers already there. The poster's answer turns on trust alone: a submit
 // without the link gets the same neutral answer whether its answers were held,
@@ -91,6 +96,7 @@ import {
   alsoOpenLine,
   formAlertFooter,
   formAlertReply,
+  formDateLine,
   ownerAddress,
 } from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
@@ -113,6 +119,7 @@ import { REPLY_WITHIN } from "@/lib/site-settings-data";
 import { serviceNoun } from "@/lib/project-name";
 import { getSession } from "@/lib/auth-cookies";
 import {
+  bookingContractIn,
   bookingFormAnswers,
   bookingSessionForm,
   checkedAsBookingForm,
@@ -257,6 +264,7 @@ export const POST = defineRoute({
         trust,
         findBooking: (id) => getBooking(id, "questionnaire"),
         sessionPackage: (id) => sessionPackage(id, "questionnaire"),
+        contractIn: (project) => bookingContractIn(project, "questionnaire"),
         surprises: (ids) => surprisesAmong(ids, "questionnaire"),
       });
     } catch (err) {
@@ -325,6 +333,9 @@ export const POST = defineRoute({
     // Where an answer to the alert goes, read while the alert is built. Never
     // throws.
     const replyPromise = formAlertReply(projectId, { name: namedClient, email: clientEmail }, "questionnaire");
+    // Who else is on the date these gave the project, checked meanwhile too.
+    // Never throws.
+    const datePromise = formDateLine(projectId, capture?.dateSet, replyPromise, "questionnaire");
     // The keyed links for the thank-you, read while the emails go: on a
     // booking's session, its booking's other services' sessions; elsewhere,
     // the bundle siblings the trusting address has open. Never throws.
@@ -446,25 +457,28 @@ export const POST = defineRoute({
 
     const text = lines.join("\n");
     // What the alert says first, in its HTML and its text. What changed in the
-    // answers the project had opens it, or that nothing did, or that these were
-    // there already. Then the project's own date, partner's name, guest count
-    // or package they replaced, or the ones they left when they came late. Then
-    // the rest: what became of answers without
-    // the link (held, on a booking's session in its own words, only filling
-    // empty fields, or there already), a different set still waiting for
-    // review there, the booking's session they were held on when it isn't the
-    // one they landed on, or that has them already, a link that named another
-    // project, the other open projects the address could have landed on, a held
-    // set these trusted answers replaced or left some of, and where the uploads
-    // are when no project holds the answers. A detail of the project's they
-    // only filled in is neither listed nor called nothing.
+    // answers the project had opens it, or that nothing did, or that these
+    // were there already. Then the project's own date, partner's name, guest
+    // count or package they replaced, or the ones they left when they came
+    // late. Then the rest: what became of answers without the link (held, on a
+    // booking's session in its own words, only filling empty fields, or there
+    // already), that they make it a surprise its partner would learn of, the date and the package a booked project keeps though they
+    // gave another, who else is on the date they gave the project, a different
+    // set still waiting for review there, the booking's session they were held
+    // on when it isn't the one they landed on, or that has them already, a
+    // link that named another project, the other open projects the address
+    // could have landed on, a held set these trusted answers replaced or left
+    // some of, and where the uploads are when no project holds the answers. A
+    // detail of the project's they only filled in is neither listed nor called
+    // nothing.
     const had = capture?.joined?.had;
     const day = formatHumanDate(had?.at, { timeZone: STUDIO_TIME_ZONE, withYear: false });
+    const dateLine = await datePromise;
     const changes = had?.changes.length
       ? { title: CHANGED_ANSWERS.changed(day), rows: answerChanges(q, had.changes, had.cleared) }
       : undefined;
     const notes = [
-      had && !changes && !had.details && !capture?.unapplied
+      had && !changes && !had.details && !capture?.unapplied && !capture?.kept
         ? had.repeat
           ? KEYLESS_ANSWERS.already
           : CHANGED_ANSWERS.same(day)
@@ -482,6 +496,9 @@ export const POST = defineRoute({
           : capture?.outcome === "filled"
             ? KEYLESS_ANSWERS.filled
             : undefined,
+      capture?.tellsSurprise ? KEYLESS_ANSWERS.surprise : undefined,
+      ...(capture?.kept ?? []),
+      dateLine,
       capture?.otherWaiting ? KEYLESS_ANSWERS.otherWaiting : undefined,
       capture?.session && capture.booking
         ? `${already ? "They're" : "Held"} on ${capture.session.name} in ${capture.booking.label}.`

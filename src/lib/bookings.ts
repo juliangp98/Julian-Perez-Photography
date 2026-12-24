@@ -24,11 +24,12 @@ import type { ProjectAddOn } from "./add-ons";
 import type { SavedThreadSummary } from "./ai/thread-summary";
 import { holdsMoney, retainerOf } from "./booking-money";
 import { CLIENT_STATUS_TERMINAL, statusRank, type ClientStatus } from "./client-status";
-import { EMAIL_TEMPLATES } from "./email/email-pipeline";
+import { ANNIVERSARY_NOTE } from "./follow-up";
 import { eventDay, normalizeEmail, studioDayOf } from "./field-format";
 import { bookingConfirmed } from "./next-step";
 import { sessionName, sessionNames } from "./project-name";
-import { dueSoon, hiddenByMark, paymentKey, replyKey } from "./today";
+import { hiddenByMark, isBooked, lostAt, replyKey } from "./project-state";
+import { dueSoon, paymentKey } from "./today";
 
 // ── The rows ──
 
@@ -254,6 +255,7 @@ export function currentSession<S extends Pick<BookingSession, "status">>(session
 // isConversation reading of the thread on the page), and the Today rows
 // marked on it.
 export type ContactSession = Pick<BookingSession, "id" | "status"> & {
+  statusHistory?: { status?: string; changedAt?: string; kind?: string; from?: string }[];
   lastInAt?: string;
   lastOutAt?: string;
   todayDismissed?: Record<string, string>;
@@ -262,12 +264,17 @@ export type ContactSession = Pick<BookingSession, "id" | "status"> & {
 // A booking's last contact: the newest the couple wrote on any session and
 // the newest Julian wrote on any, the session that holds the conversation's
 // answer (`holderId`), and whether a mark on any session hides the reply to
-// that newest message (`replyHidden`).
+// that newest message (`replyHidden`). For the follow-ups that wait behind
+// that reply's row (src/lib/follow-up.ts): `replyHandled` when the mark says
+// it was answered, not only snoozed, and `noReplyRow` when the holder is
+// closed in a way that shows none.
 export type BookingContact = {
   lastInAt?: string;
   lastOutAt?: string;
   holderId: string;
   replyHidden: boolean;
+  replyHandled?: true;
+  noReplyRow?: true;
 };
 
 // The booking's last contact, as one session reads it (TodayProject and
@@ -280,6 +287,8 @@ export type BookingContactOn = {
   holderId: string;
   holderName: string;
   replyHidden: boolean;
+  replyHandled?: true;
+  noReplyRow?: true;
 };
 
 const timeOf = (iso?: string) => (iso ? Date.parse(iso) || 0 : 0);
@@ -315,11 +324,17 @@ export function bookingContact(sessions: readonly ContactSession[], today: strin
   const holder = wrote && keeps ? wrote : current;
   const key = lastInAt ? replyKey(lastInAt) : "";
   const replyHidden = !!key && sessions.some((s) => hiddenByMark(s.todayDismissed?.[key], today));
+  const replyHandled = !!key && sessions.some((s) => s.todayDismissed?.[key] === "handled");
+  const noReplyRow =
+    !sessionLive(holder.status) &&
+    (holder.status !== "lost" || timeOf(lastInAt) <= timeOf(lostAt(holder.statusHistory)));
   return {
     ...(lastInAt ? { lastInAt } : {}),
     ...(lastOutAt ? { lastOutAt } : {}),
     holderId: holder.id,
     replyHidden,
+    ...(replyHandled ? { replyHandled } : {}),
+    ...(noReplyRow ? { noReplyRow } : {}),
   };
 }
 
@@ -334,6 +349,8 @@ export function contactOn(sessionId: string, contact: BookingContact, holderName
     holderId: contact.holderId,
     holderName,
     replyHidden: contact.replyHidden,
+    ...(contact.replyHandled ? { replyHandled: true } : {}),
+    ...(contact.noReplyRow ? { noReplyRow: true } : {}),
   };
 }
 
@@ -341,10 +358,6 @@ export function contactOn(sessionId: string, contact: BookingContact, holderName
 
 // The asks that go once for the whole booking, after its last session.
 export const BOOKING_ASKS: readonly string[] = ["review-request", "referral-ask"];
-
-// The follow-up note a sent review request plans: the anniversary email.
-export const ANNIVERSARY_NOTE: string =
-  EMAIL_TEMPLATES.find((t) => t.id === "review-request")?.followUp?.note ?? "";
 
 // The session holds the anniversary email as its follow-up.
 export function holdsAnniversary(s: Pick<BookingSession, "followUpNote">): boolean {
@@ -595,6 +608,17 @@ export function bookingTodayOn(
   );
 }
 
+// Whether the date is this session's (isBooked in ./project-state), with its
+// booking's contract counted as Today counts it. A one-off has no `view`.
+export function bookedOn(
+  session: BookingSession & Pick<ContactSession, "todayDismissed">,
+  view: BookingView | null | undefined,
+  today: string,
+): boolean {
+  const booking = view ? bookingTodayOn(view.booking, view.sessions, today).get(session.id) : undefined;
+  return isBooked({ ...session, booking });
+}
+
 // Taking this session out leaves its booking without a contract: its other
 // sessions read this one's (the booking has no link of its own), and none
 // of them holds one to read instead.
@@ -683,9 +707,8 @@ export type BookingStepContext = {
     // the referral ask.
     asked: boolean;
     referred: boolean;
-    // This session holds the anniversary email; else the name of the
-    // session of the same booking that does, when one does.
-    anniversaryHere: boolean;
+    // The name of the session of the same booking that holds the anniversary
+    // email, when another one does and this one doesn't.
     anniversaryOn?: string;
   };
 };
@@ -706,8 +729,7 @@ export function bookingStepContext(session: BookingSession, view: BookingView): 
   const review = reviewSession(members, view.sent, day);
   const waiting = waitingOn(members, review);
   const asks = bookingAsks(session, view);
-  const anniversaryElsewhere = others.find(holdsAnniversary);
-  const here = holdsAnniversary(session);
+  const anniversaryElsewhere = holdsAnniversary(session) ? undefined : others.find(holdsAnniversary);
   const { money } = view.booking;
   const paper = bookingPaper(session, view);
   const includedIn = session.includedIn?.trim();
@@ -727,8 +749,7 @@ export function bookingStepContext(session: BookingSession, view: BookingView): 
       ...(waiting ? { waitingOn: nameOf(waiting) } : {}),
       asked: asks.has("review-request"),
       referred: asks.has("referral-ask"),
-      anniversaryHere: here,
-      ...(!here && anniversaryElsewhere ? { anniversaryOn: nameOf(anniversaryElsewhere) } : {}),
+      ...(anniversaryElsewhere ? { anniversaryOn: nameOf(anniversaryElsewhere) } : {}),
     },
   };
 }

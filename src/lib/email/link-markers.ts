@@ -67,7 +67,7 @@ export const LINK_TOKENS = {
 
 // The tokens a site sentence fills that hold the questionnaire's marker (or
 // its address), rather than words a client could have written.
-const SITE_LINE_TOKENS = new Set(["questionnaireNudge"]);
+const SITE_LINE_TOKENS = new Set(["questionnaireNudge", "questionnaireAsk"]);
 
 // Each link token with an address isSafeHref takes, in the order above,
 // under the key of the first token that holds its address: two tokens on

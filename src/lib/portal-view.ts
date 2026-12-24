@@ -51,7 +51,7 @@ import { studioAddresses } from "@/lib/email/email-helpers";
 import { shootStage, type StageProject } from "@/lib/client-status";
 import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { heldUntil } from "@/lib/email/send-effects";
-import { studioToday } from "@/lib/field-format";
+import { phoneLink, studioToday, type PhoneLink } from "@/lib/field-format";
 import {
   bookingLinks,
   planningCallFor,
@@ -238,6 +238,14 @@ export type SessionBooking = {
   links?: readonly StudioLink[];
 };
 
+// Julian's own number for the day (DAY_OF_PHONE), as its own part of the view:
+// asked for only while a second photographer's page is built, so no other
+// page's view ever holds it. None when it isn't set, or isn't a whole number.
+function dayOfPhone(): { dayOfPhone?: PhoneLink } {
+  const phone = phoneLink(process.env.DAY_OF_PHONE);
+  return phone ? { dayOfPhone: phone } : {};
+}
+
 // One project's own parts of the view, read by `reader` (none for a second
 // photographer): its words, its links with its form key, the date hold, the
 // payment line and the client's next step, from the page's context and the
@@ -297,6 +305,7 @@ export async function sessionViewProps(
     questionnaireUrl: links.questionnaireUrl,
     inquireUrl: links.inquireUrl,
     dayOfContact: settings.contactEmail,
+    ...(viewerRole === "collaborator" ? dayOfPhone() : {}),
   };
 }
 

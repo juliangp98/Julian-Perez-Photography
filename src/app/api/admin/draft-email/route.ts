@@ -48,6 +48,11 @@
 // session has other people on it. The project's add-ons go in once, with their
 // prices in words: in the template that lists them, else in the facts.
 //
+// Whether the date is free is checked with the other reads (readDateCheck).
+// Before they're booked the facts say it's free or already taken, never whose
+// project has it, and the guide's own lines about the date and its hold come
+// from the same check (src/lib/email/date-lines.ts).
+//
 // The outfit tips for the project's service (src/lib/what-to-wear.ts) go in
 // where they're needed and nowhere else: in the session prep email's guide,
 // or in the facts when the client's message is about clothes. With them comes
@@ -77,7 +82,10 @@ import { getClientFull, keepDraft } from "@/lib/clients";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
 import { filmName } from "@/lib/email/delivery-tokens";
 import { emailTokens } from "@/lib/email/email-tokens";
+import { bookedOn } from "@/lib/bookings";
 import { bookingOf, mailPeople } from "@/lib/bookings-store";
+import { readDateCheck } from "@/lib/date-check-store";
+import { dateLine, draftDateFact } from "@/lib/email/date-lines";
 import { holdsMoney } from "@/lib/booking-money";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { emailMoney, quotedAddOns, retainerFact } from "@/lib/email/money-tokens";
@@ -102,7 +110,7 @@ import { LINK_WORDS } from "@/lib/labels";
 import { planningCallFor, projectLinks, thankYouCalls, type ProjectLinks } from "@/lib/project-links";
 import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { heldUntil, holdUntilFor } from "@/lib/email/send-effects";
-import { formatHumanDate, studioToday } from "@/lib/field-format";
+import { eventDay, formatHumanDate, studioToday } from "@/lib/field-format";
 import { generateText, aiEnabled, aiModel } from "@/lib/ai/ai";
 import { buildVoiceSystemPrompt, cut, quoted } from "@/lib/ai/ai-voice";
 import { fitExtras, pickVoiceSamples, voiceSection, type RequestExtras } from "@/lib/ai/voice-samples";
@@ -361,8 +369,12 @@ export const POST = defineRoute({
     const origin = originOf(req);
     const today = studioToday();
     // On a booking's session, the booking, how the prompt names it (two or
-    // more sessions read), and what it holds of its own.
-    const view = record.bundleId ? await bookingOf(record, ROUTE) : null;
+    // more sessions read), and what it holds of its own; and whether the
+    // project's date is free.
+    const [view, date] = await Promise.all([
+      record.bundleId ? bookingOf(record, ROUTE) : null,
+      readDateCheck(record, ROUTE, today),
+    ]);
     const named = promptBooking(view, thread.sessions);
     const ofMoney = emailMoney(record, view, { pay: data.pay, today });
     // The templates that went out on this project alone, as its page reads them.
@@ -381,6 +393,7 @@ export const POST = defineRoute({
         sent,
         booking: view,
         pay: data.pay,
+        date,
       }),
       getSiteSettings(),
       record.serviceType ? getAnyService(record.serviceType) : undefined,
@@ -392,14 +405,14 @@ export const POST = defineRoute({
     // copy of them is the same, and a booking's payments and the add-ons to
     // whole lines.
     const hold = template
-      ? holdUntilFor(template, record, { today, holdDays: service?.holdDays })
+      ? holdUntilFor(template, record, { today, holdDays: service?.holdDays, date })
       : heldUntil(record, undefined, today)?.until;
     const values: Record<string, string | undefined> = {
       ...filled,
       packageInclusions: filled.packageInclusions && cut(filled.packageInclusions, CAP.inclusions),
       paymentSchedule: wholeLines(filled.paymentSchedule, CAP.schedule, "payment"),
       addOns: wholeLines(filled.addOns, CAP.addOns, "add-on"),
-      holdUntil: formatHumanDate(hold) || undefined,
+      dateLine: dateLine({ check: date }, hold),
     };
 
     // ── The links: a closed registry, by key ──
@@ -470,7 +483,13 @@ export const POST = defineRoute({
     if (turnaround) facts.push(turnaround);
     const retainer = retainerFact(ofMoney, tokens.retainerPercent);
     if (retainer) facts.push(`Retainer to book: ${retainer}`);
-    if (tokens.holdUntil) facts.push(`Date held for the client until: ${tokens.holdUntil}`);
+    const dateFact = draftDateFact({
+      check: date,
+      booked: bookedOn(record, view, today),
+      ahead: eventDay(record.eventDate) >= today,
+    });
+    if (dateFact) facts.push(dateFact);
+    if (hold && !date.blocks) facts.push(`Date held for the client until: ${formatHumanDate(hold)}`);
     // The outfit tips, where the template doesn't already say them. Before
     // the conversation starts, the client's last message is their inquiry.
     const listsTips = !!template?.body.includes("{{whatToWear}}") && !!tokens.whatToWear;

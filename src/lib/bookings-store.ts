@@ -398,8 +398,9 @@ export async function mailPeopleOf<P extends Pick<ProjectPeople, "client" | "par
 
 // What attachBookings reads of a row: its id and `bundle_id`, and for the
 // booking's last contact and its Today rows, its pair, status, when each side
-// last wrote, its marks, its documents and moves, the package that includes
-// it, and what names and orders it as a session.
+// last wrote, its marks, its documents and moves (with when each was made,
+// since a message from before a lead was closed waits for nobody), the
+// package that includes it, and what names and orders it as a session.
 export type BookingTagRecord = ContactSession &
   Pick<
     BookingSession,

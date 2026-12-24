@@ -14,10 +14,19 @@
 // moves the project on: its status, its next follow-up, the date hold
 // (applySendEffects in src/lib/email/apply-send.ts). The response says what
 // moved, a review request's anniversary email cleared from the booking's
-// other sessions included. A template for a booking's sessions alone
+// other sessions included, and `noHold` when no hold started because someone
+// else has the date. A template for a booking's sessions alone
 // (bookingOnly) is refused on a one-off with 422, and nothing goes; so is one
 // for the client alone (clientAlone) with a partner it'd reach or anyone in Cc,
 // or under the thread's subject.
+//
+// The recap, the quote and its follow-up say the date is theirs to take, so
+// the date is checked right before they go (readDateCheck): one whose text
+// still promises a date a booked or held wedding has is refused with 422 and
+// the reason (dateRefusal in src/lib/email/date-lines.ts), with the projects
+// on that date as `taken`. A clash that only warns, or a check that couldn't
+// be read, stops nothing, and neither is a retry of an email that already went
+// under its key checked again.
 //
 // `keep` names Cc addresses to save on the project once the email has gone,
 // each through savePeople (src/lib/email/people-change.ts) under its own key
@@ -65,7 +74,9 @@ import { normalizeEmail } from "@/lib/field-format";
 import { readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
 import { CC_MAX } from "@/lib/people-limits";
 import { mailPeople } from "@/lib/bookings-store";
+import { readDateCheck } from "@/lib/date-check-store";
 import { peopleRefusal, threadRecipients } from "@/lib/project-people";
+import { dateRefusal, quotesDate } from "@/lib/email/date-lines";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { clientAlone, CLIENT_ALONE_REFUSAL } from "@/lib/message-visibility";
 import { applySendEffects, bookingBeforeSend, bookingOnlyRefused } from "@/lib/email/apply-send";
@@ -217,6 +228,15 @@ export const POST = defineRoute({
     // subject went out already.
     const unfilled = unfilledParts(onThread ? text : `${own}\n${text}`);
     if (unfilled.length) return apiError(422, `Fill these in first: ${unfilled.join(", ")}.`);
+    // A quote never goes while it promises a date someone else has. One the
+    // thread already holds under this key went, so its retry isn't asked.
+    const went = !!idempotencyKey && !!thread?.rows.some((r) => r.idempotencyKey === idempotencyKey);
+    const date = quotesDate(templateId) && !went ? await readDateCheck(record, "admin/send-email") : undefined;
+    const refusal = date && dateRefusal(date, templateId, text);
+    if (refusal) {
+      const taken = date.on.map(({ id, name }) => ({ id, name }));
+      return NextResponse.json({ error: refusal, taken }, { status: 422 });
+    }
     let subject = onThread ? `Re: ${current}` : own;
 
     // What a booking welcome moves is read before it goes (apply-send.ts).
@@ -320,11 +340,21 @@ export const POST = defineRoute({
     // The email has gone either way; a project that couldn't be updated is
     // reported, not surfaced as a failed send.
     if (!template) return { ok: true, sent: true, id, subject, ...sentTo };
-    const { moved, notMoved } = await applySendEffects(record, template, {
+    const { moved, notMoved, noHold } = await applySendEffects(record, template, {
       note: `${template.name} sent`,
       route: "admin/send-email",
       before,
+      date,
     });
-    return { ok: true, sent: true, id, subject, ...sentTo, moved, ...(notMoved.length ? { notMoved } : {}) };
+    return {
+      ok: true,
+      sent: true,
+      id,
+      subject,
+      ...sentTo,
+      moved,
+      ...(notMoved.length ? { notMoved } : {}),
+      ...(noHold ? { noHold } : {}),
+    };
   },
 });

@@ -4,9 +4,11 @@
 // one block per project (groupTodayRows): the project's name once, then each
 // of its rows, which says why it's there, offers one thing to do, and can be
 // marked handled or snoozed. A follow-up row's "Mark handled" clears the follow-up
-// and its "Snooze" moves it, only while it's still the one shown; any other
-// row is marked on the project, so the same rule firing for something new
-// shows again. Posts to /api/admin/update and refreshes the board.
+// and its "Snooze" moves it, only while the stored one is still the one the
+// row came from: its stored day and note go with the change, since the day
+// shown can be a later one (src/lib/follow-up.ts). Any other row is marked on
+// the project, so the same rule firing for something new shows again. Posts
+// to /api/admin/update and refreshes the board.
 
 import { useState } from "react";
 import Link from "next/link";
@@ -29,7 +31,13 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
     const until = shiftDay(today, { days: SNOOZE_DAYS });
     const body =
       row.rule === "follow-up"
-        ? { followUp: { at: how === "handled" ? null : until, expect: row.due } }
+        ? {
+            followUp: {
+              at: how === "handled" ? null : until,
+              expect: row.followUp?.at,
+              expectNote: row.followUp?.note,
+            },
+          }
         : { dismiss: { key: row.key, ...(how === "snooze" ? { until } : {}) } };
     setBusy(`${row.projectId}|${row.key}`);
     setError("");

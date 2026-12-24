@@ -3,15 +3,16 @@
 // Questionnaire answers held for review on the project page's Overview,
 // above the project's own answers: they came without the project's link onto
 // a project that already had answers, so nothing of theirs was applied. The
-// panel says when they came, links their plan PDF, reads out the answers
-// (with the questionnaire they answer), and offers Accept and Discard, each
-// asked first (/api/admin/questionnaire/held, which echoes the set's time so
-// a newer set is never acted on by mistake). On a booking's session, "Answers
-// for" picks the session Accept puts them on: the holder, or another of the
-// booking's open sessions of their service (heldAnswerChoices in
-// src/lib/clients.ts). After one succeeds, both stay off until a different
-// set is shown. The line after an action sits below the panel and stays
-// mounted with no set held, so it outlasts the refresh that clears the
+// panel says when they came, lists which of the project's own details an
+// Accept changes, links their plan PDF, reads out the answers (with the
+// questionnaire they answer), and offers Accept and Discard, each asked first
+// (/api/admin/questionnaire/held, which echoes the set's time so a newer set
+// is never acted on by mistake). On a booking's session, "Answers for" picks
+// the session Accept puts them on: the holder, or another of the booking's
+// open sessions of their service (heldAnswerChoices in src/lib/clients.ts),
+// and the list is that session's. After one succeeds, both stay off until a
+// different set is shown. The line after an action sits below the panel and
+// stays mounted with no set held, so it outlasts the refresh that clears the
 // panel; a success moves focus to it.
 
 import { useEffect, useRef, useState } from "react";
@@ -38,6 +39,10 @@ export type HeldSet = {
   otherService?: string;
   // Their plan PDF, through the file route.
   pdf?: { name: string; href: string };
+  // A line for each of the project's own details an Accept here changes, none
+  // when it changes nothing (heldChangesOn in src/lib/form-key.ts). Each of
+  // `choices` has its own.
+  changes?: string[];
   // On a booking's session, where Accept may put them: the holder first,
   // then the booking's other open sessions of their service, and the one
   // picked to begin with (heldAnswerChoices). Absent when only the holder
@@ -67,6 +72,9 @@ const DONE = {
 const WITHOUT_PLAN = "A new plan PDF couldn't be made.";
 const FAILED = "Couldn't do that. Try again.";
 
+// What heads the list of the project's own details an Accept changes.
+const CHANGES = "Accept also changes:";
+
 // A session as "Answers for" lists it.
 const choiceLabel = (c: HeldChoice) => (c.answered ? `${c.name} (has answers)` : c.name);
 
@@ -89,6 +97,7 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
     setTarget(choices?.preselect ?? projectId);
   }
   const picked = choices?.choices.find((c) => c.id === target);
+  const changes = (picked ? picked.changes : held?.changes) ?? [];
   // Settled: the set shown is the one the last success acted on.
   const settled = !!held && done?.at === held.at;
 
@@ -155,6 +164,16 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
                 options={choices.choices.map((c) => ({ value: c.id, label: choiceLabel(c) }))}
                 disabled={busy !== null || settled}
               />
+            )}
+            {changes.length > 0 && (
+              <div className="text-sm">
+                <p>{CHANGES}</p>
+                <ul className="mt-1 space-y-1 text-muted">
+                  {changes.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
             )}
             {held.pdf && (
               <p className="text-sm">

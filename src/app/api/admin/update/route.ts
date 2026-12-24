@@ -108,7 +108,8 @@ import { isStudioAddress, PEOPLE_REFUSALS, projectPeople, type PeopleRecord } fr
 import { OWNER_DOCUMENT_TYPES, PAYMENT_METHODS, documentType } from "@/lib/labels";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
-import { RECAP_FOLLOW_UP_NOTE } from "@/lib/email/send-effects";
+import { RECAP_FOLLOW_UP_NOTE } from "@/lib/follow-up";
+import { followUpKey } from "@/lib/project-state";
 import { notedAsSent } from "@/lib/next-step";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { RICH_LIMITS, refusalMessage } from "@/lib/rich-text";
@@ -342,19 +343,22 @@ const schema = z.object({
     })
     .optional(),
   // The follow-up set, moved or (with a null day) cleared. `expect` names the
-  // follow-up the change was made against (null for none): it changes only
-  // while that one is still the project's.
+  // day of the follow-up the change was made against (null for none), and
+  // `expectNote` what that one was for: it changes only while that one is
+  // still the project's.
   followUp: z
     .object({
       at: calendarDay.nullable(),
       note: z.string().trim().max(200).optional(),
       expect: calendarDay.nullable().optional(),
+      expectNote: z.string().max(200).optional(),
     })
     .optional(),
   // A note added to the activity log.
   note: z.string().trim().min(1).max(2000).optional(),
   // A pipeline email the owner sent another way (Already sent on the next
   // step): noted in the log, and the project moved on as sending it would.
+  // On a date someone else has it starts no hold, and says so (`noHold`).
   sent: z.enum(TEMPLATE_IDS).optional(),
   // A Today row marked handled, or snoozed until a day.
   dismiss: z
@@ -480,12 +484,18 @@ export const POST = defineRoute({
       // An email for a booking's sessions is never noted on a one-off.
       if (await bookingOnlyRefused(record, template, ROUTE)) return apiError(422, BOOKING_REFUSAL.bookingOnly);
       const note = notedAsSent(template.name);
-      const { moved, notMoved } = await applySendEffects(record, template, { note, route: ROUTE });
+      const { moved, notMoved, noHold } = await applySendEffects(record, template, { note, route: ROUTE });
       if (!moved.status) await addNote(id, note);
-      return { ok: true, moved, ...(notMoved.length ? { notMoved } : {}) };
+      return { ok: true, moved, ...(notMoved.length ? { notMoved } : {}), ...(noHold ? { noHold } : {}) };
     }
-    if (followUp && !(await setFollowUp(id, followUp.at, followUp.note, followUp.expect))) {
-      return apiError(409, "That follow-up changed since this page loaded.");
+    if (followUp) {
+      const { at, note, expect, expectNote } = followUp;
+      // The day he set or moved it, for whether a message came before or after
+      // (src/lib/follow-up.ts). First, so a failure here has changed nothing.
+      if (at) await dismissToday(id, followUpKey(at), studioToday());
+      if (!(await setFollowUp(id, at, note, expect, expectNote))) {
+        return apiError(409, "That follow-up changed since this page loaded.");
+      }
     }
     if (dismiss) await dismissToday(id, dismiss.key, dismiss.until ?? "handled");
 
