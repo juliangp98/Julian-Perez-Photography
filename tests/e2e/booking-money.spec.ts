@@ -1550,6 +1550,37 @@ test.describe("the panel's contract and payments", () => {
     });
   });
 
+  test("the plan's Package says to set Solo Hybrid on the film session too, while it reads that and no session has it", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const photos = await newProject(adminRequest, "Money hybrid wedding");
+    const film = await newProject(adminRequest, "Money hybrid film", { email: photos.email, serviceType: "wedding-films" });
+    await newBooking(adminRequest, [photos, film], stamp("hybrid"));
+    await page.goto(details(film.id));
+    const form = panelOf(page).getByRole("form", { name: "Plan" });
+    const field = form.getByLabel("Package (optional)");
+    const line = form.getByText(
+      "Set Solo Hybrid on the film session too, so the hub waits for both the gallery and the film.",
+      { exact: true },
+    );
+    await expect(line).toHaveCount(0);
+    await field.fill("Silver");
+    await expect(line).toHaveCount(0);
+    await field.fill("Solo Hybrid");
+    await expect(line).toBeVisible();
+    // Said as the field's own help, and gone with the name.
+    await expect(field).toHaveAccessibleDescription(/^Set Solo Hybrid on the film session too/);
+    await field.fill("Solo");
+    await expect(line).toHaveCount(0);
+
+    // Set on a session, there's nothing left to say.
+    await patchProject(film.id, { package: "Solo Hybrid" });
+    await page.reload();
+    await field.fill("Solo Hybrid");
+    await expect(line).toHaveCount(0);
+  });
+
   test("how they'll pay: saved for every session, and saving Details on another session leaves it", async ({
     adminRequest,
     adminPage: page,

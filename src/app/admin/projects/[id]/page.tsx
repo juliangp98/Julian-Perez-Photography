@@ -9,6 +9,7 @@ import {
   STUDIO_TIME_ZONE,
   studioToday,
 } from "@/lib/field-format";
+import { owes } from "@/lib/deliveries";
 import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel, statusTitle } from "@/lib/labels";
 import { formatReferral } from "@/lib/referral";
 import Link from "next/link";
@@ -58,9 +59,10 @@ import { projectDisplayName, autoProjectName, sessionName, sessionNames } from "
 import { pricesFor } from "@/lib/price-history";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { getQuestionnaire } from "@/lib/questionnaires";
-import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
+import { emailTokens } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { paperLinks } from "@/lib/email/money-tokens";
+import { emailedDeliveries } from "@/lib/deliveries";
 import { heldUntil, planSendEffects, sendEffectsBooking, type SendEffectsPlan } from "@/lib/email/send-effects";
 import { getAnyService, getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
@@ -151,53 +153,15 @@ export default async function AdminProjectDetailPage({
   // The booking it's a session of, read whole: its row, every session in
   // session order and what each has been sent. None for a one-off.
   const view = record?.bundleId ? await bookingOf(record, ROUTE) : null;
-  // On a booking, what the next step and the checklist read of it, the
-  // sessions' names as the switcher and the panel give them, and whether the
-  // gallery email here asks for the review (only on the review session, as
-  // it stands once this session's gallery is out: galleryAsksReview).
+  // On a booking, what the next step and the checklist read of it, and the
+  // sessions' names as the switcher and the panel give them.
   const step = record && view ? bookingStepContext(record, view) : undefined;
   const names = view ? sessionNames(view.sessions) : new Map<string, string>();
   const nameOf = (s: ClientRecordFull) => names.get(s.id) ?? sessionName(s);
-  const reviewSession = record && view ? { reviewSession: galleryAsksReview(record, view) } : {};
 
   // Absolute origin for links inside prefilled emails (the client opens them
   // outside the app), and the fill context for the compose templates.
   const origin = (await requestOrigin()) ?? "";
-  // Two token sets: the keyed one for an email to the couple alone, and the
-  // unkeyed one Compose fills from while anyone is in Cc. On a booking, both
-  // read its own contract, payments and terms.
-  const [emailContext, unkeyedContext] = record
-    ? await Promise.all([
-        emailTokens(record, origin, { booking: view, pay, ...reviewSession }),
-        emailTokens(record, origin, { keyed: false, booking: view, pay, ...reviewSession }),
-      ])
-    : [{}, {}];
-  // What sending each template would do to this project today, for Compose to
-  // say before sending and to name the hold a quote starts. On a booking,
-  // an anniversary is planned from the booking's last date, and says which
-  // other session's it clears, and the booking welcome says which sessions
-  // move with this one.
-  const today = studioToday();
-  // The project's service, at the prices the project began under.
-  const catalogService = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
-  const service = record && catalogService && pricesFor(catalogService, record.createdAt);
-  const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
-  const sendPlans: Record<string, SendEffectsPlan> = record
-    ? Object.fromEntries(
-        EMAIL_TEMPLATES.map((t) => [
-          t.id,
-          planSendEffects(t, record, { today, holdDays: service?.holdDays, ...sendBooking }),
-        ]),
-      )
-    : {};
-  const runningHold = record ? heldUntil(record, undefined, today) : undefined;
-  // The saved AI results, and whether each was made from what the project
-  // holds now (the inquiry it assessed, the answers it briefed).
-  const savedTriage = record?.aiResults?.triage;
-  const triageCurrent = isCurrent(savedTriage, record?.inquiryMessage);
-  const savedBrief = record?.aiResults?.["shoot-brief"];
-  const briefCurrent = isCurrent(savedBrief, record?.questionnaireSnapshot);
-  const ai = aiEnabled();
   // The thread in full, with what was written as HTML: on a booking's
   // session, every session's rows whose pair is this one's, each judged by
   // its own session's people (listBookingMessages); on a one-off, its own.
@@ -213,6 +177,48 @@ export default async function AdminProjectDetailPage({
       ])
     : [null, null, null, null];
   const messages = read?.messages ?? [];
+  // This session's own rows, and the templates that have gone out on it (one
+  // whose email bounced or failed doesn't count), which the templates below
+  // are filled by and the next step reads.
+  const own = messages.filter((m) => m.projectId === record?.id);
+  const ownSent = sentTemplates(own.map(sentEmail), record?.statusHistory);
+  // Two token sets: the keyed one for an email to the couple alone, and the
+  // unkeyed one Compose fills from while anyone is in Cc. On a booking, both
+  // read its own contract, payments and terms.
+  const [emailContext, unkeyedContext] = record
+    ? await Promise.all([
+        emailTokens(record, origin, { sent: ownSent, booking: view, pay }),
+        emailTokens(record, origin, { keyed: false, sent: ownSent, booking: view, pay }),
+      ])
+    : [{}, {}];
+  // What sending each template would do to this project today, for Compose to
+  // say before sending and to name the hold a quote starts. A delivery's
+  // email counts the deliveries emailed before it. On a booking,
+  // an anniversary is planned from the booking's last date, and says which
+  // other session's it clears, and the booking welcome says which sessions
+  // move with this one.
+  const today = studioToday();
+  // The project's service, at the prices the project began under.
+  const catalogService = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
+  const service = record && catalogService && pricesFor(catalogService, record.createdAt);
+  const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
+  const emailed = emailedDeliveries(ownSent);
+  const sendPlans: Record<string, SendEffectsPlan> = record
+    ? Object.fromEntries(
+        EMAIL_TEMPLATES.map((t) => [
+          t.id,
+          planSendEffects(t, record, { today, holdDays: service?.holdDays, emailed, ...sendBooking }),
+        ]),
+      )
+    : {};
+  const runningHold = record ? heldUntil(record, undefined, today) : undefined;
+  // The saved AI results, and whether each was made from what the project
+  // holds now (the inquiry it assessed, the answers it briefed).
+  const savedTriage = record?.aiResults?.triage;
+  const triageCurrent = isCurrent(savedTriage, record?.inquiryMessage);
+  const savedBrief = record?.aiResults?.["shoot-brief"];
+  const briefCurrent = isCurrent(savedBrief, record?.questionnaireSnapshot);
+  const ai = aiEnabled();
   // The sessions the thread holds: this one, then, on a booking, the others
   // it read, in session order.
   const threadIds = record
@@ -294,8 +300,7 @@ export default async function AdminProjectDetailPage({
   // per session (each row by its session's people): when each side last
   // wrote. This session's own rows alone give when the couple's newest held
   // email came (as client_last_contact reads it), since held mail stays on
-  // its session, and the templates that have gone out on it (one whose
-  // email bounced or failed doesn't count).
+  // its session.
   const people = projectPeople(record ?? {});
   const rowPeople = read?.rowPeople ?? peopleBySession(record?.id ?? "", people);
   const first = clientFirst(people.client);
@@ -307,7 +312,6 @@ export default async function AdminProjectDetailPage({
     };
   };
   const { lastInAt, lastOutAt } = lastContact(record?.id ?? "");
-  const own = messages.filter((m) => m.projectId === record?.id);
   const held = own.filter((m) => heldFromClient(m, people)).at(-1);
   const lastHeldAt = held?.sentAt;
   // On a booking, its last contact across the sessions the thread reads, as
@@ -332,7 +336,6 @@ export default async function AdminProjectDetailPage({
   const heldFrom = held && people.partner && fromPartner(held, people) ? partnerFirst(people.partner) : undefined;
   // On a booking the review and referral asks are the booking's (bookingAsks);
   // every other template is this session's own.
-  const ownSent = sentTemplates(own.map(sentEmail), record?.statusHistory);
   const sent = record && view ? bookingAsks(record, view) : ownSent;
   const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
   const currentSubject = thread ? threadSubject(thread.rows, thread.rowPeople) : undefined;
@@ -823,6 +826,7 @@ export default async function AdminProjectDetailPage({
                   projectId={record.id}
                   documents={record.documents ?? []}
                   announceIds={announceIds}
+                  owes={owes(record)}
                   storeHost={blobStoreHost()}
                   {...(view ? { booking: { label: view.booking.label } } : {})}
                 />

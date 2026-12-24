@@ -11,7 +11,7 @@ import * as Sentry from "@sentry/nextjs";
 import { ownWords, type OwnWords, type Starts } from "@/lib/ai/own-words";
 import { readKeptDrafts } from "@/lib/clients";
 import { getSiteSettings } from "@/lib/content";
-import { EMAIL_TEMPLATES, QUESTIONNAIRE_LEAD, QUESTIONNAIRE_NUDGE } from "@/lib/email/email-pipeline";
+import { EMAIL_TEMPLATES, FILM_NEXT, QUESTIONNAIRE_LEAD, QUESTIONNAIRE_NUDGE } from "@/lib/email/email-pipeline";
 import { FOR_WHOLE_BOOKING, LINK_WORDS } from "@/lib/labels";
 import { settleOrThrow } from "@/lib/settle-within";
 
@@ -28,7 +28,7 @@ export type SentToMeasure = {
 
 // What the site itself writes into any template.
 const SITE_WORDS: Pick<Starts, "lines" | "linkWords"> = {
-  lines: [...Object.values(QUESTIONNAIRE_NUDGE), ...Object.values(QUESTIONNAIRE_LEAD), FOR_WHOLE_BOOKING],
+  lines: [...Object.values(QUESTIONNAIRE_NUDGE), ...Object.values(QUESTIONNAIRE_LEAD), FILM_NEXT, FOR_WHOLE_BOOKING],
   linkWords: Object.values(LINK_WORDS),
 };
 const ALL_TEMPLATES = EMAIL_TEMPLATES.map((t) => t.body);

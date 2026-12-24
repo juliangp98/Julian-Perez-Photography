@@ -48,7 +48,6 @@ import {
   GROUPED_TEMPLATES,
   STEER_MAX,
   fillTemplate,
-  unfilledParts,
   type EmailTemplate,
 } from "@/lib/email/email-pipeline";
 import { statusTitle } from "@/lib/labels";
@@ -65,7 +64,7 @@ import EmailListField from "@/components/ui/fields/EmailListField";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import { composeDraft, handoffPay } from "@/components/admin/compose-draft";
 import { COMPOSE_BODY_ID, useReplyAsk } from "@/components/admin/ComposeBar";
-import { parseRich, sameRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
+import { parseRich, sameRich, serializeRich, textOf, textToHtml, unfilledParts } from "@/lib/rich-text";
 import {
   linkRegistry,
   linkTokens,

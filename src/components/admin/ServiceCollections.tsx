@@ -14,7 +14,7 @@ function EarlierPrice({ year }: { year?: string }) {
 
 // A service's collections and booking terms: each package with its price and
 // what it includes, the add-ons and pricing note, the retainer, date hold and
-// gallery turnaround set in Studio, and the sample gallery. A project's Call
+// turnaround set in Studio, and the sample gallery. A project's Call
 // tab and the Content page's Collections tab show the same, the Call tab at the
 // prices the project began under (pricesFor in src/lib/price-history.ts), each
 // marked where it isn't today's.
@@ -23,7 +23,14 @@ export default function ServiceCollections({
 }: {
   service: Pick<
     ServiceCategory,
-    "packages" | "addOns" | "pricingNote" | "retainerPercent" | "holdDays" | "turnaroundDays" | "sampleGalleryUrl"
+    | "slug"
+    | "packages"
+    | "addOns"
+    | "pricingNote"
+    | "retainerPercent"
+    | "holdDays"
+    | "turnaroundDays"
+    | "sampleGalleryUrl"
   >;
 }) {
   const packages = service.packages ?? [];

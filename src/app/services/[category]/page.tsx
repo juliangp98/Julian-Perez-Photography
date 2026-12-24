@@ -11,6 +11,7 @@ import {
 } from "@/lib/content";
 import PackageCard from "@/components/marketing/PackageCard";
 import FeaturedReel from "@/components/marketing/FeaturedReel";
+import { featuredFilm } from "@/lib/film-view";
 import { renderInline } from "@/lib/inline";
 import { pageMetadata } from "@/lib/page-metadata";
 import { getQuestionnaire } from "@/lib/questionnaires";
@@ -166,7 +167,8 @@ export default async function ServiceCategoryPage({
       {(() => {
         // Featured reel + intro composition. Wedding-films populates a
         // `videos` array and one entry may be `featured: true`; photo
-        // services have no `videos` so the reel is omitted.
+        // services have no `videos` so the reel is omitted, as it is when
+        // no featured film can play.
         //
         // Layout rules:
         //   - Reel + intro present  → two-column grid on md+ (intro 3/5,
@@ -177,9 +179,7 @@ export default async function ServiceCategoryPage({
         //   - Reel only             → reel renders alone at full
         //     content width (rare; only if a service has zero intro
         //     paragraphs).
-        const featured = portfolio?.videos
-          ?.filter((v) => !v.hidden && v.featured)
-          .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))[0];
+        const featured = featuredFilm(portfolio?.videos);
         const hasIntro = s.intro && s.intro.length > 0;
         if (!featured && !hasIntro) return null;
 

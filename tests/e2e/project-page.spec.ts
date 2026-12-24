@@ -501,6 +501,189 @@ test("next step: one per stage, from the inquiry to the referral", () => {
   expect(next({ status: "complete" }, sent("referral-ask")).title).toBe("All done");
 });
 
+// What a project hands over is worked out from its service and its package
+// (src/lib/deliveries.ts): a gallery, a full film, or with Solo Hybrid both.
+const PHOTOS = { serviceType: "weddings", package: "Silver" };
+const FILM = { serviceType: "wedding-films", package: "Story Film" };
+const HYBRID = { serviceType: "wedding-films", package: "Solo Hybrid" };
+const SENT = {
+  highlights: "sneak-peek",
+  "highlight-film": "highlight-film",
+  gallery: "gallery-delivery",
+  film: "film-delivery",
+} as const;
+type Handed = keyof typeof SENT;
+// The step's title with these links on, added in this order, and the emails
+// about these kinds gone.
+const titleAt = (
+  p: Partial<NextStepProject>,
+  status: string,
+  on: readonly Handed[],
+  gone: readonly Handed[] = [],
+) => next({ ...p, status, documents: on.map((type) => own(type)) }, sent(...gone.map((kind) => SENT[kind]))).title;
+
+test("next step: a project that owes a film alone, from the highlight film to the review", () => {
+  const at = (on: Handed[], gone: Handed[] = []) => titleAt(FILM, "editing", on, gone);
+  expect(at([])).toBe("Add the highlight film, or the full film");
+  expect(next({ ...FILM, status: "editing" }).action).toEqual({ label: "Add a link", href: tab("links") });
+  expect(at(["highlight-film"])).toBe("Send the highlight film");
+  expect(next({ ...FILM, status: "editing", documents: [own("highlight-film")] }).action).toEqual({
+    label: "Write the email",
+    href: compose("highlight-film"),
+  });
+  expect(at(["highlight-film"], ["highlight-film"])).toBe("Add the full film");
+  // Sent with its link typed in, so none is on the project.
+  expect(at([], ["highlight-film"])).toBe("Add the full film");
+  // A newer highlight film needs no second email.
+  expect(at(["highlight-film", "highlight-film"], ["highlight-film"])).toBe("Add the full film");
+  // Skipped, or never sent: once the full film is on, nothing asks for it.
+  expect(at(["film"])).toBe("Send the full film");
+  expect(at(["highlight-film", "film"])).toBe("Send the full film");
+  expect(at(["film", "highlight-film"], ["film"])).toBe("Set the status to Delivered");
+  // Photo highlights on a film project.
+  expect(at(["highlights"])).toBe("Send the sneak peek");
+  expect(at(["highlights"], ["highlights"])).toBe("Add the highlight film, or the full film");
+
+  // Delivered: the film's email, the invoice, then the review, as a gallery.
+  const delivered = (docs: Record<string, string>[], ...ids: string[]) =>
+    next({ ...FILM, status: "delivered", documents: docs }, sent(...ids));
+  expect(delivered([own("film")])).toMatchObject({
+    title: "Send the full film",
+    action: { label: "Write the email", href: compose("film-delivery") },
+    // Noted as sent from the step, as any email that goes once.
+    once: "film-delivery",
+  });
+  expect(delivered([own("highlight-film"), own("film")]).title).toBe("Send the full film");
+  expect(delivered([own("film"), own("invoice", { dueAt: "2026-12-10" })], "film-delivery").title).toBe(
+    "Waiting on the final invoice",
+  );
+  expect(delivered([own("film")], "film-delivery").action?.href).toBe(compose("review-request"));
+  // Another full film added since asks for no second email.
+  expect(delivered([own("film"), own("film")], "film-delivery").action?.href).toBe(compose("review-request"));
+  // A client's own upload never stands in for Julian's.
+  expect(delivered([own("film", { uploadedBy: "client" })]).title).toBe("Add the full film");
+});
+
+test("next step: a Solo Hybrid waits for the gallery and the full film, each email in the order the links were added", () => {
+  const at = (on: Handed[], gone: Handed[] = []) => titleAt(HYBRID, "editing", on, gone);
+  expect(at([])).toBe("Add the highlights, the gallery or a film");
+  expect(at(["highlights"])).toBe("Send the sneak peek");
+  expect(at(["highlights"], ["highlights"])).toBe("Add the gallery or a film");
+  expect(at(["highlight-film"])).toBe("Send the highlight film");
+  expect(at(["highlight-film"], ["highlight-film"])).toBe("Add the highlights, the gallery or the full film");
+  // Both first looks: the one added first, then the other.
+  expect(at(["highlights", "highlight-film"])).toBe("Send the sneak peek");
+  expect(at(["highlight-film", "highlights"])).toBe("Send the highlight film");
+  expect(at(["highlights", "highlight-film"], ["highlights"])).toBe("Send the highlight film");
+  expect(at(["highlight-film", "highlights"], ["highlight-film"])).toBe("Send the sneak peek");
+  expect(at(["highlights", "highlight-film"], ["highlights", "highlight-film"])).toBe("Add the gallery or the full film");
+  // The gallery first.
+  expect(at(["gallery"])).toBe("Send the gallery");
+  expect(at(["gallery"], ["gallery"])).toBe("Add the highlight film, or the full film");
+  expect(at(["gallery", "highlight-film"], ["gallery"])).toBe("Send the highlight film");
+  expect(at(["gallery", "highlight-film"], ["gallery", "highlight-film"])).toBe("Add the full film");
+  // The full film first.
+  expect(at(["film"])).toBe("Send the full film");
+  expect(at(["film"], ["film"])).toBe("Add the highlights or the gallery");
+  expect(at(["film", "highlights"], ["film", "highlights"])).toBe("Add the gallery");
+  // One emailed with its address typed in, and no link of it on the project.
+  expect(at([], ["gallery"])).toBe("Add the highlight film, or the full film");
+  expect(at([], ["film"])).toBe("Add the highlights or the gallery");
+  expect(at(["film"], ["gallery"])).toBe("Send the full film");
+
+  // Both on moves it to Delivered: each email in the order added, then the review.
+  const delivered = (on: Handed[], gone: Handed[] = []) => titleAt(HYBRID, "delivered", on, gone);
+  expect(delivered(["gallery", "film"])).toBe("Send the gallery");
+  expect(delivered(["film", "gallery"])).toBe("Send the full film");
+  expect(delivered(["gallery", "film"], ["gallery"])).toBe("Send the full film");
+  expect(delivered(["film", "gallery"], ["film"])).toBe("Send the gallery");
+  expect(
+    next(
+      { ...HYBRID, status: "delivered", documents: [own("gallery"), own("film")] },
+      sent("gallery-delivery", "film-delivery"),
+    ).action?.href,
+  ).toBe(compose("review-request"));
+});
+
+test("next step: a photo project with a film added keeps its photo steps, and the film's email comes in its turn", () => {
+  const at = (on: Handed[], gone: Handed[] = []) => titleAt(PHOTOS, "editing", on, gone);
+  expect(at([])).toBe("Add the highlights or the gallery");
+  for (const look of ["highlight-film", "film"] as const) {
+    expect(at([look]), look).toBe(look === "film" ? "Send the full film" : "Send the highlight film");
+    expect(at([look], [look]), look).toBe("Add the highlights or the gallery");
+    expect(at([look, "highlights"], [look]), look).toBe("Send the sneak peek");
+    expect(at([look, "highlights"], [look, "highlights"]), look).toBe("Add the gallery");
+  }
+  // Delivered: the gallery and a full film not sent, in the order added.
+  const delivered = (on: Handed[], gone: Handed[] = []) => titleAt(PHOTOS, "delivered", on, gone);
+  expect(delivered(["gallery", "film"])).toBe("Send the gallery");
+  expect(delivered(["film", "gallery"])).toBe("Send the full film");
+  expect(delivered(["film", "gallery"], ["film"])).toBe("Send the gallery");
+  // A highlight film not sent by then has no step of its own, as highlights.
+  expect(delivered(["highlight-film", "gallery"], ["gallery"])).toBe("Ask for a review");
+  expect(delivered(["gallery", "highlight-film"], ["gallery"])).toBe("Ask for a review");
+  // A full film added late comes before the invoice, the review and the referral.
+  const late = [own("gallery"), own("invoice", { dueAt: "2026-12-10" }), own("film")];
+  expect(next({ ...PHOTOS, status: "delivered", documents: late }, sent("gallery-delivery")).title).toBe("Send the full film");
+  expect(next({ ...PHOTOS, status: "delivered", documents: late }, sent("gallery-delivery", "film-delivery")).title).toBe(
+    "Waiting on the final invoice",
+  );
+  expect(titleAt(PHOTOS, "complete", ["gallery", "film"], ["gallery"])).toBe("Send the full film");
+  expect(titleAt(PHOTOS, "complete", ["gallery", "film"], ["gallery", "film"])).toBe("Ask for a referral");
+});
+
+test("next step: a status set by hand wins, set forward or back, and a changed package is worked out again", () => {
+  // Delivered with one of the two on: the other is never asked for.
+  expect(titleAt(HYBRID, "delivered", ["gallery"], ["gallery"])).toBe("Ask for a review");
+  expect(titleAt(HYBRID, "delivered", ["film"], ["film"])).toBe("Ask for a review");
+  expect(titleAt(HYBRID, "delivered", ["film"])).toBe("Send the full film");
+  expect(titleAt(FILM, "delivered", ["gallery"])).toBe("Send the gallery");
+  // With neither on, what it owes, a first look left out.
+  expect(titleAt(PHOTOS, "delivered", [])).toBe("Add the gallery");
+  expect(titleAt(FILM, "delivered", ["highlight-film"])).toBe("Add the full film");
+  expect(titleAt(HYBRID, "delivered", ["highlights"])).toBe("Add the gallery or the full film");
+  // At Complete nothing missing is asked for: it may have gone outside the site.
+  for (const p of [PHOTOS, FILM, HYBRID]) {
+    expect(titleAt(p, "complete", []), p.package).toBe("Ask for a referral");
+    expect(titleAt(p, "complete", ["highlight-film"]), p.package).toBe("Ask for a referral");
+  }
+
+  // Back at Editing with everything out and sent, only the status is left. A
+  // highlight film added then is sent first.
+  expect(next({ ...PHOTOS, status: "editing", documents: [own("gallery")] }, sent("gallery-delivery"))).toEqual({
+    title: "Set the status to Delivered",
+  });
+  expect(titleAt(PHOTOS, "editing", ["highlights", "gallery"], ["gallery"])).toBe("Set the status to Delivered");
+  expect(titleAt(PHOTOS, "editing", ["gallery", "highlight-film"], ["gallery"])).toBe("Send the highlight film");
+  expect(titleAt(PHOTOS, "editing", ["gallery", "highlight-film"], ["gallery", "highlight-film"])).toBe(
+    "Set the status to Delivered",
+  );
+  // The package changed after the gallery went: Solo Hybrid still owes the
+  // film, and changed back, nothing.
+  expect(titleAt(HYBRID, "editing", ["gallery"], ["gallery"])).toBe("Add the highlight film, or the full film");
+  expect(titleAt({ ...HYBRID, serviceType: "weddings", package: "Silver" }, "editing", ["gallery"], ["gallery"])).toBe(
+    "Set the status to Delivered",
+  );
+});
+
+test("next step: the due line names what's missing", () => {
+  const detail = (p: Partial<NextStepProject>, on: Handed[], gone: Handed[] = []) =>
+    next(
+      { ...p, status: "editing", eventDate: "2026-10-02", documents: on.map((type) => own(type)) },
+      { ...sent(...gone.map((kind) => SENT[kind])), turnaroundDays: 60 },
+    ).detail;
+  const adding = "Adding a link emails no one.";
+  expect(detail(PHOTOS, [])).toBe(`The gallery is due December 1, 2026. ${adding}`);
+  expect(detail(FILM, [])).toBe(`The full film is due December 1, 2026. ${adding}`);
+  expect(detail(HYBRID, [])).toBe(`The gallery and full film are due December 1, 2026. ${adding}`);
+  expect(detail(HYBRID, ["gallery"], ["gallery"])).toBe(`The full film is due December 1, 2026. ${adding}`);
+  expect(detail(HYBRID, [], ["film"])).toBe(`The gallery is due December 1, 2026. ${adding}`);
+  // On a first look's email too, and gone with nothing left to come.
+  expect(detail(FILM, ["highlight-film"])).toBe("The full film is due December 1, 2026.");
+  expect(detail(HYBRID, ["highlights"])).toBe("The gallery and full film are due December 1, 2026.");
+  expect(detail(PHOTOS, ["gallery", "highlight-film"], ["gallery"])).toBeUndefined();
+});
+
 test("next step: a closed project, a missing email, then an unanswered client come first", () => {
   const wrote = { lastInAt: "2026-11-23T15:00:00Z", lastOutAt: "2026-11-20T15:00:00Z" };
   expect(next({ status: "proposal-sent", ...wrote })).toEqual({
@@ -866,7 +1049,7 @@ test("a proposal is optional on the page: the Quote card names its link only whe
   const links = page.locator("#links");
   await expect(
     links.getByText(
-      "Nothing here yet. Add the contract, invoice, highlights or gallery link below and the client finds it in their portal.",
+      "Nothing here yet. Add the contract, invoice, highlights, gallery or film link below and the client finds it in their portal.",
     ),
   ).toBeVisible();
   const kind = links.getByLabel("Kind");
@@ -1178,6 +1361,59 @@ test("overview: a checklist toward the shoot, then toward delivery, and a closed
   await page.reload();
   await expect(page.getByText("Closed at Reserving your date", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Toward the shoot" })).toBeVisible();
+});
+
+test("overview: toward delivery, the gallery and the full film are each ticked where the project owes one or has one on it", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "overview films", { serviceType: "wedding-films" });
+  const ticks = page.getByRole("heading", { name: "Toward delivery" }).locator("xpath=..").getByRole("listitem");
+  // The ticks above the invoices and the review, with these links on.
+  const reads = async (columns: Record<string, unknown>, on: string[], expected: string[]) => {
+    await patchProject(p.id, {
+      status: "editing",
+      ...columns,
+      documents: on.map((type) => ({
+        id: type,
+        type,
+        label: type,
+        url: `https://links.example.com/${type}`,
+        uploadedBy: "julian",
+      })),
+    });
+    await page.goto(p.page);
+    await expect(ticks).toHaveCount(expected.length + 2);
+    for (const [i, words] of expected.entries()) await expect(ticks.nth(i)).toContainText(words);
+    await expect(ticks.nth(expected.length)).toContainText("Invoices");
+    await expect(ticks.last()).toContainText("Review asked for");
+  };
+  const photos = ["Highlights added: not yet", "Gallery added: not yet", "Gallery email sent: not yet"];
+
+  // A film alone, then with a gallery added to it.
+  const film = { package: "Story Film" };
+  await reads(film, [], ["Highlight film added: not yet", "Full film added: not yet", "Full film email sent: not yet"]);
+  await reads(film, ["highlight-film", "gallery"], [
+    "Highlights added: not yet",
+    "Highlight film added: done",
+    "Gallery added: done",
+    "Gallery email sent: not yet",
+    "Full film added: not yet",
+    "Full film email sent: not yet",
+  ]);
+  // A Solo Hybrid owes both from the start.
+  await reads({ package: "Solo Hybrid" }, ["highlights"], [
+    "Highlights added: done",
+    "Highlight film added: not yet",
+    "Gallery added: not yet",
+    "Gallery email sent: not yet",
+    "Full film added: not yet",
+    "Full film email sent: not yet",
+  ]);
+  // Photos alone list no film, until one is added to them.
+  await reads({ service_type: "weddings", package: "Silver" }, [], photos);
+  await reads({}, ["highlight-film"], [photos[0], "Highlight film added: done", ...photos.slice(1)]);
 });
 
 // Questionnaire answers that came without the project's link onto a project

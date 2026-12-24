@@ -27,13 +27,29 @@
 //     listings, sitemap, and static-param generation without deleting.
 
 import { defineField, defineType } from "sanity";
+import {
+  fileProblem,
+  linkProblem,
+  pictureWarning,
+  youtubeProblem,
+  type FilmDraft,
+} from "../../src/lib/film-view";
+
+// The film a field belongs to, for a rule that reads its other fields.
+const filmOf = ({ parent }: { parent?: unknown }) =>
+  parent as FilmDraft | undefined;
 
 // Per-video entry used inside `portfolioCategory.videos[]`. Mirrors the
 // `VideoEntry` TS type. The `sourceKind` radio drives conditional visibility
-// of the YouTube vs. blob URL fields so Studio editors only see the
-// relevant input. The runtime query (src/sanity/queries.ts) collapses
-// `sourceKind` + `youtubeId` / `blobUrl` back into a discriminated `source`
-// object that matches the TS shape.
+// of the YouTube, blob URL and link fields so Studio editors only see the
+// relevant input. The runtime query (src/sanity/queries.ts) hands the plain
+// fields over and `filmSource` (src/lib/film-view.ts) builds the
+// discriminated `source` object that matches the TS shape. The same file
+// holds each check's rule and words: an error for a film that can never play,
+// since one stops the whole portfolio being published, and a warning for the
+// rest. Studio runs the checks of hidden fields too, so each speaks only when
+// its own source is chosen, and the link is a plain string with its own check
+// rather than Studio's `url` type, whose check would run regardless.
 export const videoEntry = defineType({
   name: "videoEntry",
   title: "Video Entry",
@@ -50,7 +66,8 @@ export const videoEntry = defineType({
       name: "title",
       type: "string",
       validation: (r) => r.required(),
-      description: "Couple's names or film title — e.g., 'Sarah & Marco'.",
+      description:
+        "Couple's names or film title, or both with a | between them: 'A Day in June | Sarah & Marco'.",
     }),
     defineField({
       name: "date",
@@ -76,31 +93,53 @@ export const videoEntry = defineType({
         list: [
           { title: "YouTube", value: "youtube" },
           { title: "Self-hosted (Vercel Blob)", value: "blob" },
+          { title: "A link (opens in a new tab)", value: "link" },
         ],
         layout: "radio",
       },
       validation: (r) => r.required(),
       initialValue: "youtube",
       description:
-        "YouTube for unblocked tracks; Self-hosted for music-blocked films. Self-hosted videos upload via `npm run upload-video` — paste the printed URL into the Blob URL field below.",
+        "YouTube plays on the page. A link opens the film in a new tab, wherever it lives. Self-hosted is a video file in a public Blob store: `npm run upload-video` prints the address for the Blob URL field below.",
     }),
     defineField({
       name: "youtubeId",
       type: "string",
       description:
         "Either the bare 11-character video ID (e.g. 'dQw4w9WgXcQ') or a full YouTube URL (watch, share, embed, or shorts) — the renderer extracts the ID automatically. The video must be Public or Unlisted; Private videos can't be embedded.",
-      hidden: ({ parent }) =>
-        (parent as { sourceKind?: string } | undefined)?.sourceKind !==
-        "youtube",
+      hidden: (context) => filmOf(context)?.sourceKind !== "youtube",
+      validation: (r) =>
+        r.custom((_, context) => youtubeProblem(filmOf(context)) ?? true),
     }),
     defineField({
       name: "blobUrl",
-      type: "url",
+      // Not a url type: its own check runs while the field is hidden too.
+      type: "string",
       description:
         "Vercel Blob URL printed by `npm run upload-video <path>`, from a public Blob store (the site's own store is private, so a film can't play from it). Should start with https://...public.blob.vercel-storage.com.",
-      hidden: ({ parent }) =>
-        (parent as { sourceKind?: string } | undefined)?.sourceKind !==
-        "blob",
+      hidden: (context) => filmOf(context)?.sourceKind !== "blob",
+      validation: (r) =>
+        r.custom((_, context) => fileProblem(filmOf(context)) ?? true),
+    }),
+    defineField({
+      name: "linkUrl",
+      title: "Link to the film",
+      type: "string",
+      description:
+        "The full address of the page the film plays on. Open it signed out first, to make sure anyone can watch it.",
+      hidden: (context) => filmOf(context)?.sourceKind !== "link",
+      validation: (r) =>
+        r.custom((_, context) => linkProblem(filmOf(context)) ?? true),
+    }),
+    defineField({
+      name: "poster",
+      type: "image",
+      description:
+        "A still from the film, wide (16:9). It's used first, for any kind of film. Without one, the thumbnail path below is used, then YouTube's own picture.",
+      validation: (r) =>
+        r
+          .custom((_, context) => pictureWarning(filmOf(context)) ?? true)
+          .warning(),
     }),
     defineField({
       name: "thumbnail",
@@ -119,7 +158,7 @@ export const videoEntry = defineType({
       type: "boolean",
       initialValue: false,
       description:
-        "Pin to the top of the page as the hero tile. If multiple entries are featured, the most recent date wins.",
+        "Pin to the top of the page as the hero tile. If more than one is featured, the lowest order number leads, then the most recent date.",
     }),
     defineField({
       name: "hidden",

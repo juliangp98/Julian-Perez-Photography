@@ -40,6 +40,8 @@ import {
   type BookingView,
 } from "../../src/lib/bookings";
 import { CLIENT_STATUS_CLIENT_LABEL, stageLine } from "../../src/lib/client-status";
+import { DELIVERIES } from "../../src/lib/deliveries";
+import { deliveryAsksReview } from "../../src/lib/email/delivery-tokens";
 import { EMAIL_TEMPLATES } from "../../src/lib/email/email-pipeline";
 import {
   anniversaryClearedLine,
@@ -542,6 +544,120 @@ test("the review steps on a booking: one review session asks, the others wait on
     w: { "review-request": "2027-07-20" },
   });
   expect(stepOn(view, "w", AFTER).title).toBe("All done");
+});
+
+test("a film session and a photo session: the review waits until both are out, whichever goes first, and the last in order asks", () => {
+  // The same day, so they sort as made: the photos first, then the film.
+  const SHOOT = "2027-06-12";
+  const FILM_LINK = { type: "film", uploadedBy: "julian" };
+  const LOOK = { type: "highlight-film", uploadedBy: "julian" };
+  const FILM_SENT = { "film-delivery": "2027-07-05" };
+  const film = (over: Partial<BookingSession> = {}) =>
+    session("f", { serviceType: "wedding-films", package: "Story Film", eventDate: SHOOT, createdAt: noon("2026-06-02"), ...over });
+  const photos = (over: Partial<BookingSession> = {}) =>
+    session("w", { ...WEDDING, eventDate: SHOOT, package: "Silver", ...over });
+  const FILM_NAME = sessionName(film());
+  const after = (name: string) => ({ title: `The review comes after ${name}`, detail: "Set this one to Complete." });
+
+  // The full film first: its email, then it waits on the photos, whose steps
+  // are the ones they'd have on their own.
+  const filmOut = { status: "delivered", documents: [FILM_LINK] };
+  let view = viewOf([photos({ status: "editing" }), film(filmOut)]);
+  expect(stepOn(view, "f", AFTER).title).toBe("Send the full film");
+  view = viewOf([photos({ status: "editing" }), film(filmOut)], { f: FILM_SENT });
+  expect(stepOn(view, "f", AFTER)).toEqual(after(WEDDING_NAME));
+  expect(stepOn(view, "w", AFTER).title).toBe("Add the highlights or the gallery");
+
+  // The gallery first, the other way round.
+  view = viewOf([photos(DELIVERED), film({ status: "editing" })]);
+  expect(stepOn(view, "w", AFTER).title).toBe("Send the gallery");
+  view = viewOf([photos(DELIVERED), film({ status: "editing" })], { w: GALLERY_SENT });
+  expect(stepOn(view, "w", AFTER)).toEqual(after(FILM_NAME));
+  expect(stepOn(view, "f", AFTER).title).toBe("Add the highlight film, or the full film");
+  // A highlight film alone doesn't bring the review any closer.
+  view = viewOf([photos(DELIVERED), film({ status: "editing", documents: [LOOK] })], {
+    w: GALLERY_SENT,
+    f: { "highlight-film": "2027-07-03" },
+  });
+  expect(stepOn(view, "f", AFTER).title).toBe("Add the full film");
+  expect(stepOn(view, "w", AFTER)).toEqual(after(FILM_NAME));
+
+  // Both out: the last in order asks, and the other comes after it.
+  view = viewOf([photos(DELIVERED), film(filmOut)], { w: GALLERY_SENT, f: FILM_SENT });
+  expect(stepOn(view, "f", AFTER)).toMatchObject({ title: "Ask for a review", once: "review-request" });
+  expect(stepOn(view, "w", AFTER)).toEqual(after(FILM_NAME));
+
+  // The film session called off no longer holds the review back.
+  for (const status of ["lost", "archived", "declined"]) {
+    view = viewOf([photos(DELIVERED), film({ status })], { w: GALLERY_SENT });
+    expect(stepOn(view, "w", AFTER).title, status).toBe("Ask for a review");
+  }
+});
+
+test("a Solo Hybrid session holds its booking's review until both are out, and set on the booking alone it changes no session", () => {
+  const film = { serviceType: "wedding-films", eventDate: "2027-06-12" };
+  const e = session("e", { ...ENGAGEMENT, ...DELIVERED });
+  // Its gallery out, the session stays in Editing: its own steps go on, and
+  // the engagement waits.
+  const f = session("f", { ...film, package: "Solo Hybrid", status: "editing", documents: [GALLERY] });
+  let view = viewOf([e, f], { e: GALLERY_SENT, f: GALLERY_SENT });
+  expect(stepOn(view, "f", AFTER).title).toBe("Add the highlight film, or the full film");
+  expect(stepOn(view, "e", AFTER).title).toBe(`The review comes after ${sessionName(f)}`);
+  // Its full film out too, it asks for the review, last in order.
+  const out = { ...f, status: "delivered", documents: [GALLERY, { type: "film", uploadedBy: "julian" }] };
+  view = viewOf([e, out], { e: GALLERY_SENT, f: { ...GALLERY_SENT, "film-delivery": "2027-07-05" } });
+  expect(stepOn(view, "f", AFTER).title).toBe("Ask for a review");
+  // The package on the booking and not on the session: the session owes a
+  // film alone, and waits for no gallery.
+  const alone = (over: Partial<BookingSession>) =>
+    session("f", { ...film, status: "editing", documents: [{ type: "film", uploadedBy: "julian" }], ...over });
+  const titled = (over: Partial<BookingSession>) => {
+    const made = viewOf([e, alone(over)], { e: GALLERY_SENT, f: { "film-delivery": "2027-07-05" } });
+    const booking = { ...made.booking, money: { payments: [], packageName: "Solo Hybrid" } };
+    return stepOn({ ...made, booking }, "f", AFTER).title;
+  };
+  expect(titled({})).toBe("Set the status to Delivered");
+  expect(titled({ package: "Solo Hybrid" })).toBe("Add the highlights or the gallery");
+});
+
+test("the review paragraph on a film and a photo session: only the last session's own email has it, and neither does when that one went out first", () => {
+  const FILM_LINK = { type: "film", uploadedBy: "julian" };
+  const FILM_SENT = { "film-delivery": "2027-07-05" };
+  // The same day, so they sort as made: the photos first, the film last.
+  const photos = (over: Partial<BookingSession> = {}) => session("w", { ...WEDDING, status: "editing", package: "Silver", ...over });
+  const film = (over: Partial<BookingSession> = {}) =>
+    session("f", { serviceType: "wedding-films", package: "Story Film", eventDate: "2027-06-12", createdAt: noon("2026-06-02"), status: "editing", ...over });
+  // The delivery emails that ask on one session, as each finds the booking.
+  const asking = (view: BookingView, id: string) => {
+    const s = view.sessions.find((x) => x.id === id)!;
+    return DELIVERIES.filter((kind) => deliveryAsksReview(kind, s, view.sent.get(id)!, view));
+  };
+  const both = (view: BookingView) => ({ w: asking(view, "w"), f: asking(view, "f") });
+
+  // The gallery out first: its email leaves the ask to the film's.
+  expect(both(viewOf([photos({ documents: [GALLERY] }), film()]))).toEqual({ w: [], f: [] });
+  let view = viewOf([photos(DELIVERED), film({ documents: [FILM_LINK] })], { w: GALLERY_SENT });
+  expect(both(view)).toEqual({ w: [], f: ["film"] });
+
+  // The film out first, last in order: neither email asks, and the review
+  // request does on its own.
+  view = viewOf([photos({ documents: [GALLERY] }), film({ documents: [FILM_LINK] })]);
+  expect(both(view)).toEqual({ w: [], f: [] });
+  view = viewOf([photos({ documents: [GALLERY] }), film({ status: "delivered", documents: [FILM_LINK] })], { f: FILM_SENT });
+  expect(both(view)).toEqual({ w: [], f: [] });
+  view = viewOf([photos(DELIVERED), film({ status: "delivered", documents: [FILM_LINK] })], { w: GALLERY_SENT, f: FILM_SENT });
+  expect(stepOn(view, "f", AFTER).title).toBe("Ask for a review");
+
+  // With the film session called off, the gallery's email asks again.
+  expect(asking(viewOf([photos(), film({ status: "lost" })]), "w")).toEqual(["gallery"]);
+  // Asked already from either session, neither email asks again.
+  for (const id of ["w", "f"]) {
+    view = viewOf([photos({ status: "delivered" }), film({ status: "delivered" })], { [id]: { "review-request": "2027-07-20" } });
+    expect(both(view), id).toEqual({ w: [], f: [] });
+  }
+  // A last session that owes both has two emails, so neither asks.
+  const hybrid = film({ package: "Solo Hybrid", documents: [GALLERY, FILM_LINK] });
+  expect(both(viewOf([photos(DELIVERED), hybrid], { w: GALLERY_SENT }))).toEqual({ w: [], f: [] });
 });
 
 test("an ask from before the booking doesn't count; one noted as sent after the booking does", () => {

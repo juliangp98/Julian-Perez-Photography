@@ -1,5 +1,6 @@
 // A single featured video as a 16:9 hero tile that opens in a lightbox, used
-// at the top of /services/wedding-films. Playback matches VideoGallery.
+// at the top of /services/wedding-films. Playback matches VideoGallery, and a
+// film that is a link opens in a new tab, as it does there.
 
 "use client";
 
@@ -12,37 +13,17 @@ import Fullscreen from "yet-another-react-lightbox/plugins/fullscreen";
 import Video from "yet-another-react-lightbox/plugins/video";
 import "yet-another-react-lightbox/styles.css";
 import "yet-another-react-lightbox/plugins/counter.css";
+import FilmTile from "@/components/marketing/FilmTile";
 import ImageScrim from "@/components/ui/ImageScrim";
-import type { VideoEntry } from "@/lib/types";
+import { filmPicture, filmSlides, filmYear, type ShownFilm } from "@/lib/film-view";
 
 type Props = {
-  video: VideoEntry;
+  video: ShownFilm;
   // The portfolio slug this video lives under, for the "View all"
   // cross-link below the hero. Optional — omitting it hides the link.
   portfolioSlug?: string;
   portfolioTitle?: string;
 };
-
-// Tolerant parser for YouTube IDs. Accepts a bare 11-char ID or any of
-// the common pasted URL forms (watch, share, embed, shorts) and
-// returns just the ID. Falls through unchanged when no pattern matches
-// so a malformed value still surfaces visibly.
-function normalizeYouTubeId(input: string): string {
-  if (/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
-  const shortMatch = input.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
-  if (shortMatch) return shortMatch[1];
-  const watchMatch = input.match(/[?&]v=([A-Za-z0-9_-]{11})/);
-  if (watchMatch) return watchMatch[1];
-  const pathMatch = input.match(
-    /youtube\.com\/(?:embed|shorts|v)\/([A-Za-z0-9_-]{11})/,
-  );
-  if (pathMatch) return pathMatch[1];
-  return input;
-}
-
-function youtubeThumbnail(videoId: string): string {
-  return `https://i.ytimg.com/vi/${normalizeYouTubeId(videoId)}/maxresdefault.jpg`;
-}
 
 export default function FeaturedReel({
   video,
@@ -51,33 +32,14 @@ export default function FeaturedReel({
 }: Props) {
   const [open, setOpen] = useState(false);
 
-  const thumbSrc =
-    video.thumbnail ??
-    (video.source.kind === "youtube"
-      ? youtubeThumbnail(video.source.videoId)
-      : null);
-
-  const slide =
-    video.source.kind === "youtube"
-      ? {
-          type: "youtube" as const,
-          videoId: normalizeYouTubeId(video.source.videoId),
-          title: video.title,
-        }
-      : {
-          type: "video" as const,
-          sources: [{ src: video.source.url, type: "video/mp4" }],
-          title: video.title,
-        };
+  const thumbSrc = filmPicture(video);
 
   return (
     <div>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        className="group relative block w-full overflow-hidden rounded-lg bg-border/40 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
-        style={{ aspectRatio: "16 / 9" }}
-        aria-label={`Play featured film: ${video.title}`}
+      <FilmTile
+        film={video}
+        onPlay={() => setOpen(true)}
+        playLabel={`Play featured film: ${video.title}`}
       >
         {thumbSrc ? (
           <Image
@@ -120,13 +82,13 @@ export default function FeaturedReel({
           </div>
           {(video.venue || video.date) && (
             <div className="mt-1 text-[10px] sm:text-xs uppercase tracking-[0.16em] text-white/80 line-clamp-1">
-              {[video.venue, video.date ? new Date(video.date).getFullYear() : null]
+              {[video.venue, filmYear(video.date)]
                 .filter(Boolean)
                 .join(" · ")}
             </div>
           )}
         </div>
-      </button>
+      </FilmTile>
 
       {portfolioSlug && (
         <div className="mt-3 flex justify-end">
@@ -143,7 +105,7 @@ export default function FeaturedReel({
         open={open}
         close={() => setOpen(false)}
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        slides={[slide as any]}
+        slides={filmSlides([video]) as any}
         plugins={[Video, Counter, Fullscreen]}
         animation={{ fade: 250 }}
         carousel={{ finite: true }}

@@ -53,7 +53,7 @@ export const buildConciergeContext = cache(async (): Promise<string> => {
   lines.push(`CONTACT EMAIL: ${settings.contactEmail}.`);
   lines.push(`PAYMENT: ${settings.paymentPreferences}`);
   lines.push(
-    "PHOTO DELIVERY: final images arrive in a private online gallery (Pic-Time) with a print release. Delivery time depends on the service (a service's gallery turnaround is listed with it when set), with a sneak peek sooner on many sessions.",
+    "PHOTO DELIVERY: final images arrive in a private online gallery (Pic-Time) with a print release. Delivery time depends on the service (a service's turnaround is listed with it when set), with a sneak peek sooner on many sessions.",
   );
   if (about?.bio?.length) {
     // A brief intro, not the full bio: the concierge books sessions; it

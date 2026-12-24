@@ -25,7 +25,7 @@ import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
 import { portfolioLines, services, turnaroundLine } from "../../src/lib/services-data";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
-import { EMAIL_TEMPLATES, fillTemplate } from "../../src/lib/email/email-pipeline";
+import { EMAIL_TEMPLATES, FILM_NEXT, fillTemplate } from "../../src/lib/email/email-pipeline";
 import { GMAIL_AUTOMATIC_DETAIL } from "../../src/lib/email/gmail-match";
 import { linkNode, serializeRich } from "../../src/lib/rich-text";
 import { cutMarked, linkRegistry, markLinks, registerOwnLinks, resolveDraft, type OwnLinks } from "../../src/lib/email/link-markers";
@@ -57,7 +57,9 @@ import { SURPRISE_TIP, outfitLine } from "../../src/lib/what-to-wear";
 // back as cleaned HTML (`bodyHtml`) with its text (`body`): each offered
 // marker a named link, a capital where a line, a sentence or the subject
 // starts, and anything else ("[[unknown]]", an address it wasn't given)
-// "[link]", which Compose won't send.
+// "[link]", which Compose won't send. A project's films are markers too: the
+// highlight film and a single full film by their kind, several full films each
+// by its name.
 //
 // On a booking's session the conversation is the booking's one conversation,
 // each line naming its session, while the inquiry's wait and a held email
@@ -233,6 +235,8 @@ test("draft-email: the portfolio a draft may link, and the service's turnaround"
     `a: ${SITE_URL}/portfolio/a`,
   ]);
   expect(turnaroundLine({ turnaroundDays: 42 })).toBe("Gallery turnaround: 42 days after the shoot.");
+  expect(turnaroundLine({ slug: "weddings", turnaroundDays: 42 })).toBe("Gallery turnaround: 42 days after the shoot.");
+  expect(turnaroundLine({ slug: "wedding-films", turnaroundDays: 60 })).toBe("Film turnaround: 60 days after the shoot.");
   expect(turnaroundLine({ turnaroundDays: 0 })).toBeUndefined();
   expect(turnaroundLine(undefined)).toBeUndefined();
 });
@@ -544,6 +548,105 @@ test.describe("with the test store", () => {
     for (const s of ["REFERRAL-SENTINEL", "e2e-q-contact@example.com", "555-0177", "not back yet"]) {
       expect(prompt).not.toContain(s);
     }
+  });
+
+  test("one highlight film and one full film reach the model by their words, never their addresses, and the draft links each", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft films", { serviceType: "wedding-films" });
+    const at = (name: string) => `https://films.example.com/${p.id}/${name}`;
+    const film = (type: string, url: string) => ({ id: `${type}-${url}`, type, label: "Whole day", url, uploadedBy: "julian" });
+    await patchProject(p.id, {
+      status: "shot",
+      package: "Story Film",
+      documents: [film("highlight-film", at("first-cut")), film("highlight-film", at("look"))],
+    });
+    // An email that already gave one of their addresses, in the conversation
+    // the model reads.
+    await addMessage(p.id, { direction: "out", body: `A first look: ${at("first-cut")}`, subject: "A first look" });
+
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: ["Subject: Your highlight film\n\nHi,\n\nWatch it here:\n[[highlight-film]]\n\nJulian"] });
+    const look = await ask(request, { projectId: p.id, templateId: "highlight-film" });
+    expect(look.bodyHtml).toBe(
+      `<p>Hi,</p><p>Watch it here:<br>${anchor(at("look"), capital(LINK_WORDS["highlight-film"]))}</p><p>Julian</p>`,
+    );
+    const [first] = await promptsSince(fakes, since);
+    expect(first).toContain("watch it here:\n[[highlight-film]]\n");
+    expect(count(first, `- [[highlight-film]] reads "${LINK_WORDS["highlight-film"]}"`)).toBe(1);
+    // The full film is still to come, and the WeTransfer link is Julian's to
+    // add, so both blanks reach the model as they are.
+    expect(first).toContain(FILM_NEXT);
+    expect(first).toContain("[last day of the WeTransfer link]");
+    expect(first).toContain("[WeTransfer link]");
+    expect(first).not.toContain("[[film]]");
+
+    // The full film added: its own email, and any other may link both.
+    await patchProject(p.id, {
+      documents: [film("highlight-film", at("look")), film("film", at("day"))],
+    });
+    const again = (await fakes.calls("ai")).length;
+    await fakes.script({
+      replies: ["Subject: [[film]]\n\nHi,\n\nIt's all in [[film]], after [[highlight-film]].\n\nHere it is until [last day of the WeTransfer link]:\n[WeTransfer link]\n\nJulian"],
+    });
+    const full = await ask(request, { projectId: p.id, templateId: "film-delivery" });
+    expect(full.subject).toBe(capital(LINK_WORDS.film));
+    expect(full.bodyHtml).toContain(
+      `<p>It's all in ${anchor(at("day"), LINK_WORDS.film)}, after ${anchor(at("look"), LINK_WORDS["highlight-film"])}.</p>`,
+    );
+    const [second] = await promptsSince(fakes, again);
+    expect(second).toContain("watch it here:\n[[film]]\n");
+    expect(second).toContain(`- [[film]] reads "${LINK_WORDS.film}"`);
+    expect(second).toContain(`- [[highlight-film]] reads "${LINK_WORDS["highlight-film"]}"`);
+    expect(second).not.toContain(FILM_NEXT);
+    // The one delivery it owes, so the guide asks for the review.
+    expect(second).toContain("make a difference to a small business like mine:\n[[review]]\n");
+    // The blanks kept in the draft hold its send, both named.
+    const held = await request.post("/api/admin/send-email", {
+      data: { projectId: p.id, templateId: "film-delivery", subject: "Your full film", bodyHtml: full.bodyHtml, idempotencyKey: randomUUID() },
+    });
+    expect(held.status()).toBe(422);
+    expect((await held.json()).error).toBe("Fill these in first: [last day of the WeTransfer link], [WeTransfer link].");
+
+    expect(await sentSince(fakes, since)).not.toContain("films.example.com");
+  });
+
+  test("several full films reach the model by their names, a marker a line, and the draft links each by its name", async ({
+    adminRequest: request,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Draft several films", { serviceType: "wedding-films" });
+    const at = (name: string) => `https://films.example.com/${p.id}/${name}`;
+    const film = (label: string, name: string) => ({ id: name, type: "film", label, url: at(name), uploadedBy: "julian" });
+    const documents = [film("Ceremony [4K]", "ceremony"), film("Whole day", "day"), film("", "speeches")];
+    await patchProject(p.id, { status: "editing", documents });
+    const since = (await fakes.calls("ai")).length;
+    await fakes.script({
+      replies: ["Subject: Your films\n\nHi,\n\nWatch them here:\n[[ceremony-4k]]\n[[whole-day]]\n[[full-film]]\n\nJulian"],
+    });
+    const drafted = await ask(request, { projectId: p.id, templateId: "film-delivery" });
+    expect(drafted.bodyHtml).toBe(
+      `<p>Hi,</p><p>Watch them here:<br>${anchor(at("ceremony"), "Ceremony (4K)")}<br>${anchor(at("day"), "Whole day")}<br>${anchor(at("speeches"), "Full film")}</p><p>Julian</p>`,
+    );
+    expect(drafted.body).toContain(`Ceremony (4K): ${at("ceremony")}\nWhole day: ${at("day")}\nFull film: ${at("speeches")}`);
+    const [prompt] = await promptsSince(fakes, since);
+    expect(prompt).toContain("watch it here:\n[[ceremony-4k]]\n[[whole-day]]\n[[full-film]]\n");
+    expect(prompt).toContain('- [[ceremony-4k]] reads "Ceremony (4K)"');
+    expect(prompt).toContain('- [[whole-day]] reads "Whole day"');
+
+    // More than the guide has room for: whole markers, and the rest counted
+    // in a bracket that holds the send.
+    const many = Array.from({ length: 30 }, (_, i) => film(`Film number ${i + 1} of the whole weekend`, `reel-${i + 1}`));
+    await patchProject(p.id, { documents: many });
+    const again = (await fakes.calls("ai")).length;
+    await fakes.script({ replies: [REPLY] });
+    await ask(request, { projectId: p.id, templateId: "film-delivery" });
+    const [long] = await promptsSince(fakes, again);
+    expect(long).toContain("[[film-number-8-of-the-whole-weekend]]\n");
+    expect(long).toMatch(/\n- \[\d+ more films\]\n/);
+    expect(long).not.toMatch(BROKEN_MARKER);
+    expect(await sentSince(fakes, since)).not.toContain("films.example.com");
   });
 
   test("payment facts only while an invoice is open, its link as a marker", async ({ adminRequest: request, fakes }) => {
@@ -1853,7 +1956,7 @@ test.describe("with the test store", () => {
         `The client's message being answered, on ${engagement.session}:\n"""\nENG-CLIENT-5 can we order prints\n"""`,
       );
       expect(prompt, on.session).toContain(
-        `- Sessions in ${label}: ${engagement.session}, ${formatEventDate(engagement.day)}, Gallery delivered; ` +
+        `- Sessions in ${label}: ${engagement.session}, ${formatEventDate(engagement.day)}, Delivered; ` +
           `${wedding.session}, ${formatEventDate(wedding.day)}, Booked\n`,
       );
     }

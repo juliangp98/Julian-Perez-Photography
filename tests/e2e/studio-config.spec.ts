@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { createSchema, type DocumentActionComponent, type SchemaTypeDefinition } from "sanity";
+import { createSchema, validateDocument, type DocumentActionComponent, type SchemaTypeDefinition } from "sanity";
 import "./support/studio-env";
 import studio from "../../sanity.config";
 
@@ -34,6 +34,35 @@ test("every content type is one Sanity accepts, with no error or warning", () =>
   // The check itself notices a type that doesn't exist.
   const broken = { name: "broken", type: "document", fields: [{ name: "a", type: "no-such-type" }] };
   expect(problems([broken as SchemaTypeDefinition])).not.toEqual([]);
+});
+
+test("a film that can't play stops a publish, one with no picture only warns, and a field that isn't shown says neither", async () => {
+  const types = schema?.types as SchemaTypeDefinition[];
+  // Nothing here is looked up, so the project's client is never asked.
+  const client = { withConfig: () => client };
+  const workspace = {
+    schema: createSchema({ name: "default", types }),
+    i18n: { t: (key: string) => key, loadNamespaces: async () => {} },
+    getClient: () => client,
+  };
+  const said = async (film: Record<string, string>) => {
+    const found = await validateDocument({
+      document: {
+        _id: "portfolio-wedding-films",
+        _type: "portfolioCategory",
+        videos: [{ _key: "a", _type: "videoEntry", id: "a", title: "A Day in June", ...film }],
+      },
+      workspace,
+      getClient: () => client,
+    } as never);
+    return found.filter((m) => m.path[0] === "videos").map((m) => `${m.level} on ${String(m.path.at(-1))}`);
+  };
+  const old = { youtubeId: "our film", blobUrl: "files.example.com/film.mp4", linkUrl: "films.example.com" };
+  expect(await said({ ...old, sourceKind: "youtube" })).toEqual(["error on youtubeId"]);
+  expect(await said({ ...old, sourceKind: "link" })).toEqual(["error on linkUrl", "warning on poster"]);
+  expect(await said({ ...old, sourceKind: "blob" })).toEqual(["error on blobUrl", "warning on poster"]);
+  expect(await said({ ...old, sourceKind: "blob", blobUrl: "https://example.com/film.mp4", thumbnail: "/a.jpg" })).toEqual([]);
+  expect(await said({ sourceKind: "youtube", youtubeId: "https://youtu.be/dQw4w9WgXcQ" })).toEqual([]);
 });
 
 test("the one-of-a-kind pages and the fixed groups can't be duplicated, deleted, unpublished or made again", () => {

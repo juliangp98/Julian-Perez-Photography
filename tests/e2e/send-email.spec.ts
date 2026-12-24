@@ -46,7 +46,7 @@ import { addSession, bookingMoney, engagementAndWedding } from "./support/bookin
 import { formKeyFor } from "./support/auth-secret";
 import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { mailHash } from "../../src/lib/email/inbound";
-import { unfilledParts } from "../../src/lib/email/email-pipeline";
+import { unfilledParts } from "../../src/lib/rich-text";
 import { CLIENT_ALONE_REFUSAL } from "../../src/lib/message-visibility";
 import { fileKey } from "../../src/lib/uploads";
 import type { BookingPayment } from "../../src/lib/bookings";

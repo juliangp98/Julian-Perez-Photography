@@ -44,6 +44,8 @@ export type LinkRegistry = Map<string, LinkEntry>;
 type TokenSet = Readonly<Record<string, string | null | undefined>>;
 
 // The template tokens that hold a link, and the key each reads as a marker.
+// A film's address (`highlightFilmUrl`, `filmUrl`) isn't one: an email shows
+// it written out, several full films each after its name.
 export const LINK_TOKENS = {
   portalUrl: "portal",
   questionnaireUrl: "questionnaire",
@@ -55,6 +57,7 @@ export const LINK_TOKENS = {
   timelineUrl: "timeline",
   reviewUrl: "review",
   galleryReviewUrl: "review",
+  filmReviewUrl: "review",
   discoveryCallUrl: "discovery-call",
   planningCallUrl: "planning-call",
   sampleGalleryUrl: "sample-gallery",

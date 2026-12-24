@@ -5,7 +5,8 @@
 // (serializeRich); plain text as HTML (textToHtml) and, for rows written
 // before HTML was kept, as named links (textNodes); what shows beside a
 // link (linkBeside); and how long writing may be in each place
-// (RICH_LIMITS). The server cleans what a browser sends (cleanWrittenHtml in
+// (RICH_LIMITS); and the blanks still left to fill (unfilledParts). The
+// server cleans what a browser sends (cleanWrittenHtml in
 // src/lib/email/mail-html.ts) and keeps the text this file derives from it,
 // so the browser and the server read the same words. Pure: it imports
 // nothing server-only, so a client component may use it.
@@ -1047,4 +1048,16 @@ export function refusedLinks(html: string): string[] {
   parser.write(html);
   parser.end();
   return found;
+}
+
+// ── Blanks ──
+
+// What's still in brackets in an email: an unfilled token, a template's prompt
+// ("[2 or 3 of their priorities]"), a placeholder the AI left, a link
+// written as "[text](url)" or one that didn't resolve ("[link]"), or a
+// "{{token}}" a model or a paste left behind (a template fill never leaves
+// one: fillTemplate turns each unfilled token into "[token]"). Compose
+// won't send while any remain.
+export function unfilledParts(text: string): string[] {
+  return [...new Set(text.match(/\[[^\[\]\n]{1,200}\]|\{\{\s*\w+\s*\}\}/g) ?? [])];
 }

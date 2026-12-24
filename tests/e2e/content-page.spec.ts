@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "./support/fixtures";
 import { editor, noRichBox, readClipboard, richText, writeRich } from "./support/rich-text";
 import { discoveryGuide } from "../../src/lib/discovery-guides";
-import { EMAIL_TEMPLATES, GROUPED_TEMPLATES } from "../../src/lib/email/email-pipeline";
+import { EMAIL_TEMPLATES, GROUPED_TEMPLATES, OPTIONAL_TOKENS } from "../../src/lib/email/email-pipeline";
 import { templateEffectsLine } from "../../src/lib/email/send-effects";
 import { statusTitle } from "../../src/lib/labels";
 import { bookingTerms, services } from "../../src/lib/services-data";
@@ -54,6 +54,12 @@ test("booking terms read as Studio sets them, with 0 days as none set", () => {
     unset,
   ]);
   expect(bookingTerms({ holdDays: 1 })[1].value).toBe("1 day");
+  // Wedding Films hands over a film; every other service a gallery.
+  for (const { slug } of services) {
+    expect(bookingTerms({ slug }).at(-1)?.label, slug).toBe(
+      slug === "wedding-films" ? "Film turnaround" : "Gallery turnaround",
+    );
+  }
   // Studio can hand back nulls for fields never filled in.
   const nulls = { retainerPercent: null, holdDays: null, turnaroundDays: null } as unknown as Parameters<
     typeof bookingTerms
@@ -139,12 +145,28 @@ test("emails: every template by stage, with what sending it does and its words a
   }
   for (const [line, count] of lines) await expect(page.getByText(line, { exact: true }), line).toHaveCount(count);
 
+  // A delivery's email moves the project to Delivered by what it owes.
+  expect(lines.get("Sending this moves the project forward to Delivered, once everything it owes is out.")).toBe(2);
+  // The intro names what's left out when there's nothing for it, the films'
+  // line and review ask among them.
+  const intro = page.getByText(/^Every email template, grouped by stage/);
+  for (const token of [...OPTIONAL_TOKENS, "proposalUrl", "galleryReviewUrl", "filmReviewUrl"]) {
+    await expect(intro, token).toContainText(`{{${token}}}`);
+  }
+
   // Opened, a template shows its subject and body with the tokens unfilled.
   const reply = EMAIL_TEMPLATES.find((t) => t.id === "inquiry-reply")!;
   await page.getByText(reply.name, { exact: true }).click();
   const opened = page.locator("details[open]");
   await expect(opened.getByText(reply.subject, { exact: true })).toBeVisible();
   await expect(opened).toContainText("{{");
+  // A film's email shows its film's token and the blanks for the WeTransfer
+  // link.
+  await page.getByText("Full film", { exact: true }).click();
+  const fullFilm = opened.filter({ hasText: "Your full film is ready" });
+  for (const part of ["{{filmUrl}}", "{{filmReviewUrl}}", "[last day of the WeTransfer link]", "[WeTransfer link]"]) {
+    await expect(fullFilm, part).toContainText(part);
+  }
   // Reading only: nothing here sends or copies.
   await expect(page.getByRole("button", { name: /^(send|copy)\b/i })).toHaveCount(0);
   await scan(page);

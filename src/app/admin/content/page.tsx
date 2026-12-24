@@ -163,7 +163,7 @@ function Emails() {
       <Voice />
       <p className="text-sm text-muted">
         {
-          "Every email template, grouped by stage, as Compose starts it. Tokens like {{firstName}} fill in from the project, and the [brackets] are yours to finish before it sends. A line holding only {{questionnaireNudge}}, {{paymentInstructions}} or {{whatToWear}} is left out when there's nothing for it: the questionnaire once it's back, how to pay while no invoice is open, what to wear for a service with no outfit tips. A paragraph that ends in {{proposalUrl}} or {{galleryReviewUrl}} is left out the same way: with no proposal link on the project, or before a booking's last gallery. To send one, open the project and use Compose on its Messages tab."
+          "Every email template, grouped by stage, as Compose starts it. Tokens like {{firstName}} fill in from the project, and the [brackets] are yours to finish before it sends. A line holding only {{questionnaireNudge}}, {{paymentInstructions}}, {{whatToWear}} or {{filmNext}} is left out when there's nothing for it: the questionnaire once it's back, how to pay while no invoice is open, what to wear for a service with no outfit tips, the full film once it's out. A paragraph that ends in {{proposalUrl}}, {{galleryReviewUrl}} or {{filmReviewUrl}} is left out the same way: with no proposal link on the project, when another delivery is part of the project, or before a booking's last one. To send one, open the project and use Compose on its Messages tab."
         }
       </p>
       {GROUPED_TEMPLATES.map((g, i) => (

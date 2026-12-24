@@ -26,9 +26,9 @@
 // received their words. With `cc` (Compose has someone in Cc), the tokens are the
 // unkeyed set (emailTokens with keyed: false), so the draft's form links
 // carry no key (no session's key, on a booking) and its questionnaire lines
-// don't promise a filled-in form. On a booking's session, the gallery email
-// asks for a review only on the booking's review session
-// (galleryAsksReview), as Compose fills it.
+// don't promise a filled-in form. A gallery's or a full film's email asks for
+// a review only where Compose's would (deliveryAsksReview in
+// src/lib/email/delivery-tokens.ts).
 //
 // On a booking's session the conversation is the booking's one conversation
 // (src/lib/booking-thread.ts): the thread, the message answered and the
@@ -56,7 +56,8 @@
 //
 // Links reach the prompt as markers ("[[proposal]]"), never as addresses. A
 // registry built for each request (src/lib/email/link-markers.ts) holds the
-// project's links, the thank-you calls and the portfolio pages under their
+// project's links, its films (one by its kind's words, several full films
+// each by its name), the thank-you calls and the portfolio pages under their
 // keys, each with the words it reads as, and the addresses Julian wrote (the
 // steer, then the plan summary, then the payment line) as link-1 to link-8,
 // named by their host. Nothing the client wrote or can edit is registered or
@@ -74,7 +75,8 @@ import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { getClientFull, keepDraft } from "@/lib/clients";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
-import { emailTokens, galleryAsksReview } from "@/lib/email/email-tokens";
+import { filmName } from "@/lib/email/delivery-tokens";
+import { emailTokens } from "@/lib/email/email-tokens";
 import { bookingOf } from "@/lib/bookings-store";
 import { holdsMoney } from "@/lib/booking-money";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
@@ -96,7 +98,8 @@ import {
 } from "@/lib/email/link-markers";
 import { MARKER_PATTERN, RICH_LIMITS, isSafeHref } from "@/lib/rich-text";
 import { withoutSessionKeys } from "@/lib/email/booking-mail";
-import { planningCallFor, projectLinks, thankYouCalls } from "@/lib/project-links";
+import { LINK_WORDS } from "@/lib/labels";
+import { planningCallFor, projectLinks, thankYouCalls, type ProjectLinks } from "@/lib/project-links";
 import { getAnyService, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { heldUntil, holdUntilFor } from "@/lib/email/send-effects";
 import { formatHumanDate, studioToday } from "@/lib/field-format";
@@ -122,6 +125,8 @@ import {
 import { SUMMARY_PARTS } from "@/lib/calls";
 import { statusRank } from "@/lib/client-status";
 import { inquiryWaiting } from "@/lib/today";
+import { sentTemplates } from "@/lib/next-step";
+import { sentEmail } from "@/lib/messages";
 import { clientSubject } from "@/lib/email/inbound";
 import { linkParts, neutraliseLinks } from "@/lib/linkify";
 import { parseDraft } from "@/lib/ai/draft-reply";
@@ -176,16 +181,20 @@ const CAP = {
   ownLinks: 8,
   // Portfolio pages beyond the client's own service's.
   morePortfolios: 5,
+  // The full films an email lists, a marker each: eight of them always fit.
+  films: 400,
 };
 
 // The filled template guide needs no cap of its own: templates are written
 // in code, and every token in them is capped (links are markers, the
 // inclusions at CAP.inclusions, a booking's payments at CAP.schedule, the
-// add-ons at CAP.addOns, the payment line at CAP.payment).
+// add-ons at CAP.addOns, several full films at CAP.films, the payment line at
+// CAP.payment).
 
-// A list with amounts in it (a booking's payments, the add-ons) as the guide
-// gives it: whole lines up to the cap, so no amount or day is ever cut short,
-// and the rest counted in brackets, a detail to fill in that holds the send.
+// A list (a booking's payments, the add-ons, several full films) as the guide
+// gives it: whole lines up to the cap, so no amount, day or link is ever cut
+// short, and the rest counted in brackets, a detail to fill in that holds the
+// send.
 // `noun` names one of them.
 function wholeLines(list: string | undefined, max: number, noun: string): string | undefined {
   if (!list || list.length <= max) return list;
@@ -199,11 +208,11 @@ function wholeLines(list: string | undefined, max: number, noun: string): string
 // The key a registry holds an address under.
 const keyOf = (registry: LinkRegistry, href: string) => [...registry].find(([, entry]) => entry.href === href)?.[0];
 
-// A link the drafter names itself (a thank-you call, a portfolio page) in the
-// registry: under the key that already holds its address, else under a key
-// made from its name ("book-a-venue-walkthrough", numbered while taken; link-N
-// stays Julian's), reading as its name as written. Undefined for an address
-// isSafeHref refuses.
+// A link the drafter names itself (a thank-you call, a portfolio page, one of
+// several full films) in the registry: under the key that already holds its
+// address, else under a key made from its name ("book-a-venue-walkthrough",
+// numbered while taken; link-N stays Julian's), reading as its name as written.
+// Undefined for an address isSafeHref refuses.
 function registerNamed(registry: LinkRegistry, name: string, url: string | undefined, fallback: string): string | undefined {
   const href = url?.trim();
   if (!href || !isSafeHref(href)) return undefined;
@@ -219,6 +228,35 @@ function registerNamed(registry: LinkRegistry, name: string, url: string | undef
   for (let n = 2; registry.has(key); n++) key = `${base}-${n}`;
   registry.set(key, { href, words: name.trim() || ownLinkWords(href), keepCase: true });
   return key;
+}
+
+// The project's films in the registry, as the templates' film tokens: the
+// highlight film, and a single full film, by their kind's words, and several
+// full films each by its own name, a marker a line. The tokens hold the
+// addresses written out, which never go to the model.
+function registerFilms(registry: LinkRegistry, { highlightFilmUrl, films }: Pick<ProjectLinks, "highlightFilmUrl" | "films">) {
+  const byKind = (key: "highlight-film" | "film", url: string | undefined): string | undefined => {
+    const href = url?.trim();
+    if (!href || !isSafeHref(href)) return undefined;
+    const held = keyOf(registry, href);
+    if (held) return held;
+    registry.set(key, { href, words: LINK_WORDS[key] });
+    return key;
+  };
+  const marked = (keys: (string | undefined)[]) =>
+    keys.flatMap((key) => (key ? [`[[${key}]]`] : [])).join("\n") || undefined;
+  return {
+    highlightFilmUrl: marked([byKind("highlight-film", highlightFilmUrl)]),
+    filmUrl: wholeLines(
+      marked(
+        films.length > 1
+          ? films.map((film) => registerNamed(registry, filmName(film), film.url, "film"))
+          : [byKind("film", films[0]?.url)],
+      ),
+      CAP.films,
+      "film",
+    ),
+  };
 }
 
 // The thread's light read, across the booking on a booking's session. Best
@@ -319,12 +357,16 @@ export const POST = defineRoute({
 
     const origin = originOf(req);
     const today = studioToday();
-    // On a booking's session, whether its gallery email asks for the review,
-    // the booking as the prompt names it (two or more sessions read), and
-    // what it holds of its own.
+    // On a booking's session, the booking, how the prompt names it (two or
+    // more sessions read), and what it holds of its own.
     const view = record.bundleId ? await bookingOf(record, ROUTE) : null;
     const named = promptBooking(view, thread.sessions);
     const ofMoney = emailMoney(record, view, { pay: data.pay, today });
+    // The templates that went out on this project alone, as its page reads them.
+    const sent = sentTemplates(
+      thread.messages.filter((m) => m.projectId === record.id).map(sentEmail),
+      record.statusHistory,
+    );
     // Every session of the booking: none lends a voice sample, and with a Cc
     // none's form key stays on a link.
     const sessionIds = [
@@ -333,7 +375,7 @@ export const POST = defineRoute({
     const [filled, settings, service, portfolios] = await Promise.all([
       emailTokens(record, origin, {
         keyed: !data.cc,
-        reviewSession: galleryAsksReview(record, view),
+        sent,
         booking: view,
         pay: data.pay,
       }),
@@ -364,6 +406,8 @@ export const POST = defineRoute({
     // tokens). The thank-you calls and the portfolio pages read as their
     // Studio label and title.
     const registry = linkRegistry(values, { planningCall: planningCallFor(record.serviceType, settings.calls).kind });
+    const ofProject = projectLinks(record, origin);
+    const films = registerFilms(registry, ofProject);
     const calls = thankYouCalls(record.serviceType, settings.calls).flatMap(
       (call) => registerNamed(registry, call.label, call.url, "call") ?? [],
     );
@@ -373,7 +417,7 @@ export const POST = defineRoute({
     // without any session's form key; without one, the bare questionnaire
     // address as the keyed one. Any other is kept as written.
     const keyedQuestionnaireUrl = data.cc ? undefined : filled.questionnaireUrl;
-    const bareQuestionnaireUrl = projectLinks(record, origin).questionnaireBareUrl;
+    const bareQuestionnaireUrl = ofProject.questionnaireBareUrl;
     const settle = (href: string) =>
       data.cc
         ? withoutSessionKeys(href, sessionIds)
@@ -393,10 +437,14 @@ export const POST = defineRoute({
     );
 
     // The values a template fills with: each link token as its marker, the
-    // payment line as marked above, and every other value kept from forming
-    // a marker. Anything else the site wrote with an address in it carries
-    // the address's marker, or "[link]".
-    const tokens: Record<string, string | undefined> = { ...linkTokens(values), paymentInstructions: paymentText || undefined };
+    // films and the payment line as marked above, and every other value kept
+    // from forming a marker. Anything else the site wrote with an address in
+    // it carries the address's marker, or "[link]".
+    const tokens: Record<string, string | undefined> = {
+      ...linkTokens(values),
+      ...films,
+      paymentInstructions: paymentText || undefined,
+    };
     const siteText = (text: string) => markLinks(text, registry);
     const tokenKey = (token: string) => markersIn(tokens[token] ?? "")[0];
 
@@ -432,6 +480,7 @@ export const POST = defineRoute({
     const rank = statusRank(record.status);
     const linkKeys = [
       ...["portalUrl", "proposalUrl", "contractUrl", "timelineUrl", "highlightsUrl", "galleryUrl", "reviewUrl"].map(tokenKey),
+      ...markersIn([tokens.highlightFilmUrl, tokens.filmUrl].join("\n")),
       ...(rank < statusRank("booked") ? ["discoveryCallUrl", "packagesUrl"].map(tokenKey) : []),
       ...(rank >= statusRank("contract-signed") ? calls : []),
     ];

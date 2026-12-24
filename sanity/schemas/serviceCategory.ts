@@ -272,7 +272,7 @@ export const serviceCategory = defineType({
       title: "Turnaround (days)",
       type: "number",
       description:
-        "Days from the shoot to the delivered gallery, e.g. 28.",
+        "Days from the shoot to the gallery, or to the full film on Wedding Films, e.g. 28.",
       validation: (r) => r.min(0).max(365).integer(),
     }),
     defineField({

@@ -47,6 +47,7 @@ import {
   type ClientStatus,
   type StageProject,
 } from "@/lib/client-status";
+import { emailedDeliveries, stageAfter, type DeliveryProject } from "@/lib/deliveries";
 import { documentType, documentTypeLabel } from "@/lib/labels";
 import { missingColumn, missingFunction } from "@/lib/missing-column";
 import { shootAnswers } from "@/lib/questionnaire-digest";
@@ -778,13 +779,13 @@ export type PaperOf = (id: string, sent: SentBySession, moves: StageMoves) => Bo
 // What a project's stage tracker reads, for the projects a client is shown:
 // the status, the statuses in its log, whether its call was held, the kinds of
 // its links (stagesFor in client-status.ts), whether the date is still being
-// reserved (stillReserving), whether the quote went out by email,
-// whether the shoot is past (shootPassed) and the day the review request
-// went out (a booking's review session reads it). The
-// reserving test reads the templates sent on the project, from its emails
-// (`sends`, by project id, as messages.ts lists them) and its log. The log,
-// the call notes and the emails are owner-side, so only these facts leave
-// this function.
+// reserved (stillReserving), whether the quote went out by email, which
+// deliveries did (emailedDeliveries), whether the shoot is past (shootPassed)
+// and the day the review request went out (a booking's review session reads
+// it). The reserving test and the emails' facts read the templates sent on the
+// project, from its emails (`sends`, by project id, as messages.ts lists them)
+// and its log. The log, the call notes and the emails are owner-side, so only
+// these facts leave this function.
 // Where `paperOf` answers for a project, the reserving test reads that paper
 // and `confirmed` says whether its booking is confirmed.
 export async function listStageFacts(
@@ -830,6 +831,7 @@ export async function listStageFacts(
       ...(paper ? { confirmed: paper.confirmed } : {}),
       shot: shootPassed(r, today),
       proposalSent: sent.has("proposal") || sent.has("discovery-recap"),
+      deliveriesEmailed: emailedDeliveries(sent),
       ...(sent.has("review-request") ? { reviewAskedOn: sent.get("review-request") } : {}),
     });
   }
@@ -2578,8 +2580,10 @@ export async function setHold(id: string, until: string | null): Promise<void> {
 // can't overwrite each other.
 
 // Add a link or file to a project. The entry gets its id and timestamp here. A
-// kind that marks a milestone (highlights, the gallery) also moves the project
-// forward to that stage; nothing is sent to the client.
+// kind that marks a milestone (highlights, the gallery, a film) also moves the
+// project forward, to the stage its links and what it owes give (stageAfter in
+// src/lib/deliveries.ts), read after this save: of two added at the same
+// moment, the later one sees them both. Nothing is sent to the client.
 //
 // `storeHost` is the site's own Blob store (blobStoreHost in src/lib/blob.ts,
 // passed in because that module reads this one). A stored file the file route
@@ -2604,9 +2608,16 @@ export async function addDocument(
   const { error } = await db().rpc("add_document", { p_id: id, p_doc: entry });
   if (error) throw error;
   const info = documentType(doc.type);
-  if (info?.advancesTo) {
-    await advanceStatus(id, info.advancesTo, `${info.label} added`);
-  }
+  if (!info?.advancesTo) return;
+  const read = await db()
+    .from(TABLE)
+    .select("serviceType:service_type, package, documents")
+    .eq("id", id)
+    .maybeSingle();
+  if (read.error) throw read.error;
+  const project = read.data as DeliveryProject | null;
+  const stage = project && stageAfter(doc.type, project);
+  if (stage) await advanceStatus(id, stage, `${info.label} added`);
 }
 
 // Take one entry off the project, answering the entry removed: null when the

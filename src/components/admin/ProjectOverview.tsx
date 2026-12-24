@@ -11,7 +11,9 @@
 // bookingStepContext in src/lib/bookings.ts) reads the booking's where the
 // session has none of its own. The review reads the asks across the booking
 // (the `sent` it's given), and on a session that isn't the one the review is
-// asked on, says which one it comes after while it's still to do.
+// asked on, says which one it comes after while it's still to do. The gallery
+// and the full film each have their ticks where the project owes one
+// (src/lib/deliveries.ts) or has one on it.
 
 import Link from "next/link";
 import Panel from "@/components/ui/Panel";
@@ -23,8 +25,9 @@ import { SUMMARY_PARTS } from "@/lib/calls";
 import { lastOpenStatus, statusRank } from "@/lib/client-status";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { BookingStepContext } from "@/lib/bookings";
+import { DELIVERIES, emailedDeliveries, owes } from "@/lib/deliveries";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
-import { paymentMethodLabel } from "@/lib/labels";
+import { documentTypeLabel, paymentMethodLabel } from "@/lib/labels";
 import { paperworkChecks, type ChecklistItem } from "@/lib/paperwork-checks";
 import { projectLink } from "@/lib/project-links";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
@@ -219,6 +222,9 @@ export default function ProjectOverview({
   // The session the review comes after, when it isn't this one.
   const reviewAfter = booking && !booking.review.session ? booking.review.waitingOn : undefined;
   const reviewAsked = sent.has("review-request");
+  // What the project hands over, and which of it was emailed.
+  const owed = owes(record);
+  const emailed = emailedDeliveries(sent);
   const items: ChecklistItem[] =
     phase === "booked"
       ? [
@@ -238,9 +244,14 @@ export default function ProjectOverview({
           { label: "Timeline details sent", done: sent.has("timeline-details") },
         ]
       : [
-          { label: "Highlights added", done: own("highlights") },
-          { label: "Gallery added", done: own("gallery") },
-          { label: "Gallery email sent", done: sent.has("gallery-delivery") },
+          ...(owed.includes("gallery") || own("gallery") ? [{ label: "Highlights added", done: own("highlights") }] : []),
+          ...(owed.includes("film") || own("film") || own("highlight-film")
+            ? [{ label: "Highlight film added", done: own("highlight-film") }]
+            : []),
+          ...DELIVERIES.filter((kind) => owed.includes(kind) || own(kind)).flatMap((kind) => [
+            { label: `${documentTypeLabel(kind)} added`, done: own(kind) },
+            { label: `${documentTypeLabel(kind)} email sent`, done: emailed.includes(kind) },
+          ]),
           paperwork.invoices,
           {
             label: "Review asked for",

@@ -14,6 +14,7 @@
 
 import type { BookingContactOn, BookingTodayOn } from "./bookings";
 import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
+import { deliveryWas, missing } from "./deliveries";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
 import { firstName } from "./project-name";
 import { shootPassed } from "./shoot-passed";
@@ -27,6 +28,8 @@ export type TodayProject = {
   clientName?: string;
   status?: string;
   serviceType?: string;
+  // With the service, what it hands over at the end (owes in ./deliveries).
+  package?: string;
   eventDate?: string;
   followUpAt?: string;
   followUpNote?: string;
@@ -87,7 +90,7 @@ export type TodayRow = {
 
 // What the rules need to know about each service.
 export type TodayServiceTerms = {
-  // Days from the shoot to the delivered gallery.
+  // Days from the shoot to the delivery.
   turnaroundDays?: number;
   // Whether the service has a planning questionnaire.
   questionnaire: boolean;
@@ -103,10 +106,10 @@ export const dueSoon = (due: { dueAt?: string; paidAt?: string }, today: string)
 // The thank-you is asked for until this many days after the shoot.
 const THANK_YOU_DAYS = 30;
 
-// How many days past its due day a gallery stays on the list for a project
+// How many days past its due day a delivery stays on the list for a project
 // whose status never moved past the shoot, so one left open long ago doesn't
 // fill it. One at Captured or Editing stays until it's delivered.
-const UNMOVED_GALLERY_DAYS = 60;
+const UNMOVED_DELIVERY_DAYS = 60;
 
 // How a due day reads after what's due: "due today", "overdue since June 1,
 // 2027".
@@ -282,23 +285,24 @@ function rowsFor(
     }
   }
 
-  // After the shoot, one row at a time: the gallery once it's past the
-  // service's turnaround, and until then the thank-you, from the day after the
-  // shoot. A status that never moved past the shoot counts too (shootPassed).
-  // Sending the thank-you moves the project to Editing, which is what clears
-  // its row: which emails went out isn't read here.
+  // After the shoot, one row at a time: the gallery or the film once it's past
+  // the service's turnaround, while one the project owes isn't on it, and until
+  // then the thank-you, from the day after the shoot. A status that never moved
+  // past the shoot counts too (shootPassed). Sending the thank-you moves the
+  // project to Editing, which is what clears its row: which emails went out
+  // isn't read here.
   const unmoved = shootPassed(p, today);
   if (shoot && (unmoved || p.status === "shot" || p.status === "editing")) {
     const turnaround = terms?.turnaroundDays;
-    const galleryDue = turnaround ? shiftDay(shoot, { days: turnaround }) : "";
+    const deliveryDue = turnaround ? shiftDay(shoot, { days: turnaround }) : "";
     const since = daysBetween(shoot, today);
-    if (galleryDue && galleryDue < today) {
-      if (!unmoved || daysBetween(galleryDue, today) <= UNMOVED_GALLERY_DAYS) {
+    if (deliveryDue && deliveryDue < today) {
+      if (missing(p).length && (!unmoved || daysBetween(deliveryDue, today) <= UNMOVED_DELIVERY_DAYS)) {
         add(
           "editing",
           `editing:${shoot}`,
-          `Gallery was due ${formatHumanDate(galleryDue)} (${turnaround}-day turnaround)`,
-          galleryDue,
+          `${deliveryWas(p)} was due ${formatHumanDate(deliveryDue)} (${turnaround}-day turnaround)`,
+          deliveryDue,
           { label: "Open", href: page },
         );
       }

@@ -1,5 +1,5 @@
 import { test, expect, hasTestStore } from "./support/fixtures";
-import { newProject, stampedAddress } from "./support/test-store";
+import { newProject, patchProject, stampedAddress } from "./support/test-store";
 
 // Natural-language admin search (/api/admin/search). The owner types a plain
 // query; the AI turns it into a structured filter applied to the client list,
@@ -51,6 +51,58 @@ test("admin search: finds the project the filter describes", async ({ adminReque
   const json = await res.json();
   expect(json.summary).toBe("Projects for that address");
   expect(json.matches.map((m: { id: string }) => m.id)).toEqual([id]);
+});
+
+// Delivered is everything the project owes (src/lib/deliveries.ts) on it, or
+// its status; having a gallery is the gallery link alone.
+test("admin search: delivered finds a project by what it owes or its status, and has a gallery by the gallery link", async ({
+  adminRequest: request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const name = `Search films ${Date.now()}`;
+  const make = async (
+    tag: string,
+    columns: { service: string; package?: string; status: string; links: string[] },
+  ) => {
+    const p = await newProject(request, `${name} ${tag}`, { serviceType: columns.service });
+    // Written straight to the store, so the status stays as given.
+    await patchProject(p.id, {
+      status: columns.status,
+      ...(columns.package ? { package: columns.package } : {}),
+      documents: columns.links.map((type) => ({
+        id: `${p.id}-${type}`,
+        type,
+        label: type,
+        url: `https://links.example.com/${type}`,
+        uploadedAt: new Date().toISOString(),
+        uploadedBy: "julian",
+      })),
+    });
+    return p.id;
+  };
+  const films = "wedding-films";
+  const ids = {
+    film: await make("film", { service: films, status: "editing", links: ["film"] }),
+    look: await make("look", { service: films, status: "editing", links: ["highlight-film"] }),
+    // Handed over with a Gallery link, before there was a kind for a film.
+    older: await make("older", { service: films, status: "delivered", links: ["gallery"] }),
+    half: await make("half", { service: films, package: "Solo Hybrid", status: "editing", links: ["gallery"] }),
+    both: await make("both", { service: films, package: "Solo Hybrid", status: "editing", links: ["gallery", "film"] }),
+    photos: await make("photos", { service: "weddings", status: "editing", links: ["gallery"] }),
+    due: await make("due", { service: "weddings", status: "editing", links: ["film"] }),
+  };
+  const found = async (filter: Record<string, unknown>) => {
+    await fakes.script({ replies: [JSON.stringify({ text: name, summary: "Those", ...filter })] });
+    const res = await request.post("/api/admin/search", { data: { query: "delivered projects" } });
+    expect(res.status()).toBe(200);
+    return ((await res.json()).matches as { id: string }[]).map((m) => m.id).sort();
+  };
+  const those = (...keys: (keyof typeof ids)[]) => keys.map((k) => ids[k]).sort();
+  expect(await found({ delivered: true })).toEqual(those("film", "older", "both", "photos"));
+  expect(await found({ delivered: false })).toEqual(those("look", "half", "due"));
+  expect(await found({ hasGallery: true })).toEqual(those("older", "half", "both", "photos"));
+  expect(await found({ hasGallery: false })).toEqual(those("film", "look", "due"));
 });
 
 // The people beside the client are searched too: the partner's address and

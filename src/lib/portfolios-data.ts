@@ -221,7 +221,8 @@ export const portfoliosFallback: PortfolioCategory[] = [
       //   description: "Outdoor ceremony with a candlelit reception.",
       //   source: { kind: "youtube", videoId: "dQw4w9WgXcQ" },
       //   // YouTube entries can leave thumbnail unset — the renderer
-      //   // falls back to maxresdefault.jpg from i.ytimg.com.
+      //   // falls back to maxresdefault.jpg from i.ytimg.com. A poster is
+      //   // uploaded in Studio only; an entry here takes a /public path.
       //   thumbnail: "/portfolio/wedding-films/thumbnails/sarah-marco.jpg",
       //   durationSeconds: 612,
       //   featured: true,
@@ -236,10 +237,14 @@ export const portfoliosFallback: PortfolioCategory[] = [
       //     kind: "blob",
       //     url: "https://abcd1234.public.blob.vercel-storage.com/wedding-films/alex-jordan.mp4",
       //   },
-      //   // Blob entries MUST supply a thumbnail — there's no auto-fetch.
+      //   // Blob and link entries have no picture of their own, so without
+      //   // a thumbnail the tile says "Thumbnail unavailable".
       //   thumbnail: "/portfolio/wedding-films/thumbnails/alex-jordan.jpg",
       //   durationSeconds: 540,
       // },
+      //
+      // A film that opens in a new tab is
+      // `source: { kind: "link", url: "https://…" }`.
     ],
   },
 ];

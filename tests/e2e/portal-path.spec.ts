@@ -27,10 +27,12 @@ import { autoProjectName } from "../../src/lib/project-name";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import {
   clientNextStep,
+  notedAsSent,
   stillReserving,
   type ClientStepContext,
   type ClientStepProject,
 } from "../../src/lib/next-step";
+import { EMAIL_TEMPLATES } from "../../src/lib/email/email-pipeline";
 import { shootPassed } from "../../src/lib/shoot-passed";
 import { portalReturnPath } from "../../src/lib/auth";
 import { fileHref, fileKey, projectUploadFolder } from "../../src/lib/uploads";
@@ -459,6 +461,254 @@ test("client next step: one per stage, from booking the call to the review", () 
   expect(step({ status: "lost" })).toBeUndefined();
 });
 
+// What a project hands over is worked out from its service and its package
+// (src/lib/deliveries.ts): a gallery, a full film, or with Solo Hybrid both.
+// The card goes by what's out: Julian's links, and while he's still editing
+// what he emailed with no link on the project.
+const PHOTOS = { serviceType: "weddings", package: "Silver" };
+const FILM = { serviceType: "wedding-films", package: "Story Film" };
+const HYBRID = { serviceType: "wedding-films", package: "Solo Hybrid" };
+type Handed = "highlights" | "highlight-film" | "gallery" | "film";
+const linksOf = (...types: Handed[]) => types.map((type) => own(type));
+const viewOf = (type: Handed) => `https://links.example.com/${type}`;
+// The card as its title, its line and its buttons' words.
+const cardOf = (p: Omit<ClientStepProject, "id">, c = ctx()) => {
+  const card = step(p, c);
+  return [card?.title, card?.detail, card?.action?.label, card?.secondary?.label];
+};
+const FILM_LINE = "Watch it whenever you like.";
+const PHOTO_LINE = "View, download and share your photos.";
+
+test("client next step: while a film is edited, and while photos and a film both are", () => {
+  for (const status of ["shot", "editing"]) {
+    const film = (...on: Handed[]) => cardOf({ ...FILM, status, documents: linksOf(...on) });
+    expect(film()).toEqual(["I'm editing your film", "I'll email you the moment it's ready.", undefined, undefined]);
+    expect(film("highlight-film")).toEqual([
+      "Your highlight film is ready",
+      "Your full film comes next.",
+      "Watch your highlight film",
+      undefined,
+    ]);
+    expect(film("highlights")).toEqual([
+      "Your highlights are ready",
+      "A first look while I finish your full film.",
+      "View your highlights",
+      undefined,
+    ]);
+
+    const both = (...on: Handed[]) => cardOf({ ...HYBRID, status, documents: linksOf(...on) });
+    expect(both()).toEqual([
+      "I'm editing your photos and film",
+      "I'll email you the moment they're ready.",
+      undefined,
+      undefined,
+    ]);
+    const highlights = [
+      "Your highlights are ready",
+      "A first look while I finish your gallery and full film.",
+      "View your highlights",
+      undefined,
+    ];
+    const highlightFilm = [
+      "Your highlight film is ready",
+      "Your gallery and full film come next.",
+      "Watch your highlight film",
+      undefined,
+    ];
+    expect(both("highlights")).toEqual(highlights);
+    expect(both("highlight-film")).toEqual(highlightFilm);
+    // Both first looks: the one added last has the card.
+    expect(both("highlights", "highlight-film")).toEqual(highlightFilm);
+    expect(both("highlight-film", "highlights")).toEqual(highlights);
+    // The gallery first, the highlights before it or not.
+    const gallery = ["Your gallery is ready", `${PHOTO_LINE} Your full film comes next.`, "View your gallery", undefined];
+    expect(both("gallery")).toEqual(gallery);
+    expect(both("highlights", "gallery")).toEqual(gallery);
+    expect(both("gallery", "highlight-film")).toEqual([
+      "Your highlight film is ready",
+      "Your full film comes next.",
+      "Watch your highlight film",
+      "View your gallery",
+    ]);
+    // The full film first, the highlight film before it or not.
+    const fullFilm = ["Your full film is ready", `${FILM_LINE} Your gallery comes next.`, "Watch your full film", undefined];
+    expect(both("film")).toEqual(fullFilm);
+    expect(both("highlight-film", "film")).toEqual(fullFilm);
+    expect(both("film", "highlights")).toEqual([
+      "Your highlights are ready",
+      "A first look while I finish your gallery.",
+      "View your highlights",
+      "Watch your full film",
+    ]);
+
+    // A film added to a photo project.
+    const photos = (...on: Handed[]) => cardOf({ ...PHOTOS, status, documents: linksOf(...on) });
+    expect(photos("highlight-film")).toEqual([
+      "Your highlight film is ready",
+      "Your gallery comes next.",
+      "Watch your highlight film",
+      undefined,
+    ]);
+    expect(photos("film")).toEqual(fullFilm);
+    expect(photos("highlights")[1]).toBe("A first look while I finish your gallery.");
+  }
+  // The shoot passed with the status still before it reads the same way.
+  expect(cardOf({ ...FILM, status: "scheduled", eventDate: "2026-11-20" })[0]).toBe("I'm editing your film");
+  expect(cardOf({ ...HYBRID, status: "planning", eventDate: "2026-11-20" })[0]).toBe("I'm editing your photos and film");
+});
+
+test("client next step: back at Editing with everything out, the card says what's ready and nothing comes next", () => {
+  const card = (p: typeof PHOTOS, ...on: Handed[]) => cardOf({ ...p, status: "editing", documents: linksOf(...on) });
+  expect(card(PHOTOS, "highlights", "gallery")).toEqual(["Your gallery is ready", PHOTO_LINE, "View your gallery", undefined]);
+  expect(card(PHOTOS, "gallery", "highlight-film")).toEqual([
+    "Your highlight film is ready",
+    FILM_LINE,
+    "Watch your highlight film",
+    "View your gallery",
+  ]);
+  expect(card(FILM, "highlight-film", "film")).toEqual(["Your full film is ready", FILM_LINE, "Watch your full film", undefined]);
+  expect(card(HYBRID, "film", "gallery")).toEqual([
+    "Your gallery is ready",
+    PHOTO_LINE,
+    "View your gallery",
+    "Watch your full film",
+  ]);
+});
+
+test("client next step: a gallery or a full film emailed with no link on the project never comes next", () => {
+  const signedIn = ctx({ galleryLoginUrl: "https://gallery.example.com/client" });
+  const card = (
+    p: typeof PHOTOS,
+    emailed: NonNullable<ClientStepProject["deliveriesEmailed"]>,
+    ...on: Handed[]
+  ) => cardOf({ ...p, status: "editing", documents: linksOf(...on), deliveriesEmailed: emailed }, signedIn);
+  const SIGN_IN = "Sign in to your galleries";
+  // The gallery went first, its address typed into the email.
+  expect(card(HYBRID, ["gallery"])).toEqual([
+    "Your gallery is ready",
+    "The link is in your email. Your full film comes next.",
+    SIGN_IN,
+    undefined,
+  ]);
+  expect(card(HYBRID, ["gallery"], "highlight-film")).toEqual([
+    "Your highlight film is ready",
+    "Your full film comes next.",
+    "Watch your highlight film",
+    undefined,
+  ]);
+  // Then the full film's link, which leads with nothing to come.
+  expect(card(HYBRID, ["gallery"], "film")).toEqual(["Your full film is ready", FILM_LINE, "Watch your full film", undefined]);
+  // The other way round. The gallery sign-in holds no films.
+  expect(card(HYBRID, ["film"])).toEqual([
+    "Your full film is ready",
+    "The link is in your email. Your gallery comes next.",
+    undefined,
+    undefined,
+  ]);
+  expect(card(HYBRID, ["film"], "highlights")[1]).toBe("A first look while I finish your gallery.");
+  expect(card(HYBRID, ["film"], "gallery")).toEqual(["Your gallery is ready", PHOTO_LINE, "View your gallery", undefined]);
+  // A first look drops out once what it looks ahead to went by email.
+  expect(card(HYBRID, ["gallery"], "highlights")[0]).toBe("Your gallery is ready");
+  expect(card(HYBRID, ["film"], "highlight-film")[0]).toBe("Your full film is ready");
+  // Both went, or the only one owed.
+  expect(card(HYBRID, ["gallery", "film"])).toEqual([
+    "Your gallery and full film are ready",
+    "The links are in your email.",
+    SIGN_IN,
+    undefined,
+  ]);
+  expect(card(PHOTOS, ["gallery"])).toEqual(["Your gallery is ready", "The link is in your email.", SIGN_IN, undefined]);
+  expect(card(FILM, ["film"])).toEqual(["Your full film is ready", "The link is in your email.", undefined, undefined]);
+});
+
+test("client next step: delivered, by the links on the project, a film's button opening the newest", () => {
+  const signedIn = ctx({ galleryLoginUrl: "https://gallery.example.com/client" });
+  const delivered = (p: typeof PHOTOS, documents: ReturnType<typeof own>[], c = signedIn) =>
+    cardOf({ ...p, status: "delivered", documents }, c);
+  const FULL = ["Your full film is ready", FILM_LINE, "Watch your full film", undefined];
+  const GALLERY = ["Your gallery is ready", PHOTO_LINE, "View your gallery", undefined];
+  expect(delivered(FILM, linksOf("highlight-film", "film"))).toEqual(FULL);
+  expect(delivered(PHOTOS, linksOf("gallery", "highlight-film"))).toEqual(GALLERY);
+  // A film project handed over with a Gallery link keeps it, and one of a
+  // Solo Hybrid's two reads alone, with nothing to come.
+  expect(delivered(FILM, linksOf("gallery"))).toEqual(GALLERY);
+  expect(delivered(HYBRID, linksOf("gallery"))).toEqual(GALLERY);
+  expect(delivered(HYBRID, linksOf("film"))).toEqual(FULL);
+  // Both on, whatever is owed: the one added last, then the other.
+  const both = "Your gallery and full film are ready";
+  const bothLine = "Look through your photos and watch your film whenever you like.";
+  for (const p of [HYBRID, PHOTOS]) {
+    expect(delivered(p, linksOf("gallery", "film"))).toEqual([both, bothLine, "Watch your full film", "View your gallery"]);
+    expect(delivered(p, linksOf("film", "gallery"))).toEqual([both, bothLine, "View your gallery", "Watch your full film"]);
+  }
+  // An invoice open takes the line and the second button.
+  const invoice = own("invoice", { dueAt: "2026-12-10" });
+  const open = "There's one invoice still open. It is due December 10, 2026.";
+  expect(delivered(FILM, [own("film"), invoice])).toEqual([FULL[0], open, "Watch your full film", "Pay the invoice"]);
+  expect(delivered(HYBRID, [own("gallery"), own("film"), invoice])).toEqual([
+    both,
+    open,
+    "Watch your full film",
+    "Pay the invoice",
+  ]);
+  // None on the project: in their email, by what's owed. The gallery sign-in
+  // has no films, so a film-only project doesn't get it.
+  expect(delivered(FILM, [])).toEqual(["Your full film is ready", "The link is in your email.", undefined, undefined]);
+  expect(delivered(FILM, [invoice])).toEqual([
+    "Your full film is ready",
+    `The link is in your email. ${open}`,
+    undefined,
+    "Pay the invoice",
+  ]);
+  expect(delivered(HYBRID, [])).toEqual([both, "The links are in your email.", "Sign in to your galleries", undefined]);
+  expect(delivered(PHOTOS, linksOf("highlight-film"))).toEqual([
+    "Your gallery is ready",
+    "The link is in your email.",
+    "Sign in to your galleries",
+    undefined,
+  ]);
+
+  // Several full films read as one, and the button opens the newest, in a new
+  // tab. A client's own upload is never Julian's.
+  const newest = "https://links.example.com/film-two";
+  const several = [own("film"), own("film", { url: newest })];
+  expect(step({ ...FILM, status: "delivered", documents: several })?.action).toEqual({
+    label: "Watch your full film",
+    href: newest,
+    external: true,
+  });
+  expect(
+    step({ ...FILM, status: "editing", documents: [own("highlight-film"), own("highlight-film", { url: newest })] })?.action,
+  ).toEqual({ label: "Watch your highlight film", href: newest, external: true });
+  expect(step({ ...FILM, status: "delivered", documents: [own("film", { uploadedBy: "client" })] })?.action).toBeUndefined();
+});
+
+test("client next step: complete, asked about their film, their photos or both, with the way back to them", () => {
+  const signedIn = ctx({ galleryLoginUrl: "https://gallery.example.com/client" });
+  const loved = (what: string) => `If you loved your ${what}, a few words help the next client find me.`;
+  const complete = (p: typeof PHOTOS, ...on: Handed[]) =>
+    step({ ...p, status: "complete", documents: linksOf(...on) }, signedIn);
+  // By what's on, else by what's owed.
+  expect(complete(PHOTOS, "gallery")?.detail).toBe(loved("photos"));
+  expect(complete(FILM, "film")?.detail).toBe(loved("film"));
+  expect(complete(HYBRID, "film", "gallery")?.detail).toBe(loved("photos and film"));
+  expect(complete(FILM, "gallery")?.detail).toBe(loved("photos"));
+  expect(complete(PHOTOS)?.detail).toBe(loved("photos"));
+  expect(complete(FILM)?.detail).toBe(loved("film"));
+  expect(complete(HYBRID)?.detail).toBe(loved("photos and film"));
+  // The second button: the one added last, so a film added late has its own.
+  expect(complete(PHOTOS, "gallery", "film")?.secondary).toEqual({
+    label: "Watch your full film",
+    href: viewOf("film"),
+    external: true,
+  });
+  expect(complete(HYBRID, "film", "gallery")?.secondary?.label).toBe("View your gallery");
+  // With none on, the gallery sign-in, unless it's a film alone.
+  expect(complete(HYBRID)?.secondary?.label).toBe("Sign in to your galleries");
+  expect(complete(FILM)?.secondary).toBeUndefined();
+  expect(complete(FILM, "highlight-film")?.secondary).toBeUndefined();
+});
+
 test("client next step: a stored contract or invoice opens through the file route, a Square link as it is", () => {
   const stored = (type: string, name: string, more: Record<string, string> = {}) =>
     own(type, { url: `https://${BLOB_STORE_HOST}/portal/${name}`, ...more });
@@ -631,6 +881,39 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   await expect(page.getByText(/^Step \d+ of \d+: Editing$/)).toBeVisible();
   // Nothing left to prepare: no questionnaire prompt.
   await expect(questionnaire).toHaveCount(0);
+});
+
+test("a gallery that went by email with no link on the project isn't said to come next, and a second photographer isn't told of it", async ({
+  adminRequest,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "emailed gallery", { serviceType: "wedding-films" });
+  await patchProject(p.id, { status: "editing", package: "Solo Hybrid" });
+  const page = await portalPage(p.email);
+  const next = page.getByRole("region", { name: "Your next step" });
+  await page.goto(`/portal/projects/${p.id}`);
+  await expect(next).toContainText("I'm editing your photos and film");
+
+  // Its email noted as sent another way.
+  const gallerySent = notedAsSent(EMAIL_TEMPLATES.find((t) => t.id === "gallery-delivery")!.name);
+  await patchProject(p.id, {
+    status_history: [{ status: "editing", kind: "note", note: gallerySent, changedAt: new Date().toISOString() }],
+  });
+  await page.reload();
+  await expect(next).toContainText("Your gallery is ready");
+  await expect(next).toContainText("The link is in your email. Your full film comes next.");
+
+  const second = `e2e-path-shooter-${Date.now()}@example.com`;
+  const grant = await adminRequest.post("/api/admin/collaborators", {
+    data: { action: "add", projectId: p.id, email: second, sendInvite: false },
+  });
+  expect(grant.status()).toBe(200);
+  const theirs = await portalPage(second);
+  await theirs.goto(`/portal/projects/${p.id}`);
+  await expect(theirs.getByText("Shared with you")).toBeVisible();
+  const html = await theirs.content();
+  for (const hidden of ["Your gallery is ready", "deliveriesEmailed", "Solo Hybrid"]) expect(html, hidden).not.toContain(hidden);
 });
 
 test("prompts to prepare stop once the shoot is past", async ({ adminRequest, portalPage }) => {

@@ -9,6 +9,7 @@ import { daysUntil, eventMonthYear, formatEventDate, studioToday } from "@/lib/f
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { listClients } from "@/lib/clients";
+import { isDelivered } from "@/lib/deliveries";
 import { generateText, aiEnabled, aiModel, extractJsonObject } from "@/lib/ai/ai";
 import { projectDisplayName } from "@/lib/project-name";
 import { projectLink } from "@/lib/project-links";
@@ -30,6 +31,7 @@ const specSchema = z.object({
   eventMonth: z.number().int().min(1).max(12).nullish(),
   eventYear: z.number().int().min(2000).max(2100).nullish(),
   upcomingDays: z.number().int().min(0).max(3650).nullish(),
+  delivered: z.boolean().nullish(),
   hasGallery: z.boolean().nullish(),
   missingQuestionnaire: z.boolean().nullish(),
   summary: z.string().max(300).default(""),
@@ -45,11 +47,12 @@ const SYSTEM_PROMPT = [
   "- text: a free-text name/email fragment to match on.",
   "- eventMonth (1-12) and eventYear: for month/season mentions. Resolve relative terms using today's date; for a bare month already past this year, assume next year.",
   "- upcomingDays: for 'upcoming', 'this week', 'this month', 'soon'.",
-  "- hasGallery (boolean): true for 'delivered' / 'has a gallery', false for 'no gallery yet'.",
+  "- delivered (boolean): true for 'delivered' / 'everything handed over', false for 'not delivered yet' / 'still owed photos or a film'.",
+  "- hasGallery (boolean): true for 'has a gallery', false for 'no gallery yet'. It says nothing about a film.",
   "- missingQuestionnaire (boolean): true for \"hasn't filled the questionnaire\".",
   "- summary: a short plain-English description of how you interpreted the query.",
   "",
-  'Return ONLY: { "statuses": []|null, "service": ""|null, "text": ""|null, "eventMonth": n|null, "eventYear": n|null, "upcomingDays": n|null, "hasGallery": true|false|null, "missingQuestionnaire": true|false|null, "summary": "" }',
+  'Return ONLY: { "statuses": []|null, "service": ""|null, "text": ""|null, "eventMonth": n|null, "eventYear": n|null, "upcomingDays": n|null, "delivered": true|false|null, "hasGallery": true|false|null, "missingQuestionnaire": true|false|null, "summary": "" }',
 ].join("\n");
 
 function applySpec(
@@ -78,6 +81,7 @@ function applySpec(
       const d = daysUntil(r.eventDate);
       if (d == null || d < 0 || d > spec.upcomingDays) return false;
     }
+    if (spec.delivered != null && isDelivered(r) !== spec.delivered) return false;
     if (spec.hasGallery != null) {
       if (!!projectLink(r, "gallery") !== spec.hasGallery) return false;
     }
