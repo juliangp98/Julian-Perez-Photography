@@ -1,0 +1,210 @@
+// What a client wrote about sharing their photos online, read off a
+// questionnaire's stored answers, and how it bears on the answer Julian noted
+// (src/lib/sharing.ts). The questions are the ones marked `sharing` in
+// questionnaires.ts. Server-side: it loads every questionnaire. Pure.
+//
+// Nothing they write turns a yes on. A no or a limit holds his yes until he
+// says he checked it with them, and again whenever it reads differently. So
+// does a no or a limit on another session of the booking, or on another
+// project of theirs the same day.
+
+import { createHash } from "node:crypto";
+import { snapshotAnswers } from "./project-files";
+import { firstName } from "./project-name";
+import { formatVal } from "./questionnaire-digest";
+import { answerLabel, evaluateShowIf, isAnswerEmpty, listQuestionnaires, type Field } from "./questionnaires";
+import {
+  NOT_ASKED,
+  SHARING_ANSWERS,
+  type OnlineSharing,
+  type SharingFields,
+  type SharingLine,
+  type SharingView,
+} from "./sharing";
+
+// What the rule reads of a project.
+export type SharingRow = {
+  id: string;
+  clientName?: string;
+  partnerName?: string;
+  questionnaireSnapshot?: string;
+  questionnairePending?: string;
+  onlineSharing?: OnlineSharing | null;
+};
+
+export type SharingSaid = { kind: "yes" | "no" | "limits"; lines: SharingLine[]; print: string };
+
+const print = (parts: unknown) => createHash("sha256").update(JSON.stringify(parts)).digest("base64url").slice(0, 22);
+
+// The sharing questions of every form, each once. A project whose service
+// changed after they answered still holds the answers to the form it had.
+let questions: Field[] | undefined;
+const sharingQuestions = () =>
+  (questions ??= [
+    ...new Map(
+      listQuestionnaires()
+        .flatMap((q) => q.sections.flatMap((s) => s.fields))
+        .filter((f) => f.sharing)
+        .map((f) => [f.id, f]),
+    ).values(),
+  ]);
+
+// "None" in a box that asks for limits is no limit, however it's put. The whole
+// answer has to say so: "Nothing with my ex in it" is one.
+const NO_LIMIT = new RegExp(
+  "^(?:(?:no|none|nope|nah|nothing|n/?a|not really|not(?= that)|all good)(?:[\\s,.!\u2013\u2014-]+(?:" +
+    [
+      "no|none|nothing|limits|restrictions|really|specific|in particular|at all|comes to mind",
+      "(?:that )?(?:i|we) can think of|(?:is )?off[- ]limits|all good|(?:i['\u2019]m|we['\u2019]re) good|thanks|thank you",
+    ].join("|") +
+    "))*|-)[\\s.!]*$",
+  "i",
+);
+
+// How an answer to a yes-or-no question about sharing starts, in today's
+// words or an earlier form's.
+const kindOf = (text: string): SharingSaid["kind"] =>
+  /^no\b/i.test(text) ? "no" : /^yes\b/i.test(text) ? "yes" : "limits";
+
+// Whether a follow-up belongs to an answer they've since changed: the question
+// that opens it has a yes or a no now. One whose opener has no answer in this
+// set (what's left of a set waiting for review), or has one the form has since
+// reworded, still counts, as in closedIn (questionnaire-merge.ts).
+function leftOver(f: Field, answers: Record<string, unknown>): boolean {
+  if (!f.showIf || evaluateShowIf(f.showIf, answers as Record<string, string>)) return false;
+  return kindOf(formatVal(answers[f.showIf.id])) !== "limits";
+}
+
+// What these answers say about sharing, or null when they say nothing.
+export function sharingSaid(snapshot: string | undefined): SharingSaid | null {
+  const answers = snapshotAnswers(snapshot);
+  const said = sharingQuestions()
+    .filter((f) => !isAnswerEmpty(f.type, answers[f.id]) && !leftOver(f, answers))
+    .map((f) => ({ field: f, text: formatVal(answers[f.id]) }))
+    .filter(({ field, text }) => text && (field.type === "radio" || !NO_LIMIT.test(text)));
+  if (!said.length) return null;
+  const kinds = said.map(({ field, text }) => (field.type === "radio" ? kindOf(text) : "limits"));
+  return {
+    kind: kinds.includes("no") ? "no" : kinds.includes("limits") ? "limits" : "yes",
+    lines: said.map(({ field, text }) => ({ label: answerLabel(field), text })),
+    print: print(said.map(({ field, text }) => [field.id, text])),
+  };
+}
+
+// A no or a limit another project holds, in their words, his, or both; null
+// when it has neither.
+function otherSays(row: SharingRow): { lines: SharingLine[]; print: string } | null {
+  const said = sharingSaid(row.questionnaireSnapshot);
+  const theirs = said && said.kind !== "yes" ? said : null;
+  const noted = row.onlineSharing;
+  const his = noted?.answer === "no" || noted?.answer === "limits" ? noted : null;
+  if (!theirs && !his) return null;
+  const answer = SHARING_ANSWERS.find((a) => a.value === his?.answer)?.label;
+  return {
+    lines: [
+      ...(his ? [{ label: "You noted", text: [answer, his.note].filter(Boolean).join(". ") }] : []),
+      ...(theirs?.lines ?? []),
+    ],
+    print: print([theirs?.print ?? "", his?.answer ?? "", his?.note ?? ""]),
+  };
+}
+
+const namesOn = (row: SharingRow) => ({
+  client: firstName(row.clientName)?.toLowerCase() ?? "",
+  partner: firstName(row.partnerName)?.toLowerCase() ?? "",
+});
+
+// His saved answer as it stands for the people on the project now. Once one of
+// them has another name, or is gone, the yes, that first name and what he
+// checked with them have to be asked for again; a no stays a no, and a name
+// added later changes nothing.
+function standing(record: SharingRow): { fields: SharingFields; saw: Record<string, string>; moved: boolean } {
+  const saved = record.onlineSharing;
+  if (!saved) return { fields: NOT_ASKED, saw: {}, moved: false };
+  const now = namesOn(record);
+  const other = (who: "client" | "partner") => !!saved.names?.[who] && saved.names[who] !== now[who];
+  const [client, partner] = [other("client"), other("partner")];
+  const fields: SharingFields = {
+    answer: (client || partner) && saved.answer !== "no" ? "" : saved.answer,
+    client: saved.client && !client,
+    partner: saved.partner && !partner,
+    kids: saved.kids,
+    note: saved.note,
+  };
+  return {
+    fields,
+    saw: client || partner ? {} : (saved.saw ?? {}),
+    moved: fields.answer !== saved.answer || fields.client !== saved.client || fields.partner !== saved.partner,
+  };
+}
+
+function read(record: SharingRow, near: readonly SharingRow[]) {
+  const said = sharingSaid(record.questionnaireSnapshot);
+  const rows = near.filter((row) => row.id !== record.id);
+  const others = rows.flatMap((row) => {
+    const says = otherSays(row);
+    return says ? [{ row, ...says }] : [];
+  });
+  // Answers waiting for review: here, anything about sharing; on another
+  // project, a no or a limit, as with the answers it has.
+  const held = [record, ...rows].flatMap((row) => {
+    const waiting = sharingSaid(row.questionnairePending);
+    return waiting && (row === record || waiting.kind !== "yes") ? [{ row, print: waiting.print }] : [];
+  });
+  // Every no and limit there is to check with them, by its project.
+  const toCheck: Record<string, string> = Object.fromEntries([
+    ...(said && said.kind !== "yes" ? [[record.id, said.print]] : []),
+    ...others.map((o) => [o.row.id, o.print]),
+  ]);
+  const inOrder = (entries: [string, string][]) => entries.sort(([a], [b]) => (a < b ? -1 : 1));
+  const seen = print([
+    said?.print ?? "",
+    inOrder(held.map((h) => [h.row.id, h.print])),
+    inOrder(Object.entries(toCheck)),
+    namesOn(record),
+  ]);
+  return { said, held, others, toCheck, seen };
+}
+
+// A fingerprint of everything of theirs the form shows, and of the names on the
+// project, which a save names.
+export const sharingSeen = (record: SharingRow, near: readonly SharingRow[]): string => read(record, near).seen;
+
+// What the project's form shows. `nameOf` names another project.
+export function sharingView<R extends SharingRow>(record: SharingRow, near: readonly R[], nameOf: (row: R) => string): SharingView {
+  const { said, held, others, toCheck, seen } = read(record, near);
+  const { fields, saw, moved } = standing(record);
+  const checks = Object.entries(toCheck);
+  return {
+    saved: fields,
+    moved,
+    at: record.onlineSharing?.at ?? "",
+    seen,
+    said: said?.lines ?? [],
+    saidNo: said?.kind === "no",
+    others: others.map((o) => ({ id: o.row.id, name: nameOf(o.row as R), lines: o.lines })),
+    held: held.map((h) => (h.row.id === record.id ? "" : nameOf(h.row as R))),
+    check: !checks.length ? "none" : checks.every(([id, p]) => saw[id] === p) ? "checked" : "waiting",
+  };
+}
+
+// What a save stores. Only `checked`, his word that he asked them, takes their
+// words as read; any other save keeps what he had checked before, so editing the
+// note never confirms a no he hasn't read. The answer is stored for the people
+// on the project before the save, the ones it was picked beside: one renamed in
+// the same save (`after`) is asked again. A name that save fills in counts.
+export function nextSharing(
+  record: SharingRow,
+  near: readonly SharingRow[],
+  fields: SharingFields,
+  checked: boolean,
+  at: string,
+  after: Pick<SharingRow, "clientName" | "partnerName"> = {},
+): OnlineSharing {
+  const { toCheck } = read(record, near);
+  const before = standing(record).saw;
+  const saw = checked ? toCheck : Object.fromEntries(Object.entries(before).filter(([id]) => id in toCheck));
+  const [was, now] = [namesOn(record), namesOn({ ...record, ...after })];
+  const names = { client: was.client || now.client, partner: was.partner || now.partner };
+  return { ...fields, note: fields.note.trim(), saw, at, names };
+}

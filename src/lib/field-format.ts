@@ -328,6 +328,19 @@ export function eventDay(d?: string | null): string {
   return "";
 }
 
+// The day a date names, for telling whether two are the same: eventDay's, or
+// for one it can't read as a single day ("Nov 20-21, 2028") the text itself, so
+// it matches a date written the same way. "" when it names no day: "Fall 2028",
+// "10/2028", "TBD".
+const MONTH = "(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?";
+const NAMES_A_DAY = new RegExp(
+  `\\b${MONTH} \\d{1,2}(?!\\d)|(?<!\\d)\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTH}|(?<!\\d)\\d{1,2}/\\d{1,2}(?!\\d)`,
+);
+export function dayWritten(d?: string | null): string {
+  const text = tidyEventText(d).toLowerCase();
+  return eventDay(d) || (NAMES_A_DAY.test(text) ? text : "");
+}
+
 // An event date for display: one day is written out ("June 6, 2026"), and
 // anything else shows as it was typed ("Fall 2027"), never as a guessed day.
 export function formatEventDate(d?: string | null, opts: { month?: "long" | "short" } = {}): string {

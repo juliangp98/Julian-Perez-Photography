@@ -82,6 +82,10 @@ export type Field = {
   // Asked with a promise that the answer goes no further. A second
   // photographer's read of the answers leaves it out too.
   confidential?: boolean;
+  // Asks what may be shared online, or what to leave out. A no or a limit
+  // written here holds the answer noted on the project
+  // (src/lib/sharing-words.ts).
+  sharing?: boolean;
   // File-field-only options:
   accept?: string; // passed to <input accept="…">, defaults to images + PDFs
   maxFiles?: number; // defaults to 10
@@ -957,6 +961,7 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "sharingConsent",
+          sharing: true,
           label: "How do you feel about me sharing your photos?",
           type: "radio",
           required: true,
@@ -969,6 +974,7 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "sharingChannels",
+          sharing: true,
           label: "Where is sharing okay?",
           type: "checkbox",
           options: [
@@ -980,6 +986,7 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "sharingPhotoTypes",
+          sharing: true,
           label: "Any limits on which photos?",
           type: "checkbox",
           options: [
@@ -994,6 +1001,7 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "sharingLimits",
+          sharing: true,
           label: "Any limit on how many, or where? (optional)",
           type: "text",
           placeholder: "e.g. up to 15 on your site, 5 on social",
@@ -1001,6 +1009,7 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "sharingNotes",
+          sharing: true,
           label: "Anything else about sharing? (optional)",
           type: "textarea",
           showIf: { id: "sharingConsent", equals: "Partial (I'll specify below)" },
@@ -2908,6 +2917,7 @@ const familyPortraitsQuestionnaire: Questionnaire = {
         },
         {
           id: "offLimits",
+          sharing: true,
           label: "Anything off-limits?",
           type: "textarea",
           placeholder:

@@ -24,6 +24,11 @@
 // posts an empty `includedIn`), and a changed client email, which changes on
 // every session, is confirmed first. How they'll pay is set for the whole
 // booking on its panel, so it's neither offered nor posted here.
+//
+// The private part also holds whether they're OK with a journal post
+// (SharingOnline), sent only when it changed. When the route refuses it because
+// a newer answer or newer words of theirs came in, the page is read again so
+// they show.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -45,9 +50,11 @@ import AdminLocationsEditor, {
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import RichTextField from "@/components/ui/fields/RichTextField";
+import SharingOnline, { useSharing } from "@/components/admin/SharingOnline";
 import { eventDay } from "@/lib/field-format";
 import { parseRich, sameRich, textOf, textToHtml } from "@/lib/rich-text";
 import { inputClass, labelClass } from "@/components/ui/fields/Field";
+import type { SharingView } from "@/lib/sharing";
 
 type Initial = {
   projectName?: string;
@@ -78,9 +85,15 @@ export default function AdminProjectEditForm({
   aiEnabled = false,
   booking,
   bundles = [],
+  sharing: sharingView,
+  hasPartner = false,
 }: {
   id: string;
   initial: Initial;
+  // Whether they're OK with a journal post, with what they wrote about it.
+  sharing: SharingView;
+  // Whether the project has a partner's address, named or not.
+  hasPartner?: boolean;
   // The plan summary as the portal draws it, as HTML: the editor's start.
   planSummaryHtml?: string;
   namePlaceholder?: string;
@@ -122,6 +135,7 @@ export default function AdminProjectEditForm({
   // the booking's panel saves it for every session (BookingMoney), which a
   // form open since before then must not undo.
   const method = useSavedFields({ paymentMethod: initial.paymentMethod ?? "" });
+  const sharing = useSharing(sharingView);
   // The plan as HTML, and the plan it is compared with to tell whether it
   // changed: the one the page started from, then the one last saved here.
   const [plan, setPlan] = useState(planSummaryHtml);
@@ -227,6 +241,7 @@ export default function AdminProjectEditForm({
     setRefusal("");
     // The plan goes only when it changed; otherwise no plan field is sent.
     const sentPlan = sameRich(plan, planBase) ? undefined : plan;
+    const sentSharing = sharing.changed ? sharing.post : undefined;
     try {
       const res = await fetch("/api/admin/update", {
         method: "POST",
@@ -243,10 +258,15 @@ export default function AdminProjectEditForm({
             locations: locations.filter((l) => l.label || l.address || l.notes),
             ...(sentPlan !== undefined ? { planSummaryHtml: sentPlan } : {}),
           },
+          ...(sentSharing ? { sharing: sentSharing } : {}),
         }),
       });
-      // A refusal (422), a booking's people changed since the page loaded
-      // (409), or the bookings SQL not run yet (503) says why.
+      // Something changed since the page loaded, or only part of this was
+      // saved, so the page is read again.
+      if (res.status === 409 || res.status === 503) router.refresh();
+      // A refusal (422), a booking's people or the answer about sharing changed
+      // since the page loaded (409), and SQL not run yet or the answer about
+      // sharing not saved (503) say why.
       if (res.status === 422 || res.status === 409 || res.status === 503) {
         const json = await res.json().catch(() => null);
         if (typeof json?.error === "string") {
@@ -256,6 +276,12 @@ export default function AdminProjectEditForm({
         }
       }
       if (!res.ok) throw new Error("save failed");
+      if (sentSharing) {
+        const { sharing: kept } = (await res.json()) as { sharing: { at: string } };
+        sharing.settle(sentSharing, kept.at);
+      } else {
+        sharing.looked();
+      }
       if (sentPlan !== undefined) setPlanBase(sentPlan);
       form.settle(v);
       method.settle(paying);
@@ -434,6 +460,11 @@ export default function AdminProjectEditForm({
               onChange={setStr("budget")}
             />
           </div>
+          <SharingOnline
+            view={sharingView}
+            sharing={sharing}
+            couple={hasPartner || !!v.partnerName.trim()}
+          />
         </div>
       </fieldset>
 

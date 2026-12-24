@@ -23,7 +23,8 @@ import { fileHref, isPrivateBlobUrl } from "./uploads";
 
 const MAX_DIGEST_CHARS = 12_000;
 
-function formatVal(v: unknown): string {
+// An answer as words: a list's picks joined, blanks left out.
+export function formatVal(v: unknown): string {
   if (Array.isArray(v)) {
     return v
       .filter((x) => x != null && String(x).trim())
