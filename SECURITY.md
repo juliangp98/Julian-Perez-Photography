@@ -244,7 +244,10 @@ suspected of being exposed, and as part of a quarterly audit.
       `add_booking_payment`, `patch_booking_payment`,
       `remove_booking_payment`, `set_booking_terms`,
       `set_booking_payment_method`, `move_to_booking`,
-      `confirm_booking_sessions`) are executable by the service role alone. A project is a booking's
+      `confirm_booking_sessions`, `start_bundle_booking`) are executable by the
+      service role alone. `start_bundle_booking` is called only by the owner's
+      `/api/admin/booking`: it joins through `join_booking`, with its locks and
+      refusals, and any later step that refuses rolls all of it back. A project is a booking's
       session only when its `bundle_id` names a `bookings` row; a
       `bundle_id` with no row (a group older code made, which may hold two
       clients) is read as a one-off everywhere, so a group with mixed people
@@ -811,7 +814,8 @@ suspected of being exposed, and as part of a quarterly audit.
       `recordable` in `src/lib/recording.ts` allows: never the private areas
       (`/admin`, `/portal`, `/files`, `/studio`, `/client`), and a form page
       (`/questionnaire`, `/inquire`) only when its query holds nothing but
-      the service a service page's Inquire button names, campaign tags
+      the service a service page's Inquire button names, the bundle its "Ask
+      about this bundle" link names beside it, campaign tags
       (`utm_*`) and ad click ids. A keyed or prefilled form link isn't
       counted. A counted hit's address keeps the origin and path plus the
       campaign tags, and its referrer never names a private page or carries

@@ -163,7 +163,7 @@ export const services: ServiceCategory[] = [
       "Warming up for the wedding, marking a milestone or planning a surprise proposal? Pick the session below that fits.",
     ],
     comboNote:
-      "Booking a wedding? Engagement sessions are included with the Silver, Premium, and Platinum [wedding packages](/services/weddings). Planning a proposal? The Proposal + Engagement bundle is $700 for a Surprise Proposal session and an Essentials engagement session. If I photographed your proposal, you get $100 off a wedding package of Essentials or higher booked within 12 months, or $350 off if you had the bundle and your wedding package already includes an engagement session.",
+      "Booking a wedding? Engagement sessions are included with the Silver, Premium, and Platinum [wedding packages](/services/weddings). If I photographed your proposal, you get $100 off a wedding package of Essentials or higher booked within 12 months, or $350 off if you had the Proposal + Engagement bundle and your wedding package already includes an engagement session.",
     packages: [
       {
         name: "Premium",
@@ -255,7 +255,7 @@ export const services: ServiceCategory[] = [
       "The packages below range from a short portrait session to two hours across two locations. Choose the one that fits how much you want covered. If you'd like a studio, I can rent one as an add-on.",
     ],
     comboNote:
-      "Planning ahead? Maternity + Newborn is $1,200 for a Signature maternity session and a Newborn In-Home session. Maternity + First Year is $1,800 for a Signature maternity session and the whole First Year Bundle. The [Newborn & First Year page](/services/newborn) says what the baby's sessions include. Throwing a baby shower or gender reveal too? Those live on the [Family Celebrations](/services/family-celebrations) page.",
+      "Planning ahead? The [Newborn & First Year page](/services/newborn) says what the baby's sessions include. Throwing a baby shower or gender reveal too? Those live on the [Family Celebrations](/services/family-celebrations) page.",
     packages: [
       {
         name: "Premium",
@@ -353,7 +353,7 @@ export const services: ServiceCategory[] = [
       "Sibling and parent shots are always welcome. Pick the package that fits where you are.",
     ],
     comboNote:
-      "Expecting, and want [maternity photos](/services/maternity) too? Maternity + Newborn is $1,200 for a Signature maternity session and a Newborn In-Home session, and Maternity + First Year is $1,800 for a Signature maternity session and the whole First Year Bundle. If you'd rather mark the 1st birthday with a full party instead of a cake smash, [Family Celebrations](/services/family-celebrations) has documentary event coverage built for it.",
+      "Expecting? [Maternity photos](/services/maternity) have their own page. If you'd rather mark the 1st birthday with a full party instead of a cake smash, [Family Celebrations](/services/family-celebrations) has documentary event coverage built for it.",
     packages: [
       {
         name: "First Year Bundle",
@@ -457,7 +457,7 @@ export const services: ServiceCategory[] = [
       "Pick the size and style of session below that fits how your family actually shows up.",
     ],
     comboNote:
-      "Want photos more than once a year? Family Twice a Year is two Signature sessions for $900. Throwing a birthday, reunion, or milestone party instead? Check out [Family Celebrations](/services/family-celebrations) for documentary-style event coverage.",
+      "Throwing a birthday, reunion, or milestone party instead? Check out [Family Celebrations](/services/family-celebrations) for documentary-style event coverage.",
     packages: [
       {
         name: "Premium",
@@ -514,7 +514,7 @@ export const services: ServiceCategory[] = [
         question:
           "How much do family photos cost in Northern Virginia?",
         answer:
-          "Family portrait sessions start at $300 for a 30-minute mini (up to 6 people) and go up to $700 for a 90-minute Premium session that covers up to 15 people with multiple outfits and locations. The most popular is the Signature at $500 for 60 minutes, or $900 for two in a year.",
+          "Family portrait sessions start at $300 for a 30-minute mini (up to 6 people) and go up to $700 for a 90-minute Premium session that covers up to 15 people with multiple outfits and locations. The most popular is the Signature at $500 for 60 minutes. The Family Twice a Year bundle is two of them within 18 months for $900.",
       },
       {
         question:

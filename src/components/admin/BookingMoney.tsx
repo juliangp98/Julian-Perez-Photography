@@ -3,7 +3,9 @@
 // "Contract and payments", the part of the booking panel where the owner
 // keeps what covers a whole booking: its contract link, its payments, the
 // plan they follow with the package, total and credit, how they'll pay, and
-// the contracts and invoices still on its sessions, which can move up here.
+// the contracts and invoices still on its sessions, which can move up here. On
+// a bundle's booking, the contract part also copies the details to paste into
+// Square's contract.
 // The client sees the contract, the payments, the package and the total on
 // the booking page; the credit's note and what's left to pay show here alone.
 //
@@ -22,8 +24,9 @@ import { useRouter } from "next/navigation";
 import { post, type Report } from "@/components/admin/booking-post";
 import { useSavedFields } from "@/components/admin/use-saved-fields";
 import Button from "@/components/ui/Button";
+import CopyButton from "@/components/ui/CopyButton";
 import FormStatus from "@/components/ui/FormStatus";
-import DateField from "@/components/ui/fields/DateField";
+import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import Field, { helpId, inputClass, labelClass } from "@/components/ui/fields/Field";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
@@ -58,10 +61,14 @@ export type PanelPaper = {
 
 export type PanelMoney = {
   money: Money;
+  // The bundle contract's Booking Details, filled from what's saved, and what
+  // is still to fill in (bundleContract); only while its package is a bundle.
+  contract?: { text: string; line: string };
   // The contract is in and the booking isn't confirmed, so a paid retainer
   // leads to the booking welcome.
   welcomeNext: boolean;
-  // Each package a session holds.
+  // Each package a session holds, and a bundle's name when the sessions are
+  // that bundle's and the booking's package doesn't name one.
   packages: string[];
   // How they'll pay on the session this page shows, and on every session,
   // "" where it isn't chosen.
@@ -96,18 +103,6 @@ function numbered(names: string[]): string[] {
   });
 }
 
-// Whether a date box holds text that isn't a date yet. A DateField reads as
-// empty until it is one, so without this a slip while typing would clear the
-// saved day. The box says what's wrong once it's left, so it's left and
-// focused again.
-function halfTyped(form: HTMLFormElement, id: string, value: string): boolean {
-  const box = form.elements.namedItem(id);
-  if (value || !(box instanceof HTMLInputElement) || !box.value.trim()) return false;
-  box.blur();
-  box.focus();
-  return true;
-}
-
 // One part's actions: which is running, and the line for the last one.
 function useActions() {
   const router = useRouter();
@@ -137,7 +132,7 @@ function useActions() {
   return { busy, last, act, line, clear: () => setLast(null) };
 }
 
-function Contract({ booking, money }: { booking: Named; money: Money }) {
+function Contract({ booking, money, contract }: { booking: Named; money: Money; contract: PanelMoney["contract"] }) {
   const { busy, act, line } = useActions();
   const form = useSavedFields({ url: money.contractUrl ?? "" });
   const { url } = form.fields;
@@ -193,6 +188,12 @@ function Contract({ booking, money }: { booking: Named; money: Money }) {
         </Button>
         {line()}
       </div>
+      {contract && (
+        <div className="space-y-1 text-sm">
+          <CopyButton text={contract.text} label="Copy contract details" />
+          <p className="text-muted">{contract.line}</p>
+        </div>
+      )}
     </form>
   );
 }
@@ -765,6 +766,7 @@ function OnTheSessions({ booking, papers, hasRetainer }: { booking: Named; paper
 export default function BookingMoney({
   booking,
   money,
+  contract,
   welcomeNext,
   packages,
   method,
@@ -781,7 +783,7 @@ export default function BookingMoney({
           The client sees these at the top of their booking page as soon as you save. Nothing is emailed.
         </p>
       </div>
-      <Contract booking={booking} money={money} />
+      <Contract booking={booking} money={money} contract={contract} />
       <Payments booking={booking} money={money} welcomeNext={welcomeNext} />
       <Plan booking={booking} money={money} packages={packages} />
       <Method booking={booking} method={method} methods={methods} />

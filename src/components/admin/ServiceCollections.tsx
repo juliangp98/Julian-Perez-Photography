@@ -13,13 +13,15 @@ function EarlierPrice({ year }: { year?: string }) {
 }
 
 // A service's collections and booking terms: each package with its price and
-// what it includes, the add-ons and pricing note, the retainer, date hold and
-// turnaround set in Studio, and the sample gallery. A project's Call
+// what it includes, the bundles it's part of (a line each, bundleHubLine), the
+// add-ons and pricing note, the retainer, date hold and turnaround set in
+// Studio, and the sample gallery. A project's Call
 // tab and the Content page's Collections tab show the same, the Call tab at the
 // prices the project began under (pricesFor in src/lib/price-history.ts), each
 // marked where it isn't today's.
 export default function ServiceCollections({
   service,
+  bundles = [],
 }: {
   service: Pick<
     ServiceCategory,
@@ -32,6 +34,7 @@ export default function ServiceCollections({
     | "turnaroundDays"
     | "sampleGalleryUrl"
   >;
+  bundles?: string[];
 }) {
   const packages = service.packages ?? [];
   const addOns = service.addOns ?? [];
@@ -62,6 +65,16 @@ export default function ServiceCollections({
         </ul>
       ) : (
         <p className="text-muted">No collections in Studio yet.</p>
+      )}
+      {bundles.length > 0 && (
+        <div>
+          <div className="text-xs uppercase tracking-[0.18em] text-muted">Bundles</div>
+          <ul className="mt-1.5 space-y-1.5">
+            {bundles.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
       )}
       {addOns.length > 0 && (
         <div>

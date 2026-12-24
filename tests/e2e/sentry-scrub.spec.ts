@@ -376,13 +376,14 @@ const SITE = "https://site.example";
 const PROJECT = "0f0e3c1a-1111-4222-8333-444455556666";
 const FILE_KEY = "0123456789abcdef";
 
-test("analytics counts public pages, and form pages whose query holds only a service, campaign tags or click ids", () => {
+test("analytics counts public pages, and form pages whose query holds only a service, a bundle, campaign tags or click ids", () => {
   for (const path of [
     "/",
     "/portfolio?utm_source=ig",
     "/questionnaire/weddings",
     "/inquire",
     "/inquire?service=weddings",
+    "/inquire?service=maternity&bundle=maternity-newborn",
     "/inquire?utm_source=ig&fbclid=x",
     // Only the private routes themselves, not a path that starts with the same letters.
     "/administrator",
@@ -406,8 +407,11 @@ test("analytics never counts a private page, a keyed or prefilled form link, or 
     "/inquire?email=someone%40example.com",
     "/inquire?service=weddings&email=a",
     "/inquire?service=Bad%20Value",
-    // A service only on /inquire.
+    "/inquire?service=maternity&bundle=Bad%20Value",
+    "/inquire?service=maternity&bundle=someone%40example.com",
+    // A service or a bundle only on /inquire.
     "/questionnaire/weddings?service=weddings",
+    "/questionnaire/maternity?bundle=maternity-newborn",
     // Campaign keys are exact-case.
     "/inquire?UTM_SOURCE=x",
     // An escaped spelling of a private or form path.

@@ -157,6 +157,8 @@ const SITE_SETTINGS_ID = "siteSettings";
 // the consumer code at `getSiteSettings()` (src/lib/content.ts) will
 // catch it via `mergeWithFallback` — remote fields overlay the fallback
 // object per-key, so missing fields collapse to the hard-coded defaults.
+// `bundles` comes back whole, as Studio saves it (`BundleSettings` in
+// src/lib/bundles.ts), so the bundles aren't listed a second time here.
 const SITE_SETTINGS_FIELDS = `
   siteName,
   tagline,
@@ -173,6 +175,7 @@ const SITE_SETTINGS_FIELDS = `
   clientGalleryUrl,
   paymentPreferences,
   paymentInstructions { square, cash, zelle, venmo, "apple-pay": applePay },
+  bundles,
   social    { instagram, facebook, youtube },
   analytics { ga4Id },
   googleProfileUrl,

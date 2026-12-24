@@ -6,6 +6,7 @@ import { discoveryGuide } from "../../src/lib/discovery-guides";
 import { EMAIL_TEMPLATES, GROUPED_TEMPLATES, OPTIONAL_TOKENS } from "../../src/lib/email/email-pipeline";
 import { templateEffectsLine } from "../../src/lib/email/send-effects";
 import { statusTitle } from "../../src/lib/labels";
+import { bundleCatalog, bundleHasService, bundleHubLine } from "../../src/lib/bundles";
 import { bookingTerms, services } from "../../src/lib/services-data";
 
 // The admin Content page: what Julian says to clients. The call guide for each
@@ -190,6 +191,24 @@ test("collections: each service's packages and booking terms, hidden services la
   // The built-in catalog carries no booking terms or sample gallery.
   await expect(panel.getByText("Not set in Studio", { exact: true })).toHaveCount(3);
   await expect(panel.getByText("No sample gallery in Studio yet.")).toBeVisible();
+
+  // The bundles a service is part of, each on a line with its item's name in
+  // Square, and none on a service with none.
+  const { offered } = bundleCatalog(services);
+  for (const { slug, title } of ordered) {
+    const lines = offered.filter((b) => bundleHasService(b, slug)).map(bundleHubLine);
+    await expect(card(title).getByText("Bundles", { exact: true }), slug).toHaveCount(lines.length ? 1 : 0);
+    for (const line of lines) await expect(card(title).getByText(line, { exact: true }), slug).toHaveCount(1);
+  }
+  await card("Maternity").locator("summary").click();
+  await expect(
+    card("Maternity").getByText(
+      "Maternity + Newborn: $1,200, in 2 payments of $600. Separately $1,300. In Square: Bundle: Maternity + Newborn.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  // Every bundle can be described, and every text has its right prices.
+  await expect(page.getByRole("heading", { name: "Bundles to check" })).toHaveCount(0);
   await scan(page);
 });
 

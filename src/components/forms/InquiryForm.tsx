@@ -22,6 +22,12 @@ import Button from "@/components/ui/Button";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
 type CallLink = { label: string; url: string };
+
+// The bundle a service page's "Ask about this bundle" link names: what's
+// posted (its id), what the writing help is told (its name), the line shown,
+// and the services it includes.
+export type AskedBundle = { id: string; name: string; line: string; services: string[] };
+
 type Status = "idle" | "submitting" | "success" | "error";
 
 // The four fields the server requires (mirrors the zod schema in /api/inquire).
@@ -30,6 +36,7 @@ type FieldErrors = Partial<Record<FieldKey, string>>;
 
 export default function InquiryForm({
   defaultService,
+  bundle,
   discoveryCall,
   projectId,
   projectKey,
@@ -39,6 +46,9 @@ export default function InquiryForm({
   aiEnabled = false,
 }: {
   defaultService?: string;
+  // Asked about only while the service chosen is one it includes, and not
+  // once it's removed.
+  bundle?: AskedBundle;
   discoveryCall: CallLink;
   projectId?: string;
   // The project link's key, posted beside its id, so the inquiry is trusted
@@ -64,6 +74,8 @@ export default function InquiryForm({
     referralOther: "",
   });
   const [message, setMessage] = useState("");
+  const [bundleRemoved, setBundleRemoved] = useState(false);
+  const asked = bundle && !bundleRemoved && bundle.services.includes(v.service) ? bundle : undefined;
   const formRef = useRef<HTMLFormElement>(null);
   const referralDetail = referralDetailPrompt(v.referral);
 
@@ -88,6 +100,7 @@ export default function InquiryForm({
     const serviceTitle =
       services.find((s) => s.slug === v.service)?.title || v.service;
     if (serviceTitle) details.push({ label: "Service", value: serviceTitle });
+    if (asked) details.push({ label: "Bundle", value: asked.name });
     if (v.eventDate) details.push({ label: "Event date", value: v.eventDate });
     if (v.location)
       details.push({ label: "Location / venue", value: v.location });
@@ -144,6 +157,7 @@ export default function InquiryForm({
       email: v.email,
       phone: v.phone,
       service: v.service,
+      bundle: asked?.id,
       eventDate: v.eventDate,
       location: v.location,
       budget: v.budget,
@@ -287,7 +301,25 @@ export default function InquiryForm({
           }}
           placeholder="Select a service…"
           options={services.map((s) => ({ value: s.slug, label: s.title }))}
-        />
+        >
+          {asked && (
+            <p className="mt-2 text-sm">
+              {asked.line}{" "}
+              <Button
+                variant="text"
+                aria-label={`Remove ${asked.name}`}
+                onClick={() => {
+                  setBundleRemoved(true);
+                  // The button goes with the line, so the focus moves to the
+                  // field it belongs to.
+                  document.getElementById("inq-service")?.focus();
+                }}
+              >
+                Remove
+              </Button>
+            </p>
+          )}
+        </SelectField>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-5">

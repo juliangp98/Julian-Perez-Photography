@@ -2,14 +2,14 @@
 
 Sanity is the runtime source of truth for journal posts, site-wide settings, service categories (with their packages/add-ons/FAQs), the umbrella groupings that organize them, portfolio metadata, and the about-page copy. Every server-rendered page `await`s its content from `src/lib/content.ts`, which fetches from Sanity first and falls back to hard-coded defaults when unreachable. Client components (Nav megamenu, InquiryForm service select) keep using the sync `*Fallback` exports — catalog-shape churn flows into their bundles at the next deploy.
 
-Portfolio image binaries live in `/public` under the Lightroom → `npm run import-photos` workflow; Sanity stores metadata only and the manifest splice in `src/lib/content.ts` supplies real cover images + galleries at runtime. Publishes in Studio propagate to the site within one round-trip via `/api/sanity-webhook` → `revalidateTag(...)` + `revalidatePath(...)`; a 60s fetch-cache TTL is the fallback if the webhook is misconfigured.
+Portfolio image binaries live in `/public` under the Lightroom → `npm run import-photos` workflow; Sanity stores metadata only and the manifest splice in `src/lib/content.ts` supplies real cover images + galleries at runtime. Publishes in Studio propagate to the site within one round-trip via `/api/sanity-webhook` → `revalidateTag(...)` + `revalidatePath(...)`; a one-hour fetch-cache TTL is the fallback if the webhook is missed or misconfigured.
 
 ## Active schemas
 
 | Schema | Status | Where it renders |
 | --- | --- | --- |
 | `journalPost` | Active (free) | `/journal` index + `/journal/[slug]` detail + `/` (the `featured` boolean surfaces one post in a home-page "Latest story" section; unflagged posts don't render there) |
-| `siteSettings` | Active singleton | `getSiteSettings()` in `src/lib/content.ts` — feeds layout, home, footer, inquiry form, questionnaire forms, book/client pages, API routes |
+| `siteSettings` | Active singleton | `getSiteSettings()` in `src/lib/content.ts` — feeds layout, home, footer, inquiry form, questionnaire forms, book/client pages, API routes. Its Bundles group holds each bundle's price and description (all but the First Year Bundle, priced on its newborn package), read through `getBundles()` in `src/lib/bundle-catalog.ts` |
 | `categoryUmbrella` | Active locked-set | `getUmbrellas()` in `src/lib/content.ts` — drives `/services` index + `/portfolio` index + questionnaire index umbrella sections. Client Nav megamenu uses the sync `UMBRELLAS` fallback. |
 | `serviceCategory` (+ inline `pkg` / `addOn`) | Active (free) | `getServices()` / `getVisibleServices()` / `getService(slug)` / `getServicesByUmbrella()` — drives `/services`, `/services/[category]` (incl. `generateStaticParams`), `/sitemap.ts`, `/page.tsx`, `/api/inquire`, `/api/questionnaire`, and the portfolio + questionnaire cross-link surfaces. Client Nav + InquiryForm use the sync `services` / `servicesByUmbrellaFallback()` exports. |
 | `portfolioCategory` | Active (free) | `getPortfolios()` / `getVisiblePortfolios()` / `getPortfolio(slug)` / `getPortfoliosByUmbrella()` — drives `/portfolio`, `/portfolio/[category]` (incl. `generateStaticParams`), `/sitemap.ts`, `/page.tsx`, and the services cross-link. Metadata-only: `coverImage` + `images[]` come from `src/lib/portfolio-manifest.ts` (Lightroom workflow) at runtime. Client Nav uses the sync `portfoliosByUmbrellaFallback()` export. |
@@ -32,7 +32,7 @@ The Studio config (`sanity.config.ts`) classifies docs into three buckets:
 - `revalidateTag(tag, { expire: 0 })` on the collection tag (and the per-slug tag when applicable: `serviceCategory:<slug>`, `portfolioCategory:<slug>`, `journalPost:<slug>`) — busts Next's Data Cache so the next render refetches from Sanity.
 - `revalidatePath(path)` on each route that actually renders the changed content — busts Vercel's edge/CDN cache (`s-maxage=60` on the rendered HTML) so the next request is a cold miss instead of serving cached HTML until its TTL expires.
 
-Without the path-level call, the webhook returned 200 but the site kept serving stale HTML for up to 60s — both calls together deliver sub-second end-to-end propagation. `siteSettings` is special-cased to `revalidatePath("/", "layout")` because it lives in the root layout and participates in every route's render. The `{ expire: 0 }` profile on `revalidateTag` is Next 16's opt-in for immediate expiration — right for webhook-driven revalidation where the next request should cold-refetch rather than serve stale while revalidating in the background.
+Without the path-level call, the webhook returned 200 but the site kept serving stale HTML until its next hourly refresh. Both calls together deliver sub-second end-to-end propagation. `siteSettings` is special-cased to `revalidatePath("/", "layout")` because it lives in the root layout and participates in every route's render. The `{ expire: 0 }` profile on `revalidateTag` is Next 16's opt-in for immediate expiration — right for webhook-driven revalidation where the next request should cold-refetch rather than serve stale while revalidating in the background.
 
 Path map (doc-type → routes) lives in the handler's `pathsForType` helper. Kept tight — a `serviceCategory` edit doesn't purge `/journal` — so one publish doesn't cold-start the whole site. When you add a new schema or surface existing content on a new route, update **both** the path map and the tag strategy in the handler.
 
@@ -77,7 +77,7 @@ After saving, publish any doc in Studio and check the "Attempts" tab on the webh
 ## Schema files
 
 - `journalPost.ts` — journal posts (free)
-- `siteSettings.ts` — singleton; contact info, booking URL, payment prefs, testimonials, calls, social links
+- `siteSettings.ts` — singleton; contact info, booking URL, payment prefs, bundle prices, testimonials, calls, social links
 - `categoryUmbrella.ts` — locked-set; 4 code-controlled umbrella groupings
 - `serviceCategory.ts` — services & pricing pages (includes `pkg` + `addOn` inline object types)
 - `portfolioCategory.ts` — portfolio metadata; binaries stay in `/public` via the Lightroom workflow

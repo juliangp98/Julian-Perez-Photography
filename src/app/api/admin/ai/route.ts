@@ -65,7 +65,9 @@ import { personFor, projectPeople, type ProjectPeople } from "@/lib/project-peop
 import { addressOf } from "@/lib/email/inbound";
 import { asCoupleOf, bookingEvents, threadEvents, type ThreadEvent } from "@/lib/thread-events";
 import { SUMMARY_PARTS } from "@/lib/calls";
+import { getBundles } from "@/lib/bundle-catalog";
 import { getAnyService } from "@/lib/content";
+import { bundlesBeside } from "@/lib/bundles";
 
 const schema = z.object({
   projectId: z.string().min(1),
@@ -265,11 +267,12 @@ export const POST = defineRoute({
           saved: { result, at, basis: aiBasis(record.questionnaireSnapshot) },
         };
       } else if (kind === "call-guide") {
-        const [messages, service] = await Promise.all([
+        const [messages, service, bundles] = await Promise.all([
           listProjectMessages(record.id),
           record.serviceType ? getAnyService(record.serviceType) : undefined,
+          getBundles(),
         ]);
-        const result = await buildCallGuide(record, messages, service);
+        const result = await buildCallGuide(record, messages, service, bundlesBeside(bundles.offered, record.serviceType));
         made = result && {
           kind,
           saved: {
@@ -282,8 +285,13 @@ export const POST = defineRoute({
         const summary = await summarizeThread(record, at);
         made = summary && { kind, ...summary };
       } else if (kind === "call-summary") {
-        const service = record.serviceType ? await getAnyService(record.serviceType) : undefined;
-        const drafted = await summarizeCall(record, service);
+        const [service, bundles] = await Promise.all([
+          record.serviceType ? getAnyService(record.serviceType) : undefined,
+          getBundles(),
+        ]);
+        // A bundle's name is offered only outside a booking, as in Details.
+        const beside = record.bundleId ? [] : bundlesBeside(bundles.offered, record.serviceType);
+        const drafted = await summarizeCall(record, service, beside);
         return drafted ? { ok: true, generated: true, ...drafted } : none;
       } else {
         const summary = await draftPlanSummary(record);

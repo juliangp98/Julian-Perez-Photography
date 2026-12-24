@@ -63,6 +63,9 @@ src/
 │   ├── messages.ts            # Project message threads (client_messages)
 │   ├── booking-thread.ts      # A thread read across a booking's sessions, as one conversation
 │   ├── booking-money.ts       # A booking's payments, totals and the words for what it holds
+│   ├── bundles.ts             # The bundles: their sessions, prices, payments and the words for them
+│   ├── bundle-start.ts        # What "Start a bundle" shows and writes
+│   ├── bundle-contract.ts     # The bundle contract's Booking Details, filled from a booking
 │   ├── money.ts               # The one parse and format of an amount
 │   ├── copy-rules.json        # Banned phrases for visible text, checked by npm run lint
 │   ├── email/                 # sendEmail(), templates, layouts, inbound relay and webhook handling
@@ -273,7 +276,7 @@ Three sources:
 
 The `/journal` section is backed by a Sanity project. The embedded Studio lives at `/studio` and is bypassed by the site's Nav/Footer so it owns the full viewport.
 
-- **Editing**: go to `/studio`, sign in with the Sanity account that owns the project, and publish or edit any document. With `SANITY_WEBHOOK_SECRET` configured, changes appear on the site within a second of publish. Without the webhook, the site polls on the 60s revalidate window — edits still land, just slower.
+- **Editing**: go to `/studio`, sign in with the Sanity account that owns the project, and publish or edit any document. With `SANITY_WEBHOOK_SECRET` configured, changes appear on the site within a second of publish. Without the webhook, a page shows an edit within the hour (`CONTENT_REVALIDATE_SECONDS` in `src/sanity/queries.ts`).
 - **Schemas in Studio**: `journalPost`, `siteSettings` (singleton), `categoryUmbrella` (locked set of 4), `serviceCategory` + inline `pkg`/`addOn` objects, `portfolioCategory` (metadata-only — binaries stay in `/public`), and `aboutPage` (singleton). See `sanity/README.md` for the rendering surface per schema.
 - **No env vars set?** `/journal` renders a "Coming soon" placeholder, `/studio` boots Sanity's project-connect screen, and every server page falls back to hard-coded values from `src/lib/*-data.ts`. None of this breaks the build.
 
@@ -447,6 +450,30 @@ sessions sharing them are asked once. The booking welcome moves those still at
 Booked to Contract signed, and marking a payment paid moves nothing. A client
 or partner who owns every session sees the contract, payments, package, total and credit
 at the top of the booking page, never the credit's note or a balance.
+
+**Bundles** are a short fixed set of sessions sold at one price
+(`src/lib/bundles.ts`). A service page shows the ones it's part of, and "Ask
+about this bundle" carries the name into the inquiry and, where the project
+allows it, its package. For a lead from an email or a call, open the project's
+Details tab and pick the bundle under **Package** (it's offered while the
+project is in no booking; the First Year Bundle is a newborn package there
+already), then save. **Start a bundle** on the same tab's booking panel makes
+the whole booking at once: the sessions, the total and the payments. On that
+booking, **Copy contract details** copies the Booking Details to paste into the
+bundle contract in Square.
+
+To change a bundle's price:
+
+1. In Studio, open Site Settings → **Bundles** (the First Year Bundle's price
+   is on its package, on the Newborn page) and publish.
+2. Fix the text that still names the old price. The Content page's Collections
+   tab lists it under **Bundles to check**.
+3. Change the price and payments on Square's "Bundle: …" item, which the site
+   can't reach. The Collections tab shows each item's name beside its price.
+
+A booking already started keeps its own total and payments. Running
+`npm run seed:sanity` replaces Site Settings, so a bundle price set in Studio
+goes back to the code's.
 
 What a project hands over is worked out from its service and package
 (`src/lib/deliveries.ts`): a full film for Wedding Films, both a gallery and a

@@ -6,13 +6,15 @@
 //
 // On a one-off: "Not part of a booking." (or, for a project older code
 // grouped with others that have a different client or partner, which group
-// it's in and why that isn't a booking), then "Turn into a booking" and
-// "Add a session", which makes the booking first.
+// it's in and why that isn't a booking), then "Turn into a booking", "Start
+// a bundle" (StartBundleForm, where a bundle includes its service and it isn't
+// past Booked) and "Add a session", which makes the booking first.
 //
 // On a session of a booking: its name (the client sees it) and the owner's
 // notes on it (only he sees them); its sessions in order, each with its
 // date, status and package, and "Take out", whose confirm says first when
-// that ends the booking and deletes its notes, what the booking keeps, and
+// that ends the booking and deletes its notes, what the booking keeps (and,
+// for a bundle, what's then the owner's to change), and
 // when its contract leaves with the session (the last session of a booking
 // that holds a contract, payments or terms stays, with a line naming them);
 // "Contract and payments" (BookingMoney); who's on it; "Add a session";
@@ -30,6 +32,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AddSessionForm, { type AddService } from "@/components/admin/AddSessionForm";
 import BookingMoney, { type PanelMoney } from "@/components/admin/BookingMoney";
+import StartBundleForm from "@/components/admin/StartBundleForm";
 import { post, type Report } from "@/components/admin/booking-post";
 import { useSavedFields } from "@/components/admin/use-saved-fields";
 import Button from "@/components/ui/Button";
@@ -40,6 +43,7 @@ import { helpId, inputClass, labelClass } from "@/components/ui/fields/Field";
 import { endsOneFewer, lastSessionLine, moneyStaysLine } from "@/lib/booking-money";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 import { BOOKING_NOTES_MAX } from "@/lib/bookings";
+import type { BundleOffer } from "@/lib/bundle-start";
 
 // A session as the panel lists it, worked out on the page.
 export type PanelSession = {
@@ -52,8 +56,11 @@ export type PanelSession = {
   status: string;
   package?: string;
   includedIn?: string;
-  // No other session holds the package it's included in now.
+  // No other session holds the package it's included in now, and that isn't
+  // the bundle the booking is for.
   includedGone?: boolean;
+  // Its package is the bundle the booking is for.
+  holdsBundle?: boolean;
   // Taking it out leaves the booking without a contract (contractLeaves).
   contractLeaves?: boolean;
 };
@@ -63,6 +70,8 @@ export type PanelBooking = {
   id: string;
   label: string;
   notes: string;
+  // Its package is a bundle's.
+  bundled?: boolean;
   sessions: PanelSession[];
   // Its contract, payments and terms, and what "Contract and payments"
   // reads of its sessions.
@@ -158,6 +167,7 @@ export default function BookingPanel({
   included,
   booking,
   grouped,
+  bundles,
 }: {
   projectId: string;
   // The project's display name, which a new booking's name starts from.
@@ -172,6 +182,8 @@ export default function BookingPanel({
   // On a one-off older code grouped with other projects that have a
   // different client or partner: those projects.
   grouped?: { id: string; name: string }[];
+  // On a one-off a bundle can be started from: "Start a bundle"'s own data.
+  bundles?: BundleOffer;
 }) {
   const router = useRouter();
   const [reports, setReports] = useState<Partial<Record<Section, Report>>>({});
@@ -245,6 +257,8 @@ export default function BookingPanel({
     const question = [
       `Take ${session.name} out of ${booking.label}? Its mail and files stay with it.`,
       ends ? `${booking.label} ends with it.` : moneyStaysLine(money, booking.label),
+      booking.bundled ? "Change the total and payments yourself." : "",
+      booking.bundled && session.holdsBundle ? "Then change its package in Details." : "",
       ends && hasNotes ? "Its notes are deleted." : "",
       !ends && session.contractLeaves ? `Its contract goes with it, so ${booking.label} will need one.` : "",
     ]
@@ -332,6 +346,15 @@ export default function BookingPanel({
               {line("name")}
             </div>
           </form>,
+          // The booking it makes keeps the line the name's part shows.
+          bundles && (
+            <StartBundleForm
+              key="bundle"
+              projectId={projectId}
+              offer={bundles}
+              onStarted={(text) => report("name", { state: "ok", text })}
+            />
+          ),
           add,
         ]}
       </div>

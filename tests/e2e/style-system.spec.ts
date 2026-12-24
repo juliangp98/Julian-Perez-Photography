@@ -178,7 +178,7 @@ test("no route loading boundaries", () => {
 
 const BOOKINGS_STORE = "src/lib/bookings-store.ts";
 const BOOKING_FUNCTIONS =
-  /["'](join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address|save_booking_ai_result|backfill_bookings|booking_pair|booking_holds_money|join_booking_as_client|set_booking_contract|add_booking_payment|patch_booking_payment|remove_booking_payment|set_booking_terms|set_booking_payment_method|move_to_booking|confirm_booking_sessions)["']/;
+  /["'](join_booking|leave_booking|dissolve_booking|merge_bookings|rename_booking|add_booking_session|replace_booking_address|save_booking_ai_result|backfill_bookings|booking_pair|booking_holds_money|join_booking_as_client|set_booking_contract|add_booking_payment|patch_booking_payment|remove_booking_payment|set_booking_terms|set_booking_payment_method|move_to_booking|confirm_booking_sessions|start_bundle_booking)["']/;
 
 test("bookings are read and written in bookings-store.ts alone, and the bundle code stays gone", () => {
   expect(offenders(/\.from\(\s*["'`]bookings["'`]\s*\)/, [BOOKINGS_STORE])).toEqual([]);

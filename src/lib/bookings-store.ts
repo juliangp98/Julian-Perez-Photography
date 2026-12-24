@@ -65,6 +65,7 @@ import {
   type BookingView,
   type ContactSession,
 } from "@/lib/bookings";
+import type { StartPlan } from "@/lib/bundle-start";
 import { listSentEmails } from "@/lib/messages";
 import { missingColumn, missingFunction, missingTable } from "@/lib/missing-column";
 import { sentTemplates } from "@/lib/next-step";
@@ -102,6 +103,7 @@ const FUNCTIONS = new RegExp(
     "set_booking_payment_method",
     "move_to_booking",
     "confirm_booking_sessions",
+    "start_bundle_booking",
   ].join("|")})\\b`,
 );
 
@@ -436,6 +438,16 @@ export type JoinOutcome =
   | { outcome: "missing" | "other-booking" | "no-email" | "mixed" }
   | SqlMissing;
 
+// The row join_booking answers, and start_bundle_booking after it, as an
+// outcome.
+type JoinRow = { outcome?: string; booking_id?: string | null };
+
+function joinedOr(rows: JoinRow[] | null): Exclude<JoinOutcome, SqlMissing> {
+  const row = rows?.[0];
+  if (row?.outcome === "joined" && row.booking_id) return { outcome: "joined", bookingId: row.booking_id };
+  return { outcome: pick(row?.outcome, ["missing", "other-booking", "no-email", "mixed"] as const, "missing") };
+}
+
 // Puts projects in a booking (join_booking): into `bookingId`, or into a new
 // booking named `label` when it's null. Each joined project's addresses are
 // stored normalised; a project taken from a group older code made leaves it,
@@ -451,15 +463,12 @@ export async function joinBooking(input: {
   const projectIds = [...new Set(input.projectIds)];
   if (!isClientsStoreConfigured() || !projectIds.length || !ids(projectIds)) return MISSING;
   if (input.bookingId && !isRecordId(input.bookingId)) return MISSING;
-  const res = await callFunction<{ outcome?: string; booking_id?: string | null }[]>("join_booking", {
+  const res = await callFunction<JoinRow[]>("join_booking", {
     p_booking: input.bookingId || null,
     p_label: input.label ?? null,
     p_ids: projectIds,
   });
-  if ("outcome" in res) return res;
-  const row = res.data?.[0];
-  if (row?.outcome === "joined" && row.booking_id) return { outcome: "joined", bookingId: row.booking_id };
-  return { outcome: pick(row?.outcome, ["missing", "other-booking", "no-email", "mixed"] as const, "missing") };
+  return "outcome" in res ? res : joinedOr(res.data);
 }
 
 export type ClientJoinOutcome = JoinOutcome | { outcome: "money" };
@@ -622,6 +631,39 @@ export async function addBookingSession(input: NewSession): Promise<AddSessionOu
   });
   if ("outcome" in res) return res;
   return res.data ? { outcome: "added", id: res.data } : MISSING;
+}
+
+// A bundle's booking as it's started: its name, what changes on the project it
+// starts from, the bundle's other sessions in order, its total and its
+// payments (startPlan in src/lib/bundle-start.ts works them out).
+export type BundleStart = StartPlan & { projectId: string; label: string };
+
+// Starts a bundle's booking from a project in none (start_bundle_booking):
+// the booking, its sessions, its terms and its payments, all of them or none.
+// Refused, writing nothing, as joinBooking is; a step refused after that
+// throws, with everything before it undone.
+export async function startBundleBooking(input: BundleStart): Promise<JoinOutcome> {
+  if (!isClientsStoreConfigured() || !ids([input.projectId])) return MISSING;
+  const at = new Date().toISOString();
+  const { project } = input;
+  const res = await callFunction<JoinRow[]>("start_bundle_booking", {
+    p_id: input.projectId,
+    p_label: input.label,
+    p_project: { package: project.package, event_date: project.eventDate, project_name: project.projectName },
+    p_sessions: input.sessions.map((s) => ({
+      service_type: s.serviceType,
+      included_in: s.includedIn,
+      event_date: s.eventDate,
+      project_name: s.projectName,
+      status: s.status,
+      status_history: [{ status: s.status, changedAt: at, note: addedEntry(input.label, false, s.status) }],
+    })),
+    p_terms: { plan: "total", package: project.package, total: input.totalCents },
+    p_payments: input.payments.map(
+      ({ kind, label, amountCents, dueAt }): BookingPayment => ({ id: randomUUID(), kind, label, amountCents, dueAt, addedAt: at }),
+    ),
+  });
+  return "outcome" in res ? res : joinedOr(res.data);
 }
 
 export type AddressOutcome =

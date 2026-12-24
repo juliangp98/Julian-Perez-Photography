@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
+import { bundleCatalog, bundleHasService } from "../../src/lib/bundles";
 import { emailMoney, moneyTokens } from "../../src/lib/email/money-tokens";
-import { PRICES_FROM, earlierPrices, keepsEarlierPrices, pricesFor } from "../../src/lib/price-history";
+import { formatDollars } from "../../src/lib/money";
+import { PRICES_FROM, alonePricesFor, earlierPrices, keepsEarlierPrices, pricesFor } from "../../src/lib/price-history";
 import { QUESTIONNAIRES, formAtPrices, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
 import { services } from "../../src/lib/services-data";
 import type { ServiceCategory } from "../../src/lib/types";
@@ -170,15 +172,34 @@ test("a form holds only the lines it shows, so a page's source never names the o
   }
 });
 
-// Amounts a page's sentences may name beside its own list: what a bundle
-// costs and its payments, and the wedding credit.
+test("a bundle's sessions are compared at the same prices for every project, whenever it was made", () => {
+  for (const s of services) {
+    // The catalog's own object: today's prices, none of them marked.
+    for (const at of [BEFORE_DAY, LATE_EVE, FIRST_MOMENT, AFTER_DAY, undefined, "", "not a day"]) {
+      expect(alonePricesFor(s, at), `${s.slug}, ${at}`).toBe(s);
+    }
+  }
+  expect(packageOf(pricesFor(service("maternity"), LATE_EVE), "Signature").price).not.toBe("$600");
+  expect(packageOf(alonePricesFor(service("maternity"), LATE_EVE), "Signature").price).toBe("$600");
+});
+
+test("a new price on the First Year Bundle reaches a project from before the day", () => {
+  const newborn = service("newborn");
+  const raised = {
+    ...newborn,
+    packages: newborn.packages.map((p) => (p.name === "First Year Bundle" ? { ...p, price: "$1,450" } : p)),
+  };
+  expect(packageOf(pricesFor(raised, BEFORE_DAY), "First Year Bundle")).toEqual(packageOf(raised, "First Year Bundle"));
+});
+
+// Amounts a page's sentences may name beside its own list: what its bundles
+// cost and their payments, and the wedding credit.
 const WEDDING_PRICES = ["Silver", "Premium", "Platinum"].map((name) => packageOf(service("weddings"), name).price);
-const IN_WORDS: Record<string, string[]> = {
-  "engagements-couples": [...WEDDING_PRICES, "$700", "$100", "$350"],
-  maternity: ["$1,200", "$1,800"],
-  newborn: ["$1,200", "$1,800", "$500", "$450"],
-  "family-portraits": ["$900"],
-};
+const CREDIT_WORDS = [...WEDDING_PRICES, "$100", "$350"];
+const bundleWords = (slug: string) =>
+  bundleCatalog(services)
+    .offered.filter((b) => bundleHasService(b, slug))
+    .flatMap((b) => [b.priceCents, ...b.payments].map(formatDollars));
 
 test("every price a service's sentences name is one on its list, a bundle's or the wedding credit", () => {
   const amounts = (text: string | undefined) => text?.match(/\$\d{1,3}(?:,\d{3})*/g) ?? [];
@@ -186,7 +207,8 @@ test("every price a service's sentences name is one on its list, a bundle's or t
     const listed = new Set([
       ...s.packages.flatMap((p) => amounts(`${p.price} ${p.priceNote ?? ""}`)),
       ...(s.addOns ?? []).flatMap((a) => amounts(a.price)),
-      ...(IN_WORDS[s.slug] ?? []),
+      ...bundleWords(s.slug),
+      ...(s.slug === "engagements-couples" ? CREDIT_WORDS : []),
     ]);
     const words = [
       s.tagline,

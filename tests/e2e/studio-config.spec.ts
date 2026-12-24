@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import { createSchema, validateDocument, type DocumentActionComponent, type SchemaTypeDefinition } from "sanity";
 import "./support/studio-env";
 import studio from "../../sanity.config";
+import { STUDIO_BUNDLES, studioField } from "../../src/lib/bundles";
 
 // The Studio's setup, read with the installed version of Sanity. The suite
 // runs without a Sanity project, so the Studio page itself can't open here;
@@ -36,25 +37,25 @@ test("every content type is one Sanity accepts, with no error or warning", () =>
   expect(problems([broken as SchemaTypeDefinition])).not.toEqual([]);
 });
 
-test("a film that can't play stops a publish, one with no picture only warns, and a field that isn't shown says neither", async () => {
-  const types = schema?.types as SchemaTypeDefinition[];
+// What the Studio says about a document as it's edited.
+async function validated(doc: Record<string, unknown>) {
   // Nothing here is looked up, so the project's client is never asked.
   const client = { withConfig: () => client };
   const workspace = {
-    schema: createSchema({ name: "default", types }),
+    schema: createSchema({ name: "default", types: schema?.types as SchemaTypeDefinition[] }),
     i18n: { t: (key: string) => key, loadNamespaces: async () => {} },
     getClient: () => client,
   };
+  return validateDocument({ document: doc, workspace, getClient: () => client } as never);
+}
+
+test("a film that can't play stops a publish, one with no picture only warns, and a field that isn't shown says neither", async () => {
   const said = async (film: Record<string, string>) => {
-    const found = await validateDocument({
-      document: {
-        _id: "portfolio-wedding-films",
-        _type: "portfolioCategory",
-        videos: [{ _key: "a", _type: "videoEntry", id: "a", title: "A Day in June", ...film }],
-      },
-      workspace,
-      getClient: () => client,
-    } as never);
+    const found = await validated({
+      _id: "portfolio-wedding-films",
+      _type: "portfolioCategory",
+      videos: [{ _key: "a", _type: "videoEntry", id: "a", title: "A Day in June", ...film }],
+    });
     return found.filter((m) => m.path[0] === "videos").map((m) => `${m.level} on ${String(m.path.at(-1))}`);
   };
   const old = { youtubeId: "our film", blobUrl: "files.example.com/film.mp4", linkUrl: "films.example.com" };
@@ -63,6 +64,60 @@ test("a film that can't play stops a publish, one with no picture only warns, an
   expect(await said({ ...old, sourceKind: "blob" })).toEqual(["error on blobUrl", "warning on poster"]);
   expect(await said({ ...old, sourceKind: "blob", blobUrl: "https://example.com/film.mp4", thumbnail: "/a.jpg" })).toEqual([]);
   expect(await said({ sourceKind: "youtube", youtubeId: "https://youtu.be/dQw4w9WgXcQ" })).toEqual([]);
+});
+
+type StudioFieldOf = { name: string; title?: string; type: string; description?: string; placeholder?: string; fields?: StudioFieldOf[] };
+
+test("each bundle but First Year has its price and description in Site settings, with the code's in gray", () => {
+  const settings = (schema?.types as StudioFieldOf[]).find((t) => t.name === "siteSettings")!;
+  const names = settings.fields!.map((f) => f.name);
+  expect(names[names.indexOf("bundles") - 1]).toBe("paymentInstructions");
+  const group = settings.fields!.find((f) => f.name === "bundles")!;
+  expect(group.title).toBe("Bundles");
+  expect(group.description).toBe(
+    "The price and one-line description of each bundle on the site. An empty box uses the one shown in gray. The First Year Bundle isn't here: its price is on its package, on the Newborn page. If a page's FAQs name a bundle's price, change them too. The Collections tab on the hub's Content page lists any that don't match.",
+  );
+  expect(group.fields!.map((f) => [f.name, f.title])).toEqual([
+    ["maternityNewborn", "Maternity + Newborn"],
+    ["maternityFirstYear", "Maternity + First Year"],
+    ["proposalEngagement", "Proposal + Engagement"],
+    ["familyTwiceAYear", "Family Twice a Year"],
+  ]);
+  for (const bundle of STUDIO_BUNDLES) {
+    const part = group.fields!.find((f) => f.name === studioField(bundle.id))!;
+    expect(part.fields, bundle.name).toMatchObject([
+      {
+        name: "price",
+        title: "Price, in whole dollars",
+        type: "number",
+        description:
+          "Payments work themselves out from this price. Square's 'Bundle: ...' item doesn't change by itself, so change its price and payments there too.",
+        placeholder: String(bundle.price),
+      },
+      {
+        name: "description",
+        title: "One-line description",
+        type: "string",
+        description: "Shown under the bundle's name on its card.",
+        placeholder: bundle.description,
+      },
+    ]);
+  }
+});
+
+test("a bundle's price that isn't whole dollars stops a publish, and one that splits unevenly is only noted", async () => {
+  const said = async (price: number | undefined) => {
+    const found = await validated({ _id: "siteSettings", _type: "siteSettings", bundles: { maternityNewborn: { price } } });
+    return found.filter((m) => m.path[0] === "bundles").map((m) => `${m.level} on ${m.path.slice(1).join(".")}: ${m.message}`);
+  };
+  expect(await said(1225)).toEqual([
+    "warning on maternityNewborn.price: That isn't a multiple of $50. The payments would be $625 and $600.",
+  ]);
+  for (const price of [0, -50, 1199.5]) {
+    expect(await said(price), String(price)).toEqual(["error on maternityNewborn.price: Enter a price in whole dollars, above zero."]);
+  }
+  expect(await said(1_000_001)).toEqual(["error on maternityNewborn.price: That's over $1,000,000. Check the amount."]);
+  for (const price of [undefined, 1250, 1300, 1350]) expect(await said(price), String(price)).toEqual([]);
 });
 
 test("the one-of-a-kind pages and the fixed groups can't be duplicated, deleted, unpublished or made again", () => {

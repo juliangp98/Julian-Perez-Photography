@@ -9,6 +9,8 @@ import DiscoveryCall from "@/components/admin/DiscoveryCall";
 import ServiceCollections from "@/components/admin/ServiceCollections";
 import { listClients, normalizeEmail, type ClientRecordFull } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
+import { bundleHubLine } from "@/lib/bundles";
+import { getBundles } from "@/lib/bundle-catalog";
 import { getAnyService } from "@/lib/content";
 import { discoveryGuide } from "@/lib/discovery-guides";
 import { pricesFor } from "@/lib/price-history";
@@ -64,15 +66,20 @@ export default async function CallTab({
   record,
   messages,
   ai,
+  pricedFrom,
 }: {
   record: ClientRecordFull;
   // The project's thread, for whether the tailoring is out of date.
   messages: ClientMessage[];
   ai: boolean;
+  // When the project was made, or its booking's first session, which the
+  // bundles' prices alone go by.
+  pricedFrom?: string;
 }) {
-  const [service, dates] = await Promise.all([
+  const [service, dates, bundles] = await Promise.all([
     record.serviceType ? getAnyService(record.serviceType) : undefined,
     dateCheck(record),
+    getBundles(pricedFrom),
   ]);
   const guide = discoveryGuide(record.serviceType);
   const venue = record.locations?.[0]?.label || record.locations?.[0]?.address;
@@ -120,7 +127,10 @@ export default async function CallTab({
               {service.title} collections
             </summary>
             <div className="mt-3">
-              <ServiceCollections service={pricesFor(service, record.createdAt)} />
+              <ServiceCollections
+                service={pricesFor(service, record.createdAt)}
+                bundles={bundles.offered.filter((b) => b.services.includes(service.slug)).map(bundleHubLine)}
+              />
             </div>
           </details>
         )}

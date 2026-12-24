@@ -8,6 +8,7 @@ import "server-only";
 import { z } from "zod";
 import { generateText, extractJsonObject } from "@/lib/ai/ai";
 import { answerProblem, proseText, type AnswerProblem } from "@/lib/ai/answer-shapes";
+import { bundleSessionNames, type BundleDefinition } from "@/lib/bundles";
 import { daysUntil } from "@/lib/field-format";
 import { serviceNoun } from "@/lib/project-name";
 import type { InquiryTriage } from "@/lib/triage";
@@ -26,6 +27,11 @@ const triageSchema = z.object({
 // a missing fact is stated as "not provided" so the model never fills a gap.
 export type TriageFacts = {
   serviceType?: string;
+  // The bundle the inquiry was sent about. A project assessed again gives the
+  // one its package names instead (`projectBundle`), which Julian may have
+  // picked himself, so the two read differently.
+  askedBundle?: AssessedBundle;
+  projectBundle?: AssessedBundle;
   clientName?: string;
   eventDate?: string;
   budget?: string;
@@ -34,6 +40,11 @@ export type TriageFacts = {
   referral?: string;
   message: string;
 };
+
+type AssessedBundle = Pick<BundleDefinition, "name" | "sessions">;
+
+const bundleFact = (label: string, bundle: AssessedBundle | undefined) =>
+  bundle ? [`${label}: ${bundle.name} (${bundleSessionNames(bundle).join(", ")})`] : [];
 
 // The model answered, but not with usable JSON. Callers report it apart from a
 // provider failure, since a retry usually fixes it.
@@ -75,6 +86,8 @@ export async function assessInquiry(facts: TriageFacts): Promise<InquiryTriage |
     days == null ? "" : days >= 0 ? ` (in ${days} days)` : ` (${Math.abs(days)} days ago)`;
   const lines = [
     `Service requested: ${noun ?? "not specified"}`,
+    ...bundleFact("Bundle asked about", facts.askedBundle),
+    ...bundleFact("Bundle on the project", facts.projectBundle),
     `Client name: ${facts.clientName || "not provided"}`,
     facts.eventDate ? `Event date: ${facts.eventDate}${when}` : "Event date: not provided",
     `Budget: ${facts.budget || "not provided"}`,

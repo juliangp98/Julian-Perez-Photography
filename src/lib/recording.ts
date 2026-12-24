@@ -7,8 +7,9 @@
 // the client gallery) are never counted, and robots.txt disallows them: a new
 // private top-level route goes in PRIVATE_PREFIXES. A form page is counted
 // only when its query holds nothing a visitor typed or was sent: the service a
-// service page's Inquire button names, campaign tags and ad click ids. A keyed
-// or prefilled link (a project key, an email, a sibling form's answers) isn't.
+// service page's Inquire button names, the bundle its "Ask about this bundle"
+// link names beside it, campaign tags and ad click ids. A keyed or prefilled
+// link (a project key, an email, a sibling form's answers) isn't.
 // A counted hit's address keeps the origin and path plus the campaign tags,
 // and a referrer never names a private page or carries a query.
 
@@ -26,13 +27,17 @@ export const FORM_PREFIXES = ["/questionnaire", "/inquire"] as const;
 // The campaign tags a counted address keeps, in the order it writes them.
 const CAMPAIGN_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id"] as const;
 
-// The query keys a form page may carry and still be counted: `service` (on
-// /inquire only, a service slug), the campaign tags and ad click ids.
-export const FORM_SAFE_KEYS: readonly string[] = ["service", ...CAMPAIGN_KEYS, "fbclid", "gclid"];
+// What a service page's links tell the inquiry form, each a slug: the service,
+// and the bundle asked about.
+const INQUIRY_KEYS = ["service", "bundle"];
+const INQUIRY_PAGE = "/inquire";
+const SLUG = /^[a-z0-9-]{1,60}$/;
+
+// The query keys a form page may carry and still be counted: `service` and
+// `bundle` (on /inquire only, each a slug), the campaign tags and ad click ids.
+export const FORM_SAFE_KEYS: readonly string[] = [...INQUIRY_KEYS, ...CAMPAIGN_KEYS, "fbclid", "gclid"];
 
 const SAFE_KEYS = new Set(FORM_SAFE_KEYS);
-const SERVICE_PAGE = "/inquire";
-const SERVICE_SLUG = /^[a-z0-9-]{1,60}$/;
 
 function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
@@ -51,9 +56,9 @@ function parse(url: string | URL | null | undefined): URL | null {
 
 // Whether analytics may count a page at this address. False when it doesn't
 // parse, on a private path, and on a form path with any query key outside
-// FORM_SAFE_KEYS or a `service` that isn't a slug on /inquire. The path is
-// matched decoded, so an escaped spelling of a private or form path is held
-// to the same rule (and one that can't be decoded isn't counted).
+// FORM_SAFE_KEYS or a `service` or `bundle` that isn't a slug on /inquire. The
+// path is matched decoded, so an escaped spelling of a private or form path is
+// held to the same rule (and one that can't be decoded isn't counted).
 export function recordable(url: string | URL | null | undefined): boolean {
   const u = parse(url);
   if (!u) return false;
@@ -68,7 +73,7 @@ export function recordable(url: string | URL | null | undefined): boolean {
   if (!form) return true;
   for (const [key, value] of u.searchParams) {
     if (!SAFE_KEYS.has(key)) return false;
-    if (key === "service" && (form !== SERVICE_PAGE || !SERVICE_SLUG.test(value))) return false;
+    if (INQUIRY_KEYS.includes(key) && (form !== INQUIRY_PAGE || !SLUG.test(value))) return false;
   }
   return true;
 }

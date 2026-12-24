@@ -1,4 +1,6 @@
 import { test, expect, type Fakes } from "./support/fixtures";
+import { getBundles } from "../../src/lib/bundle-catalog";
+import { BUNDLE_RETAINER_LINE, bundleFacts } from "../../src/lib/bundles";
 
 // Public booking concierge (/api/concierge) — content-grounded, rate-limited,
 // honeypot-protected, grounded only in public catalog content. Malformed,
@@ -147,4 +149,26 @@ test("concierge: the prompt carries the site's writing rules and no promised del
   // The general FAQ's delivery answer says the same.
   expect(system).toContain("When it's ready depends on the service");
   expect(system).not.toContain("\u2014");
+});
+
+test("concierge: the prompt lists each bundle with its sessions, payments and page, before the FAQs", async ({ request, fakes }) => {
+  const res = await request.post("/api/concierge", {
+    headers: { "x-forwarded-for": "10.99.20.10" },
+    data: { messages: [{ role: "user", content: "Do you have a maternity and newborn bundle?" }] },
+  });
+  expect(res.status()).toBe(200);
+  const asked = (await fakes.calls("ai")).filter((c) => c.path === "/chat/completions").at(-1);
+  const system = String(((asked?.body?.messages ?? []) as Turn[])[0]?.content);
+  expect(system).toContain(
+    "- Maternity + Newborn: $1,200 for 2 sessions. Signature maternity session: 90 minutes, 75+ edited photos. Newborn In-Home session: 2 hours, 60+ edited photos. 2 payments of $600, interest-free. A 20% retainer when you book counts toward a bundle's first payment. (/services/maternity)",
+  );
+  const faqs = system.indexOf("\nQ: ");
+  expect(faqs).toBeGreaterThan(-1);
+  const { offered } = await getBundles();
+  expect(offered).toHaveLength(5);
+  for (const b of offered) {
+    const at = system.indexOf(`- ${bundleFacts(b)} ${BUNDLE_RETAINER_LINE} (/services/${b.services[0]})`);
+    expect(at, b.name).toBeGreaterThan(-1);
+    expect(at, b.name).toBeLessThan(faqs);
+  }
 });

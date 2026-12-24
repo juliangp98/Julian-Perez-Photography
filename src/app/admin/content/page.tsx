@@ -14,6 +14,8 @@ import ServiceCollections from "@/components/admin/ServiceCollections";
 import CopyDrafter, { type CopySubject } from "@/components/admin/ai/CopyDrafter";
 import AltDrafter, { type AltGallery } from "@/components/admin/ai/AltDrafter";
 import VoiceExamples, { type VoiceGroup } from "@/components/admin/VoiceExamples";
+import { bundleHubLine, bundlesToCheck } from "@/lib/bundles";
+import { getBundles } from "@/lib/bundle-catalog";
 import { getServices, getVisibleServices, getVisiblePortfolios } from "@/lib/content";
 import { getPortfolioAltOverrides } from "@/lib/portfolio-alt";
 import { aiEnabled } from "@/lib/ai/ai";
@@ -192,14 +194,29 @@ function Emails() {
 }
 
 async function Collections() {
-  const services = await getServices();
+  const [services, bundles] = await Promise.all([getServices(), getBundles()]);
   const ordered = [...services.filter((s) => !s.hidden), ...services.filter((s) => s.hidden)];
+  // What the site can't offer, and each text in Studio whose bundle prices
+  // aren't the bundle's, which only Julian can put right.
+  const wrong = bundlesToCheck(bundles, ordered);
   return (
     <div className="mt-8 space-y-3">
       <p className="text-sm text-muted">
         Each service&rsquo;s collections as the site lists them, with the booking terms set in Studio. Hidden
         services come last.
       </p>
+      {wrong.length > 0 && (
+        <section aria-labelledby="bundles-to-check" className="space-y-2 pb-3 text-sm">
+          <h2 id="bundles-to-check" className="font-serif text-2xl">
+            Bundles to check
+          </h2>
+          {wrong.map((line) => (
+            <p key={line} className="text-danger">
+              {line}
+            </p>
+          ))}
+        </section>
+      )}
       {ordered.map((s) => {
         const count = s.packages?.length ?? 0;
         return (
@@ -217,7 +234,10 @@ async function Collections() {
                 </span>
               </summary>
               <div className="mt-4">
-                <ServiceCollections service={s} />
+                <ServiceCollections
+                  service={s}
+                  bundles={bundles.offered.filter((b) => b.services.includes(s.slug)).map(bundleHubLine)}
+                />
               </div>
             </details>
           </Panel>

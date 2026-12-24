@@ -3799,7 +3799,7 @@ function buildBundleInterestSection(slug: string): Section | null {
   return {
     title: "Related sessions",
     description:
-      "Many clients pair these sessions together, and bundling can save you. Ticking a box just tells me to include it in your quote. It's not a commitment.",
+      "Many clients pair these sessions together. Ticking a box just tells me to include it in your quote. It's not a commitment.",
     fields: [
       {
         id: "bundleInterest",

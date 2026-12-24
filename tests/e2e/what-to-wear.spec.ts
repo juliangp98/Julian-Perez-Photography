@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { realPackage } from "../../src/lib/bundles";
 import { discoveryGuide } from "../../src/lib/discovery-guides";
 import { EMAIL_TEMPLATES, fillTemplate } from "../../src/lib/email/email-pipeline";
 import { linkRegistry, linkTokens, richFromText, swapOutfitTips } from "../../src/lib/email/link-markers";
@@ -69,6 +70,44 @@ test("a surprise proposal's tips go only to the one asking", () => {
     ["family-portraits", asked],
   ] as const) {
     expect(whatToWear(service, options).join(" "), JSON.stringify(options)).not.toContain(surprise);
+  }
+});
+
+test("in a bundle's booking the tips go by what each session is, not by the package stored on it", () => {
+  type Session = { id: string; serviceType: string; package?: string; projectName?: string };
+  const tips = (packageName: string, sessions: Session[], alone = true) =>
+    Object.fromEntries(
+      sessions.map((s) => [
+        s.id,
+        whatToWear(s.serviceType, { packageName: realPackage(s, { packageName, sessions }), alone }),
+      ]),
+    );
+  const newborn = (packageName?: string) => whatToWear("newborn", { packageName });
+
+  // The project holds the bundle's name, and the others no package.
+  const firstYear = tips("Maternity + First Year", [
+    { id: "bump", serviceType: "maternity", package: "Maternity + First Year" },
+    { id: "home", serviceType: "newborn" },
+    { id: "sitter", serviceType: "newborn", projectName: "6-month sitter session" },
+    { id: "cake", serviceType: "newborn", projectName: "1-year cake smash" },
+  ]);
+  expect(firstYear.bump).toEqual(whatToWear("maternity"));
+  expect(firstYear.home).toEqual(newborn());
+  expect(firstYear.sitter).toEqual(newborn("Milestone Mini"));
+  expect(firstYear.cake).toEqual(newborn("Cake Smash"));
+  expect(firstYear.sitter).not.toEqual(newborn());
+
+  // The proposal's own tips, whichever session the project was, and only
+  // while the one asking is alone on it.
+  for (const project of ["proposal", "engagement"]) {
+    const sessions = [
+      { id: "proposal", serviceType: "engagements-couples", projectName: "Surprise proposal" },
+      { id: "engagement", serviceType: "engagements-couples" },
+    ].map((s) => (s.id === project ? { ...s, package: "Proposal + Engagement" } : s));
+    const alone = tips("Proposal + Engagement", sessions);
+    expect(alone.proposal, project).toContain(SURPRISE_TIP);
+    expect(alone.engagement, project).toEqual(whatToWear("engagements-couples"));
+    expect(tips("Proposal + Engagement", sessions, false).proposal, project).not.toContain(SURPRISE_TIP);
   }
 });
 

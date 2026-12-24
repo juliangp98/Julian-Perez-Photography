@@ -2,6 +2,10 @@
 // from the booking panel on a project's Details tab:
 // - `create`: "Turn into a booking", a one-off made the first session of a
 //   new booking with the name given. Answers the booking's id.
+// - `start-bundle`: "Start a bundle", a one-off made a bundle's booking all at
+//   once: its other sessions, its total and its payments
+//   (src/lib/bundle-start.ts works them out). The form posts the total it
+//   showed, and one that isn't today's is refused. Answers the booking's id.
 // - `add-session`: "Add a session", a new project in the booking copied from
 //   this one (src/lib/bookings-store.ts, addBookingSession), starting where
 //   the owner picked; on a one-off the booking is made first, with the name
@@ -40,6 +44,7 @@ import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { addNote, getClientFull, listBookingMembers } from "@/lib/clients";
 import { CLIENT_STATUS_FLOW, type ClientStatus } from "@/lib/client-status";
+import { getBundles } from "@/lib/bundle-catalog";
 import { getAnyService } from "@/lib/content";
 import { lastSessionLine, termsClash } from "@/lib/booking-money";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
@@ -70,13 +75,16 @@ import {
   setBookingNotes,
   setBookingPaymentMethod,
   setBookingTerms,
+  startBundleBooking,
   type JoinOutcome,
   type PaymentPatch,
   type TermsPatch,
 } from "@/lib/bookings-store";
+import { canStartBundle, packageBefore, startPlan, startRefusal } from "@/lib/bundle-start";
+import { BUNDLES, missingBundleLine, sessionCount, type BundleId } from "@/lib/bundles";
 import { BOOKING_PLANS, PAYMENT_KINDS, PAYMENT_METHODS, paymentKindLabel } from "@/lib/labels";
-import { parseDollars } from "@/lib/money";
-import { sessionName, sessionNames } from "@/lib/project-name";
+import { formatDollars, parseDollars } from "@/lib/money";
+import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
 import { isStoredFileLink } from "@/lib/uploads";
 import { webUrl } from "@/lib/web-url";
 
@@ -100,6 +108,16 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
 
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("create"), projectId: id, label }),
+  z.object({
+    action: z.literal("start-bundle"),
+    projectId: id,
+    bundle: z.enum(BUNDLES.map((b) => b.id) as [BundleId, ...BundleId[]]),
+    label,
+    // The day picked for each session, in the bundle's order.
+    days: z.array(day).max(Math.max(...BUNDLES.map((b) => b.sessions.length))),
+    // The total the form showed.
+    totalCents: z.number().int().positive(),
+  }),
   z.object({
     action: z.literal("add-session"),
     projectId: id,
@@ -218,6 +236,30 @@ export const POST = defineRoute({
         if (made.outcome !== "joined") return joinRefusal(made, true);
         await note(record.id, BOOKING_NOTE.made(data.label));
         return { ok: true, bookingId: made.bookingId };
+      }
+
+      case "start-bundle": {
+        const record = await getClientFull(data.projectId);
+        if (!record) return gone();
+        if (await getBooking(record.bundleId, ROUTE)) return apiError(409, BOOKING_REFUSAL.inBooking);
+        const first = startRefusal(record);
+        if (first) return apiError(422, first);
+        const { offered, missing } = await getBundles(record.createdAt);
+        const out = missing.find((b) => b.id === data.bundle);
+        if (out) return apiError(422, missingBundleLine(out));
+        const bundle = offered.find((b) => b.id === data.bundle);
+        // Booked past the start, closed, or given another service since.
+        if (!bundle || !canStartBundle(record, [bundle])) {
+          return apiError(409, BOOKING_REFUSAL.bookingChanged(projectDisplayName(record)));
+        }
+        if (data.totalCents !== bundle.priceCents) return apiError(409, BOOKING_REFUSAL.priceChanged);
+        const plan = startPlan(bundle, record, data.days);
+        const started = await startBundleBooking({ ...plan, projectId: record.id, label: data.label });
+        if (started.outcome !== "joined") return joinRefusal(started, true);
+        const sessions = sessionCount(plan.sessions.length + 1);
+        const total = formatDollars(plan.totalCents);
+        await note(record.id, BOOKING_NOTE.started(bundle.name, sessions, total, packageBefore(bundle, record)));
+        return { ok: true, bookingId: started.bookingId };
       }
 
       case "add-session": {

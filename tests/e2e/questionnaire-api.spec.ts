@@ -227,6 +227,41 @@ test("questionnaire: sent with the project's key, a prospect keeps their status 
   await expect(adminPage.locator("#project-status")).toHaveValue("planning");
 });
 
+// A bundle's name covers more sessions than the form asks about, so an answer
+// never takes its place. The First Year Bundle is one of newborn's own
+// packages, so on a newborn project the client's answer is another choice of
+// the same kind.
+test("questionnaire: a project whose package is a bundle keeps it and saves the client's answer, and the First Year Bundle on a newborn project gives way", async ({
+  request,
+  adminRequest,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const shared = { siblings: "No", pets: "No", wardrobeHelp: "No" };
+  const maternity = { ...shared, dueDate: "2027-06-20", sessionType: "Open to suggestions", partner: "Yes" };
+  const newborn = {
+    ...shared,
+    babyName: "Wren",
+    birthDate: "2027-05-10",
+    sessionWindow: "Mornings",
+    address: "12 Example Lane, Fairfax, VA",
+  };
+  for (const [service, held, answered, kept, extra] of [
+    ["maternity", "Maternity + Newborn", "Essentials", "Maternity + Newborn", maternity],
+    ["newborn", "Maternity + Newborn", "Newborn In-Home", "Maternity + Newborn", newborn],
+    ["newborn", "First Year Bundle", "Newborn In-Home", "Newborn In-Home", newborn],
+  ] as const) {
+    const label = `${held} on ${service}`;
+    const p = await newProject(adminRequest, `Questionnaire bundle ${service}`, { serviceType: service });
+    await patchProject(p.id, { package: held });
+    const form = portraiture(p.email, p.id, { key: formKeyFor(p.id), answers: { package: answered, ...extra } });
+    const res = await submit(request, { ...form, service });
+    expect(res.status(), `${label}: ${await res.text()}`).toBe(200);
+    const row = await readProject(p.id, "package, questionnaire_snapshot");
+    expect(row.package, label).toBe(kept);
+    expect(JSON.parse(String(row.questionnaire_snapshot)).package, label).toBe(answered);
+  }
+});
+
 // The date, the partner's name and the guest count go onto the project
 // whatever it had, so the alert and the activity log say what each was.
 test("questionnaire: answers that replace the project's date, partner's name or guest count say what each was, in the alert and the log; the same ones written another way, and first ones, don't", async ({

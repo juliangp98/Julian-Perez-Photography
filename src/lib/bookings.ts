@@ -823,6 +823,10 @@ export function groupableBooking(
 // session's own (sentTemplates in src/lib/next-step.ts).
 export const BOOKING_NOTE = {
   made: (label: string) => `Made into the booking ${label}.`,
+  // A bundle's booking, with how much it holds in words ("2 sessions",
+  // "$1,200") and the package the project had before, when it had another.
+  started: (bundle: string, sessions: string, total: string, before?: string) =>
+    `Started ${bundle}: ${sessions}, ${total}.${before ? ` The package was ${before}.` : ""}`,
   sessionAdded: (name: string) => `Session added: ${name}.`,
   added: (label: string) => `Added to ${label}.`,
   takenOut: (label: string) => `Taken out of ${label}.`,
@@ -839,6 +843,8 @@ export const BOOKING_REFUSAL = {
   // The owner's.
   inBooking: "It's already in a booking. Reload the page.",
   noEmail: "Add the client's email first.",
+  ownPaper: "This project has its own contract or invoice. Turn it into a booking and move those first.",
+  priceChanged: "The price changed. Reload the page.",
   gone: "That booking or project wasn't found. Reload the page.",
   mixed: "These projects have different clients or partners. Make them match in Details first.",
   otherBooking: "One of them is in another booking. Take it out there, or join the two bookings.",

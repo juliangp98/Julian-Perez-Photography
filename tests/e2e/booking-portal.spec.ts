@@ -944,6 +944,57 @@ test.describe("a booking's own contract and payments on its page", () => {
     await expect(page.getByText(promise)).toHaveCount(2);
   });
 
+  test("a bundle just started, before its contract: each session, the total and every payment show, nothing is asked for, and it can't be regrouped", async ({
+    adminRequest,
+    portalPage,
+    portalRequest,
+  }) => {
+    const day = inMonths(3);
+    const p = await newProject(adminRequest, "bundle started", { serviceType: "maternity", eventDate: day });
+    const loose = await newProject(adminRequest, "bundle loose", { email: p.email, serviceType: "family-portraits" });
+    const started = await adminRequest.post("/api/admin/booking", {
+      data: {
+        action: "start-bundle",
+        projectId: p.id,
+        bundle: "maternity-newborn",
+        label: "Maternity + Newborn",
+        days: [day, null],
+        totalCents: 120_000,
+      },
+    });
+    expect(started.status(), await started.text()).toBe(200);
+    const { bookingId } = (await started.json()) as { bookingId: string };
+
+    const page = await portalPage(p.email);
+    await page.goto(`/portal/bookings/${bookingId}`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Maternity + Newborn");
+    const order = await sectionOrder(page);
+    expect(order).toHaveLength(2);
+    expect(order[0]).toBe(p.id);
+    await expect(sectionOf(page, order[1])).toContainText("Included in Maternity + Newborn");
+    const panel = paperwork(page);
+    await expect(panel.getByText("$1,200", { exact: true })).toBeVisible();
+    const rows = panel.getByRole("listitem");
+    await expect(rows).toHaveCount(3);
+    for (const [i, words] of [["Retainer", "$240"], ["First payment", `$360 · Due ${formatHumanDate(day)}`], ["Second payment", "$600"]].entries()) {
+      for (const part of words) await expect(rows.nth(i), part).toContainText(part);
+    }
+    await expect(rows.getByRole("link")).toHaveCount(0);
+    await expect(paperworkStep(page)).toHaveCount(0);
+
+    const client = await portalRequest(p.email);
+    for (const data of [
+      { action: "join", projectIds: [loose.id, p.id] },
+      { action: "leave", projectId: order[1] },
+    ]) {
+      const res = await group(client, data);
+      expect(res.status(), data.action).toBe(422);
+      expect(await res.json()).toEqual({ error: NOT_GROUPABLE });
+    }
+    expect((await groupOf(loose.id)).bundle_id).toBeNull();
+    for (const id of order) expect((await groupOf(id)).bundle_id).toBe(bookingId);
+  });
+
   test("a retainer alone while every session is a lead, and a payment left open once every session closed: listed, never asked for", async ({
     adminRequest,
     portalPage,

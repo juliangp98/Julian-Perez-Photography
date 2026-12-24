@@ -33,6 +33,8 @@ type EarlierPrices = {
   replaced?: Record<string, string>;
 };
 
+// The First Year Bundle is never on a list here: like the other bundles, it
+// costs every project not started yet what it costs today (src/lib/bundles.ts).
 const BEFORE: Partial<Record<ServiceSlug, EarlierPrices>> = {
   weddings: {
     packages: {
@@ -82,7 +84,6 @@ const BEFORE: Partial<Record<ServiceSlug, EarlierPrices>> = {
   },
   newborn: {
     packages: {
-      "First Year Bundle": { price: "$1,400" },
       "Newborn In-Home": { price: "$525" },
       "Milestone Mini": { price: "$300" },
     },
@@ -332,3 +333,24 @@ export function earlierPrices<S extends Priced>(service: S): S {
 // The service with the prices a project created then began under.
 export const pricesFor = <S extends Priced>(service: S, createdAt: string | undefined): S =>
   keepsEarlierPrices(createdAt) ? earlierPrices(service) : service;
+
+// ── The prices alone of a bundle's sessions ──
+
+// The day of these sessions' first, as a time: the earliest one was made.
+export function earliestMade(sessions: readonly { createdAt?: string }[]): string | undefined {
+  return sessions
+    .map((s) => s.createdAt)
+    .filter((at): at is string => !!at && !Number.isNaN(Date.parse(at)))
+    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+}
+
+// The service with the prices a bundle's sessions are compared at on the hub:
+// those of the day the booking's first session was made (earliestMade), or of
+// the project's own day before there is a booking, and never earlier than
+// PRICES_FROM. Bundles start with the prices of that day, so a contract never
+// lists sessions that add up to less than the bundle.
+export function alonePricesFor<S extends Priced>(service: S, createdAt: string | undefined): S {
+  const day = createdAt ? studioDayOf(createdAt) : "";
+  // Noon in Virginia: the bare day would read as the evening before.
+  return pricesFor(service, day && day < PRICES_FROM ? `${PRICES_FROM}T17:00:00Z` : createdAt);
+}

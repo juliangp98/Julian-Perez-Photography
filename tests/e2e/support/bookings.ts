@@ -198,7 +198,8 @@ export type BookingFunction =
   | "set_booking_terms"
   | "set_booking_payment_method"
   | "move_to_booking"
-  | "confirm_booking_sessions";
+  | "confirm_booking_sessions"
+  | "start_bundle_booking";
 
 // Calls one of a booking's SQL functions with the service role, its
 // arguments by their SQL names (p_booking, p_ids, ...), and answers what it
