@@ -119,7 +119,7 @@ export default function FileField({
           e.target.value = ""; // reset so selecting the same file twice re-fires
           void handleFiles(picked);
         }}
-        className="block w-full text-sm text-muted file:mr-3 file:px-4 file:py-2 file:border-0 file:rounded-full file:bg-foreground file:text-background hover:file:opacity-90 file:cursor-pointer file:disabled:opacity-60"
+        className="block w-full text-sm text-muted file:mr-3 file:px-4 file:py-2 file:border-0 file:rounded-full file:bg-foreground file:text-background hover:file:opacity-90 file:cursor-pointer disabled:file:opacity-60"
       />
       {/* Single live region for the uploader so screen readers announce
           in-progress uploads and summary results without the user

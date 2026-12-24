@@ -119,7 +119,7 @@ The sitemap, per-category metadata, JSON-LD, and `generateStaticParams` all deri
 
 ### Prerequisites
 
-- **Node.js 20+**
+- **Node.js 24** (24.15 or later; 22.22.2 or later in the 22 line also works)
 - **npm** (the lockfile is `package-lock.json`)
 
 ### Install
@@ -330,7 +330,7 @@ npm run deps:update    # apply: in-range updates, same-major framework pins, aud
 npm run lint && npm run typecheck && npm run build && npm run test:e2e   # verify
 ```
 
-The script never crosses a major version — majors are listed for a deliberate decision (read the migration notes, or ask for a full audit). It preserves the exact pins on `next` / `react` / `react-dom` / `eslint-config-next`, and reinstalls Playwright's browsers when the test runner moves (a moved runner with stale browsers fails every page-based spec with launch errors). The integration checks confirm Groq answers and still serves any pinned model, and that Sanity and Supabase answer. Security alerts between runs come from GitHub Dependabot (`.github/dependabot.yml`, security-only).
+The script never crosses a major version — majors are listed for a deliberate decision (read the migration notes, or ask for a full audit). TypeScript stays at 6 until `typescript-eslint` and `eslint-config-next` accept 7, and `@types/node` stays at the Node major Vercel, CI and the Dockerfile run (24). The `overrides` in `package.json` let three lint plugins that Next's config brings run on ESLint 10, which they don't list yet; remove each once its own package does. It preserves the exact pins on `next` / `react` / `react-dom` / `eslint-config-next`, and reinstalls Playwright's browsers when the test runner moves (a moved runner with stale browsers fails every page-based spec with launch errors). The integration checks confirm Groq answers and still serves any pinned model, and that Sanity and Supabase answer. Security alerts between runs come from GitHub Dependabot (`.github/dependabot.yml`, security-only).
 
 ## Deployment (Vercel)
 

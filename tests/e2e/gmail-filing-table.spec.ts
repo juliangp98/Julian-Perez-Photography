@@ -382,6 +382,16 @@ test.describe("the HTML a row keeps", () => {
     expect(cleanMailHtml(`<p>${"a".repeat(MAIL_HTML_MAX - 7)}</p>`)).toHaveLength(MAIL_HTML_MAX);
   });
 
+  test("HTML nested too deep to read to the end isn't kept in part", () => {
+    const nested = (levels: number) => `<p>Hi</p>${"<blockquote>".repeat(levels)}x${"</blockquote>".repeat(levels)}<p>tail</p>`;
+    const kept = cleanMailHtml(nested(900));
+    expect(kept).toMatch(/^<p>Hi<\/p><blockquote>/);
+    expect(kept).toMatch(/x(?:<\/blockquote>)+<p>tail<\/p>$/);
+    expect(cleanMailHtml(nested(1_100))).toBeUndefined();
+    // Tags left open count too, as a broken email leaves them.
+    expect(cleanMailHtml(`<p>Hi</p>${"<font>a ".repeat(1_100)}`)).toBeUndefined();
+  });
+
   test("strike-through in received mail is kept, s, strike and del alike, and the thread reads it back unchanged", () => {
     const kept = cleanMailHtml(
       "<div>We moved it from <s>Friday</s> to <strike>Sunday</strike>, not <del>Monday</del>, to Saturday.</div>",

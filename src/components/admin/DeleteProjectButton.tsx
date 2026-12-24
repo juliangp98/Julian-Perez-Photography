@@ -49,6 +49,7 @@ export default function DeleteProjectButton({
       if (res.ok) {
         // A full load: a push with a refresh right behind it can be dropped,
         // which leaves the deleted project's page up.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.assign("/admin/projects");
         return;
       }

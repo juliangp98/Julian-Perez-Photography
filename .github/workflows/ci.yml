@@ -11,8 +11,9 @@ concurrency:
 
 jobs:
   check:
-    # Pinned: ubuntu-latest moved to 26.04, where Playwright 1.60 can't install
-    # Chromium. Move this forward together with a Playwright upgrade.
+    # Pinned so a new runner image never changes CI by itself. Playwright 1.66
+    # supports 26.04 too, so this can move forward on its own. The e2e job
+    # below is pinned the same way.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

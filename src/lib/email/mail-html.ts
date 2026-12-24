@@ -79,12 +79,34 @@ const OPTIONS: sanitizeHtml.IOptions = {
   exclusiveFilter: (frame) => frame.attribs[QUOTE_MARKER] === "1",
 };
 
+// sanitize-html stops at 1,000 open tags and drops everything after them,
+// with no word that it did.
+const PARSER_DEPTH = 1000;
+
+// The HTML cleaned, or undefined when its tags nest as deep as the library
+// goes: what came back may have been cut short.
+function cleaned(html: string, options: sanitizeHtml.IOptions): string | undefined {
+  let open = 0;
+  let deepest = 0;
+  const clean = sanitizeHtml(html, {
+    ...options,
+    onOpenTag: () => {
+      deepest = Math.max(deepest, ++open);
+    },
+    onCloseTag: () => {
+      open--;
+    },
+  });
+  return deepest < PARSER_DEPTH ? clean : undefined;
+}
+
 // The HTML of a received or sent email as it is kept, or undefined when
-// there's none to keep: no HTML, nothing left to read once cleaned, or more
-// than MAIL_HTML_MAX characters.
+// there's none to keep: no HTML, nothing left to read once cleaned, more than
+// MAIL_HTML_MAX characters, or tags nested too deep to read to the end. The
+// row's text is kept either way.
 export function cleanMailHtml(html: string | null | undefined): string | undefined {
   if (!html || html.length > MAIL_HTML_INPUT_MAX) return undefined;
-  const clean = withoutSignInTokens(sanitizeHtml(html, OPTIONS)).trim();
+  const clean = withoutSignInTokens(cleaned(html, OPTIONS) ?? "").trim();
   if (!clean || clean.length > MAIL_HTML_MAX || !htmlText(clean).trim()) return undefined;
   return clean;
 }
@@ -102,8 +124,8 @@ const WRITTEN_OPTIONS: sanitizeHtml.IOptions = {
 // derived here and never taken from the browser. Refused, with nothing to
 // keep, when the HTML as sent is longer than `limits.raw` (checked before
 // anything parses it), a link's address isn't one isSafeHref takes (named
-// by its words), it holds no words, or its text or cleaned HTML is past its
-// limit. Attributes the editor adds (target, rel, class) go without a word.
+// by its words), its tags nest too deep to read to the end, it holds no
+// words, or its text or cleaned HTML is past its limit. Attributes the editor adds (target, rel, class) go without a word.
 export function cleanWrittenHtml(
   html: string,
   limits: RichLimits,
@@ -111,7 +133,9 @@ export function cleanWrittenHtml(
   if (html.length > limits.raw) return { refused: "too-long", over: "raw" };
   const bad = refusedLinks(html)[0];
   if (bad !== undefined) return { refused: "bad-link", words: bad };
-  const nodes = parseRich(sanitizeHtml(html, WRITTEN_OPTIONS));
+  const readable = cleaned(html, WRITTEN_OPTIONS);
+  if (readable === undefined) return { refused: "too-long", over: "html" };
+  const nodes = parseRich(readable);
   const text = textOf(nodes);
   if (!text.trim()) return { refused: "empty" };
   if (text.length > limits.text) return { refused: "too-long", over: "text" };

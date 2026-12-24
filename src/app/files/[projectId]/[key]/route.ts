@@ -134,7 +134,6 @@ export async function GET(
     "X-Content-Type-Options": "nosniff",
     "X-Robots-Tag": "noindex, nofollow",
   });
-  if (stored.size !== null) headers.set("Content-Length", String(stored.size));
   // Next answers HEAD by running GET and leaving the body unsent, so the read
   // is let go here rather than left open.
   if (req.method === "HEAD") {

@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
-import SunCalc from "suncalc";
+import { getTimes } from "suncalc";
 import tzlookup from "tz-lookup";
 import { defineRoute } from "@/lib/api-route";
 import { geocodeAddress } from "@/lib/places";
@@ -48,8 +48,8 @@ export const POST = defineRoute({
       // Noon-UTC anchor picks the correct calendar day for sunset regardless of
       // the venue's offset from UTC.
       const dayAnchor = new Date(`${date}T12:00:00Z`);
-      const sunset = SunCalc.getTimes(dayAnchor, coords.lat, coords.lng).sunset;
-      if (Number.isNaN(sunset.getTime())) {
+      const sunset = getTimes(dayAnchor, coords.lat, coords.lng).sunset;
+      if (!sunset) {
         // Polar day/night: no sunset on this date at this latitude.
         return { ok: true, sessionTime: null };
       }

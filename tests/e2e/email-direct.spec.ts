@@ -465,11 +465,15 @@ test.describe("with the test store", () => {
       const res = await (await deliver(request, rawEmail({ from: `Planner <${planner}>`, to: JULIAN, inReplyTo, text }))).json();
       expect(res).toMatchObject({ filed: true, projectId: p.id });
     }
-    // A stranger writing fresh with the client copied in.
-    const copied = await (
-      await deliver(request, rawEmail({ from: stranger("venue"), to: JULIAN, cc: [p.email], text: "Copying the couple in." }))
-    ).json();
-    expect(copied).toMatchObject({ filed: true, projectId: p.id });
+    // A stranger writing fresh with the client copied in, by their bare
+    // address and the way Outlook writes someone with no name.
+    for (const [cc, text] of [
+      [p.email, "Copying the couple in."],
+      [`'${p.email}' <${p.email}>`, "Copying them in from Outlook."],
+    ]) {
+      const copied = await (await deliver(request, rawEmail({ from: stranger("venue"), to: JULIAN, cc: [cc], text }))).json();
+      expect(copied, text).toMatchObject({ filed: true, projectId: p.id });
+    }
 
     // None of it counts as the client writing.
     expect(await lastIn(p.id)).toBeNull();
