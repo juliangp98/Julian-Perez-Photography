@@ -211,8 +211,9 @@ export function buildAnswerGroups(
 
 // The answers a second photographer reads: the snapshot with only the fields
 // of the service's own questionnaire that are about the shoot. Fields marked
-// `booking` (the package, add-ons, booked or still deciding) are left out, and
-// so is any key the questionnaire doesn't know. Returns undefined when there is
+// `booking` (the package, add-ons, booked or still deciding) or `confidential`
+// (asked with a promise that nothing is shared) are left out, and so is any key
+// the questionnaire doesn't know. Returns undefined when there is
 // nothing safe to hand over (no questionnaire for the service, or a snapshot
 // that isn't a JSON object).
 export function shootAnswers(
@@ -234,7 +235,7 @@ export function shootAnswers(
   const kept: Record<string, unknown> = {};
   for (const section of q.sections) {
     for (const field of section.fields) {
-      if (!field.booking && field.id in answers) kept[field.id] = answers[field.id];
+      if (!field.booking && !field.confidential && field.id in answers) kept[field.id] = answers[field.id];
     }
   }
   return JSON.stringify(kept);

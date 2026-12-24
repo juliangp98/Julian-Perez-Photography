@@ -225,7 +225,8 @@ suspected of being exposed, and as part of a quarterly audit.
       both when adding fields, mark a new link kind `collaborator: false`
       unless a second photographer needs it, and
       mark a new questionnaire field `booking: true` when it is about the
-      tier, an add-on or another session. What is withheld is the package the client
+      tier, an add-on or another session, or `confidential: true` when the
+      question promises the answer isn't shared. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
       coverage, so the tier can sometimes be worked out from them.
 - [ ] A project's add-ons (`client_records.add_ons`) carry prices, so they're

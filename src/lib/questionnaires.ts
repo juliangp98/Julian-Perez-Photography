@@ -79,6 +79,9 @@ export type Field = {
   // About the booking itself (the tier, an add-on, a bundle) rather than the
   // shoot. A second photographer's read of the answers leaves these out.
   booking?: boolean;
+  // Asked with a promise that the answer goes no further. A second
+  // photographer's read of the answers leaves it out too.
+  confidential?: boolean;
   // File-field-only options:
   accept?: string; // passed to <input accept="…">, defaults to images + PDFs
   maxFiles?: number; // defaults to 10
@@ -1014,6 +1017,7 @@ const weddingQuestionnaire: Questionnaire = {
           type: "textarea",
           placeholder:
             "Family dynamics, accessibility needs, surprises, things you're nervous about. Nothing here gets shared.",
+          confidential: true,
         },
       ],
     },

@@ -805,7 +805,8 @@ export async function getProjectForViewer(
       ...rest,
       documents: collaboratorDocuments(rest.documents),
       // The planning answers they shoot from, without the ones about the
-      // booking (the package chosen, add-ons, booked or still deciding).
+      // booking (the package chosen, add-ons, booked or still deciding) and
+      // the ones the form promised to keep between the couple and Julian.
       questionnaireSnapshot: shootAnswers(rest.serviceType, rest.questionnaireSnapshot),
     },
     viewerRole: "collaborator",
