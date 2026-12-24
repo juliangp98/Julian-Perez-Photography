@@ -303,7 +303,8 @@ Schema-driven planning questionnaires live in `**src/lib/questionnaires.ts`**. E
 
 - **Routes**: `/questionnaire` is the index; `/questionnaire/[service]` renders the form for one service (statically generated per slug in `QUESTIONNAIRES`).
 - **Submissions**: posted to `/api/questionnaire`, validated against the schema (skipping fields hidden by `showIf`), and emailed via Resend reusing the same env vars as `/api/inquire`. Without `RESEND_API_KEY` set, submissions log to the dev console.
-- **Drafts autosave** in `localStorage` under `questionnaire-draft-{slug}:{projectId}` on a project's form, else `questionnaire-draft-{slug}`, and clear on a successful submit. Beside each draft, `questionnaire-prefilled-{slug}[:{projectId}]` keeps the values the form was prefilled with, so a return keeps what the client changed or cleared and follows the project where it changed since (`openingAnswers` in `src/components/forms/questionnaire/saved-answers.ts`); when both changed, the project wins. A project's form with no draft of its own takes the service's draft once, only when its email is the project's, and removes it. The last send's id is kept beside the draft (`questionnaire-send-{slug}[:{projectId}]`) until the form is sent. The inquiry form keeps its answers and send id in the tab alone (`sessionStorage`, `inquiry-draft[-{projectId}]`), never the link's key, and what the link fills in wins over them.
+- **Earlier answers**: once a project has answers, its form opens with them for the client or partner signed in to the portal. From the emailed link it says only that they've been sent, and asks for what's changed. What comes in joins what's there (`mergeAnswers` in `src/lib/questionnaire-merge.ts`): only an answer the visitor changed replaces one, only a signed-in form can clear one, and files and ticked boxes sent from the link are added. The required questions and the plan PDF go by the joined answers, and the owner's alert starts with what changed. A form that opened signed in is refused once that sign-in has ended, with nothing saved.
+- **Drafts autosave** in `localStorage` under `questionnaire-draft-{slug}:{projectId}` on a project's form, else `questionnaire-draft-{slug}`, and clear on a successful submit. Beside each draft, `questionnaire-prefilled-{slug}[:{projectId}]` keeps the values the form was prefilled with, so a return keeps what the client changed or cleared and follows the project where it changed since (`openingAnswers` in `src/components/forms/opening-answers.ts`); when both changed, the project wins. A project's form with no draft of its own takes the service's draft once, only when its email is the project's, and removes it. A draft last changed before the project's answers came no longer counts. A form opened signed in with earlier answers keeps only what the visitor changed (`questionnaire-changes-{slug}:{projectId}`, and its send's id under `questionnaire-changes-send-{slug}:{projectId}`), never an earlier answer. The last send's id is kept beside the draft (`questionnaire-send-{slug}[:{projectId}]`) until the form is sent. The inquiry form keeps its answers and send id in the tab alone (`sessionStorage`, `inquiry-draft[-{projectId}]`), never the link's key, and what the link fills in wins over them.
 - **Conditional fields** use `showIf: { id, equals }` so follow-up questions only appear when relevant.
 - **Prefill via URL**: query params seed initial values, e.g.
   ```
@@ -531,9 +532,11 @@ overwriting the first; status `new-inquiry`); `/api/questionnaire` attaches the
 answers snapshot to the matching project, stores the generated plan PDF to Blob,
 links it, and moves a booked project on to `planning` (a prospect keeps their
 place). That is for a trusted submission: one sent with the project's own key,
-or by the couple signed in to the portal. Keyless answers onto a project that
-already has answers are held for the owner (**Accept** or **Discard** on the
-project's Overview, and a Today row), keyless answers onto a project with none
+or by the couple signed in to the portal. Onto a project that already has
+answers it joins them (see "Planning questionnaires"). Keyless answers onto a
+project that already has answers are held for the owner (**Accept**, which
+joins them the same way, or **Discard** on the project's Overview, and a Today
+row), keyless answers onto a project with none
 only fill empty fields and never move the status, and a keyless repeat inquiry
 is held on the thread until **It's from <client>** confirms it. Without the
 link, the forms pick the address's open project by one order (the service's,

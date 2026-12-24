@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall } from "./support/fixtures";
 import { newBooking } from "./support/bookings";
-import { newProject, readProject, stampedAddress } from "./support/test-store";
+import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
 import { formKeyFor } from "./support/auth-secret";
-import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
+import { advanceToLastSection, completeQuestionnaire, satisfyVisible } from "./support/questionnaire";
 import { BLOB_STORE_HOST } from "./support/blob";
 import { PLAN_PDFS, PLAN_PDF_PREFIX, PLAN_PDF_ROUTE, planPdfFor, planPdfKey } from "../../src/lib/plan-pdfs";
 import {
@@ -31,7 +31,8 @@ import {
 // weddings walk opens the project's keyed link, so its answers are trusted
 // there and applied as sent. A booking's session's keyed form leaves out the
 // package, and its Preview and Download post the form's link and say so, so
-// the plan renders without it.
+// the plan renders without it. The route draws only the answers it's sent,
+// never ones the project has.
 
 test.describe("the plan table", () => {
   test("weddings and films have a plan; nothing else does", () => {
@@ -356,6 +357,26 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   const tooLong = await post({ ...answers, partnerFullName: "x".repeat(5001) });
   expect(tooLong.status()).toBe(400);
   expect((await tooLong.json()).error).toContain("too long");
+});
+
+test("weddings: on a project that has answers the route draws only what it's sent, and its refusal says none of them, with the project's key or signed in", async ({
+  adminRequest,
+  keyless,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "Plan earlier answers");
+  const who = { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" };
+  const { answers } = completeQuestionnaire("weddings", p.id, { ...who, weddingParty: "The Millpond cousins" });
+  await patchProject(p.id, { questionnaire_snapshot: JSON.stringify(answers) });
+  const first = missingRequired(getQuestionnaire("weddings")!, who)!.field.label;
+  const link = { service: "weddings", project: p.id, key: formKeyFor(p.id) };
+  for (const ctx of [keyless, (await portalPage(p.email)).request]) {
+    const res = await ctx.post(PLAN_PDF_ROUTE, { data: { ...link, answers: who } });
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual({ error: `Missing required field: ${first}` });
+  }
+  await expectPdf(await keyless.post(PLAN_PDF_ROUTE, { data: { ...link, answers } }), "Wedding-Day-Plan.pdf");
 });
 
 test("weddings: a booking's session's keyed form previews and downloads its plan with no package", async ({

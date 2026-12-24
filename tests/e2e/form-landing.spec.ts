@@ -1,16 +1,24 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { test, expect } from "@playwright/test";
+import { answerChanges } from "../../src/lib/answer-changes";
 import { bundleById } from "../../src/lib/bundles";
-import type { LandForms } from "./support/land-forms";
+import type { FormOpening } from "../../src/lib/form-key";
+import type { AnswerChange, Answers } from "../../src/lib/questionnaire-merge";
+import { getQuestionnaire } from "../../src/lib/questionnaires";
+import type { LandForms, Step } from "./support/land-forms";
+import { without } from "./support/questionnaire";
 
 // Which project the inquiry form and the questionnaire land on where a
 // surprise is in question: one an inquiry names, and one whose check can't be
-// read, which the test store can't be made to do. And what becomes of a
-// questionnaire sent twice, on a project and on a booking. Run without a
-// browser or server, over projects made up here (support/land-forms.ts). What
-// the site's own routes do with a surprise is in surprise-access.spec.ts, and
-// with a repeat in questionnaire-api.spec.ts.
+// read, which the test store can't be made to do. What becomes of a
+// questionnaire sent twice, on a project and on a booking, and of one sent to
+// a project that has answers: what stays, what changes, and who is shown what.
+// Run without a browser or server, over projects made up here
+// (support/land-forms.ts). What the site's own routes do with a surprise is in
+// surprise-access.spec.ts, and with a repeat, the alert and the plan PDF in
+// questionnaire-api.spec.ts. The joining itself is in
+// questionnaire-merge.spec.ts.
 
 type Answer = {
   id: string;
@@ -23,8 +31,25 @@ type Answer = {
   unlistedPdf?: string;
   replacedPdf?: string;
   session?: { id: string; name: string };
+  refused?: "problem" | "changed" | "signed-out" | "email";
+  problem?: string;
+  joined?: {
+    saved: Answers;
+    read: Answers;
+    theirs: boolean;
+    had?: { at?: string; changes: AnswerChange[]; cleared: string[]; details: boolean; repeat: boolean };
+  };
+  clearedHeld?: { at: string; pdf?: string };
+  stillHeld?: { at: string };
+  replaced?: string[];
+  unapplied?: string[];
 };
-type Landed = { answers: Answer[]; asked: number[]; rows: Record<string, unknown>[] };
+type Landed = {
+  answers: Answer[];
+  asked: number[];
+  drawn: { url: string; read: Answers }[];
+  rows: Record<string, unknown>[];
+};
 
 async function land(input: LandForms): Promise<Landed> {
   const { stdout } = await promisify(execFile)(
@@ -109,7 +134,7 @@ test.describe("a partner's form through the project's link", () => {
   });
   const answers = (service: string, email = SAM): LandForms["submits"][number] => ({
     form: "questionnaire",
-    input: { name: "Sam Lane", email, service, answersJson: JSON.stringify({ vibe: "Relaxed" }), ...through(1) },
+    input: { name: "Sam Lane", email, service, answers: { vibe: "Relaxed" }, ...through(1) },
   });
 
   test("is trusted on an ordinary project, also when the check is read on its second try", async () => {
@@ -129,6 +154,7 @@ test.describe("a partner's form through the project's link", () => {
         questionnaire_pending_at: expect.any(String),
         questionnaire_pending_service: "weddings",
         questionnaire_pending_pdf: null,
+        updated_at: expect.any(String),
       },
     ]);
     expect(form.answers[0]).toMatchObject({ id: idOf(1), outcome: "held" });
@@ -171,7 +197,7 @@ test.describe("a questionnaire sent twice", () => {
         name: "Avery Lane",
         email: AVERY,
         service: "engagements-couples",
-        answersJson: JSON.stringify(said),
+        answers: said,
         pdf: { label: "Plan", url: pdf(n) },
         ...input,
       },
@@ -315,4 +341,1081 @@ test.describe("a questionnaire sent twice", () => {
       expect(after).toEqual(rows);
     }
   });
+});
+
+const FILES = "https://none.private.blob.vercel-storage.com/questionnaires/weddings";
+const files = (...names: string[]) =>
+  JSON.stringify(names.map((name) => ({ url: `${FILES}/${name}`, name, size: 10 })));
+const plan = (n: number) => ({ label: "Wedding day plan", url: `https://none.private.blob.vercel-storage.com/plans/${n}.pdf` });
+
+// A wedding's answers, every question it asks answered.
+const WEDDING: Answers = {
+  fullName: "Avery Lane",
+  email: AVERY,
+  phone: "555-0100",
+  partnerFullName: "Sam Lane",
+  bookingStatus: "I'm already booked, let's plan",
+  package: "Essentials",
+  eventDate: "2028-06-12",
+  stylePreference: "Classic / posed: directed portraits",
+  gettingReady: "Yes",
+  gettingReadyAddress: "12 Hidden Lane",
+  essentialsSecondShooter: "No",
+  firstLook: ["First look (with each other)"],
+  weddingParty: "Four each",
+  familyPortraitsPlanned: "Minimal: just immediate family",
+  venueName: "Quiet Hall",
+  venueAddress: "1 Quiet Road",
+  ceremonyIndoorOutdoor: "Indoor",
+  ceremonyStartTime: "16:00",
+  ceremonyType: "Civil",
+  expectedCeremonyLength: "Standard: 30–45 minutes",
+  ceremonyRestrictions: "Nothing to add",
+  receptionVenue: "Quiet Hall, upstairs",
+  guestCount: "90",
+  sunsetPortraits: "No thanks",
+  formalExit: "No, we'll just slip away quietly",
+  vendorMeals: "Yes",
+  bookedVendors: ["DJ / band"],
+  djInfo: "Harbor Sound",
+  photoStartTime: "13:00",
+  gettingReadyTime: "11:00",
+  sharingConsent: "Yes, share anywhere (website, social, blog, vendor features)",
+  inspirationFiles: files("arch.jpg", "table.jpg"),
+};
+const CAME = "2026-06-01T15:00:00.000Z";
+const HELD_AT = "2026-06-03T15:00:00.000Z";
+const project = (columns: Record<string, unknown> = {}) =>
+  lead(1, {
+    service_type: "weddings",
+    phone: "555-0100",
+    partner_email: SAM,
+    partner_name: "Sam Lane",
+    package: "Essentials",
+    event_date: "2028-06-12",
+    guest_count: 90,
+    questionnaire_snapshot: JSON.stringify(WEDDING),
+    questionnaire_at: CAME,
+    updated_at: CAME,
+    ...columns,
+  });
+const holding = (set: Answers, service = "weddings", pdf: string | null = plan(8).url) => ({
+  questionnaire_pending: JSON.stringify(set),
+  questionnaire_pending_service: service,
+  questionnaire_pending_at: HELD_AT,
+  questionnaire_pending_pdf: pdf,
+});
+const savedOn = (row: Record<string, unknown>): Answers => JSON.parse(String(row.questionnaire_snapshot));
+const plansOn = (row: Record<string, unknown>) => ((row.documents as { url: string }[] | undefined) ?? []).map((d) => d.url);
+const notesOn = (row: Record<string, unknown>) =>
+  ((row.status_history as { note?: string }[] | undefined) ?? []).map((e) => e.note);
+
+// The two ways the project's own form comes: opened by its client or partner
+// signed in, or from the emailed link alone.
+const SIGNED = { session: AVERY };
+const LINK = { link: true };
+type Way = { link?: boolean; session?: string };
+const open = (way: Way, as = "a", service = "weddings"): Step => ({ form: "open", as, service, projectId: idOf(1), ...way });
+const send = (edits: Answers, way: Way = SIGNED, n = 1, as = "a", before?: string[]): Step => ({
+  form: "send",
+  as,
+  edits,
+  session: way.session,
+  before,
+  pdf: plan(n),
+});
+const accept = (n: number, more: Partial<Extract<Step, { form: "accept" }>> = {}): Step => ({
+  form: "accept",
+  id: idOf(1),
+  pdf: plan(n),
+  ...more,
+});
+const opening = (landed: Landed, n = 0) => landed.answers[n] as unknown as FormOpening;
+const both = Object.entries({ "signed in": SIGNED, "from the emailed link": LINK });
+
+test.describe("a questionnaire on a project that has answers", () => {
+  for (const [name, way] of both) {
+    test(`${name}: one answer changed, and the rest stay`, async () => {
+      const { answers: got, rows, drawn } = await land({
+        rows: [project()],
+        submits: [open(way), send({ weddingParty: "Five each" }, way)],
+      });
+      const now = { ...WEDDING, weddingParty: "Five each" };
+      expect(savedOn(rows[0])).toEqual(now);
+      expect(rows[0].questionnaire_at).not.toBe(CAME);
+      expect(got[1].joined).toMatchObject({
+        saved: now,
+        theirs: true,
+        had: { at: CAME, changes: [{ id: "weddingParty", was: "Four each", now: "Five each" }], repeat: false },
+      });
+      // The plan PDF is of them all, and it's the one listed.
+      expect(drawn).toEqual([{ url: plan(1).url, read: now }]);
+      expect(plansOn(rows[0])).toEqual([plan(1).url]);
+      expect(got[1].replaced).toBeUndefined();
+    });
+
+    test(`${name}: an answer changed takes the questions that followed from it`, async () => {
+      const { answers: got, rows, drawn } = await land({
+        rows: [project()],
+        submits: [open(way), send({ gettingReady: "No" }, way)],
+      });
+      const rest = without(WEDDING, "gettingReadyAddress", "gettingReadyTime");
+      expect(savedOn(rows[0])).toEqual({ ...rest, gettingReady: "No" });
+      expect(got[1].joined!.had!.changes).toEqual([
+        { id: "gettingReady", was: "Yes", now: "No" },
+        { id: "gettingReadyAddress", was: "12 Hidden Lane" },
+        { id: "gettingReadyTime", was: "11:00" },
+      ]);
+      expect(drawn[0].read.gettingReadyAddress).toBeUndefined();
+    });
+
+    test(`${name}: nothing changed writes nothing, and lists a plan PDF only when there's none as new`, async () => {
+      const listed = { id: "d1", ...plan(9), type: "questionnaire-pdf", uploadedAt: "2026-06-01T15:00:05.000Z" };
+      for (const documents of [[listed], []]) {
+        const row: Record<string, unknown> = project({ documents });
+        const { answers: got, rows } = await land({ rows: [row], submits: [open(way), send({}, way)] });
+        expect(got[1]).toMatchObject({ outcome: "applied", joined: { had: { changes: [], repeat: false } } });
+        expect(got[1].unlistedPdf).toBe(documents.length ? plan(1).url : undefined);
+        const { documents: after, ...columns } = rows[0];
+        expect({ ...columns, documents, updated_at: CAME }).toEqual(row);
+        expect((after as { url: string }[]).map((d) => d.url)).toEqual([documents.length ? plan(9).url : plan(1).url]);
+      }
+      const booked = await land({ rows: [project({ status: "booked" })], submits: [open(way), send({}, way)] });
+      expect(booked.rows[0]).toMatchObject({ status: "planning", questionnaire_at: CAME });
+    });
+
+    test(`${name}: an answer whose choice was reworded is asked again`, async () => {
+      const reworded = project({ questionnaire_snapshot: JSON.stringify({ ...WEDDING, stylePreference: "Mostly candid" }) });
+      const { answers: got, rows, drawn } = await land({
+        rows: [reworded],
+        submits: [open(way), send({ weddingParty: "Five each" }, way), send({ stylePreference: "Other" }, way, 2)],
+      });
+      expect(got[1]).toEqual({
+        refused: "problem",
+        problem: "Missing required field: Which style speaks to you most?",
+      });
+      expect(got[2]).toMatchObject({ outcome: "applied" });
+      expect(savedOn(rows[0])).toEqual({ ...WEDDING, stylePreference: "Other" });
+      expect(drawn).toHaveLength(1);
+    });
+  }
+
+  test("the emailed link is told which questions are answered, and none of the answers", async () => {
+    const landed = await land({ rows: [project()], submits: [open(LINK), open({})] });
+    const link = opening(landed);
+    expect(link.earlier).toMatchObject({ by: "link", at: CAME });
+    expect(link.key).toBeTruthy();
+    // Its own details are the project's, not the answers'.
+    expect(Object.keys(link.details).sort()).toEqual(
+      ["email", "eventDate", "fullName", "guestCount", "partnerFullName", "phone"].sort(),
+    );
+    const told = JSON.stringify(link);
+    for (const [id, answer] of Object.entries(WEDDING)) {
+      if (Object.hasOwn(link.details, id)) continue;
+      for (const said of [answer].flat()) expect(told, id).not.toContain(JSON.stringify(said));
+    }
+    // Without the key or a sign-in, nothing says there are any.
+    expect(opening(landed, 1)).toEqual({ details: {}, createdAt: "2028-01-01T12:00:00Z", booking: null, answered: [] });
+  });
+
+  test("the client and the partner signed in open with them, a stranger and a surprise's partner don't", async () => {
+    const landed = await land({
+      rows: [project()],
+      submits: [open(SIGNED), open({ session: SAM }), open({ session: "stranger@example.com" })],
+    });
+    for (const n of [0, 1]) {
+      expect(opening(landed, n).earlier, String(n)).toMatchObject({ by: "signed-in", at: CAME, answers: WEDDING, wrote: {} });
+    }
+    expect(opening(landed, 2)).toEqual({ details: {}, createdAt: "2028-01-01T12:00:00Z", booking: null, answered: [] });
+
+    const surprise = lead(1, {
+      package: "Surprise Proposal",
+      partner_email: SAM,
+      questionnaire_snapshot: JSON.stringify({ email: AVERY, proposalLocation: "By the water" }),
+    });
+    const service = "engagements-couples";
+    const hidden = await land({
+      rows: [surprise],
+      submits: [open({ session: SAM }, "a", service), open({ session: SAM, ...LINK }, "b", service)],
+    });
+    expect(opening(hidden).earlier).toBeUndefined();
+    expect(opening(hidden).key).toBeUndefined();
+    expect(opening(hidden, 1).earlier?.by).toBe("link");
+    expect(JSON.stringify(hidden.answers)).not.toContain("By the water");
+  });
+
+  test("one cleared goes when they saw it, and stays when they didn't", async () => {
+    const signedIn = await land({ rows: [project()], submits: [open(SIGNED), send({ gettingReadyAddress: "" })] });
+    expect(savedOn(signedIn.rows[0])).toEqual(without(WEDDING, "gettingReadyAddress"));
+    expect(signedIn.answers[1].joined!.had).toMatchObject({
+      changes: [{ id: "gettingReadyAddress", was: "12 Hidden Lane" }],
+      cleared: ["gettingReadyAddress"],
+    });
+
+    const linked = await land({ rows: [project()], submits: [open(LINK), send({ gettingReadyAddress: "" }, LINK)] });
+    expect(savedOn(linked.rows[0])).toEqual(WEDDING);
+    expect(linked.rows[0].questionnaire_at).toBe(CAME);
+  });
+
+  test("a cleared date, partner, guest count or package never blanks the project's own", async () => {
+    const { answers: got, rows } = await land({
+      rows: [project()],
+      submits: [
+        {
+          form: "questionnaire",
+          input: {
+            email: AVERY,
+            service: "weddings",
+            answers: { email: AVERY },
+            projectId: idOf(1),
+            trust: { keyFor: idOf(1), sessionEmail: AVERY },
+            changed: ["eventDate", "partnerFullName", "guestCount", "package"],
+            opened: { ids: Object.keys(WEDDING), seen: "x" },
+          },
+        },
+      ],
+    });
+    // What it opened with isn't what's there, so it changes nothing.
+    expect(got[0]).toEqual({ refused: "changed" });
+    expect(rows[0]).toEqual(project());
+
+    const seen = await land({ rows: [project()], submits: [open(SIGNED), send({ guestCount: "", receptionVenue: "The barn" })] });
+    expect(seen.answers[1]).toEqual({ refused: "problem", problem: "Missing required field: Approximate guest count" });
+    expect(seen.rows[0]).toEqual(project());
+  });
+
+  test("a file taken off goes when they saw it, and one added to the link's joins the ones there", async () => {
+    const kept = await land({
+      rows: [project()],
+      submits: [open(SIGNED), send({ inspirationFiles: files("table.jpg"), bookedVendors: ["Florist"], floristInfo: "Fern" })],
+    });
+    expect(savedOn(kept.rows[0])).toMatchObject({
+      inspirationFiles: files("table.jpg"),
+      bookedVendors: ["Florist"],
+      floristInfo: "Fern",
+    });
+    expect(savedOn(kept.rows[0]).djInfo).toBeUndefined();
+
+    const added = await land({
+      rows: [project()],
+      submits: [open(LINK), send({ inspirationFiles: files("cake.jpg"), bookedVendors: ["Florist"], floristInfo: "Fern" }, LINK)],
+    });
+    expect(savedOn(added.rows[0])).toEqual({
+      ...WEDDING,
+      inspirationFiles: files("arch.jpg", "table.jpg", "cake.jpg"),
+      bookedVendors: ["DJ / band", "Florist"],
+      floristInfo: "Fern",
+    });
+  });
+
+  test("two people at once: the second is told to reload, and nothing of theirs is written", async () => {
+    const { answers: got, rows, drawn } = await land({
+      rows: [project()],
+      submits: [
+        open(SIGNED, "client"),
+        open({ session: SAM }, "partner"),
+        send({ weddingParty: "Five each" }, { session: SAM }, 1, "partner"),
+        send({ venueName: "Oak Barn" }, SIGNED, 2, "client"),
+      ],
+    });
+    expect(got[2]).toMatchObject({ outcome: "applied" });
+    expect(got[3]).toEqual({ refused: "changed" });
+    expect(savedOn(rows[0])).toEqual({ ...WEDDING, weddingParty: "Five each" });
+    expect(plansOn(rows[0])).toEqual([plan(1).url]);
+    expect(drawn).toHaveLength(1);
+  });
+
+  test("the emailed link is never refused: it adds to the newest", async () => {
+    const { answers: got, rows } = await land({
+      rows: [project()],
+      submits: [
+        open(LINK, "old"),
+        open(SIGNED),
+        send({ weddingParty: "Five each" }),
+        send({ venueName: "Oak Barn" }, LINK, 2, "old"),
+      ],
+    });
+    expect(got[3]).toMatchObject({ outcome: "applied" });
+    expect(savedOn(rows[0])).toEqual({ ...WEDDING, weddingParty: "Five each", venueName: "Oak Barn" });
+  });
+
+  test("the same form sent again is a repeat, not a change by someone else, and is told as one", async () => {
+    const edits = { weddingParty: "Five each", gettingReadyAddress: "" };
+    const { answers: got, rows } = await land({
+      rows: [project()],
+      submits: [open(SIGNED), send(edits), send(edits, SIGNED, 2)],
+    });
+    expect(got[1].joined!.had).toMatchObject({ repeat: false });
+    expect(got[2]).toMatchObject({
+      outcome: "applied",
+      joined: { had: { changes: [], repeat: true } },
+      unlistedPdf: plan(2).url,
+    });
+    expect(plansOn(rows[0])).toEqual([plan(1).url]);
+
+    // So is an answer cleared and sent again past a reload, which opens
+    // without it.
+    const cleared = ["gettingReadyAddress"];
+    const reloaded = await land({
+      rows: [project()],
+      submits: [open(SIGNED), send({ gettingReadyAddress: "" }), open(SIGNED, "b"), send({}, SIGNED, 2, "b", cleared)],
+    });
+    expect(reloaded.answers[1].joined!.had).toMatchObject({ cleared, repeat: false });
+    expect(reloaded.answers[3].joined!.had).toMatchObject({ changes: [], cleared, repeat: true });
+    expect(savedOn(reloaded.rows[0])).toEqual(without(WEDDING, "gettingReadyAddress"));
+
+    // His own edit between the two stays.
+    const moved = { eventDate: "2028-06-14" };
+    const edited = await land({
+      rows: [project()],
+      submits: [open(SIGNED), send(moved), { form: "edit", set: { event_date: "2028-07-01" } }, send(moved, SIGNED, 2)],
+    });
+    expect(edited.answers[1].replaced).toEqual(["Date was June 12, 2028 on the project, now June 14, 2028."]);
+    expect(edited.answers[3]).toMatchObject({ outcome: "applied", joined: { had: { changes: [], repeat: true } } });
+    expect(edited.answers[3].replaced).toBeUndefined();
+    expect(edited.answers[3].unapplied).toEqual(["Date stays July 1, 2028 on the project. They sent June 14, 2028."]);
+    expect(edited.rows[0].event_date).toBe("2028-07-01");
+  });
+
+  test("a detail given after someone else's answers came, with nothing else to change, is told and not written", async () => {
+    const { answers: got, rows } = await land({
+      rows: [project({ event_date: "2028-06-20" })],
+      submits: [
+        open(SIGNED, "client"),
+        open({ session: SAM }, "partner"),
+        send({ weddingParty: "Five each" }, { session: SAM }, 1, "partner"),
+        send({ eventDate: "2028-06-12" }, SIGNED, 2, "client"),
+      ],
+    });
+    const line = "Date stays June 20, 2028 on the project. They sent June 12, 2028.";
+    expect(got[3]).toMatchObject({ outcome: "applied", unapplied: [line], joined: { had: { changes: [] } } });
+    expect(got[3].replaced).toBeUndefined();
+    expect(rows[0].event_date).toBe("2028-06-20");
+    expect(savedOn(rows[0]).weddingParty).toBe("Five each");
+    expect(notesOn(rows[0])).toContain(`Not changed by the questionnaire. ${line}`);
+  });
+
+  test("a project that changes while they're saved is read and joined again", async () => {
+    const again = { ...WEDDING, venueName: "Oak Barn" };
+    const { answers: got, rows, drawn } = await land({
+      rows: [project()],
+      meanwhile: [{ questionnaire_snapshot: JSON.stringify(again), event_date: "2028-06-20" }],
+      submits: [open(LINK), send({ weddingParty: "Five each" }, LINK)],
+    });
+    expect(got[1]).toMatchObject({ outcome: "applied" });
+    expect(savedOn(rows[0])).toEqual({ ...again, weddingParty: "Five each" });
+    expect(rows[0].event_date).toBe("2028-06-20");
+    // Drawn again, from what they are now, and only that one listed.
+    expect(drawn.map((d) => [d.url, d.read.venueName, d.read.eventDate])).toEqual([
+      [plan(1).url, "Quiet Hall", "2028-06-12"],
+      [plan(1).url.replace(".pdf", "-2.pdf"), "Oak Barn", "2028-06-20"],
+    ]);
+    expect(plansOn(rows[0])).toEqual([drawn[1].url]);
+
+    // Signed in, the answers that landed first aren't written over.
+    const refused = await land({
+      rows: [project()],
+      meanwhile: [{ questionnaire_snapshot: JSON.stringify(again) }],
+      submits: [open(SIGNED), send({ weddingParty: "Five each" })],
+    });
+    expect(refused.answers[1]).toEqual({ refused: "changed" });
+    expect(savedOn(refused.rows[0])).toEqual(again);
+    expect(plansOn(refused.rows[0])).toEqual([]);
+
+    // One that won't stand still, and a store that fails, lose nothing there.
+    for (const trouble of [{ meanwhile: [{}, {}, {}] }, { unwritten: 1 }]) {
+      const lost = await land({ rows: [project()], ...trouble, submits: [open(LINK), send({ weddingParty: "Five" }, LINK)] });
+      expect(lost.answers[1], JSON.stringify(trouble)).toHaveProperty("threw");
+      expect(savedOn(lost.rows[0])).toEqual(WEDDING);
+      expect(plansOn(lost.rows[0])).toEqual([]);
+    }
+  });
+
+  test("a form that opened signed in and comes without that sign-in is refused, whatever the project has", async () => {
+    const none = { questionnaire_snapshot: null, questionnaire_at: null };
+    const PHOTOGRAPHER = { session: "second@example.com" };
+    for (const [name, way] of Object.entries<Way>({ "no one": {}, "a second photographer": PHOTOGRAPHER })) {
+      for (const [had, rows] of Object.entries({
+        answers: [project()],
+        none: [project(none)],
+        "answers waiting": [project({ ...none, ...holding(WEDDING) })],
+      })) {
+        // With the link's key, which alone would do, and without it.
+        for (const keyed of [LINK, {}] as Way[]) {
+          const got = await land({
+            rows,
+            submits: [
+              { form: "open", as: "a", service: "weddings", projectId: idOf(1), ...keyed, ...SIGNED },
+              {
+                form: "questionnaire",
+                input: {
+                  name: "Avery Lane",
+                  email: AVERY,
+                  service: "weddings",
+                  answers: { ...without(WEDDING, "gettingReadyAddress"), weddingParty: "Five each" },
+                  projectId: idOf(1),
+                  trust: { sessionEmail: way.session, ...(keyed.link ? { keyFor: idOf(1) } : {}) },
+                  changed: ["gettingReadyAddress", "weddingParty"],
+                  opened: { ids: Object.keys(WEDDING), seen: "any" },
+                  pdf: plan(1),
+                  checked: true,
+                },
+              },
+            ],
+          });
+          const which = `${name}, ${had}, ${keyed.link ? "keyed" : "no key"}`;
+          expect(got.answers[1], which).toEqual({ refused: "signed-out" });
+          expect(got.rows, which).toEqual(rows);
+          expect(got.drawn, which).toEqual([]);
+        }
+      }
+    }
+    // An unfinished one, and one under another address, hear the same.
+    for (const more of [{ venueName: "" }, { email: "someone@example.com" }] as Answers[]) {
+      const got = await land({ rows: [project()], submits: [open(SIGNED), send(more, PHOTOGRAPHER)] });
+      expect(got.answers[1], JSON.stringify(more)).toEqual({ refused: "signed-out" });
+      expect(got.rows).toEqual([project()]);
+    }
+  });
+
+  test("the key alone clears nothing, and a change is taken at its word only on the project the link named", async () => {
+    const posted = (trust: Record<string, string>, projectId = idOf(1), rest = {}): Step => ({
+      form: "questionnaire",
+      input: {
+        name: "Avery Lane",
+        email: AVERY,
+        service: "weddings",
+        answers: { email: AVERY, fullName: "Avery Lane", weddingParty: "Five each", inspirationFiles: files("cake.jpg") },
+        projectId,
+        trust,
+        changed: ["gettingReadyAddress", "inspirationFiles"],
+        ...rest,
+      },
+    });
+    const { answers: got, rows } = await land({ rows: [project()], submits: [posted({ keyFor: idOf(1) })] });
+    expect(got[0]).toMatchObject({ outcome: "applied", trusted: { by: "key" } });
+    expect(savedOn(rows[0])).toEqual({ ...WEDDING, inspirationFiles: files("arch.jpg", "table.jpg", "cake.jpg") });
+
+    // Elsewhere every answer posted counts, and only adds.
+    const elsewhere = await land({
+      rows: [project(), lead(2, { email: "someone@example.com" })],
+      submits: [posted({ sessionEmail: AVERY }, idOf(2))],
+    });
+    expect(elsewhere.answers[0]).toMatchObject({ id: idOf(1), outcome: "applied", trusted: { by: "session" } });
+    expect(savedOn(elsewhere.rows[0])).toEqual({
+      ...WEDDING,
+      weddingParty: "Five each",
+      inspirationFiles: files("arch.jpg", "table.jpg", "cake.jpg"),
+    });
+  });
+
+  test("the link under an address the project doesn't have is told so only when it left out what the project has", async () => {
+    const OTHER = "avery.work@example.com";
+    const rows = [project()];
+    const short = await land({ rows, submits: [open(LINK), send({ email: OTHER, weddingParty: "Five each" }, LINK)] });
+    expect(short.answers[1]).toEqual({ refused: "email" });
+    expect(short.rows).toEqual(rows);
+    expect(short.drawn).toEqual([]);
+
+    // What's wrong with a file or a text comes first.
+    const elsewhere = files("arch.jpg").replace("/questionnaires/weddings/", "/questionnaires/newborn/");
+    const file = await land({ rows, submits: [open(LINK), send({ email: OTHER, inspirationFiles: elsewhere }, LINK)] });
+    expect(file.answers[1]).toMatchObject({ refused: "problem", problem: expect.stringContaining("isn't one of this form's uploads") });
+
+    // Every question answered goes to that address's own project.
+    const whole = await land({ rows, submits: [open(LINK), send({ ...WEDDING, email: OTHER }, LINK)] });
+    expect(whole.answers[1]).toMatchObject({ created: true });
+    expect(whole.answers[1].id).not.toBe(idOf(1));
+    expect(whole.rows[0]).toEqual(rows[0]);
+    expect(whole.rows[1]).toMatchObject({ email: OTHER });
+
+    // A project with none leaves nothing out, and without the key nothing says
+    // the project has any: the question that's missing is named.
+    const missing = { refused: "problem", problem: expect.stringMatching(/^Missing required field: /) };
+    const none = project({ questionnaire_snapshot: null, questionnaire_at: null });
+    const first = await land({ rows: [none], submits: [open(LINK), send({ email: OTHER }, LINK)] });
+    expect(first.answers[1]).toMatchObject(missing);
+    const bare = await land({ rows, submits: [open({}), send({ email: OTHER }, {})] });
+    expect(bare.answers[1]).toMatchObject(missing);
+  });
+
+  test("without trust it's checked by itself, in the same words whatever the project has", async () => {
+    const short = without(WEDDING, "venueName");
+    const bare = (answers: Answers): Step => ({
+      form: "questionnaire",
+      input: { name: "Avery Lane", email: AVERY, service: "weddings", answers, projectId: idOf(1), pdf: plan(1), checked: true },
+    });
+    const refused = { refused: "problem", problem: "Missing required field: Ceremony venue name" };
+    for (const rows of [[project()], [project({ questionnaire_snapshot: null })], []]) {
+      const got = await land({ rows, submits: [bare(short)] });
+      expect(got.answers).toEqual([refused]);
+      expect(got.rows).toEqual(rows);
+      expect(got.drawn).toEqual([]);
+    }
+    const held = await land({ rows: [project()], submits: [bare({ ...WEDDING, venueName: "Oak Barn" })] });
+    expect(held.answers[0]).toMatchObject({ outcome: "held" });
+    expect(held.answers[0].joined).toBeUndefined();
+    expect(savedOn(held.rows[0])).toEqual(WEDDING);
+  });
+
+  test("a project its link can't be read by, found by the address, is the one the link named", async () => {
+    // His own date differs from theirs, and they left it alone.
+    const row = project({ event_date: "2028-06-20" });
+    for (const [name, way] of both) {
+      const { answers: got, rows, drawn } = await land({
+        rows: [row],
+        unread: 1,
+        submits: [open(way), send({ weddingParty: "Five each" }, way)],
+      });
+      expect(got[1], name).toMatchObject({
+        id: idOf(1),
+        outcome: "applied",
+        trusted: { by: "key" },
+        joined: { had: { changes: [{ id: "weddingParty", was: "Four each", now: "Five each" }] } },
+      });
+      expect(got[1].replaced, name).toBeUndefined();
+      expect(savedOn(rows[0]), name).toEqual({ ...WEDDING, weddingParty: "Five each" });
+      expect(rows[0].event_date, name).toBe("2028-06-20");
+      expect(drawn, name).toHaveLength(1);
+    }
+    // It comes before one that would rank higher.
+    const two = await land({
+      rows: [row, project({ id: idOf(2), status: "booked", created_at: "2028-01-02T12:00:00Z" })],
+      unread: 1,
+      submits: [open(LINK), send({ weddingParty: "Five each" }, LINK)],
+    });
+    expect(two.answers[1]).toMatchObject({ id: idOf(1), outcome: "applied" });
+    expect(savedOn(two.rows[1])).toEqual(WEDDING);
+  });
+
+  test("the link's answers aren't lost when its project can't be read or found, and have no plan PDF of a part", async () => {
+    // The address leads to another of theirs, where they're held.
+    const { answers: got, rows, drawn } = await land({
+      rows: [project({ email: null, partner_email: null }), project({ id: idOf(2) })],
+      unread: 1,
+      submits: [open(LINK), send({ email: AVERY, weddingParty: "Five each" }, LINK)],
+    });
+    expect(got[1]).toMatchObject({ id: idOf(2), outcome: "held" });
+    expect(savedOn(rows[1])).toEqual(WEDDING);
+    expect(JSON.parse(String(rows[1].questionnaire_pending))).toMatchObject({ weddingParty: "Five each" });
+    expect(drawn).toEqual([]);
+  });
+});
+
+test.describe("a questionnaire beside his own edits", () => {
+  test("the package he changed and the date he cleared stay his, before Booked and after", async () => {
+    for (const status of ["new-inquiry", "booked"]) {
+      for (const [name, way] of both) {
+        const { rows } = await land({
+          rows: [project({ status, package: "Premium", event_date: null })],
+          submits: [open(way), send({ additionalReception: "A late supper", partnerGettingReady: "No", engagementWanted: "Not sure yet" }, way)],
+        });
+        expect(rows[0], `${status}, ${name}`).toMatchObject({ package: "Premium", event_date: null });
+        expect(savedOn(rows[0]), `${status}, ${name}`).toMatchObject({
+          additionalReception: "A late supper",
+          package: "Essentials",
+          eventDate: "2028-06-12",
+        });
+      }
+    }
+  });
+
+  test("a package he changes while they have the form open loses none of their answers", async () => {
+    for (const [name, way] of both) {
+      const { answers: got, rows, drawn } = await land({
+        rows: [project()],
+        submits: [
+          open(way),
+          { form: "edit", set: { package: "Mini" } },
+          // One the new package still asks, and one it doesn't.
+          send({ venueName: "Oak Barn", gettingReadyAddress: "14 Hidden Lane" }, way),
+        ],
+      });
+      expect(got[2], name).toMatchObject({ outcome: "applied" });
+      expect(savedOn(rows[0]), name).toEqual({
+        ...WEDDING,
+        venueName: "Oak Barn",
+        gettingReadyAddress: "14 Hidden Lane",
+      });
+      expect(rows[0].package, name).toBe("Mini");
+      expect(drawn[0].read.package, name).toBe("Mini");
+    }
+  });
+
+  test("a date of theirs that differs stays as they wrote it when they change something else", async () => {
+    const row = project({ status: "booked", event_date: "2028-06-20" });
+    const { answers: got, rows, drawn } = await land({
+      rows: [row],
+      submits: [open(SIGNED), send({ weddingParty: "Five each" })],
+    });
+    expect(opening({ answers: got } as Landed).earlier).toMatchObject({
+      answers: { eventDate: "2028-06-20" },
+      wrote: { eventDate: "June 12, 2028" },
+    });
+    expect(savedOn(rows[0]).eventDate).toBe("2028-06-12");
+    expect(rows[0]).toMatchObject({ event_date: "2028-06-20", status: "planning" });
+    expect(got[1].replaced).toBeUndefined();
+    expect(got[1].joined!.had!.changes.map((c) => c.id)).toEqual(["weddingParty"]);
+    expect(drawn[0].read.eventDate).toBe("2028-06-20");
+  });
+
+  test("a date they change reaches the project, with what it was", async () => {
+    const { answers: got, rows } = await land({
+      rows: [project({ event_date: "2028-06-20" })],
+      submits: [open(SIGNED), send({ eventDate: "2028-06-21" })],
+    });
+    expect(rows[0].event_date).toBe("2028-06-21");
+    expect(got[1].replaced).toEqual(["Date was June 20, 2028 on the project, now June 21, 2028."]);
+    expect(notesOn(rows[0])).toContain(
+      "Changed by the questionnaire. Date was June 20, 2028 on the project, now June 21, 2028.",
+    );
+  });
+
+  test("a package they pick again replaces his, and is told though the answer is the same", async () => {
+    for (const [name, way] of both) {
+      const { answers: got, rows } = await land({
+        rows: [project({ package: "Premium" })],
+        submits: [open(way), send({ package: "Essentials" }, way)],
+      });
+      const line = "Package was Premium on the project, now Essentials.";
+      expect(rows[0].package, name).toBe("Essentials");
+      expect(got[1], name).toMatchObject({
+        outcome: "applied",
+        replaced: [line],
+        joined: { had: { changes: [], details: true, repeat: false } },
+      });
+      expect(notesOn(rows[0]), name).toContain(`Changed by the questionnaire. ${line}`);
+    }
+    // A date he cleared and they gave again was nothing before, so no line
+    // says what it was, and it's no repeat either.
+    const again = await land({
+      rows: [project({ event_date: null })],
+      submits: [open(LINK), send({ eventDate: "2028-06-12" }, LINK)],
+    });
+    expect(again.rows[0].event_date).toBe("2028-06-12");
+    expect(again.answers[1].joined!.had).toMatchObject({ changes: [], details: true, repeat: false });
+    expect(again.answers[1].replaced).toBeUndefined();
+  });
+
+  test("the partner's names stay on their own sides", async () => {
+    const { rows } = await land({
+      rows: [project({ partner_name: null })],
+      submits: [
+        open({ session: SAM }),
+        send({ fullName: "Sam Lane", email: SAM, partnerFullName: "Avery Lane" }, { session: SAM }),
+      ],
+    });
+    expect(rows[0]).toMatchObject({ client_name: "Avery Lane", email: AVERY, partner_name: "Sam Lane" });
+  });
+
+  test("a project whose service changed keeps the old answers, and its form asks for its own package", async () => {
+    const service = "engagements-couples";
+    const row = project({ service_type: service });
+    const { answers: got, rows } = await land({
+      rows: [row],
+      submits: [
+        open(LINK, "a", service),
+        send({ package: "Premium" }, LINK),
+        send(
+          {
+            package: "Premium",
+            relationshipLength: "Six years",
+            vibe: "Warm documentary",
+            sessionPurpose: "Engagement",
+            preferredDateWindow: "October",
+            timeOfDay: "Daytime",
+          },
+          LINK,
+        ),
+      ],
+    });
+    expect(opening({ answers: got } as Landed).answered).toContain("bookingStatus");
+    expect(got[1].refused).toBe("problem");
+    expect(got[2]).toMatchObject({ outcome: "applied" });
+    expect(savedOn(rows[0])).toEqual({
+      ...WEDDING,
+      package: "Premium",
+      relationshipLength: "Six years",
+      vibe: "Warm documentary",
+      sessionPurpose: "Engagement",
+      preferredDateWindow: "October",
+      timeOfDay: "Daytime",
+    });
+  });
+
+  test("files from the project's former service go with a signed-in form, and only the ones it had", async () => {
+    const service = "engagements-couples";
+    const upload = (name: string, folder: string) => ({
+      url: `https://none.private.blob.vercel-storage.com/questionnaires/${folder}/${name}`,
+      name,
+      size: 10,
+    });
+    const had = JSON.parse(String(WEDDING.inspirationFiles)) as object[];
+    const asked: Answers = {
+      package: "Premium",
+      relationshipLength: "Six years",
+      vibe: "Warm documentary",
+      sessionPurpose: "Engagement",
+      preferredDateWindow: "October",
+      timeOfDay: "Daytime",
+    };
+    const sent = (photos: object[] | undefined, way: Way = SIGNED) =>
+      land({
+        rows: [project({ service_type: service })],
+        submits: [
+          open(way, "a", service),
+          send({ ...asked, ...(photos ? { inspirationFiles: JSON.stringify(photos) } : {}) }, way),
+        ],
+      });
+    const photosOn = (landed: Landed) => JSON.parse(String(savedOn(landed.rows[0]).inspirationFiles));
+
+    const untouched = await sent(undefined);
+    expect(untouched.answers[1]).toMatchObject({ outcome: "applied" });
+    expect(photosOn(untouched)).toEqual(had);
+    const added = [...had, upload("pier.jpg", service)];
+    const more = await sent(added);
+    expect(more.answers[1]).toMatchObject({ outcome: "applied" });
+    expect(photosOn(more)).toEqual(added);
+
+    // One it didn't have keeps the folder rule, renamed or not, and so does
+    // every one from the link, which was shown none.
+    const refused = { refused: "problem", problem: expect.stringContaining("isn't one of this form's uploads") };
+    for (const [photos, way] of [
+      [[...had, upload("other.jpg", "weddings")], SIGNED],
+      [[{ ...had[0], name: "renamed.jpg" }], SIGNED],
+      [had, LINK],
+    ] as const) {
+      const got = await sent([...photos], way);
+      expect(got.answers[1], JSON.stringify(photos)).toMatchObject(refused);
+      expect(photosOn(got)).toEqual(had);
+    }
+  });
+
+  test("a surprise proposal with the package left blank asks the proposal's questions", async () => {
+    const PROPOSAL: Answers = {
+      fullName: "Avery Lane",
+      email: AVERY,
+      phone: "555-0100",
+      bookingStatus: "I'm already booked, let's plan",
+      eventDate: "2028-06-12",
+      partnerFullName: "Sam Lane",
+      relationshipLength: "Six years",
+      vibe: "Warm documentary",
+      proposalDate: "2028-06-12",
+      proposalTimeOfDay: "18:00",
+      proposalLocation: "By the water",
+      proposalArrival: "Walking (we'll just show up)",
+      proposalHidingPlan: "Behind the trees",
+      proposalSignal: "A wave",
+      proposalAfterPlan: "Dinner",
+      proposalBackupPlan: "Indoors",
+    };
+    const service = "engagements-couples";
+    const row = lead(1, {
+      package: "Surprise Proposal",
+      event_date: "2028-06-12",
+      questionnaire_snapshot: JSON.stringify(PROPOSAL),
+      questionnaire_at: CAME,
+      updated_at: CAME,
+    });
+    for (const [name, way] of both) {
+      const { answers: got, rows, drawn } = await land({
+        rows: [row],
+        submits: [open(way, "a", service), send({ anythingElse: "She loves lilies" }, way)],
+      });
+      const { earlier } = opening({ answers: got } as Landed);
+      if (earlier?.by === "link") {
+        expect(earlier.kept.sections).toEqual(["Surprise proposal logistics"]);
+      }
+      expect(got[1], name).toMatchObject({ outcome: "applied" });
+      expect(savedOn(rows[0]), name).toMatchObject({ ...PROPOSAL, anythingElse: "She loves lilies" });
+      expect(drawn[0].read, name).toMatchObject({ package: "Surprise Proposal", proposalLocation: "By the water" });
+      expect(rows[0].package, name).toBe("Surprise Proposal");
+    }
+  });
+});
+
+test.describe("answers held beside a project's own", () => {
+  const SET: Answers = { ...WEDDING, weddingParty: "Six each", venueName: "Oak Barn", timelineNotes: "Toasts at eight" };
+  const WAITING = "Some answers held on June 3 are still waiting for your review.";
+
+  for (const [name, way] of both) {
+    test(`${name}: a set loses the question they answered, and Accept adds the rest`, async () => {
+      const { answers: got, rows, drawn } = await land({
+        rows: [project(holding(SET))],
+        submits: [open(way), send({ weddingParty: "Five each" }, way)],
+      });
+      expect(got[1]).toMatchObject({ outcome: "applied", stillHeld: { at: HELD_AT } });
+      expect(got[1].clearedHeld).toBeUndefined();
+      expect(rows[0]).toMatchObject({
+        questionnaire_pending_at: HELD_AT,
+        questionnaire_pending_service: "weddings",
+        questionnaire_pending_pdf: plan(8).url,
+      });
+      const left = JSON.parse(String(rows[0].questionnaire_pending)) as Answers;
+      expect(left.weddingParty).toBeUndefined();
+      expect(left).toMatchObject({ venueName: "Oak Barn", timelineNotes: "Toasts at eight" });
+      expect(notesOn(rows[0])).toEqual([WAITING]);
+      // What's held is nowhere the client's answers go.
+      expect(JSON.stringify([got[1].joined, drawn])).not.toContain("Oak Barn");
+
+      const after = await land({ rows, submits: [accept(2)] });
+      expect(after.answers).toEqual([{ ok: true, drop: [plan(8).url] }]);
+      expect(savedOn(after.rows[0])).toEqual({
+        ...WEDDING,
+        weddingParty: "Five each",
+        venueName: "Oak Barn",
+        timelineNotes: "Toasts at eight",
+      });
+      expect(after.rows[0].questionnaire_pending).toBeNull();
+      // The newer of the two days stands, and the plan is of them all.
+      expect(after.rows[0].questionnaire_at).toBe(rows[0].questionnaire_at);
+      expect(after.drawn).toMatchObject([{ url: plan(2).url, read: { weddingParty: "Five each", venueName: "Oak Barn" } }]);
+      expect(plansOn(after.rows[0])).toEqual([plan(1).url, plan(2).url]);
+    });
+  }
+
+  test("a project with nothing but a set waiting opens as if it had no answers, and never shows them", async () => {
+    const none = { ...project(holding(SET)), questionnaire_snapshot: null, questionnaire_at: null };
+    for (const [name, way] of both) {
+      const landed = await land({
+        rows: [none],
+        submits: [open(way), send({ weddingParty: "Five each" }, way), send({ ...WEDDING, weddingParty: "Five each" }, way)],
+      });
+      const opened = opening(landed);
+      expect(opened.earlier, name).toBeUndefined();
+      expect(opened.answered, name).toEqual([]);
+      for (const said of ["Six each", "Oak Barn", "Toasts at eight"]) {
+        expect(JSON.stringify([landed.answers, landed.drawn]), `${name}: ${said}`).not.toContain(said);
+      }
+      // A question only the set answers is still asked for.
+      expect(landed.answers[1], name).toMatchObject({ refused: "problem" });
+      // Theirs are its first answers, and what they didn't answer still waits.
+      expect(landed.answers[2], name).toMatchObject({ outcome: "applied", stillHeld: { at: HELD_AT } });
+      expect(savedOn(landed.rows[0]), name).toEqual({ ...WEDDING, weddingParty: "Five each" });
+      const left = JSON.parse(String(landed.rows[0].questionnaire_pending)) as Answers;
+      expect(left.weddingParty, name).toBeUndefined();
+      expect(left.timelineNotes, name).toBe("Toasts at eight");
+    }
+  });
+
+  test("a set they answered whole goes with its plan PDF, and one for another service stays whole", async () => {
+    const whole = await land({
+      rows: [project(holding({ email: SAM, weddingParty: "Six each" }))],
+      submits: [open(SIGNED), send({ weddingParty: "Five each" })],
+    });
+    expect(whole.answers[1]).toMatchObject({ clearedHeld: { at: HELD_AT, pdf: plan(8).url } });
+    expect(whole.answers[1].stillHeld).toBeUndefined();
+    expect(whole.rows[0]).toMatchObject({ questionnaire_pending: null, questionnaire_pending_at: null });
+
+    const films = holding({ email: AVERY, weddingParty: "Six each" }, "wedding-films");
+    const other = await land({ rows: [project(films)], submits: [open(SIGNED), send({ weddingParty: "Five each" })] });
+    expect(other.answers[1]).toMatchObject({ stillHeld: { at: HELD_AT } });
+    expect(other.rows[0]).toMatchObject(films);
+  });
+
+  test("a send that's refused or fails leaves a set whole", async () => {
+    const refused = await land({
+      rows: [project(holding(SET))],
+      meanwhile: [{ questionnaire_snapshot: JSON.stringify({ ...WEDDING, djInfo: "Someone new" }) }],
+      submits: [open(SIGNED), send({ weddingParty: "Five each" })],
+    });
+    expect(refused.answers[1]).toEqual({ refused: "changed" });
+    expect(refused.rows[0]).toMatchObject(holding(SET));
+
+    const failed = await land({
+      rows: [project(holding(SET))],
+      unwritten: 1,
+      submits: [open(LINK), send({ weddingParty: "Five each" }, LINK)],
+    });
+    expect(failed.answers[1]).toHaveProperty("threw");
+    expect(failed.rows[0]).toMatchObject(holding(SET));
+  });
+
+  test("once they're written, nothing that fails after undoes it, and a plan PDF that isn't listed is told", async () => {
+    const broken = ["set_status", "add_document", "add_activity"];
+    const booked = { ...project(holding(SET)), status: "booked" };
+    const sent = await land({ rows: [booked], broken, submits: [open(LINK), send({ weddingParty: "Five each" }, LINK)] });
+    expect(sent.answers[1]).toMatchObject({
+      outcome: "applied",
+      joined: { had: { changes: [{ id: "weddingParty", was: "Four each", now: "Five each" }] } },
+      stillHeld: { at: HELD_AT },
+      unlistedPdf: plan(1).url,
+    });
+    expect(savedOn(sent.rows[0])).toEqual({ ...WEDDING, weddingParty: "Five each" });
+    expect(plansOn(sent.rows[0])).toEqual([]);
+
+    const accepted = await land({ rows: [booked], broken, submits: [accept(2)] });
+    expect(accepted.answers).toEqual([{ ok: true, drop: [plan(8).url, plan(2).url], withoutPlan: true }]);
+    expect(savedOn(accepted.rows[0])).toEqual(SET);
+    expect(accepted.rows[0].questionnaire_pending).toBeNull();
+  });
+
+  test("a set held while they're saved stays, less what they answered", async () => {
+    const newer = "2026-06-05T15:00:00.000Z";
+    const { answers: got, rows } = await land({
+      rows: [project()],
+      meanwhile: [{ ...holding(SET), questionnaire_pending_at: newer }],
+      submits: [open(LINK), send({ weddingParty: "Five each" }, LINK)],
+    });
+    expect(got[1]).toMatchObject({ stillHeld: { at: newer } });
+    expect(JSON.parse(String(rows[0].questionnaire_pending))).toMatchObject({ venueName: "Oak Barn" });
+  });
+
+  test("Accept adds a set to the project's answers: what isn't in it stays", async () => {
+    const set: Answers = { email: AVERY, fullName: "Avery Lane", venueName: "Oak Barn", eventDate: "2028-06-14" };
+    const { answers: got, rows, drawn } = await land({
+      rows: [project({ ...holding(set), status: "booked", guest_count: 75 })],
+      submits: [accept(2)],
+    });
+    expect(got).toEqual([{ ok: true, drop: [plan(8).url] }]);
+    expect(savedOn(rows[0])).toEqual({ ...WEDDING, venueName: "Oak Barn", eventDate: "2028-06-14" });
+    // Only what differs reaches the project.
+    expect(rows[0]).toMatchObject({
+      event_date: "2028-06-14",
+      guest_count: 75,
+      status: "planning",
+      questionnaire_at: HELD_AT,
+    });
+    expect(drawn).toMatchObject([{ url: plan(2).url, read: { venueName: "Oak Barn", djInfo: "Harbor Sound" } }]);
+    expect(plansOn(rows[0])).toEqual([plan(2).url]);
+  });
+
+  test("Accept of an answer that hides others removes none, and the plan PDF leaves them out", async () => {
+    const set: Answers = { email: AVERY, fullName: "Avery Lane", gettingReady: "No" };
+    const { answers: got, rows, drawn } = await land({ rows: [project(holding(set))], submits: [accept(2)] });
+    expect(got).toEqual([{ ok: true, drop: [plan(8).url] }]);
+    expect(savedOn(rows[0])).toEqual({ ...WEDDING, gettingReady: "No" });
+    expect(drawn[0].read).toMatchObject({ gettingReady: "No", venueName: "Quiet Hall" });
+    expect(drawn[0].read.gettingReadyAddress).toBeUndefined();
+    expect(drawn[0].read.gettingReadyTime).toBeUndefined();
+  });
+
+  test("Accept on a project with no answers takes the set and its plan PDF as they are", async () => {
+    const { answers: got, rows, drawn } = await land({
+      rows: [project({ ...holding(SET), questionnaire_snapshot: null, questionnaire_at: null })],
+      submits: [accept(2)],
+    });
+    expect(got).toEqual([{ ok: true }]);
+    expect(rows[0]).toMatchObject({ questionnaire_snapshot: JSON.stringify(SET), questionnaire_at: HELD_AT });
+    expect(plansOn(rows[0])).toEqual([plan(8).url]);
+    expect(drawn).toEqual([]);
+  });
+
+  test("Accept without a new plan PDF lists none, not even the set's own", async () => {
+    const { answers: got, rows } = await land({
+      rows: [project(holding(SET))],
+      submits: [accept(2, { pdf: undefined })],
+    });
+    expect(got).toEqual([{ ok: true, drop: [plan(8).url], withoutPlan: true }]);
+    expect(savedOn(rows[0])).toEqual(SET);
+    expect(plansOn(rows[0])).toEqual([]);
+  });
+
+  test("Accept that finds newer answers puts back what they left of the set, or all of it when it can't tell", async () => {
+    const theirs = { ...WEDDING, venueName: "The orchard" };
+    const claimed = (now: Answers, set: Answers, more: Partial<LandForms> = {}, columns = {}) =>
+      land({
+        rows: [project({ ...holding(set), ...columns })],
+        claimed: { questionnaire_snapshot: JSON.stringify(now) },
+        submits: [accept(2)],
+        ...more,
+      });
+    const stale = { ok: false, reason: "stale" };
+    const who = { fullName: "Avery Lane", email: AVERY };
+
+    const newer = await claimed(theirs, SET);
+    expect(newer.answers).toEqual([stale]);
+    expect(newer.rows[0]).toMatchObject({
+      ...holding(SET),
+      questionnaire_pending: expect.any(String),
+      questionnaire_snapshot: JSON.stringify(theirs),
+    });
+    expect(JSON.parse(String(newer.rows[0].questionnaire_pending))).toEqual({
+      ...who,
+      weddingParty: "Six each",
+      timelineNotes: "Toasts at eight",
+    });
+
+    // An answer they took away is settled too. A file they added leaves the
+    // set's own waiting.
+    const photos = files("cake.jpg");
+    const added = { ...without(WEDDING, "gettingReadyAddress"), inspirationFiles: files("arch.jpg", "table.jpg", "new.jpg") };
+    const taken = await claimed(added, { ...who, gettingReadyAddress: "9 Hidden Lane", inspirationFiles: photos });
+    expect(JSON.parse(String(taken.rows[0].questionnaire_pending))).toEqual({ ...who, inspirationFiles: photos });
+
+    // Nothing left: nothing goes back, and its plan PDF is the caller's.
+    const none = await claimed(theirs, { ...who, venueName: "Oak Barn" });
+    expect(none.answers).toEqual([{ ...stale, pdf: plan(8).url }]);
+    expect(notesOn(none.rows[0]).join(" ")).toContain("were not accepted: newer answers replaced them.");
+    expect(notesOn(newer.rows[0]).join(" ")).toContain("were not accepted: newer answers came in.");
+    expect(none.rows[0]).toMatchObject({ questionnaire_pending: null, questionnaire_snapshot: JSON.stringify(theirs) });
+
+    // Their answers can't be read again, or are another form's.
+    for (const whole of [
+      await claimed(theirs, SET, { unanswered: 1 }),
+      await claimed(theirs, SET, {}, { service_type: "wedding-films" }),
+    ]) {
+      expect(whole.answers).toEqual([stale]);
+      expect(whole.rows[0]).toMatchObject({ ...holding(SET), questionnaire_snapshot: JSON.stringify(theirs) });
+    }
+    expect([...newer.drawn, ...none.drawn]).toEqual([]);
+  });
+
+  test("Accept that can't write puts the set back", async () => {
+    const failed = await land({ rows: [project(holding(SET))], unwritten: 1, submits: [accept(2)] });
+    expect(failed.answers).toEqual([{ ok: false, reason: "failed", restored: true }]);
+    expect(failed.rows[0]).toMatchObject({ ...holding(SET), questionnaire_snapshot: JSON.stringify(WEDDING) });
+    expect(failed.drawn).toEqual([]);
+  });
+
+  test("Accept onto a booking's other session adds to its answers, and leaves its package", async () => {
+    const BOOKING = "00000000-0000-4000-8000-0000000000b1";
+    const { answers: got, rows, drawn } = await land({
+      rows: [
+        project({ ...holding({ ...SET, package: "Mini" }), bundle_id: BOOKING, status: "booked" }),
+        { ...project({ bundle_id: BOOKING, status: "booked" }), id: idOf(2) },
+      ],
+      bookings: [{ id: BOOKING, label: "Avery's booking" }],
+      submits: [accept(2, { target: idOf(2) })],
+    });
+    expect(got).toEqual([{ ok: true, drop: [plan(8).url] }]);
+    expect(savedOn(rows[0])).toEqual(WEDDING);
+    expect(rows[0].questionnaire_pending).toBeNull();
+    expect(savedOn(rows[1])).toEqual({ ...SET, package: "Essentials" });
+    expect(rows[1].package).toBe("Essentials");
+    expect(plansOn(rows[1])).toEqual([plan(2).url]);
+    expect(drawn[0].read.package).toBe("Essentials");
+  });
+});
+
+// What the owner's alert says changed (src/lib/answer-changes.ts).
+test("what changed is told by the question, in words", () => {
+  const form = getQuestionnaire("weddings")!;
+  const changes: AnswerChange[] = [
+    { id: "eventDate", was: "2028-06-12", now: "2028-06-14" },
+    { id: "gettingReadyAddress", was: "12 Hidden Lane" },
+    { id: "gettingReadyTime", was: "11:00" },
+    { id: "bookedVendors", was: ["DJ / band"], now: ["DJ / band", "Florist"] },
+    { id: "referral", now: "instagram" },
+    { id: "inspirationFiles", was: files("arch.jpg"), now: files("arch.jpg", "cake.jpg") },
+    { id: "secondShooter", was: "Yes", now: "No" },
+  ];
+  const rows = answerChanges(form, changes, ["gettingReadyAddress"]);
+  expect(rows.map((r) => [r.was, r.now])).toEqual([
+    ["June 12, 2028", "June 14, 2028"],
+    ["12 Hidden Lane", "removed"],
+    ["11:00 AM", "no longer asked"],
+    ["DJ / band", "DJ / band, Florist"],
+    ["not answered", "Instagram"],
+    ["arch.jpg", "arch.jpg, cake.jpg"],
+    ["Yes", "No"],
+  ]);
+  expect(rows.map((r) => r.label)).toEqual([
+    ...changes.slice(0, 6).map(({ id }) => {
+      const field = form.sections.flatMap((s) => s.fields).find((f) => f.id === id)!;
+      return field.readAs ?? field.label;
+    }),
+    "Adding the second-shooter add-on for broader coverage of a large group?",
+  ]);
 });

@@ -1544,19 +1544,20 @@ test("held answers: a panel above the project's own answers, Discard and Accept 
   expect(await readProject(p.id, "status, questionnaire_snapshot")).toEqual({ status: "booked", questionnaire_snapshot: own });
   expect(Date.parse(String(await storedAt()))).toBe(Date.parse(newer));
 
-  // Reloaded, Accept asks first, then applies the set as a trusted submit
-  // would: the answers, a booked project moved to planning, the PDF listed
-  // under its plan's name, and a note in the log.
+  // Reloaded, Accept asks first, then joins the set to the project's answers
+  // as a trusted submit would: a booked project moved to planning, a new plan
+  // PDF of them all listed under its plan's name in place of the set's own,
+  // and a note in the log.
   await page.reload();
   page.once("dialog", (d) => {
     asked.push(d.message());
     void d.accept();
   });
   await panel.getByRole("button", { name: "Accept", exact: true }).click();
-  await expect(status.getByRole("status")).toHaveText("Accepted. These are the project's answers now.");
+  await expect(status.getByRole("status")).toHaveText("Accepted. They're in the project's answers now.");
   await expect(status).toBeFocused();
   expect(asked.at(-1)).toBe(
-    "Accept these answers? They replace the project's current answers and details, and a booked project moves to planning.",
+    "Accept these answers? They're added to the project's answers and details, replacing any that differ, and a booked project moves to planning.",
   );
   await expect(panel).toHaveCount(0);
   const accepted = (await readProject(p.id, "status, questionnaire_snapshot, questionnaire_pending_at, documents")) as {
@@ -1565,10 +1566,11 @@ test("held answers: a panel above the project's own answers, Discard and Accept 
     questionnaire_pending_at: string | null;
     documents: { type?: string; label?: string; url?: string }[];
   };
-  expect(accepted).toMatchObject({ status: "planning", questionnaire_snapshot: JSON.stringify(answers), questionnaire_pending_at: null });
-  expect(accepted.documents.filter((d) => d.url === acceptedPdf)).toEqual([
-    expect.objectContaining({ type: "questionnaire-pdf", label: "Wedding Day Plan" }),
-  ]);
+  expect(accepted).toMatchObject({ status: "planning", questionnaire_pending_at: null });
+  expect(JSON.parse(accepted.questionnaire_snapshot)).toEqual({ ...JSON.parse(own), ...answers });
+  const plans = accepted.documents.filter((d) => d.type === "questionnaire-pdf");
+  expect(plans).toEqual([expect.objectContaining({ label: "Wedding Day Plan" })]);
+  expect(plans[0].url).not.toBe(acceptedPdf);
   expect(await notesOf(p.id)).toContain(`Answers held on ${heldDay(newer)} accepted.`);
 
   // A set with no plan PDF: Discard asks without naming one.
@@ -3181,9 +3183,9 @@ test("held answers on a booking's session: 'Answers for' lists the holder first,
   });
   await panel.getByRole("button", { name: "Accept", exact: true }).click();
   expect(await asked).toBe(
-    `Accept these answers for ${names.target}? They replace its current answers and details, and a booked session moves to planning.`,
+    `Accept these answers for ${names.target}? They're added to its answers and details, replacing any that differ, and a booked session moves to planning.`,
   );
-  await expect(status.getByRole("status")).toHaveText(`Accepted. These are ${names.target}'s answers now.`);
+  await expect(status.getByRole("status")).toHaveText(`Accepted. They're in ${names.target}'s answers now.`);
   await expect(panel).toHaveCount(0);
 
   // The target holds the answers, moved to Planning, with the plan PDF

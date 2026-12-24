@@ -105,6 +105,10 @@ export const portraitureForm = (email: string, project: string) => ({
   } as Record<string, string>,
 });
 
+// Answers without these questions.
+export const without = <A extends Record<string, unknown>>(answers: A, ...ids: string[]) =>
+  Object.fromEntries(Object.entries(answers).filter(([id]) => !ids.includes(id))) as A;
+
 // A questionnaire as the form posts it to /api/questionnaire, with every
 // required question answered the way the form would, one at a time, so a
 // question an earlier answer reveals is answered too. `who` is the details
