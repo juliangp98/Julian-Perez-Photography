@@ -67,13 +67,14 @@ test("a post dated ahead, or with no date, is at no address and on no list, and 
   expect(JSON.parse(stdout)).toEqual({
     now: {
       found: { out: "out", ahead: null, undated: null, shared: "shared-out" },
-      // Only the page that finds a post ahead of its time is kept for a minute.
-      kept: { out: [3600], ahead: [3600, 60], undated: [3600], shared: [3600] },
+      // The list of addresses, then the post at it, if it's one. Only the page
+      // that finds a post ahead of its time is kept for a minute.
+      kept: { out: [3600, 3600], ahead: [3600, 3600, 60], undated: [3600], shared: [3600, 3600] },
     },
     // The same answers, read once the time has come.
     later: {
       found: { out: "out", ahead: "ahead", undated: null, shared: "shared-out" },
-      kept: { out: [3600], ahead: [3600], undated: [3600], shared: [3600] },
+      kept: { out: [3600, 3600], ahead: [3600, 3600], undated: [3600], shared: [3600, 3600] },
     },
     listed: ["out", "shared"],
     // With the date each was published, for the sitemap.

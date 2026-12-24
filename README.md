@@ -56,7 +56,9 @@ src/
 │   ├── portal/                # Client-portal pieces (project view, edit form, uploads, questionnaire callout)
 │   └── marketing/             # Public site chrome + content — Nav (nav/ menu internals), Footer, galleries, concierge
 ├── lib/                       # Data/content modules flat; cross-cutting clusters grouped
-│   ├── content.ts             # Runtime content getters: Sanity first, hard-coded fallbacks
+│   ├── content.ts             # Content for the server: Studio's, with the code's own behind it
+│   ├── catalog.ts             # The code's services and portfolios, for what runs in the browser
+│   ├── studio-read.ts         # What happens when Studio can't be read
 │   ├── config.ts              # Every setting the code reads (source of .env.example and docs/configuration.md)
 │   ├── api-route.ts           # defineRoute(): auth, rate limit, parsing, honeypot and Sentry for JSON routes
 │   ├── recording.ts           # Which pages analytics may count, and what a counted hit's addresses keep
@@ -104,9 +106,25 @@ sanity.config.ts               # Studio config (registers every schema)
 
 ## Content model
 
-Sanity is the runtime source of truth for journal posts, site settings, services, umbrellas, portfolios, and the About page. Each getter in `src/lib/content.ts` reads Sanity first and falls back to a hard-coded default if the network fails or returns an empty result. Those defaults — in `src/lib/{site-settings,services,portfolios,about}-data.ts` — play a dual role: runtime fallback when Sanity is unreachable, and seed source when `npm run seed:sanity` populates a fresh dataset.
+Sanity is the runtime source of truth for journal posts, site settings, services, umbrellas, portfolios, and the About page. The server reads them through `src/lib/content.ts` and `src/sanity/queries.ts`. The defaults in `src/lib/{site-settings,services,portfolios,about}-data.ts` are shown when Studio isn't set up or has nothing to give, and seed a fresh dataset (`npm run seed:sanity`). The journal has no defaults.
 
-Portfolio binaries stay in `/public` under the Lightroom → `npm run import-photos` workflow. Sanity stores the metadata (title, slug, umbrella, description, order, hidden flag); `spliceManifest()` in `src/lib/content.ts` unions the Sanity metadata with `src/lib/portfolio-manifest.ts` at request time so the gallery gets the cover image + the full image array at no extra Sanity round-trip cost.
+The menu, the footer and the forms' service list run in the browser, which can't read Studio. They show the code's own (`src/lib/catalog.ts` and the data files), so a change to those shows at the next deploy.
+
+Portfolio binaries stay in `/public` under the Lightroom → `npm run import-photos` workflow. Sanity stores the metadata (title, slug, umbrella, description, order, hidden flag), and `src/lib/content.ts` lays `src/lib/portfolio-manifest.ts` over it at request time, so the gallery gets the cover and the full image list with no extra Sanity round trip.
+
+### When Studio can't be read
+
+A read that fails, or has no answer in 10 seconds, is not the same as an empty one (`src/lib/studio-read.ts`). It is reported to Sentry, once an hour for each kind of content, and then:
+
+- **A stored page** keeps its last good copy and tries again. A page with no stored copy yet (an address nobody has opened) shows the error page until Studio answers.
+- **A page drawn per visit, a form, the chat and an email** use the code's content.
+- **A deploy stops**, and the live site stays as it was.
+- **Start a bundle and Add a session** copy Studio's prices into a record, so they save nothing and say "Studio didn't answer, so nothing was saved. Try again in a minute."
+- **Compose** says "Studio didn't answer, so prices here may be out of date.", for a draft written then too.
+- **The add-ons list and the contract details** offer nothing to copy, and say so in place of it.
+- **A quote's date hold** needs the service's hold days, which are only in Studio, so the send says the hold couldn't be updated.
+
+An older answer the site still holds is used as usual, with none of the above. For a few seconds after a publish that's the one before it, on the hub too.
 
 To add a new service:
 
@@ -173,18 +191,21 @@ cp .env.example .env.local
 - Dev uses **Turbopack** by default. If a package fails to resolve in dev but builds fine, check its ESM / CJS export map before chasing a Turbopack bug.
 - Before writing framework-touching code, skim the relevant doc under `node_modules/next/dist/docs/`. APIs like `revalidateTag`, `revalidatePath`, and `unstable_cache` have changed between 14/15/16.
 
-### Two-layer cache model
+### How Studio's content is kept
 
-Every Sanity-backed read flows through **two caches**:
+Everything read from Studio is kept for up to an hour, by tag, and so is each page made from it, which carries the tags of every read behind it. Reads go to Sanity's API rather than its CDN, so the one made right after a publish sees what was published.
 
-1. **Next Data Cache** — `next: { revalidate: 60, tags: [...] }` on every GROQ fetch. Busted by `revalidateTag(tag, { expire: 0 })`.
-2. **Vercel CDN** — rendered HTML is cached at the edge with `s-maxage=60`. Busted by `revalidatePath(path)`.
-
-`revalidateTag` alone is not enough: a page whose HTML is already in Vercel's edge cache keeps serving stale HTML until the CDN TTL expires, even if the next cold render would fetch fresh data. The webhook at `/api/sanity-webhook` calls both functions so publish → propagation lands in under a second.
+A page is only ever marked for a refresh, with `revalidateTag(tag, "max")`: on Vercel as on Next's own server, a marked page still answers with its old copy until a new one has been made, so none is missing when Studio can't be read. `revalidatePath` and `{ expire: 0 }` throw the old copy away, so they aren't used, but for a journal post that has to stop showing at once.
 
 ### Sanity webhook
 
-`/api/sanity-webhook` receives signed POSTs from Sanity on every publish, verifies the HMAC via `@sanity/webhook`, and invalidates both cache layers for the affected doc type. Signature verification means an attacker with the endpoint URL but without `SANITY_WEBHOOK_SECRET` can only trigger 401s, never force a revalidation. Setup details live in `sanity/README.md`.
+`/api/sanity-webhook` receives signed POSTs from Sanity on every publish and verifies the HMAC via `@sanity/webhook`, so without `SANITY_WEBHOOK_SECRET` a request gets only a 401. Then, in order:
+
+1. It reads Studio. If Studio doesn't answer, it touches nothing and answers 503, and Sanity sends the notice again.
+2. It marks every kept answer and page that holds what was published.
+3. It answers, then opens the pages where the change is looked for first, so their new copies are made while Studio is answering. Any other is refreshed by its next visitor.
+
+Setup details live in `sanity/README.md`.
 
 ## Importing portfolio photos
 
@@ -349,7 +370,7 @@ The script never crosses a major version — majors are listed for a deliberate 
 
 The site runs on Vercel. The domain's DNS is on Cloudflare.
 
-1. Push to `main`. Vercel deploys through the GitHub integration.
+1. Push to `main`. Vercel deploys through the GitHub integration. A deploy made while Studio can't be read stops, and the live site stays as it was.
 2. Set the settings from [`docs/configuration.md`](docs/configuration.md) in **Project Settings → Environment Variables** (production and preview).
 3. Connect `julianperezphotography.com` in **Project Settings → Domains**.
 4. In Cloudflare, point the web records (root and `www`) at Vercel as **DNS only** (grey cloud). Proxied through Cloudflare, every request gets a Cloudflare challenge, including Sanity's and Resend's webhooks, which then fail.

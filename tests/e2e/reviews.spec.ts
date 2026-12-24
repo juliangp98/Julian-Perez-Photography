@@ -93,7 +93,8 @@ test("Google's own reviews keep its words, its average, its count and its credit
 });
 
 test("a call Google refuses, or never answers, shows the typed-in list and is reported once a day, without the key", async () => {
-  const report = { message: "Google's reviews couldn't be read", tags: { route: "google-reviews", stage: "fetch" }, level: "warning" };
+  const message = "Google's reviews couldn't be read";
+  const report = { message, tags: { route: "google-reviews", stage: "fetch" }, level: "warning", fingerprint: [message] };
   const refused = await drawn({ google: { status: 403, body: { error: { message: "a-secret-key is blocked" } } }, times: 3 });
   expect(refused.asked, "every page asks again").toBe(6);
   expect(refused.reports).toEqual([{ ...report, cause: "", extra: { status: 403 } }]);
