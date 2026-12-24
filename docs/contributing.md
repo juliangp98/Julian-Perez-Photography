@@ -20,6 +20,8 @@ What the public forms post, and the check a questionnaire's answers pass, is `sr
 
 A phone, date or budget box changes what's typed only by its punctuation (the masks in `src/lib/field-format.ts`), and a stored value nobody edited is saved back as it was. A form whose `DateField` may be left blank asks `halfTyped` (`fields/DateField.tsx`) before it saves or sends, since a half-typed date would go as none. A time of day is worded by `formatClock` and a review's date by `monthYear`, both in `field-format.ts`.
 
+Whether a client is OK with a journal post is Julian's answer in `client_records.online_sharing`, never read from a form directly. Its choices are in `src/lib/sharing.ts`, and what a client's answers say about sharing, and whether a yes still waits on them, is `sharingView` in `src/lib/sharing-words.ts`.
+
 What the planning PDFs share (the fonts, the colors, a section, a labelled line, how an answer is read and how the couple is named) is in `src/lib/pdf/parts.tsx`, and a plan's own pieces stay in its document. A project's plan PDF is drawn and stored by `src/lib/pdf/plan.ts`, and which of several is the newest is `newestPlan` in `src/lib/plan-pdfs.ts`. Structured data for search engines is written only by `src/components/JsonLd.tsx`. A failure that would come back with every page is reported through `reportDaily` in `src/lib/report-daily.ts`, once a day from each server for each message. Whether the suite has its test store is `storeKeys` in `tests/e2e/support/store-keys.ts`.
 
 ## The UI kit first

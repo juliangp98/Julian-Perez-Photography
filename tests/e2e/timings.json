@@ -363,6 +363,14 @@
     "seconds": 0,
     "tests": 4
   },
+  "sharing-online.spec.ts": {
+    "seconds": 85,
+    "tests": 14
+  },
+  "sharing-words.spec.ts": {
+    "seconds": 0,
+    "tests": 15
+  },
   "site-images.spec.ts": {
     "seconds": 1,
     "tests": 3
