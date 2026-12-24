@@ -23,6 +23,10 @@
 // box as they are), with who has it, and when there's no questionnaire to be
 // reminded of. The server checks the date again as it sends, and a quote it
 // refuses names the projects on the date.
+// A draft that didn't come says so in the AI box, under its button, and a
+// send that didn't go says so beside Send: one of the two at a time. A failed
+// draft changes nothing on screen, and one that lands on an email changed
+// since it was asked for isn't put in.
 // One conversation per project: once the thread has a subject, the email goes
 // as "Re: <thread subject>" (shown read-only) unless the New subject switch is
 // on, when it goes under the template's or a typed subject and starts a new
@@ -45,7 +49,7 @@
 // A Reply on the thread asks for the body through the bar's count
 // (useReplyAsk), which the field answers once its editor has mounted.
 
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Select from "@/components/ui/fields/Select";
 import { useRouter } from "next/navigation";
@@ -86,9 +90,10 @@ import {
 import { normalizeEmail } from "@/lib/field-format";
 import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT } from "@/lib/people-limits";
 import { clientAlone } from "@/lib/message-visibility";
+import { postJson } from "@/lib/post-json";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
-import FormStatus from "@/components/ui/FormStatus";
+import FormStatus, { lineCleared } from "@/components/ui/FormStatus";
 
 type Status = "idle" | "drafting" | "drafted" | "sending" | "sent" | "error";
 
@@ -102,6 +107,24 @@ const NOTHING_TO_ANSWER: Record<string, string> = {
 // Why a reply wasn't drafted while the client's newest email is held.
 const heldLine = (first: string) =>
   `${first}'s newest reply is held. Check it on the thread and confirm it, or add a steer.`;
+
+// A draft that came back empty, or that the cleaner refused, with a template
+// on screen and without.
+const NO_DRAFT = {
+  template: "No draft came back. Try again, or write it from the template.",
+  own: "No draft came back. Try again, or write it yourself.",
+};
+const DRAFT_NOT_USED = "The email changed while this was drafting, so the draft wasn't used. Draft it again.";
+
+const SEND_FAILED = "Couldn't send. Try again.";
+// No answer to a send, or one that doesn't say what happened: it may have
+// gone. Its key makes the same email go once however often it's sent, and an
+// edit is a new email with a new key.
+const MAY_HAVE_GONE = {
+  same: "Couldn't tell whether that went through. Send it again as it is: the same email never goes twice. Before changing it, open this page in another tab and check the thread.",
+  changed:
+    "Couldn't tell whether the last email went through. Open this page in another tab and check the thread before sending this one.",
+};
 
 const input = `${inputClass} text-sm`;
 
@@ -268,7 +291,15 @@ export default function ComposeEmail({
   // project as it is next time.
   const [touched, setTouched] = useState(!!kept);
   const [status, setStatus] = useState<Status>("idle");
+  // Why the last draft or send didn't work, and which of the two it was:
+  // each has its own line, beside its button.
   const [message, setMessage] = useState("");
+  const [failed, setFailed] = useState<"draft" | "send">("send");
+  const fail = (action: "draft" | "send", line: string) => {
+    setFailed(action);
+    setMessage(line);
+    setStatus("error");
+  };
   // The projects on the date a refused quote still promised.
   const [taken, setTaken] = useState<{ id: string; name: string }[]>([]);
   const [sentNote, setSentNote] = useState("");
@@ -280,7 +311,17 @@ export default function ComposeEmail({
   const [sendKey, setSendKey] = useState(() =>
     kept?.sendKey && sameRich(kept.body, firstBody) ? kept.sendKey : crypto.randomUUID(),
   );
-  const newVersion = () => setSendKey(crypto.randomUUID());
+  // The key and the template on screen now, for an answer that comes back
+  // after either has changed.
+  const keyNow = useRef(sendKey);
+  const templateNow = useRef(templateId);
+  // Which draft is awaited: an answer to an earlier one is dropped.
+  const draftAsked = useRef(0);
+  const setVersion = (key: string) => {
+    keyNow.current = key;
+    setSendKey(key);
+  };
+  const newVersion = () => setVersion(crypto.randomUUID());
   // Whether the text began as an AI draft: the send records it, so the
   // drafter never takes it for Julian's own writing.
   const [aiDrafted, setAiDrafted] = useState(kept?.aiDrafted ?? false);
@@ -340,6 +381,7 @@ export default function ComposeEmail({
   // looking through the templates never replaces the email being written.
   function pick(id: string) {
     setTemplateId(id);
+    templateNow.current = id;
     setStatus("idle");
     const left = composeDraft.peek(projectId);
     if (left && left.draft.templateId === id) {
@@ -348,7 +390,7 @@ export default function ComposeEmail({
       setSubject(left.draft.subject);
       setBody(leftBody);
       setInstructions(left.draft.instructions);
-      setSendKey(sameRich(leftBody, left.draft.body) ? left.draft.sendKey : crypto.randomUUID());
+      setVersion(sameRich(leftBody, left.draft.body) ? left.draft.sendKey : crypto.randomUUID());
       setAiDrafted(left.draft.aiDrafted ?? false);
       setNewSubject(left.draft.newSubject ?? false);
       setCcOwn(left.draft.cc ?? null);
@@ -370,53 +412,50 @@ export default function ComposeEmail({
 
   async function draft() {
     if (status === "drafting") return;
+    const asked = ++draftAsked.current;
     setStatus("drafting");
     setMessage("");
     setTaken([]);
-    try {
-      const res = await fetch("/api/admin/draft-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId,
-          templateId: templateId || undefined,
-          instructions: instructions.trim() || undefined,
-          cc: chips.length > 0 || undefined,
-          // The payment the email shown was opened for, which a kept one
-          // brings with it (the address may name another, or none).
-          pay: handoffPay(keepAs),
-        }),
-      });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (data.drafted) {
-        setTouched(true);
-        // A template draft's subject is the New subject value; a reply on a
-        // thread with a subject goes under it, so the typed one stays.
-        if (templateId || !threadSubject) setSubject(data.subject);
-        // The draft as HTML, its links named; a text-only answer is drawn as
-        // paragraphs with its addresses linked.
-        setBody(
-          typeof data.bodyHtml === "string"
-            ? data.bodyHtml
-            : textToHtml(typeof data.body === "string" ? data.body : ""),
-        );
-        newVersion();
-        setAiDrafted(true);
-        setStatus("drafted");
-      } else if (data.reason === "held") {
-        setMessage(heldLine(typeof data.who === "string" && data.who ? data.who : clientFirst));
-        setStatus("error");
-      } else if (data.reason && NOTHING_TO_ANSWER[data.reason as string]) {
-        setMessage(NOTHING_TO_ANSWER[data.reason as string]);
-        setStatus("error");
-      } else {
-        // AI not configured or no record resolved — keep the static fill.
-        setStatus("idle");
+    const answer = await postJson(
+      "/api/admin/draft-email",
+      {
+        projectId,
+        templateId: templateId || undefined,
+        instructions: instructions.trim() || undefined,
+        cc: chips.length > 0 || undefined,
+        // The payment the email shown was opened for, which a kept one
+        // brings with it (the address may name another, or none).
+        pay: handoffPay(keepAs),
+      },
+      { fallback: "Couldn't draft. Try again.", typed: touched },
+    );
+    if (asked !== draftAsked.current) return;
+    if (!answer.ok) return fail("draft", answer.error);
+    const data = answer.json;
+    if (!data.drafted) {
+      // The other reasons are a plain reply's, so they aren't said once a
+      // template is on screen.
+      if (templateNow.current) return fail("draft", NO_DRAFT.template);
+      const reason = typeof data.reason === "string" ? data.reason : "";
+      if (reason === "held") {
+        return fail("draft", heldLine(typeof data.who === "string" && data.who ? data.who : clientFirst));
       }
-    } catch {
-      setStatus("error");
+      return fail("draft", NOTHING_TO_ANSWER[reason] ?? NO_DRAFT.own);
     }
+    // Another template, or words typed since: they stay.
+    if (keyNow.current !== sendKey) return fail("draft", DRAFT_NOT_USED);
+    setTouched(true);
+    // A template draft's subject is the New subject value; a reply on a
+    // thread with a subject goes under it, so the typed one stays.
+    if (templateId || !threadSubject) setSubject(typeof data.subject === "string" ? data.subject : "");
+    // The draft as HTML, its links named; a text-only answer is drawn as
+    // paragraphs with its addresses linked.
+    setBody(
+      typeof data.bodyHtml === "string" ? data.bodyHtml : textToHtml(typeof data.body === "string" ? data.body : ""),
+    );
+    newVersion();
+    setAiDrafted(true);
+    setStatus("drafted");
   }
 
   async function send() {
@@ -428,9 +467,9 @@ export default function ComposeEmail({
     // thread's own subject went out already, so only a typed one is checked.
     const unfilled = unfilledParts(`${ownSubject ? subject : ""}\n${bodyText}`);
     if (unfilled.length) {
-      setMessage(`Fill these in first: ${unfilled.join(", ")}.`);
-      setStatus("error");
-      return;
+      setStatus("idle");
+      await lineCleared();
+      return fail("send", `Fill these in first: ${unfilled.join(", ")}.`);
     }
     // Keeping an address emails the client about it, so it's asked first.
     // Each kept address gets its own email.
@@ -442,6 +481,8 @@ export default function ComposeEmail({
     ) {
       return;
     }
+    // What goes is what's on screen: a draft still on its way is dropped.
+    draftAsked.current++;
     setStatus("sending");
     setMessage("");
     setSentNote("");
@@ -449,72 +490,72 @@ export default function ComposeEmail({
     setSentAs("");
     setSentTo("");
     setKeptAnswers([]);
-    try {
-      const res = await fetch("/api/admin/send-email", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          projectId,
-          templateId: templateId || undefined,
-          ...(ownSubject ? { subject } : {}),
-          newSubject: !!threadSubject && newSubject,
-          // The HTML alone: the server cleans it and derives the text.
-          bodyHtml: body,
-          idempotencyKey: sendKey,
-          aiDrafted: aiDrafted || undefined,
-          // An unedited list is the project's saved one, read at send time.
-          ...(ccOwn ? { cc: ccOwn } : {}),
-          ...(keeping.length ? { keep: keeping } : {}),
-        }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setMessage(json.error || "Couldn't send. Try again.");
-        setStatus("error");
-        // Someone took the date since the page was drawn, or he sent it
-        // anyway: the page's own lines about the date catch up.
-        if (Array.isArray(json.taken) && json.taken.length) {
-          setTaken(json.taken);
-          router.refresh();
-        }
-        return;
-      }
-      if (!json.sent) {
-        setMessage(json.note || "Not sent.");
-        setStatus("error");
-        return;
-      }
-      setSentNote([movedLine(json.moved), noHoldLine(json.noHold)].filter(Boolean).join(" "));
-      setNotMovedNote(notMovedLine("The email went", json.notMoved));
-      const ccSent: string[] = Array.isArray(json.cc) ? json.cc : [];
-      if (typeof json.names === "string" && json.names) {
-        setSentTo(`To ${json.names}${ccSent.length ? `, Cc ${ccSent.join(", ")}` : ""}.`);
-      }
-      setKeptAnswers(Array.isArray(json.kept) ? json.kept : []);
-      if (typeof json.subject === "string" && oneLine(json.subject) !== oneLine(shownSubject)) {
-        setSentAs(json.subject);
-      }
-      // What was sent is gone from the kept email; one kept on another
-      // template stays for later.
-      if (touched || composeDraft.peek(projectId)?.draft.templateId === templateId) {
-        composeDraft.clear(projectId);
-      }
-      setTouched(false);
-      setStatus("sent");
-      newVersion();
-      setAiDrafted(false);
-      // The next email starts from the project's list again, which now holds
-      // what was kept.
-      setCcOwn(null);
-      setKeep([]);
-      // A new subject has become the conversation's, so the next email goes
-      // on it.
-      setNewSubject(false);
-      router.refresh();
-    } catch {
-      setMessage("Couldn't reach the site. Check your connection and try again.");
-      setStatus("error");
+    const answer = await postJson(
+      "/api/admin/send-email",
+      {
+        projectId,
+        templateId: templateId || undefined,
+        ...(ownSubject ? { subject } : {}),
+        newSubject: !!threadSubject && newSubject,
+        // The HTML alone: the server cleans it and derives the text.
+        bodyHtml: body,
+        idempotencyKey: sendKey,
+        aiDrafted: aiDrafted || undefined,
+        // An unedited list is the project's saved one, read at send time.
+        ...(ccOwn ? { cc: ccOwn } : {}),
+        ...(keeping.length ? { keep: keeping } : {}),
+      },
+      { fallback: SEND_FAILED },
+    );
+    const { json } = answer;
+    const unsaid = answer.ok
+      ? typeof json.sent !== "boolean"
+      : answer.status === 0 || (answer.status >= 500 && answer.error === SEND_FAILED);
+    if (unsaid) {
+      const unchanged = keyNow.current === sendKey;
+      // Kept with its key, so it still goes once when the panel is left and
+      // opened again, unless another email is kept already.
+      if (unchanged && !composeDraft.peek(projectId)) setTouched(true);
+      return fail("send", unchanged ? MAY_HAVE_GONE.same : MAY_HAVE_GONE.changed);
     }
+    if (!answer.ok) {
+      fail("send", answer.error);
+      // Someone took the date since the page was drawn, or he sent it
+      // anyway: the page's own lines about the date catch up.
+      if (Array.isArray(json.taken) && json.taken.length) {
+        setTaken(json.taken);
+        router.refresh();
+      }
+      return;
+    }
+    if (!json.sent) return fail("send", typeof json.note === "string" && json.note ? json.note : "Not sent.");
+    setSentNote([movedLine(json.moved as Moved | undefined), noHoldLine(json.noHold === true)].filter(Boolean).join(" "));
+    setNotMovedNote(notMovedLine("The email went", Array.isArray(json.notMoved) ? json.notMoved : []));
+    const ccSent: string[] = Array.isArray(json.cc) ? json.cc : [];
+    if (typeof json.names === "string" && json.names) {
+      setSentTo(`To ${json.names}${ccSent.length ? `, Cc ${ccSent.join(", ")}` : ""}.`);
+    }
+    setKeptAnswers(Array.isArray(json.kept) ? json.kept : []);
+    if (typeof json.subject === "string" && oneLine(json.subject) !== oneLine(shownSubject)) {
+      setSentAs(json.subject);
+    }
+    // What was sent is gone from the kept email; one kept on another
+    // template stays for later.
+    if (touched || composeDraft.peek(projectId)?.draft.templateId === templateId) {
+      composeDraft.clear(projectId);
+    }
+    setTouched(false);
+    setStatus("sent");
+    newVersion();
+    setAiDrafted(false);
+    // The next email starts from the project's list again, which now holds
+    // what was kept.
+    setCcOwn(null);
+    setKeep([]);
+    // A new subject has become the conversation's, so the next email goes
+    // on it.
+    setNewSubject(false);
+    router.refresh();
   }
 
   const effects = templateId ? planEffectsLine(sendPlans[templateId]) : "";
@@ -572,10 +613,16 @@ export default function ComposeEmail({
                 onClick={draft}
                 loading={status === "drafting"}
                 loadingLabel="Drafting…"
+                disabled={status === "sending"}
               >
                 Draft with AI
               </Button>
             </div>
+            <FormStatus
+              state={failed === "draft" && status === "error" ? "error" : "idle"}
+              error={message}
+              className="block"
+            />
             <input
               value={instructions}
               onChange={(e) => {
@@ -692,7 +739,7 @@ export default function ComposeEmail({
           focusRequest={replyAsk}
         />
         {status === "drafted" && (
-          <p className="text-xs text-accent">
+          <p role="status" className="text-xs text-accent">
             AI draft. Review and edit before sending.
           </p>
         )}
@@ -734,9 +781,9 @@ export default function ComposeEmail({
             </span>
           )}
           <FormStatus
-            state={status === "sent" ? "ok" : status}
+            state={status === "sent" ? "ok" : failed === "send" ? status : "idle"}
             ok={sentLine}
-            error={message || "Something went wrong. Try again."}
+            error={message}
           />
           {status === "error" && taken.length > 0 && (
             <p className="basis-full text-xs text-muted">

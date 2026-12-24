@@ -6,10 +6,13 @@
 // with "Take out" on each session of one that has two or more, then their
 // other projects of that kind to tick, either into a new booking with a name
 // ("Group them", with two or more to tick) or into one of those bookings
-// ("Add to <name>", picked from a list when there are several). Projects that can't be grouped here aren't
-// listed. /api/portal/booking checks every rule again and refuses a request
-// whole; its reason shows here, a server failure shows the general line, and
-// a done line shows only once the route saved it, then the page refreshes.
+// ("Add to <name>", picked from a list when there are several). Projects that
+// can't be grouped here aren't listed. /api/portal/booking checks every rule
+// again and refuses a request whole. Why it didn't work shows beside the button
+// pressed, with what was ticked and typed still there: the route's reason, or
+// the general line for a server failure, since the route's own words for one
+// are Julian's. A done line shows at the end only once the route saved it, then
+// the page refreshes.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -19,6 +22,7 @@ import FormStatus from "@/components/ui/FormStatus";
 import TextField from "@/components/ui/fields/TextField";
 import SelectField from "@/components/ui/fields/SelectField";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
+import { postJson } from "@/lib/post-json";
 
 type Booking = { id: string; label: string; sessions: { id: string; name: string }[] };
 type Project = { id: string; title: string };
@@ -34,7 +38,9 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
   const [label, setLabel] = useState("");
   const [into, setInto] = useState(bookings[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  // Why the last action didn't work, and the button it was: "new", "into" or
+  // the session taken out.
+  const [error, setError] = useState<{ at: string; text: string } | null>(null);
   const [done, setDone] = useState("");
   const target = bookings.find((b) => b.id === into) ?? bookings[0];
 
@@ -42,32 +48,24 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   }
 
-  async function post(body: unknown, doneText: (answer: { dissolved?: boolean }) => string) {
+  async function post(at: string, body: unknown, doneText: (answer: Record<string, unknown>) => string) {
     setBusy(true);
-    setError("");
+    setError(null);
     setDone("");
-    try {
-      const res = await fetch("/api/portal/booking", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = res.status < 500 ? await res.json().catch(() => null) : null;
-      if (!res.ok) {
-        // A refusal's reason; a server failure reads as the general line.
-        setError(typeof data?.error === "string" && data.error ? data.error : FAILED);
-        return;
-      }
-      setSelected([]);
-      setLabel("");
-      setDone(doneText(data ?? {}));
-      router.refresh();
-    } catch {
-      setError(FAILED);
-    } finally {
-      setBusy(false);
+    const sent = await postJson("/api/portal/booking", body, { fallback: FAILED, typed: at === "new" });
+    setBusy(false);
+    if (!sent.ok) {
+      setError({ at, text: sent.status >= 500 ? FAILED : sent.error });
+      return;
     }
+    setSelected([]);
+    setLabel("");
+    setDone(doneText(sent.json));
+    router.refresh();
   }
+
+  const failure = (at: string, className: string) =>
+    error?.at === at ? <FormStatus state="error" error={error.text} className={className} /> : null;
 
   const name = label.trim();
   return (
@@ -86,21 +84,24 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
           <h3 className="text-xs uppercase tracking-[0.18em] text-accent">{b.label}</h3>
           <ul className="mt-2 divide-y divide-border rounded-lg border border-border bg-white">
             {b.sessions.map((s) => (
-              <li key={s.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
-                <span>{s.name}</span>
-                {b.sessions.length >= 2 && (
-                  <Button
-                    variant="text"
-                    disabled={busy}
-                    onClick={() =>
-                      post({ action: "leave", projectId: s.id }, (a) =>
-                        a.dissolved ? `Taken out. ${b.label} ended, since one session was left.` : "Taken out.",
-                      )
-                    }
-                  >
-                    Take out<span className="sr-only"> {s.name}</span>
-                  </Button>
-                )}
+              <li key={s.id} className="px-4 py-2.5 text-sm">
+                <div className="flex items-center justify-between gap-3">
+                  <span>{s.name}</span>
+                  {b.sessions.length >= 2 && (
+                    <Button
+                      variant="text"
+                      disabled={busy}
+                      onClick={() =>
+                        post(s.id, { action: "leave", projectId: s.id }, (a) =>
+                          a.dissolved ? `Taken out. ${b.label} ended, since one session was left.` : "Taken out.",
+                        )
+                      }
+                    >
+                      Take out<span className="sr-only"> {s.name}</span>
+                    </Button>
+                  )}
+                </div>
+                {failure(s.id, "mt-1 block")}
               </li>
             ))}
           </ul>
@@ -143,10 +144,13 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
                 disabled={selected.length < 2 || !name || busy}
                 loading={busy}
                 loadingLabel="Saving…"
-                onClick={() => post({ action: "join", projectIds: selected, label: name }, () => `Grouped into ${name}.`)}
+                onClick={() =>
+                  post("new", { action: "join", projectIds: selected, label: name }, () => `Grouped into ${name}.`)
+                }
               >
                 Group them
               </Button>
+              {failure("new", "block")}
             </div>
           )}
 
@@ -166,6 +170,7 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
                 disabled={selected.length < 1 || busy}
                 onClick={() =>
                   post(
+                    "into",
                     { action: "join", projectIds: [...selected, ...target.sessions.map((s) => s.id)] },
                     () => `Added to ${target.label}.`,
                   )
@@ -173,12 +178,13 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
               >
                 Add to {target.label}
               </Button>
+              {failure("into", "block")}
             </div>
           )}
         </div>
       )}
 
-      <FormStatus state={error ? "error" : done ? "ok" : "idle"} ok={done} error={error} className="block" />
+      <FormStatus state={done ? "ok" : "idle"} ok={done} className="block" />
     </Panel>
   );
 }

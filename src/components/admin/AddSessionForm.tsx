@@ -11,7 +11,9 @@
 // owner picks otherwise; otherwise nothing is picked for them. On a one-off
 // (`bookingName`), the booking is made first, under the name given, with
 // this project as its first session. The line after says what was added,
-// with a link to it, or why it wasn't.
+// with a link to it, or why it wasn't, with everything picked still there.
+// With no answer, a second press could add another, so the line says to look
+// first (`once`).
 
 import { useState } from "react";
 import Link from "next/link";
@@ -24,12 +26,14 @@ import TextField from "@/components/ui/fields/TextField";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 import { BOOKING_REFUSAL } from "@/lib/bookings";
 import { CLIENT_STATUS_FLOW, CLIENT_STATUS_OPTIONS } from "@/lib/client-status";
+import { errorMessage, postJson } from "@/lib/post-json";
 
 // A service as the form offers it: its slug, its title and its packages'
 // names.
 export type AddService = { slug: string; title: string; packages: string[] };
 
 const FAILED = "Couldn't add the session. Try again.";
+const ONCE = { once: "hub" } as const;
 const START = "contract-signed";
 
 // Where an added session may start, with the owner's titles.
@@ -117,40 +121,36 @@ export default function AddSessionForm({
     setBusy(true);
     setState("idle");
     setAdded(null);
-    try {
-      const res = await fetch("/api/admin/booking", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "add-session",
-          projectId,
-          serviceType: service,
-          pkg: pkgOf(pkg),
-          ...(date ? { eventDate: date } : {}),
-          status,
-          ...(bookingName !== undefined ? { label: name.trim() } : {}),
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as { id?: string; name?: string; error?: string };
-      if (!res.ok || !json.id) {
-        setState("error");
-        setLine(typeof json.error === "string" ? json.error : FAILED);
-        return;
-      }
-      setAdded({ id: json.id, name: json.name ?? "" });
-      setLine(`Added ${json.name}.`);
-      setState("ok");
-      setService("");
-      setPkg(NONE);
-      setDate("");
-      setStatus(covered ? START : "");
-      router.refresh();
-    } catch {
+    const sent = await postJson(
+      "/api/admin/booking",
+      {
+        action: "add-session",
+        projectId,
+        serviceType: service,
+        pkg: pkgOf(pkg),
+        ...(date ? { eventDate: date } : {}),
+        status,
+        ...(bookingName !== undefined ? { label: name.trim() } : {}),
+      },
+      { fallback: FAILED, ...ONCE },
+    );
+    const { id, name: called } = sent.json;
+    if (!sent.ok || typeof id !== "string" || typeof called !== "string") {
+      // A success that names no session leaves it as unsure as no answer.
+      setLine(sent.ok ? await errorMessage(null, FAILED, ONCE) : sent.error);
       setState("error");
-      setLine(FAILED);
-    } finally {
       setBusy(false);
+      return;
     }
+    setBusy(false);
+    setAdded({ id, name: called });
+    setLine(`Added ${called}.`);
+    setState("ok");
+    setService("");
+    setPkg(NONE);
+    setDate("");
+    setStatus(covered ? START : "");
+    router.refresh();
   }
 
   return (

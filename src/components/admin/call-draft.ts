@@ -9,15 +9,17 @@
 // copy left open somewhere else can't overwrite newer notes (the route refuses
 // it, 409, and the panel says so), while this copy retrying a save whose reply
 // was lost isn't taken for another. A failed save keeps what's pending and
-// tries again; a refused one waits for the next change.
+// tries again, one refused for being signed out included, so signing in from
+// another tab is enough; any other refusal waits for the next change.
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { CallNotes } from "@/lib/calls";
+import { postJson } from "@/lib/post-json";
 
 const AUTOSAVE_MS = 1500;
 const RETRY_MS = 5000;
 
-export type CallSaveState = "idle" | "saving" | "saved" | "error" | "rejected" | "conflict";
+export type CallSaveState = "idle" | "saving" | "saved" | "error" | "signed-out" | "rejected" | "conflict";
 
 export type CallDraftSnapshot = {
   answers: Record<string, string>;
@@ -35,7 +37,7 @@ export type CallDraftSnapshot = {
 type Patch = { answers: Record<string, string>; asked: Record<string, string>; notes?: string };
 const emptyPatch = (): Patch => ({ answers: {}, asked: {} });
 
-class CallDraft {
+export class CallDraft {
   private snap: CallDraftSnapshot;
   // The save this copy builds on: "" before the first.
   base: string;
@@ -82,7 +84,8 @@ class CallDraft {
     for (const listener of this.listeners) listener();
   }
 
-  private hasPending() {
+  // Something typed here isn't in a save yet, or came back from one that failed.
+  hasPending() {
     return Object.keys(this.pending.answers).length > 0 || this.pending.notes !== undefined;
   }
 
@@ -139,35 +142,33 @@ class CallDraft {
   private send(): Promise<void> {
     const patch = this.pending;
     this.pending = emptyPatch();
-    this.set({ state: "saving" });
+    // While signed out the line stays up through each try, so it can be read
+    // and isn't read out again every few seconds.
+    if (this.snap.state !== "signed-out") this.set({ state: "saving" });
     const run = (async () => {
-      let failed: CallSaveState;
-      try {
-        const res = await fetch("/api/admin/update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: this.projectId,
-            call: { ...patch, base: this.base, writer: this.writer, seq: ++this.seq },
-          }),
-        });
-        if (res.ok) {
-          const json = await res.json().catch(() => ({}));
-          if (typeof json.savedAt === "string") this.base = json.savedAt;
-          this.set({ state: "saved", lastSaved: json.savedAt ?? new Date().toISOString() });
-          return;
-        }
-        // Worth another try: the server or the network. Not: a save refused
-        // as it stands, or one that lost to a newer save.
-        failed =
-          res.status === 409
+      // The panel words how each one ended (SAVE_ERRORS in DiscoveryCall.tsx).
+      const sent = await postJson(
+        "/api/admin/update",
+        { id: this.projectId, call: { ...patch, base: this.base, writer: this.writer, seq: ++this.seq } },
+        { fallback: "" },
+      );
+      if (sent.ok) {
+        const savedAt = typeof sent.json.savedAt === "string" ? sent.json.savedAt : "";
+        if (savedAt) this.base = savedAt;
+        this.set({ state: "saved", lastSaved: savedAt || new Date().toISOString() });
+        return;
+      }
+      // Worth another try: no answer, the server, or a sign-in that ran out.
+      // Not: a save refused as it stands, or one that lost to a newer save.
+      const { status } = sent;
+      const failed: CallSaveState =
+        status === 401
+          ? "signed-out"
+          : status === 409
             ? "conflict"
-            : res.status >= 500 || res.status === 429
+            : status === 0 || status >= 500 || status === 429
               ? "error"
               : "rejected";
-      } catch {
-        failed = "error";
-      }
       // Put it back under anything typed since.
       this.pending = {
         answers: { ...patch.answers, ...this.pending.answers },
@@ -175,7 +176,7 @@ class CallDraft {
         notes: this.pending.notes ?? patch.notes,
       };
       this.set({ state: failed });
-      if (failed === "error") this.later(RETRY_MS);
+      if (failed === "error" || failed === "signed-out") this.later(RETRY_MS);
     })().finally(() => {
       this.saving = null;
     });
@@ -183,8 +184,6 @@ class CallDraft {
     return run;
   }
 }
-
-export type { CallDraft };
 
 const drafts = new Map<string, CallDraft>();
 

@@ -1,35 +1,39 @@
 "use client";
 
-// Adds a dated note to the project's activity log (/api/admin/update).
+// Adds a dated note to the project's activity log (/api/admin/update). A note
+// that didn't go stays in the box, and one with no answer, which a second press
+// could add twice, says to look for it first (`once`).
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { inputClass, labelClass } from "@/components/ui/fields/Field";
+import { postJson } from "@/lib/post-json";
 
 export default function AddNote({ projectId }: { projectId: string }) {
   const router = useRouter();
   const [note, setNote] = useState("");
   const [state, setState] = useState<"idle" | "saving" | "ok" | "error">("idle");
+  const [error, setError] = useState("");
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
     if (!note.trim()) return;
     setState("saving");
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, note: note.trim() }),
-      });
-      if (!res.ok) throw new Error("save failed");
-      setNote("");
-      setState("ok");
-      router.refresh();
-    } catch {
+    const sent = await postJson(
+      "/api/admin/update",
+      { id: projectId, note: note.trim() },
+      { fallback: "Couldn't add the note. Try again.", once: "hub" },
+    );
+    if (!sent.ok) {
+      setError(sent.error);
       setState("error");
+      return;
     }
+    setNote("");
+    setState("ok");
+    router.refresh();
   }
 
   return (
@@ -62,7 +66,7 @@ export default function AddNote({ projectId }: { projectId: string }) {
         <FormStatus
           state={state === "ok" ? "ok" : state === "error" ? "error" : "idle"}
           ok="Added."
-          error="Couldn't add the note. Try again."
+          error={error}
         />
       </div>
     </form>

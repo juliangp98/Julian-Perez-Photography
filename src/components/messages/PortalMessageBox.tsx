@@ -6,6 +6,7 @@ import WritingAssist, { type AssistContext } from "@/components/forms/WritingAss
 import RichTextField from "@/components/ui/fields/RichTextField";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { postJson } from "@/lib/post-json";
 import { parseRich, textOf, textToHtml } from "@/lib/rich-text";
 
 // The client's side of the thread: write to Julian from the portal, with the
@@ -13,7 +14,9 @@ import { parseRich, textOf, textToHtml } from "@/lib/rich-text";
 // the route cleans and derives the text from. It lands on the project's
 // thread and in his inbox. On a booking's page the box is the booking's: it
 // posts the booking's id beside its current session's (`projectId`), and the
-// route files it on the session that's current when it's sent.
+// route files it on the session that's current when it's sent. A failed send
+// keeps the message in the box, and one with no answer, which a second press
+// could send twice, says to look for it first (`once`).
 export default function PortalMessageBox({
   projectId,
   bookingId,
@@ -47,19 +50,19 @@ export default function PortalMessageBox({
     e.preventDefault();
     if (!text.trim() || state === "sending") return;
     setState("sending");
-    const res = await fetch("/api/portal/messages", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ projectId, ...(bookingId ? { bookingId } : {}), bodyHtml: body }),
-    }).catch(() => null);
-    if (res?.ok) {
-      setBody("");
+    const sent = await postJson(
+      "/api/portal/messages",
+      { projectId, ...(bookingId ? { bookingId } : {}), bodyHtml: body },
+      { fallback: "Couldn't send. Try again.", once: "portal" },
+    );
+    if (sent.ok) {
+      // Words added while it was going weren't in it, so they stay.
+      setBody((now) => (now === body ? "" : now));
       setState("sent");
       router.refresh();
       return;
     }
-    // The message stays in the box to try again.
-    setError((await res?.json().catch(() => null))?.error ?? "Couldn't send. Try again.");
+    setError(sent.error);
     setState("error");
   }
 

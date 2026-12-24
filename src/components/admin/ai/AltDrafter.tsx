@@ -2,19 +2,34 @@
 
 // Drafts, reviews and saves alt text for a portfolio gallery's images. Generate
 // uses the vision model (/api/admin/draft-alt) one image at a time; Save stores
-// an override (/api/admin/save-alt) that wins over the image's own alt.
+// an override (/api/admin/save-alt) that wins over the image's own alt. A photo
+// that got no alt text, or a save that didn't take, says so on its own row, and
+// the row's text stays as it was.
+//
+// "Generate all" goes down the gallery and stops at the first request that's
+// refused (signed out, too many requests, the provider down), since the rest
+// would be too. The line under its button says how far it got, and the next
+// press goes on from there, so what's already drafted and edited isn't redone,
+// and it passes over a photo whose text was written by hand.
+// A photo the provider fails on twice running says so on its row and is passed
+// over, so it can't hold up the rest. Choosing another gallery ends it.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Image from "next/image";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import SelectField from "@/components/ui/fields/SelectField";
+import { postJson } from "@/lib/post-json";
 
 type Img = { src: string; alt: string };
 export type AltGallery = { slug: string; title: string; images: Img[] };
 
 type RowStatus = "idle" | "generating" | "saving" | "saved" | "error";
-type Row = { alt: string; status: RowStatus };
+// `error` is the line for a row whose status is "error".
+type Row = { alt: string; status: RowStatus; error?: string };
+
+const NO_ALT = "No alt text came back. Try again, or write it yourself.";
+const NOT_SAVED = "Couldn't save. Try again.";
 
 const input =
   "w-full px-3 py-2 rounded border border-border bg-white text-sm focus:outline-none focus:border-foreground transition";
@@ -23,6 +38,12 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
   const [slug, setSlug] = useState("");
   const [rows, setRows] = useState<Record<string, Row>>({});
   const [bulk, setBulk] = useState(false);
+  // The photo the last "Generate all" stopped at, by its place, and why.
+  const [stopped, setStopped] = useState<{ at: number; why: string } | null>(null);
+  // Which "Generate all" is current: one for a gallery left behind ends.
+  const bulkRun = useRef(0);
+  // The photos whose text was written by hand since it was last drafted.
+  const byHand = useRef(new Set<string>());
 
   const gallery = galleries.find((g) => g.slug === slug);
 
@@ -34,52 +55,67 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
       init[img.src] = { alt: img.alt, status: "idle" };
     }
     setRows(init);
+    byHand.current.clear();
+    bulkRun.current++;
+    setBulk(false);
+    setStopped(null);
   }
 
   function patch(src: string, p: Partial<Row>) {
     setRows((prev) => ({ ...prev, [src]: { ...prev[src], ...p } }));
   }
 
-  async function generate(src: string) {
+  // Drafts one photo's alt text into its row. Returns a request that was
+  // refused, for the caller to say so where it was asked for, or null.
+  async function draftAlt(src: string) {
     patch(src, { status: "generating" });
-    try {
-      const res = await fetch("/api/admin/draft-alt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, src }),
-      });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (data.drafted && data.alt) patch(src, { alt: data.alt, status: "idle" });
-      else patch(src, { status: "idle" });
-    } catch {
-      patch(src, { status: "error" });
+    const answer = await postJson(
+      "/api/admin/draft-alt",
+      { slug, src },
+      { fallback: "Couldn't generate alt text. Try again.", typed: false },
+    );
+    if (!answer.ok) {
+      patch(src, { status: "idle" });
+      return answer;
     }
+    const { drafted, alt } = answer.json;
+    if (drafted && typeof alt === "string" && alt) {
+      byHand.current.delete(src);
+      patch(src, { alt, status: "idle" });
+    } else patch(src, { status: "error", error: NO_ALT });
+    return null;
+  }
+
+  async function generate(src: string) {
+    const refused = await draftAlt(src);
+    if (refused) patch(src, { status: "error", error: refused.error });
   }
 
   async function save(src: string) {
     const alt = rows[src]?.alt?.trim();
     if (!alt) return;
     patch(src, { status: "saving" });
-    try {
-      const res = await fetch("/api/admin/save-alt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ src, alt }),
-      });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      patch(src, { status: data.saved ? "saved" : "idle" });
-    } catch {
-      patch(src, { status: "error" });
-    }
+    const answer = await postJson("/api/admin/save-alt", { src, alt }, { fallback: NOT_SAVED });
+    if (answer.ok && answer.json.saved) patch(src, { status: "saved" });
+    else patch(src, { status: "error", error: answer.ok ? NOT_SAVED : answer.error });
   }
 
   async function generateAll() {
     if (!gallery) return;
+    const run = ++bulkRun.current;
+    const before = stopped?.at;
     setBulk(true);
-    for (const img of gallery.images) {
-      await generate(img.src);
+    setStopped(null);
+    for (const [i, { src }] of gallery.images.entries()) {
+      if (i < (before ?? 0) || byHand.current.has(src)) continue;
+      const refused = await draftAlt(src);
+      if (run !== bulkRun.current) return;
+      if (!refused) continue;
+      if (i !== before || refused.status < 500) {
+        setStopped({ at: i, why: refused.error });
+        break;
+      }
+      patch(src, { status: "error", error: refused.error });
     }
     setBulk(false);
   }
@@ -110,6 +146,13 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
           </Button>
         )}
       </div>
+      {gallery && stopped && (
+        <FormStatus
+          state="error"
+          error={`Stopped at photo ${stopped.at + 1} of ${gallery.images.length}. The next try goes on from there. ${stopped.why}`}
+          className="block"
+        />
+      )}
 
       {gallery && gallery.images.length === 0 && (
         <p className="text-sm text-muted">
@@ -136,8 +179,15 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
                 <div className="flex-1 min-w-[14rem] space-y-2">
                   <textarea
                     value={row.alt}
-                    onChange={(e) => patch(img.src, { alt: e.target.value })}
+                    // Words typed after a save aren't saved yet.
+                    onChange={(e) => {
+                      const alt = e.target.value;
+                      byHand.current[alt.trim() ? "add" : "delete"](img.src);
+                      patch(img.src, { alt, ...(row.status === "saved" ? { status: "idle" } : {}) });
+                    }}
                     rows={2}
+                    // The answer replaces what's here.
+                    readOnly={row.status === "generating"}
                     aria-label={`Alt text for ${img.src}`}
                     className={input}
                   />
@@ -164,7 +214,7 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
                     <FormStatus
                       state={row.status === "saved" ? "ok" : row.status}
                       ok="Saved."
-                      error="Something went wrong."
+                      error={row.error}
                     />
                   </div>
                 </div>

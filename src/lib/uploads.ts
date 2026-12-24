@@ -85,9 +85,10 @@ export function uploadProjectId(pathname: string): string | null {
 export const UPLOAD_WORDS = {
   tooBig: `That file is over ${UPLOAD_KINDS.project.maxBytes / MB} MB. Choose a smaller one.`,
   wrongType: "That file type can't be uploaded. Use a photo or a PDF.",
-  // Anything else. A reload answers the likely causes: a session that ended,
-  // or a project that has changed since the page loaded.
-  failed: "Upload failed. Reload the page and try again.",
+  // Anything else: a dropped connection, a session that ended, or a project
+  // that isn't theirs now. Another tab tells which, while a reload here would
+  // lose an unsent message or details typed on the same page.
+  failed: "Upload failed. Try again. If it keeps failing, open this page in another tab to check you're still signed in.",
 } as const;
 
 // Why a picked file can't go to a project, or null when it can be sent. The

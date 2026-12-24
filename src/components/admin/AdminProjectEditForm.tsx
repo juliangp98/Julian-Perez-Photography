@@ -8,12 +8,13 @@
 // the page), and is sent only when it changed, so an older text plan is never
 // rewritten by an unrelated save. A save the route refuses (a client email
 // that is another person's address on the project or the studio's own, or a
-// plan it can't keep) saves nothing, and its reason shows under Save changes.
-// Who else gets the emails is the people card's (AdminPeople). Only the fields
-// changed here are sent, and one left as it was follows the page
-// (useSavedFields), so a save from an older copy of the page never writes back
-// an address changed since, or the package, the date and the name that
-// starting a bundle in the booking card wrote.
+// plan it can't keep) saves nothing. Why a save didn't work shows beside Save
+// changes, and why the plan's AI draft didn't come under its button; the form
+// keeps what was typed either way. Who else gets the emails is the people
+// card's (AdminPeople). Only the fields changed here are sent, and one left as
+// it was follows the page (useSavedFields), so a save from an older copy of the
+// page never writes back an address changed since, or the package, the date and
+// the name that starting a bundle in the booking card wrote.
 //
 // On a project in no booking, the Package list also offers the bundles that
 // include its service (`bundles`), after the service's own packages.
@@ -30,7 +31,7 @@
 // a newer answer or newer words of theirs came in, the page is read again so
 // they show.
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSavedFields } from "@/components/admin/use-saved-fields";
 import { PAYMENT_METHODS } from "@/lib/labels";
@@ -52,6 +53,7 @@ import FormStatus from "@/components/ui/FormStatus";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import SharingOnline, { useSharing } from "@/components/admin/SharingOnline";
 import { eventDay } from "@/lib/field-format";
+import { errorMessage, postJson } from "@/lib/post-json";
 import { parseRich, sameRich, textOf, textToHtml } from "@/lib/rich-text";
 import { inputClass, labelClass } from "@/components/ui/fields/Field";
 import type { SharingView } from "@/lib/sharing";
@@ -72,6 +74,10 @@ type Initial = {
   locations?: LocationEntry[];
 };
 type Status = "idle" | "saving" | "saved" | "error";
+
+const FAILED = "Couldn't save. Try again.";
+const NO_PLAN = "No summary came back. Try again, or write it yourself.";
+const PLAN_NOT_USED = "The plan changed while this was drafting, so the draft wasn't used. Draft it again.";
 
 // The Package list's value for an included package, beside the names of the
 // service's own packages.
@@ -139,6 +145,12 @@ export default function AdminProjectEditForm({
   // The plan as HTML, and the plan it is compared with to tell whether it
   // changed: the one the page started from, then the one last saved here.
   const [plan, setPlan] = useState(planSummaryHtml);
+  // The plan on screen now, for a draft that comes back after it was typed in.
+  const planNow = useRef(planSummaryHtml);
+  const editPlan = (html: string) => {
+    planNow.current = html;
+    setPlan(html);
+  };
   // A click on the label focuses the plan's editor, which its `for` can't.
   const [planFocus, setPlanFocus] = useState(0);
   const [planBase, setPlanBase] = useState(planSummaryHtml);
@@ -146,11 +158,13 @@ export default function AdminProjectEditForm({
     initial.locations ?? [],
   );
   const [status, setStatus] = useState<Status>("idle");
-  // Why the route refused the save, shown as it said it.
-  const [refusal, setRefusal] = useState("");
+  // Why the save didn't work.
+  const [error, setError] = useState("");
   const [planStatus, setPlanStatus] = useState<
     "idle" | "drafting" | "drafted" | "error"
   >("idle");
+  // Why the plan's draft didn't come.
+  const [planError, setPlanError] = useState("");
   const set = (k: keyof typeof v) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     form.set({ [k]: e.target.value });
   const setStr = (k: keyof typeof v) => (val: string) =>
@@ -165,23 +179,21 @@ export default function AdminProjectEditForm({
       return;
     }
     setPlanStatus("drafting");
-    try {
-      const res = await fetch("/api/admin/ai", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ projectId: id, kind: "plan-summary" }),
-      });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (data.generated && typeof data.summary === "string") {
-        setPlan(textToHtml(data.summary));
-        setPlanStatus("drafted");
-      } else {
-        setPlanStatus("idle");
-      }
-    } catch {
-      setPlanStatus("error");
+    const answer = await postJson(
+      "/api/admin/ai",
+      { projectId: id, kind: "plan-summary" },
+      { fallback: "Couldn't draft. Try again.", typed: false },
+    );
+    const summary = answer.json.generated ? answer.json.summary : undefined;
+    const came = answer.ok && typeof summary === "string" && !!summary.trim();
+    // Words typed since it was asked for stay.
+    if (came && sameRich(planNow.current, plan)) {
+      editPlan(textToHtml(summary));
+      setPlanStatus("drafted");
+      return;
     }
+    setPlanError(!answer.ok ? answer.error : came ? PLAN_NOT_USED : NO_PLAN);
+    setPlanStatus("error");
   }
 
   // Changing the service clears a package that doesn't belong to the new
@@ -238,58 +250,46 @@ export default function AdminProjectEditForm({
       return;
     }
     setStatus("saving");
-    setRefusal("");
     // The plan goes only when it changed; otherwise no plan field is sent.
     const sentPlan = sameRich(plan, planBase) ? undefined : plan;
     const sentSharing = sharing.changed ? sharing.post : undefined;
-    try {
-      const res = await fetch("/api/admin/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          fields: {
-            ...rest,
-            ...paying,
-            ...(emailChanged ? { email } : {}),
-            ...(packageChanged ? { package: v.package } : {}),
-            ...(packageChanged && sendsIncluded ? { includedIn: v.includedIn } : {}),
-            ...(guestCount ? { guestCount: Number(guestCount) } : {}),
-            locations: locations.filter((l) => l.label || l.address || l.notes),
-            ...(sentPlan !== undefined ? { planSummaryHtml: sentPlan } : {}),
-          },
-          ...(sentSharing ? { sharing: sentSharing } : {}),
-        }),
-      });
-      // Something changed since the page loaded, or only part of this was
-      // saved, so the page is read again.
-      if (res.status === 409 || res.status === 503) router.refresh();
-      // A refusal (422), a booking's people or the answer about sharing changed
-      // since the page loaded (409), and SQL not run yet or the answer about
-      // sharing not saved (503) say why.
-      if (res.status === 422 || res.status === 409 || res.status === 503) {
-        const json = await res.json().catch(() => null);
-        if (typeof json?.error === "string") {
-          setRefusal(json.error);
-          setStatus("error");
-          return;
-        }
-      }
-      if (!res.ok) throw new Error("save failed");
-      if (sentSharing) {
-        const { sharing: kept } = (await res.json()) as { sharing: { at: string } };
-        sharing.settle(sentSharing, kept.at);
-      } else {
-        sharing.looked();
-      }
-      if (sentPlan !== undefined) setPlanBase(sentPlan);
-      form.settle(v);
-      method.settle(paying);
-      setStatus("saved");
-      router.refresh();
-    } catch {
+    const sent = await postJson(
+      "/api/admin/update",
+      {
+        id,
+        fields: {
+          ...rest,
+          ...paying,
+          ...(emailChanged ? { email } : {}),
+          ...(packageChanged ? { package: v.package } : {}),
+          ...(packageChanged && sendsIncluded ? { includedIn: v.includedIn } : {}),
+          ...(guestCount ? { guestCount: Number(guestCount) } : {}),
+          locations: locations.filter((l) => l.label || l.address || l.notes),
+          ...(sentPlan !== undefined ? { planSummaryHtml: sentPlan } : {}),
+        },
+        ...(sentSharing ? { sharing: sentSharing } : {}),
+      },
+      { fallback: FAILED },
+    );
+    const keptAt = (sent.json.sharing as { at?: string } | undefined)?.at;
+    if (!sent.ok || (sentSharing && !keptAt)) {
+      // The booking's people or the answer about sharing changed since the page
+      // loaded (409), or only part of this was saved (503): the page is read
+      // again. Not on the host's own 503, which has no words: reading a page
+      // that can't be served loads it anew, and what's typed would go.
+      if ((sent.status === 409 || sent.status === 503) && sent.json.error) router.refresh();
+      // A save whose answer broke off is as good as no answer.
+      setError(sent.ok ? await errorMessage(null, FAILED) : sent.error);
       setStatus("error");
+      return;
     }
+    if (sentSharing && keptAt) sharing.settle(sentSharing, keptAt);
+    else sharing.looked();
+    if (sentPlan !== undefined) setPlanBase(sentPlan);
+    form.settle(v);
+    method.settle(paying);
+    setStatus("saved");
+    router.refresh();
   }
 
   const legend = "font-serif text-xl";
@@ -429,12 +429,13 @@ export default function AdminProjectEditForm({
                 </Button>
               )}
             </div>
+            <FormStatus state={planStatus} error={planError} className="mb-1.5 block" />
             <RichTextField
               id="a-plan"
               labelledBy="a-plan-label"
               rows={4}
               value={plan}
-              onChange={setPlan}
+              onChange={editPlan}
               focusRequest={planFocus}
             />
             {planStatus === "drafted" && (
@@ -442,7 +443,6 @@ export default function AdminProjectEditForm({
                 AI draft. Review and edit before saving.
               </p>
             )}
-            <FormStatus state={planStatus} error="Couldn't draft. Try again." className="mt-1 block" />
           </div>
         </div>
       </fieldset>
@@ -472,7 +472,7 @@ export default function AdminProjectEditForm({
         <Button type="submit" size="lg" loading={status === "saving"} loadingLabel="Saving…">
           Save changes
         </Button>
-        <FormStatus state={status === "saved" ? "ok" : status} {...(refusal ? { error: refusal } : {})} />
+        <FormStatus state={status === "saved" ? "ok" : status} error={error} />
       </div>
     </form>
   );

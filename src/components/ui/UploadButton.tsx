@@ -11,6 +11,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import Button, { type ButtonSize, type ButtonVariant } from "./Button";
+import { lineCleared } from "./FormStatus";
 import {
   UPLOAD_KINDS,
   UPLOAD_ROUTE,
@@ -53,9 +54,7 @@ export default function UploadButton({
     onStart?.();
     const refusal = projectFileRefusal(file);
     if (refusal) {
-      // The cleared line is drawn first, so a screen reader reads the same
-      // words out again.
-      await new Promise((drawn) => setTimeout(drawn));
+      await lineCleared();
       onError(refusal);
       if (inputRef.current) inputRef.current.value = "";
       return;

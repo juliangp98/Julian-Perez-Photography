@@ -4,8 +4,8 @@
 // name, email or service contains the words (the page reads ?q= and
 // ?service=). "Ask", when AI is set up, reads the words as a plain-English
 // question instead (/api/admin/search) and lists the projects that answer it,
-// with how it read the question. The box follows the address, so Clear, Back
-// and Forward show the search the board is showing.
+// with how it read the question, or says why it couldn't. The box follows the
+// address, so Clear, Back and Forward show the search the board is showing.
 
 import { useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -14,6 +14,9 @@ import Select from "@/components/ui/fields/Select";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { compactInputClass } from "@/components/ui/fields/Field";
+import { postJson } from "@/lib/post-json";
+
+const FAILED = "Couldn't search. Try again.";
 
 type Match = {
   id: string;
@@ -42,6 +45,7 @@ export default function ProjectSearch({
   const [query, setQuery] = useState(initialQuery);
   const [service, setService] = useState(initialService);
   const [status, setStatus] = useState<"idle" | "asking" | "done" | "error">("idle");
+  const [error, setError] = useState("");
   const [summary, setSummary] = useState("");
   const [matches, setMatches] = useState<Match[] | null>(null);
   // Each Ask is numbered, so one answered after the search changed (a Search,
@@ -77,25 +81,16 @@ export default function ProjectSearch({
     if (!query.trim() || status === "asking") return;
     const asking = ++askNumber.current;
     setStatus("asking");
-    try {
-      const res = await fetch("/api/admin/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query }),
-      });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (asking !== askNumber.current) return;
-      if (data.searched) {
-        setSummary(data.summary ?? "");
-        setMatches((data.matches ?? []) as Match[]);
-        setStatus("done");
-      } else {
-        setStatus("idle");
-      }
-    } catch {
-      if (asking === askNumber.current) setStatus("error");
+    const sent = await postJson("/api/admin/search", { query }, { fallback: FAILED });
+    if (asking !== askNumber.current) return;
+    if (!sent.ok || !sent.json.searched) {
+      setError(sent.ok ? FAILED : sent.error);
+      setStatus("error");
+      return;
     }
+    setSummary(typeof sent.json.summary === "string" ? sent.json.summary : "");
+    setMatches((sent.json.matches ?? []) as Match[]);
+    setStatus("done");
   }
 
   return (
@@ -158,7 +153,7 @@ export default function ProjectSearch({
           </Button>
         )}
       </form>
-      <FormStatus state={status === "error" ? "error" : "idle"} error="Couldn't search. Try again." className="block" />
+      <FormStatus state={status === "error" ? "error" : "idle"} error={error} className="block" />
 
       {matches && (
         <div>

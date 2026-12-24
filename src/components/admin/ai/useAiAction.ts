@@ -1,21 +1,28 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { postJson } from "@/lib/post-json";
+
+const EMPTY = "Nothing came back. Try again.";
+
+type Status = "idle" | "loading" | "done" | "empty" | "error";
 
 // The request plumbing every AI panel shares: POST a body, keep the result,
-// and say plainly when it fails. `pick` reads the result from the route's JSON
-// and returns null when the route had nothing to do (AI off, nothing to read).
-// `initial` is a result the page already has (one saved on the project), and
-// `keepOnEmpty` keeps the shown result when a run comes back with nothing;
-// otherwise an empty answer clears it, so nothing stale stays on screen.
-// `reset` clears the result, status and error (a panel whose subject changed),
-// and a reply to a request made before it is dropped.
+// and say plainly when it fails or comes back empty. `pick` reads the result
+// from the route's JSON and returns null when there's none (AI off, nothing to
+// read, an empty answer). `initial` is a result the page already has (one
+// saved on the project). A run that brings none leaves the shown result where
+// it is, with the line saying so beside it: it may have been edited since.
+// `typed` is true where the post carries something typed (post-json.ts).
+// `line` is the last run's outcome as FormStatus takes it. `reset` clears the
+// result, status and error (a panel whose subject changed), and a reply to a
+// request made before it is dropped.
 export function useAiAction<T>(
   url: string,
   pick: (json: Record<string, unknown>) => T | null | undefined,
-  { initial = null, keepOnEmpty = false }: { initial?: T | null; keepOnEmpty?: boolean } = {},
+  { initial = null, typed = false }: { initial?: T | null; typed?: boolean } = {},
 ) {
-  const [status, setStatus] = useState<"idle" | "loading" | "done" | "error">("idle");
+  const [status, setStatus] = useState<Status>("idle");
   const [result, setResult] = useState<T | null>(initial);
   const [error, setError] = useState("");
   // Which request is current: a reply to an older one is dropped.
@@ -25,29 +32,18 @@ export function useAiAction<T>(
     const request = ++latest.current;
     setStatus("loading");
     setError("");
-    try {
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (request !== latest.current) return null;
-      if (!res.ok) {
-        setError(json.error || "That didn't work. Try again.");
-        setStatus("error");
-        return null;
-      }
-      const value = pick(json) ?? null;
-      if (value || !keepOnEmpty) setResult(value);
-      setStatus(value ? "done" : "idle");
-      return value;
-    } catch {
-      if (request !== latest.current) return null;
-      setError("Couldn't reach the site. Check your connection and try again.");
+    const answer = await postJson(url, body, { fallback: "That didn't work. Try again.", typed });
+    if (request !== latest.current) return null;
+    if (!answer.ok) {
+      setError(answer.error);
       setStatus("error");
       return null;
     }
+    const value = pick(answer.json) ?? null;
+    if (value) setResult(value);
+    else setError(EMPTY);
+    setStatus(value ? "done" : "empty");
+    return value;
   }
 
   function reset() {
@@ -57,5 +53,6 @@ export function useAiAction<T>(
     setError("");
   }
 
-  return { run, status, result, setResult, error, reset };
+  const line = { state: status === "done" ? "ok" : status === "empty" ? "error" : status, error };
+  return { run, status, line, result, setResult, error, reset };
 }

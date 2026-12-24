@@ -1,12 +1,16 @@
 "use client";
 
-// Floating "Ask" launcher and non-modal popover hosting ConciergeChat. Hidden on
-// /faq (where the chat is docked) and the Studio, admin, and portal chrome.
-// Escape closes it and focus returns to the launcher.
+// Floating "Ask" launcher and the non-modal popover hosting ConciergeChat,
+// which it opens and minimizes. Hidden on /faq (where the chat is docked) and
+// in the Studio, admin and portal chrome. Whether it's open belongs to the
+// conversation (concierge-store.ts), so a page change or a reload leaves it as
+// it was. It takes the focus only when the visitor opens it here, and Escape
+// inside it minimizes it.
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import ConciergeChat from "./ConciergeChat";
+import { chat, useChat } from "./concierge-store";
 
 const HIDDEN_PREFIXES = ["/faq", "/studio", "/admin", "/portal"];
 
@@ -20,43 +24,44 @@ export default function ConciergeWidget({
   faqHref = "/faq",
 }: ConciergeWidgetProps) {
   const pathname = usePathname();
-  const [open, setOpen] = useState(false);
+  const { open, unread, sending, turns } = useChat();
+  // A question whose wait ended with no reply, which only the open panel says
+  // in words.
+  const unanswered = !open && !sending && turns.at(-1)?.role === "user";
   const toggleRef = useRef<HTMLButtonElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const minimizeRef = useRef<HTMLButtonElement>(null);
+  // Set by the press that opens the panel, never by a page that loads or
+  // changes with it open.
+  const opening = useRef(false);
 
-  // Move focus into the panel when it opens.
   useEffect(() => {
-    if (open) closeRef.current?.focus();
+    if (open && opening.current) minimizeRef.current?.focus();
+    opening.current = false;
   }, [open]);
-
-  // Reset the panel when the route changes — React's "adjust state during
-  // render" pattern (converges as seenPath catches up), so no effect is needed.
-  const [seenPath, setSeenPath] = useState(pathname);
-  if (pathname !== seenPath) {
-    setSeenPath(pathname);
-    if (open) setOpen(false);
-  }
 
   const hidden = HIDDEN_PREFIXES.some(
     (p) => pathname === p || pathname?.startsWith(`${p}/`),
   );
   if (hidden) return null;
 
-  function close() {
-    setOpen(false);
+  function minimize() {
+    chat.minimize();
     toggleRef.current?.focus();
   }
 
   return (
     <>
+      {/* On a phone the panel is a little over half the screen, so the page
+          above it can still be read and scrolled. */}
       {open && (
         <div
           role="dialog"
           aria-label="Booking assistant"
+          data-chat-panel=""
           onKeyDown={(e) => {
-            if (e.key === "Escape") close();
+            if (e.key === "Escape") minimize();
           }}
-          className="fixed z-50 bottom-[5.5rem] right-4 sm:right-6 flex flex-col w-[min(24rem,calc(100vw-2rem))] h-[32rem] max-h-[calc(100vh-9rem)] rounded-2xl border border-border bg-background shadow-2xl overflow-hidden"
+          className="fixed z-50 bottom-[5.5rem] right-4 sm:right-6 flex flex-col w-[min(24rem,calc(100vw-2rem))] h-[55dvh] sm:h-[32rem] sm:max-h-[calc(100vh-9rem)] rounded-2xl border border-border bg-background shadow-2xl overflow-hidden"
         >
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
             <div>
@@ -66,13 +71,13 @@ export default function ConciergeWidget({
               </div>
             </div>
             <button
-              ref={closeRef}
+              ref={minimizeRef}
               type="button"
-              onClick={close}
-              aria-label="Close chat assistant"
+              onClick={minimize}
+              aria-label="Minimize chat"
               className="shrink-0 h-8 w-8 inline-flex items-center justify-center rounded-full border border-border text-muted hover:text-foreground hover:border-foreground transition"
             >
-              <span aria-hidden>✕</span>
+              <span aria-hidden>−</span>
             </button>
           </div>
           <div className="flex-1 min-h-0">
@@ -88,9 +93,13 @@ export default function ConciergeWidget({
       <button
         ref={toggleRef}
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (open) return minimize();
+          opening.current = true;
+          chat.open();
+        }}
         aria-expanded={open}
-        aria-label={open ? "Close chat assistant" : "Open chat assistant"}
+        aria-label={unread ? "Open chat, new reply" : unanswered ? "Open chat, no answer yet" : "Open chat"}
         className="fixed z-50 bottom-5 right-4 sm:right-6 inline-flex items-center gap-2 rounded-full bg-foreground text-background pl-4 pr-5 py-3 shadow-lg hover:opacity-90 transition"
       >
         <svg
@@ -106,6 +115,12 @@ export default function ConciergeWidget({
           <path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 0 1-.9-3.8A8.38 8.38 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z" />
         </svg>
         <span className="text-sm font-medium">Ask</span>
+        {(unread || unanswered) && (
+          <span
+            aria-hidden
+            className="absolute -right-0.5 -top-0.5 h-3.5 w-3.5 rounded-full border-2 border-background bg-accent"
+          />
+        )}
       </button>
     </>
   );

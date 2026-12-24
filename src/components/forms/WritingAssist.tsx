@@ -5,13 +5,15 @@
 // plain text (`seedText`, read when the panel opens, never the field's own
 // value), and the draft lands in a separate editable box. It goes back to the
 // field, as text, only on "Use this": AssistedTextarea puts it in its
-// textarea, and the portal's message box turns it into paragraphs. Shown only
-// when AI is configured (`assist.enabled`).
+// textarea, and the portal's message box turns it into paragraphs. A try that
+// brings nothing leaves the notes, and a draft from an earlier one, as they
+// were. Shown only when AI is configured (`assist.enabled`).
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { inputClass } from "@/components/ui/fields/Field";
+import { postJson } from "@/lib/post-json";
 
 export type AssistContext = {
   clientName?: string;
@@ -31,7 +33,7 @@ export type AssistConfig = {
 // The longest notes /api/assist/draft accepts.
 const NOTES_MAX = 2000;
 
-type Status = "idle" | "drafting" | "drafted" | "error";
+type Status = "idle" | "drafting" | "error";
 
 export default function WritingAssist({
   id,
@@ -50,28 +52,38 @@ export default function WritingAssist({
   const [open, setOpen] = useState(false);
   const [notes, setNotes] = useState("");
   const [draft, setDraft] = useState("");
+  // Whether a draft has come, so its box stays when a later try fails or the
+  // draft is emptied by hand.
+  const [drafted, setDrafted] = useState(false);
   const [tip, setTip] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>("idle");
+  const [error, setError] = useState("");
+
+  // Which request is current: the answer to one that was cancelled is dropped,
+  // never put over a newer draft being edited.
+  const latest = useRef(0);
 
   if (!assist.enabled) return null;
 
   function openPanel() {
     setNotes(seedText().slice(0, NOTES_MAX));
     setDraft("");
+    setDrafted(false);
     setTip(null);
     setStatus("idle");
     setOpen(true);
   }
 
   function closePanel() {
+    latest.current++;
     setOpen(false);
     setStatus("idle");
   }
 
   async function runDraft() {
     if (status === "drafting") return;
+    const request = ++latest.current;
     setStatus("drafting");
-    setTip(null);
     // Snapshot + bound the context to what the endpoint accepts (≤20 rows,
     // ≤300 chars each) so a long questionnaire never trips the schema.
     const rawCtx = assist.getContext?.();
@@ -87,33 +99,22 @@ export default function WritingAssist({
             })),
         }
       : undefined;
-    try {
-      const res = await fetch("/api/assist/draft", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          kind: assist.kind,
-          question: assist.question,
-          service: assist.service,
-          notes,
-          context,
-        }),
-      });
-      if (!res.ok) throw new Error();
-      const data = await res.json();
-      if (typeof data.draft === "string" && data.draft.trim()) {
-        setDraft(data.draft);
-        setTip(
-          typeof data.tip === "string" && data.tip.trim() ? data.tip : null,
-        );
-        setStatus("drafted");
-      } else {
-        // No usable draft (e.g. AI unconfigured) — surface as a soft error.
-        setStatus("error");
-      }
-    } catch {
-      setStatus("error");
+    const answer = await postJson(
+      "/api/assist/draft",
+      { kind: assist.kind, question: assist.question, service: assist.service, notes, context },
+      { fallback: "Couldn't draft. Try again.", typed: !!notes.trim() },
+    );
+    if (request !== latest.current) return;
+    const { draft: words, tip: hint } = answer.json;
+    if (answer.ok && typeof words === "string" && words.trim()) {
+      setDraft(words);
+      setDrafted(true);
+      setTip(typeof hint === "string" && hint.trim() ? hint : null);
+      setStatus("idle");
+      return;
     }
+    setError(answer.ok ? "Nothing came back. Try again." : answer.error);
+    setStatus("error");
   }
 
   function applyDraft() {
@@ -159,15 +160,15 @@ export default function WritingAssist({
           loading={status === "drafting"}
           loadingLabel="Drafting…"
         >
-          {status === "drafted" ? "Try again" : "Draft this"}
+          {drafted ? "Try again" : "Draft this"}
         </Button>
         <Button variant="text" onClick={closePanel}>
           Cancel, keep mine
         </Button>
-        <FormStatus state={status} error="Couldn’t draft. Try again." />
+        <FormStatus state={status} error={error} />
       </div>
 
-      {status === "drafted" && (
+      {drafted && status !== "drafting" && (
         <div className="space-y-2 border-t border-accent/20 pt-3">
           <label
             htmlFor={`${id}-assist-draft`}

@@ -86,19 +86,22 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
   const [angle, setAngle] = useState("");
   const [topic, setTopic] = useState("");
   const [postType, setPostType] = useState("");
-  const { run, status, result: draft, error, reset } = useAiAction<Draft>("/api/admin/draft-copy", (json) =>
-    !json.drafted
-      ? null
-      : json.post
-        ? { kind: "journal", post: json.post as Post }
-        : { kind: "page", copy: json.copy as Copy },
+  const journal = selected === JOURNAL;
+  const { run, status, line, result: draft, reset } = useAiAction<Draft>(
+    "/api/admin/draft-copy",
+    (json) =>
+      !json.drafted
+        ? null
+        : json.post
+          ? { kind: "journal", post: json.post as Post }
+          : { kind: "page", copy: json.copy as Copy },
+    { typed: !!(journal ? topic : angle).trim() },
   );
 
   // Counts drafts, so each new one remounts the body's editor from its text.
   const [shown, setShown] = useState<{ draft: Draft | null; count: number }>({ draft: null, count: 0 });
   if (shown.draft !== draft) setShown({ draft, count: shown.count + 1 });
 
-  const journal = selected === JOURNAL;
   const services = subjects.filter((s) => s.kind === "service");
   const portfolios = subjects.filter((s) => s.kind === "portfolio");
   const ready = journal ? !!topic.trim() : !!selected;
@@ -206,7 +209,8 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
         >
           {journal ? "Draft post" : "Polish copy"}
         </Button>
-        <FormStatus state={status} error={error} />
+        {/* A draft that came shows below, so only one that didn't says so. */}
+        <FormStatus state={status === "done" ? "idle" : line.state} error={line.error} />
       </div>
 
       {draft?.kind === "journal" && (

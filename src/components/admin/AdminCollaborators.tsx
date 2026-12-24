@@ -5,17 +5,20 @@ import { useRouter } from "next/navigation";
 import EmailField from "@/components/ui/fields/EmailField";
 import TextField from "@/components/ui/fields/TextField";
 import Button from "@/components/ui/Button";
-import FormStatus from "@/components/ui/FormStatus";
+import FormStatus, { lineCleared } from "@/components/ui/FormStatus";
 import { isValidEmail } from "@/lib/field-format";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
+import { postJson } from "@/lib/post-json";
 
 export type Collaborator = { email: string; name?: string; addedAt?: string };
 
 // Second-photographer access for one project: lists collaborators (read-only
 // portal access), adds one by email with an optional name and invite, and
-// removes one. Posts to /api/admin/collaborators and refreshes the page. An
-// address the route refuses (already the client's, the partner's or on the
-// Cc list) shows its reason under Grant access.
+// removes one. Posts to /api/admin/collaborators and refreshes the page. Why a
+// change didn't work shows under the button pressed: for an address the route
+// refuses (already the client's, the partner's or on the Cc list), its reason.
+// With no answer the invite may have gone, and a second press emails another,
+// so the line says to look first (`once`).
 export default function AdminCollaborators({
   projectId,
   collaborators,
@@ -28,41 +31,36 @@ export default function AdminCollaborators({
   const [name, setName] = useState("");
   const [sendInvite, setSendInvite] = useState(true);
   const [busy, setBusy] = useState<string | null>(null); // "add" | the email being removed
-  const [error, setError] = useState<string | null>(null);
+  // Why the last change didn't work, and what it was: "add", or the email
+  // being removed.
+  const [error, setError] = useState<{ at: string; text: string } | null>(null);
   const [done, setDone] = useState("");
 
   async function post(body: Record<string, unknown>, busyKey: string, doneText: string) {
     setBusy(busyKey);
     setError(null);
     setDone("");
-    try {
-      const res = await fetch("/api/admin/collaborators", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.status === 422) {
-        const json = await res.json().catch(() => null);
-        if (typeof json?.error === "string") {
-          setError(json.error);
-          return false;
-        }
-      }
-      if (!res.ok) throw new Error("request failed");
-      setDone(doneText);
-      router.refresh();
-      return true;
-    } catch {
-      setError("Couldn't update. Try again.");
+    const sent = await postJson("/api/admin/collaborators", body, {
+      fallback: "Couldn't update. Try again.",
+      typed: busyKey === "add",
+      ...(body.sendInvite ? { once: "hub" as const } : {}),
+    });
+    setBusy(null);
+    if (!sent.ok) {
+      setError({ at: busyKey, text: sent.error });
       return false;
-    } finally {
-      setBusy(null);
     }
+    setDone(doneText);
+    router.refresh();
+    return true;
   }
 
   async function add() {
     if (!isValidEmail(email)) {
-      setError("Enter a valid email address.");
+      setDone("");
+      setError(null);
+      await lineCleared();
+      setError({ at: "add", text: "Enter a valid email address." });
       return;
     }
     const ok = await post(
@@ -92,39 +90,39 @@ export default function AdminCollaborators({
       ) : (
         <ul className="space-y-2">
           {collaborators.map((c) => (
-            <li
-              key={c.email}
-              className="flex items-start justify-between gap-3 rounded-lg border border-border p-3"
-            >
-              <div className="min-w-0">
-                <div className="truncate text-sm">{c.name || c.email}</div>
-                {c.name && (
-                  <div className="truncate text-xs text-muted">
-                    {c.email}
-                  </div>
-                )}
-                {c.addedAt && (
-                  <div className="text-xs text-muted">
-                    Added{" "}
-                    {formatHumanDate(c.addedAt, { timeZone: STUDIO_TIME_ZONE })}
-                  </div>
-                )}
+            <li key={c.email} className="rounded-lg border border-border p-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-sm">{c.name || c.email}</div>
+                  {c.name && (
+                    <div className="truncate text-xs text-muted">
+                      {c.email}
+                    </div>
+                  )}
+                  {c.addedAt && (
+                    <div className="text-xs text-muted">
+                      Added{" "}
+                      {formatHumanDate(c.addedAt, { timeZone: STUDIO_TIME_ZONE })}
+                    </div>
+                  )}
+                </div>
+                <Button
+                  variant="text"
+                  className="whitespace-nowrap"
+                  loading={busy === c.email}
+                  loadingLabel="Removing…"
+                  onClick={() =>
+                    post(
+                      { action: "remove", projectId, email: c.email },
+                      c.email,
+                      "Removed.",
+                    )
+                  }
+                >
+                  Remove
+                </Button>
               </div>
-              <Button
-                variant="text"
-                className="whitespace-nowrap"
-                loading={busy === c.email}
-                loadingLabel="Removing…"
-                onClick={() =>
-                  post(
-                    { action: "remove", projectId, email: c.email },
-                    c.email,
-                    "Removed.",
-                  )
-                }
-              >
-                Remove
-              </Button>
+              {error?.at === c.email && <FormStatus state="error" error={error.text} className="mt-2 block" />}
             </li>
           ))}
         </ul>
@@ -162,7 +160,12 @@ export default function AdminCollaborators({
         >
           Grant access
         </Button>
-        <FormStatus state={error ? "error" : done ? "ok" : "idle"} ok={done} error={error ?? ""} className="block" />
+        <FormStatus
+          state={error?.at === "add" ? "error" : done ? "ok" : "idle"}
+          ok={done}
+          error={error?.text}
+          className="block"
+        />
       </div>
     </div>
   );

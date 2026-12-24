@@ -69,3 +69,12 @@ p.is-editor-empty:first-child::before {
   height: 0;
   pointer-events: none;
 }
+
+/* With the chat open on a phone, a field scrolled to (a form's first error, the
+   next box) stops between the header and the panel, never behind either. The
+   sizes are ConciergeWidget's. */
+@media (max-width: 639px) {
+  html:has([data-chat-panel]) {
+    scroll-padding: 4rem 0 calc(55dvh + 5.5rem);
+  }
+}

@@ -11,9 +11,9 @@
 // the session Accept puts them on: the holder, or another of the booking's
 // open sessions of their service (heldAnswerChoices in src/lib/clients.ts),
 // and the list is that session's. After one succeeds, both stay off until a
-// different set is shown. The line after an action sits below the panel and
+// different set is shown. The line after a success sits below the panel and
 // stays mounted with no set held, so it outlasts the refresh that clears the
-// panel; a success moves focus to it.
+// panel, and takes the focus. Why one didn't work shows beside the buttons.
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -23,6 +23,7 @@ import Panel from "@/components/ui/Panel";
 import SelectField from "@/components/ui/fields/SelectField";
 import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
 import type { HeldChoice, HeldChoices } from "@/lib/clients";
+import { postJson } from "@/lib/post-json";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
 
 // One held set as the page reads it.
@@ -122,21 +123,16 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
     const onto = action === "accept" && picked && picked.id !== projectId ? { target: picked.id, seen: picked.seen } : {};
     setBusy(action);
     setError("");
-    try {
-      const res = await fetch("/api/admin/questionnaire/held", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: projectId, action, at: held.at, ...onto }),
-      });
-      const answer = (await res.json().catch(() => ({}))) as { error?: string; withoutPlan?: boolean };
-      if (res.ok) {
-        setDone({ action, at: held.at, line: answer.withoutPlan ? `${line} ${WITHOUT_PLAN}` : line });
-        router.refresh();
-      } else {
-        setError(answer.error || FAILED);
-      }
-    } catch {
-      setError(FAILED);
+    const sent = await postJson(
+      "/api/admin/questionnaire/held",
+      { id: projectId, action, at: held.at, ...onto },
+      { fallback: FAILED, typed: false },
+    );
+    if (sent.ok) {
+      setDone({ action, at: held.at, line: sent.json.withoutPlan ? `${line} ${WITHOUT_PLAN}` : line });
+      router.refresh();
+    } else {
+      setError(sent.error);
     }
     setBusy(null);
   }
@@ -207,6 +203,7 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
               >
                 Discard
               </Button>
+              <FormStatus state={error ? "error" : "idle"} error={error} />
             </div>
             {held.snapshot.trim() && (
               <QuestionnaireCallout groups={held.groups} rawSnapshot={held.snapshot} title="The held answers" />
@@ -214,15 +211,10 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
           </Panel>
         </div>
       )}
-      {/* The line after an action, mounted whether or not a set is held; it
+      {/* The line after a success, mounted whether or not a set is held; it
           takes no room while empty. */}
       <div id="held-answers-status" ref={status} tabIndex={-1} className="empty:hidden focus:outline-none">
-        <FormStatus
-          state={error ? "error" : done ? "ok" : "idle"}
-          ok={done?.line}
-          error={error}
-          className="block"
-        />
+        <FormStatus state={done && !error ? "ok" : "idle"} ok={done?.line} className="block" />
       </div>
     </>
   );
