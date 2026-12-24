@@ -35,7 +35,7 @@ jobs:
     name: e2e (${{ matrix.shard }}/5)
     runs-on: ubuntu-24.04
     # Five shards because runners cost nothing on this public repository. The
-    # files are split by measured time (scripts/e2e-shards.mjs), about 9
+    # files are split by measured time (scripts/e2e-shards.mjs), about 13
     # minutes of tests each after a 2- to 3-minute build; the margin covers a
     # slow runner.
     timeout-minutes: 25
