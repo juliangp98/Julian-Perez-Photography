@@ -16,6 +16,9 @@
 // link is minted for the saved one. A repeat under the same key reads as
 // sent. Nothing changes on the project, and the client isn't emailed.
 //
+// Neither a new partner nor the invite goes through on a surprise proposal
+// until its day has passed (surpriseOn in src/lib/bookings-store.ts): 422.
+//
 // Before the people SQL every action answers 503, and a booking's partner
 // change before the bookings SQL.
 
@@ -32,6 +35,8 @@ import { normalizeEmail } from "@/lib/field-format";
 import { ensureReplyToken } from "@/lib/messages";
 import { replyAddress } from "@/lib/email/inbound";
 import { sendPartnerInviteEmail } from "@/lib/email/notify";
+import { surpriseOn } from "@/lib/bookings-store";
+import { PEOPLE_REFUSALS } from "@/lib/project-people";
 import { PEOPLE_SQL_FIRST, savePeople } from "@/lib/email/people-change";
 import { describeEmailFailure, EmailError } from "@/lib/email/send";
 
@@ -74,6 +79,7 @@ export const POST = defineRoute({
     if (!partner || partner !== asked) {
       return apiError(409, `${asked} isn't the partner on this project now. Reload the page.`);
     }
+    if (await surpriseOn(record.id, ROUTE)) return apiError(422, PEOPLE_REFUSALS.surprise);
 
     try {
       const token = await signMagicToken({ email: partner, next: `/portal/projects/${record.id}` });

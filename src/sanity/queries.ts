@@ -13,9 +13,9 @@
 //    up within seconds. The time window is a long safety net for a missed
 //    webhook rather than the freshness mechanism — see the constant below.
 //
-// Published filter: `defined(publishedAt) && publishedAt < now()` — keeps
-// drafts + future-dated posts out. When draft-preview mode lands this
-// splits into two queries (published + preview).
+// Every list of posts goes through PUBLISHED_POST, which keeps out one with
+// no date or dated ahead. A post's own address reads it by its date
+// (getPostBySlug), so it has no page until the moment it's dated.
 
 import { sanityClient, isSanityConfigured } from "./client";
 import type { JournalPost, JournalPostCard, SanityImageAsset } from "./types";
@@ -61,6 +61,15 @@ const CONTENT_REVALIDATE_SECONDS = 3600;
 // surface (home hero, about, portfolio gallery/cover, service hero).
 const IMAGE_FIELDS = `asset->{ url, metadata { lqip, dimensions } }, "alt": alt, hotspot, crop`;
 
+// A journal post with a date, come or not.
+const DATED_POST = `_type == "journalPost" && defined(publishedAt)`;
+
+// A journal post whose date and time have come.
+const PUBLISHED_POST = `${DATED_POST} && publishedAt < now()`;
+
+// How long the answer that a post isn't out yet is kept, in seconds.
+const NOT_YET_REVALIDATE_SECONDS = 60;
+
 const POST_CARD_FIELDS = `
   _id,
   title,
@@ -99,25 +108,34 @@ function guard<T>(fallback: T): Promise<T> {
 export async function getAllPosts(): Promise<JournalPostCard[]> {
   if (!isSanityConfigured()) return guard<JournalPostCard[]>([]);
   return sanityClient.fetch<JournalPostCard[]>(
-    `*[_type == "journalPost" && defined(publishedAt) && publishedAt < now()]
+    `*[${PUBLISHED_POST}]
       | order(publishedAt desc) { ${POST_CARD_FIELDS} }`,
     {},
     { next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] } },
   );
 }
 
+// The post at an address, or null when there's none or its time hasn't come.
+// The read is kept for the usual hour, so the time is checked here, on each
+// render, and never kept with it. A page is kept as long as its shortest read,
+// so for a post dated ahead one small read with a short life has the "not
+// found" page made again within a minute of the post's time, rather than an
+// hour after someone looked. Two posts at one address: the earlier one.
 export async function getPostBySlug(slug: string): Promise<JournalPost | null> {
   if (!isSanityConfigured()) return guard<JournalPost | null>(null);
-  return sanityClient.fetch<JournalPost | null>(
-    `*[_type == "journalPost" && slug.current == $slug][0] { ${POST_FULL_FIELDS} }`,
+  const tags = [`journalPost:${slug}`, "journalPost"];
+  const post = await sanityClient.fetch<JournalPost | null>(
+    `*[${DATED_POST} && slug.current == $slug] | order(publishedAt asc)[0] { ${POST_FULL_FIELDS} }`,
     { slug },
-    {
-      next: {
-        revalidate: CONTENT_REVALIDATE_SECONDS,
-        tags: [`journalPost:${slug}`, "journalPost"],
-      },
-    },
+    { next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags } },
   );
+  if (!post || Date.parse(post.publishedAt) < Date.now()) return post;
+  await sanityClient.fetch<number>(
+    `count(*[${PUBLISHED_POST} && slug.current == $slug])`,
+    { slug },
+    { next: { revalidate: NOT_YET_REVALIDATE_SECONDS, tags } },
+  );
+  return null;
 }
 
 // Drives `generateStaticParams` for /journal/[slug]. On a fresh clone
@@ -127,7 +145,7 @@ export async function getPostSlugs(): Promise<string[]> {
   if (!isSanityConfigured()) return [];
   try {
     return await sanityClient.fetch<string[]>(
-      `*[_type == "journalPost" && defined(publishedAt) && publishedAt < now()].slug.current`,
+      `*[${PUBLISHED_POST}].slug.current`,
       {},
       {
         next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] },
@@ -223,10 +241,7 @@ export async function getFeaturedPostFromSanity(): Promise<JournalPostCard | nul
   if (!isSanityConfigured()) return null;
   try {
     return await sanityClient.fetch<JournalPostCard | null>(
-      `*[_type == "journalPost"
-          && featured == true
-          && defined(publishedAt)
-          && publishedAt < now()]
+      `*[${PUBLISHED_POST} && featured == true]
         | order(publishedAt desc)[0] { ${POST_CARD_FIELDS} }`,
       {},
       {
@@ -245,10 +260,7 @@ export async function getRelatedPosts(
 ): Promise<JournalPostCard[]> {
   if (!isSanityConfigured()) return [];
   return sanityClient.fetch<JournalPostCard[]>(
-    `*[_type == "journalPost"
-        && defined(publishedAt)
-        && publishedAt < now()
-        && slug.current != $currentSlug]
+    `*[${PUBLISHED_POST} && slug.current != $currentSlug]
       | order(publishedAt desc)[0...3] { ${POST_CARD_FIELDS} }`,
     { currentSlug },
     { next: { revalidate: CONTENT_REVALIDATE_SECONDS, tags: ["journalPost"] } },

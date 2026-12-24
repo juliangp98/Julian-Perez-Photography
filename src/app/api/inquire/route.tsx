@@ -32,7 +32,18 @@
 // service; anything else is dropped and the inquiry goes through. The bundle
 // can become the project's package (upsertClientFromInquiry says when), the
 // alert and the assessment name it either way, and a repeat's message on the
-// thread starts with it, except where that would tell a partner of a surprise.
+// thread starts with it.
+//
+// While a surprise proposal's day hasn't passed (surprisesAmong), a partner on
+// the project isn't one of its people here: their inquiry starts its own
+// project, and an answer to the alert never reaches them. When that can't be
+// checked, one through the project's own link is held there as a repeat. An
+// inquiry about a bundle that names a surprise lands only on a project that
+// is one already, or that takes the bundle as its package now with no partner
+// on it, and else starts its own, so the project holding it is known for a
+// surprise when a partner is added. A surprise gets no confirmation text,
+// since a text can light up a phone beside the wrong person; the confirmation
+// email still goes.
 
 export const runtime = "nodejs";
 
@@ -54,7 +65,7 @@ import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import * as Sentry from "@sentry/nextjs";
 import { sendSms } from "@/lib/sms";
 import { saveAiResult, upsertClientFromInquiry, type OtherProject, type TrustedBy } from "@/lib/clients";
-import { getBooking } from "@/lib/bookings-store";
+import { getBooking, surpriseOn, surprisesAmong } from "@/lib/bookings-store";
 import { findMessageByKey, promoteHeldInquiry, recordMessage, setOwnerResendId } from "@/lib/messages";
 import { INQUIRY_CONFIRMED, KEYLESS_INQUIRY_DETAIL } from "@/lib/message-visibility";
 import { getSession } from "@/lib/auth-cookies";
@@ -167,7 +178,6 @@ export const POST = defineRoute({
     let projectId: string | null = null;
     let messageStored = false;
     let repeat = false;
-    let hasPartner = false;
     let trusted: TrustedBy | undefined;
     let others: OtherProject[] = [];
     try {
@@ -185,12 +195,12 @@ export const POST = defineRoute({
         projectId: data.project || undefined,
         trust,
         findBooking: (id) => getBooking(id, "inquire"),
+        surprises: (ids) => surprisesAmong(ids, "inquire"),
       });
       projectId = filed?.id ?? null;
       messageStored = !!filed?.messageStored;
       // A second inquiry on a project that already holds a first one.
       repeat = !!filed?.existed && !filed.messageStored && !!data.message.trim();
-      hasPartner = !!filed?.hasPartner;
       trusted = filed?.trusted;
       others = filed?.others ?? [];
     } catch (err) {
@@ -220,9 +230,8 @@ export const POST = defineRoute({
       // The same repeat sent again (a retry after an error, a double click) is
       // the same message, kept once. About another bundle it's a new one.
       const key = `inquiry-${projectId}-${aiBasis(bundle ? `${bundle.id}\n${data.message}` : data.message)}`;
-      // The bundle opens the message, but not one that names a surprise where
-      // the project's partner can read the thread.
-      const about = bundle && !(bundle.surprise && hasPartner) ? `${aboutBundle(bundle)}\n\n` : "";
+      // The bundle opens the message.
+      const about = bundle ? `${aboutBundle(bundle)}\n\n` : "";
       try {
         repeatRowId = await recordMessage({
           projectId,
@@ -421,9 +430,10 @@ export const POST = defineRoute({
     }
 
     // SMS confirmation — fire and forget. Only when the client supplied a
-    // phone number. Failures never surface to the user (email already
-    // succeeded; SMS is a nice-to-have nudge).
-    if (data.phone) {
+    // phone number, and never about a surprise, by the bundle asked about or
+    // by the project it landed on. Failures never surface to the user (email
+    // already succeeded; SMS is a nice-to-have nudge).
+    if (data.phone && !bundle?.surprise && !(await surpriseOn(projectId, "inquire"))) {
       try {
         const firstName = data.name.split(" ")[0];
         await sendSms(

@@ -429,6 +429,27 @@ const engagement = (
 const weddings = (project: string | undefined, who: Record<string, string>, key?: string) =>
   completeQuestionnaire("weddings", project, who, key);
 
+test("questionnaire: the alert's subject names the session's own day, not the wedding's it also asks for", async ({
+  keyless,
+  fakes,
+}) => {
+  const email = `e2e-q-subject-${Date.now()}@example.com`;
+  const name = `Avery Subject ${Date.now()}`;
+  const form = completeQuestionnaire("engagements-couples", undefined, {
+    fullName: name,
+    email,
+    partnerFullName: "Sam Lane",
+    package: "Premium",
+    eventDate: "2027-05-02",
+    weddingDate: "2027-10-09",
+  });
+  expect((await submit(keyless, form)).status()).toBe(200);
+  const subjects = (await fakes.calls("resend"))
+    .filter((c) => toOf(c).includes("owner@example.com"))
+    .map((c) => String(c.body?.subject));
+  expect(subjects.filter((s) => s.includes(name))).toEqual([expect.stringContaining("(May 2, 2027)")]);
+});
+
 // The emails the fake Resend took with `address` in To.
 const sendsTo = (calls: FakeCall[], address: string) =>
   calls.filter((c) => c.method === "POST" && c.path === "/emails" && toOf(c).includes(address));

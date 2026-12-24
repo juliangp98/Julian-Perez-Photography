@@ -140,7 +140,7 @@ test("the project's own row has its day, or its date in words beside an empty fi
 
 test("the notes: a partner on a surprise, their other project, a package it replaces, and add-ons it leaves out", () => {
   const couple = { serviceType: "engagements-couples", partnerEmail: "sam@example.com" };
-  const surprise = "The partner on this project will see the booking's name and sessions in the portal.";
+  const surprise = "Their partner is left out until the day has passed.";
   expect(choiceFor("proposal-engagement", couple).notes).toEqual([surprise]);
   expect(choiceFor("proposal-engagement", { serviceType: "engagements-couples" }).notes).toEqual([]);
   expect(choiceFor("maternity-newborn", { partnerEmail: "sam@example.com" }).notes).toEqual([]);

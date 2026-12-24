@@ -13,7 +13,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { expiredMagicReturnPath, verifyMagicToken } from "@/lib/auth";
 import { setSessionCookie } from "@/lib/auth-cookies";
 import { emailHasPortalAccess, listPortalProjects, type PortalProject } from "@/lib/clients";
-import { getBooking } from "@/lib/bookings-store";
+import { getBooking, surprisesAmong } from "@/lib/bookings-store";
 import * as Sentry from "@sentry/nextjs";
 
 export async function GET(req: NextRequest) {
@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
 
     // Confirm the email still has portal access — as an owner or a project
     // collaborator (and the store is reachable) — before issuing a session.
-    const hasAccess = await emailHasPortalAccess(claims.email);
+    const hasAccess = await emailHasPortalAccess(claims.email, surprisesAmong);
     if (!hasAccess) {
       loginUrl.searchParams.set("error", "invalid-link");
       return NextResponse.redirect(loginUrl);
@@ -48,7 +48,7 @@ export async function GET(req: NextRequest) {
     if (!landing) {
       // Signed in by now: a failed lookup only means the list opens.
       try {
-        const projects = await listPortalProjects(claims.email);
+        const projects = await listPortalProjects(claims.email, surprisesAmong);
         const booking = await onlyBooking(projects);
         landing = booking
           ? `/portal/bookings/${booking}`

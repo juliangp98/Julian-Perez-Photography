@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 import * as Sentry from "@sentry/nextjs";
 import { getSession } from "@/lib/auth-cookies";
 import { getProjectForViewer } from "@/lib/clients";
-import { getBooking } from "@/lib/bookings-store";
+import { getBooking, surprisesAmong } from "@/lib/bookings-store";
 import { clientViewProps } from "@/lib/portal-view";
 import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 import PortalProjectView from "@/components/portal/PortalProjectView";
@@ -45,7 +45,7 @@ export default async function PortalProjectPage({
   const session = await getSession();
   if (!session) redirect("/portal");
   const { id } = await params;
-  const viewer = await getProjectForViewer(id, session.email);
+  const viewer = await getProjectForViewer(id, session.email, surprisesAmong);
   const booking = viewer?.viewerRole === "owner" ? await bookingFor(viewer.record.bundleId) : undefined;
   // Outside any try: redirect works by throwing.
   if (viewer && booking) redirect(`/portal/bookings/${booking}#session-${viewer.record.id}`);

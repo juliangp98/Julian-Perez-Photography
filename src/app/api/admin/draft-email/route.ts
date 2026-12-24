@@ -77,7 +77,7 @@ import { getClientFull, keepDraft } from "@/lib/clients";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
 import { filmName } from "@/lib/email/delivery-tokens";
 import { emailTokens } from "@/lib/email/email-tokens";
-import { bookingOf } from "@/lib/bookings-store";
+import { bookingOf, mailPeople } from "@/lib/bookings-store";
 import { holdsMoney } from "@/lib/booking-money";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { emailMoney, quotedAddOns, retainerFact } from "@/lib/email/money-tokens";
@@ -309,7 +309,10 @@ export const POST = defineRoute({
     const record = await getClientFull(data.projectId);
     if (!record) return { ok: true, drafted: false };
     const steer = data.instructions?.trim();
+    // Everyone on the project, who name what was written, and the people the
+    // email may reach (without the partner of a surprise).
     const people = projectPeople(record);
+    const reach = await mailPeople(record, ROUTE);
 
     // The thread, which the prompt reads only through the couple's side of the
     // conversation (conversation with clientView): their own writing and what
@@ -323,7 +326,7 @@ export const POST = defineRoute({
     // A draft the partner or a Cc will read never draws on an email that was
     // for the client alone.
     const messages =
-      people.partner || data.cc ? thread.messages.filter((m) => !clientAlone(m.template)) : thread.messages;
+      reach.partner || data.cc ? thread.messages.filter((m) => !clientAlone(m.template)) : thread.messages;
     // The couple's newest email on this session is held: a reply waits until
     // the owner has checked it, unless a template or a steer says what to
     // write. Held mail stays on its session (heldNewest reads the asked
@@ -565,7 +568,8 @@ export const POST = defineRoute({
       { count: 6, each: CAP.message, clientView: true, booking: named },
     );
     // A reply to the partner's message answers them, in an email to both
-    // (the partner as this session names them).
+    // (the partner as this session names them), or to the client alone while
+    // they're left out.
     const toPartner = !!answering && fromPartner(answering, rowPeople);
     const partnerName = firstName(people.partner?.name);
     // On a booking of two or more sessions, with the session they wrote on, as
@@ -666,7 +670,11 @@ export const POST = defineRoute({
           ]
         : []),
       ...(toPartner
-        ? ["- This email goes to the client and the partner both; answer the partner's points as theirs, not the client's."]
+        ? [
+            reach.partner
+              ? "- This email goes to the client and the partner both; answer the partner's points as theirs, not the client's."
+              : "- This email goes to the client alone. The partner doesn't get it.",
+          ]
         : []),
       "",
       "Now write the email in the required Subject/body format.",

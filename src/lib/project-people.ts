@@ -5,18 +5,19 @@
 // project, read in this order: client, partner, second photographer, Cc
 // (owner addresses are checked before any of them). Also who an email to the
 // couple goes to, why an address can't be saved as the partner or on the Cc
-// list, whether an address is the studio's own, how a person's projects rank
-// when their mail is filed, and an address list as a quoted Postgres array.
+// list, who is left once a surprise's partner is taken out, whether an address
+// is the studio's own, how a person's projects rank when their mail is filed,
+// and an address list as a quoted Postgres array.
 // Pure: no store, no settings, so the specs and every server path share it.
 // Client components read CC_MAX from people-limits.ts instead, since this
 // module reaches the mail parser.
 
-import { CC_FULL, CC_MAX } from "./people-limits";
+import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT, SURPRISE_REFUSAL } from "./people-limits";
 import { addressOf, mailKey, plainAddress } from "./email/inbound";
 import type { StudioMatch } from "./email/email-helpers";
 import type { ThreadPeople, ThreadPerson } from "./email/thread-mail";
 
-export { CC_FULL, CC_MAX };
+export { CC_FULL, CC_MAX, PARTNER_LEFT_OUT };
 
 // What the people are read from: a project record (the admin's full read,
 // the portal's projection or the thread's light read). Every field is
@@ -89,6 +90,18 @@ export function projectPeople(record: PeopleRecord): ProjectPeople {
   };
 }
 
+// The people an email may reach while the project is a surprise its partner
+// must not learn of (isSurprise in src/lib/bundles.ts): the same, without the
+// partner, whose address is left off the Cc list too. mailPeople in
+// src/lib/bookings-store.ts says when; the full list still names the partner
+// for the owner and keeps their address out of every other role.
+export function withoutPartner<P extends PeopleLike>(people: P): P {
+  const { partner, ...rest } = people;
+  const theirs = bare(partner?.email);
+  if (!isAddress(theirs)) return rest as P;
+  return { ...rest, cc: (people.cc ?? []).filter((a) => bare(a) !== theirs) } as P;
+}
+
 // Who an address is on the project: the client, the partner, a second
 // photographer or someone on the Cc list, in that order, or undefined.
 // Compared bare and in lower case; a blank address is nobody.
@@ -145,6 +158,7 @@ export const PEOPLE_REFUSALS = {
   ccOn: (session: string) => `That address is on the Cc list of ${session}. Take it off there first.`,
   photographerOn: (session: string) =>
     `They have access as a second photographer on ${session}. Take them off there first.`,
+  surprise: SURPRISE_REFUSAL,
 } as const;
 
 // The reason an address can't be saved as the project's partner (`role`

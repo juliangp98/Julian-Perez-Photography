@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getAdminSession } from "@/lib/auth-cookies";
 import { getClientFull, getProjectForEmail } from "@/lib/clients";
-import { getBooking, getBookingSessionsForEmail } from "@/lib/bookings-store";
+import { getBooking, getBookingSessionsForEmail, surprisesAmong } from "@/lib/bookings-store";
 import { bookingViewProps, clientViewProps } from "@/lib/portal-view";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import PortalProjectView from "@/components/portal/PortalProjectView";
@@ -33,7 +33,7 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
   const viewer = full?.email ? { email: full.email, as: "client" as const } : undefined;
   const booking = viewer ? await getBooking(full?.bundleId, ROUTE) : null;
   const owned = booking && viewer ? await getBookingSessionsForEmail(booking, viewer.email) : undefined;
-  const record = viewer && !owned?.sessions.length ? await getProjectForEmail(id, viewer.email) : null;
+  const record = viewer && !owned?.sessions.length ? await getProjectForEmail(id, viewer.email, surprisesAmong) : null;
 
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">

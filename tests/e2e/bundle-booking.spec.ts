@@ -582,7 +582,7 @@ test.describe("picking and starting a bundle on the project page", () => {
     await older.close();
   });
 
-  test("a project's day shows with no field, a partner is warned of the surprise, and two alike have names of their own", async ({
+  test("a project's day shows with no field, the note says a surprise leaves the partner out, and two alike have names of their own", async ({
     adminRequest,
     adminPage: page,
   }) => {
@@ -596,7 +596,7 @@ test.describe("picking and starting a bundle on the project page", () => {
     await expect(dateFor(form, "Surprise proposal")).toHaveCount(0);
     await expect(dateFor(form, "Essentials engagement session")).toBeVisible();
     await expect(
-      form.getByText("The partner on this project will see the booking's name and sessions in the portal.", { exact: true }),
+      form.getByText("Their partner is left out until the day has passed.", { exact: true }),
     ).toBeVisible();
 
     const family = await newProject(adminRequest, "two alike", { serviceType: "family-portraits" });

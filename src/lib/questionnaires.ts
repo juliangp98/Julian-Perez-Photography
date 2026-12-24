@@ -8,6 +8,7 @@
 import type { Package, ServiceSlug } from "./types";
 import { services } from "./content";
 import { earlierPrices, keepsEarlierPrices } from "./price-history";
+import { firstName } from "./project-name";
 import { QUESTIONNAIRE_UPLOAD_PREFIX, isProjectFile } from "./uploads";
 
 // ----------------------------------------------------------------------------
@@ -51,9 +52,20 @@ export type ShowIfClause = {
   notEqualsAny?: string[];
 };
 
+// The two names a couple's form asks for: whoever fills it in, then their
+// partner.
+type CoupleName = "fullName" | "partnerFullName";
+
 export type Field = {
   id: string;
   label: string;
+  // A question about one of a couple goes by the first name typed for them,
+  // `what` after it ("Alex's parents' names"); `label` asks it before there's
+  // a name (askedField).
+  named?: { by: CoupleName; what: string };
+  // What the answer is called wherever it's read back, when how it's asked
+  // depends on who fills in the form (answerLabel).
+  readAs?: string;
   type: FieldType;
   required?: boolean;
   placeholder?: string;
@@ -454,7 +466,9 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "brideParentsNames",
-          label: "Bride's / Partner 1's parents' names",
+          label: "Your parents' names",
+          named: { by: "fullName", what: "parents' names" },
+          readAs: "Partner 1's parents' names",
           type: "text",
           showIf: {
             id: "familyPortraitsPlanned",
@@ -464,7 +478,9 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "groomParentsNames",
-          label: "Groom's / Partner 2's parents' names",
+          label: "Your partner's parents' names",
+          named: { by: "partnerFullName", what: "parents' names" },
+          readAs: "Partner 2's parents' names",
           type: "text",
           showIf: {
             id: "familyPortraitsPlanned",
@@ -473,7 +489,9 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "brideSiblingsNames",
-          label: "Bride's / Partner 1's siblings' names",
+          label: "Your siblings' names",
+          named: { by: "fullName", what: "siblings' names" },
+          readAs: "Partner 1's siblings' names",
           type: "text",
           placeholder: "e.g. Sarah, Michael, Alex",
           showIf: {
@@ -483,7 +501,9 @@ const weddingQuestionnaire: Questionnaire = {
         },
         {
           id: "groomSiblingsNames",
-          label: "Groom's / Partner 2's siblings' names",
+          label: "Your partner's siblings' names",
+          named: { by: "partnerFullName", what: "siblings' names" },
+          readAs: "Partner 2's siblings' names",
           type: "text",
           placeholder: "e.g. James, Emily",
           showIf: {
@@ -496,7 +516,7 @@ const weddingQuestionnaire: Questionnaire = {
           label: "Grandparents attending (both sides)",
           type: "textarea",
           placeholder:
-            "e.g. Bride's side: Grandma Rosa, Grandpa Luis. Groom's side: Nana Pat",
+            "e.g. Alex's side: Grandma Rosa, Grandpa Luis. Sam's side: Nana Pat",
           showIf: {
             id: "familyPortraitsPlanned",
             notEquals: "No formal family portraits",
@@ -508,7 +528,7 @@ const weddingQuestionnaire: Questionnaire = {
           type: "textarea",
           placeholder:
             "List any additional groupings beyond the standard ones (couple + each set of parents, couple + siblings, etc.)",
-          help: "e.g. 'All the cousins', 'bride with her aunts', 'groom with fraternity brothers'.",
+          help: "e.g. 'All the cousins', 'Alex with her aunts', 'Sam with his fraternity brothers'.",
           showIf: {
             id: "familyPortraitsPlanned",
             notEquals: "No formal family portraits",
@@ -1283,16 +1303,6 @@ const familyCelebrationsQuestionnaire: Questionnaire = {
           required: true,
           help: "The Gathering package is 2 hours of coverage. Call out your top 3 so I prioritize them if the schedule gets tight.",
           showIf: { id: "package", equals: "Gathering" },
-        },
-        {
-          id: "secondShooter",
-          booking: true,
-          label:
-            "Adding the second-shooter add-on for broader coverage of a large group?",
-          type: "radio",
-          options: YES_NO,
-          help: "Useful when you have 60+ guests, multiple rooms, or simultaneous moments (kids' table while adults are toasting).",
-          showIf: { id: "package", equals: "Milestone" },
         },
         {
           id: "formalPortraits",
@@ -3823,6 +3833,33 @@ export function getQuestionnaire(slug: string): Questionnaire | undefined {
     ? { ...base, sections: [...base.sections, bundleSection] }
     : base;
 }
+
+// A question as the form asks it: one about one of the couple goes by their
+// first name once it's typed, unless the two share it.
+export function askedField(field: Field, answers: Record<string, unknown>): Field {
+  if (!field.named) return field;
+  const typed = (id: CoupleName) => firstName(typeof answers[id] === "string" ? (answers[id] as string) : undefined);
+  const [name, other] =
+    field.named.by === "fullName"
+      ? [typed("fullName"), typed("partnerFullName")]
+      : [typed("partnerFullName"), typed("fullName")];
+  if (!name || name.toLowerCase() === other?.toLowerCase()) return field;
+  return { ...field, label: `${name}'s ${field.named.what}` };
+}
+
+// What an answer is called wherever it's read back (the alert, the project
+// page, the portal, the AI's digest).
+export const answerLabel = (field: Field): string => field.readAs ?? field.label;
+
+// The same for an answer no form lists as a question of its own: the detail
+// beside how they found Julian (ReferralField), and a question no longer
+// asked.
+const UNLISTED_ANSWERS = new Map([
+  ["referralOther", "More on how you found me"],
+  ["secondShooter", "Adding the second-shooter add-on for broader coverage of a large group?"],
+]);
+
+export const unlistedAnswerLabel = (key: string): string => UNLISTED_ANSWERS.get(key) ?? key;
 
 // The form as a project created then shows it: with the prices it began under
 // in its help lines (src/lib/price-history.ts). The lines it doesn't show come

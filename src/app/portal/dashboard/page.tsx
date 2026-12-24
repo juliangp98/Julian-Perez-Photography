@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getSession } from "@/lib/auth-cookies";
 import { listPortalProjects, type ClientRecordSafe } from "@/lib/clients";
-import { getBookingSessionsForEmail, listBookings } from "@/lib/bookings-store";
+import { getBookingSessionsForEmail, listBookings, surprisesOnce } from "@/lib/bookings-store";
 import { groupable, groupableBooking } from "@/lib/bookings";
 import { ownsEverySession, portalStageFacts } from "@/lib/portal-view";
 import { formatEventDate } from "@/lib/field-format";
@@ -70,7 +70,8 @@ function ProjectCard({
 export default async function PortalProjectsMenuPage() {
   const session = await getSession();
   if (!session) redirect("/portal");
-  const all = await listPortalProjects(session.email);
+  const surprises = surprisesOnce();
+  const all = await listPortalProjects(session.email, surprises);
   // Projects the viewer owns, as the client or the partner, drive the
   // bookings, the category grouping and the owner actions; projects shared
   // with this viewer (as a second photographer) render in their own
@@ -88,7 +89,7 @@ export default async function PortalProjectsMenuPage() {
     ...new Set(projects.map((p) => p.bundleId).filter((id): id is string => !!id && bookingRows.has(id))),
   ];
   const owned = await Promise.all(
-    order.map((id) => getBookingSessionsForEmail(bookingRows.get(id), session.email)),
+    order.map((id) => getBookingSessionsForEmail(bookingRows.get(id), session.email, surprises)),
   );
   const bookings = order
     .map((id, i) => ({

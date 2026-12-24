@@ -25,6 +25,7 @@ import {
   type PlannedPayment,
 } from "./bundles";
 import { eventDay, formatEventDate, listOf } from "./field-format";
+import { PARTNER_LEFT_OUT } from "./people-limits";
 import { serviceTitle } from "./services-data";
 
 // What starting reads of the project.
@@ -124,7 +125,7 @@ function startNotes(bundle: Bundle, project: StartingProject, others: readonly S
   const addOns = (project.addOns ?? []).map(addOnText);
   return [
     ...(bundle.surprise && pair.length > 1
-      ? ["The partner on this project will see the booking's name and sessions in the portal."]
+      ? [PARTNER_LEFT_OUT]
       : []),
     ...(theirs.length
       ? [

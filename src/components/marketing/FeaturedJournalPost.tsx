@@ -20,7 +20,7 @@
 // rendering a present post.
 
 import Link from "next/link";
-import { formatHumanDate as formatDate } from "@/lib/field-format";
+import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import SafeImage from "@/components/ui/SafeImage";
 import { urlFor } from "@/sanity/image";
 import type { JournalPostCard } from "@/sanity/types";
@@ -83,7 +83,7 @@ export default function FeaturedJournalPost({
           </div>
           <div>
             <div className="text-xs uppercase tracking-[0.18em] text-accent">
-              {formatDate(post.publishedAt)}
+              {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
             </div>
             <h3 className="mt-3 font-serif text-3xl lg:text-4xl leading-tight group-hover:text-accent transition">
               {post.title}

@@ -17,6 +17,7 @@ import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { blobStoreHost } from "@/lib/blob";
+import { surprisesAmong } from "@/lib/bookings-store";
 import { addDocument, fileListed, getProjectForEmail } from "@/lib/clients";
 import { isProjectFile, normalFileUrl, projectUploadFolder } from "@/lib/uploads";
 import { CLIENT_DOCUMENT_TYPES, documentTypeLabel } from "@/lib/labels";
@@ -51,7 +52,7 @@ export const POST = defineRoute({
       return apiError(400, "Unsupported file URL.");
     }
 
-    const owned = await getProjectForEmail(projectId, session.email);
+    const owned = await getProjectForEmail(projectId, session.email, surprisesAmong);
     if (!owned) return apiError(404, "Not found.");
 
     // A fresh upload is listed nowhere, since Blob's random suffix makes each

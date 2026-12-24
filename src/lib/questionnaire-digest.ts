@@ -11,7 +11,14 @@
 // project is given. Server-safe — pulls the schema from `questionnaires.ts` to
 // resolve field ids back to human labels.
 
-import { fileAnswers, getQuestionnaire, type FileAnswer, type Questionnaire } from "./questionnaires";
+import {
+  answerLabel,
+  fileAnswers,
+  getQuestionnaire,
+  unlistedAnswerLabel,
+  type FileAnswer,
+  type Questionnaire,
+} from "./questionnaires";
 import { fileHref, isPrivateBlobUrl } from "./uploads";
 
 const MAX_DIGEST_CHARS = 12_000;
@@ -44,9 +51,9 @@ function fileLine({ files }: FileAnswer): string {
 const CONTACT_IDS = new Set(["fullName", "email", "phone", "instagram"]);
 const isContact = (id: string, type?: string) =>
   CONTACT_IDS.has(id) || type === "email" || type === "tel";
-// How they found Julian: his to know, so a digest for words a client reads
-// (`forClient`) leaves it out too.
-const REFERRAL_IDS = new Set(["referral"]);
+// How they found Julian, and the detail beside it: his to know, so a digest
+// for words a client reads (`forClient`) leaves them out too.
+const REFERRAL_IDS = new Set(["referral", "referralOther"]);
 
 // Returns the grouped digest, without contact details (and, `forClient`,
 // without how they found Julian), or null when the snapshot can't be parsed
@@ -90,7 +97,7 @@ export function buildAnswerDigest(
         const val = listed ? fileLine(listed) : formatVal(answers[field.id]);
         if (!val) continue;
         used.add(field.id);
-        sectionLines.push(`- ${field.label}: ${val}`);
+        sectionLines.push(`- ${answerLabel(field)}: ${val}`);
       }
       if (sectionLines.length) {
         lines.push(`## ${section.title}`, ...sectionLines, "");
@@ -98,14 +105,14 @@ export function buildAnswerDigest(
     }
   }
 
-  // Answers not covered by the schema (e.g. schema drift) — keep them by key.
+  // Answers the schema doesn't list: by their own label, or by key.
   const extras: string[] = [];
   for (const [key, raw] of Object.entries(answers)) {
     if (used.has(key) || leftOut(key)) continue;
     const listed = files.get(key);
     const val = listed ? fileLine(listed) : formatVal(raw);
     if (!val) continue;
-    extras.push(`- ${key}: ${val}`);
+    extras.push(`- ${unlistedAnswerLabel(key)}: ${val}`);
   }
   if (extras.length) lines.push("## Other", ...extras, "");
 
@@ -168,7 +175,7 @@ export function buildAnswerGroups(
         const fileAnswer = files.get(field.id);
         if (fileAnswer) {
           used.add(field.id);
-          items.push({ label: field.label, files: listed(fileAnswer) });
+          items.push({ label: answerLabel(field), files: listed(fileAnswer) });
           continue;
         }
         if (field.type === "file") {
@@ -178,24 +185,24 @@ export function buildAnswerGroups(
         const val = formatVal(answers[field.id]);
         if (!val) continue;
         used.add(field.id);
-        items.push({ label: field.label, value: val });
+        items.push({ label: answerLabel(field), value: val });
       }
       if (items.length) groups.push({ section: section.title, items });
     }
   }
 
-  // Answers not covered by the schema (e.g. schema drift) — keep them by key.
+  // Answers the schema doesn't list: by their own label, or by key.
   const extras: AnswerItem[] = [];
   for (const [key, raw] of Object.entries(answers)) {
     if (used.has(key)) continue;
     const fileAnswer = files.get(key);
     if (fileAnswer) {
-      extras.push({ label: key, files: listed(fileAnswer) });
+      extras.push({ label: unlistedAnswerLabel(key), files: listed(fileAnswer) });
       continue;
     }
     const val = formatVal(raw);
     if (!val) continue;
-    extras.push({ label: key, value: val });
+    extras.push({ label: unlistedAnswerLabel(key), value: val });
   }
   if (extras.length) groups.push({ section: "Other", items: extras });
 

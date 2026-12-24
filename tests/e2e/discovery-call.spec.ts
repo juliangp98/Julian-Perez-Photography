@@ -427,6 +427,38 @@ test("the summary is drafted from the notes, updates apply when accepted, and sa
   await expect(page.getByText(/: Send the recap, or the contract and invoice$/)).toBeVisible();
 });
 
+test("a different venue from the call goes on top of the inquiry's place, each keeping its own words", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "summary venue");
+  // A place as the inquiry form stores one.
+  const asked = { label: "Venue / location", address: "The Lake House" };
+  await patchProject(p.id, { locations: [asked] });
+  await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { answers: {}, notes: "Moving to the barn" } } });
+  await callTab(page, p.id);
+  await fakes.script({
+    replies: [
+      JSON.stringify({
+        background: "",
+        event: "A barn wedding.",
+        priorities: "",
+        logistics: "",
+        actions: "",
+        updates: { guestCount: null, eventDate: null, venue: "Stone Barn", package: null },
+      }),
+    ],
+  });
+  await page.getByRole("button", { name: "Summarize the call" }).click();
+  const suggestion = page.getByRole("listitem").filter({ hasText: "Venue: Stone Barn" });
+  await expect(suggestion).toContainText("(now The Lake House)");
+  await suggestion.getByRole("button", { name: "Accept" }).click();
+  await expect(suggestion.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+  expect((await readProject(p.id, "locations")).locations).toEqual([{ label: "Stone Barn" }, asked]);
+});
+
 test("saving the summary again changes only the summary", async ({ adminRequest }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "resave");

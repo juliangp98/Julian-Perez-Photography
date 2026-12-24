@@ -13,6 +13,7 @@ import { render } from "@react-email/components";
 import { defineRoute, originOf } from "@/lib/api-route";
 import { isHoneypotTriggered } from "@/lib/request-guard";
 import { isAuthConfigured, portalReturnPath, signMagicToken } from "@/lib/auth";
+import { surprisesAmong } from "@/lib/bookings-store";
 import { emailHasPortalAccess } from "@/lib/clients";
 import { sendEmail } from "@/lib/email/send";
 import {
@@ -48,7 +49,7 @@ export const POST = defineRoute({
     try {
       // Only issue a link if this email owns a project (as its client or its
       // partner) or collaborates on one. A Cc'd address gets none.
-      const hasAccess = await emailHasPortalAccess(email);
+      const hasAccess = await emailHasPortalAccess(email, surprisesAmong);
       if (!hasAccess) return UNIFORM;
 
       const token = await signMagicToken({ email, next: portalReturnPath(parsed.data.next) });

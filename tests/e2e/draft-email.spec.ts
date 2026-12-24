@@ -19,7 +19,7 @@ import {
 import { seedEmailInquiry } from "./support/inbound";
 import { opened, openComposeBar, rowOn, SEND_WAIT } from "./support/thread";
 import { editor, replaceInRich, richText } from "./support/rich-text";
-import { formatEventDate } from "../../src/lib/field-format";
+import { formatEventDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
 import { parseDraft } from "../../src/lib/ai/draft-reply";
@@ -990,10 +990,24 @@ test.describe("with the test store", () => {
     const copied = await prepFor({ cc: true });
     expect(copied).not.toContain(SURPRISE_TIP);
     expect(copied).toContain(anyCouple);
-    await patchProject(p.id, { partner_email: stampedAddress("partner") });
+    // Until the day has passed the partner is left out, so the email is still
+    // the client's alone, and the prompt says so.
+    const partner = stampedAddress("partner");
+    await patchProject(p.id, { partner_email: partner });
+    const leftOut = await prepFor();
+    expect(leftOut).toContain(SURPRISE_TIP);
+    expect(leftOut).not.toContain(anyCouple);
+    await addMessage(p.id, { direction: "in", fromAddr: partner, body: "Which shoes should we bring?" });
+    const answering = await prepFor();
+    expect(answering).toContain("- This email goes to the client alone. The partner doesn't get it.");
+    expect(answering).not.toContain("This email goes to the client and the partner both");
+
+    // Once it has, the email reaches them both.
+    await patchProject(p.id, { event_date: shiftDay(studioToday(), { days: -1 }) });
     const both = await prepFor();
     expect(both).not.toContain(SURPRISE_TIP);
     expect(both).toContain(anyCouple);
+    expect(both).toContain("This email goes to the client and the partner both");
   });
 
   test("the inquiry reply links the pricing page only for a project whose prices it shows", async ({ adminRequest: request, fakes }) => {

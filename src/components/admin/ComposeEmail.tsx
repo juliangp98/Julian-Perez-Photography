@@ -74,7 +74,7 @@ import {
   swapQuestionnaire,
 } from "@/lib/email/link-markers";
 import { normalizeEmail } from "@/lib/field-format";
-import { CC_FULL, CC_MAX } from "@/lib/people-limits";
+import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT } from "@/lib/people-limits";
 import { clientAlone } from "@/lib/message-visibility";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
@@ -134,6 +134,7 @@ export default function ComposeEmail({
   context,
   unkeyedContext = context,
   toNames = [],
+  partnerLeftOut = false,
   savedCc = [],
   photographers = [],
   sendPlans = {},
@@ -162,6 +163,9 @@ export default function ComposeEmail({
   unkeyedContext?: Record<string, string | undefined>;
   // Who it goes To, by first name: the client, then the partner.
   toNames?: string[];
+  // The project's partner isn't among them: it's a surprise whose day hasn't
+  // passed.
+  partnerLeftOut?: boolean;
   // The project's saved Cc list, which the chips start from.
   savedCc?: string[];
   // The project's second photographers' addresses: one can be copied, but
@@ -562,6 +566,7 @@ export default function ComposeEmail({
           </div>
         )}
         {toNames.length > 0 && <p className="text-sm">To: {toNames.join(", ")}</p>}
+        {partnerLeftOut && <p className="text-xs text-muted">{PARTNER_LEFT_OUT}</p>}
         <EmailListField
           id="compose-cc"
           label="Cc"

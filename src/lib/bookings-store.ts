@@ -16,10 +16,11 @@
 //
 // Portal code reads a booking through getBooking, listBookings and
 // getBookingSessionsForEmail alone, never bookingOf, which reads the owner's
-// projection. What the AI tools saved for a booking (its thread summary) is
-// read only when an owner's read asks for it (getBooking's `aiResults`,
-// bookingOf). A store without the column reads the booking without it, noted
-// once and reported at warning.
+// projection. It passes surprisesAmong to the project reads, which answers
+// which ids to leave out and nothing more. What the AI tools saved for a
+// booking (its thread summary) is read only when an owner's read asks for it
+// (getBooking's `aiResults`, bookingOf). A store without the column reads the
+// booking without it, noted once and reported at warning.
 //
 // A booking's contract, payments and terms are read only when a read asks
 // (`money`): "client" for the portal, which never selects the credit's note,
@@ -37,10 +38,13 @@ import {
   isClientsStoreConfigured,
   isRecordId,
   listBookingMembers,
+  listSurpriseRows,
   normalizeEmail,
   ownedBookingRows,
   type ClientRecordFull,
   type OwnedProject,
+  type SurpriseCheck,
+  type Surprises,
 } from "@/lib/clients";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 import {
@@ -66,9 +70,11 @@ import {
   type ContactSession,
 } from "@/lib/bookings";
 import type { StartPlan } from "@/lib/bundle-start";
+import { isSurprise } from "@/lib/bundles";
 import { listSentEmails } from "@/lib/messages";
 import { missingColumn, missingFunction, missingTable } from "@/lib/missing-column";
 import { sentTemplates } from "@/lib/next-step";
+import { projectPeople, withoutPartner, type PeopleRecord, type ProjectPeople } from "@/lib/project-people";
 import { sessionName, sessionNames } from "@/lib/project-name";
 import { studioToday } from "@/lib/field-format";
 
@@ -301,6 +307,95 @@ export async function bookingOf(
   return { booking, sessions, sent };
 }
 
+// ── A surprise ──
+
+// Which of these projects are a surprise their partner must not learn of
+// (isSurprise in src/lib/bundles.ts, over the project's whole booking): what
+// every read made for a person takes (SurpriseCheck in src/lib/clients.ts), so
+// a partner's portal, files, thread, forms and sign-in never reach one. It
+// never throws. A read that fails is tried once more. A project that still
+// can't be read, or whose booking can't, is named as `unread`, so a failed
+// read leaves the partner out like a surprise does; the failure is reported at
+// warning. While the bookings table is missing, the projects that share a
+// `bundle_id` count as one booking here, for the same reason.
+export async function surprisesAmong(projectIds: readonly string[], route = STORE_ROUTE): Promise<Surprises> {
+  const wanted = [...new Set(projectIds)];
+  if (!wanted.length) return new Map();
+  try {
+    return await readSurprises(wanted, route).catch(() => readSurprises(wanted, route));
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "surprise" }, level: "warning" });
+    return new Map(wanted.map((id) => [id, "unread"] as const));
+  }
+}
+
+async function readSurprises(wanted: readonly string[], route: string): Promise<Surprises> {
+  const rows = new Map((await listSurpriseRows("id", wanted)).map((r) => [r.id, r]));
+  const bookingIds = [...rows.values()].map((r) => r.bundleId).filter((id): id is string => !!id);
+  const [bookings, members] = await Promise.all([
+    listBookings(bookingIds, route, { money: "client" }),
+    listSurpriseRows("bundle_id", bookingIds),
+  ]);
+  const found = new Map<string, "surprise" | "unread">();
+  for (const id of wanted) {
+    const row = rows.get(id);
+    if (!row) {
+      found.set(id, "unread");
+      continue;
+    }
+    const booking =
+      row.bundleId && (bookings.has(row.bundleId) || !tablePresent)
+        ? {
+            packageName: bookings.get(row.bundleId)?.money?.packageName,
+            sessions: sessionOrder(members.filter((m) => m.bundleId === row.bundleId)),
+          }
+        : null;
+    if (isSurprise(row, booking)) found.set(id, "surprise");
+  }
+  return found;
+}
+
+// surprisesAmong for one page's render, made anew for each: a project is read
+// once, however many of the page's reads ask about it.
+export function surprisesOnce(): SurpriseCheck {
+  const asked = new Map<string, Promise<Surprises>>();
+  return async (projectIds) => {
+    const fresh = projectIds.filter((id) => !asked.has(id));
+    const reading = surprisesAmong(fresh);
+    for (const id of fresh) asked.set(id, reading);
+    const found = new Map<string, "surprise" | "unread">();
+    for (const id of projectIds) {
+      const answer = (await asked.get(id))?.get(id);
+      if (answer) found.set(id, answer);
+    }
+    return found;
+  };
+}
+
+// Whether one project is a surprise (surprisesAmong); none is none.
+export async function surpriseOn(projectId: string | null | undefined, route = STORE_ROUTE): Promise<boolean> {
+  return !!projectId && (await surprisesAmong([projectId], route)).has(projectId);
+}
+
+// The people an email about a project may reach: its people (projectPeople),
+// without the partner while it's a surprise (withoutPartner). Everything that
+// decides who gets an email, or says who would, asks this. projectPeople alone
+// still names the partner to the owner and keeps their address out of the Cc
+// list and the second photographers. Reads the store only for a project with a
+// partner.
+export function mailPeople(record: PeopleRecord & { id: string }, route = STORE_ROUTE): Promise<ProjectPeople> {
+  return mailPeopleOf(record.id, projectPeople(record), route);
+}
+
+// The same, over people already read.
+export async function mailPeopleOf<P extends Pick<ProjectPeople, "client" | "partner" | "cc">>(
+  projectId: string,
+  people: P,
+  route = STORE_ROUTE,
+): Promise<P> {
+  return people.partner && (await surpriseOn(projectId, route)) ? withoutPartner(people) : people;
+}
+
 // What attachBookings reads of a row: its id and `bundle_id`, and for the
 // booking's last contact and its Today rows, its pair, status, when each side
 // last wrote, its marks, its documents and moves, the package that includes
@@ -391,16 +486,18 @@ export async function attachBookings<T extends { id: string } & BookingTagRecord
 // (currentSession, of the owned ones); and how many sessions the booking
 // holds whoever owns them (`total`). A session the person doesn't own isn't
 // listed (a pair changed by hand), so fewer than `total` says so. Empty for
-// no booking.
+// no booking, and for the partner while the booking is a surprise, which
+// `surprises` answers.
 export type BookingSessionsForEmail = { sessions: OwnedProject[]; currentId?: string; total: number };
 
 export async function getBookingSessionsForEmail(
   booking: Pick<BookingRow, "id"> | null | undefined,
   email: string,
+  surprises: SurpriseCheck = surprisesAmong,
 ): Promise<BookingSessionsForEmail> {
   if (!booking) return { sessions: [], total: 0 };
   const e = normalizeEmail(email);
-  const [rows, total] = await Promise.all([ownedBookingRows(booking.id, e), countBookingMembers(booking.id)]);
+  const [rows, total] = await Promise.all([ownedBookingRows(booking.id, e, surprises), countBookingMembers(booking.id)]);
   const ordered = sessionOrder(rows);
   const current = currentSession(ordered);
   const sessions = ordered.map((row) => {
