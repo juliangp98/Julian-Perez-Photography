@@ -9,13 +9,13 @@
 import {
   CLIENT_STATUS_TERMINAL,
   reachedStatus,
-  statusMoves,
   statusRank,
   type ClientStatus,
   type StageProject,
 } from "./client-status";
 import { nextPayment, paymentOrder } from "./booking-money";
-import type { BookingContactOn, BookingPaper, BookingPayment, BookingStepContext } from "./bookings";
+import type { BookingContactOn, BookingPaper, BookingPayment, BookingStepContext, BookingTodayOn } from "./bookings";
+import { dateGone, type DateCheck } from "./date-check";
 import {
   addNext,
   BOTH_READY,
@@ -42,20 +42,19 @@ import {
   studioDayOf,
   weekdayOf,
 } from "./field-format";
+import { ANNIVERSARY_NOTE, liveFollowUp } from "./follow-up";
 import { formatDollars } from "./money";
 import { openInvoice } from "./project-links";
 import { firstName } from "./project-name";
+import { bookingPosition, hiddenByMark, lostAt, replyKey } from "./project-state";
 import { shootPassed } from "./shoot-passed";
 import {
   answeredByHand,
   bookingMoneyHref,
   heldKey,
   heldWaiting,
-  hiddenByMark,
   inquiryWaiting,
-  lostAt,
   reminderHref,
-  replyKey,
 } from "./today";
 import { draftReplyHref } from "./triage";
 import { fileHref } from "./uploads";
@@ -95,7 +94,10 @@ export type NextStepProject = {
   email?: string;
   eventDate?: string;
   holdUntil?: string;
+  // The follow-up as stored; the rules read it as it stands today
+  // (liveFollowUp in src/lib/follow-up.ts).
   followUpAt?: string;
+  followUpNote?: string;
   questionnaireSnapshot?: string;
   documents?: { id?: string; type?: string; uploadedBy?: string; dueAt?: string; paidAt?: string }[];
   calls?: { discovery?: { heldAt?: string; notes?: string; answers?: Record<string, string> } };
@@ -120,9 +122,10 @@ export type NextStepProject = {
   // Its moves, for when a lost lead was closed.
   statusHistory?: { status?: string; changedAt?: string; kind?: string }[];
   // On a booking's session, the booking's last contact as this session reads
-  // it (bookingContact in src/lib/bookings.ts), as Today's rows read it.
-  // Absent on a one-off.
-  booking?: BookingContactOn;
+  // it (bookingContact in src/lib/bookings.ts), as Today's rows read it, and
+  // whether the booking's contract stands in for its own (bookingTodayOn
+  // there). Absent on a one-off.
+  booking?: BookingContactOn & Partial<BookingTodayOn>;
 };
 
 export type NextStepContext = {
@@ -142,6 +145,12 @@ export type NextStepContext = {
   // those two asks as the booking's (bookingAsks).
   // Absent on a one-off, whose steps read only its own sends.
   booking?: BookingStepContext;
+  // Who else is on its date (readDateCheck in src/lib/date-check-store.ts).
+  // Without it, or with a check that failed, no step says the date is gone.
+  date?: DateCheck;
+  // The email that gets this session ready in the weeks before it, when one
+  // fits (prepEmailFor in src/lib/what-to-wear.ts).
+  prep?: "session-prep" | "surprise-plan";
 };
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -158,6 +167,11 @@ const dueSentence = (what: string, dueAt: string | undefined, today: string) =>
 // How far ahead of the shoot planning starts: the booking welcome tells the
 // client the questionnaire comes closer to the date.
 const PLANNING_WINDOW_DAYS = 60;
+
+// How many days before the shoot the prep email is offered, both ends
+// included: near enough to plan an outfit for, and done before the week-of
+// email's turn.
+const PREP_DAYS = { from: 21, to: 8 };
 
 // What a booking's step calls the session the review waits on, should the
 // booking's context name none (it names one for every live session).
@@ -348,7 +362,9 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       }
       return {
         title: "Closed as lost",
-        detail: "If the date is still open, a check-in can bring them back.",
+        detail: dateGone(ctx.date)
+          ? "Another booking has this date now."
+          : "If the date is still open, a check-in can bring them back.",
         action: { label: "Write a check-in", href: compose("re-engagement") },
       };
     }
@@ -403,6 +419,19 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     detail: `The shoot was ${formatHumanDate(shoot)}.`,
     action: { label: "Write the thank-you", href: compose("post-shoot-thank-you") },
   });
+
+  // The email that gets them ready, while its days are here and it hasn't gone.
+  const prep = (): NextStep | undefined => {
+    const days = shoot ? daysBetween(today, shoot) : undefined;
+    if (!ctx.prep || sent.has(ctx.prep) || days === undefined || days > PREP_DAYS.from || days < PREP_DAYS.to) {
+      return undefined;
+    }
+    return {
+      title: ctx.prep === "surprise-plan" ? "Send the proposal plan" : "Send the session prep",
+      detail: `The shoot is in ${days} days.`,
+      action: { label: "Write the email", href: compose(ctx.prep) },
+    };
+  };
 
   // Notes typed on the Call tab and the summary not saved yet.
   const typed = !!call?.notes?.trim() || Object.values(call?.answers ?? {}).some((a) => a.trim());
@@ -657,14 +686,19 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
     title: "Ask for a review",
     action: { label: "Write the request", href: compose("review-request") },
   });
-  // Nothing left: the anniversary email comes when its follow-up does. On a
-  // booking it's the booking's, on whichever session holds it, if one does.
+  // Nothing left but the anniversary email, promised only while its follow-up
+  // is set and still ahead, and the step once that's due. On a booking it's
+  // the booking's, on whichever session holds it, if one does.
   const allDone = (): NextStep => {
-    if (!ofBooking || ofBooking.review.anniversaryHere) {
-      return { title: "All done", detail: "The anniversary email is there when the date comes around." };
+    const next = liveFollowUp(p, today);
+    if (next?.note === ANNIVERSARY_NOTE) {
+      return next.at > today
+        ? { title: "All done", detail: "The anniversary email is there when the date comes around." }
+        : send("Send the anniversary email", "anniversary");
     }
-    return ofBooking.review.anniversaryOn
-      ? { title: "All done", detail: `The anniversary email is on ${ofBooking.review.anniversaryOn}.` }
+    const elsewhereOn = ofBooking?.review.anniversaryOn;
+    return elsewhereOn
+      ? { title: "All done", detail: `The anniversary email is on ${elsewhereOn}.` }
       : { title: "All done" };
   };
 
@@ -728,12 +762,16 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       ) {
         return {
           title: "The date hold ended",
-          detail: `It ran until ${formatHumanDate(p.holdUntil)}. Follow up, or let the date go.`,
+          detail: dateGone(ctx.date)
+            ? `It ran until ${formatHumanDate(p.holdUntil)}, and another booking has the date now.`
+            : `It ran until ${formatHumanDate(p.holdUntil)}. Follow up, or let the date go.`,
           action: { label: "Write a follow-up", href: compose("proposal-follow-up") },
           handled: `hold:${p.holdUntil}`,
         };
       }
-      if (p.followUpAt && DAY.test(p.followUpAt) && p.followUpAt <= today) {
+      // A follow-up that's due, whatever its words, as Today shows it.
+      const followUp = liveFollowUp(p, today);
+      if (followUp && followUp.at <= today) {
         return {
           title: "Follow up on the quote",
           action: { label: "Write a follow-up", href: compose("proposal-follow-up") },
@@ -779,16 +817,22 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       };
     }
 
-    case "planning":
+    case "planning": {
       if (unreserved) return reserving();
       if (shootPassed(p, today)) return thankYou();
+      // The prep email comes before the timeline, and before the questionnaire
+      // once they've been reminded of it, since that may never come back.
+      const ready = prep();
       if (ctx.questionnaire && !p.questionnaireSnapshot?.trim()) {
+        const reminded = sent.has("questionnaire-reminder");
+        if (reminded && ready) return ready;
         return {
           title: "Waiting on the questionnaire",
-          detail: sent.has("questionnaire-reminder") ? "A reminder went out." : undefined,
+          detail: reminded ? "A reminder went out." : undefined,
           action: { label: "Send a reminder", href: compose("questionnaire-reminder") },
         };
       }
+      if (ready) return ready;
       if (!has("timeline")) {
         return {
           title: "Add the timeline",
@@ -800,6 +844,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
         title: "Send the timeline details",
         action: { label: "Write the email", href: compose("timeline-details") },
       };
+    }
 
     case "scheduled": {
       // Until the shoot (or with no day set), a booking left undone comes
@@ -820,6 +865,8 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
           action: { label: "Write the email", href: compose("week-of") },
         };
       }
+      const ready = prep();
+      if (ready) return ready;
       return {
         title: days === 0 ? "Shoot today" : `Shoot ${days === 1 ? "tomorrow" : `in ${days} days`}`,
         detail: `${formatHumanDate(shoot)}. Nothing to send yet.`,
@@ -975,16 +1022,6 @@ type BookingProject = {
   documents?: BookingDoc[];
   statusHistory?: { status?: string; kind?: string; from?: string }[];
 };
-
-// Where the booking last stood: the latest status at or below Contract signed
-// among the project's moves and its current status, so a status set back by
-// hand counts from then on.
-function bookingPosition(p: BookingProject): string | undefined {
-  const cutoff = statusRank("contract-signed");
-  return [...statusMoves(p.statusHistory ?? []), { status: p.status }]
-    .filter((m) => statusRank(m.status) >= 0 && statusRank(m.status) <= cutoff)
-    .at(-1)?.status;
-}
 
 // The booking is confirmed once the welcome went out, or while it last stood
 // at Contract signed (set by hand, that says so). A booking's coverage reads

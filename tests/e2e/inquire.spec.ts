@@ -5,6 +5,7 @@ import { bccOf, ccOf, toOf } from "./support/inbound";
 import { opened, openRow, rowOn, threadStatus } from "./support/thread";
 import { newBooking } from "./support/bookings";
 import {
+  freeDay,
   newProject,
   patchProject,
   readMessage,
@@ -975,6 +976,41 @@ test.describe("a repeat inquiry without the project's link", () => {
     const text = String(ownerAlert(await fakes.calls("resend"))?.body?.text);
     expect(text.split("\n")[0]).toBe(`Also open for this address: ${label}`);
     expect(String(ownerAlert(await fakes.calls("resend"))?.body?.html)).toContain(`Also open for this address: ${label}`);
+  });
+
+  // The check itself, its failures and the footer without a reply address are
+  // in form-landing.spec.ts.
+  test("the alert names another client's project on the date they gave, first inquiry or held repeat, and nothing they're sent does", async ({
+    keyless,
+    adminRequest,
+    fakes,
+  }) => {
+    const day = freeDay();
+    const label = `E2E Taken by another ${Date.now()}`;
+    const taken = await newProject(adminRequest, "Inquire taken day", { eventDate: day });
+    await patchProject(taken.id, { status: "booked", project_name: label });
+
+    const email = stampedAddress("inquire taken day");
+    const lines = async () => String(ownerAlert(await fakes.calls("resend"))?.body?.text).split("\n").filter(Boolean);
+    expect((await inquire(keyless, { email, eventDate: day, message: "Is this day open?" })).status()).toBe(200);
+    expect((await lines())[0]).toMatch(/^This date: /);
+    expect((await lines())[0]).toContain(`Booked: ${label}`);
+    expect(String(ownerAlert(await fakes.calls("resend"))?.body?.html)).toContain(label);
+
+    // A repeat without the link fills nothing, and its date is still told.
+    expect((await inquire(keyless, { email, eventDate: day, message: "Any news about the day?" })).status()).toBe(200);
+    const [held, line] = await lines();
+    expect(held).toBe(HELD);
+    expect(line).toContain(`Booked: ${label}`);
+
+    // Another day has no line, and no one but the owner is told a name.
+    const free = freeDay();
+    expect((await inquire(keyless, { email, eventDate: free, message: "And this one?" })).status()).toBe(200);
+    expect((await lines()).join("\n")).not.toContain(label);
+    const calls = await fakes.calls("resend");
+    const toOthers = calls.filter((c) => c.path === "/emails" && !toOf(c).includes(OWNER));
+    expect(confirmationsTo(calls, email).length).toBeGreaterThan(0);
+    expect(JSON.stringify(toOthers)).not.toContain(label);
   });
 });
 

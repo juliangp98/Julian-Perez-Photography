@@ -38,7 +38,14 @@ import PortalDocumentUpload from "@/components/portal/PortalDocumentUpload";
 import PortalMessageBox from "@/components/messages/PortalMessageBox";
 import { clientEditableFor, type ClientRecordSafe, type PortalViewer, type PortalViewerRole } from "@/lib/clients";
 import { reachedStatus, statusRank, type StageProject } from "@/lib/client-status";
-import { formatEventDate, formatHumanDate, formatOtherDates, guestCountLabel, studioToday } from "@/lib/field-format";
+import {
+  formatEventDate,
+  formatHumanDate,
+  formatOtherDates,
+  guestCountLabel,
+  studioToday,
+  type PhoneLink,
+} from "@/lib/field-format";
 import { DOCUMENT_TYPES, documentTypeLabel, invoiceState, paymentMethodLabel } from "@/lib/labels";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { autoProjectName } from "@/lib/project-name";
@@ -241,14 +248,36 @@ export function LinksByKind({
   );
 }
 
+// Who a second photographer reaches on the day: Julian's number to call with
+// his email under it, or, with no number, the email alone. Each is a link.
+function DayOfContact({ email, phone }: { email: string; phone?: PhoneLink }) {
+  const link = "underline underline-offset-4 hover:text-accent";
+  const write = (
+    <a href={`mailto:${email}`} className={`${link} break-words`}>
+      {email}
+    </a>
+  );
+  if (!phone) return <>Julian, {write}</>;
+  return (
+    <>
+      Julian,{" "}
+      <a href={phone.href} className={`${link} whitespace-nowrap`}>
+        {phone.text}
+      </a>
+      <span className="mt-1 block">{write}</span>
+    </>
+  );
+}
+
 // What a second photographer needs on the day, in one place.
 export function CallSheet({
   record,
   dayOfContact,
+  dayOfPhone,
   scope,
   level,
   name,
-}: { record: ClientRecordSafe; dayOfContact: string } & Placement) {
+}: { record: ClientRecordSafe; dayOfContact: string; dayOfPhone?: PhoneLink } & Placement) {
   const when = formatEventDate(record.eventDate);
   const people = [record.clientName, record.partnerName].filter(Boolean).join(" and ");
   // Julian's timeline for the day (a client's draft stays under their files).
@@ -266,7 +295,7 @@ export function CallSheet({
             label="Who"
             value={[people, guestCountLabel(record.guestCount)].filter(Boolean).join(", ")}
           />
-          <Detail label="Day-of contact" value={`Julian, ${dayOfContact}`} />
+          <Detail label="Day-of contact" value={<DayOfContact email={dayOfContact} phone={dayOfPhone} />} />
           {record.secondaryDates && record.secondaryDates.length > 0 && (
             <Detail label="Other dates" value={formatOtherDates(record.secondaryDates)} preLine />
           )}
@@ -613,6 +642,7 @@ export default function ProjectSections({
   questionnaireUrl,
   inquireUrl,
   dayOfContact,
+  dayOfPhone,
   preview = false,
   session,
   messages,
@@ -634,8 +664,10 @@ export default function ProjectSections({
   // The questionnaire (prefilled) or, with no service yet, the inquiry.
   questionnaireUrl?: string;
   inquireUrl?: string;
-  // Who a second photographer calls on the day.
+  // Where a second photographer reaches Julian on the day: his email, and his
+  // number, which only their own page is ever given.
   dayOfContact: string;
+  dayOfPhone?: PhoneLink;
   preview?: boolean;
   session?: { id: string; name: string };
   messages?: ReactNode;
@@ -659,7 +691,7 @@ export default function ProjectSections({
       {/* A second photographer's project before its booking has no stage to show. */}
       {stage.status && <StageTracker project={stage} />}
 
-      {collaborator && <CallSheet record={record} dayOfContact={dayOfContact} {...place} />}
+      {collaborator && <CallSheet record={record} dayOfContact={dayOfContact} dayOfPhone={dayOfPhone} {...place} />}
 
       {!collaborator && inquireUrl && preparing && (
         <CalloutCard

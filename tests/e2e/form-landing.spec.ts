@@ -14,6 +14,9 @@ import { without } from "./support/questionnaire";
 // read, which the test store can't be made to do. What becomes of a
 // questionnaire sent twice, on a project and on a booking, and of one sent to
 // a project that has answers: what stays, what changes, and who is shown what.
+// What a booked project keeps whatever a form gives, what Accept changes
+// there, as the held panel lists it first, and what the owner's alert and an
+// email draft are told of the date.
 // Run without a browser or server, over projects made up here
 // (support/land-forms.ts). What the site's own routes do with a surprise is in
 // surprise-access.spec.ts, and with a repeat, the alert and the plan PDF in
@@ -43,6 +46,8 @@ type Answer = {
   stillHeld?: { at: string };
   replaced?: string[];
   unapplied?: string[];
+  kept?: string[];
+  dateSet?: string;
 };
 type Landed = {
   answers: Answer[];
@@ -1135,6 +1140,261 @@ test.describe("a questionnaire beside his own edits", () => {
   });
 });
 
+// From Booked on, a form never moves the day or the package by itself.
+test.describe("a questionnaire on a booked project", () => {
+  const BOOKING = "00000000-0000-4000-8000-0000000000b1";
+  const DATE = "They wrote June 14, 2028 for the date. The project still says June 12, 2028.";
+  const PACKAGE = "They wrote Essentials for the package. The project still says Premium.";
+  const CONTRACT = { type: "contract", label: "Contract", url: "https://example.com/contract", uploadedAt: CAME };
+  const bare = (answers: Answers, n = 1, more: Record<string, unknown> = {}): Step => ({
+    form: "questionnaire",
+    input: { name: "Avery Lane", email: AVERY, service: "weddings", answers, pdf: plan(n), ...more },
+  });
+  // Every answer, with another date, sent under the link's key.
+  const moved = { ...WEDDING, eventDate: "2028-06-14" };
+  const keyed = { ...through(1), changed: ["eventDate"] };
+
+  for (const [name, way] of both) {
+    test(`${name}: keeps its date and package, saves the answers whole, and says so once`, async () => {
+      for (const [which, columns] of Object.entries({
+        booked: { status: "booked" },
+        planning: { status: "planning" },
+        "a lead with its contract in": { documents: [CONTRACT] },
+      })) {
+        const { answers: got, rows, drawn } = await land({
+          rows: [project({ package: "Premium", ...columns })],
+          submits: [open(way), send({ eventDate: "2028-06-14", package: "Essentials", guestCount: "120" }, way)],
+        });
+        // The plan PDF, which goes to the couple, says what was agreed.
+        expect(drawn.at(-1)?.read, which).toMatchObject({ eventDate: "2028-06-12", package: "Premium", guestCount: "120" });
+        expect(got[1], which).toMatchObject({
+          outcome: "applied",
+          kept: [DATE, PACKAGE],
+          // The guest count is still theirs to give.
+          replaced: ["Guest count was 90 on the project, now 120."],
+        });
+        expect(got[1].unapplied, which).toBeUndefined();
+        expect(got[1].dateSet, which).toBeUndefined();
+        expect(rows[0], which).toMatchObject({ event_date: "2028-06-12", package: "Premium", guest_count: 120 });
+        expect(savedOn(rows[0]), which).toMatchObject({ eventDate: "2028-06-14", package: "Essentials", guestCount: "120" });
+        const notes = notesOn(rows[0]).filter((n) => n?.includes("They wrote"));
+        expect(notes, which).toEqual([`Not changed by the questionnaire. ${DATE} ${PACKAGE}`]);
+      }
+    });
+
+    test(`${name}: a date that isn't one day, and one it doesn't have, take the day they give`, async () => {
+      for (const [was, replaced] of [
+        ["Fall 2028", ["Date was Fall 2028 on the project, now June 14, 2028."]],
+        [null, undefined],
+      ] as const) {
+        const { answers: got, rows, drawn } = await land({
+          rows: [project({ status: "booked", event_date: was })],
+          submits: [open(way), send({ eventDate: "2028-06-14" }, way)],
+        });
+        expect(drawn.at(-1)?.read.eventDate, String(was)).toBe("2028-06-14");
+        expect(got[1], String(was)).toMatchObject({ outcome: "applied", dateSet: "2028-06-14" });
+        expect(got[1].replaced, String(was)).toEqual(replaced);
+        expect(got[1].kept, String(was)).toBeUndefined();
+        expect(rows[0].event_date, String(was)).toBe("2028-06-14");
+      }
+    });
+  }
+
+  test("a package that makes it a surprise is written with the answers that tell of it", async () => {
+    const service = "engagements-couples";
+    const couple = (packageName: string, columns: Record<string, unknown> = {}) =>
+      project({
+        service_type: service,
+        package: packageName,
+        status: "booked",
+        questionnaire_snapshot: JSON.stringify({ fullName: "Avery Lane", email: AVERY, eventDate: "2028-06-12", package: packageName }),
+        ...columns,
+      });
+    const said = { fullName: "Avery Lane", email: AVERY, eventDate: "2028-06-14", package: "Surprise Proposal", proposalLocation: "By the water" };
+    const sent = (answers: Answers, more: Record<string, unknown> = {}): Step => ({
+      form: "questionnaire",
+      input: { name: "Avery Lane", email: AVERY, service, answers, pdf: plan(1), ...more },
+    });
+
+    const turned = await land({ rows: [couple("Essentials")], submits: [sent(said, { ...through(1), changed: ["eventDate", "package", "proposalLocation"] })] });
+    expect(turned.answers[0]).toMatchObject({
+      outcome: "applied",
+      replaced: ["Package was Essentials on the project, now Surprise Proposal."],
+      kept: [DATE],
+    });
+    expect(turned.rows[0]).toMatchObject({ package: "Surprise Proposal", event_date: "2028-06-12" });
+
+    // One sold as a proposal stays one.
+    const stays = await land({
+      rows: [couple("Surprise Proposal")],
+      submits: [sent({ ...said, eventDate: "2028-06-12", package: "Essentials", proposalLocation: "" }, { ...through(1), changed: ["package"] })],
+    });
+    expect(stays.answers[0].kept).toEqual(["They wrote Essentials for the package. The project still says Surprise Proposal."]);
+    expect(stays.rows[0].package).toBe("Surprise Proposal");
+
+    // Without the link nothing changes the package, so they wait for review.
+    const bareSend = await land({ rows: [couple("Essentials", { questionnaire_snapshot: null, questionnaire_at: null })], submits: [sent(said)] });
+    expect(bareSend.answers[0]).toMatchObject({ outcome: "held", tellsSurprise: true });
+    expect(bareSend.rows[0]).toMatchObject({ package: "Essentials", questionnaire_snapshot: null });
+    const alone = await land({
+      rows: [couple("Essentials", { questionnaire_snapshot: null, questionnaire_at: null, partner_email: null })],
+      submits: [sent(said)],
+    });
+    expect(alone.answers[0]).toMatchObject({ outcome: "held" });
+    expect(alone.answers[0]).not.toHaveProperty("tellsSurprise");
+  });
+
+  test("a package it keeps takes no answers with it", async () => {
+    // Essentials asks neither about an engagement session nor both partners'
+    // getting ready, and Premium does.
+    const HAD = { ...WEDDING, package: "Premium", engagementWanted: "Not sure yet", partnerGettingReady: "No" };
+    for (const [name, way] of both) {
+      const { answers: got, rows, drawn } = await land({
+        rows: [project({ package: "Premium", status: "booked", questionnaire_snapshot: JSON.stringify(HAD) })],
+        submits: [open(way), send({ package: "Essentials" }, way)],
+      });
+      expect(got[1], name).toMatchObject({ outcome: "applied", kept: [PACKAGE] });
+      expect(savedOn(rows[0]), name).toEqual({ ...HAD, package: "Essentials" });
+      expect(drawn.at(-1)?.read, name).toMatchObject({ package: "Premium", engagementWanted: "Not sure yet" });
+      // A package its service no longer offers is read as the answer it had.
+      const older = await land({
+        rows: [project({ package: "Classic", status: "booked", questionnaire_snapshot: JSON.stringify(HAD) })],
+        submits: [open(way), send({ package: "Essentials" }, way)],
+      });
+      expect(savedOn(older.rows[0]), name).toEqual({ ...HAD, package: "Essentials" });
+    }
+  });
+
+  test("the alert reads first answers by the package they gave, under the project's date", async () => {
+    const wanted = { ...moved, package: "Premium", engagementWanted: "Not sure yet" };
+    const { answers: got, rows, drawn } = await land({
+      rows: [project({ status: "booked", questionnaire_snapshot: null, questionnaire_at: null })],
+      submits: [bare(wanted, 1, { ...through(1), changed: ["eventDate", "package", "engagementWanted"] })],
+    });
+    expect(got[0]).toMatchObject({
+      outcome: "applied",
+      joined: { read: { eventDate: "2028-06-12", package: "Premium", engagementWanted: "Not sure yet" } },
+    });
+    expect(savedOn(rows[0])).toMatchObject({ eventDate: "2028-06-14", package: "Premium", engagementWanted: "Not sure yet" });
+    expect(drawn.at(-1)?.read).toMatchObject({ eventDate: "2028-06-12", package: "Essentials" });
+  });
+
+  test("before Booked, and once it's closed, the date they give is the project's", async () => {
+    for (const status of ["new-inquiry", "proposal-sent", "archived"]) {
+      const { answers: got, rows } = await land({
+        rows: [project({ status, ...(status === "archived" ? { documents: [CONTRACT] } : {}) })],
+        submits: [bare(moved, 1, keyed)],
+      });
+      expect(got[0], status).toMatchObject({ dateSet: "2028-06-14" });
+      expect(got[0].kept, status).toBeUndefined();
+      expect(rows[0].event_date, status).toBe("2028-06-14");
+    }
+  });
+
+  test("a lead in a booking whose contract is in keeps its date, and so does one whose booking can't be read", async () => {
+    const rows = [
+      project({ bundle_id: BOOKING, status: "proposal-sent" }),
+      lead(2, { bundle_id: BOOKING, status: "proposal-sent" }),
+    ];
+    const signed = { contract_url: "https://example.com/contract", contract_added_at: CAME };
+    const cases: [string, Record<string, unknown>, string[], string[] | undefined][] = [
+      ["with its contract", signed, [], [DATE]],
+      ["without one", {}, [], undefined],
+      ["not read", {}, ["bookings"], [DATE]],
+    ];
+    for (const [name, columns, broken, kept] of cases) {
+      const { answers: got, rows: after } = await land({
+        rows,
+        bookings: [{ id: BOOKING, label: "Avery's booking", ...columns }],
+        broken,
+        submits: [bare(moved, 1, keyed)],
+      });
+      expect(got[0], name).toMatchObject({ outcome: "applied" });
+      expect(got[0].kept, name).toEqual(kept);
+      expect(got[0].dateSet, name).toBe(kept ? undefined : "2028-06-14");
+      expect(after[0].event_date, name).toBe(kept ? "2028-06-12" : "2028-06-14");
+      expect(savedOn(after[0]).eventDate, name).toBe("2028-06-14");
+    }
+  });
+
+  test("a booking's session keeps its date, and its package is never named", async () => {
+    const { answers: got, rows } = await land({
+      rows: [project({ bundle_id: BOOKING, status: "booked", package: "Premium" })],
+      bookings: [{ id: BOOKING, label: "Avery's booking" }],
+      submits: [bare(moved, 1, keyed), bare({ ...moved, venueName: "Oak Barn" }, 2)],
+    });
+    expect(got).toMatchObject([
+      { outcome: "applied", kept: [DATE] },
+      { outcome: "held", kept: [DATE] },
+    ]);
+    expect(rows[0]).toMatchObject({ event_date: "2028-06-12", package: "Premium" });
+  });
+
+  test("a detail it keeps is told once, from a form opened before newer answers and from a repeat", async () => {
+    const late = await land({
+      rows: [project({ status: "booked" })],
+      submits: [
+        open(SIGNED, "client"),
+        open({ session: SAM }, "partner"),
+        send({ weddingParty: "Five each" }, { session: SAM }, 1, "partner"),
+        send({ eventDate: "2028-06-14" }, SIGNED, 2, "client"),
+      ],
+    });
+    expect(late.answers[3]).toEqual({ refused: "changed" });
+
+    const again = await land({
+      rows: [project({ status: "booked" })],
+      submits: [open(SIGNED), send({ eventDate: "2028-06-14" }), send({ eventDate: "2028-06-14" }, SIGNED, 2)],
+    });
+    for (const n of [1, 2]) {
+      expect(again.answers[n], String(n)).toMatchObject({ outcome: "applied", kept: [DATE] });
+      expect(again.answers[n].unapplied, String(n)).toBeUndefined();
+      expect(again.answers[n].replaced, String(n)).toBeUndefined();
+    }
+    expect(again.rows[0].event_date).toBe("2028-06-12");
+
+    // Picked again though the answer is the same.
+    const picked = await land({
+      rows: [project({ status: "booked", package: "Premium" })],
+      submits: [open(LINK), send({ package: "Essentials" }, LINK)],
+    });
+    expect(picked.answers[1]).toMatchObject({ outcome: "applied", kept: [PACKAGE], joined: { had: { changes: [] } } });
+    expect(picked.answers[1].replaced).toBeUndefined();
+    expect(picked.rows[0].package).toBe("Premium");
+  });
+
+  test("one held, waiting, there already or only filling blanks says what the project keeps", async () => {
+    const booked = { status: "booked" };
+    const held = await land({ rows: [project(booked)], submits: [bare(moved), bare(moved, 2)] });
+    expect(held.answers).toMatchObject([
+      { outcome: "held", kept: [DATE] },
+      { outcome: "held", waiting: true, kept: [DATE] },
+    ]);
+    expect(held.rows[0].event_date).toBe("2028-06-12");
+
+    const there = await land({
+      rows: [project({ ...booked, questionnaire_snapshot: JSON.stringify(moved) })],
+      submits: [bare(moved)],
+    });
+    expect(there.answers[0]).toMatchObject({ outcome: "already", kept: [DATE] });
+
+    const none = { questionnaire_snapshot: null, questionnaire_at: null };
+    const filled = await land({ rows: [project({ ...booked, ...none, package: "Premium" })], submits: [bare(moved)] });
+    expect(filled.answers[0]).toMatchObject({ outcome: "filled", kept: [DATE, PACKAGE] });
+    expect(filled.answers[0].dateSet).toBeUndefined();
+    expect(filled.rows[0]).toMatchObject({ event_date: "2028-06-12", package: "Premium" });
+    const blank = await land({ rows: [project({ ...booked, ...none, event_date: null })], submits: [bare(moved)] });
+    expect(blank.answers[0]).toMatchObject({ outcome: "filled", dateSet: "2028-06-14" });
+    expect(blank.answers[0].kept).toBeUndefined();
+
+    // None of it is said before Booked.
+    for (const row of [project(), project(none), project({ questionnaire_snapshot: JSON.stringify(moved) })]) {
+      const lead = await land({ rows: [row], submits: [bare(moved)] });
+      expect(lead.answers[0].kept).toBeUndefined();
+    }
+  });
+});
+
 test.describe("answers held beside a project's own", () => {
   const SET: Answers = { ...WEDDING, weddingParty: "Six each", venueName: "Oak Barn", timelineNotes: "Toasts at eight" };
   const WAITING = "Some answers held on June 3 are still waiting for your review.";
@@ -1281,6 +1541,79 @@ test.describe("answers held beside a project's own", () => {
     expect(plansOn(rows[0])).toEqual([plan(2).url]);
   });
 
+  // The panel's lines are worked out as Accept does it: on the project as it
+  // was, what Accept then changed.
+  test("the panel lists what Accept changes on the project, and nothing else", async () => {
+    const who = { email: AVERY, fullName: "Avery Lane" };
+    const booked = { status: "booked" };
+    const none = { questionnaire_snapshot: null, questionnaire_at: null };
+    const cases: [string, Record<string, unknown>, Answers, string[]][] = [
+      ["a date and a package", booked, { ...who, eventDate: "2028-06-14", package: "Premium" }, [
+        "Date: from June 12, 2028 to June 14, 2028",
+        "Package: from Essentials to Premium",
+      ]],
+      ["a partner and a guest count", booked, { ...who, partnerFullName: "Sam Reed", guestCount: "120" }, [
+        "Partner's name: from Sam Lane to Sam Reed",
+        "Guest count: from 90 to 120",
+      ]],
+      ["blanks", { ...none, event_date: null, guest_count: null }, { ...who, eventDate: "2028-06-14", guestCount: "120" }, [
+        "Date: from blank to June 14, 2028",
+        "Guest count: from blank to 120",
+      ]],
+      // Not the project's, but what their own answers say already.
+      ["the date their answers have", { ...booked, event_date: "2028-06-20" }, { ...who, eventDate: "2028-06-12" }, []],
+      ["nothing of the project's", booked, { ...who, venueName: "Oak Barn" }, []],
+    ];
+    const TOLD = {
+      Date: "event_date",
+      "Partner's name": "partner_name",
+      "Guest count": "guest_count",
+      Package: "package",
+    } as const;
+    for (const [name, columns, set, lines] of cases) {
+      const row = project({ ...columns, ...holding(set) });
+      const { answers: got, rows } = await land({ rows: [row], submits: [{ form: "panel", id: idOf(1) }, accept(2)] });
+      expect(got[0], name).toEqual(lines);
+      expect(got[1], name).toMatchObject({ ok: true });
+      const before: Record<string, unknown> = row;
+      const changed = Object.entries(TOLD).filter(([, column]) => (rows[0][column] ?? null) !== (before[column] ?? null));
+      expect(changed.map(([label]) => label).sort(), name).toEqual(lines.map((l) => l.split(":")[0]).sort());
+      // The log says what each replaced, then that they were accepted.
+      const notes = notesOn(rows[0]);
+      expect(notes.at(-1), name).toBe("Answers held on June 3, 2026 accepted.");
+      const was = lines.filter((l) => !l.includes("from blank"));
+      expect(notes.filter((n) => n?.startsWith("Changed by the accepted answers.")), name).toHaveLength(was.length ? 1 : 0);
+    }
+  });
+
+  test("the panel lists what Accept changes on the session picked, never its package", async () => {
+    const BOOKING = "00000000-0000-4000-8000-0000000000b1";
+    const set = { ...WEDDING, eventDate: "2028-06-14", package: "Mini" };
+    const { answers: got, rows } = await land({
+      rows: [
+        project({ ...holding(set), bundle_id: BOOKING, status: "booked" }),
+        { ...project({ bundle_id: BOOKING, status: "booked", event_date: "2028-06-20", guest_count: null }), id: idOf(2) },
+      ],
+      bookings: [{ id: BOOKING, label: "Avery's booking" }],
+      submits: [
+        { form: "panel", id: idOf(1) },
+        { form: "panel", id: idOf(1), target: idOf(2) },
+        accept(2, { target: idOf(2) }),
+      ],
+    });
+    expect(got[0]).toEqual(["Date: from June 12, 2028 to June 14, 2028"]);
+    expect(got[1]).toEqual(["Date: from June 20, 2028 to June 14, 2028"]);
+    expect(got[2]).toMatchObject({ ok: true });
+    expect(rows[0]).toMatchObject({ event_date: "2028-06-12", package: "Essentials" });
+    expect(rows[1]).toMatchObject({ event_date: "2028-06-14", package: "Essentials", guest_count: null });
+    expect(notesOn(rows[1])).toEqual(
+      expect.arrayContaining([
+        "Changed by the accepted answers. Date was June 20, 2028 on the project, now June 14, 2028.",
+      ]),
+    );
+    expect(notesOn(rows[1]).at(-1)).toMatch(/^Questionnaire answers accepted from /);
+  });
+
   test("Accept of an answer that hides others removes none, and the plan PDF leaves them out", async () => {
     const set: Answers = { email: AVERY, fullName: "Avery Lane", gettingReady: "No" };
     const { answers: got, rows, drawn } = await land({ rows: [project(holding(set))], submits: [accept(2)] });
@@ -1387,6 +1720,65 @@ test.describe("answers held beside a project's own", () => {
     expect(plansOn(rows[1])).toEqual([plan(2).url]);
     expect(drawn[0].read.package).toBe("Essentials");
   });
+});
+
+// The owner's alert names whoever else is on the date a form gave, and goes
+// all the same when that can't be told.
+test.describe("who else is on the date a form gave", () => {
+  const DAY = "2028-06-12";
+  const alert = async (input: Omit<LandForms, "submits">, date: string | undefined = DAY, straight = false) =>
+    ((await land({ ...input, submits: [{ form: "alert", id: idOf(1), date, straight }] })).answers[0] as { line?: string }).line;
+  const other = (n: number, columns: Record<string, unknown>) =>
+    lead(n, { email: "someone@example.com", client_name: "Riley Stone", event_date: DAY, status: "booked", ...columns });
+
+  test("is one line, only when someone is, and names nobody where an answer goes straight to the client", async () => {
+    // His own project's date is another day: the one given is what's checked.
+    const rows = [lead(1, { event_date: "2028-09-01" }), other(2, { project_name: "Riley's wedding" })];
+    expect(await alert({ rows })).toBe("This date: Booked: Riley's wedding.");
+    expect(await alert({ rows }, DAY, true)).toBe("Someone else is on this date. Open the project to see who.");
+
+    const BOOKING = "00000000-0000-4000-8000-0000000000b1";
+    for (const [name, input, date] of [
+      ["another day", { rows }, "2028-06-13"],
+      ["not one day", { rows }, "Fall 2028"],
+      ["no date", { rows }, ""],
+      ["their own other project", { rows: [lead(1), other(2, { email: AVERY })] }, DAY],
+      ["their partner's", { rows: [lead(1, { partner_email: SAM }), other(2, { email: SAM })] }, DAY],
+      ["their booking's session", { rows: [lead(1, { bundle_id: BOOKING }), other(2, { bundle_id: BOOKING })] }, DAY],
+      ["a lead's", { rows: [lead(1), other(2, { status: "responded" })] }, DAY],
+    ] as const) {
+      for (const straight of [false, true]) {
+        expect(await alert({ rows: [...input.rows] }, date, straight), name).toBeUndefined();
+      }
+    }
+  });
+
+  test("a check that fails or doesn't answer leaves the line out, and never holds the alert", async () => {
+    const rows = [lead(1), other(2, {})];
+    for (const trouble of [{ broken: ["client_records"] }, { stuck: ["client_records"] }]) {
+      const started = Date.now();
+      expect(await alert({ rows, ...trouble }), JSON.stringify(trouble)).toBeUndefined();
+      expect(Date.now() - started, JSON.stringify(trouble)).toBeLessThan(12_000);
+    }
+  });
+});
+
+// An email draft reads the client's answers beside the project's own date.
+test("a draft is told which date and package are right while their answers give others", async () => {
+  const facts = async (columns: Record<string, unknown>) =>
+    (await land({ rows: [project(columns)], submits: [{ form: "facts", id: idOf(1) }] })).answers[0] as unknown as string[];
+  const right = (told: string[]) => told.filter((f) => f.startsWith("The right "));
+  for (const status of ["new-inquiry", "booked", "delivered"]) {
+    const told = await facts({ status, event_date: "2028-06-20", package: "Premium" });
+    expect(told.some((f) => f.startsWith("Event date: June 20, 2028")), status).toBe(true);
+    expect(right(told), status).toEqual([
+      "The right date is June 20, 2028, not the June 12, 2028 in their questionnaire answers.",
+      "The right package is Premium, not the Essentials in their questionnaire answers.",
+    ]);
+  }
+  expect(right(await facts({}))).toEqual([]);
+  expect(right(await facts({ event_date: null, package: null }))).toEqual([]);
+  expect(right(await facts({ event_date: "2028-06-20", questionnaire_snapshot: null }))).toEqual([]);
 });
 
 // What the owner's alert says changed (src/lib/answer-changes.ts).

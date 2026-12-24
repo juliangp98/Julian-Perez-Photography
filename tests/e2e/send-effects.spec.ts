@@ -26,17 +26,21 @@ import { projectLinks } from "../../src/lib/project-links";
 import { sampleGalleryFor, serviceUrl } from "../../src/lib/services-data";
 import { AVOID_LINE, buildVoiceSystemPrompt } from "../../src/lib/ai/ai-voice";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
+import { dateLine, holdLine } from "../../src/lib/email/date-lines";
+import { UNREAD, dateCheck, type DateCheck } from "../../src/lib/date-check";
 import {
   alsoMovedLine,
-  earlierFollowUps,
   planSendEffects,
   heldUntil,
   holdUntilFor,
+  noHoldLine,
   notMovedLine,
   planEffectsLine,
   sendEffectsBooking,
   templateEffectsLine,
+  type SendEffectsProject,
 } from "../../src/lib/email/send-effects";
+import { earlierFollowUps } from "../../src/lib/follow-up";
 import { deliveryAsksReview, deliveryTokens } from "../../src/lib/email/delivery-tokens";
 import { emailMoney, moneyTokens, paperLinks, retainerFact } from "../../src/lib/email/money-tokens";
 import { sessionOrder, type BookingMoney, type BookingPayment, type BookingView } from "../../src/lib/bookings";
@@ -107,19 +111,160 @@ test("a status only moves forward, and a closed project stays closed", () => {
   });
 });
 
+// A lead's date, the check that found nobody else on it, a booked wedding
+// that has it, and a portrait session that only shares the day.
+const DATED = { eventDate: "2027-06-12" };
+const onDate = (serviceType?: string): DateCheck =>
+  dateCheck(
+    { id: "lead", serviceType: "maternity", ...DATED },
+    serviceType ? [{ id: "other", clientName: "Riley Stone", status: "booked", serviceType, ...DATED }] : [],
+    TODAY,
+    (p) => `${p.clientName} project`,
+  );
+const FREE = onDate();
+const BLOCKED = onDate("weddings");
+const SHARED = onDate("family-portraits");
+
 test("a quote holds the date for the service's hold days, once", () => {
-  expect(plan("discovery-recap", { status: "in-conversation" }, 7)).toEqual({
+  expect(plan("discovery-recap", { status: "in-conversation", ...DATED }, 7)).toEqual({
     advanceTo: "proposal-sent",
     hold: "2026-12-02",
     followUp: { at: "2026-12-01", note: "Follow up on the quote" },
   });
   // A hold that's running is left alone, and none starts without hold days or
   // once the date is being reserved.
-  expect(plan("proposal", { status: "proposal-sent", holdUntil: "2026-11-30" }, 7).hold).toBeUndefined();
-  expect(plan("proposal", { status: "in-conversation" }).hold).toBeUndefined();
-  expect(plan("proposal", { status: "booked" }, 7).hold).toBeUndefined();
+  expect(plan("proposal", { status: "proposal-sent", holdUntil: "2026-11-30", ...DATED }, 7).hold).toBeUndefined();
+  expect(plan("proposal", { status: "in-conversation", ...DATED }).hold).toBeUndefined();
+  expect(plan("proposal", { status: "booked", ...DATED }, 7).hold).toBeUndefined();
   // An expired hold starts again.
-  expect(plan("proposal", { status: "proposal-sent", holdUntil: "2026-11-20" }, 7).hold).toBe("2026-12-02");
+  expect(plan("proposal", { status: "proposal-sent", holdUntil: "2026-11-20", ...DATED }, 7).hold).toBe("2026-12-02");
+});
+
+test("a hold starts only on a date that is one day and that no wedding has, and the plan says when it starts none for that", () => {
+  const quote = (project: Parameters<typeof planSendEffects>[1], date?: DateCheck, holdDays: number | undefined = 7) =>
+    planSendEffects(template("proposal"), { status: "in-conversation", ...DATED, ...project }, { today: TODAY, holdDays, date });
+  const NONE = "It starts no date hold, since the date is taken.";
+  // Free, only sharing its day, or a check that couldn't be read: as ever.
+  for (const date of [undefined, FREE, SHARED, UNREAD]) {
+    expect(quote({}, date), date?.state).toMatchObject({ hold: "2026-12-02" });
+    expect(quote({}, date).noHold, date?.state).toBeUndefined();
+  }
+  // Taken: everything but the hold, said last beside Send, and its own line
+  // once it's sent.
+  expect([BLOCKED.blocks, SHARED.blocks]).toEqual([true, false]);
+  const blocked = quote({}, BLOCKED);
+  expect(blocked).toEqual({
+    advanceTo: "proposal-sent",
+    noHold: true,
+    followUp: { at: "2026-12-01", note: "Follow up on the quote" },
+  });
+  expect(planEffectsLine(blocked)).toBe(
+    `Sending this moves the project to Quote sent and sets a follow-up for December 1, 2026. ${NONE}`,
+  );
+  expect(noHoldLine(blocked.noHold)).toBe("No date hold started, since the date is taken.");
+  expect(noHoldLine()).toBe("");
+  // Nothing is said where none would have started: no hold days, a hold
+  // that's running (which stays), booked, or an email that holds nothing.
+  expect(planSendEffects(template("proposal"), { status: "in-conversation", ...DATED }, { today: TODAY, date: BLOCKED }).noHold).toBeUndefined();
+  expect(quote({ holdUntil: "2026-12-10" }, BLOCKED)).not.toHaveProperty("noHold");
+  expect(quote({ holdUntil: "2026-12-10" }, BLOCKED)).not.toHaveProperty("hold");
+  expect(quote({ status: "booked" }, BLOCKED).noHold).toBeUndefined();
+  expect(
+    planSendEffects(template("proposal-follow-up"), { status: "proposal-sent", ...DATED }, { today: TODAY, holdDays: 7, date: BLOCKED }),
+  ).toEqual({ followUp: { at: "2026-12-02", note: "Last check-in on the quote" } });
+  // A date that isn't one day, or none, holds nothing, with nothing to say.
+  for (const eventDate of [undefined, "", "Fall 2027", "TBD"]) {
+    const none = quote({ eventDate });
+    expect([none.hold, none.noHold], String(eventDate)).toEqual([undefined, undefined]);
+  }
+  // One written in words is one day.
+  expect(quote({ eventDate: "June 12, 2027" }).hold).toBe("2026-12-02");
+});
+
+test("a send sets no follow-up the project is already past, and leaves the one there", () => {
+  const his = { followUpAt: "2027-04-20", followUpNote: "Call about the album" };
+  const sends = (id: string, project: SendEffectsProject) => planSendEffects(template(id), { ...his, ...project }, { today: TODAY });
+  const signed = [{ status: "contract-signed", changedAt: "2026-10-01T12:00:00Z" }];
+  for (const [id, project] of [
+    // A changed agreement sent again after it was signed.
+    ["contract-deposit", { status: "contract-signed" }],
+    ["contract-deposit", { status: "planning", statusHistory: signed }],
+    // A quote or an invite once they're booked.
+    ["proposal", { status: "planning" }],
+    ["discovery-invite", { status: "in-conversation", documents: [{ type: "contract" }] }],
+  ] as const) {
+    const plan = sends(id, project as SendEffectsProject);
+    expect([plan.followUp, plan.replaces, plan.clearFollowUp], id).toEqual([undefined, undefined, undefined]);
+  }
+  // Its booking's contract books it, though it's still a lead itself.
+  const lead: SendEffectsProject = { ...his, status: "new-inquiry" };
+  const inBooking = (contractIn?: true) =>
+    planSendEffects(template("inquiry-reply"), lead, { today: TODAY, booking: { others: ["Wedding"], ...(contractIn ? { contractIn } : {}) } });
+  expect(inBooking(true).followUp).toBeUndefined();
+  expect(inBooking().followUp?.note).toBe("Follow up on the inquiry reply");
+  expect(inBooking().clearsAnniversaryOn).toBeUndefined();
+  // Still ahead: a first agreement, and a lost lead's check-in with an old
+  // contract on it.
+  expect(sends("contract-deposit", { status: "proposal-sent" }).followUp?.note).toBe("Check the agreement and retainer came in");
+  expect(sends("re-engagement", { status: "lost", documents: [{ type: "contract" }] }).followUp?.note).toBe(
+    "Last check-in, then close the lead",
+  );
+});
+
+test("a send that replaces a follow-up in his own words says which", () => {
+  const reply = (followUpNote: string | undefined, followUpAt: string | undefined = "2027-03-03") =>
+    planSendEffects(template("inquiry-reply"), { status: "new-inquiry", followUpAt, followUpNote }, { today: TODAY });
+  const HERE = "Sending this moves the project to Responded and sets a follow-up for November 28, 2026.";
+  expect(reply("Call the venue").replaces).toEqual({ at: "2027-03-03", note: "Call the venue" });
+  expect(planEffectsLine(reply("Call the venue"))).toBe(
+    `${HERE} It replaces your own follow-up for March 3, 2027 (“Call the venue”).`,
+  );
+  // One with nothing said is his too.
+  expect(planEffectsLine(reply(undefined))).toBe(`${HERE} It replaces your own follow-up for March 3, 2027.`);
+  // One a template set is replaced as it always was, and so is none.
+  expect(reply("Follow up on the call invite").replaces).toBeUndefined();
+  expect(planSendEffects(template("inquiry-reply"), { status: "new-inquiry" }, { today: TODAY }).replaces).toBeUndefined();
+  // A send that sets none replaces none.
+  expect(
+    planSendEffects(template("session-prep"), { status: "planning", followUpAt: "2027-03-03", followUpNote: "Call the venue" }, { today: TODAY }),
+  ).toEqual({});
+});
+
+test("with no questionnaire to ask for, the kickoff and the reminder set no follow-up for one and leave what's there", () => {
+  const project = { status: "contract-signed", followUpAt: "2026-12-10", followUpNote: "Ask about the album" };
+  const sends = (id: string, asksQuestionnaire?: boolean) => planSendEffects(template(id), project, { today: TODAY, asksQuestionnaire });
+  for (const asks of [undefined, true]) {
+    expect(sends("planning-kickoff", asks).followUp).toEqual({ at: "2026-12-02", note: "Check the questionnaire came back" });
+    expect(sends("questionnaire-reminder", asks).followUp).toEqual({ at: "2026-11-30", note: "Check the questionnaire came back" });
+  }
+  expect(sends("planning-kickoff", false)).toEqual({ advanceTo: "planning" });
+  expect(sends("questionnaire-reminder", false)).toEqual({});
+  // Every other template's follow-up waits for something else.
+  for (const t of EMAIL_TEMPLATES.filter((x) => x.followUp?.waitsFor !== "questionnaire")) {
+    const given = { status: "delivered", eventDate: "2026-10-03" };
+    expect(planSendEffects(t, given, { today: TODAY, asksQuestionnaire: false }), t.id).toEqual(planSendEffects(t, given, { today: TODAY }));
+  }
+});
+
+test("the anniversary email clears its own follow-up, on a one-off and on whichever of a booking's sessions holds it, and no other", () => {
+  const ANNIVERSARY = "Anniversary email";
+  const send = (followUpNote?: string, others?: string[]) =>
+    planSendEffects(
+      template("anniversary"),
+      { status: "complete", ...(followUpNote ? { followUpAt: "2026-11-25", followUpNote } : {}) },
+      { today: TODAY, ...(others ? { booking: { others } } : {}) },
+    );
+  expect(send(ANNIVERSARY)).toEqual({ clearFollowUp: true });
+  expect(planEffectsLine(send(ANNIVERSARY))).toBe("Sending this clears the follow-up it settles.");
+  for (const note of [undefined, "Ask about the album"]) expect(send(note), String(note)).toEqual({});
+  // On a booking: held here, held on another session, on both, on neither.
+  expect(send(ANNIVERSARY, [])).toEqual({ clearFollowUp: true });
+  expect(send(undefined, ["Wedding"])).toEqual({ clearsAnniversaryOn: ["Wedding"] });
+  expect(planEffectsLine(send(undefined, ["Wedding"]))).toBe("Sending this clears the anniversary email on Wedding.");
+  expect(planEffectsLine(send(ANNIVERSARY, ["Wedding"]))).toBe(
+    "Sending this clears the follow-up it settles. It clears the anniversary email on Wedding.",
+  );
+  expect(send(undefined, [])).toEqual({});
 });
 
 test("the hold a template names is the running one, or the one sending would start", () => {
@@ -133,10 +278,14 @@ test("the hold a template names is the running one, or the one sending would sta
 });
 
 test("an email names only a hold that's running or that sending it starts", () => {
-  const at = (id: string, project: Parameters<typeof planSendEffects>[1]) =>
-    holdUntilFor(template(id), project, { today: TODAY, holdDays: 7 });
+  const at = (id: string, project: Parameters<typeof planSendEffects>[1], date?: DateCheck) =>
+    holdUntilFor(template(id), { ...DATED, ...project }, { today: TODAY, holdDays: 7, date });
   // A quote starts one when none is running.
   expect(at("proposal", { status: "in-conversation" })).toBe("2026-12-02");
+  expect(at("proposal", { status: "in-conversation" }, FREE)).toBe("2026-12-02");
+  // It starts none on a taken date, and names one that was running already.
+  expect(at("proposal", { status: "in-conversation" }, BLOCKED)).toBeUndefined();
+  expect(at("proposal", { status: "proposal-sent", holdUntil: "2026-12-10" }, BLOCKED)).toBe("2026-12-10");
   // The follow-up starts none, so it names only a running one.
   expect(at("proposal-follow-up", { status: "proposal-sent", holdUntil: "2026-12-10" })).toBe("2026-12-10");
   expect(at("proposal-follow-up", { status: "proposal-sent", holdUntil: "2026-11-08" })).toBeUndefined();
@@ -158,7 +307,9 @@ test("the review request sets the anniversary email 11 months after the event", 
     at: "2027-09-03",
     note: "Anniversary email",
   });
-  // Long past, or a date that isn't a calendar day: no follow-up.
+  // A date written in words is a day too.
+  expect(plan("review-request", { status: "delivered", eventDate: "October 3, 2026" }).followUp?.at).toBe("2027-09-03");
+  // Long past, or a date that isn't one day: no follow-up.
   expect(plan("review-request", { status: "delivered", eventDate: "2024-05-01" }).followUp).toBeUndefined();
   expect(plan("review-request", { status: "delivered", eventDate: "next spring" }).followUp).toBeUndefined();
 });
@@ -218,7 +369,7 @@ test("every template opens with Hi and the first name and closes as Julian does,
 test("the proposal emails carry the real links rather than placeholders for them", () => {
   for (const id of ["discovery-recap", "proposal"]) {
     const body = template(id).body;
-    for (const token of ["proposalUrl", "sampleGalleryUrl", "retainer", "holdUntil"]) {
+    for (const token of ["proposalUrl", "sampleGalleryUrl", "retainer", "dateLine"]) {
       expect(body, `${id} names {{${token}}}`).toContain(`{{${token}}}`);
     }
   }
@@ -299,18 +450,18 @@ test("the quote emails list the add-ons after what the package includes, and lea
 test("every template says, without a project, what sending it does", () => {
   // The Content page lists these beside each template.
   const expected: [string, string][] = [
-    ["inquiry-reply","Sending this moves the project forward to Responded and sets a follow-up 3 days later (“Follow up on the inquiry reply”)."],
+    ["inquiry-reply","Sending this moves the project forward to Responded and sets a follow-up 3 days later (“Follow up on the inquiry reply”), replacing any already set."],
     ["not-available","Sending this closes the project as Archived and clears its follow-up and date hold."],
-    ["discovery-invite","Sending this moves the project forward to Responded and sets a follow-up 3 days later (“Follow up on the call invite”)."],
-    ["discovery-recap","Sending this moves the project forward to Quote sent, holds the date for the service's hold days and sets a follow-up 6 days later (“Follow up on the quote”)."],
-    ["proposal","Sending this moves the project forward to Quote sent, holds the date for the service's hold days and sets a follow-up 6 days later (“Follow up on the quote”)."],
-    ["proposal-follow-up","Sending this sets a follow-up 7 days later (“Last check-in on the quote”)."],
-    ["contract-deposit","Sending this moves the project forward to Booked and sets a follow-up 3 days later (“Check the agreement and retainer came in”)."],
+    ["discovery-invite","Sending this moves the project forward to Responded and sets a follow-up 3 days later (“Follow up on the call invite”), replacing any already set."],
+    ["discovery-recap","Sending this moves the project forward to Quote sent, holds the date for the service's hold days unless it's taken and sets a follow-up 6 days later (“Follow up on the quote”), replacing any already set."],
+    ["proposal","Sending this moves the project forward to Quote sent, holds the date for the service's hold days unless it's taken and sets a follow-up 6 days later (“Follow up on the quote”), replacing any already set."],
+    ["proposal-follow-up","Sending this sets a follow-up 7 days later (“Last check-in on the quote”), replacing any already set."],
+    ["contract-deposit","Sending this moves the project forward to Booked and sets a follow-up 3 days later (“Check the agreement and retainer came in”), replacing any already set."],
     ["payment-reminder","Sending this leaves the project as it is."],
     ["booking-welcome","Sending this moves the project forward to Contract signed and clears a follow-up an earlier stage set (not one you set yourself). On a booking with its own contract or retainer, the other sessions still at Booked move too."],
     ["next-session","Once the booking is confirmed and its retainer is paid, sending this moves a session still at Booked to Contract signed. Otherwise it leaves the project as it is."],
-    ["planning-kickoff","Sending this moves the project forward to Planning and sets a follow-up 7 days later (“Check the questionnaire came back”)."],
-    ["questionnaire-reminder","Sending this sets a follow-up 5 days later (“Check the questionnaire came back”)."],
+    ["planning-kickoff","Sending this moves the project forward to Planning and sets a follow-up 7 days later, if the questionnaire is still to come (“Check the questionnaire came back”), replacing any already set."],
+    ["questionnaire-reminder","Sending this sets a follow-up 5 days later, if the questionnaire is still to come (“Check the questionnaire came back”), replacing any already set."],
     ["timeline-details","Sending this moves the project forward to Scheduled."],
     ["session-prep","Sending this leaves the project as it is."],
     ["surprise-plan","Sending this leaves the project as it is."],
@@ -321,10 +472,10 @@ test("every template says, without a project, what sending it does", () => {
     ["gallery-delivery","Sending this moves the project forward to Delivered, once everything it owes is out."],
     ["film-delivery","Sending this moves the project forward to Delivered, once everything it owes is out."],
     ["prints-albums","Sending this leaves the project as it is."],
-    ["review-request","Sending this moves the project forward to Complete and sets a follow-up for 11 months after the event, if that's still ahead (“Anniversary email”)."],
+    ["review-request","Sending this moves the project forward to Complete and sets a follow-up for 11 months after the event, if that's still ahead (“Anniversary email”), replacing any already set."],
     ["referral-ask","Sending this leaves the project as it is."],
-    ["anniversary","Sending this leaves the project as it is."],
-    ["re-engagement","Sending this sets a follow-up 7 days later (“Last check-in, then close the lead”)."],
+    ["anniversary","Sending this clears the anniversary follow-up, on whichever of a booking's sessions has it."],
+    ["re-engagement","Sending this sets a follow-up 7 days later (“Last check-in, then close the lead”), replacing any already set."],
     ["booked-elsewhere","Sending this closes the project as Declined / booked elsewhere and clears its follow-up and date hold."],
   ];
   expect(EMAIL_TEMPLATES.map((t) => [t.id, templateEffectsLine(t)])).toEqual(expected);
@@ -337,7 +488,7 @@ test("every template says, without a project, what sending it does", () => {
 test("a template's line follows the same rules as a send's plan", () => {
   // One day, and a close that ignores everything else it carries.
   expect(templateEffectsLine({ followUp: { days: 1, note: "Check in" } })).toBe(
-    "Sending this sets a follow-up 1 day later (“Check in”).",
+    "Sending this sets a follow-up 1 day later (“Check in”), replacing any already set.",
   );
   expect(templateEffectsLine({ closesAs: "lost", followUp: { days: 3, note: "x" }, holdsDate: true })).toBe(
     "Sending this closes the project as Lost and clears its follow-up and date hold.",
@@ -347,9 +498,9 @@ test("a template's line follows the same rules as a send's plan", () => {
   expect(templateEffectsLine({ settlesFollowUp: true })).toBe("Sending this leaves the project as it is.");
   expect(
     templateEffectsLine({ advancesTo: "planning", settlesFollowUp: true, followUp: { days: 3, note: "Check" } }),
-  ).toBe("Sending this moves the project forward to Planning and sets a follow-up 3 days later (“Check”).");
+  ).toBe("Sending this moves the project forward to Planning and sets a follow-up 3 days later (“Check”), replacing any already set.");
   expect(templateEffectsLine({ followUp: { monthsAfterEvent: 1, note: "Hello" } })).toBe(
-    "Sending this sets a follow-up for 1 month after the event, if that's still ahead (“Hello”).",
+    "Sending this sets a follow-up for 1 month after the event, if that's still ahead (“Hello”), replacing any already set.",
   );
 });
 
@@ -400,7 +551,7 @@ test("every email before the shoot asks for the questionnaire while it isn't bac
       }
     }
     const beforeShoot = CLIENT_STATUS_FLOW.includes(t.stage as never) && statusRank(t.stage) < statusRank("shot");
-    const carriesLink = t.body.includes("{{questionnaireUrl}}");
+    const carriesLink = t.body.includes("{{questionnaireUrl}}") || t.body.includes("{{questionnaireAsk}}");
     const nudges = t.body.includes("{{questionnaireNudge}}");
     // A surprise plan is the day's plan alone: the form is one a couple fills in.
     if (beforeShoot && !t.closesAs && !carriesLink && !clientAlone(t.id)) expect(nudges, `${t.id} asks for the questionnaire`).toBe(true);
@@ -452,6 +603,9 @@ test("anything in brackets is named before an email can go", () => {
 // A link token's address in these fills: one of its own for each.
 const linkAddress = (token: string) => `https://links.example.com/${token}`;
 
+// What the kickoff and the reminder say before the questionnaire's link.
+const leadOf = (keyed: boolean) => (keyed ? "It's already filled in with what I have:" : "Here it is:");
+
 // The questionnaire line, as emailTokens (src/lib/email/email-tokens.ts)
 // writes it with the questionnaire's marker, to the couple alone and with
 // anyone in Cc. form-links.spec.ts reads the same sentence off the panel.
@@ -482,7 +636,8 @@ function allTokens(keyed = true): Record<string, string | undefined> {
     paymentFor: "Lane wedding",
     paymentSchedule: "- Second payment: $980, due June 1, 2027",
     bookedSessions: "- Engagement on 4/10/2027\n- Wedding on 6/12/2027",
-    holdUntil: "December 20, 2026",
+    dateLine: dateLine({ check: FREE }, "2026-12-20"),
+    holdLine: holdLine({ check: FREE, holdUntil: "2026-12-20", booked: false, today: TODAY }),
     paymentMethod: "Zelle",
     paymentInstructions: "Pay by Zelle.",
     highlightFilmUrl: linkAddress("highlightFilmUrl"),
@@ -492,7 +647,8 @@ function allTokens(keyed = true): Record<string, string | undefined> {
     making: "photographing",
     makingProject: "photographing",
     questionnaireNudge: keyed ? KEYED_NUDGE : UNKEYED_NUDGE,
-    questionnaireLead: keyed ? "It's already filled in with what I have:" : "Here it is:",
+    questionnaireLead: leadOf(keyed),
+    questionnaireAsk: `${leadOf(keyed)} [[questionnaire]]`,
     whatToWear: "What to wear: Skip busy patterns. Wear what you can move in.",
   };
 }
@@ -653,7 +809,7 @@ test("each link stays on its own line after a lead-in ending in a colon, and the
       "\nI keep everything in one place for you: your status, dates, links and files, and a way to write to me. Here it is:\n{{portalUrl}}\n",
     ],
     ["planning-kickoff", "\nWhen you have a few minutes, could you fill out a form for me? It covers "],
-    ["planning-kickoff", "\nOnce it's in, you can grab a time to plan the day together:\n{{planningCallUrl}}\n"],
+    ["planning-kickoff", "\nYou can grab a time to plan the day together here:\n{{planningCallUrl}}\n"],
     ["planning-kickoff", "\nAnd for everything else:\n{{portalUrl}}\n"],
     [
       "questionnaire-reminder",
@@ -709,10 +865,54 @@ test("each link stays on its own line after a lead-in ending in a colon, and the
     "photos are in editing now",
     "The full gallery is on its way",
     "enjoyed photographing",
+    "Once it's in, you can grab a time",
   ];
   for (const t of EMAIL_TEMPLATES) {
     for (const old of replaced) expect(t.body, `${t.id} still says "${old}"`).not.toContain(old);
   }
+});
+
+test("the recap and the quote say the same of the date, and the follow-up says what's true of its hold in a paragraph that goes when there's nothing to say", () => {
+  const OPEN = "Your date is open, and I'm holding it for you until December 20, 2026, so no pressure while you decide.";
+  const TAKEN = "[This date is taken. Say what you can offer.]";
+  const text = (id: string, over: Record<string, string | undefined>) =>
+    textOf(parseRich(filledBody(template(id).body, { ...allTokens(), ...over })));
+  for (const id of ["discovery-recap", "proposal"]) {
+    expect(text(id, {}), id).toContain(`a signed agreement and a 30% retainer. ${OPEN}\n\n`);
+    // Brackets of the site's own stop the send, as a token's name does.
+    const taken = text(id, { dateLine: dateLine({ check: BLOCKED }) });
+    expect(taken, id).toContain(`30% retainer. ${TAKEN}\n\n`);
+    expect(unfilledParts(taken), id).toContain(TAKEN);
+    expect(unfilledParts(text(id, { dateLine: dateLine({ check: FREE }) })), id).toContain("[holdUntil]");
+  }
+  const CALL = "If it would help to talk through collections, coverage or the timeline, I'd be happy to find a time:\n";
+  const held = "I know choosing a photographer takes time, so your date is held for you until December 20, 2026.";
+  expect(text("proposal-follow-up", {})).toContain(`\n\n${held}\n\n${CALL}`);
+  // Never held, or booked: the call stays, with nothing left to fill for it.
+  const without = text("proposal-follow-up", { holdLine: undefined });
+  expect(without).toContain(`\n\n${CALL}`);
+  expect(without).not.toMatch(/held for you|holdLine|\n\n\n/);
+});
+
+test("the kickoff asks for the questionnaire with its link, and leaves the whole paragraph out once there's none to ask for", () => {
+  const ASKS = "could you fill out a form for me?";
+  const CALL = "\n\nYou can grab a time to plan the day together here:\n";
+  for (const keyed of [true, false]) {
+    const nodes = parseRich(filledBody(template("planning-kickoff").body, allTokens(keyed)));
+    const text = textOf(nodes);
+    expect(text).toContain(ASKS);
+    expect(text).toContain(`any details you want me to catch.\n${leadOf(keyed)} `);
+    expect(text).toContain(CALL);
+    expect(unfilledParts(text)).toEqual([]);
+    expect(linksIn(nodes)).toContainEqual({ words: "the planning questionnaire", href: linkAddress("questionnaireUrl") });
+  }
+  const nodes = parseRich(filledBody(template("planning-kickoff").body, { ...allTokens(), questionnaireAsk: undefined }));
+  const text = textOf(nodes);
+  expect(text).not.toContain(ASKS);
+  expect(text).not.toContain("any details you want me to catch");
+  expect(text).toContain(`so it's time to plan.${CALL}`);
+  expect(unfilledParts(text)).toEqual([]);
+  expect(linksIn(nodes).map((l) => l.href)).not.toContain(linkAddress("questionnaireUrl"));
 });
 
 test("the questionnaire line reads as a sentence, with the planning questionnaire linked, and follows the writing rules", () => {
@@ -1799,6 +1999,8 @@ test("the follow-ups a booking welcome settles on the booking's other sessions a
     "Follow up on the proposal",
     "Last check-in on the proposal",
     "Send the recap and proposal",
+    // A lost lead who came back and booked has answered the check-in.
+    "Last check-in, then close the lead",
   ]) {
     expect(notes.has(note), note).toBe(true);
   }

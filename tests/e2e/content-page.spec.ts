@@ -149,9 +149,9 @@ test("emails: every template by stage, with what sending it does and its words a
   // A delivery's email moves the project to Delivered by what it owes.
   expect(lines.get("Sending this moves the project forward to Delivered, once everything it owes is out.")).toBe(2);
   // The intro names what's left out when there's nothing for it, the films'
-  // line and review ask among them.
+  // line and review ask among them, and the line that says a date is open.
   const intro = page.getByText(/^Every email template, grouped by stage/);
-  for (const token of [...OPTIONAL_TOKENS, "proposalUrl", "galleryReviewUrl", "filmReviewUrl"]) {
+  for (const token of [...OPTIONAL_TOKENS, "proposalUrl", "galleryReviewUrl", "filmReviewUrl", "questionnaireAsk", "dateLine"]) {
     await expect(intro, token).toContainText(`{{${token}}}`);
   }
 

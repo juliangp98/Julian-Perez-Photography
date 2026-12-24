@@ -5,8 +5,9 @@
 // client when a partner or a Cc address is saved on their project (on the
 // thread, to the client alone), and the partner's portal invite (from the
 // alerts sender, to the partner alone, never on the thread). Also where an
-// answer to a form's alert goes, the footer that says so, and what a form's
-// alert says about a submit that came without the project's link.
+// answer to a form's alert goes, the footer that says so, what a form's alert
+// says about a submit that came without the project's link, and who else is on
+// the date a submit gave.
 
 import { render } from "@react-email/components";
 import * as Sentry from "@sentry/nextjs";
@@ -23,8 +24,12 @@ import { answerReachesLine, clientFirst, type ThreadPeople } from "./thread-mail
 import { getSiteSettings } from "@/lib/content";
 import { getThreadProject } from "@/lib/messages";
 import { mailPeople } from "@/lib/bookings-store";
+import { thisDateLine } from "@/lib/date-check";
+import { readDateCheck } from "@/lib/date-check-store";
+import { listOf } from "@/lib/field-format";
 import { clientProjectLabel } from "@/lib/project-name";
 import { LINK_WORDS } from "@/lib/labels";
+import { settleWithin } from "@/lib/settle-within";
 
 // Where the owner's alerts go: INQUIRY_TO, else the studio address in Sanity.
 // Every address of his own is ownerAddresses (email-helpers.ts).
@@ -118,6 +123,40 @@ export async function formAlertReply(
     : { replyTo: client.email, via: "client", people: alone };
 }
 
+// How long a form's alert waits to hear who else is on its date.
+const DATE_WAIT_MS = 5_000;
+
+// The line a form's alert carries when someone else is on the date the submit
+// gave ("This date: Booked: …", thisDateLine in src/lib/date-check.ts), for a
+// route to start beside its other reads. The date is checked as the filed
+// project's, so the couple's own other projects and sessions are never it. It
+// names other clients, so it's for the owner's alert alone, and only where an
+// answer to that alert goes through the site, which stops one that quotes it
+// (quotesAlert in ./inbound.ts). Where an answer goes straight to the client
+// (`reply`), the line names nobody. Nothing without a project or a date, and
+// nothing when the check fails (reported at warning) or takes longer than
+// DATE_WAIT_MS: the alert goes all the same. Never throws.
+export const DATE_NAMELESS = "Someone else is on this date. Open the project to see who.";
+export async function formDateLine(
+  projectId: string | null,
+  date: string | undefined,
+  reply: Promise<FormAlertReply>,
+  route: string,
+): Promise<string | undefined> {
+  if (!projectId || !date?.trim()) return undefined;
+  const read = async () => {
+    const project = await getThreadProject(projectId);
+    const line = project && thisDateLine(await readDateCheck({ ...project, eventDate: date }, route));
+    if (!line) return null;
+    return (await reply).via === "thread" ? line : DATE_NAMELESS;
+  };
+  const line = read().catch((err: unknown) => {
+    Sentry.captureException(err, { tags: { route, stage: "date-check" }, level: "warning" });
+    return null;
+  });
+  return (await settleWithin(line, DATE_WAIT_MS)) ?? undefined;
+}
+
 // What a questionnaire's alert says about answers that came without the
 // project's link: `held` opens the alert on answers held for review,
 // `bookingHeld` on answers held on a booking's session (always held there,
@@ -136,6 +175,8 @@ export const KEYLESS_ANSWERS = {
   already: "These answers are already on the project.",
   otherWaiting: "A different set is still waiting for review.",
   waiting: "These answers are already waiting for your review.",
+  surprise:
+    "They make this a surprise, and their partner is on the project. Accept them before you reply, or your answer reaches them both.",
   footer: "They came without the link, so whoever sent them may not be who a reply reaches.",
 } as const;
 
@@ -168,7 +209,8 @@ export function alsoOpenLine(others: readonly { label: string }[]): string | und
 // lists uploaded files), and `held` when it's about a submit held for the
 // owner (the inquiry's KEYLESS_INQUIRY.footer or the questionnaire's
 // KEYLESS_ANSWERS.footer, on reply+ only: replying anywhere else goes to the
-// address that sent it).
+// address that sent it). What an answer straight to the client would quote to
+// them is named to be taken out first.
 export function formAlertFooter(
   reply: FormAlertReply,
   holds: ({ assessment: boolean } | { files: boolean }) & { held?: boolean },
@@ -182,15 +224,11 @@ export function formAlertFooter(
   }
   const name = clientFirst(reply.people.client);
   if (reply.via === "client") {
-    const links =
-      "assessment" in holds
-        ? holds.assessment
-          ? "the assessment and the project links"
-          : "the project links"
-        : holds.files
-          ? "the project and file links"
-          : "the project links";
-    return [`Replying goes straight to ${name} with this email quoted.`, `Take ${links} out of the quote first.`];
+    const out = listOf([
+      ...("assessment" in holds && holds.assessment ? ["the assessment"] : []),
+      "files" in holds && holds.files ? "the project and file links" : "the project links",
+    ]);
+    return [`Replying goes straight to ${name} with this email quoted.`, `Take ${out} out of the quote first.`];
   }
   if (!("assessment" in holds)) return [`These answers aren't on a project, so replying goes straight to ${name}.`];
   return [

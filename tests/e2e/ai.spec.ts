@@ -224,6 +224,40 @@ test("ai: the plan summary is a draft for the form, built without private detail
   expect(asked?.max_tokens).toBe(/gpt-oss/.test(String(asked?.model)) ? 2100 : 600);
 });
 
+// A prompt that carries the client's answers says which date and package are
+// right when they give others than the project does.
+test("ai: a prompt with answers that give another date or package says the project's are right", async ({
+  adminRequest: request,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const id = await newProject(request, "apart");
+  const answered = (more: Record<string, string>) =>
+    patchProject(id, {
+      package: "Signature",
+      questionnaire_snapshot: JSON.stringify({ gettingReady: "Yes", eventDate: "2027-05-02", package: "Signature", ...more }),
+    });
+  const promptFor = async (kind: string, reply: string) => {
+    await fakes.script({ replies: [reply] });
+    const res = await request.post("/api/admin/ai", { data: { projectId: id, kind } });
+    expect(await res.json(), kind).toMatchObject({ generated: true });
+    return JSON.stringify((await fakes.calls("ai")).at(-1)?.body);
+  };
+  const kinds: [string, string][] = [
+    ["plan-summary", "A relaxed spring day."],
+    ["shoot-brief", brief],
+  ];
+  await answered({ eventDate: "2027-05-04", package: "Essentials" });
+  for (const [kind, reply] of kinds) {
+    const prompt = await promptFor(kind, reply);
+    expect(prompt, kind).toContain("Event date: May 2, 2027");
+    expect(prompt, kind).toContain("The right date is May 2, 2027, not the May 4, 2027 in their questionnaire answers.");
+    expect(prompt, kind).toContain("The right package is Signature, not the Essentials in their questionnaire answers.");
+  }
+  await answered({});
+  for (const [kind, reply] of kinds) expect(await promptFor(kind, reply), kind).not.toContain("in their questionnaire answers");
+});
+
 // The plan summary's draft is given no web address, so one in its answer was
 // made up: it comes back as "[link]" for Julian to fill in.
 test("ai: an address the model invents in the plan summary draft reads [link], in the same response shape", async ({

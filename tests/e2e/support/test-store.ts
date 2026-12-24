@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SETTINGS_PREFIX } from "./settings-prefix";
 import { storeKeys } from "./store-keys";
 import type { SavedThreadSummary, ThreadSummaryResult } from "../../../src/lib/ai/thread-summary";
+import { shiftDay, studioToday } from "../../../src/lib/field-format";
 import { parseRich, textOf } from "../../../src/lib/rich-text";
 
 // Direct access to the test store (the separate Supabase project in .env.test),
@@ -99,6 +100,11 @@ export async function seedPeople(id: string, people: PeopleSeed): Promise<Seeded
   if (Object.keys(columns).length) await patchProject(id, columns);
   return { ...(partner ? { partner } : {}), cc: cc ?? [] };
 }
+
+// A day no other project is likely to be on, more than a year out: the store
+// is shared with specs that book weddings, and one on the same day stops a
+// quote's promise and names itself on the project's page.
+export const freeDay = () => shiftDay(studioToday(), { days: 400 + Math.floor(Math.random() * 3000) });
 
 export type NewProjectOptions = PeopleSeed & {
   // A service slug; null leaves the service unset. Weddings by default.

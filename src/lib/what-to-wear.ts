@@ -1,11 +1,14 @@
 // What to wear, by the kind of session: the one place outfit tips live. The
 // session prep email's "What to wear" line and the AI drafter read them
 // through the whatToWear token (outfitLine, in src/lib/email/email-tokens.ts),
-// and the service pages' outfit question through outfitAnswer. Each tip is one
-// or two short sentences in Julian's voice. Clients bring their own outfits;
-// the one thing he brings is the wraps and accessories for a newborn. Pure.
+// and the service pages' outfit question through outfitAnswer. Which email a
+// session is offered in the weeks before it goes by them too (prepEmailFor).
+// Each tip is one or two short sentences in Julian's voice. Clients bring
+// their own outfits; the one thing he brings is the wraps and accessories for
+// a newborn. Pure.
 
-import { SURPRISE_PACKAGE } from "./bundles";
+import type { BookingView } from "./bookings";
+import { SURPRISE_PACKAGE, isProposalSession, realPackage, type MatchableSession } from "./bundles";
 import type { ServiceSlug } from "./types";
 
 const GENERAL = {
@@ -88,6 +91,23 @@ export function whatToWear(
 export function outfitLine(service: string | undefined, options?: OutfitOptions): string | undefined {
   const tips = whatToWear(service, options);
   return tips.length ? `What to wear: ${[...tips, SECOND_OPINION].join(" ")}` : undefined;
+}
+
+// The template that gets a session ready in the weeks before it
+// (NextStepContext's `prep`), if one fits: the session prep for a service with
+// tips, and the proposal's plan for a surprise proposal, or nothing while a
+// partner is on that very project, whom the plan would tell. The other sessions
+// of a proposal's booking get the ordinary one. `view` is the project's booking,
+// none for a one-off.
+export function prepEmailFor(
+  record: MatchableSession & { id: string; partnerEmail?: string },
+  view: Pick<BookingView, "booking" | "sessions"> | null | undefined,
+): "session-prep" | "surprise-plan" | undefined {
+  const booking = view && { packageName: view.booking.money?.packageName, sessions: view.sessions };
+  if (isProposalSession(record, booking)) return record.partnerEmail?.trim() ? undefined : "surprise-plan";
+  return whatToWear(record.serviceType, { packageName: realPackage(record, booking) }).length
+    ? "session-prep"
+    : undefined;
 }
 
 // A service page's answer on what to wear.

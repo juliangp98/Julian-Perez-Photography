@@ -7,6 +7,7 @@ import { bccOf, ccOf, toOf } from "./support/inbound";
 import { advanceToLastSection, completeQuestionnaire, satisfyVisible, without } from "./support/questionnaire";
 import { newBooking } from "./support/bookings";
 import {
+  freeDay,
   newProject,
   patchProject,
   readProject,
@@ -41,14 +42,15 @@ import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 // the link change nothing, and the same send (its sendId) emails and texts
 // once (the describe block "a questionnaire sent twice"). Applied answers that
 // replace a different date, partner's name, guest count or package say so in
-// the alert and the activity log; the poster gets the same neutral answer
-// whatever became of them, a new project included. Answers written to a
-// project carry when they came in (questionnaire_at): the submit's time, or
-// for an accepted held set, the time it was held. `keyless` (the shared
-// fixture) posts with no cookies at all. The project's link takes the
-// partner's answers too (their own email with the project's id and key): those
-// are read from the partner's side, so the client's own name and email are
-// never filled from them, and the confirmation goes to the partner alone.
+// the alert and the activity log, and on a booked project the date and the
+// package stay, and both say what the answers gave; the poster gets the same
+// neutral answer whatever became of them, a new project included. Answers
+// written to a project carry when they came in (questionnaire_at): the
+// submit's time, or for an accepted held set, the time it was held. `keyless`
+// (the shared fixture) posts with no cookies at all. The project's link takes
+// the partner's answers too (their own email with the project's id and key):
+// those are read from the partner's side, so the client's own name and email
+// are never filled from them, and the confirmation goes to the partner alone.
 // Without the link, the address's open projects are ranked the forms' way (the
 // service's, not lost, their own before the partner's, Booked or later,
 // newest), so the partner's answers reach the couple's project. On a booking's
@@ -358,6 +360,98 @@ test("questionnaire: answers that replace the project's date, partner's name, gu
   expect(await readProject(changed.id, details)).toEqual(written);
   expect((await said(changed.id)).alert).toEqual([]);
   expect((await said(changed.id)).log).toHaveLength(1);
+});
+
+// From Booked on, no form moves the day or the package by itself: the answers
+// are saved, the project keeps its own, and the alert and the log say what they
+// gave. Accept, pressed by the owner, does change them.
+test("questionnaire: a booked project keeps its date and package; the alert and the log say what the answers gave, and Accept changes them", async ({
+  request,
+  adminRequest,
+  keyless,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.slow();
+  const lines = [
+    "They wrote June 14, 2027 for the date. The project still says June 12, 2027.",
+    "They wrote Essentials for the package. The project still says Premium.",
+  ];
+  const own = { event_date: "2027-06-12", package: "Premium" };
+  const answers = { eventDate: "2027-06-14", partnerFullName: "Sam Rivera", guestCount: "95", package: "Essentials" };
+  const p = await newProject(adminRequest, "Questionnaire kept", { serviceType: "portraiture" });
+  await patchProject(p.id, { ...own, status: "booked", guest_count: 80 });
+  const alertLines = async () => String((await lastAlert(fakes))?.body?.text).split("\n").filter(Boolean);
+  const confirmations = async () => JSON.stringify(sendsTo(await fakes.calls("resend"), p.email));
+
+  // Through the link: saved whole, the guest count still theirs to give.
+  const keyed = await submit(request, portraiture(p.email, p.id, { key: formKeyFor(p.id), answers }));
+  expect(await keyed.json()).toEqual({ ok: true, attachedToProject: true });
+  expect(await readProject(p.id, "event_date, package, guest_count, status")).toEqual({
+    ...own,
+    guest_count: 95,
+    status: "planning",
+  });
+  expect(await answersOn(p.id)).toMatchObject(answers);
+  const told = await alertLines();
+  for (const line of lines) expect(told.filter((l) => l === line), line).toHaveLength(1);
+  expect(String((await lastAlert(fakes))?.body?.html)).toContain(lines[0]);
+  // A date it kept isn't one it was given, so nothing is said of who's on it.
+  expect(told.filter((l) => l.startsWith("This date:"))).toEqual([]);
+  expect(await notesOf(p.id)).toContain(`Not changed by the questionnaire. ${lines.join(" ")}`);
+  expect(await confirmations()).not.toContain("The project still says");
+
+  // Without it, held: the lines come right after the held one.
+  const other = { ...answers, vibe: "E2E another vibe" };
+  expect(await (await submit(keyless, portraiture(p.email, p.id, { answers: other }))).json()).toEqual(NEUTRAL);
+  expect((await alertLines()).slice(0, 3)).toEqual([HELD_LINE, ...lines]);
+  const held = await heldSet(p.id);
+
+  // Their stored answers give that date already, so Accept leaves the
+  // project's; a set that gives another moves it, and the log says what it was.
+  const accept = (at: unknown) => adminRequest.post(HELD_ROUTE, { data: { id: p.id, action: "accept", at } });
+  expect((await accept(held.questionnaire_pending_at)).status()).toBe(200);
+  expect(await readProject(p.id, "event_date, package")).toEqual(own);
+  await submit(keyless, portraiture(p.email, p.id, { answers: { ...other, eventDate: "2027-06-20" } }));
+  expect((await accept((await heldSet(p.id)).questionnaire_pending_at)).status()).toBe(200);
+  expect(await readProject(p.id, "event_date, package")).toEqual({ ...own, event_date: "2027-06-20" });
+  const notes = await notesOf(p.id);
+  expect(notes.at(-2)).toBe("Changed by the accepted answers. Date was June 12, 2027 on the project, now June 20, 2027.");
+  expect(notes.at(-1)).toMatch(/^Answers held on .+ accepted\.$/);
+});
+
+// The date a form gave the project may be someone else's already.
+test("questionnaire: answers that give the project its date say in the alert who else is on it, and nowhere else", async ({
+  request,
+  adminRequest,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.slow();
+  const day = freeDay();
+  const label = `E2E Taken day ${Date.now()}`;
+  const booked = await newProject(adminRequest, "Questionnaire taken day", { eventDate: day });
+  await patchProject(booked.id, { status: "contract-signed", project_name: label });
+  const lead = await newProject(adminRequest, "Questionnaire takes a day", { serviceType: "portraiture" });
+  const send = (more: Record<string, string>) =>
+    submit(request, portraiture(lead.email, lead.id, { key: formKeyFor(lead.id), answers: { eventDate: day, ...more } }));
+
+  expect((await send({})).status()).toBe(200);
+  expect((await readProject(lead.id, "event_date")).event_date).toBe(day);
+  const alert = await lastAlert(fakes);
+  const line = String(alert?.body?.text).split("\n").find((l) => l.startsWith("This date: "));
+  expect(line).toContain(`Booked: ${label}`);
+  expect(String(alert?.body?.html)).toContain(label);
+  const toOthers = [
+    ...(await fakes.calls("resend")).filter((c) => !toOf(c).includes(OWNER)),
+    ...(await fakes.calls("twilio")),
+  ];
+  expect(sendsTo(toOthers, lead.email).length).toBeGreaterThan(0);
+  expect(JSON.stringify(toOthers)).not.toContain(label);
+
+  // The same date again isn't given now.
+  expect((await send({ vibe: "Urban / street" })).status()).toBe(200);
+  expect(String((await lastAlert(fakes))?.body?.text)).not.toContain("This date:");
 });
 
 // The answers are saved before the owner's alert goes, so the alert links to
@@ -1066,7 +1160,11 @@ test.describe("answers without the link onto a project with none", () => {
     expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
     const alert = await lastAlert(fakes);
     expect(String(alert?.body?.subject)).toMatch(/^New questionnaire: /);
-    expect(String(alert?.body?.text).split("\n")[0]).toBe(FILLED_LINE);
+    // The package was empty, so it's filled; the date it had stays.
+    expect(String(alert?.body?.text).split("\n").filter(Boolean).slice(0, 2)).toEqual([
+      FILLED_LINE,
+      "They wrote October 10, 2027 for the date. The project still says September 9, 2027.",
+    ]);
   });
 
   test("questionnaire: two keyless sets at once on a project with no answers: one fills it, the other is held", async ({

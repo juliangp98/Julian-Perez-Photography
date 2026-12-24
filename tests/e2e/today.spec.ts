@@ -55,6 +55,28 @@ test("a follow-up that's due shows, and one later doesn't", () => {
   expect(one({ followUpAt: "2026-11-26" })).toEqual([]);
 });
 
+test("a follow-up that's settled, or waits behind their message, has no row, and one counted again carries the stored day", () => {
+  const quote = { status: "proposal-sent", followUpAt: "2026-11-20", followUpNote: "Follow up on the quote" };
+  expect(one({ ...quote, status: "booked" })).toEqual([]);
+  expect(one({ ...quote, lastInAt: "2026-11-23T15:00:00Z" }).map((r) => r.rule)).toEqual(["reply"]);
+  // They wrote on the 16th and he answered on the 17th: due six days from
+  // then, while a change is still checked against the day that's stored.
+  const again = { ...quote, lastInAt: "2026-11-16T15:00:00Z", lastOutAt: "2026-11-17T15:00:00Z" };
+  expect(one(again)).toMatchObject([
+    {
+      rule: "follow-up",
+      key: "follow-up:2026-11-23",
+      reason: "Follow up on the quote (due November 23, 2026)",
+      due: "2026-11-23",
+      followUp: { at: "2026-11-20", note: "Follow up on the quote" },
+    },
+  ]);
+  // One in his own words is never moved or hidden.
+  expect(one({ ...again, status: "booked", followUpNote: "Call about the album" })).toMatchObject([
+    { due: "2026-11-20", followUp: { at: "2026-11-20", note: "Call about the album" } },
+  ]);
+});
+
 test("a client who wrote last shows until answered", () => {
   const rows = one({ status: "proposal-sent", clientName: "Avery Example", lastInAt: "2026-11-23T15:00:00Z", lastOutAt: "2026-11-20T15:00:00Z" });
   expect(rows).toMatchObject([{ rule: "reply", reason: "Avery wrote 2 days ago, not answered yet" }]);
@@ -819,17 +841,64 @@ test("Today's actions: a follow-up changed since the page loaded is left alone, 
     { dismiss: { key: "hold:2026-11-20", until: "next week" } },
     { followUp: { at: "tomorrow" } },
     { followUp: { at: null, expect: "soon" } },
+    { followUp: { at: null, expect: "2026-11-20", expectNote: "x".repeat(201) } },
   ]) {
     expect((await adminRequest.post("/api/admin/update", { data: { id: "p1", ...bad } })).status(), JSON.stringify(bad)).toBe(400);
   }
 
   const id = await newProject(adminRequest, `expect-${Date.now()}`);
   await patchProject(id, { follow_up_at: "2030-01-10", follow_up_note: "Check in" });
-  const clear = (expect: string) => adminRequest.post("/api/admin/update", { data: { id, followUp: { at: null, expect } } });
+  const clear = (expect: string, expectNote?: string) =>
+    adminRequest.post("/api/admin/update", { data: { id, followUp: { at: null, expect, expectNote } } });
   expect((await clear("2030-01-03")).status()).toBe(409);
+  // The same day with other words is another follow-up.
+  for (const note of ["Call about the album", ""]) expect((await clear("2030-01-10", note)).status(), note).toBe(409);
   expect(await readProject(id, "follow_up_at")).toEqual({ follow_up_at: "2030-01-10" });
+  expect((await clear("2030-01-10", "Check in")).status()).toBe(200);
+  expect(await readProject(id, "follow_up_at")).toEqual({ follow_up_at: null });
+  // One with no note is matched as having none, and a change that names no
+  // note goes by the day alone.
+  await patchProject(id, { follow_up_at: "2030-01-10", follow_up_note: null });
+  expect((await clear("2030-01-10", "Check in")).status()).toBe(409);
+  expect((await clear("2030-01-10", "")).status()).toBe(200);
+  await patchProject(id, { follow_up_at: "2030-01-10", follow_up_note: "Check in" });
   expect((await clear("2030-01-10")).status()).toBe(200);
   expect(await readProject(id, "follow_up_at")).toEqual({ follow_up_at: null });
+});
+
+// A quote's follow-up comes six days after the quote, and is counted again
+// from his answer to them, so the day the board shows isn't the one stored.
+test("a follow-up counted again shows its new day on the board, and is still cleared from there", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const today = studioToday();
+  const stamp = Date.now();
+  const note = "Follow up on the quote";
+  const noon = (days: number) => `${shiftDay(today, { days })}T17:00:00Z`;
+  const again = await newProject(adminRequest, `again-${stamp}`);
+  await patchProject(again, { status: "proposal-sent", follow_up_at: shiftDay(today, { days: -3 }), follow_up_note: note });
+  await addMessage(again, { direction: "in", sentAt: noon(-8) });
+  await addMessage(again, { direction: "out", sentAt: noon(-6) });
+  const settled = await newProject(adminRequest, `settled-${stamp}`);
+  await patchProject(settled, { status: "booked", follow_up_at: shiftDay(today, { days: -3 }), follow_up_note: note });
+
+  await page.goto("/admin/projects");
+  const list = page.getByRole("region", { name: "Today" });
+  const task = (tag: string) =>
+    list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` }).getByRole("listitem").filter({ hasText: note });
+  await expect(task(`again-${stamp}`)).toContainText(`${note} (due today)`);
+  await expect(task(`settled-${stamp}`)).toHaveCount(0);
+  // Their cards read the same rule.
+  const card = (tag: string) => page.locator("main a.block", { hasText: `E2E Today ${tag}` });
+  await expect(card(`again-${stamp}`)).toContainText(`Follow up ${formatHumanDate(today, { month: "short" })}: ${note}`);
+  await expect(card(`settled-${stamp}`)).not.toContainText("Follow up");
+
+  await task(`again-${stamp}`).getByRole("button", { name: "Mark handled" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Marked handled." })).toBeVisible();
+  await expect(task(`again-${stamp}`)).toHaveCount(0);
+  expect(await readProject(again, "follow_up_at, follow_up_note")).toEqual({ follow_up_at: null, follow_up_note: null });
 });
 
 // Only the couple's own writing counts as them writing: mail Julian files from

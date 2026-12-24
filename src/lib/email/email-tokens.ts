@@ -1,4 +1,4 @@
-import { eventMonthYear, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
+import { eventMonthYear, formatEventDate, studioToday } from "@/lib/field-format";
 import { firstName, projectDisplayName, serviceNoun } from "@/lib/project-name";
 import { planningCallFor, projectLinks } from "@/lib/project-links";
 import { formKey } from "@/lib/form-key";
@@ -13,14 +13,16 @@ import { sampleGalleryFor, serviceUrl } from "@/lib/services-data";
 import { emailMoney, moneyTokens } from "@/lib/email/money-tokens";
 import { deliveryAsksReview, deliveryTokens, type Sent } from "@/lib/email/delivery-tokens";
 import { pricesFor } from "@/lib/price-history";
+import { dateLine, holdLine } from "@/lib/email/date-lines";
 import { heldUntil } from "@/lib/email/send-effects";
+import type { DateCheck } from "@/lib/date-check";
 import type { ClientRecordFull } from "@/lib/clients";
 import { QUESTIONNAIRE_LEAD, QUESTIONNAIRE_NUDGE, type EmailToken } from "@/lib/email/email-pipeline";
 import { LINK_TOKENS } from "@/lib/email/link-markers";
 import { outfitLine } from "@/lib/what-to-wear";
-import type { BookingView } from "@/lib/bookings";
+import { bookedOn, type BookingView } from "@/lib/bookings";
 
-// The questionnaire's link marker, as the questionnaire line holds it.
+// The questionnaire's link marker, as a line that asks for it holds it.
 const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 
 // The {{token}} values a pipeline template fills from a project. The compose
@@ -30,9 +32,9 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // hold (moneyTokens in money-tokens.ts); booking terms come from the service
 // (Studio) and site settings. Link tokens hold addresses; the fill turns
 // each into a named link (src/lib/email/link-markers.ts), but for a film's,
-// which the email shows written out (delivery-tokens.ts). The questionnaire
-// line holds the questionnaire's marker in place of its address, so it links
-// like any token.
+// which the email shows written out (delivery-tokens.ts). The two lines that
+// ask for the questionnaire hold its marker in place of its address, so it
+// links like any token.
 //
 // Two sets: the keyed one (the default), whose form links carry the
 // project's key and open filled in with the client's details, for an email
@@ -52,6 +54,9 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // opened for. What each of those makes of the contract, the package and the
 // payment is in money-tokens.ts. A package that is a bundle is quoted at the
 // bundle's price today, whenever the project began.
+//
+// `date` is the check on the project's date (readDateCheck), which decides
+// what the emails say of it and of its hold (date-lines.ts).
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
@@ -60,7 +65,8 @@ export async function emailTokens(
     sent,
     booking,
     pay,
-  }: { keyed?: boolean; sent: Sent; booking?: BookingView | null; pay?: string },
+    date,
+  }: { keyed?: boolean; sent: Sent; booking?: BookingView | null; pay?: string; date: DateCheck },
 ): Promise<Record<EmailToken, string | undefined>> {
   const [settings, catalog, portfolios, bundles] = await Promise.all([
     getSiteSettings(),
@@ -79,8 +85,11 @@ export async function emailTokens(
   const quotesBundle = !!bundleNamed(money.quotesBooking ? money.money?.packageName : record.package);
   const retainerPercent = quotesBundle ? BUNDLE_RETAINER_PERCENT : service?.retainerPercent;
   // Only a hold that's running: the one a template would start depends on the
-  // template (holdUntilFor in send-effects.ts), so Compose and the drafter add it.
+  // template (holdUntilFor in send-effects.ts), so Compose and the drafter fill
+  // the line again with that one.
   const hold = heldUntil(record, undefined, today);
+  // The questionnaire has a link only for a service with a form.
+  const asks = questionnaireOutstanding(record, { today, hasQuestionnaire: !!links.questionnaireUrl });
   // Whether the service's page shows prices this project doesn't have.
   const repriced = [...(service?.packages ?? []), ...(service?.addOns ?? [])].some((item) => item.priceYear);
   return {
@@ -118,13 +127,20 @@ export async function emailTokens(
       retainerPercent,
     }),
     // Booking terms: a gallery of the work (Studio's sample gallery, else the
-    // service's portfolio page), the retainer, and the date hold that's running.
+    // service's portfolio page), the retainer, whether the date is open, and
+    // what's true of its hold.
     sampleGalleryUrl: sampleGalleryFor(service, portfolios),
     // The service's own page, where its packages and prices are. Not for a
     // project that keeps earlier ones, which would then be quoted both.
     packagesUrl: service && !service.hidden && !repriced ? serviceUrl(service.slug) : undefined,
     retainerPercent: retainerPercent != null ? String(retainerPercent) : undefined,
-    holdUntil: hold ? formatHumanDate(hold.until) : undefined,
+    dateLine: dateLine({ check: date }, hold?.until),
+    holdLine: holdLine({
+      check: date,
+      holdUntil: record.holdUntil,
+      booked: bookedOn(record, booking, today),
+      today,
+    }),
     // How this client is paying, and the how-to-pay line for that method
     // while the email has a payment to name (an optional line otherwise left
     // out).
@@ -138,12 +154,16 @@ export async function emailTokens(
     // alone after the colon and reads as the questionnaire's words, so the
     // sentence never names it too.
     questionnaireNudge:
-      links.questionnaireUrl &&
-      questionnaireOutstanding(record, { today, hasQuestionnaire: true })
+      asks
         ? `${QUESTIONNAIRE_NUDGE[keyed ? "keyed" : "bare"]} ${QUESTIONNAIRE_MARKER}`
         : undefined,
-    // What the questionnaire templates say before its link.
+    // What the questionnaire reminder says before its link, and the kickoff's
+    // whole line, whose paragraph goes once there's nothing to ask for.
     questionnaireLead: QUESTIONNAIRE_LEAD[keyed ? "keyed" : "bare"],
+    questionnaireAsk:
+      asks
+        ? `${QUESTIONNAIRE_LEAD[keyed ? "keyed" : "bare"]} ${QUESTIONNAIRE_MARKER}`
+        : undefined,
     // The call that plans the shoot: the timeline call for a wedding or its
     // film, the planning call otherwise.
     planningCallUrl: planningCallFor(record.serviceType, settings.calls).url || undefined,

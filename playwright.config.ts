@@ -120,6 +120,8 @@ export default defineConfig({
         TWILIO_PHONE_FROM: "+15555550100",
         TWILIO_BASE_URL: FAKE_URL,
         INQUIRY_SMS_TO: "+15555550199",
+        // The call sheet's number for a second photographer, made up.
+        DAY_OF_PHONE: "703-555-0123",
         // The store id "store" pins the site's Blob host to the private
         // store.private.blob.vercel-storage.com; file reads go to the
         // stand-in's /blob/object/ too. No retries, so a refused call answers

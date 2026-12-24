@@ -4,25 +4,29 @@
 // route applies the plan once the email has gone. On a booking's session, a
 // follow-up after the event (the review request's anniversary email) is the
 // booking's: planned from its last date, and it clears the one another
-// session holds (applySendEffects in apply-send.ts). On a booking with its
+// session holds (applySendEffects in apply-send.ts); the anniversary email
+// itself clears it from whichever session holds it. On a booking with its
 // own contract or retainer, the booking welcome also moves the other
 // sessions that read them and are still at Booked, and the short welcome to
 // a session added later moves that session once they cover it. A delivery's
 // email moves the project to Delivered once nothing it owes is missing, and
 // to Editing at most until then (stageAfter in src/lib/deliveries.ts).
+//
+// A new date hold starts only on a date that is one day and that nobody else
+// has (dateCheck in src/lib/date-check.ts); one the check couldn't read
+// starts as if it were free.
 
-import { EMAIL_TEMPLATES, type EmailTemplate } from "./email-pipeline";
-import {
-  CLIENT_STATUS_TERMINAL,
-  statusRank,
-  type ClientStatus,
-} from "../client-status";
+import type { EmailTemplate } from "./email-pipeline";
+import { statusRank, type ClientStatus } from "../client-status";
+import type { DateCheck } from "../date-check";
 import { deliveryOf, stageAfter, type DeliveryKind, type DeliveryProject } from "../deliveries";
-import { formatHumanDate, listOf, shiftDay } from "../field-format";
+import { eventDay, formatHumanDate, listOf, shiftDay, studioToday } from "../field-format";
+import { earlierFollowUps, followUpState, ownFollowUp } from "../follow-up";
 import { statusTitle } from "../labels";
 import {
   bookingAnniversary,
   bookingPaper,
+  bookingTodayOn,
   holdsAnniversary,
   openLead,
   sameBooking,
@@ -31,6 +35,7 @@ import {
   type BookingView,
 } from "../bookings";
 import { sessionName, sessionNames } from "../project-name";
+import { isClosed, runningHold } from "../project-state";
 
 // The parts of a project the rules read: with what it owes and has out, for a
 // delivery's email.
@@ -40,29 +45,18 @@ export type SendEffectsProject = DeliveryProject & {
   holdUntil?: string;
   followUpAt?: string;
   followUpNote?: string;
+  statusHistory?: { status?: string; changedAt?: string; kind?: string; from?: string }[];
 };
 
-// The follow-up the call summary's first save sets, and the note it set
-// before, which a project may still hold.
-export const RECAP_FOLLOW_UP_NOTE = "Send the recap, or the contract and invoice";
-const FORMER_RECAP_FOLLOW_UP_NOTE = "Send the recap and proposal";
-
-// The notes of the follow-ups the pipeline set before a status: the call
-// summary's, and those of templates for an earlier stage, each in its words
-// now and before (`formerly`). A template that settles them can tell them
-// from one set by hand, or by a later stage.
-export function earlierFollowUps(before: ClientStatus): Set<string> {
-  const rank = statusRank(before);
-  return new Set([
-    RECAP_FOLLOW_UP_NOTE,
-    FORMER_RECAP_FOLLOW_UP_NOTE,
-    ...EMAIL_TEMPLATES.flatMap((t) => {
-      const r = statusRank(t.stage);
-      if (!t.followUp || r < 0 || r >= rank) return [];
-      return [t.followUp.note, ...(t.formerly?.note ? [t.formerly.note] : [])];
-    }),
-  ]);
-}
+// Where a project stands, for whether a follow-up set now would be settled
+// already. Not what they wrote or answered, which the email itself follows.
+// `contractIn` is whether its booking's contract books it.
+const stands = ({ status, statusHistory, documents }: SendEffectsProject, contractIn?: boolean) => ({
+  status,
+  statusHistory,
+  documents,
+  booking: { contractIn },
+});
 
 export type SendEffectsPlan = {
   // Move the project forward to this status.
@@ -71,12 +65,17 @@ export type SendEffectsPlan = {
   closeAs?: ClientStatus;
   // Set the next follow-up.
   followUp?: { at: string; note: string };
-  // Clear the follow-up an earlier stage set.
+  // The follow-up in Julian's own words that one replaces.
+  replaces?: { at: string; note: string };
+  // Clear the follow-up it settles: one an earlier stage set, or the
+  // anniversary email's own.
   clearFollowUp?: boolean;
   // Start a date hold running to this day.
   hold?: string;
+  // It would have started one, but someone else has the date.
+  noHold?: true;
   // The other sessions of the booking whose anniversary email the follow-up
-  // replaces, by name: set only when it sets one.
+  // replaces, or that the anniversary email itself settles, by name.
   clearsAnniversaryOn?: string[];
   // The booking's other sessions the welcome moves to Contract signed too, by
   // name, and the leads sharing its contract and retainer that stay where
@@ -97,8 +96,11 @@ const CONFIRMED: ClientStatus = "contract-signed";
 // sessions); the other sessions of the same booking holding the anniversary
 // email, by name; and, when this session reads the booking's own contract and
 // retainer (bookingPaper), whether they cover it, the others still at Booked
-// that the booking welcome moves, by name, and the open leads that stay.
+// that the booking welcome moves, by name, and the open leads that stay. Also
+// whether its contract books this session while it's still a lead
+// (bookingTodayOn).
 export type SendEffectsBooking = {
+  contractIn?: true;
   anniversaryFrom?: string;
   others: string[];
   covered?: boolean;
@@ -109,7 +111,11 @@ export type SendEffectsBooking = {
 // The booking's part of a send on one of its sessions (planSendEffects'
 // `booking`), worked out within the same booking (sameBooking), with the
 // sessions named as the booking names them (sessionNames).
-export function sendEffectsBooking(session: BookingSession, view: BookingView): SendEffectsBooking {
+export function sendEffectsBooking(
+  session: BookingSession,
+  view: BookingView,
+  today: string = studioToday(),
+): SendEffectsBooking {
   const members = sameBooking(session, view.sessions);
   const names = sessionNames(view.sessions);
   const nameOf = (s: BookingSession) => names.get(s.id) ?? sessionName(s);
@@ -117,6 +123,7 @@ export function sendEffectsBooking(session: BookingSession, view: BookingView): 
   const paper = bookingPaper(session, view);
   const confirms = welcomeMoves(session, view);
   return {
+    ...(bookingTodayOn(view.booking, view.sessions, today).get(session.id)?.contractIn ? { contractIn: true } : {}),
     anniversaryFrom: bookingAnniversary(members),
     others: others.filter(holdsAnniversary).map(nameOf),
     ...(paper
@@ -131,9 +138,6 @@ export function sendEffectsBooking(session: BookingSession, view: BookingView): 
   };
 }
 
-const isClosed = (status?: string) =>
-  CLIENT_STATUS_TERMINAL.includes(status as ClientStatus);
-
 // The day a project's date is held until: the hold that's running (today or
 // later), or the one a quote sent today would start (today plus the
 // service's hold days). A hold only applies before the date is being reserved,
@@ -145,9 +149,8 @@ export function heldUntil(
 ): { until: string; running: boolean } | undefined {
   if (isClosed(project.status)) return undefined;
   if (statusRank(project.status) >= statusRank("booked")) return undefined;
-  if (project.holdUntil && project.holdUntil >= today) {
-    return { until: project.holdUntil, running: true };
-  }
+  const running = runningHold(project, today);
+  if (running) return { until: running, running: true };
   if (holdDays && holdDays > 0) {
     return { until: shiftDay(today, { days: holdDays }), running: false };
   }
@@ -155,15 +158,15 @@ export function heldUntil(
 }
 
 // The hold an email from `template` names: the one running, or the one sending
-// it would start. A template that doesn't hold the date names only a running
-// hold.
+// it would start (none on a date `date` says is taken). A template that
+// doesn't hold the date names only a running hold.
 export function holdUntilFor(
   template: EmailTemplate,
   project: SendEffectsProject,
-  { today, holdDays }: { today: string; holdDays?: number },
+  { today, holdDays, date }: { today: string; holdDays?: number; date?: DateCheck },
 ): string | undefined {
   const running = heldUntil(project, undefined, today);
-  return running?.until ?? planSendEffects(template, project, { today, holdDays }).hold;
+  return running?.until ?? planSendEffects(template, project, { today, holdDays, date }).hold;
 }
 
 // What sending `template` on `project` today does. `today` is the studio's
@@ -172,7 +175,10 @@ export function holdUntilFor(
 // the deliveries whose email has gone already (emailedDeliveries), the one
 // being sent counting either way, or "unread" when that couldn't be read:
 // how far a delivery's email moves the project isn't known then, so the
-// status is left alone.
+// status is left alone; `date` the check on the project's date; and
+// `asksQuestionnaire` whether there's a questionnaire to ask for
+// (questionnaireOutstanding in src/lib/next-step.ts), without which no
+// follow-up waits for one.
 export function planSendEffects(
   template: EmailTemplate,
   project: SendEffectsProject,
@@ -181,7 +187,16 @@ export function planSendEffects(
     holdDays,
     booking,
     emailed,
-  }: { today: string; holdDays?: number; booking?: SendEffectsBooking; emailed?: readonly DeliveryKind[] | "unread" },
+    date,
+    asksQuestionnaire = true,
+  }: {
+    today: string;
+    holdDays?: number;
+    booking?: SendEffectsBooking;
+    emailed?: readonly DeliveryKind[] | "unread";
+    date?: DateCheck;
+    asksQuestionnaire?: boolean;
+  },
 ): SendEffectsPlan {
   const plan: SendEffectsPlan = {};
 
@@ -198,22 +213,32 @@ export function planSendEffects(
   if (template.confirmsCovered && booking?.covered && project.status === "booked") plan.advanceTo = CONFIRMED;
 
   // A running hold is left as it is; a new one starts only when the service
-  // has hold days.
-  if (template.holdsDate) {
+  // has hold days, on a date that is one day and isn't someone else's.
+  if (template.holdsDate && eventDay(project.eventDate)) {
     const hold = heldUntil(project, holdDays, today);
-    if (hold && !hold.running) plan.hold = hold.until;
+    if (hold && !hold.running) {
+      if (date?.blocks) plan.noHold = true;
+      else plan.hold = hold.until;
+    }
   }
 
   // A follow-up that would land in the past (an anniversary of a long-ago
-  // event, say) isn't set. On a booking, a follow-up after the event counts
-  // from the booking's last date, so with no dated session none is set, and
-  // the anniversary email another session holds is cleared for it.
+  // event, say) isn't set, nor one that waits for a questionnaire nobody was
+  // asked for, nor one the project is already past (a quote's once they're
+  // booked, an agreement's once it's signed), so the one there stays. On a
+  // booking, a follow-up after the event counts from the
+  // booking's last date, so with no dated session none is set, and the
+  // anniversary email another session holds is cleared for it.
   const f = template.followUp;
-  if (f) {
-    const event = booking ? (booking.anniversaryFrom ?? "") : (project.eventDate ?? "");
+  if (f && (asksQuestionnaire || f.waitsFor !== "questionnaire")) {
+    const event = booking ? (booking.anniversaryFrom ?? "") : eventDay(project.eventDate);
     const at = "days" in f ? shiftDay(today, { days: f.days }) : shiftDay(event, { months: f.monthsAfterEvent });
-    if (at && at >= today) {
+    const past = followUpState({ ...stands(project, booking?.contractIn), followUpAt: at, followUpNote: f.note }, today)?.quiet;
+    if (at && at >= today && !past) {
       plan.followUp = { at, note: f.note };
+      if (project.followUpAt && ownFollowUp(project)) {
+        plan.replaces = { at: project.followUpAt, note: project.followUpNote?.trim() ?? "" };
+      }
       if (booking && "monthsAfterEvent" in f && booking.others.length) plan.clearsAnniversaryOn = booking.others;
     }
   }
@@ -226,6 +251,13 @@ export function planSendEffects(
     earlierFollowUps(settles).has(project.followUpNote ?? "")
   ) {
     plan.clearFollowUp = true;
+  }
+
+  // The anniversary email settles the follow-up that planned it, on whichever
+  // of the booking's sessions holds it.
+  if (template.settlesAnniversary) {
+    if (project.followUpAt && holdsAnniversary(project)) plan.clearFollowUp = true;
+    if (booking?.others.length) plan.clearsAnniversaryOn = booking.others;
   }
 
   if (template.confirmsBooking) {
@@ -249,16 +281,19 @@ export function planEffectsLine(plan?: SendEffectsPlan): string {
   }
   if (plan.clearFollowUp) parts.push("clears the follow-up it settles");
   const line = parts.length ? `Sending this ${listOf(parts)}.` : "";
-  const clears = plan.followUp && plan.clearsAnniversaryOn?.length ? plan.clearsAnniversaryOn : [];
+  const clears = plan.clearsAnniversaryOn?.length ? `clears the anniversary email on ${listOf(plan.clearsAnniversaryOn)}` : "";
+  const own = plan.replaces;
   const moves = plan.alsoMoves?.length ? `${listOf(plan.alsoMoves)} to ${statusTitle(CONFIRMED)}` : "";
   return [
     line,
-    clears.length ? `It clears the anniversary email on ${listOf(clears)}.` : "",
+    own && `It replaces your own follow-up for ${formatHumanDate(own.at)}${own.note ? ` (“${own.note}”)` : ""}.`,
+    clears && `${line ? "It" : "Sending this"} ${clears}.`,
     moves && (line ? `It moves ${moves} too.` : `Sending this moves ${moves}.`),
     ...(plan.staysBehind ?? []).map(
       (s) =>
         `${s.name} ${s.status ? `stays at ${statusTitle(s.status)}` : "has no status yet"}. Set it to Booked first if this covers it.`,
     ),
+    plan.noHold && "It starts no date hold, since the date is taken.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -276,6 +311,12 @@ export function anniversaryClearedLine(names?: string[]): string {
   return names?.length ? `Anniversary email cleared on ${listOf(names)}.` : "";
 }
 
+// That a send started no date hold because someone else has the date, in a
+// line after what it moved (Compose's sent line, Already sent's).
+export function noHoldLine(noHold?: boolean): string {
+  return noHold ? "No date hold started, since the date is taken." : "";
+}
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // What sending a template does to any project, in a line, by the same rules
@@ -288,7 +329,14 @@ export function templateEffectsLine(
   t: Partial<Pick<EmailTemplate, "id">> &
     Pick<
       EmailTemplate,
-      "advancesTo" | "closesAs" | "followUp" | "holdsDate" | "settlesFollowUp" | "confirmsBooking" | "confirmsCovered"
+      | "advancesTo"
+      | "closesAs"
+      | "followUp"
+      | "holdsDate"
+      | "settlesFollowUp"
+      | "settlesAnniversary"
+      | "confirmsBooking"
+      | "confirmsCovered"
     >,
 ): string {
   if (t.closesAs) {
@@ -302,19 +350,20 @@ export function templateEffectsLine(
     const once = t.id && deliveryOf(t.id) ? ", once everything it owes is out" : "";
     parts.push(`moves the project forward to ${statusTitle(t.advancesTo)}${once}`);
   }
-  if (t.holdsDate) parts.push("holds the date for the service's hold days");
+  if (t.holdsDate) parts.push("holds the date for the service's hold days unless it's taken");
   const f = t.followUp;
   if (f) {
-    parts.push(
+    const when =
       "days" in f
-        ? `sets a follow-up ${plural(f.days, "day")} later (“${f.note}”)`
-        : `sets a follow-up for ${plural(f.monthsAfterEvent, "month")} after the event, if that's still ahead (“${f.note}”)`,
-    );
+        ? `${plural(f.days, "day")} later${f.waitsFor === "questionnaire" ? ", if the questionnaire is still to come" : ""}`
+        : `for ${plural(f.monthsAfterEvent, "month")} after the event, if that's still ahead`;
+    parts.push(`sets a follow-up ${when} (“${f.note}”), replacing any already set`);
   }
   // A send that sets a follow-up replaces the old one instead.
   if (t.settlesFollowUp && t.advancesTo && !f) {
     parts.push("clears a follow-up an earlier stage set (not one you set yourself)");
   }
+  if (t.settlesAnniversary) parts.push("clears the anniversary follow-up, on whichever of a booking's sessions has it");
   const line = parts.length ? `Sending this ${listOf(parts)}.` : "Sending this leaves the project as it is.";
   return t.confirmsBooking
     ? `${line} On a booking with its own contract or retainer, the other sessions still at Booked move too.`

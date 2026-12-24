@@ -18,6 +18,11 @@
 // email it clears on another, the sessions a booking welcome moves with it
 // and the leads that stay) and confirms what moved once it has gone. A
 // template for a booking's sessions alone is listed only on one.
+// Right above Send it warns when the email speaks of a date someone else has
+// (dateWarning in src/lib/email/date-lines.ts, read against the words in the
+// box as they are), with who has it, and when there's no questionnaire to be
+// reminded of. The server checks the date again as it sends, and a quote it
+// refuses names the projects on the date.
 // One conversation per project: once the thread has a subject, the email goes
 // as "Re: <thread subject>" (shown read-only) unless the New subject switch is
 // on, when it goes under the template's or a typed subject and starts a new
@@ -40,7 +45,8 @@
 // A Reply on the thread asks for the body through the bar's count
 // (useReplyAsk), which the field answers once its editor has mounted.
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import Select from "@/components/ui/fields/Select";
 import { useRouter } from "next/navigation";
 import {
@@ -55,15 +61,19 @@ import { formatHumanDate, listOf } from "@/lib/field-format";
 import {
   alsoMovedLine,
   anniversaryClearedLine,
+  noHoldLine,
   notMovedLine,
   planEffectsLine,
   type SendEffectsPlan,
 } from "@/lib/email/send-effects";
+import { dateLine, dateWarning } from "@/lib/email/date-lines";
+import type { DateCheck } from "@/lib/date-check";
 import { inputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import { composeDraft, handoffPay } from "@/components/admin/compose-draft";
 import { COMPOSE_BODY_ID, useReplyAsk } from "@/components/admin/ComposeBar";
+import { ClashLinks } from "@/components/admin/ThisDate";
 import { parseRich, sameRich, serializeRich, textOf, textToHtml, unfilledParts } from "@/lib/rich-text";
 import {
   linkRegistry,
@@ -138,6 +148,8 @@ export default function ComposeEmail({
   savedCc = [],
   photographers = [],
   sendPlans = {},
+  date,
+  reminderNote,
   hasEmail,
   aiEnabled = false,
   initialTemplateId,
@@ -173,6 +185,11 @@ export default function ComposeEmail({
   photographers?: string[];
   // What sending each template would do to this project, by template id.
   sendPlans?: Record<string, SendEffectsPlan>;
+  // Who else is on the project's date (readDateCheck).
+  date: DateCheck;
+  // Why there's nothing to remind them of, when the questionnaire is in or
+  // the service has none.
+  reminderNote?: string;
   hasEmail: boolean;
   // When true, an "Draft with AI" affordance is offered; otherwise the panel is
   // the static template picker. Mirrors the server's AI configuration.
@@ -191,11 +208,12 @@ export default function ComposeEmail({
 }) {
   const router = useRouter();
   // The tokens for one template, from the set the chips call for: the
-  // project's, plus the hold this template would start when none is running.
+  // project's, with the hold this template would start in its line about the
+  // date when none is running.
   const tokensFor = (t: EmailTemplate, copied: boolean) => {
     const set = copied ? unkeyedContext : context;
     const hold = sendPlans[t.id]?.hold;
-    return set.holdUntil || !hold ? set : { ...set, holdUntil: formatHumanDate(hold) };
+    return hold ? { ...set, dateLine: dateLine({ check: date }, hold) } : set;
   };
   // A template as it opens for this project: its subject, and its body as
   // HTML. Each link token fills as a marker that becomes a named link, and
@@ -251,6 +269,8 @@ export default function ComposeEmail({
   const [touched, setTouched] = useState(!!kept);
   const [status, setStatus] = useState<Status>("idle");
   const [message, setMessage] = useState("");
+  // The projects on the date a refused quote still promised.
+  const [taken, setTaken] = useState<{ id: string; name: string }[]>([]);
   const [sentNote, setSentNote] = useState("");
   const [notMovedNote, setNotMovedNote] = useState("");
   // One key per version of the message: a retry or double click of the same
@@ -352,6 +372,7 @@ export default function ComposeEmail({
     if (status === "drafting") return;
     setStatus("drafting");
     setMessage("");
+    setTaken([]);
     try {
       const res = await fetch("/api/admin/draft-email", {
         method: "POST",
@@ -400,6 +421,7 @@ export default function ComposeEmail({
 
   async function send() {
     if ((ownSubject && !subject.trim()) || !bodyText.trim() || status === "sending") return;
+    setTaken([]);
     // Anything still in brackets (an unfilled token, a template's prompt, a
     // placeholder the AI left, a link that didn't resolve) is filled in
     // before it goes, read from the body's text as the server reads it. The
@@ -449,6 +471,12 @@ export default function ComposeEmail({
       if (!res.ok) {
         setMessage(json.error || "Couldn't send. Try again.");
         setStatus("error");
+        // Someone took the date since the page was drawn, or he sent it
+        // anyway: the page's own lines about the date catch up.
+        if (Array.isArray(json.taken) && json.taken.length) {
+          setTaken(json.taken);
+          router.refresh();
+        }
         return;
       }
       if (!json.sent) {
@@ -456,7 +484,7 @@ export default function ComposeEmail({
         setStatus("error");
         return;
       }
-      setSentNote(movedLine(json.moved));
+      setSentNote([movedLine(json.moved), noHoldLine(json.noHold)].filter(Boolean).join(" "));
       setNotMovedNote(notMovedLine("The email went", json.notMoved));
       const ccSent: string[] = Array.isArray(json.cc) ? json.cc : [];
       if (typeof json.names === "string" && json.names) {
@@ -490,6 +518,8 @@ export default function ComposeEmail({
   }
 
   const effects = templateId ? planEffectsLine(sendPlans[templateId]) : "";
+  const dateNote = dateWarning(date, templateId || undefined, bodyText);
+  const nothingToRemind = templateId === "questionnaire-reminder" ? reminderNote : undefined;
   // What Copy puts on the clipboard as HTML: the subject as a paragraph, then
   // the body, so a paste into a mail client keeps the named links.
   const copyHtml = serializeRich([{ type: "p", children: [{ type: "text", text: `Subject: ${shownSubject}` }] }, ...nodes]);
@@ -672,6 +702,22 @@ export default function ComposeEmail({
           get a copy, and it joins the thread.
         </p>
         {effects && <p className="text-xs text-muted">{effects}</p>}
+        {(dateNote || nothingToRemind) && (
+          <ul aria-label="Before you send" className="space-y-1 text-xs text-muted">
+            {dateNote && (
+              <li>
+                {dateNote.text}
+                {dateNote.list && (
+                  <>
+                    {" "}
+                    <ClashLinks on={date.on} />.
+                  </>
+                )}
+              </li>
+            )}
+            {nothingToRemind && <li>{nothingToRemind}</li>}
+          </ul>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <Button
             onClick={send}
@@ -692,6 +738,20 @@ export default function ComposeEmail({
             ok={sentLine}
             error={message || "Something went wrong. Try again."}
           />
+          {status === "error" && taken.length > 0 && (
+            <p className="basis-full text-xs text-muted">
+              On this date:{" "}
+              {taken.map((p, i) => (
+                <Fragment key={p.id}>
+                  {i > 0 && "; "}
+                  <Link href={`/admin/projects/${p.id}`} className="underline underline-offset-4 hover:text-accent">
+                    {p.name}
+                  </Link>
+                </Fragment>
+              ))}
+              .
+            </p>
+          )}
           {status === "sent" &&
             keptProblems.map((line) => <FormStatus key={line} state="error" error={line} className="basis-full" />)}
           {status === "sent" && sentAs && (

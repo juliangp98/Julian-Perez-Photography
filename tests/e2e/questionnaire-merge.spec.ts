@@ -1,6 +1,8 @@
 import { test, expect } from "@playwright/test";
 import {
+  apartLines,
   changedAnswers,
+  detailsApart,
   differingAnswers,
   earlierAnswers,
   firstUnanswered,
@@ -362,6 +364,46 @@ test.describe("answers held for review", () => {
 // Every real form, with made-up answers and made-up edits: whatever a visitor
 // does, the submit reads the form the way they saw it, and nothing they left
 // alone is lost.
+// The one comparison of a client's date and package with the project's, read
+// by the guard on a booked project, the alert, the project page, the drafts
+// and the form.
+test.describe("their date and package against the project's", () => {
+  const WEDDING = { eventDate: "2027-06-12", package: "Signature", serviceType: "weddings" };
+  const THEIRS = { eventDate: "2027-06-14", package: "Essentials" };
+
+  test("each that differs has its line, in words", () => {
+    expect(apartLines(detailsApart(THEIRS, WEDDING))).toEqual([
+      "They wrote June 14, 2027 for the date. The project still says June 12, 2027.",
+      "They wrote Essentials for the package. The project still says Signature.",
+    ]);
+    // A date that isn't one day is compared as it's written.
+    expect(apartLines(detailsApart({ eventDate: "2027-10-02" }, { eventDate: "Fall 2027" }))).toEqual([
+      "They wrote October 2, 2027 for the date. The project still says Fall 2027.",
+    ]);
+  });
+
+  test("the same in other words, a blank on either side, and what isn't theirs to say have none", () => {
+    const cases: [string, Answers, Parameters<typeof detailsApart>[1]][] = [
+      ["the same day and name", { eventDate: "June 12, 2027", package: " signature " }, WEDDING],
+      ["no answers", {}, WEDDING],
+      ["blank answers", { eventDate: " ", package: "" }, WEDDING],
+      ["blanks on the project", THEIRS, { serviceType: "weddings", eventDate: null, package: "  " }],
+      ["still deciding", { package: "Still deciding" }, WEDDING],
+      ["a booking's session", { package: "Essentials" }, { ...WEDDING, session: true }],
+      ["a bundle", { package: "Premium" }, { serviceType: "engagements-couples", package: "Proposal + Engagement" }],
+      ["a package from the service it had before", { package: "Essentials" }, { ...WEDDING, serviceType: "newborn" }],
+    ];
+    for (const [name, answers, project] of cases) {
+      const apart = detailsApart(answers, project);
+      if (name.startsWith("a package from")) expect(resolvePackageOptions("newborn"), name).not.toContain("Essentials");
+      expect(apart, name).toEqual([]);
+    }
+    // One that just came was picked for the project as it is.
+    const now = detailsApart({ package: "Essentials" }, { ...WEDDING, serviceType: "newborn" }, { justCame: true });
+    expect(now.map((d) => d.id)).toEqual(["package"]);
+  });
+});
+
 test.describe("on every form, whatever is typed", () => {
   // The same picks on every run.
   function picker(seed: number) {

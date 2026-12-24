@@ -11,7 +11,9 @@
 //   and what's paid so far.
 //
 // A fact that isn't known is said so ("not provided"), so a model never fills
-// the gap itself.
+// the gap itself. Where the client's answers, which a prompt may carry too,
+// name another date or package than the project does, a fact says which is
+// right (rightDetails).
 //
 // Nothing a client wrote or can edit (their names, the project's name, the
 // venue, their messages and answers) can form a link marker ("[[portal]]",
@@ -51,7 +53,9 @@ import { personFor, projectPeople } from "@/lib/project-people";
 import { formatReferral } from "@/lib/referral";
 import { BOOKING_PLANS, sourceLabel, statusTitle } from "@/lib/labels";
 import { CLIENT_STATUS_CLIENT_LABEL, type ClientStatus } from "@/lib/client-status";
+import { snapshotAnswers } from "@/lib/project-files";
 import { buildAnswerDigest } from "@/lib/questionnaire-digest";
+import { detailsApart } from "@/lib/questionnaire-merge";
 import { withoutMarkers } from "@/lib/email/link-markers";
 import { cut } from "@/lib/ai/ai-voice";
 
@@ -179,6 +183,20 @@ function bookingFacts(money: BookingMoney, tier: ContextTier, withPayments: bool
   ].filter((f): f is string => !!f);
 }
 
+// How much of a date as the client typed it goes in a fact.
+const WROTE_FACT_MAX = 100;
+
+// Which date and package are right, where the client's answers and the project
+// name different ones (detailsApart): the project's, whatever its status. A
+// session's package is the owner's to set, so no answer is held against it.
+function rightDetails(record: ClientRecordFull, theirs: (text: string) => string): string[] {
+  const answers = snapshotAnswers(record.questionnaireSnapshot);
+  return detailsApart(answers, { ...record, session: !!record.bundleId }).map(({ id, wrote, says }) => {
+    const wrong = cut(withoutContacts(wrote), WROTE_FACT_MAX);
+    return `The right ${id === "eventDate" ? "date" : "package"} is ${theirs(says)}, not the ${wrong} in their questionnaire answers.`;
+  });
+}
+
 export function projectFacts(
   record: ClientRecordFull,
   tier: ContextTier,
@@ -222,6 +240,7 @@ export function projectFacts(
     `Venue / location: ${venue != null ? theirs(venue) : "not provided"}`,
     record.guestCount != null && `Guest count: ${record.guestCount}`,
     record.package && `Package: ${packageFact(record.package, booking)}`,
+    ...rightDetails(record, theirs),
     withAddOns && addOnsFact(record.addOns),
     tier === "client"
       ? record.status &&

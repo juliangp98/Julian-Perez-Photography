@@ -23,6 +23,7 @@ import {
   stripSubjectPrefixes,
   SUBJECT_PREFIX,
 } from "../../src/lib/email/inbound";
+import { thisDateLine, type DateClash } from "../../src/lib/date-check";
 import { alertsAddress, ownerAddresses, siteFrom, studioAddresses } from "../../src/lib/email/email-helpers";
 import {
   alertFromName,
@@ -768,6 +769,8 @@ test.describe("subjects", () => {
 });
 
 test.describe("quoted alerts", () => {
+  const booked: DateClash = { id: "p1", name: "The Lane wedding", blocks: true, kind: "booked" };
+  const heldFor: DateClash = { id: "p2", name: "Sam's Wedding", blocks: true, kind: "held", first: "Sam", until: "2027-06-01" };
   // The alert and notice lines as the owner's mail carries them.
   const lines = [
     "[Unverified] Avery's address sent this, but Resend couldn't verify it. Replying still goes to Avery at their saved address.",
@@ -794,6 +797,9 @@ test.describe("quoted alerts", () => {
     `Avery answered the note about ${PARTNER}:`,
     `Take ${PARTNER} off first if they shouldn't get your answer.`,
     "Reply to this email and it goes to Avery, Jordan and the Cc list from the studio address, on the thread.",
+    // Who else is on the date, whichever of the two comes first.
+    thisDateLine({ state: "taken", blocks: true, theirs: [], on: [booked, heldFor] })!,
+    thisDateLine({ state: "taken", blocks: true, theirs: [], on: [heldFor, booked] })!,
   ];
 
   test("each alert and notice line is recognised, quoted or re-wrapped", () => {
@@ -816,6 +822,7 @@ test.describe("quoted alerts", () => {
       "To copy the venue, I'll add them on Friday.",
       "Jordan answered the questions about the venue.",
       "The planner wrote on Monday; I'll take them through it.",
+      "This date works for me, and it's held for you until Friday.",
     ]) {
       expect(quotesAlert(text, ALERTS), text).toBe(false);
     }

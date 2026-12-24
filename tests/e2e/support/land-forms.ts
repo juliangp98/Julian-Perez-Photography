@@ -1,6 +1,7 @@
 // Runs the forms' captures and Accept on held answers (src/lib/clients.ts),
 // what a questionnaire opens with (src/lib/form-key.ts) and the surprise check
-// (src/lib/bookings-store.ts) over projects given as JSON, with an in-memory
+// (src/lib/bookings-store.ts), and what the owner's alert and an email draft
+// are told of a project's date, over projects given as JSON, with an in-memory
 // table answering what they ask of the store: a read or a write that fails,
 // and a project that changes at one moment, can't be tried on the test store,
 // and the rest is quicker to try here. Prints each step's answer, how many
@@ -55,7 +56,15 @@ export type Step =
   | { form: "edit"; set: Row }
   // Accept on the set a project holds, onto it or another session. `pdf` is
   // the new plan's, none when it can't be made.
-  | { form: "accept"; id: string; target?: string; pdf?: { label: string; url: string } };
+  | { form: "accept"; id: string; target?: string; pdf?: { label: string; url: string } }
+  // What the held panel says accepting that set changes, there or on another
+  // session (heldChangesOn).
+  | { form: "panel"; id: string; target?: string }
+  // What a form's alert says of the date it gave (formDateLine), its answers
+  // going on the project's thread or, with `straight`, to the client.
+  | { form: "alert"; id: string; date?: string; straight?: boolean }
+  // The project as an email draft is told it (projectFacts).
+  | { form: "facts"; id: string };
 export type LandForms = {
   rows: Row[];
   // The store's first reads of the surprise check that fail.
@@ -64,16 +73,20 @@ export type LandForms = {
   unread?: number;
   // The first writes made only while a project is as it was read that fail.
   unwritten?: number;
-  // The store's functions that always fail, by name.
+  // The store's functions and tables that always fail, by name, and the
+  // tables that never answer.
   broken?: string[];
+  stuck?: string[];
   // What changes on the first project just before each of those writes.
   meanwhile?: Row[];
   // What changes on the first project once a held set is claimed, and the
   // reads of its answers alone that fail after that.
   claimed?: Row;
   unanswered?: number;
-  // The bookings there are: a session's bundle_id names one.
-  bookings?: { id: string; label: string }[];
+  // The bookings there are, by the store's columns (contract_url,
+  // contract_added_at, package_name and payments among them): a session's
+  // bundle_id names one.
+  bookings?: ({ id: string; label: string } & Row)[];
   submits: Step[];
 };
 
@@ -117,6 +130,7 @@ async function main() {
     unread = 0,
     unwritten = 0,
     broken = [],
+    stuck = [],
     meanwhile = [],
     claimed,
     unanswered = 0,
@@ -124,7 +138,13 @@ async function main() {
     submits,
   }: LandForms = JSON.parse(process.argv[2]);
   const reply = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        "content-type": "application/json",
+        ...(Array.isArray(body) ? { "content-range": `0-${body.length}/${body.length}` } : {}),
+      },
+    });
   const down = () => reply({ code: "XX000", message: "down" }, 500);
   let left = failing;
   let unreadLeft = unread;
@@ -140,6 +160,7 @@ async function main() {
     const body = init?.body ? (JSON.parse(String(init.body)) as Row) : {};
     const one = String(new Headers(init?.headers).get("accept")).includes("vnd.pgrst.object");
     if (broken.includes(table ?? "")) return down();
+    if (stuck.includes(table ?? "")) return new Promise<Response>(() => {});
     if (table === "hold_answers") {
       const row = rows.find((r) => r.id === body.p_id)!;
       const replaced = row.questionnaire_pending_pdf ?? null;
@@ -210,7 +231,7 @@ async function main() {
   const clients = await import("../../../src/lib/clients");
   const forms = await import("../../../src/lib/form-key");
   const { answersProblem, postedProblem } = await import("../../../src/lib/form-body");
-  const { surprisesAmong } = await import("../../../src/lib/bookings-store");
+  const { getBooking, surprisesAmong } = await import("../../../src/lib/bookings-store");
   const { bundleById } = await import("../../../src/lib/bundles");
   const { changedAnswers, isBlankAnswer } = await import("../../../src/lib/questionnaire-merge");
   const { postedAnswers } = await import("../../../src/components/forms/questionnaire/saved-answers");
@@ -225,10 +246,7 @@ async function main() {
     if (ids.length) asked.push(ids.length);
     return surprisesAmong(ids, "test");
   };
-  const formOf = (service: string | null, onBooking: boolean) => {
-    const form = getQuestionnaire(service ?? "");
-    return form && onBooking ? forms.bookingSessionForm(form) : form;
-  };
+  const formOf = forms.heldForm;
   const sessionPackage = (id: string) => forms.sessionPackage(id, "test");
   // A step's plan PDF, noted as it's drawn.
   const drawing = (pdf: { label: string; url: string } | undefined) => {
@@ -259,6 +277,7 @@ async function main() {
       drawPlan: drawing(pdf),
       findBooking,
       sessionPackage,
+      contractIn: (project) => forms.bookingContractIn(project, "test"),
       surprises,
     });
   };
@@ -326,6 +345,23 @@ async function main() {
           sessionPackage,
           drawPlan: (_service, read) => draw(read),
         });
+      }
+      case "panel": {
+        const holder = (await clients.getClientFull(step.id))!;
+        const booking = await getBooking(holder.bundleId, "test", { money: "owner" });
+        const sessions = booking ? await clients.listBookingMembers(booking.id) : [];
+        const onto = step.target ? await clients.getClientFull(step.target) : holder;
+        return forms.heldChangesOn(holder, booking && { booking, sessions })(onto!);
+      }
+      case "alert": {
+        const { formDateLine } = await import("../../../src/lib/email/notify");
+        const people = { client: { email: "avery@example.com", name: "Avery Lane" } };
+        const reply = { replyTo: "avery@example.com", via: step.straight ? "client" : "thread", people } as const;
+        return { line: await formDateLine(step.id, step.date, Promise.resolve(reply), "test") };
+      }
+      case "facts": {
+        const { projectFacts } = await import("../../../src/lib/ai/project-context");
+        return projectFacts((await clients.getClientFull(step.id))!, "client");
       }
     }
   };

@@ -1,5 +1,6 @@
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { documentType, LINK_WORDS, linkWordsFor, planningCallWords } from "@/lib/labels";
+import { WEDDING_SERVICES } from "@/lib/deliveries";
 import { studioToday } from "@/lib/field-format";
 import { fileHref, fileKey, isPrivateBlobUrl } from "@/lib/uploads";
 import { SITE_URL } from "@/lib/site-settings-data";
@@ -60,13 +61,11 @@ export function openInvoice<D extends { type?: string; uploadedBy?: string; dueA
 // timeline call for a wedding or its film, the planning call for every other
 // service. The client's next step offers this one, and the questionnaire's
 // thank-you page offers it first.
-const TIMELINE_CALL_SERVICES = new Set(["weddings", "wedding-films"]);
-
 export function planningCallFor<C extends { label: string; url: string }>(
   service: string | undefined,
   calls: { planningCall: C; weddingTimelineCall: C },
 ): C & { kind: "timeline" | "planning" } {
-  return TIMELINE_CALL_SERVICES.has(service ?? "")
+  return WEDDING_SERVICES.has(service ?? "")
     ? { ...calls.weddingTimelineCall, kind: "timeline" }
     : { ...calls.planningCall, kind: "planning" };
 }

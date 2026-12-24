@@ -6,7 +6,9 @@
 // the inquiry, so Julian's answer from Gmail goes on the thread to the
 // project's people, else the client's address; its footer says which
 // (formAlertReply, formAlertFooter). When the form's address had other open
-// projects it could have landed on, the alert names them.
+// projects it could have landed on, the alert names them. When another
+// client's project is on the date they gave, the alert says so too
+// (formDateLine); nothing the client is sent ever does.
 //
 // A submit is trusted on the project it lands on when it posts that
 // project's key beside its id, or the poster is signed in to the portal as
@@ -72,7 +74,14 @@ import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import { formatSubjectDate } from "@/lib/email/email-helpers";
 import { ALERT_SUBJECTS } from "@/lib/email/inbound";
 import { sendEmail } from "@/lib/email/send";
-import { KEYLESS_INQUIRY, alsoOpenLine, formAlertFooter, formAlertReply, ownerAddress } from "@/lib/email/notify";
+import {
+  KEYLESS_INQUIRY,
+  alsoOpenLine,
+  formAlertFooter,
+  formAlertReply,
+  formDateLine,
+  ownerAddress,
+} from "@/lib/email/notify";
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import * as Sentry from "@sentry/nextjs";
 import { sendSms } from "@/lib/sms";
@@ -225,6 +234,8 @@ export const POST = defineRoute({
     // Where an answer to the alert goes, read while the repeat is recorded and
     // the assessment settles. Never throws.
     const replyPromise = formAlertReply(projectId, { name: data.name, email: data.email }, "inquire");
+    // Who else is on the date they gave, checked meanwhile too. Never throws.
+    const datePromise = formDateLine(projectId, data.eventDate, replyPromise, "inquire");
 
     // A repeat inquiry goes on the project's thread, as the client writing.
     // Trusted, it's received, so it shows on the Today list and the drafts
@@ -276,7 +287,7 @@ export const POST = defineRoute({
     }
     const offThread = !!projectId && repeat && !repeatRowId;
 
-    const [triage, reply] = await Promise.all([triagePromise, replyPromise]);
+    const [triage, reply, dateLine] = await Promise.all([triagePromise, replyPromise, datePromise]);
     const footer = formAlertFooter(reply, { assessment: !!triage, held });
     // Saved on the project, so its page shows the assessment without asking
     // again and the draft link needs nothing but the project. Only when the
@@ -313,11 +324,13 @@ export const POST = defineRoute({
     // easier when multiple inquiries for the same service land in a row.
     const subject = `${ALERT_SUBJECTS.inquiry}${serviceName}, ${data.name}${formatSubjectDate(data.eventDate)}${referralLabel ? ` [via: ${referralLabel}]` : ""}`;
     // What the alert opens with, in its HTML and its text: that the repeat is
-    // held or couldn't be put on the thread, and the other open projects the
-    // form's address could have landed on.
-    const notes = [held ? KEYLESS_INQUIRY.held : offThread ? OFF_THREAD_LINE : undefined, alsoOpenLine(others)].filter(
-      (note): note is string => !!note,
-    );
+    // held or couldn't be put on the thread, who else is on the date, and the
+    // other open projects the form's address could have landed on.
+    const notes = [
+      held ? KEYLESS_INQUIRY.held : offThread ? OFF_THREAD_LINE : undefined,
+      dateLine,
+      alsoOpenLine(others),
+    ].filter((note): note is string => !!note);
     const eventDate = formatEventDate(data.eventDate) || data.eventDate;
     // What the assessment picked out that the alert doesn't show already: its
     // rows (the date as posted too), the summary and the reasons. The message

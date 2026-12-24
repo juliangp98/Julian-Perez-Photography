@@ -25,6 +25,8 @@ export type DeliveryKind = (typeof DELIVERIES)[number];
 export const SOLO_HYBRID = "Solo Hybrid";
 // The service whose work is a film.
 export const FILM_SERVICE = "wedding-films";
+// The two services that are a couple's wedding day.
+export const WEDDING_SERVICES: ReadonlySet<string> = new Set(["weddings", FILM_SERVICE]);
 
 // The parts of a project these rules read.
 export type DeliveryProject = {

@@ -87,7 +87,9 @@ export type Fakes = {
     // the default), one made from each email's id (true), or the id given per
     // email id. Resend's get of a sent email has none.
     messageIds?: boolean | Record<string, string | null>;
-    // How long each GET /emails/:id is held before it answers.
+    // How long each send (POST /emails), and each GET /emails/:id, is held
+    // before it answers.
+    emailSendDelayMs?: number;
     emailGetDelayMs?: number;
     // The last_event GET /emails/:id answers per email id, in place of
     // "delivered" (the daily check reads it). Naming it replaces the whole

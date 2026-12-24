@@ -100,7 +100,8 @@ function fresh() {
     // messageIds: the message_id each row of GET /emails names. Off (false),
     // none, as before Resend has it; true, one made from the email's id; an
     // object, the id given for each email id (none for the rest).
-    // emailGetDelayMs: how long each GET /emails/:id is held first.
+    // emailSendDelayMs and emailGetDelayMs: how long each POST /emails, and
+    // each GET /emails/:id, is held first.
     // lastEvents: the last_event GET /emails/:id answers for each email id,
     // in place of "delivered" (the rest answer "delivered"). Like every knob,
     // a script call that names it replaces the whole map.
@@ -114,7 +115,7 @@ function fresh() {
     // emailListFailures: how many upcoming lists (GET /emails) answer 500.
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], aiDelayMs: 0,
-      smsDelayMs: 0, emailFailures: 0,
+      smsDelayMs: 0, emailFailures: 0, emailSendDelayMs: 0,
       blobDeleteFailures: 0, blobHeadFailures: 0, blobReadFailures: 0, blobDelayMs: 0,
       blobListPageSize: 0, blobListFailPage: 0,
       receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
@@ -435,7 +436,8 @@ function completion(body) {
 }
 
 const routes = [
-  ["POST", /^\/emails$/, "resend", (body, headers) => {
+  ["POST", /^\/emails$/, "resend", async (body, headers) => {
+    if (state.script.emailSendDelayMs > 0) await sleep(state.script.emailSendDelayMs);
     if (state.script.emailFailures > 0) {
       state.script.emailFailures--;
       return resendUnavailable();

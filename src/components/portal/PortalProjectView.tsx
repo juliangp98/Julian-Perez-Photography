@@ -22,6 +22,7 @@ import type { ClientRecordSafe, PortalViewer, PortalViewerRole } from "@/lib/cli
 import type { ClientMessage } from "@/lib/messages";
 import type { ProjectPeople } from "@/lib/project-people";
 import { shownLabel, type StageProject } from "@/lib/client-status";
+import type { PhoneLink } from "@/lib/field-format";
 import { projectDisplayName } from "@/lib/project-name";
 import type { ClientStep } from "@/lib/next-step";
 import { threadEvents, threadItems } from "@/lib/thread-events";
@@ -54,8 +55,10 @@ type Props = {
   // The questionnaire (prefilled) or, with no service yet, the inquiry.
   questionnaireUrl?: string;
   inquireUrl?: string;
-  // Who a second photographer calls on the day.
+  // Where a second photographer reaches Julian on the day: his email, and his
+  // number, which only their own page is ever given.
   dayOfContact: string;
+  dayOfPhone?: PhoneLink;
   aiEnabled: boolean;
   // The owner looking at the client's page: read-only, with a banner.
   preview?: boolean;
@@ -76,6 +79,7 @@ export default function PortalProjectView({
   questionnaireUrl,
   inquireUrl,
   dayOfContact,
+  dayOfPhone,
   aiEnabled,
   preview = false,
 }: Props) {
@@ -107,6 +111,7 @@ export default function PortalProjectView({
           questionnaireUrl={questionnaireUrl}
           inquireUrl={inquireUrl}
           dayOfContact={dayOfContact}
+          dayOfPhone={dayOfPhone}
           preview={preview}
           messages={
             !isCollaborator && (

@@ -3,9 +3,13 @@
 // saw the earlier answers; sent from the emailed link, which never shows
 // them; and held answers Julian accepts. Also what the emailed link's form
 // may be told of the earlier answers, which is only which questions they
-// answer and open, by id. Pure, and safe in the browser, so the form decides
-// what it shows by the same rules the submit checks it with.
+// answer and open, by id. And the one comparison of a client's date and
+// package with the project's own (detailsApart), read by everything that says
+// the two differ. Pure, and safe in the browser, so the form decides what it
+// shows by the same rules the submit checks it with.
 
+import { bundleNamed, isOwnPackage } from "./bundles";
+import { formatEventDate } from "./field-format";
 import {
   evaluateShowIf,
   isAnswerEmpty,
@@ -187,12 +191,16 @@ export function keptOpen(q: Form, saved: Answers, details: Details): KeptOpen {
 // with an answer to, and only the route may pass it, once the sign-in is the
 // project's client or partner: without it the answers only add. `keepsHidden`
 // is for answers Julian accepts, which take nothing away: one they hide stays
-// saved, and is only left out of what a form reads.
+// saved, and is only left out of what a form reads. `standing` are the
+// details the project keeps though these give another (a booked project's date
+// and package): what they gave is saved, and the project's own word is what a
+// form reads, so an answer only their package would hide stays.
 export type Sent = {
   answers: Answers;
   changed?: readonly string[];
   opened?: readonly string[];
   keepsHidden?: boolean;
+  standing?: readonly string[];
 };
 
 // One answer the merge changed: what it was and what it is now, either absent
@@ -288,17 +296,21 @@ export function mergeAnswers(q: Form, stored: Answers, sent: Sent, details: Deta
   if (found && !has(sent.answers, REFERRAL_DETAIL)) cleared.add(REFERRAL_DETAIL);
   for (const id of cleared) delete saved[id];
 
-  const theirs = new Set([...counted, ...cleared]);
+  const theirs = new Set([...counted, ...cleared].filter((id) => !sent.standing?.includes(id)));
   const shownBy = (answers: Answers) => new Set(shownSections(q, answers).flatMap((s) => s.fields.map((f) => f.id)));
   const before = shownBy(asRead(q, stored, details));
   const showing = sent.keepsHidden ? { ...saved } : saved;
-  let read = asRead(q, showing, details, theirs);
+  // A detail the project keeps reads as its own word, or as the answer it had
+  // where the form no longer offers that (an earlier package's name).
+  const kept = Object.fromEntries((sent.standing ?? []).filter((id) => has(stored, id)).map((id) => [id, stored[id]]));
+  const readNow = () => asRead(q, { ...showing, ...kept }, details, theirs);
+  let read = readNow();
   for (;;) {
     const shown = shownBy(read);
     const hidden = [...before].filter((id) => Object.hasOwn(showing, id) && !shown.has(id));
     if (!hidden.length) break;
     for (const id of hidden) delete showing[id];
-    read = asRead(q, showing, details, theirs);
+    read = readNow();
   }
   // One saved behind an answer that closes it is never read back, whenever it
   // was hidden: a plan would print it beside the answer that says otherwise.
@@ -323,6 +335,50 @@ export function mergeAnswers(q: Form, stored: Answers, sent: Sent, details: Deta
 export function differingAnswers(q: Form, stored: Answers, set: Answers): string[] {
   const types = typesOf(q);
   return Object.keys(set).filter((id) => !sameAnswer(id, stored[id], set[id], types.get(id)));
+}
+
+// ── Their word against the project's ──
+
+// A detail the client's answers give otherwise than the project does, both in
+// words ("June 14, 2027").
+export type DetailApart = { id: "eventDate" | "package"; wrote: string; says: string };
+
+const APART_LABELS: Record<DetailApart["id"], string> = { eventDate: "date", package: "package" };
+
+// The date and the package, where a project and its client's answers name two
+// different ones. The day has one reading however it's written, and a name one
+// in any case. Not told apart: a detail either side leaves blank, "Still
+// deciding", a package on a booking's session (`session`), where the owner
+// sets it, and one on a project whose own is a bundle, unless that bundle is
+// its service's own package. A package its service's questionnaire doesn't
+// offer was picked for another service, before the project's changed, so it
+// isn't either, except in answers that just came (`justCame`).
+export function detailsApart(
+  answers: Readonly<Record<string, unknown>>,
+  project: { eventDate?: string | null; package?: string | null; serviceType?: string | null; session?: boolean },
+  { justCame = false }: { justCame?: boolean } = {},
+): DetailApart[] {
+  const given = (id: string): string => {
+    const [one, more] = [answers[id]].flat();
+    return typeof one === "string" && more === undefined ? one.trim() : "";
+  };
+  const packageCounts = (name: string): boolean => {
+    if (project.session || name === "Still deciding") return false;
+    const bundle = bundleNamed(project.package);
+    if (bundle && !isOwnPackage(bundle, project.serviceType)) return false;
+    return justCame || !project.serviceType || resolvePackageOptions(project.serviceType).includes(name);
+  };
+  const named = given("package");
+  const pairs: DetailApart[] = [
+    { id: "eventDate", wrote: formatEventDate(given("eventDate")), says: formatEventDate(project.eventDate) },
+    { id: "package", wrote: packageCounts(named) ? named : "", says: project.package?.trim() ?? "" },
+  ];
+  return pairs.filter((d) => d.wrote && d.says && d.wrote.toLowerCase() !== d.says.toLowerCase());
+}
+
+// Each of them in the owner's words, a line each.
+export function apartLines(apart: readonly DetailApart[]): string[] {
+  return apart.map((d) => `They wrote ${d.wrote} for the ${APART_LABELS[d.id]}. The project still says ${d.says}.`);
 }
 
 // ── Answers held for review ──

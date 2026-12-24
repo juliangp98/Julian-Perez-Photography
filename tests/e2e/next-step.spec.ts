@@ -362,6 +362,7 @@ test("the partner's held email is the couple's: the step's title and the board n
 const TODAY = "2026-11-25";
 const IN = "2026-11-23T15:00:00Z";
 const EARLIER = "2026-11-20T15:00:00Z";
+const HOLDER = "Engagement on 5/2/2027";
 const session = (id: string, over: Partial<ContactSession> = {}): ContactSession => ({ id, status: "planning", ...over });
 
 test("a booking's last contact: the newest either way, the session that holds the answer, and the marks on any", () => {
@@ -409,13 +410,26 @@ test("a booking's last contact: the newest either way, the session that holds th
     const sessions = [session("a", { todayDismissed }), session("b", { lastInAt: IN })];
     expect(bookingContact(sessions, TODAY)?.replyHidden, why).toBe(hidden);
   }
-  // Marked handled, then the holder is archived: the mark still hides it.
+  // Marked handled, then the holder is archived: the mark still hides it, and
+  // it's told from a snooze, which only puts the answer off.
   const archived = session("a", { status: "archived", lastInAt: IN, todayDismissed: { [`reply:${IN}`]: "handled" } });
-  expect(bookingContact([archived, session("b")], TODAY)).toMatchObject({ holderId: "b", replyHidden: true });
+  expect(bookingContact([archived, session("b")], TODAY)).toMatchObject({ holderId: "b", replyHidden: true, replyHandled: true });
+  const snoozed = session("a", { lastInAt: IN, todayDismissed: { [`reply:${IN}`]: "2026-11-28" } });
+  expect(bookingContact([snoozed, session("b")], TODAY)).not.toHaveProperty("replyHandled");
+
+  // No reply row shows on a holder that's archived or declined, nor on a lost
+  // one for a message from before its close.
+  const closed = (status: string, changedAt?: string) =>
+    bookingContact([session("a", { status, lastInAt: IN, statusHistory: [{ status, changedAt }] })], TODAY);
+  for (const status of ["archived", "declined"]) expect(closed(status), status).toMatchObject({ noReplyRow: true });
+  expect(closed("lost", "2026-11-24T15:00:00Z")).toMatchObject({ noReplyRow: true });
+  expect(closed("lost", EARLIER)).not.toHaveProperty("noReplyRow");
+  // As one session reads it.
+  const contact = bookingContact([archived, session("b")], TODAY)!;
+  expect(contactOn("b", contact, HOLDER)).toMatchObject({ holder: true, replyHandled: true });
 });
 
 // A booking's two sessions as the board and the page give them to the rules.
-const HOLDER = "Engagement on 5/2/2027";
 function booked(a: Partial<ContactSession>, b: Partial<ContactSession>) {
   const sessions = [session("a", a), session("b", b)];
   const contact = bookingContact(sessions, TODAY);

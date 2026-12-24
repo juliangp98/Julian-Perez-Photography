@@ -13,10 +13,12 @@
 // board, the morning email and the specs share it.
 
 import type { BookingContactOn, BookingTodayOn } from "./bookings";
-import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
+import { statusRank } from "./client-status";
 import { deliveryWas, missing } from "./deliveries";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
+import { liveFollowUp } from "./follow-up";
 import { firstName } from "./project-name";
+import { followUpKey, hasOwnContract, hiddenByMark, isBooked, isClosed, lostAt, replyKey } from "./project-state";
 import { shootPassed } from "./shoot-passed";
 import { SITE_URL } from "./site-settings-data";
 import { draftReplyHref } from "./triage";
@@ -51,7 +53,7 @@ export type TodayProject = {
   // When the project was created: an inquiry's arrival.
   createdAt?: string;
   // Its moves, for when a lost lead was closed.
-  statusHistory?: { status?: string; changedAt?: string; kind?: string }[];
+  statusHistory?: { status?: string; changedAt?: string; kind?: string; from?: string }[];
   // On a booking's session, the booking's last contact as this session reads
   // it (bookingContact in src/lib/bookings.ts, set by attachBookings): the
   // newest either side wrote across the sessions, whether this session holds
@@ -86,6 +88,9 @@ export type TodayRow = {
   due: string;
   // The one thing to do.
   action: { label: string; href: string };
+  // On a follow-up's row, the follow-up as stored, which clearing or moving it
+  // is checked against: its days may have counted again since (follow-up.ts).
+  followUp?: { at: string; note: string };
 };
 
 // What the rules need to know about each service.
@@ -121,7 +126,6 @@ const dueWords = (dueAt: string, today: string) =>
 // shows once it's late.
 const dueKey = (dueAt: string, today: string) => `${dueAt}:${dueAt < today ? "overdue" : "due"}`;
 
-const isClosed = (status?: string) => CLIENT_STATUS_TERMINAL.includes(status as ClientStatus);
 // The studio's calendar day of a stored timestamp, so an evening message
 // counts on the day it was sent there.
 const dayOf = (iso?: string) => (iso ? studioDayOf(iso) : "");
@@ -135,25 +139,34 @@ function rowsFor(
   const rows: TodayRow[] = [];
   const page = `/admin/projects/${p.id}`;
   const compose = (template: string) => `${page}?compose=${template}#compose`;
-  const add = (rule: TodayRule, key: string, reason: string, due: string, action: TodayRow["action"]) =>
-    rows.push({ projectId: p.id, projectName: p.name, rule, key, reason, due, action });
+  const add = (
+    rule: TodayRule,
+    key: string,
+    reason: string,
+    due: string,
+    action: TodayRow["action"],
+    followUp?: TodayRow["followUp"],
+  ) => rows.push({ projectId: p.id, projectName: p.name, rule, key, reason, due, action, ...(followUp ? { followUp } : {}) });
   const rank = statusRank(p.status);
   const closed = isClosed(p.status);
   const first = firstName(p.clientName) ?? "The client";
   // Booked by phone, or a yes before the date's hold ran out: a contract of
   // its own, or the booking's while that stands in for one (bookingTodayOn in
   // ./bookings).
-  const booked = hasOwnContract(p.documents) || !!p.booking?.contractIn;
+  const booked = isBooked(p);
 
-  // A follow-up that's due, on any project (a closed lead's last check-in too).
-  if (p.followUpAt && DAY.test(p.followUpAt) && p.followUpAt <= today) {
-    const when = p.followUpAt === today ? "due today" : `due ${formatHumanDate(p.followUpAt)}`;
+  // A follow-up that's due and still shows (liveFollowUp in ./follow-up), on
+  // any project (a closed lead's last check-in too).
+  const followUp = liveFollowUp(p, today);
+  if (followUp && followUp.at <= today) {
+    const when = followUp.at === today ? "due today" : `due ${formatHumanDate(followUp.at)}`;
     add(
       "follow-up",
-      `follow-up:${p.followUpAt}`,
-      `${p.followUpNote || "Follow up"} (${when})`,
-      p.followUpAt,
+      followUpKey(followUp.at),
+      `${followUp.note || "Follow up"} (${when})`,
+      followUp.at,
       { label: "Open", href: page },
+      { at: followUp.stored, note: followUp.note },
     );
   }
   // Questionnaire answers held for review, on any project (a closed one's
@@ -223,7 +236,7 @@ function rowsFor(
   }
 
   // A date hold that ran out before they booked.
-  if (p.holdUntil && DAY.test(p.holdUntil) && p.holdUntil < today && rank < statusRank("booked") && !booked) {
+  if (p.holdUntil && DAY.test(p.holdUntil) && p.holdUntil < today && !booked) {
     add(
       "hold",
       `hold:${p.holdUntil}`,
@@ -316,20 +329,6 @@ function rowsFor(
   return rows;
 }
 
-// Whether a row's mark hides it: marked handled, or snoozed until a day after
-// today. The project page's next step reads the same marks.
-export function hiddenByMark(mark: string | undefined, today: string): boolean {
-  if (!mark) return false;
-  return mark === "handled" || (DAY.test(mark) && mark > today);
-}
-
-// Whether a Square contract of Julian's is on the project: a lead with one
-// said yes, so it's past the inquiry reply and the quote's follow-ups (the
-// project page's next step reads it the same way).
-export function hasOwnContract(docs?: { type?: string; uploadedBy?: string }[]): boolean {
-  return !!docs?.some((d) => d.type === "contract" && d.uploadedBy !== "client");
-}
-
 // A lead answered outside the site: its inquiry, or a message of theirs,
 // marked handled on Today.
 export function answeredByHand(todayDismissed?: Record<string, string>): boolean {
@@ -355,9 +354,6 @@ export function inquiryWaiting(p: {
     !hasOwnContract(p.documents)
   );
 }
-
-// The key of the row for the couple's message that hasn't had an answer.
-export const replyKey = (lastInAt: string) => `reply:${lastInAt}`;
 
 // The key of the row for the couple's held email.
 export const heldKey = (lastHeldAt: string) => `held:${lastHeldAt}`;
@@ -386,15 +382,6 @@ export function heldWaiting(
   if (Number.isNaN(held)) return false;
   const after = (iso?: string) => !iso || held > Date.parse(iso);
   return after(p.lastInAt) && after(p.lastOutAt) && after(closedAt);
-}
-
-// When a lead was last closed as lost: a message from before then had its
-// answer in the closing.
-export function lostAt(
-  history?: { status?: string; changedAt?: string; kind?: string; from?: string }[],
-): string | undefined {
-  // A note added since carries the status too, but isn't the close.
-  return statusMoves(history ?? []).filter((h) => h.status === "lost").at(-1)?.changedAt;
 }
 
 function dismissed(row: TodayRow, p: TodayProject, today: string): boolean {

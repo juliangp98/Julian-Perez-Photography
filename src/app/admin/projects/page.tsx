@@ -24,7 +24,8 @@ import Badge from "@/components/ui/Badge";
 import { aiEnabled } from "@/lib/ai/ai";
 import { getServices } from "@/lib/content";
 import { listedName, todayListFor } from "@/lib/today-list";
-import { heldUntil } from "@/lib/email/send-effects";
+import { liveFollowUp } from "@/lib/follow-up";
+import { runningHold } from "@/lib/project-state";
 import Panel from "@/components/ui/Panel";
 import { unfinishedSetup } from "@/lib/config";
 
@@ -56,13 +57,15 @@ function groupLabel(r: BoardRow): string | undefined {
   return r.booking ? r.booking.label : r.rawGroup ? r.bundleLabel : undefined;
 }
 
-// What's next on a project, in one line: its follow-up, or a date hold.
-function nextLine(r: ClientRecordFull, today: string): string | null {
-  if (r.followUpAt) {
-    return `Follow up ${formatHumanDate(r.followUpAt, { month: "short" })}${r.followUpNote ? `: ${r.followUpNote}` : ""}`;
+// What's next on a project, in one line: its follow-up while that shows
+// (liveFollowUp), or a date hold.
+function nextLine(r: BoardRow, today: string): string | null {
+  const next = liveFollowUp(r, today);
+  if (next) {
+    return `Follow up ${formatHumanDate(next.at, { month: "short" })}${next.note ? `: ${next.note}` : ""}`;
   }
-  const hold = heldUntil(r, undefined, today);
-  return hold ? `Date held until ${formatHumanDate(hold.until, { month: "short" })}` : null;
+  const hold = runningHold(r, today);
+  return hold ? `Date held until ${formatHumanDate(hold, { month: "short" })}` : null;
 }
 
 function ProjectCard({ r, today }: { r: BoardRow; today: string }) {

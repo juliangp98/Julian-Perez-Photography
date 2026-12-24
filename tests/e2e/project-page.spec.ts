@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import {
   addMessage,
+  freeDay,
   newProject as createProject,
   patchProject,
   readMessages,
@@ -25,6 +26,7 @@ import {
   type NextStepProject,
 } from "../../src/lib/next-step";
 import { dayAgo, formatHumanDate, shiftDay, STUDIO_TIME_ZONE, studioDayOf, studioToday } from "../../src/lib/field-format";
+import { projectDisplayName } from "../../src/lib/project-name";
 import { fileHref } from "../../src/lib/uploads";
 import { uniqueFile } from "./support/blob";
 import { openInvoice } from "../../src/lib/project-links";
@@ -49,7 +51,11 @@ import { SURPRISE_TIP, outfitLine } from "../../src/lib/what-to-wear";
 // replaceInRich) so its named links stay. The Details tab's add-ons are added
 // and removed there, then read where the client sees them. On a booking's session, the
 // checklist reads the booking's coverage and the review asked once for the
-// booking, and the held panel picks the session Accept puts a set on.
+// booking, and the held panel picks the session Accept puts a set on. Who else
+// is on a project's date shows in its header (the rule is in
+// date-check.spec.ts), where a follow-up that's settled stays with why
+// (follow-up.spec.ts), and the Overview and the held panel say where a
+// client's answers and the project differ (questionnaire-merge.spec.ts).
 
 const TODAY = "2026-11-25";
 const ctx = (over: Partial<NextStepContext> = {}): NextStepContext => ({
@@ -936,11 +942,12 @@ test("sent templates: recorded ones that went out, and older emails by subject o
   expect(sentIds.get("booking-welcome")).toBe("");
 });
 
-// A fresh wedding project for one test, with its admin page. A test may name
-// the client's address, the partner or the Cc list, which are written straight
-// onto the project, so nothing goes to the client.
+// A fresh wedding project for one test, on a day of its own unless the test
+// gives one, with its admin page. A test may name the client's address, the
+// partner or the Cc list, which are written straight onto the project, so
+// nothing goes to the client.
 const newProject = async (request: APIRequestContext, tag: string, opts: NewProjectOptions = {}) => {
-  const p = await createProject(request, `Page ${tag}`, { eventDate: "2027-06-12", ...opts });
+  const p = await createProject(request, `Page ${tag}`, { eventDate: freeDay(), ...opts });
   return { ...p, page: `/admin/projects/${p.id}` };
 };
 
@@ -957,7 +964,7 @@ test("the header shows the facts, the stage and the next step, which opens Compo
   adminPage: page,
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
-  const p = await newProject(adminRequest, "header");
+  const p = await newProject(adminRequest, "header", { eventDate: "2027-06-12" });
   await patchProject(p.id, {
     guest_count: 120,
     payment_method: "zelle",
@@ -1031,6 +1038,57 @@ test("tabs: each shows its part, and a Compose link with no tab opens Messages",
   await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("proposal");
   await page.goto(`${p.page}?tab=nothing`);
   await expect(active()).toHaveText("Overview");
+});
+
+test("the header says who else is on the date on every tab, each a link, with this project's own hold until it's booked, and nothing once it's closed or its day has passed", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const day = freeDay();
+  const p = await newProject(adminRequest, "taken day", { eventDate: day });
+  const other = await newProject(adminRequest, "taken day other", { eventDate: day });
+  const title = projectDisplayName({ clientName: other.name, serviceType: "weddings", eventDate: day });
+  const until = shiftDay(studioToday(), { days: 5 });
+  const line = page.getByText(/^This date:/);
+
+  await patchProject(other.id, { status: "booked" });
+  for (const tab of ["", "?tab=messages"]) {
+    await page.goto(`${p.page}${tab}`);
+    await expect(line).toHaveText(`This date: Booked: ${title}.`);
+    await expect(line.getByRole("link", { name: title, exact: true })).toHaveAttribute("href", other.page);
+  }
+  expect(await axeViolations(page)).toEqual([]);
+
+  // Its own hold is what its portal says, until the date is its own.
+  await patchProject(p.id, { status: "proposal-sent", hold_until: until });
+  await page.goto(p.page);
+  await expect(line).toHaveText(
+    `This date: Booked: ${title}. Their portal says it's held until ${formatHumanDate(until)}.`,
+  );
+  await patchProject(p.id, { documents: [linkDoc("c1", "contract")] });
+  await page.reload();
+  await expect(line).toHaveText(`This date: Booked: ${title}.`);
+
+  // A lead that only holds it, by its client's first name.
+  await patchProject(p.id, { status: "in-conversation", hold_until: null, documents: [] });
+  await patchProject(other.id, { status: "proposal-sent", hold_until: until });
+  await page.reload();
+  await expect(line).toHaveText(`This date: Held for E2E until ${formatHumanDate(until)}.`);
+  await expect(line.getByRole("link", { name: "E2E", exact: true })).toHaveAttribute("href", other.page);
+
+  // Closed, or with the day behind them, there's nothing to say of it.
+  const nothing = async () => {
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(line).toHaveCount(0);
+  };
+  await patchProject(p.id, { status: "lost" });
+  await nothing();
+  const past = shiftDay(day, { days: -4000 });
+  await patchProject(p.id, { status: "in-conversation", event_date: past });
+  await patchProject(other.id, { status: "booked", event_date: past });
+  await nothing();
 });
 
 test("a proposal is optional on the page: the Quote card names its link only when there is one, and Links starts on Contract", async ({
@@ -1164,6 +1222,69 @@ test("follow-up: set, moved and cleared from the header, and a stale change is r
   expect((await readProject(p.id, "follow_up_at")).follow_up_at).toBeNull();
 });
 
+test("follow-up: one that's settled, or waiting on an answer, stays in the header with why and is never due", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "settled");
+  const today = studioToday();
+  const passed = shiftDay(today, { days: -1 });
+  const CHECK = "Check the questionnaire came back";
+  const shown = (day: string, note: string) => page.getByText(`${formatHumanDate(day)}: ${note}`, { exact: true });
+  const overdue = page.getByText("Overdue", { exact: true });
+  await patchProject(p.id, { status: "planning", follow_up_at: passed, follow_up_note: CHECK });
+  await page.goto(p.page);
+  await expect(shown(passed, CHECK)).toBeVisible();
+  await expect(overdue).toBeVisible();
+
+  // The answers come in: it stays in sight, settled.
+  await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name }) });
+  await page.reload();
+  await expect(page.getByText("Settled: the questionnaire is back.", { exact: true })).toBeVisible();
+  await expect(shown(passed, CHECK)).toBeVisible();
+  await expect(overdue).toHaveCount(0);
+
+  // Changed to words of his own, it's due again. Then cleared.
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(page.locator("#follow-up-day")).toHaveValue(typed(passed));
+  const note = page.getByLabel("What for (optional)");
+  await expect(note).toHaveValue(CHECK);
+  await note.fill("Ask about the parking");
+  await page.getByRole("button", { name: "Save follow-up" }).click();
+  await expect(shown(passed, "Ask about the parking")).toBeVisible();
+  await expect(page.getByText(/^Settled:/)).toHaveCount(0);
+  await expect(overdue).toBeVisible();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page.getByText("None set.")).toBeVisible();
+  expect(await readProject(p.id, "follow_up_at, follow_up_note")).toEqual({ follow_up_at: null, follow_up_note: null });
+
+  // One waiting for their answer steps behind their message, then counts its
+  // six days again from Julian's.
+  const QUOTE = "Follow up on the quote";
+  const lead = await newProject(adminRequest, "waiting");
+  await patchProject(lead.id, { status: "proposal-sent", follow_up_at: today, follow_up_note: QUOTE });
+  await addMessage(lead.id, { direction: "in", sentAt: new Date(Date.now() - 60_000).toISOString() });
+  await page.goto(lead.page);
+  await expect(page.getByText("Waiting on your reply first.", { exact: true })).toBeVisible();
+  await expect(shown(today, QUOTE)).toBeVisible();
+  await expect(page.getByText("Due today", { exact: true })).toHaveCount(0);
+  await expect(nextStep(page)).toContainText("Answer E2E");
+  await addMessage(lead.id, { direction: "out", sentAt: new Date().toISOString() });
+  await page.reload();
+  await expect(shown(shiftDay(today, { days: 6 }), QUOTE)).toBeVisible();
+  await expect(page.getByText("Waiting on your reply first.", { exact: true })).toHaveCount(0);
+
+  // Brought forward by hand, it keeps the day he picked.
+  const sooner = shiftDay(today, { days: 2 });
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.locator("#follow-up-day").fill(typed(sooner));
+  await page.getByRole("button", { name: "Save follow-up" }).click();
+  await expect(shown(sooner, QUOTE)).toBeVisible();
+  await page.reload();
+  await expect(shown(sooner, QUOTE)).toBeVisible();
+});
+
 test("activity: a note is added and dated, after the notes kept before the log", async ({
   adminRequest,
   adminPage: page,
@@ -1223,6 +1344,32 @@ test("a template sent from Compose is recorded, and its step clears", async ({ a
 
   await page.reload();
   await expect(nextStep(page)).toContainText("Shoot in 3 days");
+});
+
+test("the session prep is the step from three weeks before the shoot, opens Compose on it, and Already sent moves past it", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const inDays = (days: number) => shiftDay(studioToday(), { days });
+  const p = await newProject(adminRequest, "prep", { serviceType: "engagements-couples", eventDate: inDays(23) });
+  await patchProject(p.id, { status: "scheduled" });
+  await page.goto(p.page);
+  await expect(nextStep(page)).toContainText("Shoot in 23 days");
+
+  await patchProject(p.id, { event_date: inDays(14) });
+  await page.reload();
+  await expect(nextStep(page)).toContainText("Send the session prep");
+  await expect(nextStep(page)).toContainText("The shoot is in 14 days.");
+  await nextStep(page).getByRole("link", { name: "Write the email" }).click();
+  await expect(page).toHaveURL(/compose=session-prep/);
+  await expect(page.getByRole("combobox", { name: "Email template" })).toHaveValue("session-prep");
+
+  await nextStep(page).getByRole("button", { name: "Already sent" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toBeVisible();
+  await expect(nextStep(page)).toContainText("Shoot in 14 days");
+  expect(await notesOf(p.id)).toContain("Session prep (what to wear, where to meet) noted as sent");
+  expect((await readProject(p.id, "status")).status).toBe("scheduled");
 });
 
 test("compose: an unsent email survives a tab change and a hand-off elsewhere, and a send starts afresh", async ({
@@ -1416,12 +1563,49 @@ test("overview: toward delivery, the gallery and the full film are each ticked w
   await reads({}, ["highlight-film"], [photos[0], "Highlight film added: done", ...photos.slice(1)]);
 });
 
+test("overview: where their answers name another date or package than the project, a line says so until the two agree or it closes", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const day = freeDay();
+  const wrote = shiftDay(day, { days: 2 });
+  const p = await newProject(adminRequest, "apart", { eventDate: day });
+  const date = page.getByText(
+    `They wrote ${formatHumanDate(wrote)} for the date. The project still says ${formatHumanDate(day)}.`,
+    { exact: true },
+  );
+  const pkg = page.getByText("They wrote Essentials for the package. The project still says Premium.", { exact: true });
+  const shows = async (columns: Record<string, unknown>, lines: { date: number; pkg: number }) => {
+    await patchProject(p.id, columns);
+    await page.goto(p.page);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(date).toHaveCount(lines.date);
+    await expect(pkg).toHaveCount(lines.pkg);
+  };
+  await shows(
+    {
+      status: "booked",
+      package: "Premium",
+      questionnaire_snapshot: JSON.stringify({ fullName: p.name, eventDate: wrote, package: "Essentials" }),
+    },
+    { date: 1, pkg: 1 },
+  );
+  // Each goes once the project says what they wrote, however it's written.
+  await shows({ event_date: formatHumanDate(wrote) }, { date: 0, pkg: 1 });
+  await shows({ package: "Essentials" }, { date: 0, pkg: 0 });
+  // A closed project has nothing left to settle.
+  await shows({ event_date: day, package: "Premium" }, { date: 1, pkg: 1 });
+  await shows({ status: "archived" }, { date: 0, pkg: 0 });
+});
+
 // Questionnaire answers that came without the project's link onto a project
 // that already had answers are held for review, in their own columns. A
 // panel heads the Overview's questionnaire, above the project's own answers:
-// when they came, their plan PDF and the answers' files through the file
-// route, and Accept and Discard, each asked first. Both claim the set by the
-// time the page read, so a newer set is never acted on by mistake.
+// when they came, which of the project's own details an Accept changes, their
+// plan PDF and the answers' files through the file route, and Accept and
+// Discard, each asked first. Both claim the set by the time the page read, so
+// a newer set is never acted on by mistake.
 const HELD = "/api/admin/questionnaire/held";
 const STALE = "Newer answers came in. Reload the page.";
 const HANDLED = "These answers were already handled. Reload the page.";
@@ -1585,6 +1769,66 @@ test("held answers: a panel above the project's own answers, Discard and Accept 
   await expect(panel).toBeVisible();
 });
 
+// The lines under "Accept also changes:" in the held panel.
+const heldList = (page: Page) =>
+  page
+    .locator("#held-answers")
+    .getByText("Accept also changes:", { exact: true })
+    .locator("xpath=..")
+    .getByRole("listitem");
+
+test("held answers: the panel lists each of the project's own details an Accept changes, a blank one filled included, and Accept changes those", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const day = freeDay();
+  const wrote = shiftDay(day, { days: 2 });
+  const p = await newProject(adminRequest, "held changes", { eventDate: day });
+  const answers = {
+    fullName: p.name,
+    email: p.email,
+    partnerFullName: "E2E Lane",
+    eventDate: wrote,
+    guestCount: "120",
+  };
+  await patchProject(p.id, {
+    status: "booked",
+    partner_name: "E2E Lane",
+    questionnaire_snapshot: JSON.stringify({ fullName: p.name, gettingReady: "No" }),
+    ...heldColumns(answers, null, new Date(Date.now() - 60_000).toISOString()),
+  });
+  await page.goto(p.page);
+  const panel = page.locator("#held-answers");
+  // The partner's name is the same, so it isn't among them.
+  await expect(heldList(page)).toHaveText([
+    `Date: from ${formatHumanDate(day)} to ${formatHumanDate(wrote)}`,
+    "Guest count: from blank to 120",
+  ]);
+  expect(await axeViolations(page)).toEqual([]);
+
+  page.once("dialog", (d) => void d.accept());
+  await panel.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(page.locator("#held-answers-status").getByRole("status")).toContainText(
+    "Accepted. They're in the project's answers now.",
+  );
+  await expect(panel).toHaveCount(0);
+  expect(await readProject(p.id, "event_date, guest_count, partner_name")).toEqual({
+    event_date: wrote,
+    guest_count: 120,
+    partner_name: "E2E Lane",
+  });
+  expect(await notesOf(p.id)).toContain(
+    `Changed by the accepted answers. Date was ${formatHumanDate(day)} on the project, now ${formatHumanDate(wrote)}.`,
+  );
+
+  // The same answers held again change none of them, so there's no list.
+  await patchProject(p.id, heldColumns(answers, null, new Date().toISOString()));
+  await page.reload();
+  await expect(panel.getByRole("heading", { name: "Answers held for review" })).toBeVisible();
+  await expect(panel.getByText("Accept also changes:")).toHaveCount(0);
+});
+
 test("Already sent moves the project on as the email would, and Mark handled settles a message", async ({
   adminRequest,
   adminPage: page,
@@ -1645,6 +1889,37 @@ test("Already sent moves the project on as the email would, and Mark handled set
   await expect(nextStep(page)).toContainText("Planning starts about two months before the shoot");
   const dismissed = (await readProject(p.id, "today_dismissed")).today_dismissed as Record<string, string>;
   expect(Object.entries(dismissed).some(([k, v]) => k.startsWith("reply:") && v === "handled")).toBe(true);
+});
+
+test("Already sent on a date someone else has moves the project on with its follow-up, starts no hold, and leaves one that's running", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const day = freeDay();
+  const other = await newProject(adminRequest, "quoted day other", { eventDate: day });
+  await patchProject(other.id, { status: "booked" });
+  const until = shiftDay(studioToday(), { days: 5 });
+  for (const hold of [null, until]) {
+    const p = await newProject(adminRequest, `quoted day ${hold ? "held" : "open"}`, { eventDate: day });
+    await patchProject(p.id, {
+      status: "in-conversation",
+      hold_until: hold,
+      documents: [linkDoc("pr", "proposal")],
+    });
+    await page.goto(p.page);
+    await expect(page.getByText(/^This date:/)).toContainText("Booked: ");
+    await expect(nextStep(page)).toContainText("Send the proposal");
+    await nextStep(page).getByRole("button", { name: "Already sent" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Noted as sent." })).toBeVisible();
+    await expect(nextStep(page)).toContainText("Waiting on E2E's answer");
+    expect(await readProject(p.id, "status, hold_until, follow_up_at, follow_up_note")).toEqual({
+      status: "proposal-sent",
+      hold_until: hold,
+      follow_up_at: shiftDay(studioToday(), { days: 6 }),
+      follow_up_note: "Follow up on the quote",
+    });
+  }
 });
 
 test("a proposal follow-up after the hold ran out settles Today's row about it", async ({ adminRequest }) => {
@@ -1748,6 +2023,37 @@ test("compose: with no template, a plain email is written and sent, and moves no
   const { data } = await testStore()!.from("client_messages").select("template, subject").eq("project_id", p.id);
   expect(data).toEqual([{ template: null, subject: "About Saturday" }]);
   expect((await readProject(p.id, "status")).status).toBe("new-inquiry");
+});
+
+test("compose: the questionnaire reminder says when there's nothing to remind them of: the answers are in, or the service has no questionnaire", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "reminder");
+  const warnings = page.getByRole("list", { name: "Before you send" });
+  const template = page.getByRole("combobox", { name: "Email template" });
+  const reminder = async (address: string) => {
+    // From another page: the same address again, with its hash, doesn't reload.
+    await page.goto("/admin/projects");
+    await page.goto(`${address}?compose=questionnaire-reminder#compose`);
+    await emailBody(page);
+    await expect(template).toHaveValue("questionnaire-reminder");
+  };
+  await patchProject(p.id, { status: "planning" });
+  await reminder(p.page);
+  await expect(warnings).toHaveCount(0);
+
+  await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name }) });
+  await reminder(p.page);
+  await expect(warnings.getByRole("listitem")).toHaveText(["Their answers are already in."]);
+  // No other email has anything to say of it.
+  await template.selectOption("planning-kickoff");
+  await expect(warnings).toHaveCount(0);
+
+  const without = await newProject(adminRequest, "reminder none", { serviceType: "real-estate" });
+  await reminder(without.page);
+  await expect(warnings.getByRole("listitem")).toHaveText(["This service has no questionnaire."]);
 });
 
 test("status: moving a closed project to another closed status asks before clearing its follow-up", async ({
@@ -2435,7 +2741,7 @@ test("compose: a template with link tokens fills as named links, the map's words
   ]);
   const text = await richText(c.body);
   expect(text).toMatch(keyedLead(p.id));
-  expect(text).toContain(`plan the day together:\nThe timeline call: ${call}\n`);
+  expect(text).toContain(`plan the day together here:\nThe timeline call: ${call}\n`);
   expect(text).toMatch(new RegExp(`And for everything else:\\nYour client portal: \\S+/portal/projects/${p.id}\\n`));
 
   await c.send.click();
@@ -3251,6 +3557,41 @@ test("held answers on a booking's session of another service: 'Answers for' pres
   const answersFor = page.locator("#held-answers").getByLabel("Answers for");
   await expect(answersFor.locator("option")).toHaveText([names.engagement, names.wedding]);
   await expect(answersFor).toHaveValue(wedding.id);
+});
+
+test("held answers on a booking's session: the list of what an Accept changes is that of the session picked", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const day = freeDay();
+  const later = shiftDay(day, { days: 30 });
+  const holder = await newProject(adminRequest, "Held list holder", { eventDate: day });
+  const target = await newProject(adminRequest, "Held list target", { email: holder.email, eventDate: later });
+  const stamp = Date.now();
+  // Their answers agree with the holder, and a package is never theirs to say.
+  await patchProject(holder.id, {
+    status: "booked",
+    project_name: `E2E Held list Ceremony ${stamp}`,
+    guest_count: 80,
+    ...heldColumns({ fullName: holder.name, eventDate: day, guestCount: "80", package: "Essentials" }, null, new Date().toISOString()),
+  });
+  await patchProject(target.id, { status: "booked", project_name: `E2E Held list Reception ${stamp}` });
+  await newBooking(adminRequest, [holder, target], `E2E Held list ${stamp}`);
+
+  await page.goto(holder.page);
+  const panel = page.locator("#held-answers");
+  await expect(panel.getByLabel("Answers for")).toHaveValue(holder.id);
+  await expect(panel.getByText("Accept also changes:")).toHaveCount(0);
+  // The select may not have woken up yet, so it's picked until the list shows.
+  await expect(async () => {
+    await panel.getByLabel("Answers for").selectOption(holder.id);
+    await panel.getByLabel("Answers for").selectOption(target.id);
+    await expect(heldList(page)).toHaveText(
+      [`Date: from ${formatHumanDate(later)} to ${formatHumanDate(day)}`, "Guest count: from blank to 80"],
+      { timeout: 2_000 },
+    );
+  }).toPass();
 });
 
 test("a booking welcome noted as sent moves the other sessions at Booked and says so, leaving a lead and an archived one", async ({
