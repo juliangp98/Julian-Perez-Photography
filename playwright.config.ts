@@ -5,6 +5,7 @@ import { AUTH_SECRET } from "./tests/e2e/support/auth-secret";
 import { MAIL_FILING_SECRET } from "./tests/e2e/support/mail-filing-secret";
 import { BLOB_TOKEN } from "./tests/e2e/support/blob";
 import { SETTINGS_PREFIX } from "./tests/e2e/support/settings-prefix";
+import { storeKeysRefusal } from "./tests/e2e/support/store-keys";
 
 // The suite only ever talks to stand-ins. Provider calls (Resend, the AI
 // provider, Twilio, the Vercel Blob API and the site's file reads) go to
@@ -26,6 +27,11 @@ const FAKE_PORT = Number(process.env.FAKE_PROVIDERS_PORT ?? 4010);
 const FAKE_URL = `http://localhost:${FAKE_PORT}`;
 const CI = !!process.env.CI;
 
+// A run without the test store's keys skips about half the suite and passes,
+// so CI doesn't start one unless it was asked for by name.
+const refusal = storeKeysRefusal(process.env);
+if (refusal) throw new Error(refusal);
+
 // One CI shard's spec files, by name; set but empty is a mistake, never the
 // whole suite.
 const E2E_FILES = process.env.E2E_FILES?.split(/\s+/).filter(Boolean);
@@ -39,6 +45,8 @@ const BLOCK_GOOGLE_ANALYTICS =
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // One test.only left in would run that test alone and pass.
+  forbidOnly: CI,
   globalSetup: "./tests/e2e/support/reset-test-store.ts",
   // Headroom for the dev server's cold compile of a page (30-60s with the
   // Sentry client bundle); warm requests are sub-second.
