@@ -123,12 +123,18 @@ export async function formAlertReply(
 // `bookingHeld` on answers held on a booking's session (always held there,
 // answers or not), `filled` on answers that only filled a project that had
 // none, and `footer` joins the reply+ footer of a held set, since whoever
-// sent it may not be on the project.
+// sent it may not be on the project. Answers that are there already, word for
+// word, change nothing: `already` opens the alert when they're the project's
+// own, with `otherWaiting` after it while other answers are held for review
+// there, and `waiting` when they're the ones held.
 export const KEYLESS_ANSWERS = {
   held: "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.",
   bookingHeld:
     "These answers came without the session's link, so they're held. On a booking they're never filled in without it. Accept them onto the right session, or Discard them.",
   filled: "These came without the project's link, so they only filled empty fields and the status didn't move.",
+  already: "These answers are already on the project.",
+  otherWaiting: "A different set is still waiting for review.",
+  waiting: "These answers are already waiting for your review.",
   footer: "They came without the link, so whoever sent them may not be who a reply reaches.",
 } as const;
 

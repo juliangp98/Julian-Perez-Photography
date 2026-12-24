@@ -31,7 +31,7 @@ import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
 import { answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
 import { bundleNamed, packageByName, realPackage } from "@/lib/bundles";
 import { studioToday } from "@/lib/field-format";
-import { questionnaireBody } from "@/lib/questionnaire-input";
+import { questionnaireBody } from "@/lib/form-body";
 import { getQuestionnaire, type Questionnaire } from "@/lib/questionnaires";
 import { secretMatches } from "@/lib/secret-match";
 

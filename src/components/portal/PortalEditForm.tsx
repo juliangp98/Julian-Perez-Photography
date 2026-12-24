@@ -15,7 +15,6 @@ import PhoneField from "@/components/ui/fields/PhoneField";
 import NumberField from "@/components/ui/fields/NumberField";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
-import { formatPhone } from "@/lib/field-format";
 import type { ClientEditableKey, MatchedBy } from "@/lib/clients";
 
 type Initial = {
@@ -47,7 +46,7 @@ export default function PortalEditForm({
   const shows = (k: ClientEditableKey) => fields.includes(k);
   const fieldId = (id: string) => (scope ? `${id}-${scope}` : id);
   const router = useRouter();
-  const [phone, setPhone] = useState(() => formatPhone(initial.phone ?? ""));
+  const [phone, setPhone] = useState(initial.phone ?? "");
   const [partnerName, setPartnerName] = useState(initial.partnerName ?? "");
   const [guestCount, setGuestCount] = useState(
     initial.guestCount != null ? String(initial.guestCount) : "",

@@ -109,10 +109,11 @@ function useActions() {
   const [busy, setBusy] = useState("");
   const [last, setLast] = useState<(Report & { key: string }) | null>(null);
 
-  async function act(key: string, body: Record<string, unknown>, done: string): Promise<boolean> {
+  // `typed` is false for a button that sends nothing anyone typed.
+  async function act(key: string, body: Record<string, unknown>, done: string, typed = true): Promise<boolean> {
     setBusy(key);
     setLast(null);
-    const out = await post(body);
+    const out = await post(body, typed);
     setBusy("");
     if (!("ok" in out)) {
       setLast({ ...out, key });
@@ -147,7 +148,7 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
 
   function remove() {
     if (!window.confirm(`Remove the contract from ${booking.label}? The client won't see it any more.`)) return;
-    void act("remove", { action: "contract", bookingId: booking.id, url: null }, "Removed.");
+    void act("remove", { action: "contract", bookingId: booking.id, url: null }, "Removed.", false);
   }
 
   return (
@@ -257,14 +258,14 @@ function AddPayment({ booking, hasRetainer }: { booking: Named; hasRetainer: boo
   const kind = hasRetainer ? "payment" : picked;
   const amount = parseDollars(values.amount);
 
-  async function add(e: React.FormEvent<HTMLFormElement>) {
+  async function add(e: React.FormEvent) {
     e.preventDefault();
     if (amount.error !== undefined) {
       setTried(true);
       focusOn("booking-payment-amount");
       return;
     }
-    if (halfTyped(e.currentTarget, "booking-payment-due", values.due)) return;
+    if (halfTyped(document.getElementById("booking-payment-due"), values.due)) return;
     const body = {
       action: "payment-add",
       bookingId: booking.id,
@@ -345,7 +346,7 @@ function EditPayment({
     form.set({ kind, ...(fields.label.trim() === kindName(fields.kind) ? { label: kindName(kind) } : {}) });
   }
 
-  async function submit(e: React.FormEvent<HTMLFormElement>) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!form.dirty) return;
     if (amount.error !== undefined) {
@@ -353,9 +354,8 @@ function EditPayment({
       focusOn(`${id}-amount`);
       return;
     }
-    if (halfTyped(e.currentTarget, `${id}-due`, fields.due) || halfTyped(e.currentTarget, `${id}-paid`, fields.paid)) {
-      return;
-    }
+    const box = (name: "due" | "paid") => document.getElementById(`${id}-${name}`);
+    if (halfTyped(box("due"), fields.due) || halfTyped(box("paid"), fields.paid)) return;
     await save({
       ...(changed.kind !== undefined ? { kind: changed.kind } : {}),
       ...(changed.label !== undefined ? { label: changed.label } : {}),
@@ -430,13 +430,14 @@ function Payments({ booking, money, welcomeNext }: { booking: Named; money: Mone
       p.id,
       { action: "payment-edit", bookingId: booking.id, paymentId: p.id, paid: p.paidAt ? null : isoFromDate() },
       done,
+      false,
     );
   }
 
   function remove(p: BookingPayment) {
     const question = `Remove "${p.label}" from ${booking.label}?${p.paidAt ? " The record that it was paid goes with it." : ""}`;
     if (!window.confirm(question)) return;
-    void act(p.id, { action: "payment-remove", bookingId: booking.id, paymentId: p.id }, "Removed.");
+    void act(p.id, { action: "payment-remove", bookingId: booking.id, paymentId: p.id }, "Removed.", false);
   }
 
   async function save(p: BookingPayment, changes: Record<string, unknown>) {
@@ -711,6 +712,7 @@ function OnTheSessions({ booking, papers, hasRetainer }: { booking: Named; paper
       `${p.projectId} ${p.id}`,
       { action: "move-paper", bookingId: booking.id, projectId: p.projectId, documentId: p.id, as },
       "Moved.",
+      false,
     );
   }
 

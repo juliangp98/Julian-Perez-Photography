@@ -1,11 +1,14 @@
+import { monthYear } from "@/lib/field-format";
 import { fetchGoogleReviews } from "@/lib/google-reviews";
 import { getSiteSettings } from "@/lib/content";
 import type { Testimonial } from "@/lib/types";
-import ReviewsCarousel, { Stars } from "./ReviewsCarousel";
+import ReviewsCarousel, { Stars, type CarouselReview } from "./ReviewsCarousel";
 
 // Client reviews from the Google Places API, falling back to the curated site
 // settings testimonials; renders nothing when both are empty. API reviews keep
 // Google's attribution requirements (name, photo, rating, time, unmodified text).
+// The curated list is a part of what's on Google, so it shows no count and no
+// average, which would read as Google's, and each review's month and year.
 
 type Props = {
   heading?: string;
@@ -19,20 +22,13 @@ type Props = {
   variant?: "grid" | "carousel";
 };
 
-type DisplayReview = {
-  author: string;
-  authorPhotoUrl: string | null;
-  rating: number;
-  relativeTime: string;
-  text: string;
-};
-
-function testimonialToDisplay(t: Testimonial): DisplayReview {
+function testimonialToDisplay(t: Testimonial): CarouselReview {
   return {
     author: t.author,
     authorPhotoUrl: null,
     rating: t.rating,
-    relativeTime: t.relativeTime,
+    // "3 days ago" was true on the day it was typed, so it shows no date.
+    when: monthYear(t.relativeTime),
     text: t.text,
   };
 }
@@ -47,14 +43,14 @@ export default async function GoogleReviews({
     await Promise.all([fetchGoogleReviews(), getSiteSettings()]);
 
   // Prefer live API data; fall back to curated testimonials.
-  let display: DisplayReview[];
-  let aggregateRating: number | null;
-  let aggregateCount: number | null;
+  let display: CarouselReview[];
+  let aggregateRating: number | null = null;
+  let aggregateCount: number | null = null;
   let attributionUrl: string | null;
   let attributionLabel: string;
 
   if (reviews.length > 0) {
-    display = reviews;
+    display = reviews.map(({ relativeTime, ...r }) => ({ ...r, when: relativeTime || null }));
     aggregateRating = rating;
     aggregateCount = reviewCount;
     attributionUrl = mapsUrl;
@@ -63,12 +59,9 @@ export default async function GoogleReviews({
     }`;
   } else if (settings.testimonials.length > 0) {
     display = settings.testimonials.map(testimonialToDisplay);
-    const avg =
-      display.reduce((sum, r) => sum + r.rating, 0) / display.length;
-    aggregateRating = Number(avg.toFixed(1));
-    aggregateCount = settings.testimonials.length;
     attributionUrl = settings.googleProfileUrl ?? null;
-    attributionLabel = "Reviews from Google Business Profile";
+    // An invitation to follow a link, so it's nothing without one.
+    attributionLabel = attributionUrl ? "See all reviews on Google" : "";
   } else {
     return null;
   }
@@ -145,9 +138,7 @@ export default async function GoogleReviews({
                 )}
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium truncate">{r.author}</div>
-                  <div className="text-xs text-muted">
-                    {r.relativeTime}
-                  </div>
+                  {r.when && <div className="text-xs text-muted">{r.when}</div>}
                 </div>
               </div>
               <div className="mt-3">
@@ -161,20 +152,22 @@ export default async function GoogleReviews({
         </div>
       )}
 
-      <div className="mt-6 text-xs text-muted">
-        {attributionUrl ? (
-          <a
-            href={attributionUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-4 hover:text-foreground"
-          >
-            {attributionLabel}
-          </a>
-        ) : (
-          attributionLabel
-        )}
-      </div>
+      {attributionLabel && (
+        <div className="mt-6 text-xs text-muted">
+          {attributionUrl ? (
+            <a
+              href={attributionUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="underline underline-offset-4 hover:text-foreground"
+            >
+              {attributionLabel}
+            </a>
+          ) : (
+            attributionLabel
+          )}
+        </div>
+      )}
     </section>
   );
 }

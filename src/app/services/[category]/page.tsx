@@ -1,4 +1,3 @@
-import Script from "next/script";
 import Image from "next/image";
 import SubNav, { type SubNavItem } from "@/components/ui/SubNav";
 import { notFound } from "next/navigation";
@@ -20,6 +19,7 @@ import {
   type Bundle,
 } from "@/lib/bundles";
 import type { Package } from "@/lib/types";
+import JsonLd from "@/components/JsonLd";
 import PackageCard from "@/components/marketing/PackageCard";
 import FeaturedReel from "@/components/marketing/FeaturedReel";
 import { featuredFilm } from "@/lib/film-view";
@@ -55,6 +55,13 @@ export async function generateMetadata({
     description: s.description,
     image: s.heroPhoto,
   });
+}
+
+// The one amount a price names ("Starting at $2,500"), as search engines take
+// it. A price that names none ("Custom quote") or a range has no single one.
+function soleAmount(price: string): string | undefined {
+  const amounts = price.match(/\d[\d,]*(?:\.\d+)?/g) ?? [];
+  return amounts.length === 1 ? amounts[0].replace(/,/g, "") : undefined;
 }
 
 // A bundle's link to the inquiry form. Its name is read out with it, since a
@@ -124,7 +131,7 @@ export default async function ServiceCategoryPage({
       itemListElement: [...s.packages, ...bundleCards].map((p) => ({
         "@type": "Offer",
         name: p.name,
-        price: p.price.replace(/[^0-9.]/g, "") || undefined,
+        price: soleAmount(p.price),
         priceCurrency: "USD",
         description: p.tagline,
       })),
@@ -161,20 +168,8 @@ export default async function ServiceCategoryPage({
 
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <Script
-        id={`ld-service-${s.slug}`}
-        type="application/ld+json"
-        strategy="beforeInteractive"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceJsonLd) }}
-      />
-      {faqJsonLd && (
-        <Script
-          id={`ld-faq-${s.slug}`}
-          type="application/ld+json"
-          strategy="beforeInteractive"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
-        />
-      )}
+      <JsonLd data={serviceJsonLd} />
+      {faqJsonLd && <JsonLd data={faqJsonLd} />}
       <SubNav
         items={facetTabs}
         back={{ label: "All services", href: "/services" }}

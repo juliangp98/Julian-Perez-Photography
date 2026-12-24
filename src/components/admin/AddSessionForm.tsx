@@ -18,7 +18,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
-import DateField from "@/components/ui/fields/DateField";
+import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
@@ -113,6 +113,7 @@ export default function AddSessionForm({
       requestAnimationFrame(() => document.getElementById(first)?.focus());
       return;
     }
+    if (halfTyped(document.getElementById("add-session-date"), date)) return;
     setBusy(true);
     setState("idle");
     setAdded(null);

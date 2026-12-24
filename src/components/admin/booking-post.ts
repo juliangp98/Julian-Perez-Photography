@@ -2,28 +2,20 @@
 // (BookingPanel) and its "Contract and payments" part (BookingMoney), so an
 // action reads the route's answer, and says how it went, one way.
 
+import { postJson } from "@/lib/post-json";
+
 // The line after an action (FormStatus).
 export type Report = { state: "ok" | "error"; text: string };
 
 const FAILED = "Couldn't save. Try again.";
 
 // One post to the booking route: its answer, or the line to show when it
-// was refused or failed.
+// was refused or failed. `typed` is false for an action that sends nothing
+// anyone typed.
 export async function post(
   body: Record<string, unknown>,
+  typed = true,
 ): Promise<{ ok: true; json: Record<string, unknown> } | Report> {
-  try {
-    const res = await fetch("/api/admin/booking", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.ok) return { ok: true, json };
-    // The route's own words: a refusal, the missing bookings SQL (503) or its
-    // failure line.
-    return { state: "error", text: typeof json.error === "string" ? json.error : FAILED };
-  } catch {
-    return { state: "error", text: FAILED };
-  }
+  const sent = await postJson("/api/admin/booking", body, { fallback: FAILED, typed });
+  return sent.ok ? { ok: true, json: sent.json } : { state: "error", text: sent.error };
 }

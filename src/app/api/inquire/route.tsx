@@ -1,8 +1,8 @@
 // POST /api/inquire: public inquiry form. Files the client record, assesses the
 // inquiry with AI, and emails the owner (the only step that can fail the
-// submission); the owner text alert and the client's email and text
-// confirmations are best-effort side effects. The owner's alert keeps its own
-// subject. Its Reply-To is the project's reply address when a project holds
+// submission). The client's email confirmation and, after it, the owner's and
+// the client's texts are best-effort side effects. The owner's alert keeps its
+// own subject. Its Reply-To is the project's reply address when a project holds
 // the inquiry, so Julian's answer from Gmail goes on the thread to the
 // project's people, else the client's address; its footer says which
 // (formAlertReply, formAlertFooter). When the form's address had other open
@@ -21,11 +21,18 @@
 // nothing, not even blanks, and is held as a repeat. A repeat that couldn't
 // be put on the project's thread says so instead. A repeat's row keeps its
 // first alert's Resend id, so an answer to that alert after the row has moved
-// is never sent to this project's people. A repeat sent again (a retry)
-// alerts again, and that second alert's id has no column to go in. The
-// client's confirmation otherwise joins the project's conversation: once the
-// thread has a subject it goes as "Re: <thread subject>"; a project's first
-// keeps its own.
+// is never sent to this project's people. The client's confirmation otherwise
+// joins the project's conversation: once the thread has a subject it goes as
+// "Re: <thread subject>"; a project's first keeps its own.
+//
+// The same form sent again posts the same send id, and its alert and its
+// confirmation go once under keys made from it (formSendKeys): an alert that
+// went before counts as sent, no text goes out again, and the confirmation is
+// still tried under its own key. A repeat inquiry sent again with no send id
+// alerts again, and that second alert's id has no column to go in.
+//
+// An assessment that takes longer than the alert waits (TRIAGE_WAIT_MS) is
+// saved on the project after the answer, with nothing sent (saveTriage).
 //
 // A service page's "Ask about this bundle" link sends the bundle's id, which
 // counts only when it's one of the bundles and has a session of the posted
@@ -46,12 +53,17 @@
 // email still goes.
 
 export const runtime = "nodejs";
+// Lowers the platform's own limit, 300 seconds, so the function has always
+// ended before the form gives up on it (FORM_TIMEOUT_MS in
+// src/lib/post-json.ts). It covers the work after the answer too.
+export const maxDuration = 60;
 
+import { after } from "next/server";
 import { z } from "zod";
 import { render } from "@react-email/components";
-import { getSiteSettings, getService } from "@/lib/content";
 import { aboutBundle, bundleById, bundleHasService } from "@/lib/bundles";
 import {
+  ALSO_MENTIONED,
   BrandedEmailLayout,
   InquiryEmailTemplate,
   ClientConfirmationTemplate,
@@ -64,23 +76,26 @@ import { KEYLESS_INQUIRY, alsoOpenLine, formAlertFooter, formAlertReply, ownerAd
 import { REFERRAL_LABELS, formatReferral } from "@/lib/referral";
 import * as Sentry from "@sentry/nextjs";
 import { sendSms } from "@/lib/sms";
-import { saveAiResult, upsertClientFromInquiry, type OtherProject, type TrustedBy } from "@/lib/clients";
+import { upsertClientFromInquiry, type OtherProject, type TrustedBy } from "@/lib/clients";
 import { getBooking, surpriseOn, surprisesAmong } from "@/lib/bookings-store";
 import { findMessageByKey, promoteHeldInquiry, recordMessage, setOwnerResendId } from "@/lib/messages";
 import { INQUIRY_CONFIRMED, KEYLESS_INQUIRY_DETAIL } from "@/lib/message-visibility";
 import { getSession } from "@/lib/auth-cookies";
 import { keyFor } from "@/lib/form-key";
-import { formKeyField } from "@/lib/questionnaire-input";
+import { tooLongMessage } from "@/lib/answer-limit";
+import { formKeyField, sendIdField } from "@/lib/form-body";
+import { formContent, formSendKeys, sendFormAlert, sentOnce, wentBefore } from "@/lib/form-send";
 import { aiBasis } from "@/lib/ai/project-context";
 import { assessInquiry, shouldAlertOwner } from "@/lib/ai/assess-inquiry";
-import { draftReplyHref, triageVerdict, type InquiryTriage } from "@/lib/triage";
+import { saveTriage } from "@/lib/ai/save-triage";
+import { draftReplyHref, newKeyDetails, triageVerdict, type InquiryTriage } from "@/lib/triage";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 import { serviceNoun } from "@/lib/project-name";
 import { formatEventDate } from "@/lib/field-format";
 import { settleWithin } from "@/lib/settle-within";
 
 // How long a submission waits for the AI assessment. Past it the owner email
-// goes out without one (the project page's "Assess this inquiry" still works).
+// goes out without one, and a later answer is only saved on the project.
 const TRIAGE_WAIT_MS = 8_000;
 
 // The first line of the owner's alert on a repeat inquiry that couldn't be
@@ -97,7 +112,8 @@ const schema = z.object({
   budget: z.string().max(100).optional().or(z.literal("")),
   referral: z.string().max(100).optional().or(z.literal("")),
   referralOther: z.string().max(200).optional().or(z.literal("")),
-  message: z.string().min(1).max(5000),
+  // Its length is checked in the route, which names the question.
+  message: z.string().min(1),
   // The bundle asked about, by its id. Read leniently, so one that isn't text
   // is dropped like an unknown one.
   bundle: z.string().optional().catch(undefined),
@@ -107,6 +123,7 @@ const schema = z.object({
   // That link's key (formKeyField): with it the submit is trusted on the
   // project. An empty or mangled one submits keyless.
   key: formKeyField,
+  sendId: sendIdField,
   // Honeypot, empty from a real visitor (named hp_company to avoid collision
   // with legitimate "company" fields in questionnaires like
   // corporate-headshots). A filled one is left to defineRoute's silent success.
@@ -123,6 +140,9 @@ export const POST = defineRoute({
   honeypot: true,
   invalid: "Please check the form and try again.",
   run: async (data, { req }) => {
+    const tooLong = tooLongMessage(data.message);
+    if (tooLong) return apiError(400, tooLong);
+
     // The channel's short label tags the subject line for inbox filtering; the
     // full source ("Venue: Foxchase Manor") goes in the body and the record.
     const referralLabel = data.referral
@@ -134,38 +154,28 @@ export const POST = defineRoute({
     const bundle = posted && bundleHasService(posted, data.service) ? posted : undefined;
 
     // Start the assessment now so its latency overlaps the content fetches and
-    // the record write. It settles to null on any failure or after
-    // TRIAGE_WAIT_MS: it adds to the owner email but never fails or stalls a
-    // submission. Without an AI key it resolves to null straight away.
-    const triagePromise = settleWithin(
-      assessInquiry({
-        serviceType: data.service,
-        askedBundle: bundle,
-        clientName: data.name,
-        eventDate: data.eventDate || undefined,
-        budget: data.budget || undefined,
-        venue: data.location || undefined,
-        referral: referral || undefined,
-        message: data.message,
-      }).catch((err: unknown) => {
-        Sentry.captureException(err, {
-          tags: { route: "inquire", stage: "triage" },
-          level: "warning",
-        });
-        return null;
-      }),
-      TRIAGE_WAIT_MS,
-    );
+    // the record write. It answers null on any failure, and straight away
+    // without an AI key. The alert waits for it TRIAGE_WAIT_MS at most: it adds
+    // to the owner email but never fails or stalls a submission.
+    const assessed = assessInquiry({
+      serviceType: data.service,
+      askedBundle: bundle,
+      clientName: data.name,
+      eventDate: data.eventDate || undefined,
+      budget: data.budget || undefined,
+      venue: data.location || undefined,
+      referral: referral || undefined,
+      message: data.message,
+    }).catch((err: unknown) => {
+      Sentry.captureException(err, {
+        tags: { route: "inquire", stage: "triage" },
+        level: "warning",
+      });
+      return null;
+    });
+    const triagePromise = settleWithin(assessed, TRIAGE_WAIT_MS);
 
-    // getService + getSiteSettings are both async + React-cached. Fetch
-    // them in parallel so the inquiry doesn't serialize two Sanity
-    // round-trips on every submit.
-    const [svc, settings] = await Promise.all([
-      getService(data.service),
-      getSiteSettings(),
-    ]);
-    const serviceName = svc?.title || data.service;
-
+    const { settings, serviceName } = await formContent(data.service);
     const toAddress = ownerAddress(settings);
 
     // Durable capture: upsert a client record so the inquiry isn't lost to the
@@ -177,6 +187,7 @@ export const POST = defineRoute({
     const trust = { keyFor: keyFor(data.project || undefined, data.key), sessionEmail: (await getSession())?.email };
     let projectId: string | null = null;
     let messageStored = false;
+    let justMade = false;
     let repeat = false;
     let trusted: TrustedBy | undefined;
     let others: OtherProject[] = [];
@@ -199,6 +210,7 @@ export const POST = defineRoute({
       });
       projectId = filed?.id ?? null;
       messageStored = !!filed?.messageStored;
+      justMade = !!filed && !filed.existed;
       // A second inquiry on a project that already holds a first one.
       repeat = !!filed?.existed && !filed.messageStored && !!data.message.trim();
       trusted = filed?.trusted;
@@ -270,19 +282,24 @@ export const POST = defineRoute({
     // again and the draft link needs nothing but the project. Only when the
     // project holds this message: a repeat inquiry keeps the first message, and
     // its assessment with it (this one still reaches the owner email below).
-    if (projectId && triage && messageStored) {
-      try {
-        await saveAiResult(projectId, "triage", {
-          result: triage,
-          at: new Date().toISOString(),
-          basis: aiBasis(data.message),
-        });
-      } catch (err) {
-        Sentry.captureException(err, {
-          tags: { route: "inquire", stage: "save-triage" },
-          level: "warning",
-        });
-      }
+    // One that's still coming is saved once the visitor has their answer, with
+    // no email, text or second question to the AI. It's set up before the
+    // alert, so it's saved even when the alert fails.
+    if (projectId && messageStored) {
+      const id = projectId;
+      const save = async (found: InquiryTriage | null, made: boolean) => {
+        if (!found) return;
+        try {
+          await saveTriage(id, data.message, found, { justMade: made });
+        } catch (err) {
+          Sentry.captureException(err, {
+            tags: { route: "inquire", stage: "save-triage" },
+            level: "warning",
+          });
+        }
+      };
+      if (triage) await save(triage, justMade);
+      else after(async () => save(await assessed, false));
     }
     const projectPage = projectId ? `${originOf(req)}/admin/projects/${projectId}` : undefined;
     // A held repeat opens on the project's messages, where it's confirmed,
@@ -301,6 +318,27 @@ export const POST = defineRoute({
     const notes = [held ? KEYLESS_INQUIRY.held : offThread ? OFF_THREAD_LINE : undefined, alsoOpenLine(others)].filter(
       (note): note is string => !!note,
     );
+    const eventDate = formatEventDate(data.eventDate) || data.eventDate;
+    // What the assessment picked out that the alert doesn't show already: its
+    // rows (the date as posted too), the summary and the reasons. The message
+    // doesn't count, since that's what the details are picked from.
+    const details = triage
+      ? newKeyDetails(triage, [
+          `Name: ${data.name}`,
+          `Email: ${data.email}`,
+          `Phone: ${data.phone ?? ""}`,
+          `Service: ${serviceName}`,
+          `Bundle: ${bundle?.name ?? ""}`,
+          `Date: ${eventDate ?? ""}`,
+          data.eventDate,
+          `Location: ${data.location ?? ""}`,
+          `Budget: ${data.budget ?? ""}`,
+          `Referral: ${referral}`,
+          triage.summary,
+          triage.fitReason,
+          triage.urgencyReason,
+        ])
+      : [];
     const empty = "—";
     const text = [
       ...notes.flatMap((note) => [note, ``]),
@@ -311,7 +349,7 @@ export const POST = defineRoute({
       `Phone:     ${data.phone || empty}`,
       `Service:   ${serviceName}`,
       ...(bundle ? [`Bundle:    ${bundle.name}`] : []),
-      `Date:      ${formatEventDate(data.eventDate) || data.eventDate || empty}`,
+      `Date:      ${eventDate || empty}`,
       `Location:  ${data.location || empty}`,
       `Budget:    ${data.budget || empty}`,
       `Referral:  ${referral || empty}`,
@@ -324,6 +362,7 @@ export const POST = defineRoute({
             `AI assessment: ${triageVerdict(triage)}`,
             triage.summary,
             [triage.fitReason, triage.urgencyReason].filter(Boolean).join(" "),
+            ...(details.length ? [``, ALSO_MENTIONED, ...details.map((detail) => `- ${detail}`)] : []),
           ]
         : []),
       ...(projectUrl ? [``, `Open the project: ${projectUrl}`] : []),
@@ -347,6 +386,7 @@ export const POST = defineRoute({
           data={emailData}
           serviceName={serviceName}
           triage={triage}
+          details={details}
           draftReplyUrl={draftReplyUrl}
           callPrepUrl={callPrepUrl}
           projectUrl={projectUrl}
@@ -356,52 +396,27 @@ export const POST = defineRoute({
       </BrandedEmailLayout>,
     );
 
-    let alertId: string | null;
-    try {
-      ({ id: alertId } = await sendEmail({ to: toAddress, replyTo: reply.replyTo, subject, html, text, sender: "site" }));
-    } catch (err: unknown) {
-      Sentry.captureException(err, {
-        tags: { route: "inquire", stage: "owner-email" },
-      });
-      const msg =
-        err instanceof Error ? err.message?.toLowerCase() ?? "" : "";
-      const userMessage = msg.includes("valid")
-        ? "The email address doesn't appear to be valid. Please double-check and try again."
-        : msg.includes("rate")
-          ? "Too many submissions. Wait a moment and try again."
-          : `Could not send right now. Email ${settings.contactEmail} directly.`;
-      return apiError(500, userMessage);
-    }
+    const keys = formSendKeys("inquiry", data, !!trusted);
+    const alert = await sendFormAlert(
+      { to: toAddress, replyTo: reply.replyTo, subject, html, text },
+      { key: keys.alert, route: "inquire", contactEmail: settings.contactEmail },
+    );
+    if (alert.sent === "no") return apiError(500, alert.error);
 
     // The repeat's row keeps the alert's Resend id (only while it has none);
     // the email.sent event then records the alert's Message-ID on it, which
     // is how an answer to the alert finds the row, wherever it has moved.
-    if (repeatRowId && alertId) {
+    if (repeatRowId && alert.sent === "now" && alert.id) {
       try {
-        await setOwnerResendId(repeatRowId, alertId);
+        await setOwnerResendId(repeatRowId, alert.id);
       } catch (err) {
         Sentry.captureException(err, { tags: { route: "inquire", stage: "alert-id" }, level: "warning" });
       }
     }
 
-    // Owner text alert, fire and forget. Opt-in via INQUIRY_SMS_TO, and only
-    // for the leads worth an interruption (see shouldAlertOwner).
-    const ownerPhone = process.env.INQUIRY_SMS_TO;
-    if (ownerPhone && shouldAlertOwner(triage)) {
-      try {
-        await sendSms(
-          ownerPhone,
-          ownerAlertText({ held, name: data.name, serviceName, eventDate: data.eventDate, referralLabel, triage, message: data.message, projectUrl }),
-        );
-      } catch (err) {
-        Sentry.captureException(err, {
-          tags: { route: "inquire", stage: "owner-sms" },
-          level: "warning",
-        });
-      }
-    }
-
     // Client confirmation email — fire and forget; don't fail the submission.
+    // It goes before the texts, which can take a while, and on a form sent
+    // again too, in case the first send stopped short of it.
     // A held repeat's goes off the thread, so it never joins a conversation
     // its sender may not be part of; so does a keyless repeat that couldn't
     // be put on the thread.
@@ -419,33 +434,52 @@ export const POST = defineRoute({
           ? { thread: { projectId, kind: "confirmation" as const, subject: "thread" as const } }
           : {}),
         subject: "Thanks for your inquiry | Julian Perez Photography",
+        ...sentOnce(keys.confirmation),
         html: confirmHtml,
         text: `Hi ${data.name.split(" ")[0]},\n\nThanks so much for reaching out! Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.\n\nIn the meantime, feel free to reply anytime with questions.\n\nTalk soon,\nJulian\n\nJulian Perez Photography\njulianperezphotography.com`,
       });
     } catch (err) {
-      Sentry.captureException(err, {
-        tags: { route: "inquire", stage: "client-confirmation" },
-        level: "warning",
-      });
-    }
-
-    // SMS confirmation — fire and forget. Only when the client supplied a
-    // phone number, and never about a surprise, by the bundle asked about or
-    // by the project it landed on. Failures never surface to the user (email
-    // already succeeded; SMS is a nice-to-have nudge).
-    if (data.phone && !bundle?.surprise && !(await surpriseOn(projectId, "inquire"))) {
-      try {
-        const firstName = data.name.split(" ")[0];
-        await sendSms(
-          data.phone,
-          `Thanks, ${firstName}. Your ${serviceNoun(data.service)?.toLowerCase() ?? "photography"} inquiry is in my inbox, and I'll reply ${REPLY_WITHIN}. Julian, Julian Perez Photography`,
-        );
-      } catch (err) {
+      if (!wentBefore(err)) {
         Sentry.captureException(err, {
-          tags: { route: "inquire", stage: "sms" },
+          tags: { route: "inquire", stage: "client-confirmation" },
           level: "warning",
         });
       }
+    }
+
+    // The texts, once each however often the form is sent, and together, since
+    // each may take a while (SMS_WAIT_MS). Fire and forget: email already
+    // succeeded, so a failure never reaches the visitor.
+    if (alert.sent === "now") {
+      const sendText = async (stage: "owner-sms" | "sms", to: string, body: string) => {
+        try {
+          await sendSms(to, body);
+        } catch (err) {
+          Sentry.captureException(err, { tags: { route: "inquire", stage }, level: "warning" });
+        }
+      };
+      // The owner's: opt-in via INQUIRY_SMS_TO, and only for the leads worth an
+      // interruption (see shouldAlertOwner).
+      const ownerPhone = process.env.INQUIRY_SMS_TO;
+      // The client's: only when they gave a phone number, and never about a
+      // surprise, by the bundle asked about or by the project it landed on.
+      const clientPhone = data.phone && !bundle?.surprise && !(await surpriseOn(projectId, "inquire")) ? data.phone : "";
+      await Promise.all([
+        ownerPhone && shouldAlertOwner(triage)
+          ? sendText(
+              "owner-sms",
+              ownerPhone,
+              ownerAlertText({ held, name: data.name, serviceName, eventDate: data.eventDate, referralLabel, triage, message: data.message, projectUrl }),
+            )
+          : undefined,
+        clientPhone
+          ? sendText(
+              "sms",
+              clientPhone,
+              `Thanks, ${data.name.split(" ")[0]}. Your ${serviceNoun(data.service)?.toLowerCase() ?? "photography"} inquiry is in my inbox, and I'll reply ${REPLY_WITHIN}. Julian, Julian Perez Photography`,
+            )
+          : undefined,
+      ]);
     }
 
     return { ok: true };

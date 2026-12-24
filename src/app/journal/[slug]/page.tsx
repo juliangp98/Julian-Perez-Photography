@@ -14,8 +14,8 @@
 import Link from "next/link";
 import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { notFound } from "next/navigation";
-import Script from "next/script";
 import type { Metadata } from "next";
+import JsonLd from "@/components/JsonLd";
 import { PortableText } from "@/components/marketing/PortableText";
 import SafeImage from "@/components/ui/SafeImage";
 import { isSanityConfigured } from "@/sanity/client";
@@ -34,8 +34,8 @@ type Params = { slug: string };
 
 export async function generateStaticParams(): Promise<Params[]> {
   try {
-    const slugs = await getPostSlugs();
-    return slugs.map((slug) => ({ slug }));
+    const posts = await getPostSlugs();
+    return posts.map(({ slug }) => ({ slug }));
   } catch {
     // Fail open: missing env or Sanity outage at build time shouldn't take
     // down the build. Pages render on demand instead.
@@ -110,12 +110,7 @@ export default async function JournalPostPage({
 
   return (
     <article className="max-w-3xl mx-auto px-6 lg:px-10 py-20">
-      <Script
-        id={`ld-blogposting-${post.slug}`}
-        type="application/ld+json"
-        strategy="afterInteractive"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
+      <JsonLd data={jsonLd} />
 
       <SubNav items={ABOUT_TABS} />
 

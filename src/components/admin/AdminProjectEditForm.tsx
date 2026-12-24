@@ -37,7 +37,7 @@ import EmailField from "@/components/ui/fields/EmailField";
 import PhoneField from "@/components/ui/fields/PhoneField";
 import NumberField from "@/components/ui/fields/NumberField";
 import SelectField from "@/components/ui/fields/SelectField";
-import DateField from "@/components/ui/fields/DateField";
+import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import BudgetField from "@/components/ui/fields/BudgetField";
 import AdminLocationsEditor, {
   type LocationEntry,
@@ -45,7 +45,7 @@ import AdminLocationsEditor, {
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import RichTextField from "@/components/ui/fields/RichTextField";
-import { eventDay, formatPhone } from "@/lib/field-format";
+import { eventDay } from "@/lib/field-format";
 import { parseRich, sameRich, textOf, textToHtml } from "@/lib/rich-text";
 import { inputClass, labelClass } from "@/components/ui/fields/Field";
 
@@ -103,7 +103,7 @@ export default function AdminProjectEditForm({
     projectName: initial.projectName ?? "",
     clientName: initial.clientName ?? "",
     email: initial.email ?? "",
-    phone: formatPhone(initial.phone ?? ""),
+    phone: initial.phone ?? "",
     partnerName: initial.partnerName ?? "",
     serviceType: initial.serviceType ?? "",
     package: initial.package ?? "",
@@ -206,6 +206,7 @@ export default function AdminProjectEditForm({
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (halfTyped(document.getElementById("a-date"), v.eventDate)) return;
     const { email, includedIn, guestCount, ...rest } = form.changed;
     const paying = booking ? {} : method.changed;
     // The package and what the session is included in are one choice, so they

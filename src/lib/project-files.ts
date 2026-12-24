@@ -36,6 +36,27 @@ export function snapshotAnswers(snapshot: string | undefined): Record<string, un
   }
 }
 
+const blankAnswer = (v: unknown): boolean =>
+  v === undefined || v === null || (typeof v === "string" ? !v.trim() : Array.isArray(v) && v.length === 0);
+
+// Whether every answer in one snapshot is in another with the same value, word
+// for word. The other may hold more. An answer left blank is the same as none.
+// Never so for a snapshot that says nothing.
+export function answersWithin(posted: string | undefined, stored: string | undefined): boolean {
+  const there = snapshotAnswers(stored);
+  const given = Object.entries(snapshotAnswers(posted));
+  if (given.every(([, v]) => blankAnswer(v))) return false;
+  return given.every(([id, v]) => {
+    const has = Object.hasOwn(there, id) ? there[id] : undefined;
+    return blankAnswer(v) ? blankAnswer(has) : JSON.stringify(v) === JSON.stringify(has);
+  });
+}
+
+// Whether two snapshots give the very same answers, neither holding more.
+export function sameAnswers(a: string | undefined, b: string | undefined): boolean {
+  return answersWithin(a, b) && answersWithin(b, a);
+}
+
 // The name answers held for review give their plan PDF, where the project
 // page links it and as it downloads: its plan's name, marked as held.
 export function heldPdfName(service?: string | null): string {

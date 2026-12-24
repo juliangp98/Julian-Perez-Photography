@@ -1,14 +1,17 @@
 // Server-only Google Places (New) reviews fetcher.
 //
 // Reads GOOGLE_PLACES_API_KEY + GOOGLE_PLACE_ID from env. If either is
-// missing, returns an empty payload so the UI can gracefully render
-// nothing instead of erroring out.
+// missing, returns an empty payload, and the reviews section shows the list
+// typed into Studio instead. A failed call does the same, and is reported.
 //
 // Cached for 24h via Next's fetch cache so the site hits Google at most
-// once per day per region.
+// once per day per region. Next keeps only a good answer, so a failing call
+// is made again with every page, and reported once a day (report-daily.ts).
 
 // Note: this module is server-only by virtue of reading non-public env
 // vars and being imported only from async server components.
+
+import { reportDaily } from "./report-daily";
 
 export type GoogleReview = {
   author: string;
@@ -26,6 +29,12 @@ export type GoogleReviewsPayload = {
   mapsUrl: string | null;
   businessName: string | null;
 };
+
+// The status, when Google answered, and never the key, which travels in a
+// header.
+function reportFailure(failure: { extra?: { status: number }; cause?: unknown }) {
+  reportDaily("Google's reviews couldn't be read", { tags: { route: "google-reviews", stage: "fetch" }, ...failure });
+}
 
 const EMPTY: GoogleReviewsPayload = {
   reviews: [],
@@ -72,9 +81,7 @@ export async function fetchGoogleReviews(): Promise<GoogleReviewsPayload> {
       },
     );
     if (!res.ok) {
-      console.error(
-        `[google-reviews] Places API ${res.status} ${res.statusText}`,
-      );
+      reportFailure({ extra: { status: res.status } });
       return EMPTY;
     }
     const data = (await res.json()) as PlacesApiResponse;
@@ -99,7 +106,7 @@ export async function fetchGoogleReviews(): Promise<GoogleReviewsPayload> {
       businessName: data.displayName?.text ?? null,
     };
   } catch (err) {
-    console.error("[google-reviews] fetch failed", err);
+    reportFailure({ cause: err });
     return EMPTY;
   }
 }

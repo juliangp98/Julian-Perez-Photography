@@ -48,11 +48,10 @@ export default function StartBundleForm({
   const label = typed ?? choice?.name ?? "";
   const dayOf = (i: number) => (choice && !choice.rows[i].day && days[`${choice.id} ${i}`]) || "";
 
-  async function start(e: React.FormEvent<HTMLFormElement>) {
+  async function start(e: React.FormEvent) {
     e.preventDefault();
     if (!choice || !label.trim() || busy) return;
-    const form = e.currentTarget;
-    if (choice.rows.some((row, i) => !row.day && halfTyped(form, dayId(i), dayOf(i)))) return;
+    if (choice.rows.some((row, i) => !row.day && halfTyped(document.getElementById(dayId(i)), dayOf(i)))) return;
     setBusy(true);
     setReport(null);
     const out = await post({

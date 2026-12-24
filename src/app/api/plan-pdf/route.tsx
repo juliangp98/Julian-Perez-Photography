@@ -1,19 +1,19 @@
 // POST /api/plan-pdf: renders a questionnaire's plan PDF for the form's Preview
 // and Download buttons. It takes the submit route's body (formPostBody), checks
-// the answers the same way (src/lib/questionnaire-input.ts), stores nothing
-// and sends no email. Its project and key are read only to tell a booking's
-// session's keyed form, which leaves out the package and "Related sessions"
-// and is checked without them, with the session's real package deciding
-// the sections and the PDF (checkedAsBookingForm, bookingFormAnswers).
+// the answers the same way (answersProblem in src/lib/form-body.ts), stores
+// nothing and sends no email. Its project and key are read only to tell a
+// booking's session's keyed form, which leaves out the package and "Related
+// sessions" and is checked without them, with the session's real package
+// deciding the sections and the PDF (checkedAsBookingForm, bookingFormAnswers).
 
 export const runtime = "nodejs";
 
 import { apiError, defineRoute } from "@/lib/api-route";
+import { answersProblem } from "@/lib/form-body";
 import { bookingFormAnswers, bookingSessionForm, checkedAsBookingForm, formPostBody } from "@/lib/form-key";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { renderPlanPdf } from "@/lib/pdf/render";
 import { getQuestionnaire } from "@/lib/questionnaires";
-import { answersProblem } from "@/lib/questionnaire-input";
 
 export const POST = defineRoute({
   route: "plan-pdf",

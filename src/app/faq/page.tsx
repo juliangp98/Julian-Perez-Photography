@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Script from "next/script";
+import JsonLd from "@/components/JsonLd";
 import Button from "@/components/ui/Button";
 import { getAllFaqs } from "@/lib/faq";
 import { UMBRELLAS } from "@/lib/types";
@@ -39,12 +39,7 @@ export default async function FaqPage() {
 
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <Script
-        id="ld-faq-index"
-        type="application/ld+json"
-        strategy="beforeInteractive"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
-      />
+      <JsonLd data={faqJsonLd} />
 
       <SubNav items={FUNNEL_TABS} />
 

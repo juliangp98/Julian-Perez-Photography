@@ -194,6 +194,10 @@ type InquiryData = {
   message: string;
 };
 
+// What heads an inquiry's key details the alert doesn't show elsewhere
+// (newKeyDetails in src/lib/triage.ts), in its HTML and its text part.
+export const ALSO_MENTIONED = "Also mentioned:";
+
 // The muted lines a form's alert ends with (formAlertFooter in
 // src/lib/email/notify.ts): where an answer goes and what to take out of it.
 function AlertFooter({ lines }: { lines: string[] }) {
@@ -213,6 +217,7 @@ export function InquiryEmailTemplate({
   data,
   serviceName,
   triage,
+  details = [],
   draftReplyUrl,
   callPrepUrl,
   projectUrl,
@@ -228,6 +233,8 @@ export function InquiryEmailTemplate({
   notes?: string[];
   // The AI assessment, when one came back in time. Owner-only.
   triage?: InquiryTriage | null;
+  // What the assessment picked out that nothing else in the alert says.
+  details?: string[];
   // The project page, when the inquiry was filed.
   projectUrl?: string;
   // The project page with Compose open on a reply, when the inquiry was filed.
@@ -280,6 +287,18 @@ export function InquiryEmailTemplate({
             <Text style={{ fontSize: "12px", color: MUTED, lineHeight: "18px", margin: 0 }}>
               {[triage.fitReason, triage.urgencyReason].filter(Boolean).join(" ")}
             </Text>
+          ) : null}
+          {details.length ? (
+            <>
+              <Text style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "20px", margin: "10px 0 0 0" }}>
+                {ALSO_MENTIONED}
+              </Text>
+              {details.map((detail, i) => (
+                <Text key={i} style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "20px", margin: 0 }}>
+                  - {detail}
+                </Text>
+              ))}
+            </>
           ) : null}
         </Section>
       ) : null}
@@ -380,11 +399,11 @@ export function QuestionnaireEmailTemplate({
   // The project the answers were saved on or held on, when there is one.
   projectUrl?: string;
   // What it says first, about where the answers went, in the order given:
-  // held for review or only filling empty fields (KEYLESS_ANSWERS), a link
-  // that named another project, the address's other open projects, held
-  // answers these replaced, and where uploads are when no project holds them
-  // (the rows then list their names, with no links). The text part says the
-  // same lines.
+  // held for review, only filling empty fields or there already
+  // (KEYLESS_ANSWERS), a link that named another project, the address's other
+  // open projects, held answers these replaced, and where uploads are when no
+  // project holds them (the rows then list their names, with no links). The
+  // text part says the same lines.
   notes?: string[];
   // The lines it ends with: where an answer goes.
   footer: string[];
