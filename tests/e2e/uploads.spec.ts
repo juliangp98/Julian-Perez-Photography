@@ -458,7 +458,8 @@ test("upload: the admin Links tab uploads a file to the project, which opens thr
 
 const TOO_BIG = "That file is over 15 MB. Choose a smaller one.";
 const WRONG_TYPE = "That file type can't be uploaded. Use a photo or a PDF.";
-const NOT_UPLOADED = "Upload failed. Reload the page and try again.";
+const NOT_UPLOADED =
+  "Upload failed. Try again. If it keeps failing, open this page in another tab to check you're still signed in.";
 const WORD_FILE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
 // A file too big or of the wrong type is refused in its own words with nothing
@@ -523,7 +524,7 @@ test("upload: on the admin Links tab, a file that can't go up says why, and one 
   await expectRefusals(page, page.locator("#links"), "Uploaded.", p.id);
 });
 
-test("upload: a partner removed while the page is open is told to reload, and nothing is stored", async ({
+test("upload: a partner removed while the page is open is told where to look, never to reload, and nothing is stored", async ({
   adminRequest,
   portalPage,
   fakes,
@@ -570,6 +571,64 @@ test("upload: the admin says the same when the session has ended, and names a pr
   expect((await fakes.blobs()).map((b) => b.pathname)).toEqual([
     expect.stringMatching(new RegExp(`^portal/${p.id}/floor-plan-[A-Za-z0-9]{30}\\.pdf$`)),
   ]);
+});
+
+test("upload: a file that's stored but couldn't be linked says why beside its button, and keeps the kind chosen and the name typed", async ({
+  adminRequest,
+  // Signed in both ways: the two fixtures share one page.
+  adminPage: page,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.slow();
+  const p = await newProject(adminRequest, "Upload not linked");
+  await portalPage(p.email);
+  const UNSURE = "tell whether that went through. Open this page in another tab to check before trying again.";
+  const SIGNED_OUT = "You're signed out. Sign in again in another tab, then try again.";
+  const file = { name: "floor-plan.pdf", type: "application/pdf" };
+  await answerBlobUploads(page);
+
+  for (const { path, box, api, lines, pick, kept } of [
+    {
+      path: `/portal/projects/${p.id}`,
+      box: page.getByRole("region", { name: "Upload a document" }),
+      api: "**/api/portal/attach-document",
+      lines: [NOT_UPLOADED, SIGNED_OUT, `I couldn't ${UNSURE}`],
+      pick: async (box: Locator) => void (await box.getByLabel("Document type").selectOption("timeline")),
+      kept: async (box: Locator) => expect(box.getByLabel("Document type")).toHaveValue("timeline"),
+    },
+    {
+      path: `/admin/projects/${p.id}?tab=links`,
+      box: page.locator("#links"),
+      api: "**/api/admin/update",
+      // The hub's route lists a file before it moves the project on, so one
+      // that failed may have listed it.
+      lines: [
+        `Couldn't ${UNSURE} What you typed is still here.`,
+        `${SIGNED_OUT} What you typed is still here.`,
+        `Couldn't ${UNSURE} What you typed is still here.`,
+      ],
+      pick: async (box: Locator) => box.getByLabel("Shown as (optional)").fill("Floor plan"),
+      kept: async (box: Locator) => expect(box.getByLabel("Shown as (optional)")).toHaveValue("Floor plan"),
+    },
+  ]) {
+    await page.goto(path);
+    let answer: { status: number; json: unknown } | null = null;
+    await page.route(api, (route) => (answer ? route.fulfill(answer) : route.abort()));
+    await pick(box);
+    for (const [i, given] of [
+      { status: 500, json: { error: "An internal detail" } },
+      { status: 401, json: { error: "Not signed in." } },
+      null,
+    ].entries()) {
+      answer = given;
+      await pickRefused(box, file, lines[i]);
+      await kept(box);
+      // Pressing it again opens the picker as before.
+      await expect(box.getByRole("button", { name: /^Upload a/ })).toBeEnabled();
+    }
+  }
+  expect((await readProject(p.id, "documents")).documents ?? []).toEqual([]);
 });
 
 test.describe("the upload rules", () => {

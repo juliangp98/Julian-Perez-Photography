@@ -1117,7 +1117,10 @@ test.describe("with the test store", () => {
     await page.route("**/api/portal/messages", (route) => route.abort("failed"));
     await writeRich(box, "Can we start at four?\n\nThanks.");
     await send.click();
-    await expect(messages.getByText("Couldn't send. Try again.")).toBeVisible();
+    // It may have gone all the same, so the line says to look first.
+    await expect(messages.getByRole("alert")).toHaveText(
+      "I couldn't tell whether that went through. Open this page in another tab to check before trying again. What you typed is still here.",
+    );
     await expect.poll(() => richText(box)).toBe("Can we start at four?\n\nThanks.");
     await expect(send).toBeEnabled();
     expect((await readMessages(p.id, "kind")).filter((r) => r.kind === "portal")).toEqual([]);

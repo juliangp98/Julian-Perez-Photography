@@ -214,13 +214,15 @@ async function pickTemplate(page: Page, id: string, fills: string) {
   }).toPass();
 }
 
-// Answers every send Compose posts from now on as lost (a 502), so nothing
-// goes, and keeps the send key each one carried.
+// Answers every send Compose posts from now on as the route does when Resend
+// can't be reached, so nothing goes and the panel knows it, and keeps the
+// send key each one carried.
+const NOT_SENT = "Not sent: Resend couldn't be reached, so try again in a minute.";
 async function lostSends(page: Page): Promise<string[]> {
   const keys: string[] = [];
   await page.route("**/api/admin/send-email", async (route) => {
     keys.push((route.request().postDataJSON() as { idempotencyKey: string }).idempotencyKey);
-    await route.fulfill({ status: 502, contentType: "text/plain", body: "Bad gateway" });
+    await route.fulfill({ status: 502, json: { error: NOT_SENT } });
   });
   return keys;
 }
@@ -231,7 +233,7 @@ async function sendLost(page: Page, keys: string[]) {
   const before = keys.length;
   await panel.getByRole("button", { name: "Send to client" }).click();
   await expect.poll(() => keys.length).toBe(before + 1);
-  await expect(panel.getByRole("alert").filter({ hasText: "Couldn't send. Try again." })).toBeVisible();
+  await expect(panel.getByRole("alert").filter({ hasText: NOT_SENT })).toBeVisible();
 }
 
 // Away to the Overview tab and back to Messages, so the panel mounts again.

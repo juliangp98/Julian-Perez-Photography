@@ -956,8 +956,13 @@ test.describe("the people card", () => {
       await send.click();
       await accepted;
       await expect.poll(async () => sentTo(await fakes.calls("resend"), partner).length).toBe(n);
-      await expect(card.getByRole("alert")).toHaveText(`The sign-in link didn't go: ${REJECTED}.`);
+      // Said once, beside the button.
+      await expect(send.locator("xpath=..").getByRole("alert")).toHaveText(`The sign-in link didn't go: ${REJECTED}.`);
+      await expect(card.getByRole("alert")).toHaveCount(1);
     }
+    // It belongs to the buttons that were there: Change brings others.
+    await card.getByRole("button", { name: "Change", exact: true }).click();
+    await expect(card.getByRole("alert")).toHaveCount(0);
     const tries = sentTo(await fakes.calls("resend"), partner);
     expect(tries.map((c) => c.status)).toEqual([422, 422]);
     expect(tries[0].headers["idempotency-key"]).toMatch(/^partner-invite-/);

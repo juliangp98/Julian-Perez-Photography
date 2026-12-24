@@ -30,7 +30,9 @@ import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-form
 // (src/lib/discovery-guides.ts) with an answer box under each question and
 // free notes, all autosaved; the guide fitted to the client by AI, and saved;
 // a summary drafted from the notes, with updates to the project applied only
-// when accepted; saving it the first time marks the call held. The guides
+// when accepted; saving it the first time marks the call held. Notes typed
+// while signed out stay on screen and save by themselves once he's signed in
+// again; the autosave's own rules are in call-draft.spec.ts. The guides
 // themselves are checked directly; the tab against the test store with the
 // fake AI provider. The recap's Email body is rich text, written by typing
 // (writeRich) and read as the text the server stores (richText).
@@ -211,6 +213,44 @@ test("leaving the Call tab and coming back shows the latest notes, and keeps sav
   expect((await second).status()).toBe(200);
   const row = await readProject(p.id, "calls");
   expect((row.calls as { discovery?: { notes?: string } }).discovery?.notes).toBe("First thoughts. Second thoughts");
+});
+
+test("signed out in the middle of a call: the panel says so and keeps the notes, and they save by themselves after signing in again", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "signed out");
+  await callTab(page, p.id);
+  const notes = page.getByLabel("My notes");
+  const out = page.getByRole("alert").filter({ hasText: "You're signed out, so nothing new is saving." });
+  await notes.fill("Loves golden hour");
+  await expect(page.getByRole("status").filter({ hasText: /^Saved \d/ })).toBeVisible();
+
+  const signedIn = await page.context().cookies();
+  await page.context().clearCookies();
+  await notes.fill("Loves golden hour. Two dogs");
+  await expect(out).toBeVisible();
+  // Typed on, and asked for the summary: nothing is lost, and nothing is
+  // drafted from the older notes.
+  await notes.fill("Loves golden hour. Two dogs. Budget is flexible");
+  await page.getByRole("button", { name: "Summarize the call" }).click();
+  const unread = page.getByRole("alert").filter({ hasText: "the summary can't read them" });
+  await expect(unread).toHaveText(
+    "You're signed out, so your latest notes haven't saved and the summary can't read them. Sign in again in another tab, then try again.",
+  );
+  await expect(out).toBeVisible();
+  await expect(notes).toHaveValue("Loves golden hour. Two dogs. Budget is flexible");
+  const stored = async () =>
+    ((await readProject(p.id, "calls")).calls as { discovery?: { notes?: string } }).discovery?.notes;
+  expect(await stored()).toBe("Loves golden hour");
+
+  // Signed in again from another tab: nothing pressed or typed here.
+  await page.context().addCookies(signedIn);
+  await expect(page.getByRole("status").filter({ hasText: /^Saved \d/ })).toBeVisible({ timeout: 20_000 });
+  await expect(out).toHaveCount(0);
+  await expect(unread).toHaveCount(0);
+  expect(await stored()).toBe("Loves golden hour. Two dogs. Budget is flexible");
 });
 
 test("a save typed against an older copy of the notes is refused, unless it's that copy's own", async ({
@@ -641,6 +681,45 @@ test("Summarize says when the AI's answer couldn't be used", async ({ adminReque
   await page.getByRole("button", { name: "Summarize the call" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Couldn't read the AI's answer." })).toBeVisible();
   await expect(page.getByText("Nothing to summarize yet.")).toHaveCount(0);
+});
+
+test("Summarize says when nothing came back from the notes, and what's written in the summary stays", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "nothing back");
+  await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
+  await callTab(page, p.id);
+  await page.getByLabel(/^Background/).fill("Met in college.");
+  await fakes.script({ replies: [""] });
+  await page.getByRole("button", { name: "Summarize the call" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Nothing came back. Try again." })).toBeVisible();
+  await expect(page.getByText("Nothing to summarize yet.")).toHaveCount(0);
+  await expect(page.getByLabel(/^Background/)).toHaveValue("Met in college.");
+});
+
+test("a part of the summary written while the draft was on its way keeps his words, and the rest are filled", async ({
+  adminRequest,
+  adminPage: page,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  const p = await newProject(adminRequest, "typed meanwhile");
+  await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
+  await callTab(page, p.id);
+  await page.getByLabel(/^Background/).fill("Before the draft.");
+  await fakes.script({
+    replies: [JSON.stringify({ background: "Met in college.", priorities: "Golden hour", actions: "Send a quote" })],
+    aiDelayMs: 3_000,
+  });
+  await page.getByRole("button", { name: "Summarize the call" }).click();
+  await page.getByLabel(/^My action items/).fill("Ask about the ferry.");
+  await expect(page.getByRole("status").filter({ hasText: "Drafted from your notes" })).toBeVisible();
+  await expect(page.getByLabel(/^My action items/)).toHaveValue("Ask about the ferry.");
+  await expect(page.getByLabel(/^Background/)).toHaveValue("Met in college.");
+  await expect(page.getByLabel(/^Photography priorities/)).toHaveValue("Golden hour");
 });
 
 test("a summary sent as lists, with parts left empty, still reads, and a long call has room", async ({

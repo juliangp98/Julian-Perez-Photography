@@ -58,9 +58,11 @@ import { mailHash } from "../../src/lib/email/inbound";
 // model checks run against the fake catalogue and need the test store, where
 // the choice is kept, as does the morning email, whose day is claimed there,
 // the alerts' ids, which are kept on the thread, the Gmail check, whose
-// marker is kept there, and the file cleanup, whose mode and notes are. The
-// fake Resend and the fake Blob store are cleared before every test, so their
-// lists hold only the test's own emails and files.
+// marker is kept there, and the file cleanup, whose mode and notes are. How
+// Sentry watches the job is cron-monitor.spec.ts's, and what the models'
+// notice says and when it goes is ai-models.spec.ts's. The fake Resend and the
+// fake Blob store are cleared before every test, so their lists hold only the
+// test's own emails and files.
 
 const SECRET = "e2e-cron-secret";
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
@@ -125,6 +127,15 @@ const JOURNAL_DRAFT = JSON.stringify({ title: "A test post", excerpt: "A teaser.
 const draftPost = (adminRequest: APIRequestContext) =>
   adminRequest.post("/api/admin/draft-copy", { data: { kind: "journal", topic: "A test topic" } });
 
+// The provider's catalogue once the main model's family is gone, and the
+// notices the owner gets of it.
+const WITHOUT_GPT_OSS = ["qwen/qwen3-32b", "llama-3.1-8b-instant", "qwen/qwen3.6-27b"].map((id) => ({
+  id,
+  context_window: 131072,
+  active: true,
+}));
+const modelNotices = (calls: FakeCall[]) => ownerNotices(calls, /^AI models: now qwen\/qwen3-32b$/);
+
 test.describe("the daily run against the test store", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
@@ -134,7 +145,11 @@ test.describe("the daily run against the test store", () => {
     expect(typeof json.count).toBe("number");
     expect(typeof json.settled).toBe("number");
     expect(["sent", "nothing-to-do", "already-sent"]).toContain(json.morning);
-    expect(json.models).toBe("openai/gpt-oss-120b");
+    expect(json.models).toEqual({
+      primary: "openai/gpt-oss-120b",
+      fallback: "qwen/qwen3-32b",
+      vision: "qwen/qwen3.6-27b",
+    });
   });
 
   test("when the main model's family is retired, another family takes over and the owner hears once", async ({
@@ -142,19 +157,54 @@ test.describe("the daily run against the test store", () => {
     fakes,
   }) => {
     await runCron(request); // start from the default catalogue's choice
-    await fakes.script({
-      models: [
-        { id: "qwen/qwen3-32b", context_window: 131072, active: true },
-        { id: "llama-3.1-8b-instant", context_window: 131072, active: true },
-        { id: "qwen/qwen3.6-27b", context_window: 131072, active: true },
-      ],
+    await fakes.script({ models: WITHOUT_GPT_OSS });
+    expect((await runCron(request)).models).toEqual({
+      primary: "qwen/qwen3-32b",
+      fallback: "llama-3.1-8b-instant",
+      vision: "qwen/qwen3.6-27b",
     });
-    expect((await runCron(request)).models).toBe("qwen/qwen3-32b");
     await runCron(request);
 
-    const notices = ownerNotices(await fakes.calls("resend"), /^AI models: now qwen\/qwen3-32b$/);
+    // Each model that changed, with what it was, and the one that didn't.
+    const notices = modelNotices(await fakes.calls("resend"));
     expect(notices).toHaveLength(1);
-    expect(String(notices[0].body?.text)).toContain("Fallback: llama-3.1-8b-instant");
+    expect(String(notices[0].body?.text).split("\n")).toEqual(
+      expect.arrayContaining([
+        "Main: qwen/qwen3-32b (was openai/gpt-oss-120b)",
+        "Fallback: llama-3.1-8b-instant (was qwen/qwen3-32b)",
+        "Images: qwen/qwen3.6-27b",
+      ]),
+    );
+  });
+
+  test("a models notice that can't be sent goes with the next run, and no run after sends another", async ({
+    request,
+    fakes,
+  }) => {
+    await runCron(request); // start from the default catalogue's choice
+    // The morning email goes first and would take the failures meant for the
+    // notice, so its day is taken.
+    const morning = `morning-email:${studioToday()}`;
+    await putSetting(morning, true);
+    try {
+      // Every try of the send fails: the first and two retries.
+      await fakes.script({ models: WITHOUT_GPT_OSS, emailFailures: 3 });
+      expect(await runCron(request)).toMatchObject({ ok: true, models: { primary: "qwen/qwen3-32b" } });
+      expect(modelNotices(await fakes.calls("resend"))).toHaveLength(3);
+
+      await runCron(request);
+      const notices = modelNotices(await fakes.calls("resend"));
+      expect(notices).toHaveLength(4);
+      expect(String(notices[3].body?.text)).toContain("Main: qwen/qwen3-32b (was openai/gpt-oss-120b)");
+      expect(await readSetting("notice:ai-models")).toMatchObject({
+        summary: "qwen/qwen3-32b / llama-3.1-8b-instant / qwen/qwen3.6-27b",
+      });
+
+      await runCron(request);
+      expect(modelNotices(await fakes.calls("resend"))).toHaveLength(4);
+    } finally {
+      await clearSetting(morning);
+    }
   });
 
   test("a request whose model was just retired is answered by the fallback", async ({

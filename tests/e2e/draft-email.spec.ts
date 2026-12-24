@@ -19,7 +19,7 @@ import {
 } from "./support/test-store";
 import { seedEmailInquiry } from "./support/inbound";
 import { opened, openComposeBar, rowOn, SEND_WAIT } from "./support/thread";
-import { editor, replaceInRich, richText } from "./support/rich-text";
+import { editor, replaceInRich, richText, writeRich } from "./support/rich-text";
 import { formatEventDate, formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-format";
 import { neutraliseLinks } from "../../src/lib/linkify";
 import { missingColumn } from "../../src/lib/missing-column";
@@ -68,6 +68,12 @@ import { SURPRISE_TIP, outfitLine } from "../../src/lib/what-to-wear";
 // On a booking's session the conversation is the booking's one conversation,
 // each line naming its session, while the inquiry's wait and a held email
 // stay the session's own.
+//
+// An answer with nothing in it, or one the cleaner refuses, is no draft, with a
+// reason that says which. In Compose a draft that didn't come says so once,
+// under its own button, and changes nothing that's there, and a send whose
+// answer never came says it may have gone, since sending it again as it is
+// can't send it twice.
 //
 // No project has the id "p1", so a well-formed signed-in request is accepted
 // but no-ops (`drafted: false`) without calling a provider.
@@ -1187,7 +1193,23 @@ test.describe("with the test store", () => {
   test("an answer the cleaner won't keep (over 20,000 characters of text) is no draft", async ({ adminRequest: request, fakes }) => {
     const p = await newProject(request, "Draft too long");
     await fakes.script({ replies: [`Subject: A long one\n\nHi,\n\n${"word ".repeat(4100)}\n\nJulian`] });
-    expect(await ask(request, { projectId: p.id, templateId: "inquiry-reply" })).toEqual({ ok: true, drafted: false });
+    expect(await ask(request, { projectId: p.id, templateId: "inquiry-reply" })).toEqual({
+      ok: true,
+      drafted: false,
+      reason: "refused",
+    });
+  });
+
+  test("an answer with nothing in it is no draft", async ({ adminRequest: request, fakes }) => {
+    const p = await newProject(request, "Draft empty");
+    for (const nothing of ["", " \n "]) {
+      await fakes.script({ replies: [nothing] });
+      expect(await ask(request, { projectId: p.id, templateId: "inquiry-reply" }), JSON.stringify(nothing)).toEqual({
+        ok: true,
+        drafted: false,
+        reason: "empty",
+      });
+    }
   });
 
   test("an address in the client's name or venue is never linked", async ({ adminRequest: request, fakes }) => {
@@ -1775,6 +1797,147 @@ test.describe("with the test store", () => {
         subject: "Re: Film?",
       },
     ]);
+  });
+
+  test("a draft that doesn't come says so once, under its button and in view on a phone, and changes nothing", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    test.slow();
+    const p = await newProject(request, "Draft none");
+    await seedSummary(p.id);
+    // null: no answer at all.
+    let answer: { status?: number; json?: unknown; body?: string } | null = null;
+    await page.route("**/api/admin/draft-email", (route) => (answer ? route.fulfill(answer) : route.abort()));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/admin/projects/${p.id}?tab=messages`);
+    await openComposeBar(page);
+    const panel = page.locator("#compose");
+    const body = await editor(panel, "Email body");
+    const subject = panel.getByRole("textbox", { name: "Subject", exact: true });
+    const steer = panel.getByLabel("Extra instructions for the AI draft");
+    const draftWithAi = panel.getByRole("button", { name: "Draft with AI" });
+    // The box the button is in, and the one alert on the panel.
+    const box = draftWithAi.locator("xpath=../..");
+    const alert = panel.getByRole("alert");
+    const mine = "Hi,\n\nAre you two free at [time]?";
+    await subject.fill("About June");
+    await writeRich(body, mine);
+    await steer.fill("warmer tone");
+
+    const OWN = "No draft came back. Try again, or write it yourself.";
+    for (const [given, line] of [
+      [{ json: { ok: true, drafted: false, reason: "empty" } }, OWN],
+      [{ status: 429, json: { error: "Too many requests. Wait a moment and try again." } }, "Too many requests. Wait a moment and try again."],
+      [{ json: { ok: true, drafted: false, reason: "refused" } }, OWN],
+      [
+        { status: 401, json: { error: "Not authorized." } },
+        "You're signed out. Sign in again in another tab, then try again. What you typed is still here.",
+      ],
+      [null, "Couldn't reach the site. Check your connection and try again."],
+      [{ status: 502, json: { error: "Couldn't draft right now. Try again." } }, "Couldn't draft right now. Try again."],
+      [{ status: 504, body: "<h1>An error occurred</h1>" }, "Couldn't draft. Try again."],
+    ] as const) {
+      answer = given;
+      await draftWithAi.click();
+      await expect(alert, line).toHaveText(line);
+      await expect(box.getByRole("alert")).toBeInViewport();
+      await expect(subject).toHaveValue("About June");
+      await expect(steer).toHaveValue("warmer tone");
+      expect(await richText(body)).toBe(mine);
+    }
+
+    // A send that's stopped says why beside Send, and the draft's line goes.
+    await panel.getByRole("button", { name: "Send to client" }).click();
+    await expect(alert).toHaveText("Fill these in first: [time].");
+    await expect(box.getByRole("alert")).toHaveCount(0);
+
+    // With a template on screen the line says to write it from that.
+    answer = { json: { ok: true, drafted: false, reason: "empty" } };
+    const picker = panel.getByRole("combobox", { name: "Email template" });
+    await picker.selectOption("inquiry-reply");
+    await expect(alert).toHaveCount(0);
+    await draftWithAi.click();
+    await expect(alert).toHaveText("No draft came back. Try again, or write it from the template.");
+    // Back on the email of his own, as he left it.
+    await picker.selectOption("");
+    await expect(subject).toHaveValue("About June");
+    await expect.poll(() => richText(body)).toBe(mine);
+  });
+
+  test("a draft never takes the place of words typed while it was on its way", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const p = await newProject(request, "Draft late");
+    await seedSummary(p.id);
+    // The first draft is held until words have been typed.
+    let release = () => {};
+    const typed = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/admin/draft-email", async (route) => {
+      await typed;
+      await route.fulfill({ json: { ok: true, drafted: true, subject: "Late", body: "LATE-DRAFT", bodyHtml: "<p>LATE-DRAFT</p>" } });
+    });
+    await page.goto(`/admin/projects/${p.id}?tab=messages`);
+    await openComposeBar(page);
+    const panel = page.locator("#compose");
+    const body = await editor(panel, "Email body");
+    await panel.getByLabel("Extra instructions for the AI draft").fill("say hello");
+    await panel.getByRole("button", { name: "Draft with AI" }).click();
+    await expect(panel.getByRole("button", { name: "Drafting…" })).toBeVisible();
+    await writeRich(body, "Typed meanwhile.");
+    release();
+    await expect(panel.getByRole("alert")).toHaveText(
+      "The email changed while this was drafting, so the draft wasn't used. Draft it again.",
+    );
+    expect(await richText(body)).toBe("Typed meanwhile.");
+
+    // Asked again with nothing typed since, it goes in, and says what it is.
+    await panel.getByRole("button", { name: "Draft with AI" }).click();
+    await expect.poll(() => richText(body)).toBe("LATE-DRAFT");
+    await expect(panel.getByRole("status").filter({ hasText: "AI draft. Review and edit before sending." })).toBeVisible();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("a send whose answer never came says it may have gone, and sent again as it is goes once, after the panel was left too", async ({
+    adminRequest: request,
+    adminPage: page,
+    fakes,
+  }) => {
+    const p = await newProject(request, "Send unsure");
+    await seedSummary(p.id);
+    // The first send goes, and its answer is lost on the way back.
+    const keys: string[] = [];
+    await page.route("**/api/admin/send-email", async (route) => {
+      keys.push((route.request().postDataJSON() as { idempotencyKey: string }).idempotencyKey);
+      if (keys.length > 1) return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    // A template with nothing to fill in, sent without a change to it.
+    await page.goto(`/admin/projects/${p.id}?compose=discovery-invite#compose`);
+    const panel = page.locator("#compose");
+    const body = await editor(panel, "Email body");
+    await expect.poll(() => richText(body)).toContain("A quick 15-20 minute call");
+    const send = panel.getByRole("button", { name: "Send to client" });
+    await send.click();
+    await expect(panel.getByRole("alert")).toHaveText(
+      "Couldn't tell whether that went through. Send it again as it is: the same email never goes twice. Before changing it, open this page in another tab and check the thread.",
+      SEND_WAIT,
+    );
+
+    const tabs = page.getByRole("navigation", { name: "Project" });
+    await tabs.getByRole("link", { name: "Details", exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await tabs.getByRole("link", { name: "Messages", exact: true }).click();
+    await openComposeBar(page);
+    await expect.poll(async () => richText(await editor(panel, "Email body"))).toContain("A quick 15-20 minute call");
+    await send.click();
+    await expect(panel.getByText(/^Sent to the client\./)).toBeVisible(SEND_WAIT);
+    expect(keys).toHaveLength(2);
+    expect(keys[1]).toBe(keys[0]);
+    const sends = (await fakes.calls("resend")).filter((c) => c.path === "/emails" && [c.body?.to].flat().includes(p.email));
+    expect(sends).toHaveLength(1);
   });
 
   // The thread's Reply and the drafter answer the same message: with the

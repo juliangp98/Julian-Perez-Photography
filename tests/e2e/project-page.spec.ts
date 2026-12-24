@@ -1662,7 +1662,7 @@ test("held answers: a panel above the project's own answers, Discard and Accept 
 
   await page.goto(p.page);
   const panel = page.locator("#held-answers");
-  // The line after an action, below the panel.
+  // The line after a success, below the panel.
   const status = page.locator("#held-answers-status");
   await expect(panel.getByRole("heading", { name: "Answers held for review" })).toBeVisible();
   await expect(panel).toContainText(`These came on ${heldDay(at)} without the project's link`);
@@ -1724,7 +1724,9 @@ test("held answers: a panel above the project's own answers, Discard and Accept 
   await patchProject(p.id, { questionnaire_pending_at: newer });
   page.once("dialog", (d) => void d.accept());
   await panel.getByRole("button", { name: "Accept", exact: true }).click();
-  await expect(status.getByRole("alert")).toHaveText(STALE);
+  // Why it didn't work shows in the panel, beside its buttons.
+  await expect(panel.getByRole("alert")).toHaveText(STALE);
+  await expect(status).toBeEmpty();
   expect(await readProject(p.id, "status, questionnaire_snapshot")).toEqual({ status: "booked", questionnaire_snapshot: own });
   expect(Date.parse(String(await storedAt()))).toBe(Date.parse(newer));
 
@@ -3064,7 +3066,9 @@ test("compose: ticking Keep after a send whose answer was lost sends it again un
     await route.fulfill({ status: 502, contentType: "text/plain", body: "Bad gateway" });
   });
   await c.send.click();
-  await expect(page.getByRole("alert").filter({ hasText: "Couldn't send. Try again." })).toBeVisible();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Send it again as it is: the same email never goes twice." }),
+  ).toBeVisible();
 
   // Keep ticked, then sent again: the same email, under the same key.
   await c.keep(planner).check();
