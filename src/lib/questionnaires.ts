@@ -288,10 +288,10 @@ const weddingQuestionnaire: Questionnaire = {
       title: "Engagement session",
       description:
         "Your package includes an engagement session: a relaxed shoot before the wedding. It helps us get comfortable working together, and the photos work well for save-the-dates.",
-      // Silver, Premium, and Platinum include a session. (On Premium it's
-      // the couple's choice of session vs. a heirloom album, handled by
-      // the help text on the field below.) Essentials and Mini don't, so
-      // the section stays hidden for them.
+      // Silver, Premium, and Platinum include a session. (On a Premium from
+      // before the catalog's prices it was the session or an album, handled
+      // by the earlier help text on the field below.) Essentials and Mini
+      // don't, so the section stays hidden for them.
       showIf: { id: "package", equalsAny: ["Silver", "Premium", "Platinum"] },
       fields: [
         {
@@ -300,7 +300,8 @@ const weddingQuestionnaire: Questionnaire = {
           type: "radio",
           required: true,
           options: ["Yes, let's do it!", "No, we'll skip it", "Not sure yet"],
-          help: "On Premium, you choose between the session and an heirloom album. Pick 'No' here if you'd rather take the album.",
+          help: "It's 45 minutes with Silver or Premium, and 2 hours with Platinum.",
+          earlierHelp: "On Premium, you choose between the session and an heirloom album. Pick 'No' here if you'd rather take the album.",
         },
         {
           id: "engagementLocationIdeas",
