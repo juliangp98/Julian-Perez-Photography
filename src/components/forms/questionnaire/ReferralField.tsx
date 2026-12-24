@@ -3,7 +3,7 @@
 import type { Field } from "@/lib/questionnaires";
 import { REFERRAL_OPTIONS, referralDetailPrompt } from "@/lib/referral";
 import SelectField from "@/components/ui/fields/SelectField";
-import { inputClass } from "@/components/ui/fields/Field";
+import { helpLines, inputClass } from "@/components/ui/fields/Field";
 
 // ----------------------------------------------------------------------------
 // Referral field: the curated dropdown, plus a companion input for the options
@@ -14,12 +14,15 @@ import { inputClass } from "@/components/ui/fields/Field";
 
 export default function ReferralField({
   field,
+  note,
   value,
   otherValue,
   onChange,
   onOtherChange,
 }: {
   field: Field;
+  // A line of the form's own under the question (FieldRenderer).
+  note?: string;
   value: string | undefined;
   otherValue: string | undefined;
   onChange: (v: string) => void;
@@ -31,7 +34,7 @@ export default function ReferralField({
       id={field.id}
       label={field.label}
       required={field.required}
-      help={field.help}
+      help={helpLines(note, field.help)}
       value={value || ""}
       onChange={(v) => {
         onChange(v);

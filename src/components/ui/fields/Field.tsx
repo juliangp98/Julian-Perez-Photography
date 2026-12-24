@@ -52,10 +52,23 @@ export function describedBy(id: string, { error, help }: { error?: string; help?
   return undefined;
 }
 
+// Several lines of help under one control, those there are, each on its own
+// line. They make one help text, so a screen reader hears them all.
+export function helpLines(...lines: ReactNode[]): ReactNode {
+  const shown = lines.filter(Boolean);
+  if (shown.length < 2) return shown[0];
+  return shown.map((line, i) => (
+    <span key={i} className={i ? "mt-1 block" : "block"}>
+      {line}
+    </span>
+  ));
+}
+
 export default function Field({
   id,
   label,
   required,
+  sayRequired,
   help,
   error,
   onLabelClick,
@@ -64,6 +77,9 @@ export default function Field({
   id: string;
   label?: ReactNode;
   required?: boolean;
+  // For a control that can't carry `aria-required` (a group of boxes, a file
+  // input): its label says a required one is, for a screen reader alone.
+  sayRequired?: boolean;
   help?: ReactNode;
   error?: string;
   // For a control the label's `for` can't reach: a click on the label
@@ -76,6 +92,7 @@ export default function Field({
       {label && (
         <label id={labelId(id)} htmlFor={id} className={labelClass} onClick={onLabelClick}>
           {label}
+          {required && sayRequired && <span className="sr-only"> (required)</span>}
           {required && (
             <span className="text-accent" aria-hidden>
               {" "}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import AssistedTextarea, {
   type AssistContext,
 } from "@/components/forms/AssistedTextarea";
@@ -10,7 +11,8 @@ import NumberField from "@/components/ui/fields/NumberField";
 import DateField from "@/components/ui/fields/DateField";
 import LocationField from "@/components/ui/fields/LocationField";
 import SelectField from "@/components/ui/fields/SelectField";
-import { inputClass, labelClass } from "@/components/ui/fields/Field";
+import Button from "@/components/ui/Button";
+import FieldChrome, { describedBy, helpLines, inputClass, labelId } from "@/components/ui/fields/Field";
 import type { Field } from "@/lib/questionnaires";
 import { resolvePackageOptions } from "@/lib/questionnaires";
 import type { Value } from "./types";
@@ -37,6 +39,8 @@ export default function FieldRenderer({
   value,
   onChange,
   slug,
+  note,
+  clearable = false,
   aiEnabled,
   getAssistContext,
 }: {
@@ -44,20 +48,24 @@ export default function FieldRenderer({
   value: Value | undefined;
   onChange: (v: Value) => void;
   slug: string;
+  // A line of the form's own under the question, before its help text: what
+  // became of an earlier answer to it.
+  note?: string;
+  // Whether a dropdown or a single choice can go back to nothing picked.
+  clearable?: boolean;
   aiEnabled?: boolean;
   getAssistContext?: () => AssistContext;
 }) {
-
-  const labelEl = (
-    <label htmlFor={field.id} className={labelClass}>
-      {field.label}
-      {field.required && <span className="text-accent"> *</span>}
-    </label>
-  );
-  const helpEl = field.help ? (
-    <p className="mt-1.5 text-xs text-muted">{field.help}</p>
-  ) : null;
-
+  const help = helpLines(note, field.help);
+  // What the kit's chrome draws around every control.
+  const chrome = { id: field.id, label: field.label, required: field.required, help };
+  // The kit's star is never read out, so the controls drawn here say that a
+  // question must be answered. A group of boxes and a file input can't, so
+  // their labels do (sayRequired).
+  const required = field.required || undefined;
+  // A group of choices has no one control for its label to name.
+  const group = { "aria-labelledby": labelId(field.id), "aria-describedby": describedBy(field.id, { help }) };
+  const choices = useRef<HTMLDivElement>(null);
   const str = (value as string) || "";
 
   // Address / venue fields → Places autocomplete (free text retained). Matched
@@ -65,10 +73,7 @@ export default function FieldRenderer({
   if (field.type === "location" || LOCATION_FIELD_IDS.has(field.id)) {
     return (
       <LocationField
-        id={field.id}
-        label={field.label}
-        required={field.required}
-        help={field.help}
+        {...chrome}
         value={str}
         onChange={(v) => onChange(v)}
         valueKind={field.id === "venueName" ? "name" : "address"}
@@ -81,10 +86,7 @@ export default function FieldRenderer({
     case "text":
       return (
         <TextField
-          id={field.id}
-          label={field.label}
-          required={field.required}
-          help={field.help}
+          {...chrome}
           value={str}
           onChange={(v) => onChange(v)}
           placeholder={field.placeholder}
@@ -93,10 +95,7 @@ export default function FieldRenderer({
     case "email":
       return (
         <EmailField
-          id={field.id}
-          label={field.label}
-          required={field.required}
-          help={field.help}
+          {...chrome}
           value={str}
           onChange={(v) => onChange(v)}
           placeholder={field.placeholder}
@@ -105,10 +104,7 @@ export default function FieldRenderer({
     case "tel":
       return (
         <PhoneField
-          id={field.id}
-          label={field.label}
-          required={field.required}
-          help={field.help}
+          {...chrome}
           value={str}
           onChange={(v) => onChange(v)}
           placeholder={field.placeholder}
@@ -117,10 +113,7 @@ export default function FieldRenderer({
     case "number":
       return (
         <NumberField
-          id={field.id}
-          label={field.label}
-          required={field.required}
-          help={field.help}
+          {...chrome}
           value={str}
           onChange={(v) => onChange(v)}
           placeholder={field.placeholder}
@@ -129,32 +122,28 @@ export default function FieldRenderer({
     case "date":
       return (
         <DateField
-          id={field.id}
-          label={field.label}
-          required={field.required}
-          help={field.help}
+          {...chrome}
           value={str}
           onChange={(v) => onChange(v)}
         />
       );
     case "time":
       return (
-        <div>
-          {labelEl}
+        <FieldChrome {...chrome}>
           <input
             id={field.id}
             type="time"
             value={(value as string) || ""}
             onChange={(e) => onChange(e.target.value)}
+            aria-required={required}
+            aria-describedby={describedBy(field.id, { help })}
             className={inputClass}
           />
-          {helpEl}
-        </div>
+        </FieldChrome>
       );
     case "textarea":
       return (
-        <div>
-          {labelEl}
+        <FieldChrome {...chrome}>
           <AssistedTextarea
             id={field.id}
             rows={4}
@@ -162,6 +151,8 @@ export default function FieldRenderer({
             onChange={(v) => onChange(v)}
             placeholder={field.placeholder}
             textareaClassName={inputClass}
+            aria-required={required}
+            describedBy={describedBy(field.id, { help })}
             assist={{
               kind: "questionnaire",
               question: field.label,
@@ -170,27 +161,23 @@ export default function FieldRenderer({
               getContext: getAssistContext,
             }}
           />
-          {helpEl}
-        </div>
+        </FieldChrome>
       );
     case "select":
       return (
         <SelectField
-          id={field.id}
-          label={field.label}
-          required={field.required}
-          help={field.help}
+          {...chrome}
           value={(value as string) || ""}
           onChange={onChange}
           placeholder="Select…"
+          clearable={clearable}
           options={field.options || []}
         />
       );
     case "radio":
       return (
-        <div>
-          {labelEl}
-          <div className="grid gap-2 mt-1">
+        <FieldChrome {...chrome}>
+          <div ref={choices} role="radiogroup" {...group} aria-required={required} className="grid gap-2 mt-1">
             {(field.options || []).map((opt) => (
               <label
                 key={opt}
@@ -208,17 +195,30 @@ export default function FieldRenderer({
               </label>
             ))}
           </div>
-          {helpEl}
-        </div>
+          {/* It goes once nothing is picked, so the focus goes back to the
+              choices. */}
+          {clearable && str && (
+            <Button
+              variant="text"
+              className="mt-2"
+              aria-label={`Clear: ${field.label}`}
+              onClick={() => {
+                onChange("");
+                choices.current?.querySelector("input")?.focus();
+              }}
+            >
+              Clear
+            </Button>
+          )}
+        </FieldChrome>
       );
     case "checkbox": {
       // A single-checkbox URL prefill arrives as a lone string (Next returns a
       // string, not an array, for a non-repeated key) — wrap it so it checks.
       const arr = Array.isArray(value) ? value : value ? [value] : [];
       return (
-        <div>
-          {labelEl}
-          <div className="grid gap-2 mt-1">
+        <FieldChrome {...chrome} sayRequired>
+          <div role="group" {...group} className="grid gap-2 mt-1">
             {(field.options || []).map((opt) => (
               <label
                 key={opt}
@@ -238,21 +238,18 @@ export default function FieldRenderer({
               </label>
             ))}
           </div>
-          {helpEl}
-        </div>
+        </FieldChrome>
       );
     }
     case "package": {
       const opts = resolvePackageOptions(slug);
       return (
         <SelectField
-          id={field.id}
-          label={field.label}
-          required={field.required}
-          help={field.help}
+          {...chrome}
           value={(value as string) || ""}
           onChange={onChange}
           placeholder="Select a package…"
+          clearable={clearable}
           options={opts}
         />
       );
@@ -264,8 +261,7 @@ export default function FieldRenderer({
           value={value}
           onChange={onChange}
           slug={slug}
-          labelEl={labelEl}
-          helpEl={helpEl}
+          help={help}
         />
       );
     default:

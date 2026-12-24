@@ -17,10 +17,11 @@ export default function AssistedTextarea({
   onChange,
   rows = 4,
   required,
+  "aria-required": ariaRequired,
   placeholder,
   textareaClassName = inputClass,
   invalid,
-  errorId,
+  describedBy,
   assist,
 }: {
   id: string;
@@ -29,12 +30,14 @@ export default function AssistedTextarea({
   onChange: (v: string) => void;
   rows?: number;
   required?: boolean;
+  // For a required one the browser's own check doesn't stop.
+  "aria-required"?: boolean;
   placeholder?: string;
   textareaClassName?: string;
-  // Validation hooks the caller wires to its own error state, so the field
-  // announces itself as invalid and points at the message.
+  // Whether the caller's own check refused it, and the lines that describe it
+  // (describedBy in fields/Field.tsx), its error among them.
   invalid?: boolean;
-  errorId?: string;
+  describedBy?: string;
   assist: AssistConfig;
 }) {
   return (
@@ -44,11 +47,12 @@ export default function AssistedTextarea({
         name={name}
         rows={rows}
         required={required}
+        aria-required={ariaRequired}
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-invalid={invalid || undefined}
-        aria-describedby={errorId}
+        aria-describedby={describedBy}
         className={textareaClassName}
       />
       <WritingAssist id={id} assist={assist} seedText={() => value} onUse={onChange} />

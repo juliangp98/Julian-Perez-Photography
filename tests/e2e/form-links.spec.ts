@@ -41,6 +41,8 @@ test.describe("form links against the test store", () => {
     adminRequest,
     portalPage,
     page,
+    browser,
+    baseURL,
   }) => {
     const p = await newProject(adminRequest, `Form ${Date.now()}`);
     await patchProject(p.id, { phone: "(703) 555-0177" });
@@ -57,15 +59,19 @@ test.describe("form links against the test store", () => {
     await expect(page.getByLabel("Email address")).toHaveValue(p.email);
     await expect(page.getByLabel("Phone number")).toHaveValue("(703) 555-0177");
 
-    // A wrong key opens the form empty, whatever its characters.
-    await page.goto(`/questionnaire/weddings?project=${p.id}&key=0000000000000000`);
-    await expect(page.getByLabel("Email address")).toHaveValue("");
-    const odd = await page.goto(`/questionnaire/weddings?project=${p.id}&key=${encodeURIComponent("é".repeat(16))}`);
+    // A wrong key opens the form empty, whatever its characters, in a browser
+    // that isn't signed in and never had the right one.
+    const elsewhere = await browser.newContext({ baseURL });
+    const stranger = await elsewhere.newPage();
+    await stranger.goto(`/questionnaire/weddings?project=${p.id}&key=0000000000000000`);
+    await expect(stranger.getByLabel("Email address")).toHaveValue("");
+    const odd = await stranger.goto(`/questionnaire/weddings?project=${p.id}&key=${encodeURIComponent("é".repeat(16))}`);
     expect(odd?.status()).toBe(200);
-    await expect(page.getByLabel("Email address")).toHaveValue("");
+    await expect(stranger.getByLabel("Email address")).toHaveValue("");
     // An older link's own fields still prefill.
-    await page.goto(`/questionnaire/weddings?project=${p.id}&fullName=Older+Link`);
-    await expect(page.getByLabel("Your full name")).toHaveValue("Older Link");
+    await stranger.goto(`/questionnaire/weddings?project=${p.id}&fullName=Older+Link`);
+    await expect(stranger.getByLabel("Your full name")).toHaveValue("Older Link");
+    await elsewhere.close();
   });
 
   test("a project's own form names the prices it began under, with or without its key, and a form with no project the day's", async ({ adminRequest, page }) => {

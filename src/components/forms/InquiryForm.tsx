@@ -10,8 +10,8 @@ import AssistedTextarea, {
 import SendLines from "@/components/forms/SendLines";
 import ThankYouHeading from "@/components/forms/ThankYouHeading";
 import { dropKept, keep, readKept, sendFor, type KeptSend } from "@/components/forms/kept";
-import { openingAnswers } from "@/components/forms/questionnaire/saved-answers";
-import Field, { controlClass } from "@/components/ui/fields/Field";
+import { openingAnswers } from "@/components/forms/opening-answers";
+import Field, { controlClass, describedBy } from "@/components/ui/fields/Field";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import EmailField from "@/components/ui/fields/EmailField";
@@ -469,7 +469,7 @@ export default function InquiryForm({
             clearError("message");
           }}
           invalid={!!errors.message}
-          errorId={errors.message ? "message-error" : undefined}
+          describedBy={describedBy("message", { error: errors.message })}
           textareaClassName={controlClass(!!errors.message)}
           assist={{
             kind: "inquiry",

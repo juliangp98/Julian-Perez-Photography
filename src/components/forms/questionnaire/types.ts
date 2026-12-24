@@ -1,3 +1,3 @@
-// Shared value shape for questionnaire answers — a single string or a
-// multi-select array. The form's state maps field id → Value.
-export type Value = string | string[];
+// The value a questionnaire's field holds: text, or a list for ticked boxes.
+// The form's state maps field id → Value.
+export type { Answer as Value } from "@/lib/questionnaire-merge";

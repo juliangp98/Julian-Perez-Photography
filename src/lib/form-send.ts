@@ -58,8 +58,16 @@ export function formSendKeys(
   trusted: boolean,
 ): { alert?: string; confirmation?: string } {
   if (!posted.sendId) return {};
-  // The link's key only says who sent it, which `trusted` carries.
-  const says = fingerprint({ ...posted, sendId: undefined, key: undefined, hp_company: undefined });
+  // The link's key only says who sent it, which `trusted` carries. What the
+  // form opened with says nothing new either, and is another after a reload.
+  const says = fingerprint({
+    ...posted,
+    sendId: undefined,
+    key: undefined,
+    hp_company: undefined,
+    changed: undefined,
+    opened: undefined,
+  });
   const key = `${form}-${posted.sendId}-${trusted ? "trusted" : "keyless"}-${says}`;
   return { alert: `${key}-alert`, confirmation: `${key}-confirm` };
 }

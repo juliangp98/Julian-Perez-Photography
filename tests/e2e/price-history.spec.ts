@@ -52,6 +52,34 @@ test("a name the earlier list doesn't have keeps today's price, and one whose pr
   expect(earlierPrices(unknown)).toBe(unknown);
 });
 
+test("a couple who booked before the packages changed keep what theirs included", () => {
+  const listOf = (at: string, name: string) => packageOf(pricesFor(service("weddings"), at), name).inclusions;
+  expect(listOf(LATE_EVE, "Premium")).toContain("Album or engagement session (your choice)");
+  expect(listOf(FIRST_MOMENT, "Premium")).not.toContain("Album or engagement session (your choice)");
+  for (const line of ["45-minute engagement session included", "Wedding photo album included"]) {
+    expect(listOf(FIRST_MOMENT, "Premium")).toContain(line);
+  }
+  expect(listOf(LATE_EVE, "Platinum").join()).not.toContain("2 weeks");
+  expect(listOf(FIRST_MOMENT, "Platinum").join()).toContain("Full gallery in 2 weeks");
+  // Their own form still asks about the choice.
+  const asked = (at: string) =>
+    formAtPrices(getQuestionnaire("weddings")!, at).sections.flatMap((s) => s.fields).find((f) => f.id === "engagementWanted")?.help;
+  expect(asked(LATE_EVE)).toContain("you choose between the session and an heirloom album");
+  expect(asked(FIRST_MOMENT)).toBe("It's 45 minutes with Silver or Premium, and 2 hours with Platinum.");
+  // One whose list didn't change reads today's.
+  expect(listOf(LATE_EVE, "Silver")).toEqual(listOf(FIRST_MOMENT, "Silver"));
+  // An email lists the package as they booked it.
+  const emailed = (at: string) => {
+    const session = { id: "s", status: "booked", serviceType: "weddings", package: "Premium", createdAt: at };
+    return moneyTokens(session, null, emailMoney(session, null, { today: "2027-02-01" }), {
+      origin: "https://example.com",
+      services: services.map((s) => pricesFor(s, at)),
+    }).packageInclusions;
+  };
+  expect(emailed(LATE_EVE)).toContain("- Album or engagement session (your choice)");
+  expect(emailed(FIRST_MOMENT)).toContain("- 45-minute engagement session included\n- Wedding photo album included");
+});
+
 test("add-ons go back by name, and one that was replaced is still offered to a project from before", () => {
   const engagements = pricesFor(service("engagements-couples"), BEFORE_DAY);
   expect(addOnOf(engagements, "Rush gallery delivery (48 hours)")).toMatchObject({ price: "$75", priceYear: "2026" });
@@ -144,10 +172,10 @@ test("a form's help lines name the listed prices, and a project's own form the o
     expect(at(slug, start, LATE_EVE), slug).toContain(earlier);
   }
   // Every line that names a price found it on the list; the Mini's names a
-  // length.
+  // length. The engagement session's names what the packages include.
   for (const q of Object.values(QUESTIONNAIRES)) {
     for (const f of q.sections.flatMap((s) => s.fields)) {
-      if (f.earlierHelp === undefined) continue;
+      if (f.earlierHelp === undefined || f.id === "engagementWanted") continue;
       for (const line of [f.help, f.earlierHelp]) expect(line, `${q.slug}: ${f.id}`).toMatch(/\$\d|\d (?:minutes|hours)/);
     }
   }

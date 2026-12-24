@@ -26,7 +26,8 @@ export const PRICES_FROM = "2026-12-24";
 export const EARLIER_PRICE_YEAR = "2026";
 
 type EarlierPrices = {
-  packages: Record<string, { price: string; priceNote?: string }>;
+  // With the list of what it included, where that changed too.
+  packages: Record<string, { price: string; priceNote?: string; inclusions?: string[] }>;
   addOns: Record<string, string>;
   // Add-ons today's list has another in place of. A project from before is
   // still offered them.
@@ -38,8 +39,26 @@ type EarlierPrices = {
 const BEFORE: Partial<Record<ServiceSlug, EarlierPrices>> = {
   weddings: {
     packages: {
-      Platinum: { price: "$3,600" },
-      Premium: { price: "$3,200" },
+      Platinum: {
+        price: "$3,600",
+        inclusions: [
+          "500+ edited photos",
+          "Second shooter included",
+          "Wedding photo album included",
+          "Premium engagement session included",
+          "Film photography included",
+          "25-photo sneak peek within 72 hours",
+        ],
+      },
+      Premium: {
+        price: "$3,200",
+        inclusions: [
+          "500+ edited photos",
+          "Second shooter included",
+          "Album or engagement session (your choice)",
+          "20-photo sneak peek within 72 hours",
+        ],
+      },
       Silver: { price: "$2,800" },
       Essentials: { price: "$2,400" },
       Mini: { price: "$800" },
@@ -301,9 +320,9 @@ type Priced = Pick<ServiceCategory, "slug" | "packages" | "addOns">;
 
 // The service at the earlier prices: each package's price and note and each
 // add-on's price, with `priceYear` on the ones that differ from today's, and
-// the replaced add-ons at the end. Only prices go back: what a package
-// includes stays as the service has it, and so does the price of a name that
-// isn't in the earlier list.
+// the replaced add-ons at the end. What a package includes goes back only
+// where the earlier list has it, and a name that isn't there stays as the
+// service has it.
 export function earlierPrices<S extends Priced>(service: S): S {
   const before = BEFORE[service.slug];
   if (!before) return service;
@@ -318,7 +337,13 @@ export function earlierPrices<S extends Priced>(service: S): S {
     packages: (service.packages ?? []).map((p) => {
       const was = find(before.packages, p.name);
       if (!was || (was.price === p.price && (was.priceNote ?? "") === (p.priceNote ?? ""))) return p;
-      return { ...p, price: was.price, priceNote: was.priceNote, priceYear: EARLIER_PRICE_YEAR };
+      return {
+        ...p,
+        price: was.price,
+        priceNote: was.priceNote,
+        inclusions: was.inclusions ?? p.inclusions,
+        priceYear: EARLIER_PRICE_YEAR,
+      };
     }),
     addOns: service.addOns && [
       ...service.addOns.map((a) => {

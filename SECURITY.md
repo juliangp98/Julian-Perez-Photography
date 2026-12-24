@@ -393,7 +393,8 @@ suspected of being exposed, and as part of a quarterly audit.
       session is included in don't, so a surprise's booking should name
       the same client on every session. What was sent before the project
       became a surprise can't be taken back: a questionnaire link the
-      partner already holds still opens that form.
+      partner already holds still opens that form, with the project's
+      details and none of the answers it has.
 - [ ] Mail to and about the people beside the client. Saving a partner or a
       Cc address emails the client at their saved address alone (no Cc, no
       Bcc, never the new address), on the thread from julian@, naming the
@@ -439,6 +440,47 @@ suspected of being exposed, and as part of a quarterly audit.
       confirmation carries no PDF and stays off the thread. The same answers
       sent again without the link get the same words, and only the owner's
       alert says they were there already.
+- [ ] The questionnaire answers a project already has are shown to its client
+      or partner signed in to the portal, and to the owner, and to nobody
+      else. `openForm` (`src/lib/form-key.ts`) decides it on the server at
+      each visit; the partner of a surprise proposal, a second photographer
+      and the studio's own sign-in don't count. Answers held for review
+      never reach a form.
+      - The emailed link opens the form with the project's details (the
+        names, email, phone, date and guest count), and of the answers
+        shows none. It does open the ids of answered and open questions:
+        that there are answers and when they came, which required questions
+        are answered, and which sections and follow-up questions the answers
+        open (`KeptOpen` in `src/lib/questionnaire-merge.ts`). An open
+        section can hint at the answer behind it, such as the package, and a
+        value added to the link's address is left out for a question that's
+        answered, so whoever holds the link can find out that one is. Keep
+        it to ids: nothing typed, picked or uploaded belongs there.
+      - Without the key or that sign-in, the page says nothing of them.
+      - The submit's answer and its errors never carry one, or say which
+        question was changed by someone else.
+      - They leave by email in two places alone: the owner's alert (what each
+        changed answer was), and the plan PDF, which goes on the
+        confirmation only when its address is the project's client's or
+        partner's. The link's form offers no preview or download once there
+        are answers, and `/api/plan-pdf` draws only what it's sent.
+      - The browser may be shared, so a form opened signed in keeps only what
+        the visitor changed there (`localStorage`), with a short fingerprint
+        of the answer it replaces. A fingerprint is no secret: one of a
+        question with a few choices can be guessed.
+      - Whoever holds the link can add to the answers or replace one, never
+        read or clear one, and the alert shows the owner what each was.
+      - A form that says it opened signed in is believed only while the
+        sign-in it's sent with is that project's client's or partner's.
+        Without it the submit is refused with 409 and nothing is written, in
+        the same words whether or not the project has answers
+        (`attachQuestionnaire` in `src/lib/clients.ts`).
+      - The link's form under an address the project doesn't have, with a
+        required question left blank, hears that the email isn't the
+        project's when the project has answers. The link's own page says
+        already that it has some; without the key the missing question is
+        named instead. A surprise's partner hears what a stranger does.
+      - No Sentry event carries an answer.
 - [ ] What the inquiry form keeps stays in the visitor's own tab
       (`sessionStorage`), gone with the tab or once it's sent, since the
       browser may be shared: the answers and the send id, never the link's
@@ -752,7 +794,10 @@ suspected of being exposed, and as part of a quarterly audit.
       download name whose extension comes from the served type. Submitted
       answers may name only that form's own uploads, hidden fields and extra
       keys included, so a client can't make the route serve another file by
-      writing its address into their answers. The address of a stored file
+      writing its address into their answers. A form sent by the client or
+      partner signed in may also name the files that project's own answers
+      list for the same question already, whichever form they came from. The
+      address of a stored file
       is still sensitive: the admin's "View raw JSON" shows it, owner only.
       Removing one's entry (the prompt says the file is deleted) or deleting
       the project deletes the file, and its link answers 404 straight away,

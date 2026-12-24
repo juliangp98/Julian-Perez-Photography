@@ -66,10 +66,10 @@ test("owes: every package in the built-in catalog, by its own name", () => {
   const hybrid = films.packages.filter((p) => p.group === "Hybrid Photo + Video");
   expect(hybrid).toHaveLength(4);
   for (const p of hybrid) expect(owes({ serviceType: "wedding-films", package: p.name }), p.name).toEqual(["film"]);
-  // Film photography is photos: a package that includes it owes no film.
+  // Photos shot on film are photos: a package that includes them owes no film.
   const filmPhotos = services.flatMap((s) =>
     s.packages
-      .filter((p) => p.inclusions?.some((i) => /film photography included/i.test(i)))
+      .filter((p) => p.inclusions?.some((i) => /film photos included/i.test(i)))
       .map((p) => ({ serviceType: s.slug as string, package: p.name })),
   );
   expect(filmPhotos.length).toBeGreaterThan(0);

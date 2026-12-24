@@ -44,6 +44,7 @@ import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { autoProjectName } from "@/lib/project-name";
 import { serviceTitle } from "@/lib/services-data";
 import { preparingForShoot, type ClientStep } from "@/lib/next-step";
+import { withNewestPlan } from "@/lib/plan-pdfs";
 import { fileHref } from "@/lib/uploads";
 import { addOnText } from "@/lib/add-ons";
 import { parseRich, planHtmlOf, textNodes, type SiteWords } from "@/lib/rich-text";
@@ -453,7 +454,7 @@ export function QuestionnairePanel({
         preview
           ? undefined
           : {
-              label: submitted ? "Resubmit to update →" : `Open your ${serviceTitle(record.serviceType) ?? ""} questionnaire →`,
+              label: submitted ? "Change your answers →" : `Open your ${serviceTitle(record.serviceType) ?? ""} questionnaire →`,
               href: questionnaireUrl,
             }
       }
@@ -646,8 +647,9 @@ export default function ProjectSections({
   // Prompts to prepare (the questionnaire, setting up a service) stop once the
   // project closed or the shoot is behind it.
   const preparing = preparingForShoot({ ...stage, status: record.status, eventDate: record.eventDate }, studioToday());
-  // A second photographer has Julian's timeline on the call sheet already.
-  const shown = (record.documents ?? []).filter(
+  // Of the plan PDFs, only the newest. A second photographer has Julian's
+  // timeline on the call sheet already.
+  const shown = withNewestPlan(record.documents ?? []).filter(
     (d) => !(collaborator && d.type === "timeline" && d.uploadedBy !== "client"),
   );
   return (

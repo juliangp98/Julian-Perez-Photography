@@ -1,12 +1,21 @@
+import { createHash } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
 import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
-import { advanceToLastSection, completeQuestionnaire, satisfyVisible } from "./support/questionnaire";
+import { advanceToLastSection, completeQuestionnaire, satisfyVisible, without } from "./support/questionnaire";
 import { newBooking } from "./support/bookings";
-import { newProject, patchProject, readProject, stampedAddress, testStore } from "./support/test-store";
-import { fileAnswerProblem, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
+import {
+  newProject,
+  patchProject,
+  readProject,
+  stampedAddress,
+  testStore,
+  type NewProjectOptions,
+} from "./support/test-store";
+import { STUDIO_TIME_ZONE, formatHumanDate } from "../../src/lib/field-format";
+import { answerLabel, fileAnswerProblem, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
 import { fileKey } from "../../src/lib/uploads";
 import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 
@@ -16,32 +25,38 @@ import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 // these writes to the store. With the test store, a valid submission lands on
 // a project, and what becomes of it there turns on trust: the project's key
 // posted with its id, or the poster signed in to the portal as the project's
-// client or partner. Trusted answers are applied: a booked project moves on
-// to Planning, a prospect keeps its place, and the owner's email links each
-// uploaded file through the file route. Without the link (no key, a wrong or
-// another project's key, a second photographer's or the studio's sign-in)
-// answers onto a project that has some are held for the owner's review
-// (Accept or Discard, at /api/admin/questionnaire/held), and onto one with
-// none they only fill what's empty. The same answers sent again without the
-// link change nothing, and the same send (its sendId) emails and texts once
-// (the describe block "a questionnaire sent twice"). Applied answers that
-// replace a different date, partner's name or guest count say so in the alert
-// and the activity log; the poster gets the same neutral answer
+// client or partner. Trusted answers are applied: a booked project moves on to
+// Planning, a prospect keeps its place, and the owner's email links each
+// uploaded file through the file route. On a project that has answers they
+// join them: what the visitor changed changes, the rest stay, and the alert
+// opens with what changed (the describe block "answers onto a project that has
+// some"). A form that opened signed in and comes without that sign-in is
+// refused, whatever the project has. An earlier answer goes to the owner, and
+// in the plan PDF to the client or partner, and is never in the poster's
+// answer or an error. Without the link (no key, a wrong or another project's
+// key, a second photographer's or the studio's sign-in) answers onto a project
+// that has some are held for the owner's review (Accept, which joins them to
+// the project's, or Discard, at /api/admin/questionnaire/held), and onto one
+// with none they only fill what's empty. The same answers sent again without
+// the link change nothing, and the same send (its sendId) emails and texts
+// once (the describe block "a questionnaire sent twice"). Applied answers that
+// replace a different date, partner's name, guest count or package say so in
+// the alert and the activity log; the poster gets the same neutral answer
 // whatever became of them, a new project included. Answers written to a
 // project carry when they came in (questionnaire_at): the submit's time, or
 // for an accepted held set, the time it was held. `keyless` (the shared
-// fixture) posts with no cookies at all. The project's link takes the partner's answers too (their own
-// email with the project's id and key): those are read from the partner's
-// side, so the client's own name and email are never filled from them, and
-// the confirmation goes to the partner alone. Without the link, the address's
-// open projects are ranked the forms' way (the service's, not lost, their own
-// before the partner's, Booked or later, newest), so the partner's answers
-// reach the couple's project. On a booking's session answers without the
-// session's link are always held, on the session the hold picks, and the
-// session's keyed link takes them without the package (the describe block
-// "a booking's sessions" says how). The check that submitted answers name only
-// the form's own uploads (fileAnswerProblem) is checked without a server at
-// the end.
+// fixture) posts with no cookies at all. The project's link takes the
+// partner's answers too (their own email with the project's id and key): those
+// are read from the partner's side, so the client's own name and email are
+// never filled from them, and the confirmation goes to the partner alone.
+// Without the link, the address's open projects are ranked the forms' way (the
+// service's, not lost, their own before the partner's, Booked or later,
+// newest), so the partner's answers reach the couple's project. On a booking's
+// session answers without the session's link are always held, on the session
+// the hold picks, and the session's keyed link takes them without the package
+// (the describe block "a booking's sessions" says how). The check that
+// submitted answers name only the form's own uploads (fileAnswerProblem) is
+// checked without a server at the end.
 
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 const HELD_ROUTE = "/api/admin/questionnaire/held";
@@ -85,6 +100,10 @@ const NOTHING_HELD = {
   questionnaire_pending_pdf: null,
 };
 const heldSet = (id: string) => readProject(id, HELD);
+// A project's answers, by question.
+type Answers = Record<string, string | string[]>;
+const answersOn = async (id: string) =>
+  JSON.parse(String((await readProject(id, "questionnaire_snapshot")).questionnaire_snapshot)) as Answers;
 // When a project's current answers came in (questionnaire_at), in
 // milliseconds: NaN for none.
 const answeredAt = async (id: string) => Date.parse(String((await readProject(id, "questionnaire_at")).questionnaire_at));
@@ -202,7 +221,7 @@ const portraiture = (
     eventDate: "2027-05-02",
     vibe: "Soft / outdoor / golden hour",
     wardrobeHelp: "No",
-    locationPreference: "Outdoor only",
+    locationPreference: "Outdoors",
     ...answers,
   },
 });
@@ -280,9 +299,9 @@ test("questionnaire: a project whose package is a bundle keeps it and saves the 
   }
 });
 
-// The date, the partner's name and the guest count go onto the project
-// whatever it had, so the alert and the activity log say what each was.
-test("questionnaire: answers that replace the project's date, partner's name or guest count say what each was, in the alert and the log; the same ones written another way, and first ones, don't", async ({
+// The date, the partner's name, the guest count and the package go onto the
+// project whatever it had, so the alert and the activity log say what each was.
+test("questionnaire: answers that replace the project's date, partner's name, guest count or package say what each was, in the alert and the log; the same ones written another way, and first ones, don't", async ({
   request,
   adminRequest,
   keyless,
@@ -299,11 +318,12 @@ test("questionnaire: answers that replace the project's date, partner's name or 
     alert: String((await lastAlert(fakes))?.body?.text).split("\n").filter((line) => line.includes("on the project, now")),
     log: (await notesOf(id)).filter((note) => note.includes("on the project, now")),
   });
-  const answers = { eventDate: "2027-06-14", partnerFullName: "Sam Rivera", guestCount: "95" };
-  const details = "event_date, partner_name, guest_count";
-  const written = { event_date: "2027-06-14", partner_name: "Sam Rivera", guest_count: 95 };
+  const answers = { eventDate: "2027-06-14", partnerFullName: "Sam Rivera", guestCount: "95", package: "Essentials" };
+  const details = "event_date, partner_name, guest_count, package";
+  const written = { event_date: "2027-06-14", partner_name: "Sam Rivera", guest_count: 95, package: "Essentials" };
 
-  const changed = await make("changed", { event_date: "2027-06-12", partner_name: "Sam Lane", guest_count: 80 });
+  const was = { event_date: "2027-06-12", partner_name: "Sam Lane", guest_count: 80, package: "Premium" };
+  const changed = await make("changed", was);
   const res = await submit(request, portraiture(changed.email, changed.id, { key: formKeyFor(changed.id), answers }));
   // The poster's answer says nothing of it.
   expect(await res.json()).toEqual({ ok: true, attachedToProject: true });
@@ -312,18 +332,19 @@ test("questionnaire: answers that replace the project's date, partner's name or 
     "Date was June 12, 2027 on the project, now June 14, 2027.",
     "Partner's name was Sam Lane on the project, now Sam Rivera.",
     "Guest count was 80 on the project, now 95.",
+    "Package was Premium on the project, now Essentials.",
   ];
   expect(await said(changed.id)).toEqual({ alert: lines, log: [`Changed by the questionnaire. ${lines.join(" ")}`] });
   expect(String((await lastAlert(fakes))?.body?.html)).toContain("Date was June 12, 2027 on the project, now June 14, 2027.");
 
-  // One of the three alone, and a date that isn't a day as it was typed.
+  // One of the four alone, and a date that isn't a day as it was typed.
   const season = await make("season", { event_date: "Fall 2027", partner_name: "Sam Rivera" });
   await submit(request, portraiture(season.email, season.id, { key: formKeyFor(season.id), answers }));
   const line = "Date was Fall 2027 on the project, now June 14, 2027.";
   expect(await said(season.id)).toEqual({ alert: [line], log: [`Changed by the questionnaire. ${line}`] });
 
-  // The same day and name written another way, no guest count before, and a
-  // project with none of the three.
+  // The same day and name written another way, no guest count or package
+  // before, and a project with none of the four.
   const same = await make("same", { event_date: "06/14/2027", partner_name: "sam rivera " });
   const empty = await make("empty", {});
   for (const p of [same, empty]) {
@@ -673,19 +694,19 @@ test.describe("trust", () => {
     });
     await patchProject(p.id, { questionnaire_snapshot: EARLIER });
     const snapshot = async () => String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot);
-    const vibe = (v: string) => ({ answers: { vibe: v } });
+    const words = (anythingElse: string) => ({ answers: { anythingElse } });
 
     // The client on the bare link (no project, no key): their project is
     // found by their address, and the answers are applied.
     const client = (await portalPage(p.email)).request;
-    const asClient = await submit(client, portraiture(p.email, "", vibe("E2E client signed in")));
+    const asClient = await submit(client, portraiture(p.email, "", words("E2E client signed in")));
     expect(await asClient.json()).toEqual({ ok: true, attachedToProject: false });
     expect(await snapshot()).toContain("E2E client signed in");
 
     // The partner on the project's link with no key, in their own address.
     const asPartner = await submit(
       (await portalPage(partner)).request,
-      portraiture(partner, p.id, vibe("E2E partner signed in")),
+      portraiture(partner, p.id, words("E2E partner signed in")),
     );
     expect(await asPartner.json()).toEqual({ ok: true, attachedToProject: true });
     expect(await snapshot()).toContain("E2E partner signed in");
@@ -698,13 +719,13 @@ test.describe("trust", () => {
     expect(granted.status()).toBe(200);
     const asPhotographer = await submit(
       (await portalPage(photographer)).request,
-      portraiture(p.email, p.id, vibe("E2E photographer")),
+      portraiture(p.email, p.id, words("E2E photographer")),
     );
     expect(await asPhotographer.json()).toEqual(NEUTRAL);
     expect(String((await heldSet(p.id)).questionnaire_pending)).toContain("E2E photographer");
 
     // The studio, signed in to the admin: held too.
-    const asStudio = await submit(adminRequest, portraiture(p.email, p.id, vibe("E2E studio")));
+    const asStudio = await submit(adminRequest, portraiture(p.email, p.id, words("E2E studio")));
     expect(await asStudio.json()).toEqual(NEUTRAL);
     expect(String((await heldSet(p.id)).questionnaire_pending)).toContain("E2E studio");
     expect(await snapshot()).toContain("E2E partner signed in");
@@ -742,7 +763,7 @@ test.describe("trust", () => {
 test.describe("answers held for review", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
-  test("questionnaire: keyless answers onto a project with answers are held, a newer keyless set replaces them, Discard clears them, and Accept applies them", async ({
+  test("questionnaire: keyless answers onto a project with answers are held, a newer keyless set replaces them, Discard clears them, and Accept adds them to the project's", async ({
     adminRequest,
     keyless,
     fakes,
@@ -809,19 +830,22 @@ test.describe("answers held for review", () => {
     expect(await readProject(p.id, ANSWERS)).toEqual(before);
     expect((await notesOf(p.id)).at(-1)).toMatch(/^Answers held on .+ discarded\.$/);
 
-    // Accept: the held service's apply. The snapshot, the synced fields, the
-    // move from Booked to Planning, and the PDF listed under its plan's
-    // label; then cleared, with a note.
+    // Accept: what the set says takes the place of what the project said, and
+    // the answer it doesn't have stays. The synced fields, the move from Booked
+    // to Planning, and a new plan PDF of them all, listed under its plan's
+    // label in place of the set's own, which is deleted; then cleared, with a
+    // note.
     expect(await (await submit(keyless, sent("third"))).json()).toEqual(NEUTRAL);
     const held3 = await heldSet(p.id);
     const accepted = await adminRequest.post(HELD_ROUTE, {
       data: { id: p.id, action: "accept", at: held3.questionnaire_pending_at },
     });
     expect(accepted.status(), await accepted.text()).toBe(200);
+    expect(await accepted.json()).toEqual({ ok: true });
     expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    expect(await answersOn(p.id)).toEqual({ ...JSON.parse(EARLIER), ...JSON.parse(String(held3.questionnaire_pending)) });
     const applied = await readProject(p.id, ANSWERS);
     expect(applied).toMatchObject({
-      questionnaire_snapshot: held3.questionnaire_pending,
       package: "E2E third Package",
       event_date: "2027-10-10",
       partner_name: "E2E third Partner",
@@ -829,15 +853,17 @@ test.describe("answers held for review", () => {
       status: "planning",
     });
     expect(applied.documents).toEqual([
-      expect.objectContaining({ label: "Wedding Day Plan", type: "questionnaire-pdf", url: held3.questionnaire_pending_pdf }),
+      expect.objectContaining({ label: "Wedding Day Plan", type: "questionnaire-pdf" }),
     ]);
-    expect(await planPdfs(fakes)).toEqual([held3.questionnaire_pending_pdf]);
+    const [{ url: pdf3 }] = applied.documents as { url: string }[];
+    expect(pdf3).not.toBe(held3.questionnaire_pending_pdf);
+    expect(await planPdfs(fakes)).toEqual([pdf3]);
     expect((await notesOf(p.id)).at(-1)).toMatch(/^Answers held on .+ accepted\.$/);
     // The answers' time is when the set was held, not when it was accepted.
     expect(await answeredAt(p.id)).toBe(Date.parse(String(held3.questionnaire_pending_at)));
   });
 
-  test("questionnaire: the couple's own answers sent with the link replace a held set: applied, the set cleared, its PDF deleted, and the log and the alert say so", async ({
+  test("questionnaire: the couple's own answers sent with the link, saying all a held set does, replace it: applied, the set cleared, its PDF deleted, and the log and the alert say so", async ({
     request,
     adminRequest,
     keyless,
@@ -853,13 +879,13 @@ test.describe("answers held for review", () => {
     const res = await submit(request, weddings(p.id, who("E2E Own Partner"), formKeyFor(p.id)));
     expect(await res.json()).toEqual({ ok: true, attachedToProject: true, planEmailed: true });
     expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
-    // The set was claimed before the answers were written: an Accept of it
-    // finds it already handled, and the couple's answers stay.
+    // The set went as the answers were written: an Accept of it finds it
+    // already handled, and the couple's answers stay.
     const late = await adminRequest.post(HELD_ROUTE, { data: { id: p.id, action: "accept", at: heldAt } });
     expect(late.status()).toBe(409);
     expect((await late.json()).error).toBe(HANDLED);
-    expect(String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain("E2E Own Partner");
-    expect(String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain("E2E Own Partner");
+    // The answer no form of theirs asked about stays too.
+    expect(await answersOn(p.id)).toMatchObject({ partnerFullName: "E2E Own Partner", vibe: "E2E earlier vibe" });
     // The held set's PDF is gone; the new one is listed.
     const stored = await planPdfs(fakes);
     expect(stored).toHaveLength(1);
@@ -891,7 +917,7 @@ test.describe("answers held for review", () => {
     expect((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot).toBe(EARLIER);
   });
 
-  test("questionnaire: an Accept and the couple's own answers with the link at once end on the couple's answers, nothing held and no plan PDF unlisted", async ({
+  test("questionnaire: an Accept and the couple's own answers with the link at once end on the couple's answers, the set accepted, cleared or still waiting, and no plan PDF left over", async ({
     request,
     adminRequest,
     keyless,
@@ -905,7 +931,8 @@ test.describe("answers held for review", () => {
     const { questionnaire_pending_at: at } = await heldSet(p.id);
 
     // Whichever lands first, the couple's answers are newer than the held
-    // set: an Accept that loses the race applies nothing.
+    // set: an Accept that loses the race applies nothing. When it had claimed
+    // the set by then, it puts it back for another look.
     const [accepted, own] = await Promise.all([
       adminRequest.post(HELD_ROUTE, { data: { id: p.id, action: "accept", at } }),
       submit(request, weddings(p.id, who("E2E Own Partner"), formKeyFor(p.id))),
@@ -914,11 +941,17 @@ test.describe("answers held for review", () => {
     expect([200, 409], await accepted.text()).toContain(accepted.status());
     if (accepted.status() === 409) expect([STALE, HANDLED]).toContain((await accepted.json()).error);
     expect(String((await readProject(p.id, "questionnaire_snapshot")).questionnaire_snapshot)).toContain("E2E Own Partner");
-    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
-    // Every plan PDF still stored is listed on the project.
+    const left = await heldSet(p.id);
+    if (accepted.status() === 200) expect(left).toEqual(NOTHING_HELD);
+    if (left.questionnaire_pending) {
+      expect(String(left.questionnaire_pending)).toContain("E2E Held Partner");
+      expect(Date.parse(String(left.questionnaire_pending_at))).toBe(Date.parse(String(at)));
+    }
+    // Every plan PDF still stored is listed on the project, or the waiting
+    // set's.
     const { documents } = (await readProject(p.id, "documents")) as { documents: { url?: string }[] | null };
-    const listed = (documents ?? []).map((d) => d.url);
-    for (const url of await planPdfs(fakes)) expect(listed, url).toContain(url);
+    const kept = [...(documents ?? []).map((d) => d.url), left.questionnaire_pending_pdf];
+    for (const url of await planPdfs(fakes)) expect(kept, url).toContain(url);
   });
 
   test("questionnaire: Accept and Discard need the studio, and answer 409 once newer answers replaced the set or nothing is held", async ({
@@ -1051,6 +1084,332 @@ test.describe("answers without the link onto a project with none", () => {
   });
 });
 
+// ── Answers onto a project that has some ──
+
+// Words only the earlier answers hold. The owner's alert may say them, and
+// nothing else that leaves the site.
+const KEPT = "The Millpond footbridge, just before dusk";
+// When a project's earlier answers came, and how the alert names that day.
+const JUNE_3 = "2026-06-03T15:00:00.000Z";
+const NOT_CHANGED = "Nothing changed since June 3.";
+// What a signed-in form is refused with when its project's answers changed
+// while it was open, word for word.
+const CHANGED_MEANWHILE =
+  "These answers changed while you had this open. Reload to see the latest. What you typed is kept, except where the same answer changed; the newer one shows there.";
+// And when that sign-in ended before it was sent.
+const SIGNED_OUT =
+  "You've been signed out, so nothing was sent. Sign in again and reload this page. What you typed is kept.";
+// What the link's form is refused with when it leaves out what the project has
+// under an address that isn't one of its people's.
+const OTHER_EMAIL =
+  "That email isn't the one on this project. Use the email you had there, or answer every question.";
+const labelOf = (slug: string, id: string) =>
+  answerLabel(getQuestionnaire(slug)!.sections.flatMap((s) => s.fields).find((f) => f.id === id)!);
+// A changed question as the alert's text says it.
+const changedLines = (slug: string, id: string, was: string, now: string) =>
+  `${labelOf(slug, id)}:\n  Was: ${was}\n  Now: ${now}\n`;
+
+// A project whose client answered its whole questionnaire on June 3, and what
+// a form that opens signed in is given of them: which questions they answer,
+// and the fingerprint of the ones stored (answersSeen in src/lib/clients.ts).
+async function sentBefore(
+  adminRequest: APIRequestContext,
+  tag: string,
+  { answers = {}, ...options }: NewProjectOptions & { answers?: Answers } = {},
+) {
+  const service = options.serviceType ?? "portraiture";
+  const p = await newProject(adminRequest, tag, { eventDate: "2027-05-02", ...options, serviceType: service });
+  const who = { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" };
+  const form = service === "portraiture" ? portraiture(p.email, p.id) : completeQuestionnaire(service, p.id, who);
+  const stored: Answers = { ...form.answers, fullName: p.name, ...answers };
+  const snapshot = JSON.stringify(stored);
+  await patchProject(p.id, { questionnaire_snapshot: snapshot, questionnaire_at: JUNE_3 });
+  const seen = createHash("sha256").update(snapshot).digest("base64url").slice(0, 22);
+  return { ...p, service, stored, opened: { ids: Object.keys(stored), seen } };
+}
+type SentBefore = Awaited<ReturnType<typeof sentBefore>>;
+
+// The project's form as the emailed link sends it: who's answering, and only
+// what was filled in.
+const fromLink = (p: SentBefore, edits: Answers) => ({
+  service: p.service,
+  project: p.id,
+  key: formKeyFor(p.id),
+  hp_company: "",
+  answers: { fullName: p.name, email: p.email, ...edits } as Answers,
+  changed: Object.keys(edits),
+});
+// And as it's sent signed in: everything it opened with, with these answers
+// changed and the ones in `emptied` gone.
+function signedIn(p: SentBefore, edits: Answers, emptied: string[] = []) {
+  const answers = without({ ...p.stored, ...edits }, ...emptied);
+  return { ...fromLink(p, {}), answers, changed: [...Object.keys(edits), ...emptied], opened: p.opened };
+}
+
+test.describe("answers onto a project that has some", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  // What the project holds of its answers, and when they came.
+  const row = (id: string) => readProject(id, `${ANSWERS}, questionnaire_at`);
+  const alertText = async (fakes: Fakes) => String((await lastAlert(fakes))?.body?.text);
+
+  test("questionnaire: from the project's link one answer is added and the rest stay; the alert opens with what changed, and no one but the owner is sent an earlier answer", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const p = await sentBefore(adminRequest, "Joined link", { answers: { locationIdeas: KEPT } });
+    const since = Date.now();
+    const res = await submit(keyless, fromLink(p, { anythingElse: "E2E one more thing" }));
+    const reply = await res.text();
+    expect(res.status(), reply).toBe(200);
+    expect(JSON.parse(reply)).toEqual({ ok: true, attachedToProject: true });
+    expect(await answersOn(p.id)).toEqual({ ...p.stored, anythingElse: "E2E one more thing" });
+    expectStampedSince(await answeredAt(p.id), since);
+
+    // The change first, then every answer as it now stands.
+    const alert = await lastAlert(fakes);
+    const text = String(alert?.body?.text);
+    const changed = changedLines("portraiture", "anythingElse", "not answered", "E2E one more thing");
+    expect(text.startsWith(`Changed since June 3:\n\n${changed}\nOpen the project: `), text).toBe(true);
+    expect(text).toContain(KEPT);
+    for (const words of ["Changed since June 3:", "Was: not answered", "Now: E2E one more thing", KEPT]) {
+      expect(String(alert?.body?.html), words).toContain(words);
+    }
+
+    const toOthers = [
+      ...(await fakes.calls("resend")).filter((c) => !toOf(c).includes(OWNER)),
+      ...(await fakes.calls("twilio")),
+    ];
+    expect(sendsTo(toOthers, p.email).length).toBeGreaterThan(0);
+    expect(JSON.stringify([reply, toOthers])).not.toContain("Millpond");
+  });
+
+  test("questionnaire: an answer emptied stays when the form came from the link, and goes when they saw it signed in", async ({
+    adminRequest,
+    keyless,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await sentBefore(adminRequest, "Joined emptied", { answers: { locationIdeas: KEPT } });
+    const before = await row(p.id);
+    const link = await submit(keyless, { ...fromLink(p, {}), changed: ["locationIdeas"] });
+    expect(await link.json()).toEqual({ ok: true, attachedToProject: true });
+    expect(await row(p.id)).toEqual(before);
+    expect((await alertText(fakes)).split("\n")[0]).toBe(NOT_CHANGED);
+
+    const client = (await portalPage(p.email)).request;
+    const res = await submit(client, signedIn(p, {}, ["locationIdeas"]));
+    const reply = await res.text();
+    expect(res.status(), reply).toBe(200);
+    expect(reply).not.toContain("Millpond");
+    expect(await answersOn(p.id)).toEqual(without(p.stored, "locationIdeas"));
+    expect(await alertText(fakes)).toContain(
+      `Changed since June 3:\n\n${changedLines("portraiture", "locationIdeas", KEPT, "removed")}`,
+    );
+  });
+
+  test("questionnaire: signed in, answers that changed since the form opened refuse it with nothing saved, sent or drawn; from the link it adds to the newest", async ({
+    adminRequest,
+    keyless,
+    portalPage,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await sentBefore(adminRequest, "Joined meanwhile", { serviceType: "weddings" });
+    // A set held for review, and newer answers than the form opened with.
+    const stranger = { fullName: p.name, email: p.email, partnerFullName: "E2E Stranger" };
+    expect(await (await submit(keyless, weddings(p.id, stranger))).json()).toEqual(NEUTRAL);
+    const newer = { ...p.stored, anythingElse: KEPT };
+    await patchProject(p.id, { questionnaire_snapshot: JSON.stringify(newer) });
+    const client = (await portalPage(p.email)).request;
+    const before = { row: await row(p.id), held: await heldSet(p.id), pdfs: await planPdfs(fakes) };
+    const emails = (await fakes.calls("resend")).length;
+
+    const refused = await submit(client, signedIn(p, { weddingParty: "E2E four each" }));
+    const reply = await refused.text();
+    expect(refused.status(), reply).toBe(409);
+    expect(JSON.parse(reply).error).toBe(CHANGED_MEANWHILE);
+    expect(reply).not.toContain("Millpond");
+    expect({ row: await row(p.id), held: await heldSet(p.id), pdfs: await planPdfs(fakes) }).toEqual(before);
+    expect(await fakes.calls("resend")).toHaveLength(emails);
+
+    const link = await submit(keyless, fromLink(p, { weddingParty: "E2E four each" }));
+    expect(link.status(), await link.text()).toBe(200);
+    expect(await answersOn(p.id)).toEqual({ ...newer, weddingParty: "E2E four each" });
+  });
+
+  test("questionnaire: a new plan PDF is listed and emailed to the client when an answer changes, and not a second time when nothing did", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await sentBefore(adminRequest, "Joined plan", { serviceType: "weddings", answers: { anythingElse: KEPT } });
+    await patchProject(p.id, { status: "booked" });
+    const sent = { ok: true, attachedToProject: true, planEmailed: true };
+    const plans = async () =>
+      ((await readProject(p.id, "documents")).documents as { label: string; url: string }[] | null) ?? [];
+    const attached = (call: FakeCall | undefined) =>
+      ((call?.body?.attachments ?? []) as { filename?: string }[]).map((a) => a.filename);
+
+    expect(await (await submit(keyless, fromLink(p, { weddingParty: "E2E four each" }))).json()).toEqual(sent);
+    const listed = await plans();
+    expect(listed).toEqual([expect.objectContaining({ label: "Wedding Day Plan" })]);
+    expect(await planPdfs(fakes)).toEqual(listed.map((d) => d.url));
+    const confirmation = sendsTo(await fakes.calls("resend"), p.email).at(-1);
+    for (const call of [await lastAlert(fakes), confirmation]) expect(attached(call)).toEqual(["Wedding-Day-Plan.pdf"]);
+    // The email around it says nothing they'd sent before.
+    expect(JSON.stringify([confirmation?.body?.html, confirmation?.body?.text])).not.toContain("Millpond");
+
+    // Opened again and sent with nothing filled in.
+    const before = await row(p.id);
+    expect(before.status).toBe("planning");
+    expect(await (await submit(keyless, fromLink(p, {}))).json()).toEqual(sent);
+    expect(await row(p.id)).toEqual(before);
+    expect(await planPdfs(fakes)).toEqual(listed.map((d) => d.url));
+    expect((await alertText(fakes)).split("\n")[0]).toMatch(/^Nothing changed since [A-Z][a-z]+ \d{1,2}\.$/);
+  });
+
+  test("questionnaire: one answer from the link takes only that question out of a held set, the log and the alert say the rest still waits, and Accept adds it", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    test.slow();
+    const p = await sentBefore(adminRequest, "Joined beside held", { answers: { locationIdeas: KEPT } });
+    const set = { locationIdeas: "E2E held place", anythingElse: "E2E held words" };
+    const others = {
+      service: p.service,
+      project: p.id,
+      hp_company: "",
+      answers: { ...p.stored, vibe: "Urban / street", ...set },
+    };
+    expect(await (await submit(keyless, others)).json()).toEqual(NEUTRAL);
+    const held = await heldSet(p.id);
+
+    const res = await submit(keyless, fromLink(p, { vibe: "Editorial / moody" }));
+    expect(await res.json()).toEqual({ ok: true, attachedToProject: true });
+    const { questionnaire_pending: left, ...rest } = await heldSet(p.id);
+    expect(JSON.parse(String(left))).toEqual({ fullName: p.name, email: p.email, ...set });
+    expect(rest).toEqual({ ...held, questionnaire_pending: undefined });
+    const mine = { ...p.stored, vibe: "Editorial / moody" };
+    expect(await answersOn(p.id)).toEqual(mine);
+    const day = formatHumanDate(String(held.questionnaire_pending_at), { timeZone: STUDIO_TIME_ZONE, withYear: false });
+    const waiting = `Some answers held on ${day} are still waiting for your review.`;
+    // What changed comes before what waits, in the text and the HTML.
+    const alert = await lastAlert(fakes);
+    for (const body of [String(alert?.body?.text), String(alert?.body?.html)]) {
+      expect(body).toContain("Changed since June 3:");
+      expect(body.indexOf(waiting)).toBeGreaterThan(body.indexOf("Now: Editorial / moody"));
+    }
+    expect(String(alert?.body?.text).split("\n")[0]).toBe("Changed since June 3:");
+    expect((await notesOf(p.id)).at(-1)).toBe(waiting);
+
+    const came = await answeredAt(p.id);
+    const accepted = await adminRequest.post(HELD_ROUTE, {
+      data: { id: p.id, action: "accept", at: held.questionnaire_pending_at },
+    });
+    expect(accepted.status(), await accepted.text()).toBe(200);
+    expect(await accepted.json()).toEqual({ ok: true });
+    expect(await answersOn(p.id)).toEqual({ ...mine, ...set });
+    expect(await heldSet(p.id)).toEqual(NOTHING_HELD);
+    // The couple's own came after the set was held, so theirs is the day.
+    expect(await answeredAt(p.id)).toBe(came);
+  });
+
+  test("questionnaire: without the link an unfinished form is refused in the same words whether or not the project has answers", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const p = await sentBefore(adminRequest, "Joined stranger", { answers: { locationIdeas: KEPT } });
+    const unfinished = without(p.stored, "vibe");
+    const refused = async (email: string) => {
+      const res = await submit(keyless, { service: p.service, project: p.id, answers: { ...unfinished, locationIdeas: "", email } });
+      return { status: res.status(), body: await res.text() };
+    };
+    // The sign-in links the fixtures sent are there already.
+    const emails = (await fakes.calls("resend")).length;
+    const onAnswers = await refused(p.email);
+    expect(onAnswers.status).toBe(400);
+    expect(JSON.parse(onAnswers.body).error).toMatch(/^Missing required field: /);
+    expect(await refused(stampedAddress("joined nobody"))).toEqual(onAnswers);
+    expect(await fakes.calls("resend")).toHaveLength(emails);
+  });
+
+  test("questionnaire: a form that opened signed in and comes without that sign-in is refused in the same words, with nothing saved, held or sent, whatever the project has", async ({
+    adminRequest,
+    keyless,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await sentBefore(adminRequest, "Joined signed out", { answers: { locationIdeas: KEPT } });
+    const bare = await newProject(adminRequest, "Joined signed out none", { serviceType: p.service });
+    // Signed in as someone else is no sign-in here.
+    const stranger = (await portalPage((await newProject(adminRequest, "Joined signed out other")).email)).request;
+    const claims = signedIn(p, { anythingElse: "E2E signed out" }, ["locationIdeas"]);
+    const state = async () => ({
+      rows: [await row(p.id), await row(bare.id)],
+      held: [await heldSet(p.id), await heldSet(bare.id)],
+      emails: (await fakes.calls("resend")).length,
+    });
+    const before = await state();
+    const forms = [
+      claims,
+      { ...claims, key: undefined },
+      { ...claims, project: bare.id, key: formKeyFor(bare.id) },
+      { ...claims, answers: without(claims.answers, "vibe") },
+    ];
+    for (const [who, client] of [["no one", keyless], ["someone else", stranger]] as const) {
+      for (const [n, form] of forms.entries()) {
+        const res = await submit(client, form);
+        expect(res.status(), `${who}, ${n}`).toBe(409);
+        expect(await res.json(), `${who}, ${n}`).toEqual({ error: SIGNED_OUT });
+      }
+    }
+    expect(await state()).toEqual(before);
+  });
+
+  test("questionnaire: the link's form under another address that leaves out what the project has is told so, and nothing is saved or sent", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const p = await sentBefore(adminRequest, "Joined other email", { answers: { locationIdeas: KEPT } });
+    const before = await row(p.id);
+    const emails = (await fakes.calls("resend")).length;
+    const form = fromLink(p, { email: stampedAddress("joined other email"), anythingElse: "E2E elsewhere" });
+    const res = await submit(keyless, form);
+    expect(res.status()).toBe(400);
+    expect(await res.json()).toEqual({ error: OTHER_EMAIL });
+    expect(await row(p.id)).toEqual(before);
+    expect(await fakes.calls("resend")).toHaveLength(emails);
+  });
+
+  test("questionnaire: through the link, a missing email or a question answered nowhere is named, with no earlier answer beside it", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const p = await sentBefore(adminRequest, "Joined missing", { answers: { locationIdeas: KEPT, wardrobeHelp: "" } });
+    const before = await row(p.id);
+    const named = (id: string) => ({
+      error: `Missing required field: ${getQuestionnaire("portraiture")!.sections.flatMap((s) => s.fields).find((f) => f.id === id)!.label}`,
+    });
+    const emails = (await fakes.calls("resend")).length;
+    const form = fromLink(p, { anythingElse: "E2E almost" });
+    const nameless = await submit(keyless, { ...form, answers: { anythingElse: "E2E almost" } });
+    expect(nameless.status()).toBe(400);
+    expect(await nameless.json()).toEqual(named("email"));
+    const unanswered = await submit(keyless, form);
+    expect(unanswered.status()).toBe(400);
+    expect(await unanswered.json()).toEqual(named("wardrobeHelp"));
+    expect(await row(p.id)).toEqual(before);
+    expect(await fakes.calls("resend")).toHaveLength(emails);
+  });
+});
+
 test.describe("a questionnaire sent twice", () => {
   // The emails the fake Resend took, by who they went to. A repeat it knows
   // answers the first one's id, so what went is told by the ids.
@@ -1124,6 +1483,35 @@ test.describe("a questionnaire sent twice", () => {
       expect((await newestAlert(fakes)).line, tag).toBe(line);
       expect(await readProject(p.id, `questionnaire_snapshot, ${HELD}`), tag).toEqual(first);
       expect(await went(fakes, p.email), tag).toBe(1);
+    }
+  });
+
+  test("questionnaire: a signed-in form whose answers were saved and whose alert failed goes again: a success, one alert saying they're there, and no word that someone else changed them", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    const p = await sentBefore(adminRequest, "Twice signed in", { answers: { locationIdeas: KEPT } });
+    const client = (await portalPage(p.email)).request;
+    const form = { ...signedIn(p, { anythingElse: "E2E sent once" }), sendId: crypto.randomUUID() };
+    const before = await went(fakes, OWNER);
+    await fakes.script({ emailFailures: 3 });
+    expect((await submit(client, form)).status()).toBe(500);
+    const columns = `${ANSWERS}, questionnaire_at`;
+    const saved = await readProject(p.id, columns);
+    expect(await answersOn(p.id)).toEqual({ ...p.stored, anythingElse: "E2E sent once" });
+
+    for (const time of ["again", "and again"]) {
+      const res = await submit(client, form);
+      const reply = await res.text();
+      expect(res.status(), `${time}: ${reply}`).toBe(200);
+      expect(JSON.parse(reply), time).toEqual({ ok: true, attachedToProject: true });
+      expect(await went(fakes, OWNER), time).toBe(before + 1);
+      const alert = await newestAlert(fakes);
+      expect(alert.line, time).toBe(ALREADY_LINE);
+      expect(alert.text, time).not.toMatch(/Nothing changed since|Changed since/);
+      expect(await readProject(p.id, columns), time).toEqual(saved);
     }
   });
 

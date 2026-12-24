@@ -38,28 +38,30 @@ export const services: ServiceCategory[] = [
     packages: [
       {
         name: "Platinum",
-        tagline: "Second shooter, album, engagement session and film, all included",
+        tagline: "Everything in Premium, plus film photos, a longer session and a 2-week gallery",
         price: "$4,200",
         duration: "Full day (prep → sendoff)",
         inclusions: [
           "500+ edited photos",
           "Second shooter included",
           "Wedding photo album included",
-          "Premium engagement session included",
-          "Film photography included",
+          "2-hour engagement session included",
+          "Film photos included",
+          "Full gallery in 2 weeks, with film scans to follow",
           "25-photo sneak peek within 72 hours",
         ],
       },
       {
         name: "Premium",
-        tagline: "A full day with a second shooter, plus an album or engagement session",
+        tagline: "A full day with a second shooter, an engagement session and an album",
         price: "$3,700",
         duration: "Full day (prep → sendoff)",
         featured: true,
         inclusions: [
           "500+ edited photos",
           "Second shooter included",
-          "Album or engagement session (your choice)",
+          "45-minute engagement session included",
+          "Wedding photo album included",
           "20-photo sneak peek within 72 hours",
         ],
       },
@@ -71,7 +73,7 @@ export const services: ServiceCategory[] = [
         inclusions: [
           "400+ edited photos",
           "Second shooter included",
-          "Standard engagement session included",
+          "45-minute engagement session included",
           "15-photo sneak peek within 72 hours",
         ],
       },
@@ -91,7 +93,11 @@ export const services: ServiceCategory[] = [
         tagline: "Elopements, civil ceremonies, and intimate ceremonies",
         price: "$900",
         duration: "Ceremony + portraits + newlywed shots (up to 90 minutes)",
-        inclusions: ["100+ edited photos", "Solo photographer"],
+        inclusions: [
+          "100+ edited photos",
+          "Solo photographer",
+          "Sneak peek within 72 hours",
+        ],
       },
       {
         name: "Vow Renewal & Anniversary",
@@ -133,7 +139,7 @@ export const services: ServiceCategory[] = [
       {
         question: "How long until we get our wedding photos back?",
         answer:
-          "You'll receive a sneak peek of 10-25 photos within 72 hours of your wedding day. The full gallery is typically delivered within a few weeks, or you can add rush delivery for $350 to get it in two weeks.",
+          "You'll receive a sneak peek of 10-25 photos within 72 hours of your wedding day. The full gallery is typically delivered within a few weeks, or you can add rush delivery for $350 to get it in two weeks. Platinum includes the two-week gallery.",
       },
       {
         question:

@@ -32,6 +32,7 @@ import { DELIVERIES, emailedDeliveries, owes } from "@/lib/deliveries";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
 import { documentTypeLabel, paymentMethodLabel } from "@/lib/labels";
 import { paperworkChecks, type ChecklistItem } from "@/lib/paperwork-checks";
+import { newestPlan } from "@/lib/plan-pdfs";
 import { projectLink } from "@/lib/project-links";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
 import { fileHref } from "@/lib/uploads";
@@ -150,10 +151,25 @@ export default function ProjectOverview({
     </Panel>
   );
 
+  // The newest plan PDF made from the answers. Earlier ones are on the Links &
+  // files tab.
+  const plan = newestPlan(docs);
   const questionnaireSection = record.questionnaireSnapshot || held ? (
     <section className="space-y-4">
       <h2 className="font-serif text-2xl">Questionnaire</h2>
       <HeldAnswers projectId={record.id} held={held} />
+      {plan && (
+        <p className="text-sm">
+          <a
+            href={fileHref(record.id, plan.url)}
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-4 hover:text-accent"
+          >
+            {plan.label}
+          </a>
+        </p>
+      )}
       {record.questionnaireSnapshot && (
         <QuestionnaireCallout groups={answerGroups} rawSnapshot={record.questionnaireSnapshot} />
       )}

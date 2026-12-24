@@ -1,25 +1,80 @@
-// Runs the forms' captures (src/lib/clients.ts) and the surprise check
+// Runs the forms' captures and Accept on held answers (src/lib/clients.ts),
+// what a questionnaire opens with (src/lib/form-key.ts) and the surprise check
 // (src/lib/bookings-store.ts) over projects given as JSON, with an in-memory
-// table answering what they ask of the store: what each submit wrote, where
-// the surprise check can't be read, can't be tried on the test store, and the
-// same answers sent twice are quicker to try here. Prints each submit's
-// answer, how many projects each check was asked about, and the table as it
-// ends. Run with node --import tsx.
+// table answering what they ask of the store: a read or a write that fails,
+// and a project that changes at one moment, can't be tried on the test store,
+// and the rest is quicker to try here. Prints each step's answer, how many
+// projects each check was asked about, the plan PDFs drawn, and the table as
+// it ends. Run with node --import tsx.
 
 import { registerHooks } from "node:module";
-import type { attachQuestionnaire, upsertClientFromInquiry } from "../../../src/lib/clients";
+import type { upsertClientFromInquiry } from "../../../src/lib/clients";
+import type { FormOpening } from "../../../src/lib/form-key";
+import type { Answers } from "../../../src/lib/questionnaire-merge";
 
 type InquiryInput = Parameters<typeof upsertClientFromInquiry>[0];
-type AnswersInput = Parameters<typeof attachQuestionnaire>[0];
 
 type Row = Record<string, unknown>;
+type Trust = { keyFor?: string; sessionEmail?: string };
+export type Step =
+  | { form: "inquiry"; input: Row; bundle?: string }
+  // A questionnaire as posted. `pdf` is its plan PDF's name and address, for
+  // one that has a plan; drawn again, the address ends in "-2", "-3".
+  // `checked` holds it to the form's own questions.
+  | {
+      form: "questionnaire";
+      input: {
+        name?: string;
+        email: string;
+        service: string;
+        answers: Answers;
+        projectId?: string;
+        trust?: Trust;
+        changed?: string[];
+        opened?: { ids: string[]; seen: string };
+        pdf?: { label: string; url: string };
+        checked?: boolean;
+      };
+    }
+  // A questionnaire opened with a project's link, with its key or not, by
+  // someone signed in to the portal or not. The answer is what the page gets.
+  | { form: "open"; as: string; service: string; projectId: string; link?: boolean; session?: string }
+  // One opened before (`as`), sent with some answers changed, a blank one
+  // cleared: what the form posts, and what the route makes of it. `session`
+  // is the sign-in as it's sent. `before` are the questions changed in an
+  // earlier send that may have arrived, which the form still says it changed.
+  | {
+      form: "send";
+      as: string;
+      edits: Answers;
+      session?: string;
+      before?: string[];
+      pdf?: { label: string; url: string };
+    }
+  // An edit of Julian's on the first project.
+  | { form: "edit"; set: Row }
+  // Accept on the set a project holds, onto it or another session. `pdf` is
+  // the new plan's, none when it can't be made.
+  | { form: "accept"; id: string; target?: string; pdf?: { label: string; url: string } };
 export type LandForms = {
   rows: Row[];
   // The store's first reads of the surprise check that fail.
   failing?: number;
+  // The forms' first reads of a project by its id that fail.
+  unread?: number;
+  // The first writes made only while a project is as it was read that fail.
+  unwritten?: number;
+  // The store's functions that always fail, by name.
+  broken?: string[];
+  // What changes on the first project just before each of those writes.
+  meanwhile?: Row[];
+  // What changes on the first project once a held set is claimed, and the
+  // reads of its answers alone that fail after that.
+  claimed?: Row;
+  unanswered?: number;
   // The bookings there are: a session's bundle_id names one.
   bookings?: { id: string; label: string }[];
-  submits: { form: "inquiry" | "questionnaire"; input: Row; bundle?: string }[];
+  submits: Step[];
 };
 
 // The parts of a read's filters these captures use.
@@ -27,6 +82,9 @@ function matches(row: Row, params: URLSearchParams): boolean {
   for (const [column, filter] of params) {
     const value = row[column] ?? null;
     if (filter.startsWith("eq.") && String(value) !== filter.slice(3)) return false;
+    if (filter === "is.null" && value !== null) return false;
+    // A fill's guard: a project with no answers.
+    if (column === "or" && filter.includes("questionnaire_snapshot") && row.questionnaire_snapshot) return false;
     if (filter.startsWith("in.(") && !filter.slice(4, -1).split(",").includes(String(value))) return false;
   }
   return true;
@@ -50,15 +108,38 @@ async function main() {
   });
   process.env.SUPABASE_URL = "http://store.test";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "none";
-  const { rows, failing = 0, bookings = [], submits }: LandForms = JSON.parse(process.argv[2]);
+  process.env.AUTH_SECRET = "none";
+  // The site's own file store, by its token's shape: nothing is sent to it.
+  process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_none_none";
+  const {
+    rows,
+    failing = 0,
+    unread = 0,
+    unwritten = 0,
+    broken = [],
+    meanwhile = [],
+    claimed,
+    unanswered = 0,
+    bookings = [],
+    submits,
+  }: LandForms = JSON.parse(process.argv[2]);
   const reply = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const down = () => reply({ code: "XX000", message: "down" }, 500);
   let left = failing;
+  let unreadLeft = unread;
+  let unwrittenLeft = unwritten;
+  // Counted from the claim on.
+  let unansweredLeft = 0;
+  // Every write is at its own moment, as the store's are.
+  let writes = 0;
+  const stamp = () => new Date().toISOString().replace("Z", `${String(++writes).padStart(3, "0")}Z`);
   globalThis.fetch = async (input, init) => {
     const { pathname, searchParams } = new URL(String(input));
     const table = pathname.split("/").at(-1);
     const body = init?.body ? (JSON.parse(String(init.body)) as Row) : {};
     const one = String(new Headers(init?.headers).get("accept")).includes("vnd.pgrst.object");
+    if (broken.includes(table ?? "")) return down();
     if (table === "hold_answers") {
       const row = rows.find((r) => r.id === body.p_id)!;
       const replaced = row.questionnaire_pending_pdf ?? null;
@@ -67,21 +148,59 @@ async function main() {
         questionnaire_pending_at: new Date().toISOString(),
         questionnaire_pending_service: body.p_service,
         questionnaire_pending_pdf: body.p_pdf,
+        updated_at: stamp(),
       });
       return reply([{ replaced_pdf: replaced }]);
+    }
+    if (table === "take_held_answers") {
+      const row = rows.find((r) => r.id === body.p_id && r.questionnaire_pending_at === body.p_at);
+      if (!row) return reply([]);
+      const held = {
+        snapshot: row.questionnaire_pending,
+        service: row.questionnaire_pending_service,
+        pdf: row.questionnaire_pending_pdf,
+      };
+      for (const column of ["", "_service", "_at", "_pdf"]) row[`questionnaire_pending${column}`] = null;
+      row.updated_at = stamp();
+      if (claimed) Object.assign(rows[0], claimed, { updated_at: stamp() });
+      unansweredLeft = unanswered;
+      return reply([held]);
+    }
+    if (table === "add_activity" || table === "set_status") {
+      const row = rows.find((r) => r.id === body.p_id)!;
+      if (table === "set_status" && (row.status ?? null) !== body.p_from) return reply(false);
+      Object.assign(row, {
+        ...(table === "set_status" ? { status: body.p_to } : {}),
+        status_history: [...((row.status_history as Row[] | undefined) ?? []), body.p_entry],
+        updated_at: stamp(),
+      });
+      return reply(true);
     }
     if (table === "add_document") {
       const row = rows.find((r) => r.id === body.p_id)!;
       row.documents = [...((row.documents as Row[] | undefined) ?? []), body.p_doc];
+      row.updated_at = stamp();
       return reply(null);
     }
-    // Nothing held to claim, and no other table.
+    if (table === "bookings") {
+      const found = bookings.filter((b) => matches(b, searchParams)).map((b) => chosen(b, searchParams.get("select")));
+      return reply(one ? found[0] : found);
+    }
+    // No other table.
     if (table !== "client_records") return reply([]);
     if (init?.method === "POST") rows.push({ id: `00000000-0000-4000-8000-0000000000${90 + rows.length}`, ...body });
     // What the surprise check reads, and nothing else does.
     const select = searchParams.get("select");
     const checking = select?.includes("statusHistory:status_history") && !select.includes("email");
-    if (checking && left-- > 0) return reply({ code: "XX000", message: "down" }, 500);
+    if (checking && left-- > 0) return down();
+    const formRead = searchParams.has("id") && /^id,email,client_name,.*guest_count/.test((select ?? "").replace(/\s/g, ""));
+    if (formRead && unreadLeft-- > 0) return down();
+    if (select?.startsWith("questionnaire_snapshot,") && unansweredLeft-- > 0) return down();
+    if (init?.method === "PATCH" && searchParams.has("updated_at")) {
+      if (meanwhile.length) Object.assign(rows[0], meanwhile.shift(), { updated_at: stamp() });
+      if (unwrittenLeft-- > 0) return down();
+    }
+    if (body.updated_at) body.updated_at = stamp();
     const found = init?.method === "POST" ? rows.slice(-1) : rows.filter((r) => matches(r, searchParams));
     if (init?.method === "PATCH") for (const row of found) Object.assign(row, body);
     const out = found.map((r) => chosen(r, select));
@@ -89,26 +208,131 @@ async function main() {
   };
 
   const clients = await import("../../../src/lib/clients");
+  const forms = await import("../../../src/lib/form-key");
+  const { answersProblem, postedProblem } = await import("../../../src/lib/form-body");
   const { surprisesAmong } = await import("../../../src/lib/bookings-store");
   const { bundleById } = await import("../../../src/lib/bundles");
+  const { changedAnswers, isBlankAnswer } = await import("../../../src/lib/questionnaire-merge");
+  const { postedAnswers } = await import("../../../src/components/forms/questionnaire/saved-answers");
+  const { getQuestionnaire } = await import("../../../src/lib/questionnaires");
   const answers: unknown[] = [];
   const asked: number[] = [];
-  for (const { form, input, bundle } of submits) {
-    const shared = {
-      ...input,
-      findBooking: async (id: string) => bookings.find((b) => b.id === id) ?? null,
-      surprises: (ids: readonly string[]) => {
-        if (ids.length) asked.push(ids.length);
-        return surprisesAmong(ids, "test");
-      },
+  const drawn: { url: string; read: Answers }[] = [];
+  const openings = new Map<string, FormOpening & { service: string; projectId: string }>();
+
+  const findBooking = async (id: string) => bookings.find((b) => b.id === id) ?? null;
+  const surprises = (ids: readonly string[]) => {
+    if (ids.length) asked.push(ids.length);
+    return surprisesAmong(ids, "test");
+  };
+  const formOf = (service: string | null, onBooking: boolean) => {
+    const form = getQuestionnaire(service ?? "");
+    return form && onBooking ? forms.bookingSessionForm(form) : form;
+  };
+  const sessionPackage = (id: string) => forms.sessionPackage(id, "test");
+  // A step's plan PDF, noted as it's drawn.
+  const drawing = (pdf: { label: string; url: string } | undefined) => {
+    let times = 0;
+    return async (read: Answers) => {
+      if (!pdf) return undefined;
+      const url = times++ ? pdf.url.replace(/(\.pdf)?$/, `-${times}$1`) : pdf.url;
+      drawn.push({ url, read });
+      return { ...pdf, url };
     };
-    answers.push(
-      form === "inquiry"
-        ? await clients.upsertClientFromInquiry({ ...shared, bundle: bundleById(bundle) } as unknown as InquiryInput)
-        : await clients.attachQuestionnaire(shared as unknown as AnswersInput),
-    );
+  };
+  const send = async (input: Extract<Step, { form: "questionnaire" }>["input"], booking?: FormOpening["booking"]) => {
+    const { name, email, service, answers: posted, projectId, trust, changed, opened, pdf, checked } = input;
+    const form = formOf(service, !!booking)!;
+    const shownBy = booking ? forms.bookingFormAnswers(posted, booking) : posted;
+    return clients.attachQuestionnaire({
+      name,
+      email,
+      service,
+      projectId,
+      trust,
+      sent: { form, answers: posted, shownBy, booking, changed, opened },
+      checks: {
+        own: checked ? answersProblem(form, shownBy) : null,
+        posted: checked ? postedProblem(form, posted) : null,
+        joined: (read, stored) => (checked ? answersProblem(form, posted, read, stored) : null),
+      },
+      drawPlan: drawing(pdf),
+      findBooking,
+      sessionPackage,
+      surprises,
+    });
+  };
+
+  const run = async (step: Step): Promise<unknown> => {
+    switch (step.form) {
+      case "inquiry":
+        return clients.upsertClientFromInquiry({
+          ...step.input,
+          bundle: bundleById(step.bundle),
+          findBooking,
+          surprises,
+        } as unknown as InquiryInput);
+      case "questionnaire":
+        return send(step.input);
+      case "open": {
+        const { as, service, projectId, link, session } = step;
+        const opening = await forms.openForm({
+          questionnaire: getQuestionnaire(service)!,
+          projectId,
+          key: link ? forms.formKey(projectId) : undefined,
+          sessionEmail: session,
+        });
+        openings.set(as, { ...opening, service, projectId });
+        return opening;
+      }
+      case "send": {
+        const { service, projectId, booking, key, details, earlier } = openings.get(step.as)!;
+        const form = formOf(service, !!booking)!;
+        const kept = earlier?.by === "link" ? earlier.kept : undefined;
+        const base: Answers = {
+          ...(earlier?.by === "signed-in" ? earlier.answers : details),
+          ...(booking?.package ? { package: booking.package } : {}),
+        };
+        const state = { ...base, ...step.edits };
+        const posted = postedAnswers(form, state, kept);
+        const text = (id: string) => (typeof posted[id] === "string" ? (posted[id] as string) : "");
+        return send(
+          {
+            name: text("fullName") || undefined,
+            email: text("email"),
+            service,
+            answers: posted,
+            projectId,
+            trust: { keyFor: key ? projectId : undefined, sessionEmail: step.session },
+            changed: [...new Set([...changedAnswers(form, base, state, kept), ...(step.before ?? [])])],
+            ...(earlier?.by === "signed-in"
+              ? { opened: { ids: Object.keys(base).filter((id) => !isBlankAnswer(base[id])), seen: earlier.seen } }
+              : {}),
+            pdf: step.pdf,
+            checked: true,
+          },
+          booking,
+        );
+      }
+      case "edit":
+        return void Object.assign(rows[0], step.set, { updated_at: stamp() });
+      case "accept": {
+        const at = String(rows.find((r) => r.id === step.id)?.questionnaire_pending_at);
+        const draw = drawing(step.pdf);
+        return clients.acceptHeldAnswers(step.id, at, {
+          target: step.target,
+          findBooking,
+          formFor: formOf,
+          sessionPackage,
+          drawPlan: (_service, read) => draw(read),
+        });
+      }
+    }
+  };
+  for (const step of submits) {
+    answers.push(await run(step).catch((err: unknown) => ({ threw: String((err as Error)?.message ?? err) })));
   }
-  process.stdout.write(JSON.stringify({ answers, asked, rows }));
+  process.stdout.write(JSON.stringify({ answers, asked, drawn, rows }));
 }
 
 void main();

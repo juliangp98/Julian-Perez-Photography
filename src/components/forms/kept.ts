@@ -35,16 +35,43 @@ export function dropKept(where: Where, ...keys: string[]): void {
   }
 }
 
-// One send of a form: its id, and the answers it was for, as text.
-export type KeptSend = { id: string; of: string };
+// A short fingerprint of some text: enough to tell whether it's the same
+// later, without keeping it.
+export function fingerprint(text: string): string {
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+
+// One send of a form: its id, the answers it was for (as text, or their
+// fingerprint), and, on a questionnaire that opened with a project's details,
+// the questions it said were changed.
+export type KeptSend = { id: string; of: string; changed?: string[] };
 
 // The id to send these answers under: the last send's while they're the same
 // answers, so sending again after no answer is the same send to the route
 // (sendId), and a new one once any answer changed. Kept before the post goes
-// out, it holds through a reload.
-export function sendFor(last: KeptSend | null | undefined, answers: unknown): KeptSend {
-  const of = JSON.stringify(answers);
-  return last?.id && last.of === of ? last : { id: newId(), of };
+// out, it holds through a reload. `changed` stays with the send it was made
+// for, since a form opened again after the answers arrived would find none;
+// one it didn't have makes another send. `hidden` keeps the answers'
+// fingerprint in place of their text.
+export function sendFor(
+  last: KeptSend | null | undefined,
+  answers: unknown,
+  { changed, hidden = false }: { changed?: string[]; hidden?: boolean } = {},
+): KeptSend {
+  const text = JSON.stringify(answers);
+  const of = hidden ? fingerprint(text) : text;
+  const said = last?.changed;
+  if (last?.id && last.of === of && (!said || !changed || changed.every((id) => said.includes(id)))) return last;
+  return { id: newId(), of, ...(changed ? { changed } : {}) };
 }
 
 // A random UUID, also in a browser without crypto.randomUUID.
