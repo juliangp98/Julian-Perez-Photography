@@ -567,7 +567,8 @@ date is still being reserved, whether the quote went out by email, which of the
 gallery and the full film did, and whether the shoot is past. The
 questionnaire answers are held out of the project list and added on a single
 project's page: the couple's own in full, and for a second photographer only
-the ones about the shoot. A second photographer with read access gets a
+the ones about the shoot, without the one the wedding form promises not to
+share ("Anything else I should know?"). A second photographer with read access gets a
 narrower projection: no package, payment method, partner's address
 (`partner_email`), proposal, contract, invoice, gallery or film link. The
 table has Row-Level Security enabled (the service role bypasses it

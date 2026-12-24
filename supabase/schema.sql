@@ -586,6 +586,15 @@ $$;
 -- leaves.
 alter table client_records add column if not exists included_in text;
 
+-- Whether the project's people are OK with a journal post about it, as the
+-- owner noted it (OnlineSharing in src/lib/sharing.ts): the answer, whose first
+-- name may be used, the kids, a note, when it was saved, which of their
+-- written limits it was checked against, and the first names it was noted for.
+-- Read only by the owner's one-project read and the projects that bear on it,
+-- never by the portal or a second photographer.
+alter table client_records add column if not exists online_sharing jsonb
+  check (jsonb_typeof(online_sharing) = 'object');
+
 -- The pair a booking's sessions share: the client's and the partner's
 -- addresses, lower-cased and trimmed, blanks left out, sorted, each once.
 create or replace function booking_pair(p_email text, p_partner text)

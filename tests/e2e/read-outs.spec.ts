@@ -3,7 +3,7 @@ import { emailPlaceName, INQUIRY_PLACE, placeName } from "../../src/lib/place-na
 import { fillTemplate, EMAIL_TEMPLATES } from "../../src/lib/email/email-pipeline";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "../../src/lib/field-format";
 import { buildAnswerDigest, buildAnswerGroups, shootAnswers } from "../../src/lib/questionnaire-digest";
-import { answerLabel, askedField, getQuestionnaire, type Field } from "../../src/lib/questionnaires";
+import { answerLabel, askedField, getQuestionnaire, QUESTIONNAIRES, type Field } from "../../src/lib/questionnaires";
 
 // How what a client typed is named when it's read back: a project's place
 // (src/lib/place-name.ts), and a questionnaire's answers, whose labels never
@@ -95,6 +95,30 @@ test.describe("the questions about the couple's families", () => {
     const theirs = buildAnswerGroups("weddings", shootAnswers("weddings", snapshot)!)!;
     expect(theirs.flatMap((g) => g.items.map((i) => i.label))).toEqual(expect.arrayContaining(LABELS));
   });
+});
+
+test("an answer the form promises not to share never reaches a second photographer", () => {
+  const snapshot = JSON.stringify({ mood: "Relaxed", anythingElse: "Keep my parents apart" });
+  const theirs = shootAnswers("weddings", snapshot)!;
+  expect(theirs).not.toContain("Keep my parents apart");
+  // Julian and the couple still read it.
+  expect(buildAnswerDigest("weddings", snapshot)).toContain("Keep my parents apart");
+  expect(JSON.stringify(buildAnswerGroups("weddings", snapshot))).toContain("Keep my parents apart");
+
+  // Every question that makes the promise keeps it, in every form, and only
+  // those are held back beside the ones about the booking.
+  let promised = 0;
+  for (const slug of Object.keys(QUESTIONNAIRES)) {
+    for (const field of getQuestionnaire(slug)!.sections.flatMap((s) => s.fields)) {
+      const words = [field.label, field.help, field.placeholder].join(" ");
+      const promises = /nothing here gets shared|won't be shared|stays between us/i.test(words);
+      expect(!!field.confidential, `${slug}: ${field.id}`).toBe(promises);
+      if (promises) promised += 1;
+      const kept = Object.keys(JSON.parse(shootAnswers(slug, JSON.stringify({ [field.id]: "said" }))!));
+      expect(kept, `${slug}: ${field.id}`).toEqual(field.booking || promises ? [] : [field.id]);
+    }
+  }
+  expect(promised).toBeGreaterThan(0);
 });
 
 test("an answer no form lists has words of its own: the detail beside how they found Julian, and a question no longer asked", () => {

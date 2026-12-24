@@ -21,6 +21,7 @@ import {
   heldAnswerChoices,
   listBookingMembers,
   listProjectsByPair,
+  listSharingNear,
   type ClientRecordFull,
   type MoveTarget,
 } from "@/lib/clients";
@@ -79,6 +80,7 @@ import { heldPdfName } from "@/lib/project-files";
 import { fileHref, isStoredFileLink } from "@/lib/uploads";
 import { formKey } from "@/lib/form-key";
 import { ownerNextStep, sentTemplates } from "@/lib/next-step";
+import { sharingView } from "@/lib/sharing-words";
 import DeleteProjectButton from "@/components/admin/DeleteProjectButton";
 import AdminCollaborators from "@/components/admin/AdminCollaborators";
 import AdminPeople from "@/components/admin/AdminPeople";
@@ -413,6 +415,17 @@ export default async function AdminProjectDetailPage({
         },
       )
     : undefined;
+  // Whether they're OK with a journal post, on the Details tab alone, beside
+  // what they wrote about it here, on the booking's other sessions and on
+  // another project of theirs the same day.
+  const sharing =
+    record && tab === "details"
+      ? sharingView(
+          record,
+          await listSharingNear(record, view?.booking.id),
+          (r) => names.get(r.id) ?? sessionName(r),
+        )
+      : undefined;
   // The booking panel's reads, on the Details tab alone: the services a
   // session can be added for; on a booking, the client's other projects (by
   // either address of its pair), each with the booking it's in, for "Add
@@ -896,7 +909,7 @@ export default async function AdminProjectDetailPage({
             </div>
           )}
 
-          {tab === "details" && (
+          {tab === "details" && sharing && (
             <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
               <div className="min-w-0">
                 <AdminProjectEditForm
@@ -919,6 +932,8 @@ export default async function AdminProjectDetailPage({
                     locations: record.locations,
                   }}
                   planSummaryHtml={planSummaryHtml}
+                  sharing={sharing}
+                  hasPartner={!!record.partnerEmail}
                   {...(view
                     ? {
                         booking: {

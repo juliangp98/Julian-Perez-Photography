@@ -32,7 +32,10 @@
 // (`collaboratorSelect()`), and the admin dashboard sees the full row
 // (`fullSelect()`), the Cc list included, and when answers held for review
 // came; the held answers themselves are read by the owner's one-project read
-// (`detailSelect()`) alone. The Cc list never owns a project:
+// (`detailSelect()`) alone. Whether they're OK with a journal post
+// (`online_sharing`, with the owner's note) is read there and by
+// listSharingNear, the projects whose answers sit beside it, and nowhere else.
+// The Cc list never owns a project:
 // it is read only by the admin, the thread and the Email Worker's lookup
 // (ccProjectsFor), and an array is only ever searched through arrayHas's
 // quoted filter.
@@ -54,14 +57,16 @@ import { INQUIRY_PLACE } from "@/lib/place-name";
 import { shootAnswers } from "@/lib/questionnaire-digest";
 import { DRAFTS_KEPT, type AiResults, type SavedAiKind, type SavedAiResult } from "@/lib/ai-results";
 import type { CallKind, CallNotes, ProjectCalls } from "@/lib/calls";
-import { STUDIO_TIME_ZONE, formatEventDate, formatHumanDate, normalizeEmail, studioToday } from "@/lib/field-format";
+import { STUDIO_TIME_ZONE, dayWritten, formatEventDate, formatHumanDate, normalizeEmail, studioToday } from "@/lib/field-format";
+import type { OnlineSharing } from "@/lib/sharing";
+import type { SharingRow } from "@/lib/sharing-words";
 import { sentTemplates, stillReserving, type SentEmail } from "@/lib/next-step";
 import { pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { answersWithin, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
-import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
+import { projectDisplayName, sessionName, sessionNames, type NameableRecord } from "@/lib/project-name";
 import {
   differingAnswers,
   isBlankAnswer,
@@ -373,6 +378,15 @@ const planHtmlGroup: ColumnGroup = {
   select: ", planSummaryHtml:plan_summary_html",
   match: /\bplan_summary_html\b/,
 };
+// Whether they're OK with a journal post about it, as the owner noted it
+// (src/lib/sharing.ts): read for one project's page, and off the projects
+// that bear on it (listSharingNear), alone. No list, portal read or second
+// photographer's projection may ask for it.
+const sharingGroup: ColumnGroup = {
+  present: true,
+  select: ", onlineSharing:online_sharing",
+  match: /\bonline_sharing\b/,
+};
 const COLUMN_GROUPS = [
   bundleGroup,
   projectNameGroup,
@@ -390,6 +404,7 @@ const COLUMN_GROUPS = [
   pendingGroup,
   questionnaireAtGroup,
   planHtmlGroup,
+  sharingGroup,
 ];
 const cols = (group: ColumnGroup) => (group.present ? group.select : "");
 
@@ -434,7 +449,7 @@ function fullSelect(): string {
 }
 // One project's full read, with what the AI tools saved, the call notes, the
 // email it was started from, any answers held for review, when the current
-// answers came in and the plan summary's HTML.
+// answers came in, the plan summary's HTML and the answer about sharing.
 function detailSelect(): string {
   return (
     fullSelect() +
@@ -443,7 +458,8 @@ function detailSelect(): string {
     cols(sourceMailGroup) +
     cols(pendingGroup) +
     cols(questionnaireAtGroup) +
-    cols(planHtmlGroup)
+    cols(planHtmlGroup) +
+    cols(sharingGroup)
   );
 }
 // The single-project owner read — the safe projection plus the questionnaire
@@ -805,7 +821,8 @@ export async function getProjectForViewer(
       ...rest,
       documents: collaboratorDocuments(rest.documents),
       // The planning answers they shoot from, without the ones about the
-      // booking (the package chosen, add-ons, booked or still deciding).
+      // booking (the package chosen, add-ons, booked or still deciding) and
+      // the ones the form promised to keep between the couple and Julian.
       questionnaireSnapshot: shootAnswers(rest.serviceType, rest.questionnaireSnapshot),
     },
     viewerRole: "collaborator",
@@ -3795,6 +3812,9 @@ export type ClientRecordFull = ClientRecordSafe & {
   questionnairePending?: string;
   questionnairePendingService?: string;
   questionnairePendingPdf?: string;
+  // Whether they're OK with a journal post about it (getClientFull only;
+  // absent until it's noted, and before the column exists).
+  onlineSharing?: OnlineSharing | null;
   createdAt?: string;
   updatedAt?: string;
 };
@@ -4131,6 +4151,76 @@ export async function listProjectsByPair(pair: readonly string[]): Promise<Clien
   for (const row of lists.flat()) if (!byId.has(row.id)) byId.set(row.id, untagged(row));
   const changed = (r: ClientRecordFull) => Date.parse(r.updatedAt ?? "") || 0;
   return [...byId.values()].sort((x, y) => changed(y) - changed(x));
+}
+
+// What "Sharing online" reads of a project beside the one it's on
+// (src/lib/sharing-words.ts), with what names it.
+export type SharingNear = SharingRow & NameableRecord;
+
+// The projects whose no or limit on sharing bears on this one: the other
+// sessions of its booking (`bookingId`), and the others its client or partner
+// owns on the same day, a wedding's film kept as a project of its own, say.
+// For the owner's Details tab and its save alone.
+export async function listSharingNear(
+  record: Pick<ClientRecordFull, "id" | "email" | "partnerEmail" | "eventDate">,
+  bookingId?: string,
+): Promise<SharingNear[]> {
+  if (!isClientsStoreConfigured()) return [];
+  const projection = () =>
+    "id, serviceType:service_type, eventDate:event_date, questionnaireSnapshot:questionnaire_snapshot" +
+    cols(projectNameGroup) +
+    cols(pendingGroup) +
+    cols(sharingGroup);
+  const day = dayWritten(record.eventDate);
+  const addresses = day
+    ? [...new Set([record.email, record.partnerEmail].map((a) => normalizeEmail(a ?? "")).filter(Boolean))]
+    : [];
+  const [sessions, ...owned] = await Promise.all([
+    bookingId && isRecordId(bookingId) && bundleGroup.present
+      ? readWithOptionalColumns(projection, (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId))
+      : Promise.resolve<DbResult>({ data: [], error: null }),
+    ...addresses.map((address) =>
+      ownedRows<SharingNear>(
+        (column) => readWithOptionalColumns(projection, (sel) => db().from(TABLE).select(sel).eq(column, address)),
+        { partner: "all" },
+      ),
+    ),
+  ]);
+  if (sessions.error) throw sessions.error;
+  const near = new Map<string, SharingNear>();
+  for (const row of rowsOf<SharingNear>(sessions.data)) near.set(row.id, row);
+  for (const row of owned.flat()) if (!near.has(row.id) && dayWritten(row.eventDate) === day) near.set(row.id, untagged(row));
+  near.delete(record.id);
+  return [...near.values()];
+}
+
+// Whether the store holds the answer about sharing. Once a read has found the
+// column missing, this asks again, so running the SQL is enough.
+export async function sharingColumnPresent(): Promise<boolean> {
+  if (sharingGroup.present || !isClientsStoreConfigured()) return true;
+  const { error } = await db().from(TABLE).select("online_sharing").limit(1);
+  if (error && !missingColumn(error, sharingGroup.match)) throw error;
+  sharingGroup.present = !error;
+  return sharingGroup.present;
+}
+
+// Saves the answer about sharing over the one saved at `was` ("" for none), in
+// one statement: `changed` when another save got there first or the project is
+// gone, so an old yes never lands over a newer no.
+export async function saveOnlineSharing(
+  id: string,
+  next: OnlineSharing,
+  was: string,
+): Promise<"saved" | "changed" | "sql-missing"> {
+  if (!isClientsStoreConfigured() || !isRecordId(id)) return "changed";
+  const write = db().from(TABLE).update({ online_sharing: next, updated_at: nowIso() }).eq("id", id);
+  const { data, error } = await (was
+    ? write.eq("online_sharing->>at", was)
+    : write.is("online_sharing", null)
+  ).select("id");
+  if (missingColumn(error, sharingGroup.match)) return "sql-missing";
+  if (error) throw error;
+  return data?.length ? "saved" : "changed";
 }
 
 // Permanently delete one project row (admin-only). No-ops cleanly when the

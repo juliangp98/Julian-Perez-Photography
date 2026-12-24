@@ -52,6 +52,15 @@
 // saves), and the session's own package and an included one are never both
 // kept. A pipeline email for a booking's sessions alone is refused on a
 // one-off.
+//
+// The form's answer about sharing online (`sharing`, src/lib/sharing.ts) is
+// checked before anything is saved, and written after the project's fields. It
+// names the saved answer it was made over and a fingerprint of the client's
+// own words it was made beside: when either has changed since the page loaded
+// it answers 409 with nothing saved. One beaten by another save between the
+// check and the write answers 409 with the fields saved and nothing after
+// them, as does a store that fails on it (503). A store without its column
+// answers 503 with nothing saved.
 
 export const runtime = "nodejs";
 
@@ -69,11 +78,14 @@ import {
   dismissToday,
   documentsOf,
   getClientById,
+  listSharingNear,
   patchDocument,
   removeAddOn,
   removeDocument,
   saveCall,
+  saveOnlineSharing,
   setFollowUp,
+  sharingColumnPresent,
   updateClientAdmin,
   type ClientDocumentEntry,
   type ClientRecordFull,
@@ -100,6 +112,16 @@ import { RECAP_FOLLOW_UP_NOTE } from "@/lib/email/send-effects";
 import { notedAsSent } from "@/lib/next-step";
 import { cleanWrittenHtml } from "@/lib/email/mail-html";
 import { RICH_LIMITS, refusalMessage } from "@/lib/rich-text";
+import {
+  SHARING_ANSWERS,
+  SHARING_KIDS,
+  SHARING_NOTE_MAX,
+  SHARING_REFUSAL,
+  type OnlineSharing,
+  type SharingAnswer,
+  type SharingKids,
+} from "@/lib/sharing";
+import { nextSharing, sharingSeen } from "@/lib/sharing-words";
 import { isStoredFileLink } from "@/lib/uploads";
 import { webUrl } from "@/lib/web-url";
 
@@ -107,6 +129,8 @@ const TEMPLATE_IDS = EMAIL_TEMPLATES.map((t) => t.id) as [string, ...string[]];
 const STATUS_VALUES = CLIENT_STATUS_OPTIONS.map((o) => o.value) as [ClientStatus, ...ClientStatus[]];
 const OWNER_KINDS = OWNER_DOCUMENT_TYPES.map((t) => t.value) as [string, ...string[]];
 const METHODS = PAYMENT_METHODS.map((m) => m.value) as [string, ...string[]];
+const SHARING_VALUES = SHARING_ANSWERS.map((a) => a.value) as [SharingAnswer, ...SharingAnswer[]];
+const KIDS_VALUES = SHARING_KIDS.map((k) => k.value) as [SharingKids, ...SharingKids[]];
 
 const calendarDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 // "<section>.<question>" or "tailored.<id>", as src/lib/discovery-guides.ts
@@ -197,6 +221,44 @@ function packageSide(
   return edits;
 }
 
+// The answer about sharing as the form posts it: what it says, whether he has
+// checked their words with them, the saved answer it was made over (`at`, ""
+// for none) and what of theirs it was made beside (`seen`, SharingView's).
+const sharingSchema = z.object({
+  answer: z.union([z.enum(SHARING_VALUES), z.literal("")]),
+  client: z.boolean(),
+  partner: z.boolean(),
+  kids: z.union([z.enum(KIDS_VALUES), z.literal("")]),
+  note: z.string().max(SHARING_NOTE_MAX),
+  checked: z.boolean(),
+  at: z.string().max(40),
+  seen: z.string().max(40),
+});
+
+// What a posted answer about sharing would store, against the project as it is
+// now, or why it's refused. `names` are the ones the same save gives the
+// project. Writes nothing.
+async function sharingToSave(
+  id: string,
+  posted: z.infer<typeof sharingSchema>,
+  names: { clientName?: string; partnerName?: string },
+): Promise<OnlineSharing | Response> {
+  if (!(await sharingColumnPresent())) return apiError(503, SHARING_REFUSAL.sqlMissing);
+  const record = await getClientFull(id);
+  if (!record) return apiError(404, GONE);
+  // That read may be the first to find the column missing.
+  if (!(await sharingColumnPresent())) return apiError(503, SHARING_REFUSAL.sqlMissing);
+  const near = await listSharingNear(record, (await bookingOf(record, ROUTE))?.booking.id);
+  const { at, seen, checked, ...fields } = posted;
+  if (at !== (record.onlineSharing?.at ?? "") || seen !== sharingSeen(record, near)) {
+    return apiError(409, SHARING_REFUSAL.changed);
+  }
+  return nextSharing(record, near, fields, checked, new Date().toISOString(), {
+    clientName: names.clientName ?? record.clientName,
+    partnerName: names.partnerName ?? record.partnerName,
+  });
+}
+
 const schema = z.object({
   id: z.string().min(1),
   fields: z
@@ -233,6 +295,7 @@ const schema = z.object({
         .optional(),
     })
     .optional(),
+  sharing: sharingSchema.optional(),
   addDocument: z
     .object({
       type: z.enum(OWNER_KINDS),
@@ -320,6 +383,7 @@ export const POST = defineRoute({
   run: async ({
     id,
     fields,
+    sharing,
     addDocument: add,
     removeDocumentId,
     deleteFile,
@@ -351,6 +415,8 @@ export const POST = defineRoute({
         ? { ...rest, planSummary: "", planSummaryHtml: null }
         : { ...rest, planSummary: cleaned.text, planSummaryHtml: cleaned.html };
     }
+    const sharingNext = sharing ? await sharingToSave(id, sharing, fields ?? {}) : null;
+    if (sharingNext instanceof Response) return sharingNext;
     if (edits) {
       // The project as it is, read for the checks a save needs (the client's
       // email, and a package's side), with the booking it's a session of.
@@ -392,6 +458,16 @@ export const POST = defineRoute({
         if (attempt > 0) return apiError(409, BOOKING_REFUSAL.changed);
         record = await getClientFull(id);
         if (!record) return apiError(404, GONE);
+      }
+    }
+    if (sharing && sharingNext) {
+      try {
+        const saved = await saveOnlineSharing(id, sharingNext, sharing.at);
+        if (saved === "sql-missing") return apiError(503, SHARING_REFUSAL.sqlMissing);
+        if (saved === "changed") return apiError(409, SHARING_REFUSAL.late);
+      } catch (err) {
+        Sentry.captureException(err, { tags: { route: ROUTE, stage: "sharing" } });
+        return apiError(503, SHARING_REFUSAL.failed);
       }
     }
     if (note && !(await addNote(id, note))) return apiError(404, GONE);
@@ -512,6 +588,11 @@ export const POST = defineRoute({
       removed && deleteFile
         ? await discardStoredFile(removed.url, { route: ROUTE, level: "warning" })
         : null;
-    return { ok: true, ...(file ? { file } : {}) };
+    return {
+      ok: true,
+      ...(file ? { file } : {}),
+      // When the answer was saved, which the form's next save names.
+      ...(sharingNext ? { sharing: { at: sharingNext.at } } : {}),
+    };
   },
 });

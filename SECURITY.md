@@ -225,7 +225,8 @@ suspected of being exposed, and as part of a quarterly audit.
       both when adding fields, mark a new link kind `collaborator: false`
       unless a second photographer needs it, and
       mark a new questionnaire field `booking: true` when it is about the
-      tier, an add-on or another session. What is withheld is the package the client
+      tier, an add-on or another session, or `confidential: true` when the
+      question promises the answer isn't shared. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
       coverage, so the tier can sometimes be worked out from them.
 - [ ] A project's add-ons (`client_records.add_ons`) carry prices, so they're
@@ -234,6 +235,17 @@ suspected of being exposed, and as part of a quarterly audit.
       second photographer. They're written only through the owner's
       `/api/admin/update`, by `add_add_on` and `remove_add_on`, which the
       service role alone may execute.
+- [ ] Whether a client is OK with a journal post
+      (`client_records.online_sharing`, with Julian's note about it) is the
+      owner's alone. It's read only by the owner's one-project read
+      (`detailSelect()`) and `listSharingNear`, never by the lists, the
+      client's or partner's read, a second photographer's or an AI prompt,
+      and written only through `/api/admin/update`. A yes says nothing on its
+      own: `sharingView` holds it while the client's own words, here or on a
+      session beside it, say no or name a limit he hasn't said he checked,
+      and leaves it out once either first name on the project is another
+      one. Read the answer through it, never off the column.
+      Mark a new form question about sharing photos `sharing: true`.
 - [ ] Bookings (`src/lib/bookings-store.ts`, the only reader and writer of
       the `bookings` table). The table has RLS on and no policies, and its
       functions (`booking_pair`, `backfill_bookings`, `join_booking`,
