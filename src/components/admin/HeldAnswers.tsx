@@ -51,17 +51,20 @@ type Action = "accept" | "discard";
 // one, and Accept names the session when "Answers for" offers a choice.
 const ASK = {
   accept:
-    "Accept these answers? They replace the project's current answers and details, and a booked project moves to planning.",
+    "Accept these answers? They're added to the project's answers and details, replacing any that differ, and a booked project moves to planning.",
   acceptFor: (name: string) =>
-    `Accept these answers for ${name}? They replace its current answers and details, and a booked session moves to planning.`,
+    `Accept these answers for ${name}? They're added to its answers and details, replacing any that differ, and a booked session moves to planning.`,
   discard: "Discard these answers? They're deleted. This can't be undone.",
   discardWithPdf: "Discard these answers? They and their PDF are deleted. This can't be undone.",
 } as const;
 const DONE = {
-  accept: "Accepted. These are the project's answers now.",
-  acceptFor: (name: string) => `Accepted. These are ${name}'s answers now.`,
+  accept: "Accepted. They're in the project's answers now.",
+  acceptFor: (name: string) => `Accepted. They're in ${name}'s answers now.`,
   discard: "Discarded. The project's answers are as they were.",
 } as const;
+// After an accepted line, when the plan PDF of the joined answers couldn't be
+// made, so the one the project lists, if any, is of the answers before.
+const WITHOUT_PLAN = "A new plan PDF couldn't be made.";
 const FAILED = "Couldn't do that. Try again.";
 
 // A session as "Answers for" lists it.
@@ -116,11 +119,11 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ id: projectId, action, at: held.at, ...onto }),
       });
+      const answer = (await res.json().catch(() => ({}))) as { error?: string; withoutPlan?: boolean };
       if (res.ok) {
-        setDone({ action, at: held.at, line });
+        setDone({ action, at: held.at, line: answer.withoutPlan ? `${line} ${WITHOUT_PLAN}` : line });
         router.refresh();
       } else {
-        const answer = (await res.json().catch(() => ({}))) as { error?: string };
         setError(answer.error || FAILED);
       }
     } catch {

@@ -52,7 +52,7 @@ export default async function InquirePage({
   // A project's link (?project=&key=) opens with what it knows about the
   // client, read here; an older link's own fields still prefill. The form
   // posts the key beside the project, so the inquiry is trusted there.
-  const [{ details: known }, bundle] = await Promise.all([
+  const [known, bundle] = await Promise.all([
     knownDetails(sp.project, sp.key, "inquire"),
     askedBundle(sp.bundle, sp.service),
   ]);

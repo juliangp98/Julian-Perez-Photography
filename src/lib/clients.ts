@@ -63,6 +63,17 @@ import { planPdfFor } from "@/lib/plan-pdfs";
 import { answersWithin, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
 import {
+  differingAnswers,
+  isBlankAnswer,
+  leftOfHeld,
+  mergeAnswers,
+  type AnswerChange,
+  type Answers,
+  type Merged,
+  type Sent,
+} from "@/lib/questionnaire-merge";
+import type { Questionnaire } from "@/lib/questionnaires";
+import {
   answerTarget,
   holdTarget,
   openLead,
@@ -82,6 +93,7 @@ import {
 import { isRecordId } from "@/lib/record-id";
 import { shootPassed } from "@/lib/shoot-passed";
 import type { ProjectAddOn } from "@/lib/add-ons";
+import type { ServiceSlug } from "@/lib/types";
 import { SERVED_PREFIXES, canonicalFileUrl, isProjectFile, normalFileUrl } from "@/lib/uploads";
 
 const TABLE = "client_records";
@@ -1070,19 +1082,31 @@ async function readProjectRow<T>(id: string, projection: () => string): Promise<
   return (data as T | null) ?? null;
 }
 
-// A form's by-id read. Any error reads as no project, so the form falls back
-// to matching by its email, as the read always has; it's reported at warning
-// under the form's route.
-function readFormProject<T>(id: string, projection: () => string, route: FormRoute): Promise<T | null> {
-  return readProjectRow<T>(id, projection).catch((err: unknown) => {
-    Sentry.captureException(err, { tags: { route, stage: "by-id-read" }, level: "warning" });
-    return null;
-  });
+// A form's by-id read. Any error reads as no project (`failed`), so the form
+// falls back to matching by its email, as the read always has; it's reported
+// at warning under the form's route.
+function readFormProject<T>(
+  id: string,
+  projection: () => string,
+  route: FormRoute,
+): Promise<{ row: T | null; failed?: true }> {
+  return readProjectRow<T>(id, projection).then(
+    (row) => ({ row }),
+    (err: unknown) => {
+      Sentry.captureException(err, { tags: { route, stage: "by-id-read" }, level: "warning" });
+      return { row: null, failed: true };
+    },
+  );
 }
 
 // Whether a stored address is this (normalized) one.
 const sameAddress = (stored: string | null | undefined, email: string) =>
   !!stored && normalizeEmail(stored) === email;
+
+// Whether an address is one of the project's people: its client's or its
+// partner's.
+const ownsProject = (row: Pick<FormRow, "email" | "partner_email">, email: string) =>
+  sameAddress(row.email, email) || sameAddress(row.partner_email, email);
 
 // Whether a submit is the partner's: the project's partner's address and not
 // its client's. Its names are read from their side, and it never fills the
@@ -1150,6 +1174,34 @@ const otherProject = (r: FormRow): OtherProject => ({
   }),
 });
 
+// What a project knows of the client, under the ids the forms ask it by: the
+// client's name, email and phone, the partner's name, the date and the guest
+// count, and with `packageName` the package. Only the ones it has. A form
+// opens with these, and answers joining the project's are read with them
+// (Details in src/lib/questionnaire-merge.ts).
+export function projectDetails(
+  project: {
+    clientName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    partnerName?: string | null;
+    eventDate?: string | null;
+    guestCount?: number | null;
+  },
+  packageName?: string | null,
+): Record<string, string> {
+  const known: Record<string, string | null | undefined> = {
+    fullName: project.clientName,
+    email: project.email,
+    phone: project.phone,
+    partnerFullName: project.partnerName,
+    eventDate: project.eventDate,
+    guestCount: project.guestCount != null ? String(project.guestCount) : undefined,
+    package: packageName,
+  };
+  return Object.fromEntries(Object.entries(known).filter((e): e is [string, string] => !!e[1]?.trim()));
+}
+
 // Where a form lands: by the posted id when the project is unclaimed or
 // already this address's, as its client or its partner, so a leaked link
 // can't write into someone else's record (`byId`); else the address's best
@@ -1157,12 +1209,15 @@ const otherProject = (r: FormRow): OtherProject => ({
 // when the address has no candidate. A surprise comes without its partner's
 // address, so nothing after this takes them for one of its people. `unread`
 // is set when the link named a project its partner sent this to, and whether
-// it's a surprise couldn't be read: the submit isn't trusted, and is held. A
-// form that names a surprise gives `becomes`, whether a project becomes one
-// by it. It lands only on a project that is a surprise already, or on one
-// with no partner that becomes one now, and else passes over it, so the
-// project that holds it always says what it is. `route` is the form's, as its
-// failures are tagged.
+// it's a surprise couldn't be read: the submit isn't trusted, and is held.
+// `failed` is set when the project the link named couldn't be read. When it's
+// among the address's candidates all the same, it's landed on as if it had
+// been. `named` is the project the link named, as it was read, landed on or
+// passed over, a surprise without its partner's address too. A form that names
+// a surprise gives `becomes`, whether a project becomes one by it. It lands
+// only on a project that is a surprise already, or on one with no partner that
+// becomes one now, and else passes over it, so the project that holds it
+// always says what it is. `route` is the form's, as its failures are tagged.
 async function landFormProject<T extends FormRow>(
   projection: () => string,
   email: string,
@@ -1171,23 +1226,30 @@ async function landFormProject<T extends FormRow>(
   route: FormRoute,
   surprises: SurpriseCheck,
   becomes?: (row: T, byId: boolean) => Promise<boolean>,
-): Promise<{ row?: T; byId: boolean; unread?: true; others: OtherProject[] }> {
+): Promise<{ row?: T; byId: boolean; unread?: true; failed?: true; named?: T; others: OtherProject[] }> {
   const takes = async (row: T, byId: boolean, found: Surprises) =>
     !becomes || found.get(row.id) === "surprise" || (!row.partner_email && (await becomes(row, byId)));
   const landed = (row: T, found: Surprises): T => (found.has(row.id) ? { ...row, partner_email: null } : row);
+  let read: { failed?: true; named?: T } = {};
   if (projectId && isRecordId(projectId)) {
-    const row = await readFormProject<T>(projectId, projection, route);
-    if (row && (!row.email || sameAddress(row.email, email) || sameAddress(row.partner_email, email))) {
+    const { row, failed } = await readFormProject<T>(projectId, projection, route);
+    if (failed) read = { failed };
+    if (row) {
       const found: Surprises = row.partner_email || becomes ? await surprises([row.id]) : new Map();
+      const named = landed(row, found);
       const theirs = partnerSubmitOf(row, email) ? found.get(row.id) : undefined;
-      if (theirs !== "surprise" && (await takes(row, true, found))) {
+      const fits = !row.email || ownsProject(row, email);
+      if (fits && theirs !== "surprise" && (await takes(row, true, found))) {
         return theirs
-          ? { row, byId: true, unread: true, others: [] }
-          : { row: landed(row, found), byId: true, others: [] };
+          ? { row, byId: true, unread: true, named, others: [] }
+          : { row: named, byId: true, named, others: [] };
       }
+      read = { named };
     }
   }
-  const candidates = await formCandidates<T>(projection, email, service, surprises);
+  const ranked = await formCandidates<T>(projection, email, service, surprises);
+  const isNamed = (c: { id: string }) => !!read.failed && c.id === projectId;
+  const candidates = [...ranked.filter(isNamed), ...ranked.filter((c) => !isNamed(c))];
   // Asked once, of the projects it may land on. One of its partner's was
   // checked as it was read.
   const asked = (becomes ? candidates : candidates.slice(0, 1)).filter(
@@ -1195,11 +1257,15 @@ async function landFormProject<T extends FormRow>(
   );
   const found = await surprises(asked.map((c) => c.id));
   for (const candidate of candidates) {
+    const byId = isNamed(candidate);
     const row = untagged(candidate);
-    if (!(await takes(row, false, found))) continue;
-    return { row: landed(row, found), byId: false, others: candidates.filter((c) => c.id !== row.id).map(otherProject) };
+    if (!(await takes(row, byId, found))) continue;
+    const lands = landed(row, found);
+    if (byId) return { row: lands, byId, named: lands, others: [] };
+    const others = candidates.filter((c) => c.id !== row.id).map(otherProject);
+    return { row: lands, byId, ...read, others };
   }
-  return { byId: false, others: candidates.map(otherProject) };
+  return { byId: false, ...read, others: candidates.map(otherProject) };
 }
 
 // Whether a submit is trusted on the project it landed on: the posted key is
@@ -1214,11 +1280,18 @@ function trustOn(
   trust: FormTrust | undefined,
 ): TrustedBy | undefined {
   if (byId && !!trust?.keyFor && trust.keyFor === project.id) return { by: "key", email };
+  const session = signedInOn(project, trust);
+  return session ? { by: "session", email: session } : undefined;
+}
+
+// The portal session's address, when it's this project's client's or
+// partner's: who may see the answers it has.
+function signedInOn(
+  project: Pick<FormRow, "email" | "partner_email">,
+  trust: FormTrust | undefined,
+): string | undefined {
   const session = trust?.sessionEmail?.trim() ? normalizeEmail(trust.sessionEmail) : "";
-  if (session && (sameAddress(project.email, session) || sameAddress(project.partner_email, session))) {
-    return { by: "session", email: session };
-  }
-  return undefined;
+  return session && ownsProject(project, session) ? session : undefined;
 }
 
 // The booking a `bundle_id` names, or null when it names none: the booking
@@ -1699,9 +1772,10 @@ export async function findDuplicateProject(
 }
 
 // What became of a questionnaire's answers on the project they landed on:
-// - applied: trusted there (or a new project made for them), as a submit
-//   always was: the snapshot replaced, the synced fields written, Booked or
-//   later moved to planning, the plan PDF listed;
+// - applied: trusted there (or a new project made for them): saved as they
+//   came on a project with no answers, joined to the ones it has otherwise
+//   (mergeAnswers), the synced fields written, Booked or later moved to
+//   planning, the plan PDF listed;
 // - filled: keyless onto a project with no answers: the snapshot written,
 //   the synced fields only where they were empty, the status left, the plan
 //   PDF listed;
@@ -1716,29 +1790,36 @@ export type FormOutcome = "applied" | "filled" | "held" | "already";
 // What a questionnaire's capture answers: the project and what became of the
 // answers there (FormOutcome), whether the project was made for them, how
 // the submit was trusted (`trusted`; never on a held set), and the other
-// open projects it could have landed on. Applied over held answers, the held
-// set it cleared (`clearedHeld`: when it came, as stored, and its plan PDF,
-// for the caller to delete; the activity log says so already), and applied
-// over other details, a line for each one replaced (`replaced`, from
-// replacedLines; the activity log says those already too). Held, the
-// plan PDF of the held set these replaced (`replacedPdf`, for the caller to
-// delete), or that the same answers were waiting there already (`waiting`),
-// that set left as it came. There already, that a different set still waits
-// for review there (`otherWaiting`), left as it came too. The plan PDF these
-// came with, when no project lists or holds it because one is there already
-// (`unlistedPdf`, for the caller to delete). On a booking's session, the
-// booking (`booking`); when the answers went to another of its sessions than
-// the one they landed on, the project is that session, `others` are worked
-// out again from it, and a hold there names it (`session`, by its name in the
-// booking). Answers that were there already always name their session.
+// open projects it could have landed on. Applied, the project's answers as
+// they now stand (`joined`), a line for each of its details they replaced
+// (`replaced`, from replacedLines), or for each they left as it is, coming
+// late with no answer to change (`unapplied`, from unappliedLines; the activity
+// log says both already too),
+// and what became of a set held there: cleared, with nothing of it left
+// (`clearedHeld`: when it came, as stored, and its plan PDF, for the caller to
+// delete), or still waiting, less what these answered (`stillHeld`: when it
+// came); the activity log says either already. Held, the plan PDF of the held
+// set these replaced (`replacedPdf`, for the caller to delete), or that the
+// same answers were waiting there already (`waiting`), that set left as it
+// came. There already, that a different set still waits for review there
+// (`otherWaiting`), left as it came too. The plan PDF these came with, when no
+// project lists or holds it, because one is there already or it couldn't be
+// listed (`unlistedPdf`, for the caller to delete). On a booking's session,
+// the booking (`booking`); when the answers went to another of its sessions
+// than the one they landed on, the project is that session, `others` are
+// worked out again from it, and a hold there names it (`session`, by its name
+// in the booking). Answers that were there already always name their session.
 export type QuestionnaireCapture = {
   id: string;
   outcome: FormOutcome;
   created: boolean;
   trusted?: TrustedBy;
   others: OtherProject[];
+  joined?: JoinedAnswers;
   clearedHeld?: { at: string; pdf?: string };
+  stillHeld?: { at: string };
   replaced?: string[];
+  unapplied?: string[];
   replacedPdf?: string;
   waiting?: true;
   otherWaiting?: true;
@@ -1747,14 +1828,70 @@ export type QuestionnaireCapture = {
   session?: { id: string; name: string };
 };
 
+// A project's answers once trusted ones joined them, for the owner's alert
+// and their plan PDF. They hold answers the sender may not know of: nothing
+// here goes back in the reply, and by email only to `theirs`.
+export type JoinedAnswers = {
+  // The answers the project has now, and the same as a form reads them
+  // (Merged).
+  saved: Answers;
+  read: Answers;
+  // Set when the project had answers: when they came (absent on a project
+  // answered before that was stored), what changed, in the form's order, the
+  // questions the visitor cleared, whether any of the project's own details
+  // changed with them (`details`), and whether they changed something that was
+  // all there already, as a form sent twice does (`repeat`).
+  had?: { at?: string; changes: AnswerChange[]; cleared: string[]; details: boolean; repeat: boolean };
+  // Whether the address the answers name was the project's client's or
+  // partner's before they came.
+  theirs: boolean;
+};
+
+// Why a questionnaire wasn't saved, with nothing changed: a question is
+// missing, or a file or a text can't be taken (`problem`, in the visitor's
+// words); the project's answers aren't the ones the form opened with any more
+// (`changed`); the form opened signed in, and the sign-in it came with isn't
+// the project's client's or partner's now (`signed-out`); or it left blank
+// what the project its link named has, under an address that isn't one of its
+// people's (`email`).
+export type AnswersRefused =
+  | { refused: "problem"; problem: string }
+  | { refused: "changed" | "signed-out" | "email" };
+
 // A questionnaire's read of a project: the form's columns and the synced
 // fields and snapshot it writes.
 type QRow = FormRow & {
+  phone?: string | null;
   package?: string | null;
   guest_count?: number | null;
   questionnaire_snapshot?: string | null;
 };
-const questionnaireProjection = formProjection(", package, guest_count, questionnaire_snapshot");
+const questionnaireProjection = formProjection(", phone, package, guest_count, questionnaire_snapshot");
+
+// The project as answers join the ones it has: when those came, a set held
+// for review beside them, its links and files, and the row's updated_at for
+// the write to be made against.
+type JoinRow = QRow & {
+  updated_at?: string | null;
+  questionnaire_at?: string | null;
+  documents?: unknown;
+  questionnaire_pending?: string | null;
+  questionnaire_pending_service?: string | null;
+  questionnaire_pending_at?: string | null;
+  questionnaire_pending_pdf?: string | null;
+};
+const joinProjection = () =>
+  questionnaireProjection() +
+  ", updated_at, documents" +
+  (questionnaireAtGroup.present ? ", questionnaire_at" : "") +
+  (pendingGroup.present && pendingAtGroup.present
+    ? ", questionnaire_pending, questionnaire_pending_service, questionnaire_pending_at, questionnaire_pending_pdf"
+    : "");
+// How many times answers are joined to a project that keeps changing.
+const JOIN_TRIES = 3;
+
+// A stored plan PDF, as the project lists it.
+export type PlanEntry = { label: string; url: string };
 
 // Answers as a capture applies them: who sent them (the form's email and
 // full name), the questionnaire they answer, the snapshot, and the plan PDF
@@ -1764,8 +1901,52 @@ type AnswersIn = {
   name?: string;
   service?: string | null;
   answersJson: string;
-  pdf?: { label: string; url: string };
+  pdf?: PlanEntry;
 };
+
+// The part of a questionnaire its answers are joined by.
+type AnswersForm = Pick<Questionnaire, "slug" | "sections">;
+
+// A questionnaire as it was sent.
+export type SentQuestionnaire = {
+  // The form as it was shown, and its answers.
+  form: AnswersForm;
+  answers: Answers;
+  // The answers its sections were shown by: with the session's package when
+  // the form was a booking's and they carry none (bookingFormAnswers).
+  shownBy: Answers;
+  // That session's package, when the form was a booking's (BookingForm).
+  booking?: { package?: string } | null;
+  // What the visitor changed from what the form opened with, and the earlier
+  // answers a signed-in form opened with (questionnaireBody).
+  changed?: string[];
+  opened?: { ids: string[]; seen: string };
+};
+
+// Whether a form opened signed in, with the answers of the project its link
+// names: it may have cleared some, so it's taken only from that project's
+// client or partner, signed in.
+export function openedSignedIn(opened: SentQuestionnaire["opened"], projectId: string | undefined): boolean {
+  return !!opened && !!projectId && isRecordId(projectId);
+}
+
+// What a capture asks of the route, which holds the checks and the PDF
+// renderer.
+export type QuestionnaireChecks = {
+  // Why the answers can't be accepted: by themselves, by their files and text
+  // alone, and joined to a project's, as a form reads both. `stored` is what
+  // the project had, given only when the form opened with it, signed in.
+  own: string | null;
+  posted: string | null;
+  joined: (read: Answers, stored?: Answers) => string | null;
+};
+// Draws the plan PDF of these answers and stores it, for a questionnaire that
+// has one. Asked again, it draws anew and deletes the one before, unless the
+// answers are the same.
+export type DrawPlan = (read: Answers) => Promise<PlanEntry | undefined>;
+// The package a booking's session really is (sessionPackage in
+// src/lib/form-key.ts).
+export type SessionPackage = (projectId: string) => Promise<string | undefined>;
 
 // The structured answers synced onto the record so the portal and the admin
 // reflect them without re-entry, one canonical value per field (the bare
@@ -1774,15 +1955,18 @@ type AnswersIn = {
 // the owner sets a session's package, or the package that includes it, and
 // answers never do. So is it on a project whose package is a bundle, unless
 // that bundle is one of its own service's packages, as the First Year Bundle
-// is of newborn. A snapshot that isn't a JSON object syncs nothing.
+// is of newborn. With `counted`, only those answers are synced: a detail the
+// visitor left as the form showed it says nothing new. A snapshot that isn't
+// a JSON object syncs nothing.
 function syncedAnswers(
   answersJson: string,
   row: QRow | undefined,
   partnerSubmit: boolean,
-  opts: { booking?: boolean } = {},
+  opts: { booking?: boolean; counted?: readonly string[] } = {},
 ): Record<string, unknown> {
   const a = snapshotAnswers(answersJson);
-  const str = (k: string) => (typeof a[k] === "string" ? (a[k] as string).trim() : "");
+  const given = (k: string) => (typeof a[k] === "string" ? (a[k] as string).trim() : "");
+  const str = (k: string) => (!opts.counted || opts.counted.includes(k) ? given(k) : "");
   const synced: Record<string, unknown> = {};
   const pkg = str("package");
   const bundle = bundleNamed(row?.package);
@@ -1796,12 +1980,12 @@ function syncedAnswers(
   // Otherwise their own name is the form's full name, and the partner's name
   // field names the client: the partner's name is filled from the full name,
   // only when it's empty.
-  const fullName = str("fullName");
+  const fullName = given("fullName");
   const keptClientName =
     !!fullName && !!row?.client_name && fullName.toLowerCase() === row.client_name.trim().toLowerCase();
   if (!partnerSubmit || keptClientName) {
     if (pn) synced.partner_name = pn;
-  } else if (fullName && !row?.partner_name?.trim()) {
+  } else if (str("fullName") && !row?.partner_name?.trim()) {
     synced.partner_name = fullName;
   }
   const gc = str("guestCount");
@@ -1814,26 +1998,48 @@ const TOLD_DETAILS = [
   ["Date", "event_date"],
   ["Partner's name", "partner_name"],
   ["Guest count", "guest_count"],
+  ["Package", "package"],
 ] as const;
 
+// A synced detail in words, so the same day or name written another way isn't
+// a different one.
+const detailWords = (column: string, value: unknown) =>
+  column === "event_date" ? formatEventDate(String(value ?? "")) : String(value ?? "").trim();
+const sameDetail = (row: QRow, column: string, value: unknown) =>
+  detailWords(column, row[column as keyof QRow]).toLowerCase() === detailWords(column, value).toLowerCase();
+
 // What the activity log and the owner's alert say of each detail on the
-// project that applied answers replace with a different one: "Date was June
-// 12, 2027 on the project, now June 14, 2027." A detail the project had none
-// of isn't replaced, and the same day or name written another way isn't
-// different. The activity log keeps the line whatever becomes of the alert: a
-// form sent again after a failed alert finds its own values on the project,
-// so the second alert has no line.
-function replacedLines(row: QRow, a: AnswersIn): string[] {
-  const synced = syncedAnswers(a.answersJson, row, partnerSubmitOf(row, a.email));
-  const words = (column: string, value: unknown) =>
-    column === "event_date" ? formatEventDate(String(value ?? "")) : String(value ?? "").trim();
+// project that applied answers replace with a different one (`synced`, from
+// syncedAnswers): "Date was June 12, 2027 on the project, now June 14, 2027."
+// A detail the project had none of isn't replaced. The activity log keeps the
+// line whatever becomes of the alert: a form sent again after a failed alert
+// finds its own values on the project, so the second alert has no line.
+function replacedLines(row: QRow, synced: Record<string, unknown>): string[] {
   return TOLD_DETAILS.flatMap(([label, column]) => {
-    const was = words(column, row[column]);
-    const now = words(column, synced[column]);
-    if (!was || !now || was.toLowerCase() === now.toLowerCase()) return [];
-    return [`${label} was ${was} on the project, now ${now}.`];
+    const was = detailWords(column, row[column]);
+    const now = detailWords(column, synced[column]);
+    return !was || !now || sameDetail(row, column, synced[column])
+      ? []
+      : [`${label} was ${was} on the project, now ${now}.`];
   });
 }
+
+// What they say instead of each detail that applied answers left as it is,
+// though they gave another: "Package stays Premium on the project. They sent
+// Essentials." Answers that come after someone else's, with nothing of their
+// own to change, write nothing (applyTrusted).
+function unappliedLines(row: QRow, synced: Record<string, unknown>): string[] {
+  return TOLD_DETAILS.flatMap(([label, column]) => {
+    const was = detailWords(column, row[column]);
+    const sent = detailWords(column, synced[column]);
+    return !sent || sameDetail(row, column, synced[column])
+      ? []
+      : [`${label} stays ${was || "blank"} on the project. They sent ${sent}.`];
+  });
+}
+
+// Whether a project's answers say anything.
+const hasAnswers = (answers: Answers) => Object.values(answers).some((v) => !isBlankAnswer(v));
 
 const isBlank = (v: unknown) => v === null || v === undefined || (typeof v === "string" && !v.trim());
 
@@ -1855,33 +2061,103 @@ function listPlanPdf(id: string, pdf: AnswersIn["pdf"]): Promise<void> {
   return addDocument(id, { label: pdf.label, type: "questionnaire-pdf", url: pdf.url, uploadedBy: "julian" });
 }
 
-// The write that applies answers to a project, as a trusted submit does:
-// the snapshot replaced, the synced fields written whatever was there, and
-// the blank fields filled. The partner's submit is read from their side
-// (partnerSubmitOf). With `version` (the row's updated_at as read), it's made
-// only while the row still has that value. `answersAt` is when the answers
-// came in (questionnaire_at), now unless given. On a booking's session
-// (`booking`) the package isn't synced. Says whether it wrote.
-async function writeAnswers(
-  row: QRow,
+// What answers trusted on a project, or accepted onto it, make of it.
+type Join = {
+  // Whether the project had answers, and the merge with them.
+  had: boolean;
+  merged: Merged;
+  // The project's answers after it.
+  saved: Answers;
+  // Whether that says anything new, there or in the project's own details
+  // (`details`), with a line for each detail it replaces (replacedLines), and
+  // one for each it leaves when none of it is written (unappliedLines).
+  changes: boolean;
+  details: boolean;
+  replaced: string[];
+  unapplied: string[];
+  // The columns to write, none when nothing is new.
+  patch: Record<string, unknown>;
+};
+
+// Joins answers to a project as it was read. On one with no answers they're
+// saved as they came. On one with some they go through the merge
+// (mergeAnswers), and when that changes nothing the answers and the time they
+// came stay as they are. The answers that count as the sender's own word
+// (Merged.counted) are synced onto the project, whatever was there, and its
+// blank fields filled. The partner's are read from their side
+// (partnerSubmitOf). `at` is when they came. `packageName` is the session's
+// real package on a booking, where the package is never synced.
+function joinAnswers(
+  row: JoinRow,
   a: AnswersIn,
-  version?: { updatedAt: string | null },
-  answersAt: string = nowIso(),
-  booking = false,
-): Promise<boolean> {
+  sent: Sent,
+  form: AnswersForm,
+  at: string,
+  opts: { booking: boolean; packageName?: string },
+): Join {
+  const stored = snapshotAnswers(row.questionnaire_snapshot ?? undefined) as Answers;
+  const had = hasAnswers(stored);
+  const known = projectDetails(
+    {
+      clientName: row.client_name,
+      email: row.email,
+      phone: row.phone,
+      partnerName: row.partner_name,
+      eventDate: row.event_date,
+      guestCount: row.guest_count,
+    },
+    opts.packageName,
+  );
+  const merged = mergeAnswers(form, stored, sent, known);
   const partnerSubmit = partnerSubmitOf(row, a.email);
-  const patch: Record<string, unknown> = {
-    questionnaire_snapshot: a.answersJson,
-    questionnaire_at: answersAt,
-    ...syncedAnswers(a.answersJson, row, partnerSubmit, { booking }),
-    ...blankFields(row, a, partnerSubmit),
-    updated_at: nowIso(),
+  // One the merge left out, since another answer hides its question, says
+  // nothing of the project.
+  const counted = had ? merged.counted.filter((id) => Object.hasOwn(merged.saved, id)) : merged.counted;
+  const synced = syncedAnswers(a.answersJson, row, partnerSubmit, { booking: opts.booking, counted });
+  const answers = !had || merged.changes.length > 0;
+  const details = Object.entries(synced).some(([column, value]) => !sameDetail(row, column, value));
+  const changes = answers || details;
+  return {
+    had,
+    merged,
+    saved: had ? merged.saved : sent.answers,
+    changes,
+    details,
+    replaced: replacedLines(row, synced),
+    unapplied: unappliedLines(row, synced),
+    patch: {
+      ...(answers
+        ? { questionnaire_snapshot: had ? JSON.stringify(merged.saved) : a.answersJson, questionnaire_at: at }
+        : {}),
+      ...(changes ? synced : {}),
+      ...blankFields(row, a, partnerSubmit),
+    },
   };
-  let write = db().from(TABLE).update(patch).eq("id", row.id);
-  if (version) write = version.updatedAt ? write.eq("updated_at", version.updatedAt) : write.is("updated_at", null);
-  const { data, error } = await write.select("id");
+}
+
+// Writes joined answers, only while the row is still as it was read: a filter
+// on its updated_at fits in the request where the answers themselves might
+// not. Says whether it wrote. Writes nothing for nothing new.
+async function writeJoined(row: JoinRow, patch: Record<string, unknown>): Promise<boolean> {
+  if (!Object.keys(patch).length) return true;
+  const write = db().from(TABLE).update({ ...patch, updated_at: nowIso() }).eq("id", row.id);
+  const { data, error } = await (
+    row.updated_at ? write.eq("updated_at", row.updated_at) : write.is("updated_at", null)
+  ).select("id");
   if (error) throw error;
   return !!data?.length;
+}
+
+// Runs a step that follows answers once they're written. It undoes nothing: a
+// failure is reported. Says whether it went through.
+async function onceWritten(route: string, stage: string, run: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await run();
+    return true;
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage } });
+    return false;
+  }
 }
 
 // What follows applied answers, before their plan PDF is listed: Booked or
@@ -1892,34 +2168,14 @@ async function moveToPlanning(row: QRow): Promise<void> {
   }
 }
 
-// When these very answers came in before, if their plan PDF is listed
-// already, so the same answers sent again with the link don't list a second:
-// they're the answers the project had (`row`, as read before they're
-// written), and an entry with their plan's name was added since they came. A
-// failed read is reported at warning and answers none, so the PDF is listed.
-async function listedSince(row: QRow, a: AnswersIn): Promise<string | undefined> {
-  const had = row.questionnaire_snapshot;
-  if (!a.pdf || !had || !sameAnswers(a.answersJson, had)) return undefined;
-  const { label } = a.pdf;
-  try {
-    const { data, error } = await readWithOptionalColumns(
-      () => "documents" + (questionnaireAtGroup.present ? ", questionnaire_at" : ""),
-      (sel) => db().from(TABLE).select(sel).eq("id", row.id).maybeSingle(),
-    );
-    if (error) throw error;
-    const read = data as { documents?: unknown; questionnaire_at?: string | null } | null;
-    const came = read?.questionnaire_at;
-    const docs = Array.isArray(read?.documents) ? (read.documents as ClientDocumentEntry[]) : [];
-    const listed =
-      !!came &&
-      docs.some(
-        (d) => d.type === "questionnaire-pdf" && d.label === label && Date.parse(d.uploadedAt ?? "") >= Date.parse(came),
-      );
-    return listed ? came : undefined;
-  } catch (err) {
-    Sentry.captureException(err, { tags: { route: "questionnaire", stage: "plan-pdf-listed" }, level: "warning" });
-    return undefined;
-  }
+// Whether a project lists a plan PDF by this name that is as new as its
+// answers, so the same answers sent again don't list a second.
+function planListed(row: JoinRow, label: string): boolean {
+  const came = Date.parse(row.questionnaire_at ?? "");
+  const docs = Array.isArray(row.documents) ? (row.documents as ClientDocumentEntry[]) : [];
+  return docs.some(
+    (d) => d.type === "questionnaire-pdf" && d.label === label && Date.parse(d.uploadedAt ?? "") >= came,
+  );
 }
 
 // A project's snapshot is blank: the filter a fill is guarded by.
@@ -1951,38 +2207,54 @@ async function fillAnswers(row: QRow, a: AnswersIn): Promise<boolean> {
 
 // Attach a questionnaire submission to its project (creating one when the
 // address has none to land on), and say what became of the answers
-// (QuestionnaireCapture). Lands where landFormProject says. Trusted there
-// (trustOn), or on a new project, the answers are applied: written
-// (writeAnswers), Booked or later moved to planning (moveToPlanning) and the
-// plan PDF listed. On an existing project any set held there is claimed
-// first, then the answers written over it, with a note in its activity log,
-// or the set put back when the write fails. Keyless, they fill a project
-// with no answers (fillAnswers), or are held (holdAnswers) when it has some
-// or gained some meanwhile, unless it has or holds the very same ones
-// (sameAnswersOn), as a form sent twice does. A booking's session is never
-// filled (attachOnBooking), nor is a project landFormProject couldn't check
-// (`unread`): the answers are held, whoever sent them. Throws when the store
-// fails, holding included.
+// (QuestionnaireCapture), or why they weren't taken (AnswersRefused). Lands
+// where landFormProject says. Trusted there (trustOn), the answers join the
+// project's (applyTrusted). Otherwise, and on a new project, they're checked
+// by themselves before anything more is read, so a refusal never says whether
+// there's a project or it has answers. A new project takes them as they came.
+// Keyless, they fill a project with no answers (fillAnswers), or are held
+// (holdAnswers) when it has some or gained some meanwhile, unless it has or
+// holds the very same ones (sameAnswersOn), as a form sent twice does. A
+// booking's session is never filled (attachOnBooking), nor is a project
+// landFormProject couldn't check (`unread`): the answers are held, whoever
+// sent them. When the project the link named can't be read, a form with its
+// key or a sign-in may have left out what the project has already, so it isn't
+// refused for that.
+//
+// A form that opened signed in with the project's answers may have cleared
+// some, and only the project's client or partner may do that. Sent without
+// their sign-in, it's refused before anything of the project's answers is
+// looked at (`signed-out`), rather than keep what they took out. One whose
+// link's key is good, but whose address isn't one of the project's people's,
+// was told which questions it may leave blank, so what's missing is laid to
+// the address (`email`). Throws when the store fails, holding included.
 export async function attachQuestionnaire(input: {
   name?: string;
   email: string;
   service?: string;
-  answersJson: string;
-  pdf?: { label: string; url: string };
+  sent: SentQuestionnaire;
+  checks: QuestionnaireChecks;
+  drawPlan: DrawPlan;
   // The id the form's link posted (a created project's completion link):
   // attached there when the email is the project's client's or partner's.
   projectId?: string;
   trust?: FormTrust;
-  // Whether the project it lands on is a booking's session, and whether it's
-  // a surprise its partner must not reach.
+  // Whether the project it lands on is a booking's session, what package that
+  // session is, and whether it's a surprise its partner must not reach.
   findBooking: FindBooking;
+  sessionPackage: SessionPackage;
   surprises: SurpriseCheck;
-}): Promise<QuestionnaireCapture | null> {
+}): Promise<QuestionnaireCapture | AnswersRefused | null> {
   if (!isClientsStoreConfigured()) return null;
+  const { sent, checks, trust } = input;
   const email = normalizeEmail(input.email);
   const service = input.service || null;
-  const answers: AnswersIn = { email, name: input.name, service, answersJson: input.answersJson, pdf: input.pdf };
-  const { row: existing, byId, unread, others } = await landFormProject<QRow>(
+  const answersJson = JSON.stringify(sent.answers);
+  const answers: AnswersIn = { email, name: input.name, service, answersJson };
+  const hasSession = !!trust?.sessionEmail?.trim();
+  const showedTheirs = openedSignedIn(sent.opened, input.projectId);
+  if (showedTheirs && !hasSession) return { refused: "signed-out" };
+  const { row: existing, byId, unread, failed, named, others } = await landFormProject<QRow>(
     questionnaireProjection,
     email,
     service,
@@ -1990,8 +2262,28 @@ export async function attachQuestionnaire(input: {
     "questionnaire",
     input.surprises,
   );
+  // A sign-in the store couldn't be asked about isn't told it ended: those
+  // answers are held (`unread`), or go where their address leads (`failed`).
+  if (showedTheirs && !unread && !failed && !(named && signedInOn(named, trust))) return { refused: "signed-out" };
+  const mayHave = failed && (!!trust?.keyFor || hasSession);
+  const passedOver =
+    !byId &&
+    !!named &&
+    trust?.keyFor === named.id &&
+    hasAnswers(snapshotAnswers(named.questionnaire_snapshot ?? undefined) as Answers);
+  const problem = mayHave || passedOver ? checks.posted : checks.own;
+  const own: AnswersRefused | null = problem
+    ? { refused: "problem", problem }
+    : passedOver && checks.own
+      ? { refused: "email" }
+      : null;
+  const coming: Coming = { ...input, answers, own };
+  // Answers let through with a question missing have no plan PDF.
+  const drawOwn = async () => (checks.own ? undefined : input.drawPlan(sent.shownBy));
 
   if (!existing) {
+    if (own) return own;
+    const pdf = await drawOwn();
     const ts = nowIso();
     const { data, error } = await db()
       .from(TABLE)
@@ -2001,9 +2293,9 @@ export async function attachQuestionnaire(input: {
         status: "new-inquiry",
         service_type: service,
         source: "questionnaire",
-        questionnaire_snapshot: input.answersJson,
+        questionnaire_snapshot: answersJson,
         questionnaire_at: ts,
-        ...syncedAnswers(input.answersJson, undefined, false),
+        ...syncedAnswers(answersJson, undefined, false),
         status_history: [{ status: "new-inquiry", changedAt: ts, note: "Questionnaire submitted" }],
         created_at: ts,
         updated_at: ts,
@@ -2012,71 +2304,212 @@ export async function attachQuestionnaire(input: {
       .single();
     if (error) throw error;
     const id = data.id as string;
-    await listPlanPdf(id, input.pdf);
-    const trusted = trustOn({ id, email }, false, email, input.trust);
+    await listPlanPdf(id, pdf);
+    const trusted = trustOn({ id, email }, false, email, trust);
     return { id, outcome: "applied", created: true, ...(trusted ? { trusted } : {}), others };
   }
 
   const id = existing.id;
-  const trusted = unread ? undefined : trustOn(existing, byId, email, input.trust);
+  const trusted = unread ? undefined : trustOn(existing, byId, email, trust);
   const landing = await landingBooking(existing.bundle_id, input.findBooking, "questionnaire", "hold-target");
-  if (landing.kind !== "none") return attachOnBooking(existing, byId, trusted, landing, answers, others);
-  if (trusted) {
-    return { ...(await applyTrusted(existing, trusted, answers, false)), created: false, trusted, others };
+  if (trusted && (byId || landing.kind === "none")) {
+    const booking = landing.kind !== "none";
+    const applied = await applyTrusted(existing, trusted, coming, { booking, named: byId });
+    if ("refused" in applied) return applied;
+    const tag = landing.kind === "booking" ? { booking: landing.booking } : {};
+    return { ...applied, created: false, trusted, others, ...tag };
   }
+  if (own) return own;
+  answers.pdf = await drawOwn();
+  if (landing.kind !== "none") return attachOnBooking(existing, byId, trusted, landing, coming, others);
   if (!unread && isBlank(existing.questionnaire_snapshot) && (await fillAnswers(existing, answers))) {
     return { id, outcome: "filled", created: false, others };
   }
   const same = await sameAnswersOn([id], answers);
   if (same) return { id, created: false, others, ...thereAlready(same, answers) };
   const { replacedPdf } = await holdAnswers(id, {
-    snapshot: input.answersJson,
+    snapshot: answersJson,
     service,
-    pdf: input.pdf?.url ?? null,
+    pdf: answers.pdf?.url ?? null,
   });
   return { id, outcome: "held", created: false, others, ...(replacedPdf ? { replacedPdf } : {}) };
 }
 
-// Applies trusted answers to a project, as a trusted submit always has: a
-// set held there is claimed before these are written (writeAnswers), so an
-// Accept of it that hasn't written yet finds newer answers and stands down,
-// and one held after the claim is newer than these and stays; the claimed
-// set is put back when the write fails, or noted as replaced. Then Booked or
-// later moves to planning and the plan PDF is listed. Only this project's
-// own held set is claimed: one held on another of a booking's sessions may
-// be that session's. The very answers it had, with their plan PDF listed,
-// keep the time they came in and list no second PDF (listedSince). The
-// details these replaced are noted too (replacedLines). On a booking's
-// session (`booking`) the package isn't synced.
+// A questionnaire on its way to a project: what was sent, as the capture
+// applies it (`answers`), and the refusal when it can't be taken by itself
+// (`own`).
+type Coming = Pick<
+  Parameters<typeof attachQuestionnaire>[0],
+  "sent" | "checks" | "drawPlan" | "trust" | "sessionPackage"
+> & { answers: AnswersIn; own: AnswersRefused | null };
+
+// Joins trusted answers to a project's (joinAnswers), on the project its link
+// named (`named`) or the one it landed on otherwise. What the visitor changed
+// from what the form opened with is taken at its word only on the first, and
+// what a signed-in form showed them only while the sign-in is the project's
+// client's or partner's, not a surprise's partner's, who landFormProject took
+// off the row. Those answers are refused when they'd change ones that aren't
+// what the form opened with any more; when there's nothing to change, they're
+// a repeat, and the project keeps its own, with a line for each detail they
+// gave otherwise. The files such a form showed them
+// may be another questionnaire's, so the ones the project lists pass the check
+// (answersProblem in src/lib/form-body.ts).
+//
+// Everything is written at once, while the row is still as it was read, and
+// anything written meanwhile is read and joined again, up to JOIN_TRIES times:
+// the checks and the plan PDF go by the answers as they'll stand. A set held
+// for review for the same questionnaire loses what these answered in that same
+// write (leftOfHeld), so none of it is ever out of the project, and an Accept
+// of it that hasn't written yet finds newer answers and stands down. Then
+// Booked or later moves to planning and the plan PDF is listed, unless nothing
+// changed and the one there is as new as the answers. What became of the held
+// set, and the details these replaced, are noted in the activity log. The
+// answers are saved by then, whatever fails after them (onceWritten). On a
+// booking's session (`booking`) the package isn't synced.
 async function applyTrusted(
-  row: QRow,
+  landed: QRow,
   trusted: TrustedBy,
-  answers: AnswersIn,
-  booking: boolean,
-): Promise<Pick<QuestionnaireCapture, "id" | "outcome" | "clearedHeld" | "replaced" | "unlistedPdf">> {
-  const listed = await listedSince(row, answers);
-  const claimed = await claimHeldSet(row.id);
-  try {
-    await writeAnswers(row, answers, undefined, listed, booking);
-  } catch (err) {
-    if (claimed) await restoreHeld(row.id, claimed.held, claimed.at, "questionnaire");
-    throw err;
+  coming: Coming,
+  on: { booking: boolean; named: boolean },
+): Promise<
+  | AnswersRefused
+  | Pick<
+      QuestionnaireCapture,
+      "id" | "outcome" | "joined" | "clearedHeld" | "stillHeld" | "replaced" | "unapplied" | "unlistedPdf"
+    >
+> {
+  const { sent, checks, answers: a } = coming;
+  const { form, answers } = sent;
+  const changed = on.named ? sent.changed : undefined;
+  const opened = on.named && signedInOn(landed, coming.trust) ? sent.opened : undefined;
+  const posted = on.named ? sent.booking : undefined;
+  const sessionPackage = on.booking ? (posted ? posted.package : await coming.sessionPackage(landed.id)) : undefined;
+  for (let attempt = 0; attempt < JOIN_TRIES; attempt++) {
+    const read = await readProjectRow<JoinRow>(landed.id, joinProjection);
+    if (!read) throw new Error("The project the answers go to wasn't found.");
+    const row: JoinRow = { ...read, partner_email: landed.partner_email };
+    const join = joinAnswers(row, a, { answers, changed, ...(opened ? { opened: opened.ids } : {}) }, form, nowIso(), {
+      booking: on.booking,
+      packageName: on.booking ? sessionPackage : (row.package ?? undefined),
+    });
+    const { had, merged } = join;
+    const stale = !!opened && opened.seen !== answersSeen(row.questionnaire_snapshot);
+    if (stale && (!had || merged.changes.length)) return { refused: "changed" };
+    if (!had && coming.own) return coming.own;
+    const stored = opened && (snapshotAnswers(row.questionnaire_snapshot ?? undefined) as Answers);
+    const problem = had ? checks.joined(merged.read, stored) : null;
+    if (problem) return { refused: "problem", problem };
+    // First answers are read as they were shown, but for a detail the visitor
+    // left alone, where the project's own word stands.
+    const reads = had
+      ? merged.read
+      : {
+          ...sent.shownBy,
+          ...Object.fromEntries(
+            Object.entries(merged.read).filter(([id]) => !isBlankAnswer(answers[id]) && !merged.counted.includes(id)),
+          ),
+        };
+    const pdf = !had && checks.own ? undefined : await coming.drawPlan(reads);
+    const held = stale ? heldBeside(row) : heldAfter(row, a.service, form, join);
+    if (!(await writeJoined(row, stale ? {} : { ...join.patch, ...held.patch }))) continue;
+
+    const changes = join.changes && !stale;
+    if (held.cleared) await noteHeld(row.id, heldReplacedLine(held.cleared.at, trusted.by), "questionnaire");
+    else if (held.still && (changes || held.patch)) {
+      await noteHeld(row.id, stillHeldLine(held.still.at), "questionnaire");
+    }
+    const replaced = changes ? join.replaced : [];
+    if (replaced.length) {
+      await noteHeld(row.id, `Changed by the questionnaire. ${replaced.join(" ")}`, "questionnaire", "replaced-note");
+    }
+    const unapplied = stale ? join.unapplied : [];
+    if (unapplied.length) {
+      await noteHeld(row.id, `Not changed by the questionnaire. ${unapplied.join(" ")}`, "questionnaire", "unapplied-note");
+    }
+    await onceWritten("questionnaire", "status", () => moveToPlanning(row));
+    const asNew = !!pdf && !changes && planListed(row, pdf.label);
+    const listed = !!pdf && !asNew && (await onceWritten("questionnaire", "list-pdf", () => listPlanPdf(row.id, pdf)));
+    // Whatever the form says it opened with: after a failed alert and a reload
+    // it opens without the answer the first send cleared.
+    const cleared = (opened && changed ? changed : []).filter((id) => isBlankAnswer(answers[id]));
+    const details = join.details && !stale;
+    return {
+      id: row.id,
+      outcome: "applied",
+      joined: {
+        saved: join.saved,
+        read: reads,
+        theirs: ownsProject(row, a.email),
+        ...(had
+          ? {
+              had: {
+                at: row.questionnaire_at || undefined,
+                changes: merged.changes,
+                cleared,
+                details,
+                repeat: !merged.changes.length && !details && merged.counted.length + cleared.length > 0,
+              },
+            }
+          : {}),
+      },
+      ...(held.cleared ? { clearedHeld: held.cleared } : {}),
+      ...(held.still ? { stillHeld: held.still } : {}),
+      ...(replaced.length ? { replaced } : {}),
+      ...(unapplied.length ? { unapplied } : {}),
+      ...(pdf && !listed ? { unlistedPdf: pdf.url } : {}),
+    };
   }
-  if (claimed) await noteHeld(row.id, heldReplacedLine(claimed.at, trusted.by), "questionnaire");
-  const replaced = replacedLines(row, answers);
-  if (replaced.length) {
-    await noteHeld(row.id, `Changed by the questionnaire. ${replaced.join(" ")}`, "questionnaire", "replaced-note");
+  throw new Error("The project kept changing while the answers were saved.");
+}
+
+// What trusted answers make of a set held for review beside the ones they
+// join: still there (`still`), or cleared (`cleared`), with the columns to
+// write when it changes.
+type HeldAfter = {
+  still?: { at: string };
+  cleared?: { at: string; pdf?: string };
+  patch?: Record<string, unknown>;
+};
+
+// A held set left as it is.
+function heldBeside(row: JoinRow): HeldAfter {
+  const at = row.questionnaire_pending_at;
+  return at ? { still: { at } } : {};
+}
+
+// A held set less what the joined answers settled or now say too
+// (leftOfHeld). What's left keeps its own day, questionnaire and plan PDF; a
+// set with nothing left goes. One that answers another questionnaire is left
+// whole.
+function heldAfter(row: JoinRow, service: string | null | undefined, form: AnswersForm, join: Join): HeldAfter {
+  const at = row.questionnaire_pending_at;
+  const beside = heldBeside(row);
+  if (!at || (row.questionnaire_pending_service && row.questionnaire_pending_service !== service)) return beside;
+  const left = heldLeft(row.questionnaire_pending ?? "", form, { saved: join.saved, settled: join.merged.settled });
+  if (left === null) {
+    const pdf = row.questionnaire_pending_pdf;
+    return {
+      cleared: pdf ? { at, pdf } : { at },
+      patch: {
+        questionnaire_pending: null,
+        questionnaire_pending_service: null,
+        questionnaire_pending_at: null,
+        questionnaire_pending_pdf: null,
+      },
+    };
   }
-  await moveToPlanning(row);
-  if (!listed) await listPlanPdf(row.id, answers.pdf);
-  const clearedHeld = claimed && (claimed.held.pdf ? { at: claimed.at, pdf: claimed.held.pdf } : { at: claimed.at });
-  return {
-    id: row.id,
-    outcome: "applied",
-    ...(clearedHeld ? { clearedHeld } : {}),
-    ...(replaced.length ? { replaced } : {}),
-    ...(listed && answers.pdf ? { unlistedPdf: answers.pdf.url } : {}),
-  };
+  return left === row.questionnaire_pending ? beside : { ...beside, patch: { questionnaire_pending: left } };
+}
+
+// A held set's snapshot less what the client's or partner's own answers
+// settled or now say too (leftOfHeld): the same one when they took nothing,
+// null when nothing is left.
+function heldLeft(snapshot: string, form: AnswersForm, merged: Parameters<typeof leftOfHeld>[2]): string | null {
+  const held = snapshotAnswers(snapshot) as Answers;
+  const left = leftOfHeld(form, held, merged);
+  if (!left) return null;
+  const taken = Object.keys(held).some((id) => !isBlankAnswer(held[id]) && !Object.hasOwn(left, id));
+  return taken ? JSON.stringify(left) : snapshot;
 }
 
 // Where answers are already: on the project (`waiting` false) or held there.
@@ -2182,21 +2615,19 @@ function othersAfterMove(landing: QRow, to: string, others: readonly OtherProjec
 // go to no other: nothing is written, and ones waiting for review aren't held
 // again. Every choice is made among the sessions with this session's pair
 // (sessionsForAnswers); when those can't be read (or the booking couldn't,
-// `unread`), the answers are held here.
+// `unread`), the answers are held here. Those that come through the session's
+// own link are attachQuestionnaire's.
 async function attachOnBooking(
   landing: QRow,
   byId: boolean,
   trusted: TrustedBy | undefined,
   on: Exclude<LandingBooking, { kind: "none" }>,
-  answers: AnswersIn,
+  coming: Coming,
   others: OtherProject[],
-): Promise<QuestionnaireCapture> {
+): Promise<QuestionnaireCapture | AnswersRefused> {
+  const { answers } = coming;
   const booking = on.kind === "booking" ? on.booking : undefined;
   const tag = booking ? { booking } : {};
-  // Trusted with the link naming this session: by its key, or signed in.
-  if (trusted && byId) {
-    return { ...(await applyTrusted(landing, trusted, answers, true)), created: false, trusted, others, ...tag };
-  }
   let sessions = booking ? await sessionsForAnswers(landing, booking.id) : undefined;
   const service = answers.service ?? null;
   const today = studioToday();
@@ -2228,7 +2659,8 @@ async function attachOnBooking(
       }
     }
     if (row) {
-      const applied = await applyTrusted(row, trusted, answers, true);
+      const applied = await applyTrusted(row, trusted, coming, { booking: true, named: false });
+      if ("refused" in applied) return applied;
       const moved = row.id !== landing.id;
       return {
         ...applied,
@@ -2264,10 +2696,12 @@ async function attachOnBooking(
 // Keyless questionnaire answers onto a project that has answers, or onto any
 // session of a booking, wait in the four questionnaire_pending columns until
 // the owner accepts (onto that project, or onto another open session of the
-// booking for the same service) or discards them, or the couple's own
-// trusted answers for that project replace them. Held and claimed
-// through hold_answers and take_held_answers (supabase/schema.sql), one
-// statement each, so two submits, or a submit and the owner, can't cross.
+// booking for the same service) or discards them. The couple's own trusted
+// answers for that project take out of the set only what they answered
+// (heldAfter), and the rest waits on. Held and claimed through hold_answers
+// and take_held_answers (supabase/schema.sql), one statement each, and
+// changed only while the row is as it was read, so two submits, or a submit
+// and the owner, can't cross.
 
 // A held set: the answers (JSON keyed by field id), the questionnaire they
 // answer and their stored plan PDF.
@@ -2287,6 +2721,13 @@ function heldDay(at: string): string {
 // signed in (`session`).
 export function heldReplacedLine(at: string, by: TrustedBy["by"]): string {
   return `Answers held on ${heldDay(at)} were replaced by these, sent ${by === "key" ? "with the link" : "while signed in"}.`;
+}
+
+// What the activity log and the owner's alert say when some of a held set is
+// left after trusted answers came in.
+export function stillHeldLine(at: string): string {
+  const day = formatHumanDate(at, { timeZone: STUDIO_TIME_ZONE, withYear: false }) || at;
+  return `Some answers held on ${day} are still waiting for your review.`;
 }
 
 // Adds a note about held or replaced answers to the activity log. A side
@@ -2345,23 +2786,6 @@ async function heldAtOf(id: string): Promise<string | undefined> {
   return (data?.questionnaire_pending_at as string | null | undefined) || undefined;
 }
 
-// Claims the set held on a project before trusted answers are written over
-// it: the set and when it came. Undefined when none is held, it was claimed
-// or replaced meanwhile, or the read or the claim failed (reported at
-// warning: the answers are still applied, and the owner can still discard a
-// set left held).
-async function claimHeldSet(id: string): Promise<{ at: string; held: HeldAnswers } | undefined> {
-  try {
-    const at = await heldAtOf(id);
-    if (!at) return undefined;
-    const held = await takeHeldAnswers(id, at);
-    return held ? { at, held } : undefined;
-  } catch (err) {
-    Sentry.captureException(err, { tags: { route: "questionnaire", stage: "claim-held" }, level: "warning" });
-    return undefined;
-  }
-}
-
 // Puts a claimed set back, as it was, only while nothing newer is held. Says
 // whether it went back.
 async function putBackHeld(id: string, held: HeldAnswers, at: string): Promise<boolean> {
@@ -2381,12 +2805,12 @@ async function putBackHeld(id: string, held: HeldAnswers, at: string): Promise<b
   return !!data?.length;
 }
 
-// putBackHeld after a failed write, its own failure reported under `route`.
-async function restoreHeld(id: string, held: HeldAnswers, at: string, route: string): Promise<boolean> {
+// putBackHeld after an Accept that wrote nothing, its own failure reported.
+async function restoreHeld(id: string, held: HeldAnswers, at: string): Promise<boolean> {
   try {
     return await putBackHeld(id, held, at);
   } catch (err) {
-    Sentry.captureException(err, { tags: { route, stage: "put-back" } });
+    Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "put-back" } });
     return false;
   }
 }
@@ -2404,51 +2828,111 @@ async function unclaimedReason(id: string): Promise<"stale" | "handled"> {
   }
 }
 
-// A project's answers as an Accept reads them before its write, with the
-// row's updated_at for the write to be made against.
-const acceptProjection = formProjection(", package, guest_count, questionnaire_snapshot, updated_at");
-type AcceptRow = QRow & { updated_at?: string | null };
-const ACCEPT_TRIES = 3;
-
-// A project's answers as they stand (null for none) and the booking id it
-// holds: what an Accept reads before its claim, so answers written any time
-// after the claim show as different. Undefined when there's no such project.
-// Throws when the store can't be read.
-const answersNowProjection = () => "questionnaire_snapshot" + (bundleGroup.present ? ", bundle_id" : "");
-async function answersNow(id: string): Promise<{ answers: string | null; bundleId?: string | null } | undefined> {
+// A project's answers as they stand (null for none), its service and the
+// booking id it holds: what an Accept reads before its claim, so answers
+// written any time after the claim show as different. Undefined when there's
+// no such project. Throws when the store can't be read.
+type AnswersNow = { answers: string | null; service?: string | null; bundleId?: string | null };
+const answersNowProjection = () => "questionnaire_snapshot, service_type" + (bundleGroup.present ? ", bundle_id" : "");
+async function answersNow(id: string): Promise<AnswersNow | undefined> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return undefined;
-  const row = await readProjectRow<{ questionnaire_snapshot?: string | null; bundle_id?: string | null }>(
+  const row = await readProjectRow<Pick<QRow, "questionnaire_snapshot" | "service_type" | "bundle_id">>(
     id,
     answersNowProjection,
   );
-  return row ? { answers: row.questionnaire_snapshot ?? null, bundleId: row.bundle_id } : undefined;
+  return row
+    ? { answers: row.questionnaire_snapshot ?? null, service: row.service_type, bundleId: row.bundle_id }
+    : undefined;
 }
 
-// Writes an accepted set's answers (writeAnswers) on project `id`, stamped
-// with when the set was held (`at`), only while that project's answers are
-// still `before`, as read before the claim: the row is read, then written
-// while its updated_at is still the value read, a filter that fits in the
-// request where the answers themselves might not. When the row changed
+// What goes back of a claimed set when the client's or partner's own answers
+// landed on project `id` before it was written (`before` is what the project
+// said then): the set less what those settled, as if it had still been held
+// (heldLeft). An answer that differs from before is one they just gave or took
+// away, but for files and ticked boxes, which may only have been added to: the
+// set loses those only where the project has them. Null when nothing is left.
+// The whole set when the project's form isn't the set's, or the answers can't
+// be read again (reported at warning).
+async function leftByNewer(
+  id: string,
+  held: HeldAnswers,
+  before: string | null,
+  form: AnswersForm | undefined,
+): Promise<HeldAnswers | null> {
+  let now: AnswersNow | undefined;
+  try {
+    now = await answersNow(id);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "answers-read" }, level: "warning" });
+  }
+  if (!now || !form || now.service !== held.service) return held;
+  const [was, saved] = [before, now.answers].map((from) => snapshotAnswers(from ?? undefined) as Answers);
+  const added = new Set(
+    form.sections.flatMap((s) => s.fields).filter((f) => f.type === "file" || f.type === "checkbox").map((f) => f.id),
+  );
+  const settled = [...new Set([...differingAnswers(form, was, saved), ...differingAnswers(form, saved, was)])].filter(
+    (k) => !added.has(k),
+  );
+  const snapshot = heldLeft(held.snapshot, form, { saved, settled });
+  return snapshot === null ? null : { ...held, snapshot };
+}
+
+// What Accept asks of its route, which holds the forms and the PDF renderer:
+// a questionnaire as it was asked on this kind of project (a booking's
+// session's form on a booking), what package a session is, and the plan PDF
+// drawn from a project's answers and stored (none when it can't be, reported
+// there).
+export type AcceptWith = {
+  findBooking: FindBooking;
+  formFor: (service: string | null, onBooking: boolean) => AnswersForm | undefined;
+  sessionPackage: SessionPackage;
+  drawPlan: (service: string, read: Answers) => Promise<PlanEntry | undefined>;
+};
+
+// Joins an accepted set to project `id`'s answers (joinAnswers), held since
+// `at`, only while those are still `before`, as read before the claim: the
+// row is read, then written while it's still as read. When it changed
 // meanwhile it's read again. Different answers (the couple's own landed)
-// answer null with nothing written; any other change is tried again. On a
-// booking's session (`booking`) the package isn't synced. Answers the row it
-// wrote over. Throws when the store fails, the project is gone, or the row
-// keeps changing.
+// answer null with nothing written; any other change is tried again. What the
+// set says otherwise than the project counts as changed, and nothing in it
+// takes an answer away: one whose question it hides stays saved, and is only
+// left out of the plan PDF. On a booking's session (`booking`) the package is the
+// owner's to set, so the set's never replaces what the session is. On a
+// project with answers the later of the two days stands. Answers the row it
+// wrote over and what it made of it. Throws when the store fails, the project
+// is gone, or the row keeps changing.
 async function writeAcceptedAnswers(
   id: string,
   a: AnswersIn,
   before: string | null,
   at: string,
   booking: boolean,
-): Promise<QRow | null> {
-  for (let attempt = 0; attempt < ACCEPT_TRIES; attempt++) {
-    const row = await readProjectRow<AcceptRow>(id, acceptProjection);
+  using: AcceptWith,
+): Promise<{ row: JoinRow; join: Join } | null> {
+  const service = a.service ?? null;
+  const form = using.formFor(service, booking) ?? NO_FORM;
+  const sessionPackage = booking ? await using.sessionPackage(id) : undefined;
+  const set = snapshotAnswers(a.answersJson) as Answers;
+  for (let attempt = 0; attempt < JOIN_TRIES; attempt++) {
+    const row = await readProjectRow<JoinRow>(id, joinProjection);
     if (!row) throw new Error("The project the held answers go to wasn't found.");
     if ((row.questionnaire_snapshot ?? null) !== before) return null;
-    if (await writeAnswers(row, a, { updatedAt: row.updated_at ?? null }, at, booking)) return row;
+    const stored = snapshotAnswers(row.questionnaire_snapshot ?? undefined) as Answers;
+    const changed = differingAnswers(form, stored, set).filter((k) => !(k === "package" && sessionPackage));
+    const packageName = booking ? sessionPackage : (row.package ?? undefined);
+    const came = row.questionnaire_at;
+    const later = came && Date.parse(came) > Date.parse(at) ? came : at;
+    const sent: Sent = { answers: set, changed, keepsHidden: true };
+    const join = joinAnswers(row, a, sent, form, later, { booking, packageName });
+    if (!join.had) join.patch.questionnaire_at = at;
+    if (await writeJoined(row, join.patch)) return { row, join };
   }
   throw new Error("The project kept changing while the held answers were accepted.");
 }
+
+// The form of a questionnaire the site no longer has: its answers are joined
+// one by one, and none is hidden.
+const NO_FORM: AnswersForm = { slug: "" as ServiceSlug, sections: [] };
 
 // A claimed set as an Accept applies it, as a trusted submit of its
 // questionnaire would: the email and name from the held answers, its plan
@@ -2467,19 +2951,34 @@ function acceptedAnswers(held: HeldAnswers): AnswersIn {
 }
 
 // What follows an accepted set's write, each tried and a failure reported,
-// since the claim stands once the answers are written: a booked project
-// moves to planning and the plan PDF is listed, on the project that took
-// the answers.
-async function afterAccept(row: QRow, pdf: AnswersIn["pdf"]): Promise<void> {
-  const step = async (stage: string, run: () => Promise<unknown>) => {
-    try {
-      await run();
-    } catch (err) {
-      Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage } });
-    }
-  };
+// since the claim stands once the answers are written: a booked project moves
+// to planning and a plan PDF is listed, on the project that took the answers.
+// On one that had none it's the set's own. On one that had some that PDF
+// leaves theirs out, so it's drawn again from them all, and the set's own is
+// the caller's to delete, as is a new one that couldn't be listed (`drop`).
+// `withoutPlan` says the project has no plan PDF of the answers it has now.
+async function afterAccept(
+  { row, join }: { row: JoinRow; join: Join },
+  a: AnswersIn,
+  drawPlan: AcceptWith["drawPlan"],
+): Promise<{ drop?: string[]; withoutPlan?: true }> {
+  const step = (stage: string, run: () => Promise<unknown>) => onceWritten(HELD_ROUTE, stage, run);
   await step("status", () => moveToPlanning(row));
-  await step("list-pdf", () => listPlanPdf(row.id, pdf));
+  if (!join.had) {
+    await step("list-pdf", () => listPlanPdf(row.id, a.pdf));
+    return {};
+  }
+  const drop = a.pdf ? [a.pdf.url] : [];
+  let pdf: PlanEntry | undefined;
+  await step("draw-pdf", async () => {
+    pdf = a.service ? await drawPlan(a.service, join.merged.read) : undefined;
+  });
+  const listed = !!pdf && (await step("list-pdf", () => listPlanPdf(row.id, pdf)));
+  if (pdf && !listed) drop.push(pdf.url);
+  return {
+    ...(drop.length ? { drop } : {}),
+    ...(!listed && a.service && planPdfFor(a.service) ? { withoutPlan: true } : {}),
+  };
 }
 
 // What a booking's session reads like to the choice of where a held set
@@ -2518,9 +3017,10 @@ function heldTargets<S extends HeldTargetSession>(
   return ordered;
 }
 
-// A short fingerprint of a session's answers ("" for none): Accept onto it
-// goes ahead only while its answers are still the ones the page showed.
-function answersSeen(snapshot: string | null | undefined): string {
+// A short fingerprint of a project's answers ("" for none), so whoever acts on
+// the ones a page showed can say which those were: Accept onto a session, and
+// a questionnaire opened with its earlier answers.
+export function answersSeen(snapshot: string | null | undefined): string {
   return isBlank(snapshot) ? "" : createHash("sha256").update(String(snapshot)).digest("base64url").slice(0, 22);
 }
 
@@ -2557,12 +3057,14 @@ export function heldAnswerChoices(
   return { choices: [choice(holder), ...others.map(choice)], preselect: holderFits ? holder.id : others[0].id };
 }
 
-// What Accept did: accepted; nothing to accept, with nothing changed
+// What Accept did: accepted, with the plan PDFs nothing lists now (`drop`,
+// the caller's to delete), and whether a new one couldn't be made
+// (`withoutPlan`); nothing to accept, with nothing changed
 // (`handled`: nothing is held; `stale`: a newer set is); newer answers came
-// in after the claim (`stale`, with the claimed set's plan PDF, `pdf`, the
-// caller's to delete if nothing lists it); or the write failed (`failed`),
-// with the set put back (`restored`) unless newer answers came in, when its
-// plan PDF (`pdf`) is the caller's to delete if nothing lists it. Onto
+// in after the claim (`stale` too), what they left of the set put back; or
+// the write failed (`failed`), with the set put back (`restored`). A set can't
+// go back while a newer one is held, nor one with nothing left, and its plan
+// PDF (`pdf`) is then the caller's to delete if nothing lists it. Onto
 // another of a booking's sessions: that session can't take the set
 // (`target`, with the set's service, nothing claimed); or its answers aren't
 // the ones the page showed (`target-changed`, with its name, nothing
@@ -2570,7 +3072,7 @@ export function heldAnswerChoices(
 // back on the holder, or, when newer answers are held there, its plan PDF
 // (`pdf`) the caller's to delete if nothing lists it.
 export type AcceptHeld =
-  | { ok: true }
+  | { ok: true; drop?: string[]; withoutPlan?: true }
   | { ok: false; reason: "handled" }
   | { ok: false; reason: "stale"; pdf?: string }
   | { ok: false; reason: "failed"; restored: boolean; pdf?: string }
@@ -2578,44 +3080,53 @@ export type AcceptHeld =
   | { ok: false; reason: "target-changed"; name: string; pdf?: string };
 
 // Accepts the set held at `at` on project `id`: claims it (takeHeldAnswers),
-// then applies exactly what it claimed as a trusted submit of its
-// questionnaire would (acceptedAnswers), the partner rule judged against the
-// people now. The answers are written only while the project's are still the
-// ones read just before the claim (writeAcceptedAnswers); when the couple's
-// own answers landed since, the set isn't applied and the log says so. A
-// failed write is reported and the set put back. Once written, the claim
-// stands (afterAccept), and the log notes it. On a booking's session
-// (`findBooking` says; a failed read counts as one) the package isn't
-// synced. With a `target` other than the holder, the set goes onto that
-// session instead (acceptOnto), while its answers are still the ones the
-// page showed (`seen`, the choice's answersSeen, when posted). Throws only when a project or its booking
-// can't be read or the claim can't be made, with nothing changed.
+// then joins exactly what it claimed to the project's answers
+// (writeAcceptedAnswers), the partner rule judged against the people now. The
+// answers are written only while the project's are still the ones read just
+// before the claim; when the couple's own answers landed since, the set isn't
+// applied, what they left of it goes back to wait for another look
+// (leftByNewer), and the log says so. A failed write is reported and the set
+// put back. Once written, the claim stands
+// (afterAccept), and the log notes it. On a booking's session (`findBooking`
+// says; a failed read counts as one) the package isn't synced. With a
+// `target` other than the holder, the set goes onto that session instead
+// (acceptOnto), while its answers are still the ones the page showed (`seen`,
+// the choice's answersSeen, when posted). Throws only when a project or its
+// booking can't be read or the claim can't be made, with nothing changed.
 export async function acceptHeldAnswers(
   id: string,
   at: string,
-  onto: { target?: string; seen?: string; findBooking: FindBooking },
+  onto: AcceptWith & { target?: string; seen?: string },
 ): Promise<AcceptHeld> {
-  if (onto.target && onto.target !== id) return acceptOnto(id, at, onto.target, onto.seen, onto.findBooking);
+  if (onto.target && onto.target !== id) return acceptOnto(id, at, onto.target, onto.seen, onto);
   const now = await answersNow(id);
   const landing = await landingBooking(now?.bundleId, onto.findBooking, HELD_ROUTE, "booking");
   const held = await takeHeldAnswers(id, at);
   if (!held) return { ok: false, reason: await unclaimedReason(id) };
   const accepted = acceptedAnswers(held);
-  let row: QRow | null;
+  const before = now?.answers ?? null;
+  const booking = landing.kind !== "none";
+  let written: Awaited<ReturnType<typeof writeAcceptedAnswers>>;
   try {
-    row = await writeAcceptedAnswers(id, accepted, now?.answers ?? null, at, landing.kind !== "none");
+    written = await writeAcceptedAnswers(id, accepted, before, at, booking, onto);
   } catch (err) {
     Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "apply" } });
-    const restored = await restoreHeld(id, held, at, HELD_ROUTE);
+    const restored = await restoreHeld(id, held, at);
     return { ok: false, reason: "failed", restored, ...(!restored && held.pdf ? { pdf: held.pdf } : {}) };
   }
-  if (!row) {
-    await noteHeld(id, `Answers held on ${heldDay(at)} were not accepted: newer answers came in.`, HELD_ROUTE);
-    return { ok: false, reason: "stale", ...(held.pdf ? { pdf: held.pdf } : {}) };
+  if (!written) {
+    const left = await leftByNewer(id, held, before, onto.formFor(held.service, booking));
+    const restored = !!left && (await restoreHeld(id, left, at));
+    await noteHeld(
+      id,
+      `Answers held on ${heldDay(at)} were not accepted: newer answers ${left ? "came in" : "replaced them"}.`,
+      HELD_ROUTE,
+    );
+    return { ok: false, reason: "stale", ...(!restored && held.pdf ? { pdf: held.pdf } : {}) };
   }
-  await afterAccept(row, accepted.pdf);
+  const after = await afterAccept(written, accepted, onto.drawPlan);
   await noteHeld(id, `Answers held on ${heldDay(at)} accepted.`, HELD_ROUTE);
-  return { ok: true };
+  return { ok: true, ...after };
 }
 
 // Accept onto another of the booking's sessions (`target`). First, with
@@ -2623,7 +3134,7 @@ export async function acceptHeldAnswers(
 // one of the holder's booking's other open sessions of the set's service
 // with the holder's pair (heldTargets, the panel's choices), and its answers
 // still the ones the page showed (`seen`). Then the set is
-// claimed on the holder and written on the target against the target's own
+// claimed on the holder and joined to the target's own
 // answers as read before the claim, without the package; a failed write or
 // the target's answers changing since put the set back on the holder. Once
 // written, the target moves to planning when booked and lists the plan PDF,
@@ -2634,7 +3145,7 @@ async function acceptOnto(
   at: string,
   target: string,
   seen: string | undefined,
-  findBooking: FindBooking,
+  using: AcceptWith,
 ): Promise<AcceptHeld> {
   const holder = await getClientFull(id);
   const heldAt = holder?.questionnairePendingAt;
@@ -2642,7 +3153,7 @@ async function acceptOnto(
   if (Date.parse(heldAt) !== Date.parse(at)) return { ok: false, reason: "stale" };
   const service = holder.questionnairePendingService || undefined;
   const refused = { ok: false, reason: "target", ...(service ? { service } : {}) } as const;
-  const booking = holder.bundleId ? await findBooking(holder.bundleId) : null;
+  const booking = holder.bundleId ? await using.findBooking(holder.bundleId) : null;
   if (!booking) return refused;
   const sessions = sessionOrder(await listBookingMembers(booking.id));
   const self = sessions.find((s) => s.id === id) ?? holder;
@@ -2656,22 +3167,22 @@ async function acceptOnto(
   const held = await takeHeldAnswers(id, at);
   if (!held) return { ok: false, reason: await unclaimedReason(id) };
   const accepted = acceptedAnswers(held);
-  let row: QRow | null;
+  let written: Awaited<ReturnType<typeof writeAcceptedAnswers>>;
   try {
-    row = await writeAcceptedAnswers(to.id, accepted, before?.answers ?? null, at, true);
+    written = await writeAcceptedAnswers(to.id, accepted, before?.answers ?? null, at, true, using);
   } catch (err) {
     Sentry.captureException(err, { tags: { route: HELD_ROUTE, stage: "apply" } });
-    const restored = await restoreHeld(id, held, at, HELD_ROUTE);
+    const restored = await restoreHeld(id, held, at);
     return { ok: false, reason: "failed", restored, ...(!restored && held.pdf ? { pdf: held.pdf } : {}) };
   }
-  if (!row) {
-    const restored = await restoreHeld(id, held, at, HELD_ROUTE);
+  if (!written) {
+    const restored = await restoreHeld(id, held, at);
     return { ok: false, reason: "target-changed", name: toName, ...(!restored && held.pdf ? { pdf: held.pdf } : {}) };
   }
-  await afterAccept(row, accepted.pdf);
+  const after = await afterAccept(written, accepted, using.drawPlan);
   await noteHeld(id, `Held answers accepted onto ${toName}.`, HELD_ROUTE);
   await noteHeld(to.id, `Questionnaire answers accepted from ${holderName}.`, HELD_ROUTE);
-  return { ok: true };
+  return { ok: true, ...after };
 }
 
 // What Discard did: discarded, with the claimed plan PDF (`pdf`) for the

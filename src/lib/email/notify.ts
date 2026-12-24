@@ -126,7 +126,8 @@ export async function formAlertReply(
 // sent it may not be on the project. Answers that are there already, word for
 // word, change nothing: `already` opens the alert when they're the project's
 // own, with `otherWaiting` after it while other answers are held for review
-// there, and `waiting` when they're the ones held.
+// there, and `waiting` when they're the ones held. `already` also says it of
+// changes sent again through the link or signed in.
 export const KEYLESS_ANSWERS = {
   held: "These answers came without the project's link, so they're held. Accept or Discard them on the project. Its current answers are unchanged.",
   bookingHeld:
@@ -136,6 +137,14 @@ export const KEYLESS_ANSWERS = {
   otherWaiting: "A different set is still waiting for review.",
   waiting: "These answers are already waiting for your review.",
   footer: "They came without the link, so whoever sent them may not be who a reply reaches.",
+} as const;
+
+// What a questionnaire's alert says of answers that joined the ones a project
+// had, by the day those came ("June 3") when it's known: `changed` opens the
+// list of what changed, and `same` stands in its place when nothing did.
+export const CHANGED_ANSWERS = {
+  changed: (day?: string) => `Changed since ${day || "they last answered"}:`,
+  same: (day?: string) => `Nothing changed since ${day || "they last answered"}.`,
 } as const;
 
 // What an inquiry's alert says about a repeat inquiry that came without the

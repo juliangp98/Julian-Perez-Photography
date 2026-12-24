@@ -4,6 +4,7 @@ import { useState } from "react";
 import { parseFiles, type Field } from "@/lib/questionnaires";
 import { UPLOAD_KINDS, UPLOAD_ROUTE, questionnaireUploadPath, safeName } from "@/lib/uploads";
 import Button from "@/components/ui/Button";
+import FieldChrome, { describedBy } from "@/components/ui/fields/Field";
 import type { Value } from "./types";
 
 // File field: uploads to the private Vercel Blob store on selection so the form
@@ -11,8 +12,9 @@ import type { Value } from "./types";
 // token from the upload route (the questionnaire kind in src/lib/uploads.ts,
 // whose types and size cap the picker and the size check follow). State holds
 // a JSON-encoded `{ url, name, size }[]`, each name made safe (safeName), so it
-// always fits the submit check. The list shows names only: the visitor may not
-// be signed in, and the file is on no project yet, so it has no link to open.
+// always fits the submit check. The list shows names only, a file sent before
+// among them: the visitor may not be signed in, and a new file is on no
+// project yet, so none has a link to open.
 
 const KIND = UPLOAD_KINDS.questionnaire;
 const KIND_MAX_MB = KIND.maxBytes / (1024 * 1024);
@@ -22,15 +24,14 @@ export default function FileField({
   value,
   onChange,
   slug,
-  labelEl,
-  helpEl,
+  help,
 }: {
   field: Field;
   value: Value | undefined;
   onChange: (v: Value) => void;
   slug: string;
-  labelEl: React.ReactNode;
-  helpEl: React.ReactNode;
+  // The lines under the field, the question's own help among them.
+  help: React.ReactNode;
 }) {
   const files = parseFiles(value);
   const maxFiles = field.maxFiles ?? 10;
@@ -104,8 +105,7 @@ export default function FileField({
   }
 
   return (
-    <div>
-      {labelEl}
+    <FieldChrome id={field.id} label={field.label} required={field.required} sayRequired help={help}>
       <input
         id={field.id}
         type="file"
@@ -119,6 +119,7 @@ export default function FileField({
           e.target.value = ""; // reset so selecting the same file twice re-fires
           void handleFiles(picked);
         }}
+        aria-describedby={describedBy(field.id, { help })}
         className="block w-full text-sm text-muted file:mr-3 file:px-4 file:py-2 file:border-0 file:rounded-full file:bg-foreground file:text-background hover:file:opacity-90 file:cursor-pointer disabled:file:opacity-60"
       />
       {/* Single live region for the uploader so screen readers announce
@@ -137,7 +138,7 @@ export default function FileField({
             <li key={f.url} className="flex justify-between items-center gap-3">
               <span className="truncate text-foreground">{f.name}</span>
               <Button variant="text" onClick={() => removeAt(i)}>
-                remove
+                Remove
               </Button>
             </li>
           ))}
@@ -146,8 +147,7 @@ export default function FileField({
       <p className="mt-1.5 text-xs text-muted">
         Up to {maxFiles} files, {maxSizeMb} MB each. Images and PDFs.
       </p>
-      {helpEl}
-    </div>
+    </FieldChrome>
   );
 }
 

@@ -10,6 +10,7 @@
 // is always included alongside the HTML for email clients that don't render it.
 
 import { CONTACT_EMAIL, REPLY_WITHIN, SITE_URL } from "@/lib/site-settings-data";
+import type { ChangedRow } from "@/lib/answer-changes";
 import { linkParts } from "@/lib/linkify";
 import { formatEventDate } from "@/lib/field-format";
 import {
@@ -387,6 +388,7 @@ export function QuestionnaireEmailTemplate({
   sections,
   planLabel,
   projectUrl,
+  changes,
   notes = [],
   footer,
 }: {
@@ -398,12 +400,16 @@ export function QuestionnaireEmailTemplate({
   planLabel?: string;
   // The project the answers were saved on or held on, when there is one.
   projectUrl?: string;
-  // What it says first, about where the answers went, in the order given:
-  // held for review, only filling empty fields or there already
-  // (KEYLESS_ANSWERS), a link that named another project, the address's other
-  // open projects, held answers these replaced, and where uploads are when no
-  // project holds them (the rows then list their names, with no links). The
-  // text part says the same lines.
+  // What it says first: what changed in the answers a project had
+  // (answerChanges in src/lib/answer-changes.ts), under its own line.
+  changes?: { title: string; rows: ChangedRow[] };
+  // Then the lines about where the answers went, in the order given: nothing
+  // changed (CHANGED_ANSWERS), the project's details they replaced, held for
+  // review, only filling empty fields or there already (KEYLESS_ANSWERS), a
+  // link that named another project, the address's other open projects, held
+  // answers these replaced, and where uploads are when no project holds them
+  // (the rows then list their names, with no links). The text part says the
+  // same lines in the same order.
   notes?: string[];
   // The lines it ends with: where an answer goes.
   footer: string[];
@@ -423,6 +429,28 @@ export function QuestionnaireEmailTemplate({
       <Text style={{ fontSize: "13px", color: MUTED, margin: "0 0 24px 0" }}>
         {serviceTitle} · {submittedAt}
       </Text>
+      {changes ? (
+        <Section style={{ borderLeft: `3px solid ${ACCENT}`, paddingLeft: "16px", margin: "0 0 20px 0" }}>
+          <Text style={{ fontSize: "14px", fontWeight: 600, color: FOREGROUND, margin: "0 0 8px 0" }}>
+            {changes.title}
+          </Text>
+          {changes.rows.map((row, i) => (
+            <div key={i} style={{ margin: "0 0 10px 0" }}>
+              <Text style={{ fontSize: "12px", color: MUTED, margin: "0 0 2px 0" }}>{row.label}</Text>
+              <Text
+                style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "22px", margin: 0, whiteSpace: "pre-wrap" }}
+              >
+                {`Was: ${row.was}`}
+              </Text>
+              <Text
+                style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "22px", margin: 0, whiteSpace: "pre-wrap" }}
+              >
+                {`Now: ${row.now}`}
+              </Text>
+            </div>
+          ))}
+        </Section>
+      ) : null}
       {notes.map((note, i) => (
         <Text key={i} style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>
           {note}

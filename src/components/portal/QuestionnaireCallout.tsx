@@ -11,9 +11,9 @@ import type { AnswerGroup } from "@/lib/questionnaire-digest";
 // - Submitted: a collapsible <details> (the FAQ-accordion pattern, no JS,
 //   keyboard- and screen-reader-accessible). Collapsed by default to a
 //   "✓ Submitted" card that pops out to the grouped answer read-out, an optional
-//   raw-JSON disclosure (admin), and an optional action (resubmit). An answer
-//   that lists uploaded files shows their names, each a link when the viewer
-//   may open it (buildAnswerGroups decides).
+//   raw-JSON disclosure (admin), and an optional action (the portal's, to
+//   change them). An answer that lists uploaded files shows their names, each a
+//   link when the viewer may open it (buildAnswerGroups decides).
 //
 // Submitted state is derived from the presence of answers or a raw snapshot.
 

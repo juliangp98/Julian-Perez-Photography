@@ -5,18 +5,32 @@ import type { AssistContext } from "@/components/forms/AssistedTextarea";
 import SendLines from "@/components/forms/SendLines";
 import ThankYouHeading from "@/components/forms/ThankYouHeading";
 import { dropKept, keep, readKept, sendFor, type KeptSend } from "@/components/forms/kept";
+import { openingAnswers } from "@/components/forms/opening-answers";
 import ReferralField from "@/components/forms/questionnaire/ReferralField";
 import FieldRenderer from "@/components/forms/questionnaire/FieldRenderer";
-import { offeredAnswers, openingAnswers, type Answers } from "@/components/forms/questionnaire/saved-answers";
-import type { Value } from "@/components/forms/questionnaire/types";
-import type { Questionnaire } from "@/lib/questionnaires";
+import EarlierNotice from "@/components/forms/questionnaire/EarlierNotice";
 import {
-  askedField,
-  evaluateShowIf,
-  isAnswerEmpty,
-  missingRequired,
-  visibleSectionsFor,
-} from "@/lib/questionnaires";
+  answersToShare,
+  changesFrom,
+  changesToSend,
+  draftStands,
+  planAnswers,
+  postedAnswers,
+  withChanges,
+  withDraft,
+  type Changes,
+} from "@/components/forms/questionnaire/saved-answers";
+import type { Value } from "@/components/forms/questionnaire/types";
+import type { Earlier } from "@/lib/form-key";
+import {
+  firstUnanswered,
+  isBlankAnswer,
+  offeredAnswers,
+  shownSections,
+  type Answers,
+} from "@/lib/questionnaire-merge";
+import type { Field, Questionnaire } from "@/lib/questionnaires";
+import { askedField, isAnswerEmpty } from "@/lib/questionnaires";
 import {
   bundleSiblings,
   prefillableFieldIds,
@@ -28,7 +42,6 @@ import { PLAN_PDF_ROUTE, planPdfFor } from "@/lib/plan-pdfs";
 import { postForFile, postForm } from "@/lib/post-json";
 import { thankYouCalls } from "@/lib/project-links";
 import { tooLongAnswer } from "@/lib/questionnaire-input";
-import { referralDetailPrompt } from "@/lib/referral";
 import { isRecordId } from "@/lib/record-id";
 import type { SiteSettings } from "@/lib/types";
 import Panel from "@/components/ui/Panel";
@@ -77,9 +90,29 @@ const PDF_KEPT_MS = 60_000;
 
 const releaseLater = (url: string) => setTimeout(() => URL.revokeObjectURL(url), PDF_KEPT_MS);
 
+// The entries a draft is kept as in the browser, under one scope: the
+// answers, the values the form was prefilled with, when the visitor last
+// changed one, and the last send (kept.ts).
+const draftKeys = (scope: string) => ({
+  draft: `questionnaire-draft-${scope}`,
+  prefilled: `questionnaire-prefilled-${scope}`,
+  saved: `questionnaire-saved-${scope}`,
+  send: `questionnaire-send-${scope}`,
+});
+// The ones a form keeps that opened signed in with the project's earlier
+// answers. Only such a form reads them.
+const signedInKeys = (scope: string) => ({
+  changes: `questionnaire-changes-${scope}`,
+  send: `questionnaire-changes-send-${scope}`,
+});
+
+const NO_DETAILS: Answers = {};
+
 export default function QuestionnaireForm({
   questionnaire,
   prefill,
+  details = NO_DETAILS,
+  earlier,
   calls,
   projectId,
   formKey,
@@ -87,7 +120,17 @@ export default function QuestionnaireForm({
   aiEnabled = false,
 }: {
   questionnaire: Questionnaire;
-  prefill?: Record<string, string | string[]>;
+  // What the form opens with: the project's own word, and what the address
+  // carries for the questions the project has no answer to.
+  prefill?: Answers;
+  // The project's own details, for a link with its key or its client or
+  // partner signed in. None for any other form.
+  details?: Answers;
+  // What the project's answers let this visitor see: the answers themselves
+  // when its client or partner is signed in, and from the emailed link only
+  // which questions they answer and open. None without either, and on a
+  // project with no answers.
+  earlier?: Earlier;
   // Call-booking CTAs shown on the success screen. Passed from the
   // parent server page so the client bundle doesn't pull siteSettings
   // (Sanity-backed and async — not awaitable from a client component).
@@ -95,8 +138,9 @@ export default function QuestionnaireForm({
   // Optional project id (from a completion link's `?project=`) so the
   // submission attaches to that exact project rather than matching by email.
   projectId?: string;
-  // That link's `?key=`, posted beside the project's id: with the project's
-  // own key the answers are trusted there (src/lib/form-key.ts).
+  // The project's key, from the link or for its client or partner signed in,
+  // posted beside the project's id: with it the answers are trusted there
+  // (src/lib/form-key.ts).
   formKey?: string;
   // Opened as a booking's session's keyed form, which leaves out the package
   // and "Related sessions" (the page passes the questionnaire without them):
@@ -108,16 +152,39 @@ export default function QuestionnaireForm({
 }) {
   // The project the form was opened for, when its link named one.
   const project = projectId && isRecordId(projectId) ? projectId : undefined;
+  // Signed in as the project's client or partner, the form shows their
+  // earlier answers. From the emailed link it shows none, and `kept` says
+  // which questions they answer and open. An email comes with every send, so
+  // it never counts as answered already.
+  const signedIn = earlier?.by === "signed-in" ? earlier : undefined;
+  const kept = useMemo(
+    () =>
+      earlier?.by === "link"
+        ? { ...earlier.kept, answered: earlier.kept.answered.filter((id) => id !== "email") }
+        : undefined,
+    [earlier],
+  );
+  // What the project itself gave, which a change is told from: never what the
+  // address or a draft did.
+  const base = signedIn ? signedIn.answers : details;
+  const projectGave = !!earlier || Object.keys(details).length > 0;
   // Drafts are kept per project, so the forms of two projects of one service
   // never share answers in a browser; a form with no project keeps the
-  // service's own draft. The values the form was prefilled with are saved
-  // beside the answers, under their own key (openingAnswers).
+  // service's own draft. A signed-in form with earlier answers keeps only
+  // what the visitor changed (saved-answers.ts), under keys of its own.
   const draftScope = project ? `${questionnaire.slug}:${project}` : questionnaire.slug;
-  const draftKey = `questionnaire-draft-${draftScope}`;
-  const prefilledKey = `questionnaire-prefilled-${draftScope}`;
+  const keys = draftKeys(draftScope);
+  const ownKeys = signedInKeys(draftScope);
   // The last send's id and answers (kept.ts), beside the draft.
-  const sendKey = `questionnaire-send-${draftScope}`;
+  const sendKey = signedIn ? ownKeys.send : keys.send;
   const lastSend = useRef<KeptSend | null>(null);
+  // The questions changed in a send that failed and may have arrived all the
+  // same (changesToSend), for as long as the page is open.
+  const unsure = useRef<string[]>([]);
+  // The answers the form opened on, and when the draft they came from was
+  // last changed: saving again what nobody touched isn't a change.
+  const openedOn = useRef<Answers | null>(null);
+  const changedAt = useRef<string | null>(null);
   // What the link and the project give, without a choice this form doesn't offer.
   const [given] = useState<Answers>(() => offeredAnswers(prefill ?? {}, questionnaire));
   const [state, setState] = useState<Answers>(given);
@@ -156,76 +223,122 @@ export default function QuestionnaireForm({
   const [submittedAnswers, setSubmittedAnswers] = useState<Answers | null>(
     null,
   );
+  // What the thank-you's links to matching questionnaires carry.
+  const [sharedAnswers, setSharedAnswers] = useState<Answers | null>(null);
 
-  // Build the assist context from answers given so far — excluding the field
-  // being drafted, file uploads, and empties — so the writing assistant is
-  // grounded in what the client already told us. Labels come from the schema so
-  // the model sees "Venue: The Manor", not a field id.
+  // The sections the form shows, each with only the questions it shows, by
+  // the rules the submit is checked with. The index is clamped, so navigation
+  // never points at a section that just disappeared.
+  const visibleSections = useMemo(() => shownSections(questionnaire, state, kept), [questionnaire, state, kept]);
+
+  // Build the assist context from the answers to the questions on the form,
+  // excluding the field being drafted, file uploads, and empties, so the
+  // writing assistant is grounded in what the client already told us. Labels
+  // come from the schema so the model sees "Venue: The Manor", not a field id.
   function assistContext(excludeId: string): AssistContext {
-    const details: { label: string; value: string }[] = [];
-    for (const section of questionnaire.sections) {
-      for (const f of section.fields) {
-        if (f.id === excludeId || f.type === "file") continue;
-        const v = state[f.id];
-        if (isAnswerEmpty(f.type, v)) continue;
-        details.push({
-          label: askedField(f, state).label,
-          value: Array.isArray(v) ? v.join(", ") : String(v),
-        });
-      }
+    const lines: { label: string; value: string }[] = [];
+    for (const f of visibleSections.flatMap((s) => s.fields)) {
+      if (f.id === excludeId || f.type === "file") continue;
+      const v = state[f.id];
+      if (isAnswerEmpty(f.type, v)) continue;
+      lines.push({
+        label: askedField(f, state).label,
+        value: Array.isArray(v) ? v.join(", ") : String(v),
+      });
     }
-    return { details };
+    return { details: lines };
   }
 
-  // Restore the draft on mount: openingAnswers says which of its answers
-  // stand against what the form was prefilled with this time. A project's
+  // The draft this browser kept for the form, if it still counts. A project's
   // form with no draft of its own takes the service's draft (the one a form
   // with no project keeps), once, and only when that draft's email answer is
-  // the address the form opened with, and the prefilled values win over it;
-  // the service's draft is then removed, so no other project's form takes it
-  // too.
+  // the address the form opened with; the service's draft is then removed, so
+  // no other project's form takes it too. One of the project's own that came
+  // before its answers is removed (draftStands); the service's is left, since
+  // it may be meant for another project.
+  function keptDraft(): { saved: Answers; prefilled: Answers | null; at: string | null } | null {
+    const own = readKept<Answers>("local", keys.draft);
+    if (own) {
+      const at = readKept<string>("local", keys.saved);
+      if (draftStands(at, earlier)) return { saved: own, prefilled: readKept<Answers>("local", keys.prefilled), at };
+      dropKept("local", ...Object.values(keys));
+      return null;
+    }
+    if (!project) return null;
+    const service = draftKeys(questionnaire.slug);
+    const older = readKept<Answers>("local", service.draft);
+    const at = readKept<string>("local", service.saved);
+    if (!older || !sameEmail(older.email, given.email) || !draftStands(at, earlier)) return null;
+    dropKept("local", ...Object.values(service));
+    return { saved: older, prefilled: null, at };
+  }
+
+  // Keeps what a signed-in visitor changed, and nothing when they changed
+  // nothing.
+  function saveChanges(answers: Answers) {
+    const changes = changesFrom(questionnaire, { base, given }, answers);
+    if (Object.keys(changes).length) keep("local", ownKeys.changes, changes);
+    else dropKept("local", ownKeys.changes);
+  }
+
+  // Keeps the answers in the browser. A draft's entries are always saved
+  // together, so the prefilled values are the ones these answers came from.
+  function saveAnswers() {
+    if (signedIn) return saveChanges(state);
+    if (state !== openedOn.current) changedAt.current = new Date().toISOString();
+    keep("local", keys.draft, state);
+    keep("local", keys.prefilled, prefilled.current);
+    if (changedAt.current) keep("local", keys.saved, changedAt.current);
+  }
+
+  // Restore what the browser kept, on mount. Signed out, openingAnswers says
+  // which of the draft's answers stand against what the form was prefilled
+  // with this time. Signed in, what the visitor had changed goes over the
+  // project's answers, and a draft from the emailed link joins them; it's
+  // removed once its answers are kept as changes.
   useEffect(() => {
-    let draft = readKept<Answers>("local", draftKey);
-    const before = draft && readKept<Answers>("local", prefilledKey);
-    if (!draft && project) {
-      const older = readKept<Answers>("local", `questionnaire-draft-${questionnaire.slug}`);
-      if (older && sameEmail(older.email, given.email)) {
-        draft = older;
-        dropKept("local", ...["draft", "prefilled", "send"].map((part) => `questionnaire-${part}-${questionnaire.slug}`));
+    const draft = keptDraft();
+    // A booking's session's form leaves the package and "Related sessions"
+    // out, so a draft's answers to them (from the public form, or from before
+    // the session joined a booking) never steer it.
+    const leaveOut = bookingForm ? BOOKING_FORM_OMITS : [];
+    let opened: Answers | null = null;
+    if (signedIn) {
+      opened = withChanges(questionnaire, { base, given }, readKept<Changes>("local", ownKeys.changes));
+      if (draft) {
+        opened = withDraft(questionnaire, opened, draft, { details, leaveOut });
+        saveChanges(opened);
+        dropKept("local", ...Object.values(keys));
       }
-    }
-    if (draft) {
-      // A booking's session's form leaves the package and "Related
-      // sessions" out, so a draft's answers to them (from the public form,
-      // or from before the session joined a booking) never steer it.
-      const opened = openingAnswers({
-        saved: offeredAnswers(draft, questionnaire),
-        prefilled: before,
+    } else if (draft) {
+      const from = openingAnswers({
+        saved: offeredAnswers(draft.saved, questionnaire),
+        prefilled: draft.prefilled,
         prefill: given,
-        leaveOut: bookingForm ? BOOKING_FORM_OMITS : [],
+        leaveOut,
       });
-      prefilled.current = opened.prefilled;
-      // Mount-only localStorage hydration — state can't be seeded during SSR
-      // without a hydration mismatch, so the one-time post-mount set is the
-      // sanctioned pattern here.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setState(opened.answers);
+      prefilled.current = from.prefilled;
+      changedAt.current = draft.at;
+      opened = from.answers;
     }
+    openedOn.current = opened ?? given;
+    // Mount-only localStorage hydration — state can't be seeded during SSR
+    // without a hydration mismatch, so the one-time post-mount set is the
+    // sanctioned pattern here.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (opened) setState(opened);
     setHydrated(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Debounced autosave to localStorage. The two entries are always saved
-  // together, so the prefilled values are the ones these answers came from.
+  // Debounced autosave to localStorage.
   useEffect(() => {
-    // Sending clears the draft, so a save still waiting then is dropped.
+    // Sending clears what was kept, so a save still waiting then is dropped.
     if (!hydrated || status === "success") return;
-    const t = setTimeout(() => {
-      keep("local", draftKey, state);
-      keep("local", prefilledKey, prefilled.current);
-    }, 400);
+    const t = setTimeout(saveAnswers, 400);
     return () => clearTimeout(t);
-  }, [state, draftKey, prefilledKey, hydrated, status]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, hydrated, status]);
 
   // Auto-default the "sunset session time" field once the date + venue are
   // known: ask /api/sun for the ideal golden-hour start at that venue (real
@@ -233,20 +346,13 @@ export default function QuestionnaireForm({
   // answers have no entry for, so a manual choice is never overwritten and a
   // cleared time stays cleared, a draft's included. Never while a send is kept
   // for this draft: the time would change its answers, and the same form sent
-  // again would go as another. Gated by the field's own showIf so it matches
-  // exactly when the question appears. Deduped by date+venue so it fires once
-  // per combination.
-  const sunsetField = useMemo(
-    () =>
-      questionnaire.sections
-        .flatMap((s) => s.fields)
-        .find((f) => f.id === "sunsetTime"),
-    [questionnaire],
-  );
+  // again would go as another. Never once the project has answers either: a
+  // time nobody picked would join them. Gated by whether the form shows the
+  // question. Deduped by date+venue so it fires once per combination.
+  const asksSunset = !earlier && visibleSections.some((sec) => sec.fields.some((f) => f.id === "sunsetTime"));
   const lastSunKey = useRef<string | null>(null);
   useEffect(() => {
-    if (!hydrated || !sunsetField) return;
-    if (!evaluateShowIf(sunsetField.showIf, state)) return;
+    if (!hydrated || !asksSunset) return;
     const date = typeof state.eventDate === "string" ? state.eventDate : "";
     const venue = [state.receptionVenue, state.venueAddress, state.venueName]
       .filter((v): v is string => typeof v === "string" && v.trim().length >= 3)
@@ -286,19 +392,11 @@ export default function QuestionnaireForm({
     };
   }, [
     hydrated,
-    sunsetField,
+    asksSunset,
     state,
     sendKey,
   ]);
 
-  // Sections can be hidden by their own showIf clause (e.g. "Reception"
-  // hides when the wedding Mini package is selected). The visible list
-  // is computed reactively, then the section index is clamped so
-  // navigation never points at a section that just disappeared.
-  const visibleSections = useMemo(
-    () => visibleSectionsFor(questionnaire, state),
-    [questionnaire, state],
-  );
   const safeIndex = Math.min(sectionIndex, Math.max(visibleSections.length - 1, 0));
   useEffect(() => {
     // Clamp after the visible-sections list shrinks (a showIf hid the current
@@ -312,11 +410,30 @@ export default function QuestionnaireForm({
   const isFirst = safeIndex === 0;
   const isLast = safeIndex === visibleSections.length - 1;
 
-  // Resolve which fields in the current section are visible (showIf logic).
+  // The section's questions as they're asked now. One the project has an
+  // answer to needn't be filled in on the emailed link.
   const visibleFields = useMemo(
-    () => section.fields.filter((f) => evaluateShowIf(f.showIf, state)).map((f) => askedField(f, state)),
-    [section, state],
+    () =>
+      section.fields.map((f) =>
+        askedField(kept?.answered.includes(f.id) ? { ...f, required: false } : f, state),
+      ),
+    [section, state, kept],
   );
+
+  // The form's own line under a question: signed in, an earlier answer that
+  // differs from the project's own word, which the box shows; from the emailed
+  // link, that a blank keeps the earlier answer, or that a file or a ticked
+  // box joins the earlier ones.
+  function noteFor({ id, type }: Field): string | undefined {
+    const wrote = signedIn?.wrote[id];
+    if (wrote) return `You wrote ${wrote.replace(/\.$/, "")}.`;
+    if (!kept) return undefined;
+    const blank = isBlankAnswer(state[id], type);
+    if (!blank && (type === "file" || type === "checkbox")) return "Added to what you already sent.";
+    return kept.answered.includes(id) && (blank || isBlankAnswer(base[id], type))
+      ? "Already answered. Leave it blank to keep it."
+      : undefined;
+  }
 
   function update(id: string, value: Value) {
     setState((prev) => ({ ...prev, [id]: value }));
@@ -344,21 +461,6 @@ export default function QuestionnaireForm({
     return long ? tooLongLine(long.label) : null;
   }
 
-  // The answers as they're posted: only questions the form shows, since the
-  // server checks the same way and won't ask for one left out here.
-  function shownAnswers(): Answers {
-    const shown: Answers = {};
-    for (const sec of visibleSections) {
-      for (const f of sec.fields) {
-        if (!evaluateShowIf(f.showIf, state)) continue;
-        const v = state[f.id];
-        if (isAnswerEmpty(f.type, v)) continue;
-        shown[f.id] = v as Value;
-      }
-    }
-    return shown;
-  }
-
   function stop(line: string) {
     setErrorMsg(line);
     setStatus("error");
@@ -384,28 +486,28 @@ export default function QuestionnaireForm({
 
   async function submit() {
     if (stoppedByDate()) return;
-    const payload = shownAnswers();
-    // `referralOther` isn't declared in the questionnaire schema: it's the
-    // companion input shown when the chosen source asks which group, venue or
-    // vendor (or "Other"). It goes in the payload when present so the owner
-    // email names the specific source.
-    if (
-      referralDetailPrompt(payload.referral as string | undefined) &&
-      typeof state.referralOther === "string" &&
-      state.referralOther
-    ) {
-      payload.referralOther = state.referralOther;
-    }
+    const payload = postedAnswers(questionnaire, state, kept);
     const err = validateCurrentSection() ?? tooLongAnswer(questionnaire.slug, payload);
     if (err) return stop(err);
 
     setStatus("submitting");
     setErrorMsg(null);
-    lastSend.current = sendFor(lastSend.current ?? readKept<KeptSend>("local", sendKey), payload);
-    // The draft is kept with the id, before the post goes out: a reload then
-    // sends these very answers under it, the ones typed just now included.
-    keep("local", draftKey, state);
-    keep("local", prefilledKey, prefilled.current);
+    // What the visitor changed from what the project gave. When its details
+    // couldn't be read, it's told from what the form was prefilled with
+    // instead, now or on the visit the draft comes from, so a value nobody
+    // touched isn't taken for the visitor's own. The same answers sent again
+    // say what they said the first time.
+    const from = projectGave ? base : formKey ? prefilled.current : undefined;
+    const changed = from && changesToSend(questionnaire, from, state, kept, unsure.current);
+    lastSend.current = sendFor(lastSend.current ?? readKept<KeptSend>("local", sendKey), payload, {
+      changed,
+      hidden: !!signedIn,
+    });
+    const said = lastSend.current.changed ?? changed;
+    // The answers are kept with the id, before the post goes out: a reload
+    // then sends these very answers under it, the ones typed just now
+    // included.
+    saveAnswers();
     keep("local", sendKey, lastSend.current);
     const sent = await postForm("/api/questionnaire", {
       service: questionnaire.slug,
@@ -416,8 +518,22 @@ export default function QuestionnaireForm({
       key: formKey,
       sendId: lastSend.current.id,
       ...(bookingForm ? { bookingForm: true } : {}),
+      ...(said ? { changed: said } : {}),
+      // What a signed-in form opened with: the questions that had an answer,
+      // or may have since a send that failed, so one that comes back empty was
+      // cleared, and which answers they were.
+      ...(signedIn
+        ? {
+            opened: {
+              ids: [...new Set([...Object.keys(base).filter((id) => !isBlankAnswer(base[id])), ...unsure.current])],
+              seen: signedIn.seen,
+            },
+          }
+        : {}),
     });
     if (!sent.ok) {
+      // One the route refused saved nothing. Any other may have.
+      if (!sent.status || sent.status >= 500) unsure.current = [...new Set([...unsure.current, ...(said ?? [])])];
       stop(sent.error);
       setFailed((n) => n + 1);
       return;
@@ -435,8 +551,9 @@ export default function QuestionnaireForm({
     setBookingSiblings(data.booking === true);
     setPlanEmailed(data.planEmailed === true);
     setSubmittedAnswers(payload);
+    setSharedAnswers(signedIn ? answersToShare(base, payload, said) : payload);
     setStatus("success");
-    dropKept("local", draftKey, prefilledKey, sendKey);
+    dropKept("local", ...Object.values(signedIn ? ownKeys : keys));
   }
 
   // The questionnaire's plan PDF (its label and filename), when it has one.
@@ -446,7 +563,7 @@ export default function QuestionnaireForm({
   const pdfPlan = planPdfFor(questionnaire.slug);
   const planPdfBody = (answers: Answers) => ({
     service: questionnaire.slug,
-    answers,
+    answers: planAnswers(questionnaire, answers),
     project: projectId,
     key: formKey,
     ...(bookingForm ? { bookingForm: true } : {}),
@@ -466,10 +583,10 @@ export default function QuestionnaireForm({
   // plan PDF route stores nothing and sends no email.
   async function previewPdf() {
     if (!pdfPlan || stoppedByDate()) return;
-    const missing = missingRequired(questionnaire, state);
+    const missing = firstUnanswered(questionnaire, state, kept);
     if (missing) {
       // Jump to the offending section and surface the message.
-      const targetIdx = visibleSections.indexOf(missing.section);
+      const targetIdx = visibleSections.findIndex((s) => s.title === missing.section);
       if (targetIdx !== -1) setSectionIndex(targetIdx);
       stop(`Please answer: ${missing.field.label}`);
       if (typeof window !== "undefined") {
@@ -477,7 +594,7 @@ export default function QuestionnaireForm({
       }
       return;
     }
-    const answers = shownAnswers();
+    const answers = postedAnswers(questionnaire, state, kept);
     const err = tooLongAnswer(questionnaire.slug, answers);
     if (err) return stop(err);
 
@@ -519,16 +636,17 @@ export default function QuestionnaireForm({
     // it (an email other than the project's lands them on another).
     const projectPage = attached && project ? `/portal/projects/${project}` : undefined;
     // Cross-prefill into siblings: each sibling button carries every answer
-    // that sibling's form also asks for \u2014 the intersection of what was
-    // answered and what the target asks, matched by canonical field id. No
-    // per-pair field list; the harmonized IDs across questionnaires make it work
-    // (file uploads are excluded since they can't ride a query string). The
-    // package and the date are never carried (NOT_CARRIED). After a trusted
-    // submit, a sibling the address has a project for links to that
-    // project's keyed form, which opens with what the project knows. On a
-    // booking's session the siblings are the booking's other sessions the
-    // route answered, alone; elsewhere, the bundle's services.
-    const answers = submittedAnswers;
+    // shared here (sharedAnswers) that sibling's form also asks for \u2014 the
+    // intersection of what was answered and what the target asks, matched by
+    // canonical field id. No per-pair field list; the harmonized IDs across
+    // questionnaires make it work (file uploads are excluded since they can't
+    // ride a query string). The package and the date are never carried
+    // (NOT_CARRIED). After a trusted submit, a sibling the address has a
+    // project for links to that project's keyed form, which opens with what
+    // the project knows. On a booking's session the siblings are the booking's
+    // other sessions the route answered, alone; elsewhere, the bundle's
+    // services.
+    const answers = sharedAnswers;
     const siblings = bookingSiblings ? Object.keys(siblingKeys) : bundleSiblings(questionnaire.slug);
     const siblingLinks = answers
       ? siblings.map((sib) => {
@@ -564,7 +682,15 @@ export default function QuestionnaireForm({
           Your answers are in my inbox. I&rsquo;ll review and reach out with next
           steps {REPLY_WITHIN}.
         </p>
-        {pdfPlan && submittedAnswers && (
+        {/* From the emailed link, the answers this form holds aren't the whole
+            plan, so it's only in the email. */}
+        {pdfPlan && kept && planEmailed && (
+          <Panel className="mt-6">
+            <p className="text-sm font-medium">Your {pdfPlan.label}</p>
+            <p className="mt-1 text-xs text-muted">Your updated plan is in your email.</p>
+          </Panel>
+        )}
+        {pdfPlan && !kept && submittedAnswers && (
           <Panel className="mt-6">
             <p className="text-sm font-medium">Your {pdfPlan.label}</p>
             {planEmailed && (
@@ -702,6 +828,8 @@ export default function QuestionnaireForm({
         <p className="mt-2 text-muted max-w-2xl">{section.description}</p>
       )}
 
+      {earlier && isFirst && <EarlierNotice earlier={earlier} projectId={project} />}
+
       <div className="mt-8 grid gap-6">
         {visibleFields.map((field) => {
           // Normalize the "How did you find me?" field into the curated
@@ -713,6 +841,7 @@ export default function QuestionnaireForm({
               <ReferralField
                 key={field.id}
                 field={field}
+                note={noteFor(field)}
                 value={state.referral as string | undefined}
                 otherValue={state.referralOther as string | undefined}
                 onChange={(v) => update("referral", v)}
@@ -727,6 +856,8 @@ export default function QuestionnaireForm({
               value={state[field.id]}
               onChange={(v) => update(field.id, v)}
               slug={questionnaire.slug}
+              note={noteFor(field)}
+              clearable={!!earlier}
               aiEnabled={aiEnabled}
               getAssistContext={() => assistContext(field.id)}
             />
@@ -762,7 +893,7 @@ export default function QuestionnaireForm({
             Submit questionnaire
           </Button>
         )}
-        {isLast && pdfPlan && (
+        {isLast && pdfPlan && !kept && (
           <Button
             variant="secondary"
             size="lg"
@@ -775,7 +906,7 @@ export default function QuestionnaireForm({
           </Button>
         )}
       </div>
-      {isLast && pdfPlan && (
+      {isLast && pdfPlan && !kept && (
         <p role="status" className="mt-4 text-sm">
           {preview?.of === state && (
             <>

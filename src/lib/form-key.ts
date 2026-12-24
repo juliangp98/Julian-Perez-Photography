@@ -8,30 +8,46 @@
 // the secret there's no key, the form opens empty, and every submit is
 // keyless. Server-only.
 //
-// On a booking's session the keyed form is the booking's (keyedToBooking):
-// it leaves out the package and "Related sessions" (bookingSessionForm), and
-// a trusted submit's sibling links go to the booking's other services
-// (keyedBookingSessions).
+// What a questionnaire opens with is read in one place (openForm): the
+// project's details with its key, and the project's earlier answers only for
+// its client or partner signed in to the portal. An emailed link gets
+// forwarded, so its key alone says which questions they answer, never how.
+//
+// On a booking's session the keyed form is the booking's: it leaves out the
+// package and "Related sessions" (bookingSessionForm), and a trusted submit's
+// sibling links go to the booking's other services (keyedBookingSessions).
 
 import "server-only";
 import { createHmac } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import {
+  answersSeen,
   getClientById,
   getClientFull,
   isRecordId,
   listBookingMembers,
   normalizeEmail,
   openProjectsByService,
+  projectDetails,
   reportBookingPair,
+  type ClientRecordFull,
 } from "@/lib/clients";
 import { getBooking, surprisesAmong } from "@/lib/bookings-store";
 import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
 import { answerTarget, sameBooking, sessionOrder } from "@/lib/bookings";
 import { bundleNamed, packageByName, realPackage } from "@/lib/bundles";
-import { studioToday } from "@/lib/field-format";
+import { formatEventDate, studioToday } from "@/lib/field-format";
 import { questionnaireBody } from "@/lib/form-body";
+import { snapshotAnswers } from "@/lib/project-files";
+import {
+  earlierAnswers,
+  isBlankAnswer,
+  keptOpen,
+  offeredAnswers,
+  type Answers,
+  type KeptOpen,
+} from "@/lib/questionnaire-merge";
 import { getQuestionnaire, type Questionnaire } from "@/lib/questionnaires";
 import { secretMatches } from "@/lib/secret-match";
 
@@ -155,18 +171,11 @@ async function keyedSession(
   }
 }
 
-// Whether a form's link is a booking's session's keyed link (the key is the
-// project's and the project is a session of a booking), with the session's
-// package. Null for any other link, and when the read fails.
-export async function keyedToBooking(
-  projectId: string | undefined,
-  key: string | undefined,
-  route: string,
-): Promise<BookingForm | null> {
-  const id = keyFor(projectId, key);
-  if (!id) return null;
-  const read = await keyedSession(id, route);
-  return read?.inBooking ? { package: read.package } : null;
+// The package a project's session really is, on a booking: what the answers
+// joining it are read with (attachQuestionnaire and acceptHeldAnswers in
+// src/lib/clients.ts). Undefined for none, and when the read fails.
+export async function sessionPackage(projectId: string, route: string): Promise<string | undefined> {
+  return (await keyedSession(projectId, route))?.package;
 }
 
 // The fields BOOKING_FORM_OMITS names, as a set.
@@ -204,9 +213,9 @@ export function bookingFormAnswers(
 export const formPostBody = questionnaireBody.extend({ bookingForm: z.boolean().optional() });
 
 // How a submit or plan PDF request is checked: as a booking's session's keyed
-// form (bookingSessionForm, with bookingFormAnswers) when the link is a
-// booking's session's (keyedToBooking), or when the form said so with a key
-// good for its project. The form's own word covers a session taken out of
+// form (bookingSessionForm, with bookingFormAnswers) when the key is a
+// booking's session's, or when the form said so with a key good for its
+// project. The form's own word covers a session taken out of
 // its booking since the page loaded, and a failed read; the package isn't
 // synced on a booking's session anyway. One taken out of a bundle's booking
 // goes by the name the bundle gave it, so a surprise proposal's answers are
@@ -222,37 +231,167 @@ export async function checkedAsBookingForm(
   return null;
 }
 
-// What a form opens with for this project: the client's name, email, phone,
-// partner, date and guest count, in the form's own field names, and when the
-// project was created, which decides the prices the form names (formAtPrices
-// in questionnaires.ts). No details for a wrong or missing key, but still
-// when it was created: the link in an email with anyone in Cc carries no key,
-// and the day says only which price list applies. Neither when the project
-// can't be read (reported).
+// What the inquiry form opens with for this project: the client's name,
+// email, phone, partner, date and guest count, in the forms' own field names.
+// Nothing for a wrong or missing key, or when the project can't be read
+// (reported).
 export async function knownDetails(
   projectId: string | undefined,
   key: string | undefined,
   route: string,
-): Promise<{ details: Record<string, string>; createdAt?: string }> {
-  if (!projectId || !isRecordId(projectId)) return { details: {} };
+): Promise<Record<string, string>> {
+  const id = keyFor(projectId, key);
+  if (!id) return {};
   try {
-    const r = await getClientFull(projectId);
-    if (!r) return { details: {} };
-    if (!formKeyMatches(projectId, key)) return { details: {}, createdAt: r.createdAt };
-    const known: Record<string, string | undefined> = {
-      fullName: r.clientName,
-      email: r.email,
-      phone: r.phone,
-      partnerFullName: r.partnerName,
-      eventDate: r.eventDate,
-      guestCount: r.guestCount != null ? String(r.guestCount) : undefined,
-    };
-    return {
-      details: Object.fromEntries(Object.entries(known).filter((e): e is [string, string] => !!e[1]?.trim())),
-      createdAt: r.createdAt,
-    };
+    const project = await getClientFull(id);
+    return project ? projectDetails(project) : {};
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "prefill" }, level: "warning" });
-    return { details: {} };
+    return {};
   }
+}
+
+// ── What a questionnaire opens with ──
+
+// The answers a project has, as the visitor may know of them.
+export type Earlier =
+  // The project's client or partner, signed in to the portal: the answers
+  // themselves, with the project's own details over them, a fingerprint of the
+  // stored ones (answersSeen), and `wrote`, what they gave for each detail the
+  // project now says otherwise, ready to show ("June 14, 2027").
+  | { by: "signed-in"; at?: string; seen: string; answers: Answers; wrote: Record<string, string> }
+  // The emailed link, with its key: that there are answers, and which
+  // questions they answer and open, by id.
+  | { by: "link"; at?: string; kept: KeptOpen };
+
+export type FormOpening = {
+  // The project's own details (projectDetails), for a link with its key or
+  // its client or partner signed in.
+  details: Answers;
+  // When the project was created, which decides the prices the form names
+  // (formAtPrices in questionnaires.ts). Told without a key too, since the
+  // link in an email with anyone in Cc carries none: the day says only which
+  // price list applies.
+  createdAt?: string;
+  // The booking form's session, when the project is one (BookingForm).
+  booking: BookingForm | null;
+  // The project's key, when the link had it or the visitor is signed in as
+  // its client or partner: what the form posts.
+  key?: string;
+  // The answers the project has, if any. Answers held for review never count.
+  earlier?: Earlier;
+  // Every question the project has an answer to, by id, so the page doesn't
+  // fill one in from the address. For the page alone: on the emailed link the
+  // form is told only of the required ones.
+  answered: string[];
+};
+
+// The details a different earlier answer is shown under.
+const WROTE = ["eventDate", "fullName", "partnerFullName", "guestCount", "package"];
+
+// What the visitor wrote for each detail the project now says otherwise, as
+// their form shows it. Not the two names when the answers came from the
+// partner's address: theirs are read from the other side.
+function wroteFor(form: Questionnaire, saved: Answers, details: Answers, fromPartner: boolean): Record<string, string> {
+  const asked = new Set(form.sections.flatMap((s) => s.fields.map((f) => f.id)));
+  const own = offeredAnswers(details, form);
+  const words = (id: string, answers: Answers) => {
+    if (isBlankAnswer(answers[id])) return "";
+    const said = [answers[id]].flat().join(", ").trim();
+    return id === "eventDate" ? formatEventDate(said) : said;
+  };
+  return Object.fromEntries(
+    WROTE.flatMap((id): [string, string][] => {
+      if (!asked.has(id) || (fromPartner && /fullname$/i.test(id))) return [];
+      const [was, now] = [words(id, saved), words(id, own)];
+      return was && now && was.toLowerCase() !== now.toLowerCase() ? [[id, was]] : [];
+    }),
+  );
+}
+
+// Whether this address is the project's client's, or its partner's while the
+// project isn't a surprise. One that can't be checked leaves the partner out.
+async function ownedBy(project: ClientRecordFull, visitor: string, route: string): Promise<boolean> {
+  const is = (address: string | undefined) => !!address && normalizeEmail(address) === visitor;
+  if (is(project.email)) return true;
+  if (!is(project.partnerEmail)) return false;
+  return !(await surprisesAmong([project.id], route)).has(project.id);
+}
+
+// What a questionnaire opens with for this link and this visitor. With the
+// project's key, or for its client or partner signed in, the project's details
+// and its booking's form. Of the answers it has, a signed-in client or partner
+// gets the answers, and the key alone only which questions they answer and
+// open (Earlier). Anyone else, a studio or second photographer's sign-in
+// included, gets the day the project was created and nothing that says there
+// are answers. A project that can't be read opens the form empty (reported at
+// warning).
+export async function openForm({
+  questionnaire,
+  projectId,
+  key,
+  sessionEmail,
+}: {
+  questionnaire: Questionnaire;
+  projectId?: string;
+  key?: string;
+  sessionEmail?: string;
+}): Promise<FormOpening> {
+  const route = "questionnaire";
+  if (!projectId || !isRecordId(projectId)) return { details: {}, booking: null, answered: [] };
+  const keyed = formKeyMatches(projectId, key);
+  const visitor = sessionEmail?.trim() ? normalizeEmail(sessionEmail) : "";
+  // Read beside the project; it never throws.
+  const reading = keyed || visitor ? keyedSession(projectId, route) : null;
+  let project: ClientRecordFull | null = null;
+  try {
+    project = await getClientFull(projectId);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route, stage: "prefill" }, level: "warning" });
+  }
+  const signedIn = !!project && !!visitor && (await ownedBy(project, visitor, route));
+  if (!keyed && !signedIn) return { details: {}, createdAt: project?.createdAt, booking: null, answered: [] };
+
+  const session = await reading;
+  const booking: BookingForm | null = session?.inBooking ? { package: session.package } : null;
+  const opening = { booking, key: formKey(projectId) };
+  if (!project) return { details: {}, ...opening, answered: [] };
+  const details = projectDetails(project);
+  const saved = snapshotAnswers(project.questionnaireSnapshot) as Answers;
+  if (Object.values(saved).every((v) => isBlankAnswer(v))) {
+    return { details, createdAt: project.createdAt, ...opening, answered: [] };
+  }
+
+  const form = booking ? bookingSessionForm(questionnaire) : questionnaire;
+  const withPackage = projectDetails(project, session ? session.package : project.package);
+  const read = earlierAnswers(form, saved, withPackage);
+  const fields = form.sections.flatMap((s) => s.fields);
+  const asked = [...fields.map((f) => [f.id, f.type] as const), ["referralOther", "text"] as const];
+  const answered = asked.filter(([id, type]) => !isBlankAnswer(read[id], type)).map(([id]) => id);
+  const at = project.questionnaireAt || undefined;
+  if (!signedIn) {
+    const earlier: Earlier = { by: "link", at, kept: keptOpen(form, saved, withPackage) };
+    return { details, createdAt: project.createdAt, ...opening, earlier, answered };
+  }
+  const from = typeof saved.email === "string" ? normalizeEmail(saved.email) : "";
+  const fromPartner =
+    !!from && !!project.partnerEmail && from === normalizeEmail(project.partnerEmail) && from !== normalizeEmail(project.email ?? "");
+  // The booking form never asks for the package. When the session has none of
+  // its own, one they gave before it joined the booking still decides which
+  // sections it shows, as it will when their answers join these.
+  const said = typeof read.package === "string" ? read.package : undefined;
+  return {
+    details,
+    createdAt: project.createdAt,
+    ...opening,
+    ...(booking && !booking.package && said ? { booking: { package: said } } : {}),
+    earlier: {
+      by: "signed-in",
+      at,
+      seen: answersSeen(project.questionnaireSnapshot),
+      answers: Object.fromEntries(answered.map((id) => [id, read[id]])),
+      wrote: wroteFor(form, saved, withPackage, fromPartner),
+    },
+    answered,
+  };
 }

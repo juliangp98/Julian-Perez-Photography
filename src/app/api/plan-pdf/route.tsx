@@ -1,10 +1,12 @@
 // POST /api/plan-pdf: renders a questionnaire's plan PDF for the form's Preview
 // and Download buttons. It takes the submit route's body (formPostBody), checks
 // the answers the same way (answersProblem in src/lib/form-body.ts), stores
-// nothing and sends no email. Its project and key are read only to tell a
-// booking's session's keyed form, which leaves out the package and "Related
-// sessions" and is checked without them, with the session's real package
-// deciding the sections and the PDF (checkedAsBookingForm, bookingFormAnswers).
+// nothing and sends no email. It draws the answers it's sent and nothing else:
+// a project's earlier ones never come back in a PDF. Its project and key are
+// read only to tell a booking's session's keyed form, which leaves out the
+// package and "Related sessions" and is checked without them, with the
+// session's real package deciding the sections and the PDF
+// (checkedAsBookingForm, bookingFormAnswers).
 
 export const runtime = "nodejs";
 

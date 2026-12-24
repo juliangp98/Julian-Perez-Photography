@@ -22,6 +22,28 @@ export function planPdfFor(slug: string): (PlanPdf & { slug: PlanSlug }) | null 
   return { slug: key, ...PLAN_PDFS[key] };
 }
 
+// A plan PDF among a project's links and files (labels.ts).
+const PLAN_DOCUMENT = "questionnaire-pdf";
+type Listed = { type?: string; uploadedAt?: string };
+
+// The newest plan PDF a project lists, if any: each set of answers that
+// changed something added one. One with no time kept is older than any with,
+// and of two alike the later in the list is newer.
+export function newestPlan<D extends Listed>(documents: readonly D[]): D | undefined {
+  const time = (d: D) => Date.parse(d.uploadedAt ?? "") || 0;
+  return documents
+    .filter((d) => d.type === PLAN_DOCUMENT)
+    .reduce<D | undefined>((newest, d) => (newest && time(newest) > time(d) ? newest : d), undefined);
+}
+
+// A project's links and files with only the newest of its plan PDFs, as the
+// portal lists them. The earlier ones stay on the project's Links & files
+// tab, and their links still open.
+export function withNewestPlan<D extends Listed>(documents: readonly D[]): D[] {
+  const newest = newestPlan(documents);
+  return documents.filter((d) => d.type !== PLAN_DOCUMENT || d === newest);
+}
+
 // Stored plan PDFs live under this prefix in Blob storage.
 export const PLAN_PDF_PREFIX = "client-plans/";
 

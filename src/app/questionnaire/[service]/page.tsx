@@ -8,7 +8,9 @@ import {
 import { getService, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import QuestionnaireForm from "@/components/forms/QuestionnaireForm";
-import { bookingSessionForm, keyFor, keyedToBooking, knownDetails } from "@/lib/form-key";
+import { getSession } from "@/lib/auth-cookies";
+import { bookingSessionForm, openForm } from "@/lib/form-key";
+import type { Answers } from "@/lib/questionnaire-merge";
 import { pageMetadata } from "@/lib/page-metadata";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 
@@ -43,44 +45,50 @@ export default async function QuestionnairePage({
   const { service } = await params;
   const q = getQuestionnaire(service);
   if (!q) notFound();
-  const [svc, sp, settings] = await Promise.all([
+  const [svc, sp, settings, session] = await Promise.all([
     getService(service),
     searchParams,
     getSiteSettings(),
+    getSession(),
   ]);
 
-  // A project's link (?project=&key=) opens with what the project knows about
-  // the client, read here (src/lib/form-key.ts), and the form posts its key,
-  // so the answers are trusted on that project. A booking's session's keyed
-  // link opens the booking's form (bookingSessionForm: no package or
-  // "Related sessions"), which says so when it posts. Query params prefill
-  // too, so an older link and a bundle's cross-prefill still work; arrays
-  // (repeated keys) carry multi-select answers. On a keyed link (a trusted
-  // submit's sibling among them) what the project knows wins over the query.
-  // The package and the date are never taken from the query, older links'
-  // included: each names another session's. A file field is never
-  // prefilled: its answer lists this form's own uploads, made on the page.
+  // What the project lets this visitor see is read here (openForm in
+  // src/lib/form-key.ts). A link with the project's key opens with what it
+  // knows about the client, and its client or partner, signed in to the
+  // portal, with the answers they sent before too; the form posts the key, so
+  // the answers are trusted on that project. The emailed link never carries
+  // an earlier answer into the page, only which questions have one that must
+  // be answered. A booking's session's form leaves out the package and
+  // "Related sessions" (bookingSessionForm) and says so when it posts.
   const projectId = typeof sp.project === "string" ? sp.project : undefined;
-  const key = typeof sp.key === "string" ? sp.key : undefined;
-  const keyed = !!keyFor(projectId, key);
-  const [{ details: known, createdAt }, booking] = await Promise.all([
-    knownDetails(projectId, key, "questionnaire"),
-    keyedToBooking(projectId, key, "questionnaire"),
-  ]);
+  const { details, createdAt, booking, key, earlier, answered } = await openForm({
+    questionnaire: q,
+    projectId,
+    key: typeof sp.key === "string" ? sp.key : undefined,
+    sessionEmail: session?.email,
+  });
   // A project's form names the prices the project began under, whether or not
   // its link has the key, and a form with no project the ones for today.
   const form = formAtPrices(booking ? bookingSessionForm(q) : q, createdAt ?? new Date().toISOString());
   // The booking form never shows the package, but the session's real one
   // still decides which sections it shows, as the submit checks them.
-  const prefill: Record<string, string | string[]> = { ...known, ...(booking?.package ? { package: booking.package } : {}) };
-  const fileFields = new Set(q.sections.flatMap((s) => s.fields.filter((f) => f.type === "file").map((f) => f.id)));
+  const prefill: Answers = {
+    ...(earlier?.by === "signed-in" ? earlier.answers : details),
+    ...(booking?.package ? { package: booking.package } : {}),
+  };
+  // Query params prefill too, so an older link and a bundle's cross-prefill
+  // still work; arrays (repeated keys) carry multi-select answers. They fill
+  // only what the project has no word on: neither one of its details nor an
+  // answer it was sent. The package and the date are never taken from the
+  // query, older links' included: each names another session's. A file field
+  // is never prefilled: its answer lists this form's own uploads, made on the
+  // page.
+  const fileFields = q.sections.flatMap((s) => s.fields.filter((f) => f.type === "file").map((f) => f.id));
+  const skipped = new Set(["project", "key", "package", "eventDate", ...fileFields, ...Object.keys(details), ...answered]);
+  // The detail beside how they found Julian goes with that answer.
+  if (skipped.has("referral")) skipped.add("referralOther");
   for (const [k, v] of Object.entries(sp)) {
-    if (k === "project" || k === "key") continue; // threaded separately
-    if (k === "package" || k === "eventDate") continue;
-    if (fileFields.has(k)) continue;
-    if (keyed && Object.hasOwn(known, k)) continue;
-    if (typeof v === "string") prefill[k] = v;
-    else if (Array.isArray(v)) prefill[k] = v;
+    if (v !== undefined && !skipped.has(k)) prefill[k] = v;
   }
 
   return (
@@ -101,6 +109,8 @@ export default async function QuestionnairePage({
         <QuestionnaireForm
           questionnaire={form}
           prefill={prefill}
+          details={details}
+          earlier={earlier}
           calls={{
             planningCall: settings.calls.planningCall,
             weddingTimelineCall: settings.calls.weddingTimelineCall,
