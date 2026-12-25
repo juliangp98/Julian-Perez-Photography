@@ -334,6 +334,6 @@ test("the report-only CSP sends its reports to the site's own route", async ({ r
   expect(named("report-to")).toEqual([]);
   // connect-src keeps Sentry's hosts, as the browser's errors still reach Sentry.
   expect(named("connect-src")).toEqual([
-    "connect-src 'self' https://*.sanity.io https://www.google-analytics.com https://*.vercel-insights.com https://*.vercel-scripts.com https://vercel.com/api/blob/ https://*.sentry.io https://*.ingest.sentry.io",
+    "connect-src 'self' https://*.sanity.io https://www.google-analytics.com https://analytics.google.com https://stats.g.doubleclick.net https://*.vercel-insights.com https://*.vercel-scripts.com https://vercel.com/api/blob/ https://*.sentry.io https://*.ingest.sentry.io",
   ]);
 });

@@ -8,9 +8,11 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
-import { getService, getSiteSettings, services, siteSettingsFallback } from "@/lib/content";
+import { getService, getSiteSettings } from "@/lib/content";
 import { EmailError, sendEmail, type OutgoingEmail } from "@/lib/email/send";
+import { services } from "@/lib/services-data";
 import { settleWithin } from "@/lib/settle-within";
+import { siteSettingsFallback } from "@/lib/site-settings-data";
 import type { SiteSettings } from "@/lib/types";
 
 // ── The site's content ──

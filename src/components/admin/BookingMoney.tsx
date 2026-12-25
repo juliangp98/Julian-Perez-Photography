@@ -63,7 +63,8 @@ export type PanelMoney = {
   money: Money;
   // The bundle contract's Booking Details, filled from what's saved, and what
   // is still to fill in (bundleContract); only while its package is a bundle.
-  contract?: { text: string; line: string };
+  // No text while there's nothing sure to copy, which the line explains.
+  contract?: { text?: string; line: string };
   // The contract is in and the booking isn't confirmed, so a paid retainer
   // leads to the booking welcome.
   welcomeNext: boolean;
@@ -191,7 +192,7 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
       </div>
       {contract && (
         <div className="space-y-1 text-sm">
-          <CopyButton text={contract.text} label="Copy contract details" />
+          {contract.text && <CopyButton text={contract.text} label="Copy contract details" />}
           <p className="text-muted">{contract.line}</p>
         </div>
       )}

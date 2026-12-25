@@ -51,7 +51,7 @@ import {
   setHold,
   type ClientRecordFull,
 } from "@/lib/clients";
-import { getAnyService } from "@/lib/content";
+import { getPrices } from "@/lib/content";
 import { statusRank, type ClientStatus } from "@/lib/client-status";
 import { deliveryOf, emailedDeliveries, missing, type DeliveryKind } from "@/lib/deliveries";
 import type { DateCheck } from "@/lib/date-check";
@@ -229,13 +229,13 @@ export async function applySendEffects(
 
   let plan;
   try {
-    const [service, date] = await Promise.all([
-      record.serviceType ? getAnyService(record.serviceType) : undefined,
+    const [prices, date] = await Promise.all([
+      getPrices(),
       checked ?? (template.holdsDate ? readDateCheck(record, route) : undefined),
     ]);
-    plan = planSendEffects(template, record, {
+    const plannedWith = (holdDays: number | undefined) => planSendEffects(template, record, {
       today,
-      holdDays: service?.holdDays,
+      holdDays,
       booking,
       emailed,
       date,
@@ -244,6 +244,10 @@ export async function applySendEffects(
         hasQuestionnaire: !!getQuestionnaire(record.serviceType ?? ""),
       }),
     });
+    plan = plannedWith(prices.services.find((s) => s.slug === record.serviceType)?.holdDays);
+    // How long a hold lasts is only in Studio. Without it, one the email may
+    // have promised isn't started, which has to be said.
+    if (record.serviceType && prices.unread === "serviceCategory" && plannedWith(1).hold) notMoved.push("hold");
   } catch (err) {
     report(err, "advance");
     return { moved, notMoved: ["status", "hold", "followUp"] };

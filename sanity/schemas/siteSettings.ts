@@ -1,5 +1,5 @@
 // Site-wide settings — a singleton document. There should be exactly one
-// instance of this in the dataset (seeded from src/lib/content.ts via
+// instance of this in the dataset (seeded from src/lib/site-settings-data.ts via
 // `npm run seed:sanity`). The Studio config in sanity.config.ts hides
 // "create new" and "delete" for this type so editors can only edit the
 // seeded doc at the stable id `siteSettings`.

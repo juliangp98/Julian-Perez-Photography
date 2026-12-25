@@ -6,7 +6,7 @@ import { emailPlaceName } from "@/lib/place-name";
 import { surpriseOn } from "@/lib/bookings-store";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
 import { getBundles } from "@/lib/bundle-catalog";
-import { getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
+import { getPrices, getVisiblePortfolios } from "@/lib/content";
 import { BUNDLE_RETAINER_PERCENT, bundleNamed, realPackage } from "@/lib/bundles";
 import { questionnaireOutstanding } from "@/lib/next-step";
 import { sampleGalleryFor, serviceUrl } from "@/lib/services-data";
@@ -56,7 +56,8 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // bundle's price today, whenever the project began.
 //
 // `date` is the check on the project's date (readDateCheck), which decides
-// what the emails say of it and of its hold (date-lines.ts).
+// what the emails say of it and of its hold (date-lines.ts). `onOldPrices` is
+// called when Studio couldn't be read, so the prices are the code's.
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
@@ -66,14 +67,22 @@ export async function emailTokens(
     booking,
     pay,
     date,
-  }: { keyed?: boolean; sent: Sent; booking?: BookingView | null; pay?: string; date: DateCheck },
+    onOldPrices,
+  }: {
+    keyed?: boolean;
+    sent: Sent;
+    booking?: BookingView | null;
+    pay?: string;
+    date: DateCheck;
+    onOldPrices?: () => void;
+  },
 ): Promise<Record<EmailToken, string | undefined>> {
-  const [settings, catalog, portfolios, bundles] = await Promise.all([
-    getSiteSettings(),
-    getServices(),
+  const [{ settings, services: catalog, unread }, portfolios, bundles] = await Promise.all([
+    getPrices(),
     getVisiblePortfolios(),
     getBundles(),
   ]);
+  if (unread) onOldPrices?.();
   // At the prices the project began under, so a price change never reaches a
   // client who was already quoted.
   const services = catalog.map((s) => pricesFor(s, record.createdAt));

@@ -16,9 +16,6 @@ export function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function ServicesIndex() {
-  // Async getter — `getServicesByUmbrella()` resolves from Sanity first
-  // (60s cached) and falls back to the hard-coded array when Sanity is
-  // unreachable or empty.
   const groups = (await getServicesByUmbrella()).filter(
     (g) => g.items.length > 0,
   );

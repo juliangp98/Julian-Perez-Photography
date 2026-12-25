@@ -8,7 +8,7 @@ import { groupable, groupableBooking } from "@/lib/bookings";
 import { ownsEverySession, portalStageFacts } from "@/lib/portal-view";
 import { formatEventDate } from "@/lib/field-format";
 import { shownLabel, type StageProject } from "@/lib/client-status";
-import { services } from "@/lib/content";
+import { services } from "@/lib/services-data";
 import { UMBRELLAS, type Umbrella } from "@/lib/types";
 import BookingCard, { StageBar } from "@/components/portal/BookingCard";
 import PortalGrouping from "@/components/portal/PortalGrouping";

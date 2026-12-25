@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { test, expect } from "@playwright/test";
 import ts from "typescript";
 
@@ -9,9 +9,10 @@ import ts from "typescript";
 // address and its reply-time promise live in one place, a stored file is
 // linked only through the file route, what the AI is told carries no em
 // dashes, bookings are read and written in one module, controls post through
-// the one helper that words a failure, and writing goes through the one
-// rich-text field, with Tiptap, the HTML libraries and the server's mail code
-// each kept where they belong.
+// the one helper that words a failure, nothing the browser runs reaches the
+// server's reads of Studio, and writing goes through the one rich-text field,
+// with Tiptap, the HTML libraries and the server's mail code each kept where
+// they belong.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -238,10 +239,84 @@ test("a project's first place is named by placeName, and a journal post is read 
   expect(code.match(/_type == "journalPost"/g)).toHaveLength(1);
   expect(code).toMatch(/DATED_POST = `_type == "journalPost" && defined\(publishedAt\)`/);
   expect(code).toMatch(/PUBLISHED_POST = `\$\{DATED_POST\} && publishedAt < now\(\)`/);
-  // Only a post's own address reads one by its date alone, and checks the
-  // time itself.
-  expect(code.match(/\bDATED_POST\b/g)).toHaveLength(3);
+  // Only a post's own address reads by a date alone, first the list of them all
+  // and then the post, and checks the time itself.
+  expect(code.match(/\bDATED_POST\b/g)).toHaveLength(4);
   expect(code).toMatch(/if \(!post \|\| Date\.parse\(post\.publishedAt\) < Date\.now\(\)\) return post;/);
+});
+
+// ── What the browser runs ──
+
+// The files of this repo that one loads: every import, re-export and import()
+// in it that's still there once the types are gone.
+const loads = new Map<string, string[]>();
+function loadedBy(path: string): string[] {
+  const known = loads.get(path);
+  if (known) return known;
+  const source = ts.createSourceFile(path, readFileSync(join(ROOT, path), "utf8"), ts.ScriptTarget.Latest, true);
+  const names: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const named = clause?.namedBindings;
+      const typesOnly =
+        clause?.phaseModifier === ts.SyntaxKind.TypeKeyword ||
+        (clause && !clause.name && named && ts.isNamedImports(named) && named.elements.length > 0 && named.elements.every((e) => e.isTypeOnly));
+      if (!typesOnly) names.push((node.moduleSpecifier as ts.StringLiteral).text);
+    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
+      if (!node.isTypeOnly) names.push((node.moduleSpecifier as ts.StringLiteral).text);
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const [name] = node.arguments;
+      if (ts.isStringLiteralLike(name)) names.push(name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  const found = names.flatMap((name) => {
+    const base = name.startsWith("@/") ? join("src", name.slice(2)) : name.startsWith(".") ? join(dirname(path), name) : null;
+    // A package, or a stylesheet, is no file of ours to follow.
+    if (!base || /\.(css|json)$/.test(base)) return [];
+    const file = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].map((end) => base + end).find((f) => statSync(join(ROOT, f), { throwIfNoEntry: false })?.isFile());
+    expect(file, `${path} imports ${name}, which this check can't find`).toBeDefined();
+    return [file!];
+  });
+  loads.set(path, found);
+  return found;
+}
+
+// The shortest way from a file to one of these, as the files passed through.
+function wayTo(from: string, targets: readonly string[]): string[] | undefined {
+  const ways = [[from]];
+  const seen = new Set([from]);
+  for (let way = ways.shift(); way; way = ways.shift()) {
+    const last = way.at(-1)!;
+    if (targets.includes(last)) return way;
+    for (const next of loadedBy(last)) {
+      if (!seen.has(next)) ways.push([...way, next]);
+      seen.add(next);
+    }
+  }
+}
+
+test("nothing the browser runs reaches the server's reads of Studio, by any route", () => {
+  // They bring Studio's client, Sentry's server side and Next's internals into
+  // every page's scripts. src/lib/catalog.ts and the *-data files hold what the
+  // browser takes instead.
+  const serverOnly = ["src/lib/content.ts", "src/lib/studio-read.ts", "src/sanity/client.ts"];
+  for (const path of serverOnly) fileAt(path);
+  const browser = files.filter((f) => /^\s*["']use client["']/.test(f.code)).map((f) => f.path);
+  // Next loads this one in every page, with no "use client" of its own.
+  browser.push(fileAt("src/instrumentation-client.ts").path);
+  // Studio itself is in there: its page brings its own client, not the site's.
+  expect(browser).toEqual(
+    expect.arrayContaining(["src/components/marketing/Nav.tsx", "src/components/forms/InquiryForm.tsx", "src/app/studio/[[...tool]]/page.tsx"]),
+  );
+  // The imports are followed: the menu's lists come through two files, and the
+  // site's own reads reach all three.
+  expect(wayTo("src/components/marketing/Nav.tsx", ["src/lib/services-data.ts"])).toBeDefined();
+  expect(wayTo("src/app/about/page.tsx", ["src/sanity/client.ts"])).toBeDefined();
+  expect(wayTo("src/lib/content.ts", ["src/lib/studio-read.ts"])).toBeDefined();
+  expect(browser.flatMap((path) => wayTo(path, serverOnly)?.join(" > ") ?? [])).toEqual([]);
 });
 
 // ── Writing ──

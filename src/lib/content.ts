@@ -9,15 +9,16 @@ import {
   type SiteSettings,
   type Umbrella,
 } from "./types";
+import { portfolios, withManifest } from "./catalog";
+import { fromStudio } from "./studio-read";
+import { StudioUnread, type StudioKind } from "./studio-unread";
 import { shareUrlFor, urlFor } from "@/sanity/image";
 import type { SanityImageAsset } from "@/sanity/types";
 import { filmEntry } from "./film-view";
 import { croppedSize, focusInCrop } from "./photo-crop";
-import { portfolioManifest } from "./portfolio-manifest";
 import { aboutImages } from "./about-manifest";
 import { siteSettingsFallback } from "./site-settings-data";
 import { services } from "./services-data";
-import { portfoliosFallback } from "./portfolios-data";
 import { aboutPageFallback } from "./about-data";
 import {
   getSiteSettings as fetchSiteSettingsFromSanity,
@@ -33,64 +34,22 @@ import {
 } from "@/sanity/queries";
 import type { JournalPostCard } from "@/sanity/types";
 
-/**
- * Wrap a Sanity fetch with a try/catch-to-fallback guard and React's
- * request-scoped cache. Returns the fallback on any thrown error
- * (network, auth, malformed response) or on a nullish result — callers
- * should never see a Sanity outage propagate into a rendered 500.
- *
- * Every site-content getter in this file follows the same contract:
- * "return the best-available value; degrade to hard-coded defaults
- * before failing loudly." Centralizing that in one wrapper keeps the
- * per-resource getters focused on their projection/merge logic instead
- * of re-implementing the same try/catch + `cache()` boilerplate six
- * times. The generic `T` can be nullable (see `getFeaturedPost`) — a
- * nullish result and a thrown error both collapse to the fallback via
- * `result ?? fallback`.
- */
-function cacheSanityFetch<T>(
-  fetchFn: () => Promise<T | null | undefined>,
-  fallback: T,
-): () => Promise<T> {
-  return cache(async () => {
-    try {
-      const result = await fetchFn();
-      return result ?? fallback;
-    } catch {
-      return fallback;
-    }
-  });
-}
+// Studio's content with the code's own behind it, for the server. Each getter
+// reads Studio through fromStudio (src/lib/studio-read.ts), which says what
+// happens when that fails, and gives the code's content when Studio isn't set
+// up or has nothing: a list emptied in Studio shows the code's list. Never
+// imported in the browser, which takes the code's own lists from catalog.ts and
+// the *-data files.
 
 // ---------------------------------------------------------------------------
-// Site-wide settings — hard-coded fallback + seed source.
+// Site-wide settings
 //
-// Sanity is the runtime source of truth for site settings.
-// `siteSettingsFallback` serves two roles:
-//
-//   1. **Fallback** — every server consumer calls `getSiteSettings()`
-//      below, which fetches from Sanity when configured and returns the
-//      fallback otherwise (fresh clones, CI, Sanity-unreachable edge
-//      cases). Missing remote fields get merged in per-key via
-//      `mergeWithFallback` so a partial doc still renders.
-//
-//   2. **Seed source** — `scripts/seed-sanity.ts` reads the fallback
-//      object directly and upserts it to the dataset. Editing the
-//      hard-coded values + re-running the seed is the documented path
-//      for "change a default without touching Studio."
-//
-// The literal lives in `./site-settings-data.ts` (pure-data module, no
-// runtime imports) so the seed script can import it under `tsx` without
-// dragging React, Next, or the Sanity client into scope. Everyday call
-// sites keep importing it from here via the re-export below — no churn
-// at the import sites.
-//
-// Keep the object's shape in lockstep with `SiteSettings` in ./types.ts
-// AND the Sanity schema at `sanity/schemas/siteSettings.ts`. The TS
-// compiler catches local drift; schema drift surfaces as missing GROQ
-// fields that fall back to these hard-coded values.
+// Studio holds them; `siteSettingsFallback` (site-settings-data.ts) fills in
+// for each one Studio leaves blank, and is what `scripts/seed-sanity.ts` seeds
+// a new dataset with. Keep its shape in step with `SiteSettings` in ./types.ts
+// and the schema at `sanity/schemas/siteSettings.ts`: a field missing from the
+// query falls back to the code's value without a word.
 // ---------------------------------------------------------------------------
-export { siteSettingsFallback };
 
 // Per-field merge: remote Sanity values overlay the fallback, but a
 // missing required remote field collapses to the hard-coded default
@@ -140,66 +99,25 @@ function mergeWithFallback(remote: SiteSettingsRemote): SiteSettings {
   };
 }
 
-/**
- * Resolve site-wide settings. Returns the Sanity-backed document (merged
- * per-field on top of `siteSettingsFallback`) when Sanity is configured
- * and reachable; falls back to `siteSettingsFallback` otherwise.
- *
- * Wrapped via `cacheSanityFetch` so multiple call sites in a single
- * request (layout + home + footer + GoogleReviews, etc.) share one
- * fetch. Across requests, Next's `fetch` cache handles deduplication
- * via the `["siteSettings"]` tag + 60s revalidate window, with webhook-
- * driven invalidation from `/api/sanity-webhook` on publish.
- */
-export const getSiteSettings = cacheSanityFetch<SiteSettings>(async () => {
-  const remote = await fetchSiteSettingsFromSanity();
-  return remote ? mergeWithFallback(remote) : null;
-}, siteSettingsFallback);
+const readSettings = fromStudio<SiteSettings>(
+  "siteSettings",
+  async () => {
+    const remote = await fetchSiteSettingsFromSanity();
+    return remote ? mergeWithFallback(remote) : null;
+  },
+  siteSettingsFallback,
+);
+
+export const getSiteSettings = async (): Promise<SiteSettings> => (await readSettings()).value;
 
 // ---------------------------------------------------------------------------
 // Service categories + umbrellas
 //
-// Sanity is the runtime source of truth for the 16 service categories
-// and the 4 umbrella groupings. The hard-coded `services` array +
-// `UMBRELLAS` const serve the same dual role as `siteSettingsFallback`:
-//
-//   1. **Fallback** — every server consumer calls `getServices()` /
-//      `getService(slug)` / `getServicesByUmbrella()` / `getUmbrellas()`
-//      below, which fetch from Sanity when configured and return the
-//      hard-coded values otherwise (fresh clones, CI, Sanity-unreachable
-//      edge cases). If Sanity returns any docs they're trusted wholesale
-//      — the seed script (`npm run seed:sanity`) keeps the dataset in
-//      lockstep with `services-data.ts`, so "remote returned N ≠ 16
-//      services" means "editor intentionally added/removed/renamed,"
-//      not "missing data."
-//
-//   2. **Seed source** — `scripts/seed-sanity.ts` reads `services` +
-//      `UMBRELLAS` directly and upserts them at stable `_id`s. Editing
-//      the hard-coded values + re-running the seed is the documented
-//      path for "restore defaults."
-//
-// Client components (Nav megamenu, InquiryForm service select) can't
-// `await` an async fetch — they import the sync `services` /
-// `visibleServices` / `servicesByUmbrellaFallback()` exports instead.
-// The staleness tradeoff matches the siteSettings approach: editor
-// changes become visible to client-side UI at the next deploy, which
-// is acceptable for catalog-shape churn.
-//
-// Conventions for the fallback array itself:
-//   - `description` is the short subtitle under the page title.
-//   - `intro` is the long-form body copy, one paragraph per array entry.
-//   - Packages are ordered most expensive → least expensive.
-//   - Every entry is tagged with an `umbrella` so the nav and index
-//     pages can group automatically.
+// Studio holds the services and the names of the four umbrellas they're grouped
+// under. If it returns any services they're the whole list, so one more or one
+// fewer than the code's is Julian's doing. The code's own (`services`,
+// `UMBRELLAS`) stand in otherwise, and seed a new dataset.
 // ---------------------------------------------------------------------------
-
-export { services };
-
-// Visible-only sync fallback — used by client components and anywhere a
-// server component needs the hard-coded set without touching Sanity.
-// Hidden categories stay in the source array so the content isn't lost,
-// but they get excluded from anything indexable or user-facing.
-export const visibleServices = services.filter((s) => !s.hidden);
 
 type UmbrellaGroup = {
   id: Umbrella;
@@ -215,7 +133,7 @@ type UmbrellaGroup = {
 function normalizeRemoteServices(
   remote: ServiceCategoryRemote[] | null,
 ): ServiceCategory[] | null {
-  if (!remote || remote.length === 0) return null;
+  if (!remote?.length) return null;
   const valid = remote
     .filter((s) => !!s.umbrella && !!s.slug)
     // Resolve the raw Studio hero asset → SiteImage (absent → text-only card
@@ -224,22 +142,37 @@ function normalizeRemoteServices(
       ...s,
       heroPhoto: toSiteImage(heroPhoto, s.title) ?? undefined,
     }));
-  return valid.length > 0 ? valid : null;
+  if (!valid.length) throw new Error("No service in Studio has a slug and an umbrella.");
+  return valid;
 }
 
-/**
- * Resolve the full service catalog (including hidden entries). Sanity-
- * backed with a fallback to the hard-coded `services` array.
- *
- * Wrapped via `cacheSanityFetch` so multiple call sites in a single
- * request (server page + sitemap + generateStaticParams) share one
- * fetch. Next's 60s revalidate + `serviceCategory` cache tag + webhook-
- * driven invalidation handle cross-request freshness.
- */
-export const getServices = cacheSanityFetch<ServiceCategory[]>(async () => {
-  const remote = await getServicesFromSanity();
-  return normalizeRemoteServices(remote);
-}, services);
+const readServices = fromStudio<ServiceCategory[]>(
+  "serviceCategory",
+  async () => normalizeRemoteServices(await getServicesFromSanity()),
+  services,
+);
+
+// Every service, hidden ones included.
+export const getServices = async (): Promise<ServiceCategory[]> => (await readServices()).value;
+
+// The services and the settings, which hold the bundles, with whether either is
+// only the code's because Studio couldn't be read. On one page it's the same
+// read its other prices came from. A route handler reads anew each time it
+// asks, so there the flag goes with these figures alone. `unread` names the
+// one that couldn't be.
+export async function getPrices(): Promise<{ services: ServiceCategory[]; settings: SiteSettings; unread?: StudioKind }> {
+  const [catalog, settings] = await Promise.all([readServices(), readSettings()]);
+  const unread = catalog.unread ? "serviceCategory" : settings.unread ? "siteSettings" : undefined;
+  return { services: catalog.value, settings: settings.value, unread };
+}
+
+// The same for a record that copies a price or a package: StudioUnread when
+// either is only the code's.
+export async function getPricesToKeep(): Promise<{ services: ServiceCategory[]; settings: SiteSettings }> {
+  const { services, settings, unread } = await getPrices();
+  if (unread) throw new StudioUnread(unread);
+  return { services, settings };
+}
 
 export const getVisibleServices = cache(
   async (): Promise<ServiceCategory[]> => {
@@ -277,16 +210,19 @@ export async function getAnyService(
  * in src/lib/types.ts — that's why the locked-set Studio config blocks
  * create/delete for this doc type.
  */
-export const getUmbrellas = cacheSanityFetch<UmbrellaGroup[]>(async () => {
-  const remote = await getUmbrellasFromSanity();
-  return remote && remote.length > 0 ? remote : null;
-}, UMBRELLAS);
+const readUmbrellas = fromStudio<UmbrellaGroup[]>(
+  "categoryUmbrella",
+  async () => {
+    const remote = await getUmbrellasFromSanity();
+    return remote?.length ? remote : null;
+  },
+  UMBRELLAS,
+);
 
-/**
- * Services grouped by umbrella — drives the /services index and the
- * nav megamenu (server-rendered consumers). Client consumers use
- * `servicesByUmbrellaFallback()` below.
- */
+export const getUmbrellas = async (): Promise<UmbrellaGroup[]> => (await readUmbrellas()).value;
+
+// Services grouped by umbrella, for the /services index. The menu takes the
+// code's own (`serviceGroups` in catalog.ts).
 export const getServicesByUmbrella = cache(async () => {
   const [umbrellas, visible] = await Promise.all([
     getUmbrellas(),
@@ -310,18 +246,8 @@ export const getServicesByUmbrella = cache(async () => {
 // merged — a slug uses one or the other — so uploading in Studio
 // supersedes the manifest for that slug with no syncing.
 //
-// Same dual role as services:
-//   1. **Fallback** — every server consumer calls `getPortfolios()` /
-//      `getPortfolio(slug)` / `getPortfoliosByUmbrella()` below. Sanity-
-//      backed when configured, hard-coded `portfoliosFallback` otherwise.
-//      All-or-nothing: if Sanity returns any docs, trust the list
-//      wholesale.
-//   2. **Seed source** — `scripts/seed-sanity.ts` reads `portfoliosFallback`
-//      directly and upserts at `_id: "portfolio-<slug>"`.
-//
-// Client components (Nav megamenu) use the sync `portfoliosByUmbrellaFallback()`
-// export. Same staleness tradeoff as services — editor changes become
-// visible to client UI at the next deploy.
+// If Studio returns any portfolios they're the whole list; the code's own
+// (`portfolios` in catalog.ts) stand in otherwise.
 // ---------------------------------------------------------------------------
 
 // Map one Studio-uploaded Sanity image asset (dereferenced url + metadata) to
@@ -394,83 +320,37 @@ function withFilms({ videos, ...portfolio }: PortfolioMetadata): ResolvedPortfol
 //   3. The entry's own placeholder coverImage / empty gallery.
 // The two image sources are never merged: a slug uses one or the other, so
 // uploading in Studio supersedes the manifest for that slug with no syncing.
-// Shared between the sync fallback and the async getter. A future
-// Blob+Supabase uploader slots in as branch 0 here with no consumer changes.
-function spliceManifest(
-  entries: Array<ResolvedPortfolio | PortfolioCategory>,
-): PortfolioCategory[] {
-  return entries.map((entry) => {
-    const images = "images" in entry ? entry.images : [];
-    // Pull the raw Sanity `gallery` + `cover` off (Sanity entries only); they're
-    // resolved below and aren't part of `PortfolioCategory`.
-    const { gallery, cover, ...rest } = entry as ResolvedPortfolio;
-    const base: PortfolioCategory = { ...rest, images };
-
-    // A hand-picked Studio cover wins for the card/teaser thumbnail; otherwise
-    // the first resolved gallery image is the cover. The category title is the
-    // alt fallback for any photo whose alt was left blank in Studio.
-    const pickedCover = toSiteImage(cover, base.title);
-
-    // 1. Studio gallery wins when it has any usable images.
-    const sanityImages = galleryToImages(gallery, base.title);
-    if (sanityImages.length > 0) {
-      const coverPhoto = pickedCover ?? sanityImages[0];
-      return {
-        ...base,
-        coverPhoto,
-        coverImage: coverPhoto.src,
-        images: sanityImages,
-      };
-    }
-
-    // 2. Lightroom manifest.
-    const m = portfolioManifest[base.slug];
-    if (m) {
-      const coverPhoto = pickedCover ?? m.images[0];
-      return {
-        ...base,
-        coverPhoto,
-        coverImage: coverPhoto?.src ?? m.coverImage,
-        images: m.images,
-      };
-    }
-
-    // 3. Placeholder / empty — a hand-picked cover can still light up cards.
-    return pickedCover
-      ? { ...base, coverPhoto: pickedCover, coverImage: pickedCover.src }
-      : base;
-  });
+function withPhotos({ gallery, cover, ...rest }: ResolvedPortfolio): PortfolioCategory {
+  const base: PortfolioCategory = { ...rest, images: [] };
+  // A hand-picked Studio cover wins for the card/teaser thumbnail; otherwise
+  // the first gallery photo is the cover. The category title is the alt
+  // fallback for any photo whose alt was left blank in Studio.
+  const pickedCover = toSiteImage(cover, base.title);
+  const images = galleryToImages(gallery, base.title);
+  if (!images.length) return withManifest(base, pickedCover);
+  const coverPhoto = pickedCover ?? images[0];
+  return { ...base, coverPhoto, coverImage: coverPhoto.src, images };
 }
 
-// Sync fallback — used for the seed-data comparison, for the client-
-// facing Nav megamenu, and for anywhere a server component wants the
-// hard-coded list without touching Sanity.
-export const portfolios: PortfolioCategory[] = spliceManifest(portfoliosFallback);
-export const visiblePortfolios = portfolios.filter((p) => !p.hidden);
-
 // All-or-nothing merge policy, same as services. Dropped entries: those
-// with broken umbrella references or missing slugs. Films are resolved, and
-// the manifest spliced in, after normalization so the returned shape always
-// satisfies `PortfolioCategory`.
+// with broken umbrella references or missing slugs.
 function normalizeRemotePortfolios(
   remote: PortfolioMetadata[] | null,
 ): PortfolioCategory[] | null {
-  if (!remote || remote.length === 0) return null;
+  if (!remote?.length) return null;
   const valid = remote.filter((p) => !!p.umbrella && !!p.slug);
-  if (valid.length === 0) return null;
-  return spliceManifest(valid.map(withFilms));
+  if (!valid.length) throw new Error("No portfolio in Studio has a slug and an umbrella.");
+  return valid.map((p) => withPhotos(withFilms(p)));
 }
 
-/**
- * Resolve the full portfolio catalog (including hidden entries). Sanity-
- * backed metadata with the Lightroom manifest spliced in; falls back to
- * the hard-coded `portfoliosFallback` array on Sanity outage / missing
- * env.
- */
-export const getPortfolios = cacheSanityFetch<PortfolioCategory[]>(async () => {
-  const remote = await getPortfoliosFromSanity();
-  return normalizeRemotePortfolios(remote);
-}, portfolios);
+const readPortfolios = fromStudio<PortfolioCategory[]>(
+  "portfolioCategory",
+  async () => normalizeRemotePortfolios(await getPortfoliosFromSanity()),
+  portfolios,
+);
+
+// Every portfolio, hidden ones included.
+export const getPortfolios = async (): Promise<PortfolioCategory[]> => (await readPortfolios()).value;
 
 export const getVisiblePortfolios = cache(
   async (): Promise<PortfolioCategory[]> => {
@@ -490,11 +370,8 @@ export async function getPortfolio(
   return visible.find((p) => p.slug === slug);
 }
 
-/**
- * Portfolios grouped by umbrella — drives the /portfolio index and the
- * nav megamenu (server-rendered consumers). Client consumers use
- * `portfoliosByUmbrellaFallback()` below.
- */
+// Portfolios grouped by umbrella, for the /portfolio index. The menu takes the
+// code's own (`portfolioGroups` in catalog.ts).
 export const getPortfoliosByUmbrella = cache(async () => {
   const [umbrellas, visible] = await Promise.all([
     getUmbrellas(),
@@ -534,8 +411,6 @@ export const getPortfoliosByUmbrella = cache(async () => {
 // portfolios. Image binaries never round-trip through Sanity.
 // ---------------------------------------------------------------------------
 
-export { aboutPageFallback };
-
 // Per-field merge: remote Sanity values overlay the fallback, but a
 // missing or null remote `bio` collapses to the hard-coded paragraphs
 // rather than rendering an empty block. The raw Studio image fields
@@ -573,68 +448,24 @@ function resolveAboutImages(base: AboutPage, remote?: AboutPageRemote): AboutPag
   return { ...base, photos, headshotPhoto };
 }
 
-/**
- * Resolve the about-page content. Sanity-backed (merged per-field on top
- * of `aboutPageFallback`, with Studio images resolved) when Sanity is
- * configured and reachable; falls back to the hard-coded values otherwise.
- *
- * Wrapped via `cacheSanityFetch` so `generateMetadata` and the page body
- * share one fetch per request. Next's revalidate + `aboutPage` cache tag +
- * webhook-driven invalidation handle cross-request freshness.
- */
-export const getAboutPage = cacheSanityFetch<AboutPage>(async () => {
-  const remote = await getAboutPageFromSanity();
-  const base = remote ? mergeAboutWithFallback(remote) : aboutPageFallback;
-  return resolveAboutImages(base, remote ?? undefined);
-}, resolveAboutImages(aboutPageFallback));
+const readAboutPage = fromStudio<AboutPage>(
+  "aboutPage",
+  async () => {
+    const remote = await getAboutPageFromSanity();
+    return remote && resolveAboutImages(mergeAboutWithFallback(remote), remote);
+  },
+  resolveAboutImages(aboutPageFallback),
+);
+
+export const getAboutPage = async (): Promise<AboutPage> => (await readAboutPage()).value;
 
 // ---------------------------------------------------------------------------
 // Featured journal post (home-page surfacing)
 //
-// Unlike every other getter in this file, there is NO hard-coded fallback:
-// if Sanity is unreachable or no post is flagged `featured`, the getter
-// returns `null` and the home page silently skips the section. That's
-// deliberate — the featured slot is editorially curated; showing a random
-// "fallback post" would defeat the point, and showing a stale hard-coded
-// one would require a code deploy to rotate. Silence is the right default.
-//
-// The generic `T` binds to `JournalPostCard | null`, so `cacheSanityFetch`'s
-// "nullish → fallback" branch simply returns `null` again. `/` is in the
-// webhook's `pathsForType("journalPost")` so a publish busts the edge
-// cache immediately (see src/app/api/sanity-webhook/route.tsx).
+// The one Studio read here with nothing of the code's behind it: with no post
+// flagged `featured`, the home page leaves the section out.
 // ---------------------------------------------------------------------------
-export const getFeaturedPost = cacheSanityFetch<JournalPostCard | null>(
-  async () => getFeaturedPostFromSanity(),
-  null,
-);
 
-/**
- * Sync services-grouped-by-umbrella for CLIENT components (Nav megamenu).
- * Uses the hard-coded `UMBRELLAS` + `visibleServices` arrays. Server
- * components should call the async `getServicesByUmbrella()` instead so
- * Sanity edits flow through without a redeploy.
- *
- * Client bundles can't `await` async content getters, so this helper
- * accepts the "edit-catalog → redeploy-to-update-nav" cadence for
- * client-side UI — matching the pattern used by `siteSettingsFallback`.
- */
-export function servicesByUmbrellaFallback() {
-  return UMBRELLAS.map((u) => ({
-    ...u,
-    items: visibleServices.filter((s) => s.umbrella === u.id),
-  }));
-}
+const readFeaturedPost = fromStudio<JournalPostCard | null>("journalPost", getFeaturedPostFromSanity, null);
 
-/**
- * Sync portfolios-grouped-by-umbrella for CLIENT components (Nav
- * megamenu). Same shape as `servicesByUmbrellaFallback()`, same
- * staleness tradeoff — editor changes flow in at the next deploy
- * rather than within the 60s revalidate window. Server components
- * should call the async `getPortfoliosByUmbrella()` instead.
- */
-export function portfoliosByUmbrellaFallback() {
-  return UMBRELLAS.map((u) => ({
-    ...u,
-    items: visiblePortfolios.filter((p) => p.umbrella === u.id),
-  }));
-}
+export const getFeaturedPost = async (): Promise<JournalPostCard | null> => (await readFeaturedPost()).value;

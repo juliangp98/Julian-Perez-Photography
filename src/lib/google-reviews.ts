@@ -6,12 +6,12 @@
 //
 // Cached for 24h via Next's fetch cache so the site hits Google at most
 // once per day per region. Next keeps only a good answer, so a failing call
-// is made again with every page, and reported once a day (report-daily.ts).
+// is made again with every page, and reported once a day (report-rarely.ts).
 
 // Note: this module is server-only by virtue of reading non-public env
 // vars and being imported only from async server components.
 
-import { reportDaily } from "./report-daily";
+import { reportDaily } from "./report-rarely";
 
 export type GoogleReview = {
   author: string;
@@ -32,8 +32,8 @@ export type GoogleReviewsPayload = {
 
 // The status, when Google answered, and never the key, which travels in a
 // header.
-function reportFailure(failure: { extra?: { status: number }; cause?: unknown }) {
-  reportDaily("Google's reviews couldn't be read", { tags: { route: "google-reviews", stage: "fetch" }, ...failure });
+async function reportFailure(failure: { extra?: { status: number }; cause?: unknown }) {
+  await reportDaily("Google's reviews couldn't be read", { tags: { route: "google-reviews", stage: "fetch" }, ...failure });
 }
 
 const EMPTY: GoogleReviewsPayload = {
@@ -81,7 +81,7 @@ export async function fetchGoogleReviews(): Promise<GoogleReviewsPayload> {
       },
     );
     if (!res.ok) {
-      reportFailure({ extra: { status: res.status } });
+      await reportFailure({ extra: { status: res.status } });
       return EMPTY;
     }
     const data = (await res.json()) as PlacesApiResponse;
@@ -106,7 +106,7 @@ export async function fetchGoogleReviews(): Promise<GoogleReviewsPayload> {
       businessName: data.displayName?.text ?? null,
     };
   } catch (err) {
-    reportFailure({ cause: err });
+    await reportFailure({ cause: err });
     return EMPTY;
   }
 }

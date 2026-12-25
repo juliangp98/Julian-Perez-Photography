@@ -3,8 +3,8 @@
 // regenerate after exporting fresh JPEGs from Lightroom Classic.
 //
 // Maps each portfolio slug to the cover image and full gallery list,
-// derived from files copied into public/portfolio/<slug>/. content.ts
-// merges this map onto the static portfolio metadata so adding or
+// derived from files copied into public/portfolio/<slug>/. catalog.ts and
+// content.ts lay this map over the portfolios' own details, so adding or
 // removing images is a single command instead of a manual edit.
 
 export type PortfolioManifestEntry = {

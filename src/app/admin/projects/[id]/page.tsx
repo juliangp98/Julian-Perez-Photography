@@ -76,7 +76,7 @@ import { paperLinks } from "@/lib/email/money-tokens";
 import { emailedDeliveries } from "@/lib/deliveries";
 import { heldUntil, planSendEffects, sendEffectsBooking, type SendEffectsPlan } from "@/lib/email/send-effects";
 import { getBundles } from "@/lib/bundle-catalog";
-import { getAnyService, getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
+import { getAnyService, getPrices, getServices, getSiteSettings, getVisiblePortfolios } from "@/lib/content";
 import { studioAddresses } from "@/lib/email/email-helpers";
 import { sampleGalleryFor, serviceTitle } from "@/lib/services-data";
 import { planningCallFor, projectLink, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
@@ -133,6 +133,7 @@ import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mai
 import { triageSteer } from "@/lib/triage";
 import { fromPartner, isCurrent, replyTarget } from "@/lib/ai/project-context";
 import { addressOf, logAddress } from "@/lib/email/inbound";
+import { STUDIO_UNREAD } from "@/lib/studio-unread";
 
 export const metadata: Metadata = {
   title: "Project · Admin",
@@ -219,6 +220,9 @@ export default async function AdminProjectDetailPage({
   // says which sessions move with this one.
   const today = studioToday();
   const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
+  // Studio couldn't be read, so any price below is the code's: said where one
+  // is shown to be sent, and none is offered to copy.
+  const oldPrices = !!(await getPrices()).unread;
   // The project's service, at the prices the project began under.
   const catalogService = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
   const service = record && catalogService && pricesFor(catalogService, record.createdAt);
@@ -573,7 +577,8 @@ export default async function AdminProjectDetailPage({
           })),
           paperwork: {
             money: money ?? { payments: [] },
-            ...(contract ? { contract } : {}),
+            // The contract copies what each session costs and includes.
+            ...(contract ? { contract: oldPrices ? { line: STUDIO_UNREAD.noContract } : contract } : {}),
             welcomeNext: !!paper?.contract && !paper.confirmed,
             packages: [...new Set([...packagesOf(view.sessions), ...fitting.map((b) => b.name)])],
             method: record.paymentMethod ?? "",
@@ -866,6 +871,7 @@ export default async function AdminProjectDetailPage({
                       sendPlans={sendPlans}
                       date={date}
                       reminderNote={reminderNote}
+                      oldPrices={oldPrices}
                       aiEnabled={ai}
                       threadSubject={currentSubject}
                       clientFirst={first}
@@ -1033,10 +1039,17 @@ export default async function AdminProjectDetailPage({
                 </RailCard>
 
                 <RailCard title="Add-ons">
+                  {/* One picked from the list is copied with its price, so
+                      only Studio's own are offered. */}
+                  {oldPrices && <p className="mb-3 text-xs text-muted">{STUDIO_UNREAD.noAddOns}</p>}
                   <AdminAddOns
                     projectId={record.id}
                     addOns={record.addOns ?? []}
-                    offered={(service?.addOns ?? []).map((a) => ({ name: a.name, price: a.price, priceYear: a.priceYear }))}
+                    offered={(oldPrices ? [] : (service?.addOns ?? [])).map((a) => ({
+                      name: a.name,
+                      price: a.price,
+                      priceYear: a.priceYear,
+                    }))}
                   />
                 </RailCard>
 

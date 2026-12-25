@@ -1899,6 +1899,51 @@ test.describe("with the test store", () => {
     await expect(panel.getByRole("alert")).toHaveCount(0);
   });
 
+  test("a draft written while Studio couldn't be read says its prices may be old for as long as it's kept", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const p = await newProject(request, "Draft old prices");
+    await seedSummary(p.id);
+    let oldPrices = true;
+    await page.route("**/api/admin/draft-email", (route) =>
+      route.fulfill({
+        json: { ok: true, drafted: true, subject: "Hello", body: "PRICED-DRAFT", bodyHtml: "<p>PRICED-DRAFT</p>", ...(oldPrices ? { oldPrices } : {}) },
+      }),
+    );
+    await page.goto(`/admin/projects/${p.id}?tab=messages`);
+    await openComposeBar(page);
+    const panel = page.locator("#compose");
+    const warning = panel.getByText("Studio didn't answer, so prices here may be out of date.");
+    const draftWithAi = panel.getByRole("button", { name: "Draft with AI" });
+    await expect(warning).toHaveCount(0);
+    await panel.getByLabel("Extra instructions for the AI draft").fill("say hello");
+    await draftWithAi.click();
+    await expect(warning).toBeVisible();
+
+    // Another template's text has no such prices, and the draft kept behind it
+    // still does.
+    const picker = panel.getByRole("combobox", { name: "Email template" });
+    await picker.selectOption("inquiry-reply");
+    await expect(warning).toHaveCount(0);
+    await picker.selectOption("");
+    await expect.poll(async () => richText(await editor(panel, "Email body"))).toBe("PRICED-DRAFT");
+    await expect(warning).toBeVisible();
+
+    // The same after the panel was left.
+    const tabs = page.getByRole("navigation", { name: "Project" });
+    await tabs.getByRole("link", { name: "Details", exact: true }).click();
+    await expect(panel).toHaveCount(0);
+    await tabs.getByRole("link", { name: "Messages", exact: true }).click();
+    await openComposeBar(page);
+    await expect(warning).toBeVisible();
+
+    // A new draft, from Studio's prices, has none of it.
+    oldPrices = false;
+    await draftWithAi.click();
+    await expect(warning).toHaveCount(0);
+  });
+
   test("a send whose answer never came says it may have gone, and sent again as it is goes once, after the panel was left too", async ({
     adminRequest: request,
     adminPage: page,

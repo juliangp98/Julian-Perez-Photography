@@ -20,6 +20,8 @@ export type ComposeDraftState = {
   sendKey: string;
   // The text began as an AI draft (edited since or not).
   aiDrafted?: boolean;
+  // It was filled or drafted from the code's prices, with Studio not read.
+  oldPrices?: boolean;
   // The New subject switch: on, it goes under the typed subject and starts a
   // new conversation; off, as "Re: <thread subject>" when the thread has one.
   newSubject?: boolean;

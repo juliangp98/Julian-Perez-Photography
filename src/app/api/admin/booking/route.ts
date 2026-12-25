@@ -45,7 +45,7 @@ import { apiError, defineRoute } from "@/lib/api-route";
 import { addNote, getClientFull, listBookingMembers } from "@/lib/clients";
 import { CLIENT_STATUS_FLOW, type ClientStatus } from "@/lib/client-status";
 import { getBundles } from "@/lib/bundle-catalog";
-import { getAnyService } from "@/lib/content";
+import { getPricesToKeep } from "@/lib/content";
 import { lastSessionLine, termsClash } from "@/lib/booking-money";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
 import {
@@ -87,6 +87,7 @@ import { formatDollars, parseDollars } from "@/lib/money";
 import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
 import { isStoredFileLink } from "@/lib/uploads";
 import { webUrl } from "@/lib/web-url";
+import { STUDIO_UNREAD, isStudioUnread } from "@/lib/studio-unread";
 
 const ROUTE = "admin/booking";
 
@@ -218,6 +219,14 @@ async function note(projectId: string, text: string): Promise<void> {
   }
 }
 
+// What Studio has for a record to copy, or null when it couldn't be read, in
+// which case nothing is written.
+const orStudioUnread = <T>(read: Promise<T>): Promise<T | null> =>
+  read.catch((err: unknown) => {
+    if (isStudioUnread(err)) return null;
+    throw err;
+  });
+
 export const POST = defineRoute({
   route: ROUTE,
   auth: "admin",
@@ -244,7 +253,9 @@ export const POST = defineRoute({
         if (await getBooking(record.bundleId, ROUTE)) return apiError(409, BOOKING_REFUSAL.inBooking);
         const first = startRefusal(record);
         if (first) return apiError(422, first);
-        const { offered, missing } = await getBundles(record.createdAt);
+        const catalog = await orStudioUnread(getBundles(record.createdAt, { toKeep: true }));
+        if (!catalog) return apiError(503, STUDIO_UNREAD.nothingSaved);
+        const { offered, missing } = catalog;
         const out = missing.find((b) => b.id === data.bundle);
         if (out) return apiError(422, missingBundleLine(out));
         const bundle = offered.find((b) => b.id === data.bundle);
@@ -268,7 +279,9 @@ export const POST = defineRoute({
         let view = await bookingOf(record, ROUTE);
         const name = data.label?.trim() ?? "";
         if (!view && !name) return apiError(400, "Invalid request.");
-        const service = await getAnyService(data.serviceType);
+        const prices = await orStudioUnread(getPricesToKeep());
+        if (!prices) return apiError(503, STUDIO_UNREAD.nothingSaved);
+        const service = prices.services.find((s) => s.slug === data.serviceType);
         if (!service) return apiError(422, BOOKING_REFUSAL.pickService);
         const { pkg } = data;
         if (pkg.kind === "own" && !service.packages.some((p) => p.name === pkg.name)) {

@@ -6,9 +6,9 @@
 // the API validator all derive from this file — no other edits required.
 
 import type { Package, ServiceSlug } from "./types";
-import { services } from "./content";
 import { earlierPrices, keepsEarlierPrices } from "./price-history";
 import { firstName } from "./project-name";
+import { services } from "./services-data";
 import { QUESTIONNAIRE_UPLOAD_PREFIX, isProjectFile } from "./uploads";
 
 // ----------------------------------------------------------------------------

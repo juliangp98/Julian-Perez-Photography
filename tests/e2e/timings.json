@@ -323,7 +323,7 @@
     "seconds": 0,
     "tests": 8
   },
-  "report-daily.spec.ts": {
+  "report-rarely.spec.ts": {
     "seconds": 0,
     "tests": 2
   },

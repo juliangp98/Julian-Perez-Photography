@@ -31,8 +31,8 @@ export default async function HomePage() {
   // Settings + services + portfolios + featured post fetched in parallel
   // — all four are React-cached so the layout / Footer / GoogleReviews
   // components re-use the same resolved promises without re-hitting
-  // Sanity. Featured post can be null (no post flagged, or Sanity
-  // unreachable) — the section is then silently skipped.
+  // Sanity. Featured post can be null (no post flagged), and the section is
+  // then left out.
   const [settings, services, portfolios, featuredPost] = await Promise.all([
     getSiteSettings(),
     getVisibleServices(),

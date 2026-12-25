@@ -12,10 +12,10 @@ import { registerHooks } from "node:module";
 import type { upsertClientFromInquiry } from "../../../src/lib/clients";
 import type { FormOpening } from "../../../src/lib/form-key";
 import type { Answers } from "../../../src/lib/questionnaire-merge";
+import { chosen, matches, reply, type Row } from "./store-rows";
 
 type InquiryInput = Parameters<typeof upsertClientFromInquiry>[0];
 
-type Row = Record<string, unknown>;
 type Trust = { keyFor?: string; sessionEmail?: string };
 export type Step =
   | { form: "inquiry"; input: Row; bundle?: string }
@@ -90,30 +90,6 @@ export type LandForms = {
   submits: Step[];
 };
 
-// The parts of a read's filters these captures use.
-function matches(row: Row, params: URLSearchParams): boolean {
-  for (const [column, filter] of params) {
-    const value = row[column] ?? null;
-    if (filter.startsWith("eq.") && String(value) !== filter.slice(3)) return false;
-    if (filter === "is.null" && value !== null) return false;
-    // A fill's guard: a project with no answers.
-    if (column === "or" && filter.includes("questionnaire_snapshot") && row.questionnaire_snapshot) return false;
-    if (filter.startsWith("in.(") && !filter.slice(4, -1).split(",").includes(String(value))) return false;
-  }
-  return true;
-}
-
-// A row under the names its `select` gives the columns.
-function chosen(row: Row, select: string | null): Row {
-  if (!select) return row;
-  return Object.fromEntries(
-    select.split(",").map((part) => {
-      const [name, column = name] = part.trim().split(":");
-      return [name, row[column] ?? null];
-    }),
-  );
-}
-
 async function main() {
   // The package only Next resolves; there, it keeps a module off the client.
   registerHooks({
@@ -137,14 +113,6 @@ async function main() {
     bookings = [],
     submits,
   }: LandForms = JSON.parse(process.argv[2]);
-  const reply = (body: unknown, status = 200) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: {
-        "content-type": "application/json",
-        ...(Array.isArray(body) ? { "content-range": `0-${body.length}/${body.length}` } : {}),
-      },
-    });
   const down = () => reply({ code: "XX000", message: "down" }, 500);
   let left = failing;
   let unreadLeft = unread;

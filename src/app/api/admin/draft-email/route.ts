@@ -388,8 +388,10 @@ export const POST = defineRoute({
     const sessionIds = [
       ...new Set([record.id, ...thread.sessions, ...(read?.sessions ?? []), ...(view?.sessions.map((s) => s.id) ?? [])]),
     ];
+    let oldPrices = false;
     const [filled, settings, service, portfolios] = await Promise.all([
       emailTokens(record, origin, {
+        onOldPrices: () => (oldPrices = true),
         keyed: !data.cc,
         sent,
         booking: view,
@@ -760,6 +762,13 @@ export const POST = defineRoute({
     await keepDraft(record.id, clean.text).catch((err) =>
       Sentry.captureException(err, { tags: { route: ROUTE, stage: "keep-draft" }, level: "warning" }),
     );
-    return { ok: true, drafted: true, subject, body: clean.text, bodyHtml: clean.html };
+    return {
+      ok: true,
+      drafted: true,
+      subject,
+      body: clean.text,
+      bodyHtml: clean.html,
+      ...(oldPrices ? { oldPrices } : {}),
+    };
   },
 });
