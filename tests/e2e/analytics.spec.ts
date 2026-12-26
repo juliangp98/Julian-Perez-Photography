@@ -2,6 +2,7 @@ import { test as plainTest, type Locator, type Page, type Request } from "@playw
 import { test, expect, hasTestStore, productionBuild } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
 import { newProject } from "./support/test-store";
+import { gaSwitch } from "../../src/lib/recording";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 
 // What the site's analytics and monitoring record, seen from the browser
@@ -10,12 +11,15 @@ import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 // form pages without a key or prefill: each counted path sends one page_view,
 // whose addresses keep the origin and path plus campaign tags, and never name
 // a private page. A page that isn't counted always arrives as a full load,
-// where gtag.js never loads. Google's analytics hosts don't resolve in the
-// suite's Chromium (playwright.config.ts), so nothing reaches GA: the page's
-// own window.dataLayer holds what gtag.js would have been told, and counts are
-// read from it after each step with expect.poll. Also the report-only CSP's
-// report-uri, and, on the production build, that the suite's browser sends
-// nothing to Sentry and that its bundle carries no Session Replay.
+// where gtag.js never loads. On one that is, gtag.js comes after its queue: once
+// the page is quiet, at its first use or after 4 seconds, whichever is first,
+// at once from an ad, and never on the way into a private page. Google's
+// analytics hosts don't resolve in the suite's Chromium (playwright.config.ts),
+// so nothing reaches GA: the page's own window.dataLayer holds what gtag.js
+// would have been told, and counts are read from it after each step with
+// expect.poll, while a request for gtag.js shows it was asked for. Also the
+// report-only CSP's report-uri, and, on the production build, that the suite's
+// browser sends nothing to Sentry and that its bundle carries no Session Replay.
 
 const GA4_ID = siteSettingsFallback.analytics.ga4Id;
 
@@ -256,6 +260,244 @@ test.describe("GA4", () => {
       ]);
       expect(JSON.stringify(await gaQueue(page))).not.toContain("/portal");
     });
+  });
+});
+
+// ── When gtag.js is asked for ──
+
+type HeldPage = Window & { heldTimers?: (() => void)[] };
+
+// Holds what would bring gtag.js by itself: the page's `load`, by a picture that
+// isn't answered, and the 4 second timer, kept in a list. No test may race the
+// real 4 seconds, since a slow runner can take that long between two lines, and
+// "not yet" would then fail on a good page. Nothing else on a public page or the
+// portal's sign-in asks for 4000 ms. Called before the first goto.
+//
+// A test lets `load` go only where it needs the page to finish: let go as the
+// test ends, the picture would be answered on a closed page.
+async function holdPage(page: Page, { timer = true } = {}) {
+  let letGo: () => void = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route("**/e2e-held.png", async (route) => {
+    await held;
+    await route.fulfill({ status: 204 });
+  });
+  await page.addInitScript((timer) => {
+    new Image().src = "/e2e-held.png";
+    if (!timer) return;
+    const timers: (() => void)[] = ((window as HeldPage).heldTimers = []);
+    const setNow = window.setTimeout.bind(window);
+    window.setTimeout = ((run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms !== 4_000) return setNow(run, ms, ...args);
+      timers.push(() => run(...args));
+      return 0;
+    }) as typeof window.setTimeout;
+  }, timer);
+  return {
+    // For this document and any later one.
+    letGo,
+    timersHeld: () => page.evaluate(() => (window as HeldPage).heldTimers!.length),
+    // Runs out the 4 seconds, and a task more, in which the script is added.
+    runTimers: () =>
+      page.evaluate(async () => {
+        for (const run of (window as HeldPage).heldTimers!.splice(0)) run();
+        await new Promise((done) => setTimeout(done));
+      }),
+  };
+}
+
+// A counted page whose `load` is held, once its page_view is queued.
+async function openHeld(page: Page, path: string) {
+  await page.goto(path, { waitUntil: "domcontentloaded" });
+  await expect.poll(async () => (await pageViews(page)).length).toBe(1);
+  // Else nothing is held, and "not yet" would prove nothing.
+  expect(await page.evaluate(() => document.readyState)).toBe("interactive");
+}
+
+// Holds every full load of a page until the function it gives back is called.
+// Its data for a soft navigation goes through.
+async function holdDocument(page: Page, path: string): Promise<() => void> {
+  let letGo: () => void = () => {};
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().isNavigationRequest()) await held;
+      await route.continue();
+    },
+  );
+  return letGo;
+}
+
+// What the page finds once it has reached `path`: its gtag.js tags, how many held
+// waits it then runs out, and its tags after. Asked for before the move, and told
+// by the page itself: with a full load on its way, here the reload a private page
+// starts with, its scripts still run but the browser answers no question.
+async function onReaching(page: Page, path: string) {
+  type Found = { tags: number; waits: number; after: number };
+  let tell: (found: Found) => void = () => {};
+  const told = new Promise<Found>((resolve) => (tell = resolve));
+  await page.exposeFunction("tellFound", (found: Found) => tell(found));
+  await page.evaluate((path) => {
+    const task = () => new Promise((done) => setTimeout(done));
+    const count = () => document.querySelectorAll('script[src*="googletagmanager.com"]').length;
+    const look = setInterval(async () => {
+      if (location.pathname !== path) return;
+      clearInterval(look);
+      await task();
+      const tags = count();
+      const waits = (window as HeldPage).heldTimers!.splice(0);
+      for (const run of waits) run();
+      await task();
+      (window as unknown as { tellFound(found: Found): void }).tellFound({ tags, waits: waits.length, after: count() });
+    }, 50);
+  }, path);
+  return () => told;
+}
+
+// How many gtag.js tags the page holds, a task later, since that's when a press
+// adds one. Read from the page, as its request is heard of later still.
+const gtagTags = (page: Page) =>
+  page.evaluate(async () => {
+    await new Promise((done) => setTimeout(done));
+    return document.querySelectorAll('script[src*="googletagmanager.com"]').length;
+  });
+
+test.describe("when gtag.js is asked for", () => {
+  for (const [browser, idle] of [
+    ["", true],
+    [", in a browser with no idle callback", false],
+  ] as const) {
+    test(`the page_view is queued at once, and the script comes once the page is quiet${browser}`, async ({ page }) => {
+      const requests = watchRequests(page);
+      if (!idle) await page.addInitScript(() => void Reflect.set(window, "requestIdleCallback", undefined));
+      const { letGo, timersHeld } = await holdPage(page);
+      await openHeld(page, "/");
+      expect((await gaQueue(page))!.map((c) => c[0])).toEqual(["js", "set", "config", "set", "event"]);
+      expect(await timersHeld()).toBe(1);
+      expect(await gtagTags(page)).toBe(0);
+      expect(toGoogle(requests)).toEqual([]);
+
+      letGo();
+      await expect.poll(() => toGoogle(requests).length).toBe(1);
+    });
+  }
+
+  test("a page that never finishes loading waits 4 seconds at the longest", async ({ page }) => {
+    const requests = watchRequests(page);
+    await holdPage(page, { timer: false });
+    await openHeld(page, "/");
+    await expect.poll(() => toGoogle(requests).length, { timeout: 15_000 }).toBe(1);
+  });
+
+  const FIRST_USES: Record<string, (page: Page) => Promise<void>> = {
+    "a press": (page) => page.locator("h1").click(),
+    "a key": (page) => page.keyboard.press("Tab"),
+    "a turn of the wheel": (page) => page.mouse.wheel(0, 200),
+    // As a phone scrolls. This browser has no touch, so the event is made here.
+    "a finger moving": (page) =>
+      page.evaluate(() => void document.body.dispatchEvent(new Event("touchmove", { bubbles: true }))),
+  };
+  for (const [name, use] of Object.entries(FIRST_USES)) {
+    test(`${name} brings it before the page is quiet`, async ({ page }) => {
+      const requests = watchRequests(page);
+      await holdPage(page);
+      await openHeld(page, "/");
+      expect(await gtagTags(page)).toBe(0);
+      await use(page);
+      await expect.poll(() => toGoogle(requests).length).toBe(1);
+    });
+  }
+
+  for (const key of ["gclid", "fbclid"]) {
+    test(`a visit from an ad (${key}) gets it at once, and the queue never names the ad`, async ({ page }) => {
+      const requests = watchRequests(page);
+      await holdPage(page);
+      await openHeld(page, `/?${key}=x`);
+      await expect.poll(() => toGoogle(requests).length).toBe(1);
+      expect(JSON.stringify(await gaQueue(page))).not.toContain(key);
+    });
+  }
+
+  test("a first press that goes to a private page never brings it", async ({ page }) => {
+    const requests = watchRequests(page);
+    const { letGo } = await holdPage(page);
+    await openHeld(page, "/");
+    // Its reload is held, so the page the press was made on is still there.
+    const letPortalGo = await holdDocument(page, "/portal");
+    const found = await onReaching(page, "/portal");
+    // Else Playwright waits for the reload this press brings.
+    await footerLink(page, "/portal").click({ noWaitAfter: true });
+    expect(await found()).toEqual({ tags: 0, waits: 1, after: 0 });
+
+    // `load` is let go only once the new page is there, so the one waited for is its own.
+    const arrived = page.waitForEvent("domcontentloaded", { timeout: 60_000 });
+    letPortalGo();
+    await arrived;
+    const loaded = page.waitForEvent("load");
+    letGo();
+    await loaded;
+    await analyticsRan(page);
+    expect(
+      await page.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type),
+    ).toBe("reload");
+    expect(await gaQueue(page)).toBeNull();
+    expect(toGoogle(requests)).toEqual([]);
+  });
+
+  test("a wait that runs out on a private page brings nothing", async ({ page }) => {
+    const requests = watchRequests(page);
+    await holdPage(page);
+    await page.goto("/portal", { waitUntil: "domcontentloaded" });
+    // From here the page answers a press itself, so the next is a soft navigation.
+    await analyticsRan(page);
+    await follow(page, homeLink(page), "/");
+    await expect.poll(async () => (await pageViews(page)).length).toBe(1);
+    await holdDocument(page, "/portal");
+    const found = await onReaching(page, "/portal");
+    // By script, since a press or a key would end the wait itself.
+    await page.evaluate(() => history.back());
+    expect(await found()).toEqual({ tags: 0, waits: 1, after: 0 });
+    expect(toGoogle(requests)).toEqual([]);
+  });
+
+  // The two things that say a private page is next, each alone.
+  const LEAVING: Record<string, (page: Page, leaving: boolean) => Promise<void>> = {
+    "the off switch": (page, leaving) =>
+      page.evaluate(([key, on]) => void Reflect.set(window, key, on), [gaSwitch(GA4_ID!), leaving] as const),
+    // Past Next's own replaceState, which would move the page.
+    "a private address": (page, leaving) =>
+      page.evaluate(
+        (path) => History.prototype.replaceState.call(history, history.state, "", path),
+        leaving ? "/portal" : "/",
+      ),
+  };
+  for (const [name, set] of Object.entries(LEAVING)) {
+    test(`a wait refused by ${name} starts again on the next counted page`, async ({ page }) => {
+      const requests = watchRequests(page);
+      const { runTimers } = await holdPage(page);
+      await openHeld(page, "/");
+      await set(page, true);
+      await runTimers();
+      expect(await gtagTags(page)).toBe(0);
+      await set(page, false);
+
+      await follow(page, footerLink(page, "/portfolio"), "/portfolio");
+      await expect.poll(async () => (await pageViews(page)).length).toBe(2);
+      await runTimers();
+      await expect.poll(() => toGoogle(requests).length).toBe(1);
+    });
+  }
+
+  test("a visit of three counted pages brings one script", async ({ page }) => {
+    const requests = watchRequests(page);
+    await loadCounted(page, "/");
+    for (const [i, path] of ["/portfolio", "/about"].entries()) {
+      await follow(page, footerLink(page, path), path);
+      await expect.poll(async () => (await pageViews(page)).length).toBe(i + 2);
+    }
+    await expect.poll(() => toGoogle(requests).length).toBe(1);
+    expect(await gtagTags(page)).toBe(1);
   });
 });
 

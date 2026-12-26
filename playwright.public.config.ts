@@ -8,8 +8,9 @@ import { PHONE } from "./tests/e2e/support/phone";
 // The public pages with Studio on (npm run test:public): their layout,
 // accessibility, links and menu, what they draw from Studio, and the cards,
 // packages, films and viewers it fills, at a desktop's size and a phone's, with
-// the one page of the hub whose words depend on Studio. Studio is on or off for
-// a whole build, so these run apart from the suite, against a stand-in holding
+// the one page of the hub whose words depend on Studio, and what every page's
+// scripts weigh, the hub's and the portal's too. Studio is on or off for a
+// whole build, so these run apart from the suite, against a stand-in holding
 // made-up content (tests/e2e/public/support/studio.ts). They need no database
 // and never reach the suite's.
 //
