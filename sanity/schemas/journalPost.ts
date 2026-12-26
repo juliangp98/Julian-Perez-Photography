@@ -7,11 +7,13 @@
 // for accessibility — the rendering layer relies on this for <Image alt="…">.
 
 import { defineField, defineType } from "sanity";
+import { plainWords } from "./wording";
 
 export const journalPost = defineType({
   name: "journalPost",
   title: "Journal Post",
   type: "document",
+  validation: plainWords,
   fields: [
     defineField({
       name: "title",

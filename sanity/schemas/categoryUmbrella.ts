@@ -17,11 +17,13 @@
 // change so the `Umbrella` union in types.ts stays in sync.
 
 import { defineField, defineType } from "sanity";
+import { plainWords } from "./wording";
 
 export const categoryUmbrella = defineType({
   name: "categoryUmbrella",
   title: "Category Umbrella",
   type: "document",
+  validation: plainWords,
   fields: [
     defineField({
       name: "id",

@@ -18,6 +18,7 @@ import {
   studioPriceRefusal,
 } from "../../src/lib/bundles";
 import { monthYear } from "../../src/lib/field-format";
+import { plainWords } from "./wording";
 
 // Re-usable fieldset for the four Square booking links under `calls`.
 // Inlined rather than promoted to its own document because the tuple is
@@ -46,6 +47,7 @@ export const siteSettings = defineType({
   name: "siteSettings",
   title: "Site Settings",
   type: "document",
+  validation: plainWords,
   fields: [
     defineField({
       name: "siteName",

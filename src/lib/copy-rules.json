@@ -1,5 +1,5 @@
 {
-  "about": "Writing rules for anything a visitor or client reads. scripts/check-copy.mjs enforces them in npm run lint, and the AI drafting voice (src/lib/ai/ai-voice.ts) tells the model to avoid the same phrases, except in a client email the ones marked ownWords, which Julian writes himself.",
+  "about": "Writing rules for anything a visitor or client reads. scripts/check-copy.mjs enforces them in npm run lint, Studio warns by them as something is typed there (sanity/schemas/wording.ts), and the AI drafting voice (src/lib/ai/ai-voice.ts) tells the model to avoid the same phrases, except in a client email the ones marked ownWords, which Julian writes himself.",
   "banned": [
     {
       "phrase": "so excited",
