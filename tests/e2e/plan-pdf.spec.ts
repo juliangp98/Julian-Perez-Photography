@@ -126,7 +126,6 @@ test.describe("the answer rules", () => {
       slug: "portraiture",
       title: "E2E",
       intro: "",
-      audience: "",
       estimatedMinutes: 1,
       sections: [
         {

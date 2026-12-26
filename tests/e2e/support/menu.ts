@@ -17,5 +17,5 @@ export async function openPhoneMenu(page: Page) {
   await expect(async () => {
     if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 1_000 });
-  }).toPass();
+  }).toPass({ timeout: 15_000 });
 }

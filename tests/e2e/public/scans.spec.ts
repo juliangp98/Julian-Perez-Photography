@@ -10,8 +10,9 @@ import { chatOn, openChat } from "../support/chat";
 // scanned in tests/e2e/a11y.spec.ts.
 //
 // axe can't judge words over a photo or a gradient. It reports them as "can't
-// tell", which passes here, so the words on the home page's hero, a gallery's
-// tile and a film's still need looking at.
+// tell", which passes here, so the words on the home page's hero and on a
+// film's still need looking at. That a film's stand in front of their shade is
+// checked in films.spec.ts.
 
 // Somebody else's pages in a frame: the booking calendar and the galleries.
 const FRAMED = ["/book", "/client"];

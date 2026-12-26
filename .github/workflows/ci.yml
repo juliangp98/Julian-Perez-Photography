@@ -150,8 +150,9 @@ jobs:
   public:
     # The public pages with Studio on, read from a stand-in holding made-up
     # content (playwright.public.config.ts): their layout, accessibility and
-    # links, and the phone's menu. Studio is on or off for a whole build, so
-    # they have a build of their own. They use no database: the job is given no
+    # links, the phone's menu, and the cards, packages, films and viewers that
+    # Studio fills. Studio is on or off for a whole build, so they have a build
+    # of their own. They use no database: the job is given no
     # store keys, and waits for no other run.
     name: public pages
     needs: tested

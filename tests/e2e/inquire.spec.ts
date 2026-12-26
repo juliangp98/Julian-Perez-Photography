@@ -184,6 +184,40 @@ test("inquiry form: phone / budget / date auto-format and a bad email flags", as
   ).toBeVisible();
 });
 
+// Two edge colors in one class string go by the order Tailwind writes them in,
+// and the plain one wins, so a wrong box would look like any other.
+test("inquiry form: a wrong box has a red edge and keeps it while it's typed in", async ({ page }) => {
+  await page.goto("/inquire");
+  const email = page.getByLabel("Email");
+  const edge = (name: string) =>
+    page.evaluate((className) => {
+      const swatch = document.body.appendChild(document.createElement("p"));
+      swatch.className = className;
+      const { borderTopColor } = getComputedStyle(swatch);
+      swatch.remove();
+      return borderTopColor;
+    }, name);
+  const plain = await edge("border-field");
+  const wrong = await edge("border-danger");
+  await expect(email).toHaveCSS("border-top-color", plain);
+
+  // What's typed before the page runs its scripts isn't checked.
+  await expect(async () => {
+    await email.fill("not-an-email");
+    await email.blur();
+    await expect(email).toHaveAttribute("aria-invalid", "true", { timeout: 1_000 });
+  }).toPass();
+  await expect(email).toHaveCSS("border-top-color", wrong);
+  await email.focus();
+  await email.pressSequentially("@");
+  await expect(email).toHaveAttribute("aria-invalid", "true");
+  await expect(email).toHaveCSS("border-top-color", wrong);
+
+  await email.fill("e2e@example.com");
+  await email.blur();
+  await expect(email).toHaveCSS("border-top-color", plain);
+});
+
 // What the form keeps, says and sends when things don't go to plan. The
 // route's answers are made up in the browser: what the route itself does is
 // further down.

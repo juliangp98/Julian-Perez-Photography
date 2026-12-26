@@ -1,12 +1,10 @@
 import { test, expect } from "@playwright/test";
 
-// Smoke coverage for the portfolio gallery surfaces after photos became
-// Studio-uploadable. Galleries resolve from the first available source —
-// Sanity `gallery[]` → Lightroom manifest → placeholder (see the resolver in
-// src/lib/content.ts). The test env blanks Sanity, so these exercise the
-// manifest/fallback branch (empty-state OK); the Sanity-gallery branch and the
-// cover-thumbnail rendering are verified manually against the live dataset
-// (same constraint as the other Sanity-backed specs).
+// Smoke coverage for the portfolio pages with nothing in the galleries. A
+// gallery's photos come from Studio, else the Lightroom manifest (the resolver
+// in src/lib/content.ts), and this suite has neither, so every card is a plain
+// one. The cards with photos, and the rows they stand in, are in
+// public/session-cards.spec.ts, which has a stand-in Studio.
 
 test("portfolio index: renders collections with category cards", async ({
   page,
@@ -17,12 +15,16 @@ test("portfolio index: renders collections with category cards", async ({
     page.getByRole("heading", { name: "Collections", level: 1 }),
   ).toBeVisible();
 
-  // At least one category card links through to a detail page — guards the
-  // getPortfoliosByUmbrella → card render path (incl. the cover-thumbnail
-  // branch, which falls back to text-only when a gallery has no images).
-  await expect(
-    page.getByRole("link", { name: /Weddings/i }).first(),
-  ).toBeVisible();
+  // With no photos every card is plain, offers a gallery, and opens the page
+  // that says how to ask for one.
+  const main = page.getByRole("main");
+  const cards = main.getByRole("link").filter({ has: page.getByRole("heading", { level: 3 }) });
+  await expect(cards.filter({ has: page.getByRole("heading", { name: "Weddings", exact: true }) })).toHaveAttribute(
+    "href",
+    "/portfolio/weddings",
+  );
+  await expect(cards.filter({ hasNotText: "Ask for a full gallery →" })).toHaveCount(0);
+  await expect(main.locator("img")).toHaveCount(0);
 });
 
 test("portfolio detail: a photo gallery page renders", async ({ page }) => {

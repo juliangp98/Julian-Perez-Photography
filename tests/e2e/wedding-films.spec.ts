@@ -80,9 +80,7 @@ test("wedding-films portfolio: page renders", async ({ page }) => {
 
   // Page rendering is sufficient signal — the H1 only renders when
   // `getPortfolio("wedding-films")` resolves and the route doesn't
-  // 404. The grid/empty-state branch downstream is exercised by the
-  // VideoGallery's own component-level concerns; no need to assert
-  // both branches conditionally here.
+  // 404. The page has no films here; public/films.spec.ts draws it with some.
   await expect(
     page.getByRole("heading", { name: "Wedding Films", level: 1 }),
   ).toBeVisible();

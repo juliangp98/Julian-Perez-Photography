@@ -6,16 +6,17 @@ import ts from "typescript";
 
 // Keeps the UI kit the only source of its pieces, and other things written
 // once. A file scan, no browser: one dropdown control, buttons and chips drawn
-// only by the kit, small text and capitals only where they're listed, colors
-// only from the theme tokens, the retired patterns, routes and columns stay
-// gone, the site's
-// address and its reply-time promise live in one place, a stored file is
-// linked only through the file route, what the AI is told carries no em
+// only by the kit, small text and capitals only where they're listed, one look
+// for a page's title, a box's edge and a photo under the pointer, colors only
+// from the theme tokens, the retired patterns, routes and columns stay gone,
+// the site's address and its reply-time promise live in one place, a stored
+// file is linked only through the file route, what the AI is told carries no em
 // dashes, bookings are read and written in one module, controls post through
 // the one helper that words a failure, what the browser runs reaches neither
-// the server's own code nor more of the heavy pieces than it does today, and
-// writing goes through the one rich-text field, with Tiptap, the HTML libraries
-// and the server's mail code each kept where they belong.
+// the server's own code nor more of the heavy pieces than it does today, the
+// viewers and the editor load only when they're wanted, and writing goes
+// through the one rich-text field, with Tiptap, the HTML libraries and the
+// server's mail code each kept where they belong.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -178,7 +179,7 @@ const LOOK =
 test("a page places a kit piece and never redraws it", () => {
   expect(["mt-2", "-my-2.5", "fixed z-50 bottom-5 right-4 shadow-md", "wrap-break-word"].filter((c) => LOOK.test(c))).toEqual([]);
   expect(["bg-white", "mt-2 border", "sm:px-8", "hover:text-accent", "underline"].filter((c) => !LOOK.test(c))).toEqual([]);
-  const pieces = ["Button", "UploadButton", "BackLink", "Label", "Badge"];
+  const pieces = ["Button", "UploadButton", "BackLink", "Label", "Badge", "SessionCard"];
   const redrawn: string[] = [];
   let placed = 0;
   for (const { path } of files.filter((f) => f.path.endsWith(".tsx"))) {
@@ -249,12 +250,49 @@ test("no text is under 14px but the lines still listed", () => {
 test("capitals are only on the lines between groups and on Most popular", () => {
   // A small name over something is `Label`, in plain words.
   expect(tally((f) => f.code.match(/\buppercase\b/g)?.length ?? 0)).toEqual({
-    "src/app/portfolio/page.tsx": 1,
-    "src/app/questionnaire/page.tsx": 1,
-    "src/app/services/page.tsx": 1,
     "src/components/marketing/PackageCard.tsx": 1,
+    "src/components/ui/GroupDivider.tsx": 1,
     "src/lib/email/email-templates.tsx": 2,
   });
+});
+
+// A public page's title is PageHeader's. These draw their own: Home, a form and
+// the page with no stylesheet are laid out another way, and the rest take the
+// title's look by name (`pageTitle`).
+const OWN_TITLE = ["src/app/global-error.tsx", "src/app/page.tsx", "src/app/questionnaire/[service]/page.tsx"];
+const TITLE_BY_NAME = [
+  "src/app/error.tsx",
+  "src/app/journal/[slug]/not-found.tsx",
+  "src/app/journal/[slug]/page.tsx",
+  "src/app/not-found.tsx",
+];
+
+test("a public page's title is PageHeader's, or takes its look by name", () => {
+  // The hub and the portal have titles of their own size.
+  const outside = /^src\/(?:app|components)\/(?:admin|portal)\//;
+  const titles = tally((f) => (outside.test(f.path) ? 0 : (f.code.match(/<h1\b/g)?.length ?? 0)));
+  expect(titles).toEqual(
+    Object.fromEntries([...OWN_TITLE, ...TITLE_BY_NAME, "src/components/ui/PageHeader.tsx"].map((path) => [path, 1])),
+  );
+  for (const path of TITLE_BY_NAME) expect(fileAt(path).code, path).toMatch(/<h1 className=\{`[^`]*\$\{pageTitle\}/);
+});
+
+test("the edge of a box being typed in is written where a box is drawn", () => {
+  // Two edge colors in one string go by the order Tailwind writes them in, and
+  // a wrong box loses its red. The rest take `inputClass` or `controlClass`.
+  expect(files.filter((f) => /\bfocus(?:-within)?:border-/.test(f.code)).map((f) => f.path).sort()).toEqual([
+    "src/components/marketing/ConciergeChat.tsx",
+    "src/components/ui/fields/Field.tsx",
+    "src/components/ui/fields/RichTextField.tsx",
+  ]);
+});
+
+test("a photo grows one way under the pointer, and words stand on one in two places", () => {
+  expect(files.filter((f) => /\bscale-/.test(f.code)).map((f) => f.path)).toEqual(["src/components/ui/photo-look.ts"]);
+  expect(files.filter((f) => /<ImageScrim\b/.test(f.code)).map((f) => f.path).sort()).toEqual([
+    "src/app/page.tsx",
+    "src/components/marketing/FilmTile.tsx",
+  ]);
 });
 
 test("colors come from theme tokens, not hex or rgb in components", () => {
@@ -275,7 +313,7 @@ test("colors come from theme tokens, not hex or rgb in components", () => {
 
 test("theme colors are written as tokens (text-muted), not var() arbitrary values", () => {
   const names = [...readFileSync(join(ROOT, "src/app/globals.css"), "utf8").matchAll(/^  --color-([a-z-]+):/gm)].map((m) => m[1]);
-  expect(names).toEqual(["background", "foreground", "muted", "accent", "accent-text", "border", "rule", "send", "danger"]);
+  expect(names).toEqual(["background", "foreground", "muted", "accent", "accent-text", "border", "rule", "field", "send", "danger"]);
   expect(offenders(new RegExp(`\\b[a-z-]+-\\[var\\(--(${names.join("|")})\\)\\]`))).toEqual([]);
 });
 
@@ -539,26 +577,46 @@ test("no more of the browser's files bring every service and question to a visit
 });
 
 // The viewers, the calendar and the editor are heavy, and most visits never
-// open one. The files that load one with the page, and not on demand: the last
-// is itself only ever loaded on demand.
+// open one. The only files that bring one in.
 const HEAVY = {
   "yet-another-react-lightbox": [
-    "src/components/marketing/FeaturedReel.tsx",
-    "src/components/marketing/PortfolioGallery.tsx",
-    "src/components/marketing/VideoGallery.tsx",
+    "src/components/marketing/FilmViewer.tsx",
+    "src/components/marketing/PhotoViewer.tsx",
   ],
   "react-day-picker": ["src/components/ui/fields/DateField.tsx"],
   "@tiptap": ["src/components/ui/fields/RichTextEditor.tsx"],
 };
 
-test("no more files load a viewer, the calendar or the editor with the page", () => {
+// All but the calendar are loaded only when they're wanted, and by whom.
+const ON_DEMAND = {
+  "src/components/marketing/FilmViewer.tsx": [
+    "src/components/marketing/FeaturedReel.tsx",
+    "src/components/marketing/VideoGallery.tsx",
+  ],
+  "src/components/marketing/PhotoViewer.tsx": ["src/components/marketing/PortfolioGallery.tsx"],
+  "src/components/ui/fields/RichTextEditor.tsx": ["src/components/ui/fields/RichTextField.tsx"],
+};
+
+test("no more files load a viewer, the calendar or the editor, and only the calendar comes with the page", () => {
   for (const [name, known] of Object.entries(HEAVY)) {
-    const using = files.filter((f) => loadedBy(f.path).packages.some((p) => p === name || p.startsWith(`${name}/`)));
+    const using = files.filter((f) => {
+      const { packages, packagesLater } = loadedBy(f.path);
+      return [...packages, ...packagesLater].some((p) => p === name || p.startsWith(`${name}/`));
+    });
     expect(using.map((f) => f.path).sort(), name).toEqual(known);
   }
-  const editor = "src/components/ui/fields/RichTextEditor.tsx";
-  expect(wayTo("src/components/ui/fields/RichTextField.tsx", [editor])).toBeDefined();
-  expect(waysTo(browserFiles().filter((path) => path !== editor), [editor], { onDemand: false })).toEqual([]);
+  for (const [heavy, by] of Object.entries(ON_DEMAND)) {
+    expect(files.filter((f) => loadedBy(f.path).later.includes(heavy)).map((f) => f.path).sort(), heavy).toEqual(by);
+    // From every file and not the browser's alone: a page drawn on the server
+    // that imported one would bring it along all the same.
+    const others = files.map((f) => f.path).filter((path) => path !== heavy);
+    expect(waysTo(others, [heavy], { onDemand: false }), heavy).toEqual([]);
+  }
+  // A viewer is opened through the one hook that darkens the page while it
+  // comes and says when it can't.
+  for (const [heavy, by] of Object.entries(ON_DEMAND).filter(([path]) => path.endsWith("Viewer.tsx"))) {
+    for (const path of by) expect(fileAt(path).code, `${path} opens ${heavy}`).toMatch(/\buseViewer\(/);
+  }
 });
 
 test("a script that moves the page asks how the visitor likes it moved", () => {
