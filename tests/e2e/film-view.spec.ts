@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { test, expect } from "@playwright/test";
 import {
   featuredFilm,
@@ -22,9 +24,11 @@ import type { VideoEntry, VideoSource } from "../../src/lib/types";
 
 // What a film on the site is, read without Studio, which this suite's site
 // doesn't have: where each entry plays, which films show and in what order,
-// their pictures and words, the viewer's slides, and what Studio says about an
-// entry that can't play. The tiles and the viewer are drawn with films in them
-// in public/films.spec.ts; wedding-films.spec.ts opens both pages with none.
+// their pictures and words, the viewer's slides, what Studio says about an
+// entry that can't play, and how one, two or three stand on a tablet, since the
+// other suite's gallery always has three. The tiles and the viewer are drawn
+// with films in them in public/films.spec.ts; wedding-films.spec.ts opens both
+// pages with none.
 
 const ID = "dQw4w9WgXcQ";
 const OTHER_ID = "aBcDeFgHiJ_";
@@ -291,4 +295,35 @@ test("the viewer holds and counts only the films that play in it, so a link betw
   // Each slide names its film, which is how a tile opens its own.
   expect(slides.map((s) => films.indexOf(s.film))).toEqual([0, 2, 3]);
   expect(filmSlides(shownFilms([film("link", { source: link() })]))).toEqual([]);
+});
+
+test("on a tablet one film alone, a featured one and the only other after it each take the full row, and two share one", async () => {
+  const lead = film("lead", { featured: true });
+  const galleries: Record<string, VideoEntry[]> = {
+    one: [film("a")],
+    "a featured one alone": [lead],
+    two: [film("a"), film("b")],
+    "a featured one and another": [film("a"), lead],
+    "a featured one and two more": [film("a"), lead, film("b")],
+  };
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", "tests/e2e/support/render-films.tsx", JSON.stringify(Object.values(galleries))],
+    { timeout: 30_000, env: { ...process.env, NODE_ENV: "production" } },
+  );
+  const drawn = (JSON.parse(stdout) as string[]).map((html) =>
+    [...html.matchAll(/<button\b[\s\S]*?<\/button>/g)].map(([tile]) => {
+      const row = /^<button[^>]*\bmd:col-span-2\b/.test(tile);
+      // Its picture is asked for at the width it has there.
+      expect(/\bsizes="[^"]*\(min-width: 768px\) 50vw/.test(tile), tile).toBe(!row);
+      return row ? "row" : "half";
+    }),
+  );
+  expect(Object.fromEntries(Object.keys(galleries).map((name, i) => [name, drawn[i]]))).toEqual({
+    one: ["row"],
+    "a featured one alone": ["row"],
+    two: ["half", "half"],
+    "a featured one and another": ["row", "row"],
+    "a featured one and two more": ["row", "half", "half"],
+  });
 });

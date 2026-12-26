@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 import { portfoliosFallback } from "../../src/lib/portfolios-data";
 import { services } from "../../src/lib/services-data";
+import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 import type { StudioKind } from "../../src/lib/studio-unread";
-import { UMBRELLAS } from "../../src/lib/types";
+import { UMBRELLAS, type SiteSettings } from "../../src/lib/types";
 import type { Asker, Getter, ReadInput, ReadResult, ReadStep } from "./support/read-studio";
 import { runScript } from "./support/run-script";
 import type { StudioDoc } from "./support/studio-docs";
@@ -201,6 +202,68 @@ test("a price to be kept in a record is Studio's or nothing, and a page knows wh
   });
   expect(results[0].names).toEqual([KINDS.siteSettings, KINDS.serviceCategory]);
   expect(results[2].codes).toBe(true);
+});
+
+// ── The settings, with boxes left empty ──
+
+const settingsDoc = (fields: Record<string, unknown>): StudioDoc[] => [{ _id: "siteSettings", _type: "siteSettings", ...fields }];
+
+test("a box left empty in the settings gives the code's value, whichever way it's empty, and what's filled is Studio's", async () => {
+  const [{ names, reports }] = await read([
+    {
+      get: "settings",
+      studio: "rows",
+      docs: settingsDoc({
+        siteName: "Studio's name for the site",
+        // Emptied, blanked, and never there.
+        tagline: "",
+        bookingStatus: "  ",
+        googleProfileUrl: null,
+        // One box of several, and one inside another.
+        calls: { discoveryCall: { label: "Studio's call" }, planningCall: { label: "", url: "https://example.com/planning" } },
+        analytics: {},
+        paymentInstructions: { cash: "Studio's cash line", venmo: " " },
+        bundles: { firstOne: { price: 900 } },
+        testimonials: [],
+      }),
+    },
+  ]);
+  const { calls, paymentInstructions, ...code } = siteSettingsFallback;
+  expect(reports).toEqual([]);
+  expect(names).toEqual([
+    {
+      ...code,
+      siteName: "Studio's name for the site",
+      calls: {
+        ...calls,
+        discoveryCall: { label: "Studio's call", url: calls.discoveryCall.url },
+        planningCall: { label: calls.planningCall.label, url: "https://example.com/planning" },
+      },
+      paymentInstructions: { ...paymentInstructions, cash: "Studio's cash line" },
+      bundles: { firstOne: { price: 900 } },
+      // A list with nothing in it is Studio's all the same.
+      testimonials: [],
+      social: {},
+    },
+  ]);
+});
+
+test("a social link cleared in Studio is gone, all three of them included, and only without Studio's settings are they the code's", async () => {
+  const instagram = "https://instagram.com/studios-own";
+  const { social } = siteSettingsFallback;
+  const cases: [Omit<ReadStep, "get">, SiteSettings["social"]][] = [
+    // Studio keeps no `social` at all once its last box is cleared.
+    [{ studio: "rows", docs: settingsDoc({}) }, {}],
+    [{ studio: "rows", docs: settingsDoc({ social: {} }) }, {}],
+    [{ studio: "rows", docs: settingsDoc({ social: { instagram, facebook: "" } }) }, { instagram }],
+    [{ studio: "empty" }, social],
+    [{ studio: "500" }, social],
+  ];
+  const results = await read(cases.map(([step]) => ({ get: "settings" as const, ...step })));
+  results.forEach(({ names }, i) => {
+    const links = (names![0] as { social: Record<string, string | null> }).social;
+    expect(Object.fromEntries(Object.entries(links).filter(([, link]) => link)), `case ${i}`).toEqual(cases[i][1]);
+  });
 });
 
 // ── The menu's names, and the forms' ──

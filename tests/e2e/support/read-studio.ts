@@ -24,6 +24,8 @@ export type Getter =
   // what a page shows of them is the code's.
   | "pricesToKeep"
   | "pricesUnread"
+  // Every one of the settings, in `names`.
+  | "settings"
   // What the menu lists, the services a visitor's form offers, and the name of
   // one service (HIDDEN_SERVICE) for a form opened by a link to it. `names`
   // holds the whole answer.
@@ -147,6 +149,10 @@ async function main() {
     pricesUnread: async () => {
       const value = !!(await content.getPrices()).unread;
       return { value, names: [value] };
+    },
+    settings: async () => {
+      const value = await content.getSiteSettings();
+      return { value, names: [value], code: siteSettingsFallback };
     },
     menu: async () => {
       const value = await content.getMenu();

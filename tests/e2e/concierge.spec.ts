@@ -312,6 +312,25 @@ test("concierge: on a phone the chat is a little over half the screen, and its t
   expect(await textSize()).toBeGreaterThanOrEqual(16);
 });
 
+test("concierge: on a small phone the chat takes more of the screen for its conversation, short of the header", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 664 });
+  const { panel } = chatOn(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  // Over half the screen is the taller from 582 tall on, and again under 498,
+  // where more would leave a field no room under the header.
+  for (const [height, tall] of [
+    [664, 664 * 0.55],
+    [553, 320],
+    [520, 296],
+    [420, 420 * 0.55],
+  ]) {
+    await page.setViewportSize({ width: 375, height });
+    await expect.poll(async () => Math.abs((await panel.boundingBox())!.height - tall), { message: `${height}px tall` }).toBeLessThan(1);
+    expect((await panel.boundingBox())!.y, `${height}px tall`).toBeGreaterThan(64);
+  }
+});
+
 test("concierge: a reply that lands while it's minimized, on another page, shows on the corner button until the chat is opened", async ({
   page,
 }) => {
@@ -362,21 +381,27 @@ test("concierge: a question that gets no answer while the chat is minimized says
   await expect(quiet).toBeVisible();
 });
 
-test("concierge: with the chat open on a phone, a form's first error stops above it", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 664 });
-  const { panel } = chatOn(page);
-  await page.goto("/inquire");
-  await openChat(page);
-  await page.locator("#inq-name").fill("Avery Lane");
-  const email = page.getByLabel(/^Email/);
-  await page.getByRole("button", { name: "Send inquiry" }).press("Enter");
-  await expect(email).toBeFocused();
-  await expect(async () => {
-    const [field, over] = [(await email.boundingBox())!, (await panel.boundingBox())!];
-    expect(field.y).toBeGreaterThan(64);
-    expect(field.y + field.height).toBeLessThan(over.y);
-  }).toPass({ timeout: 5_000 });
-});
+for (const [width, height] of [
+  [390, 664],
+  [375, 553],
+  [320, 480],
+]) {
+  test(`concierge: with the chat open on a phone, a form's first error stops above it, at ${width} by ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const { panel } = chatOn(page);
+    await page.goto("/inquire");
+    await openChat(page);
+    await page.locator("#inq-name").fill("Avery Lane");
+    const email = page.getByLabel(/^Email/);
+    await page.getByRole("button", { name: "Send inquiry" }).press("Enter");
+    await expect(email).toBeFocused();
+    await expect(async () => {
+      const [field, over] = [(await email.boundingBox())!, (await panel.boundingBox())!];
+      expect(field.y).toBeGreaterThan(64);
+      expect(field.y + field.height).toBeLessThan(over.y);
+    }).toPass({ timeout: 5_000 });
+  });
+}
 
 test("concierge: words typed on /faq before the page is ready stay when a conversation was kept", async ({ page }) => {
   const { log, box } = chatOn(page);

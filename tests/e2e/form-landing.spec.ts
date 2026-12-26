@@ -51,6 +51,7 @@ type Answer = {
   unapplied?: string[];
   kept?: string[];
   dateSet?: string;
+  mayTell?: boolean;
 };
 type Landed = {
   answers: Answer[];
@@ -1251,6 +1252,8 @@ test.describe("a surprise's own link", () => {
         const kept = asks ? [DATE, PACKAGE] : [DATE];
         expect(got[1], name).toMatchObject({ outcome: "applied", trusted: { by: "key" } });
         expect(got[1].kept, name).toEqual(kept);
+        // Whether the route may say it's in a booking.
+        expect(got[1].mayTell, name).toBe(name === "with no partner ever" ? undefined : true);
         expect(got[1].dateSet, name).toBeUndefined();
         expect(got[1].replaced, name).toBeUndefined();
         expect(rows[0], name).toMatchObject({
@@ -1273,6 +1276,7 @@ test.describe("a surprise's own link", () => {
       });
       expect(got[1]).toMatchObject({ outcome: "applied", trusted: { by: "key" } });
       expect(got[1].kept).toBeUndefined();
+      expect(got[1].mayTell).toBeUndefined();
       // A booking's session takes its package from Julian alone.
       expect(rows[0]).toMatchObject({
         event_date: "2028-06-20",
@@ -1330,6 +1334,40 @@ test.describe("a surprise's own link", () => {
     const typed = await sent(ESSENTIALS);
     expect(typed.answers[1].kept).toEqual([DATE, PACKAGE]);
     expect(typed.rows[0]).toMatchObject({ event_date: "2028-06-12", guest_count: 120 });
+  });
+
+  // A wedding in the surprise's booking, whose form asks for one.
+  test("a guest count another form's thank-you carried there fills the project's blank one, and never replaces one", async () => {
+    const answers = without(WEDDING, "guestCount");
+    const none = { questionnaire_snapshot: null, questionnaire_at: null };
+    const earlier = { questionnaire_snapshot: JSON.stringify({ ...answers, djInfo: "Quiet Sound" }) };
+    const sent = async (columns: Record<string, unknown>, typed: Answers = {}) => {
+      const { answers: got, rows } = await land({
+        rows: [
+          project({ bundle_id: BOOKING, ...columns }),
+          lead(2, { bundle_id: BOOKING, partner_email: SAM, package: "Surprise Proposal", event_date: "2028-06-10" }),
+        ],
+        bookings: [{ id: BOOKING, label: "Our year" }],
+        submits: [open(LINK), { ...send({ ...answers, ...typed }, LINK), draft: { guestCount: "80" } } as Step],
+      });
+      expect(got[0]).toMatchObject({ earlier: { by: "short" } });
+      expect(got[1]).toMatchObject({ outcome: "applied", mayTell: true });
+      return { count: rows[0].guest_count, saved: savedOn(rows[0]).guestCount, replaced: got[1].replaced };
+    };
+    for (const [name, had] of Object.entries({ "with none": none, "with answers that leave it out": earlier })) {
+      expect(await sent({ ...had, guest_count: null }), name).toEqual({ count: 80, saved: "80" });
+      for (const count of [120, 0]) {
+        expect(await sent({ ...had, guest_count: count }), `${name}, ${count}`).toEqual({ count, saved: "80" });
+      }
+    }
+    // The answers have another already, which one nobody typed doesn't change.
+    expect(await sent({ questionnaire_snapshot: JSON.stringify(WEDDING), guest_count: null })).toEqual({ count: null, saved: "90" });
+    // Typed there, it's their word, as on any form.
+    expect(await sent({ ...none, guest_count: 120 }, { guestCount: "95" })).toEqual({
+      count: 95,
+      saved: "95",
+      replaced: ["Guest count was 120 on the project, now 95."],
+    });
   });
 
   // A refusal names the question it wants, and "Proposal date" on the

@@ -4,6 +4,7 @@ import { EDITED } from "./support/studio";
 import { test, expect } from "./support/test";
 import { NOT_A_PAGE } from "../support/links";
 import { openPhoneMenu, phoneMenu } from "../support/menu";
+import { structured } from "../support/structured-data";
 
 // The menu, the footer and the inquiry form say what Studio does, on every
 // page. The stand-in Studio has a few things the code words otherwise (EDITED
@@ -120,6 +121,16 @@ test("the footer has Studio's booking line, and no link to a page taken out ther
     );
     await expect(footer.getByRole("link", { name: "YouTube", exact: true }), path).toHaveCount(0);
   }
+});
+
+test("a search engine is told of the services on the menu, by Studio's names, and of the social links left there", async ({ page, isMobile }) => {
+  test.skip(isMobile, "the same at every size");
+  await page.goto("/services");
+  const [business] = structured(await (await page.request.get("/about")).text()).LocalBusiness;
+  const offers = business.makesOffer as { itemOffered: { name: string } }[];
+  expect(offers.map((offer) => offer.itemOffered.name)).toEqual(names(await pageGroups(page, "/services")));
+  const { instagram, facebook } = siteSettingsFallback.social;
+  expect(business.sameAs).toEqual([instagram, facebook]);
 });
 
 test("the inquiry form offers the menu's services, and a hidden one only by its own link", async ({ page, isMobile }) => {

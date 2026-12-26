@@ -2722,7 +2722,7 @@ test.describe("the project page and the board", () => {
     await expect(panel.getByRole("heading", { name: "Add a session" })).toBeVisible();
   });
 
-  test("a group older code made with different people on it is explained in the panel and pilled on the board; a lone one shows nothing", async ({
+  test("a group older code made with different people on it is explained in the panel and chipped on the board; a lone one shows nothing", async ({
     adminRequest,
     adminPage: page,
   }) => {
@@ -2756,7 +2756,7 @@ test.describe("the project page and the board", () => {
     await expect(card.filter({ hasText: "↔" })).toHaveCount(0);
   });
 
-  test("the board pills every session with the booking's name, follows a rename, and a search for the name finds every session", async ({
+  test("the board puts a chip on every session with the booking's name, follows a rename, and a search for the name finds every session", async ({
     adminRequest,
     adminPage: page,
   }) => {

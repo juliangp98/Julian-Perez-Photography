@@ -1314,7 +1314,7 @@ test.describe("a session's project address, sign-in and the dashboard", () => {
     await expect(page).toHaveURL(new RegExp(`/portal/bookings/${id}#session-${c.engagement.id}$`));
   });
 
-  test("a one-off whose old group no booking names keeps its own page, with no pill, and the list shows its group's projects loose", async ({
+  test("a one-off whose old group no booking names keeps its own page, with no chip, and the list shows its group's projects loose", async ({
     adminRequest,
     portalPage,
   }) => {

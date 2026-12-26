@@ -246,6 +246,39 @@ test("by key, a day is chosen and the focus comes back to the calendar's button,
   await expect(button).toBeFocused();
 });
 
+test("tabbed out of either way, the calendar shuts and the focus goes on", async ({ page }) => {
+  await openQuiet(page);
+  const button = calendarButton(page, EVENT);
+  for (const key of ["Tab", "Shift+Tab"]) {
+    await button.focus();
+    const box = await openCalendar(button, () => page.keyboard.press("Enter"));
+    await expect(box.getByRole("grid")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect.poll(() => holdsFocus(box)).toBe(true);
+    // Still open among its own controls, the box and the button before it.
+    for (let presses = 0; presses < 10 && (await box.count()); presses++) await page.keyboard.press(key);
+    await expect(box, key).toHaveCount(0);
+    await expect(button, key).toHaveAttribute("aria-expanded", "false");
+    await expect(button, key).not.toBeFocused();
+    await expect(page.locator("main :focus"), key).toHaveCount(1);
+  }
+});
+
+test("on a narrow phone the calendar is whole on the screen, its days as big as anywhere", async ({ page }) => {
+  for (const width of [320, 351, 352, 375]) {
+    await page.setViewportSize({ width, height: 664 });
+    await openQuiet(page);
+    const box = await openCalendar(calendarButton(page, EVENT));
+    await expect(box.getByRole("grid")).toBeVisible();
+    const { x, width: wide } = (await box.boundingBox())!;
+    expect(x, `${width}`).toBeGreaterThanOrEqual(0);
+    expect(x + wide, `${width}`).toBeLessThanOrEqual(width);
+    const day = (await box.getByRole("gridcell").first().boundingBox())!;
+    expect(Math.round(day.width), `${width}`).toBeGreaterThanOrEqual(44);
+    await expectFitsScreen(page);
+  }
+});
+
 test("with half a date typed the calendar still opens, and a day picked clears the line about it", async ({ page }) => {
   await openQuiet(page);
   await dateBox(page, EVENT).fill("06/07");

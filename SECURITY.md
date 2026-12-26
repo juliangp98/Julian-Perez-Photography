@@ -420,7 +420,10 @@ suspected of being exposed, and as part of a quarterly audit.
       The inquiry form's link gives only the client's name, email and phone,
       whatever the project. The thank-you after a questionnaire links to a
       surprise only for its client signed in (`siblingLinks` in the same
-      file), since a form trusted by its key may be the partner's.
+      file), since a form trusted by its key may be the partner's. For the
+      same reason, where the surprise has or had a partner, the answer after
+      a send says the project is in a booking, and links to its sessions,
+      only for its client signed in (`mayTell` in `src/lib/clients.ts`).
       Answers sent on any surprise without its client's sign-in can't change
       its package or a date that is a single day, and picking another package
       takes none of the earlier answers away (`keepsSurprise` in
