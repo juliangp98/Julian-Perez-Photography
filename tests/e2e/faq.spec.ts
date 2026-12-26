@@ -44,7 +44,11 @@ test("faq page: filtering to General hides service-only questions", async ({
   page,
 }) => {
   await page.goto("/faq");
-  await page.getByRole("button", { name: "General", exact: true }).click();
+  const filter = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(filter("All")).toHaveAttribute("aria-pressed", "true");
+  await filter("General").click();
+  await expect(filter("General")).toHaveAttribute("aria-pressed", "true");
+  await expect(filter("All")).toHaveAttribute("aria-pressed", "false");
   // A general question stays…
   await expect(page.getByText(/how do i book/i).first()).toBeVisible();
   // …while a wedding-specific question is filtered out.

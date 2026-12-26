@@ -1,7 +1,8 @@
 import { test as plain, type Page } from "@playwright/test";
 import { test, expect } from "./support/test";
-import { openPhoneMenu, phoneMenu, publicPaths } from "./support/pages";
+import { publicPaths } from "./support/pages";
 import { crawl } from "../support/links";
+import { openPhoneMenu, phoneMenu } from "../support/menu";
 import { PHONE } from "../support/phone";
 
 // Every link, picture and page anchor on the public pages works. The crawler
