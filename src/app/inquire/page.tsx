@@ -7,7 +7,9 @@ import { getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { knownDetails } from "@/lib/form-key";
 import CalloutCard from "@/components/ui/CalloutCard";
+import PageHeader from "@/components/ui/PageHeader";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
+import { pageBox } from "@/components/ui/page-spacing";
 import { pageMetadata } from "@/lib/page-metadata";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
@@ -57,22 +59,26 @@ export default async function InquirePage({
     askedBundle(sp.bundle, sp.service),
   ]);
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <SubNav items={FUNNEL_TABS} />
-      <h1 className="mt-6 font-serif text-5xl">Let&rsquo;s talk.</h1>
-      <p className="mt-4 text-muted max-w-xl">
-        This form is for general inquiries: questions about availability,
-        pricing, custom packages, or anything you want to chat through before
-        booking. I&rsquo;ll reply {REPLY_WITHIN}. Prefer email? Reach me
-        directly at{" "}
-        <a
-          href={`mailto:${settings.contactEmail}`}
-          className="underline underline-offset-4"
-        >
-          {settings.contactEmail}
-        </a>
-        .
-      </p>
+      <PageHeader
+        title={<>Let&rsquo;s talk.</>}
+        line={
+          <>
+            This form is for general inquiries: questions about availability,
+            pricing, custom packages, or anything you want to chat through
+            before booking. I&rsquo;ll reply {REPLY_WITHIN}. Prefer email?
+            Reach me directly at{" "}
+            <a
+              href={`mailto:${settings.contactEmail}`}
+              className="underline underline-offset-4"
+            >
+              {settings.contactEmail}
+            </a>
+            .
+          </>
+        }
+      />
       <div className="mt-12 lg:grid lg:grid-cols-3 lg:gap-12 lg:items-start">
         {/* The callout sits in a sticky right column on desktop; on mobile it
             stays on top (above the form), as it was. */}

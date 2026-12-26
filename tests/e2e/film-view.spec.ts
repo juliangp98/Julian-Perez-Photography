@@ -3,9 +3,11 @@ import {
   featuredFilm,
   fileProblem,
   filmEntry,
+  filmLine,
   filmPicture,
   filmSlides,
   filmSource,
+  filmTitle,
   filmView,
   filmYear,
   linkProblem,
@@ -18,11 +20,11 @@ import {
 import { showsWork } from "../../src/lib/services-data";
 import type { VideoEntry, VideoSource } from "../../src/lib/types";
 
-// What a film on the site is, read without Studio, which the test site
+// What a film on the site is, read without Studio, which this suite's site
 // doesn't have: where each entry plays, which films show and in what order,
-// their pictures, the lightbox's slides, and what Studio says about an entry
-// that can't play. No spec draws the players with films in them, for the same
-// reason; wedding-films.spec.ts opens both pages with none.
+// their pictures and words, the viewer's slides, and what Studio says about an
+// entry that can't play. The tiles and the viewer are drawn with films in them
+// in public/films.spec.ts; wedding-films.spec.ts opens both pages with none.
 
 const ID = "dQw4w9WgXcQ";
 const OTHER_ID = "aBcDeFgHiJ_";
@@ -240,7 +242,40 @@ test("a film's year is the one its date is written with, January 1 included", ()
   for (const none of [undefined, null, ""]) expect(filmYear(none)).toBeUndefined();
 });
 
-test("the lightbox holds and counts only the films that play in it, so a link between two others is skipped", () => {
+// ── Words ──
+
+// The table is typed with plain spaces. The one before a dot doesn't break.
+const tied = (text: string) => text.replaceAll(" · ", "\u00a0· ");
+
+test("a film's title is what comes before the bar, and the line under it says whose it is, where and when", () => {
+  const rows: [entry: Partial<VideoEntry>, title: string, line: string][] = [
+    [{ title: "A Day in June | Robin & Sage", venue: "Fernhill Barn", date: "2025-06-14" }, "A Day in June", "Robin & Sage · Fernhill Barn · 2025"],
+    [{ title: "Quinn & Avery", venue: "The Old Mill", date: "2025-04-05" }, "Quinn & Avery", "The Old Mill · 2025"],
+    [{ title: "A | B | C" }, "A", "B · C"],
+    // Nothing on one side of the bar, and no empty line for it.
+    [{ title: "| Robin & Sage" }, "Robin & Sage", ""],
+    [{ title: "Robin & Sage |" }, "Robin & Sage", ""],
+    [{ title: "Robin & Sage|", venue: " " }, "Robin & Sage", ""],
+    // Only bars: the text as it was typed.
+    [{ title: " | " }, " | ", ""],
+    // The year is said once, wherever it's said.
+    [{ title: "Summer 2025 | Robin & Sage", date: "2025-06-14" }, "Summer 2025", "Robin & Sage"],
+    [{ title: "Robin & Sage | June 2025", date: "2025-06-14" }, "Robin & Sage", "June 2025"],
+    [{ title: "Robin & Sage", venue: "Barn Fair 2025", date: "2025-06-14" }, "Robin & Sage", "Barn Fair 2025"],
+    // A longer number that has it inside isn't the year.
+    [{ title: "Robin & Sage", venue: "12025 Mill Road", date: "2025-06-14" }, "Robin & Sage", "12025 Mill Road · 2025"],
+    [{ title: "Robin & Sage", date: "2024-10-19" }, "Robin & Sage", "2024"],
+    [{ title: "Robin & Sage", venue: "The Old Mill" }, "Robin & Sage", "The Old Mill"],
+    [{ title: "Robin & Sage" }, "Robin & Sage", ""],
+  ];
+  for (const [entry, title, line] of rows) {
+    const one = film("a", entry);
+    expect(filmTitle(one.title).title, one.title).toBe(title);
+    expect(filmLine(one), one.title).toBe(tied(line));
+  }
+});
+
+test("the viewer holds and counts only the films that play in it, so a link between two others is skipped", () => {
   const films = shownFilms([
     film("one", { order: 1, title: "A Day in June" }),
     film("link", { order: 2, source: link() }),

@@ -15,8 +15,11 @@ import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-for
 import type { Metadata } from "next";
 import Badge from "@/components/ui/Badge";
 import Label from "@/components/ui/Label";
+import PageHeader from "@/components/ui/PageHeader";
 import SafeImage from "@/components/ui/SafeImage";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
+import { pageBox } from "@/components/ui/page-spacing";
+import { photoGrow } from "@/components/ui/photo-look";
 import { toSiteImage } from "@/lib/content";
 import { pageMetadata } from "@/lib/page-metadata";
 import { getAllPosts } from "@/sanity/queries";
@@ -36,15 +39,17 @@ export async function generateMetadata(): Promise<Metadata> {
 
 function JournalShell({
   heading,
+  line,
   children,
 }: {
   heading: string;
-  children: React.ReactNode;
+  line: string;
+  children?: React.ReactNode;
 }) {
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <SubNav items={ABOUT_TABS} />
-      <h1 className="mt-8 font-serif text-5xl">{heading}</h1>
+      <PageHeader title={heading} line={line} />
       {children}
     </section>
   );
@@ -56,35 +61,28 @@ export default async function JournalIndex() {
   // Sanity project. Same pattern as `/journal/[slug]` below.
   if (!isSanityConfigured()) {
     return (
-      <JournalShell heading="Coming soon">
-        <p className="mt-4 text-muted max-w-2xl">
-          Journal entries are on the way: personal notes, client stories, and
-          scenes from recent sessions. Subscribe on Instagram for updates until
-          the feed goes live here.
-        </p>
-      </JournalShell>
+      <JournalShell
+        heading="Coming soon"
+        line="Journal entries are on the way: personal notes, client stories, and scenes from recent sessions. Subscribe on Instagram for updates until the feed goes live here."
+      />
     );
   }
 
   const posts = await getAllPosts();
   if (posts.length === 0) {
     return (
-      <JournalShell heading="First story is in the works">
-        <p className="mt-4 text-muted max-w-2xl">
-          The first journal entries are being drafted. Check back soon for
-          essays, client features, and behind-the-lens notes from weddings and
-          portrait sessions across the DMV.
-        </p>
-      </JournalShell>
+      <JournalShell
+        heading="First story is in the works"
+        line="The first journal entries are being drafted. Check back soon for essays, client features, and behind-the-lens notes from weddings and portrait sessions across the DMV."
+      />
     );
   }
 
   return (
-    <JournalShell heading="Stories from behind the lens">
-      <p className="mt-4 text-muted max-w-2xl">
-        Essays, client features, and notes from weddings, portraits, and
-        events across Northern Virginia, DC, and Maryland.
-      </p>
+    <JournalShell
+      heading="Stories from behind the lens"
+      line="Essays, client features, and notes from weddings, portraits, and events across Northern Virginia, DC, and Maryland."
+    >
       <div className="mt-16 grid gap-8 sm:grid-cols-2 lg:grid-cols-3">
         {posts.map((post) => {
           const cover = post.coverImage;
@@ -106,7 +104,7 @@ export default async function JournalIndex() {
                     sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
                     placeholder={lqip ? "blur" : "empty"}
                     blurDataURL={lqip}
-                    className="w-full h-full object-cover group-hover:scale-[1.02] transition duration-500"
+                    className={`w-full h-full object-cover ${photoGrow}`}
                   />
                 )}
               </div>

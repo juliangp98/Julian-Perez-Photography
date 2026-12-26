@@ -11,21 +11,27 @@ import type { ReactNode } from "react";
 // well as `for`, so a control a `for` label can't name (the rich-text editor,
 // a contenteditable) points at it with `aria-labelledby` instead.
 
-export const inputClass =
-  "w-full px-4 py-3 rounded border border-border bg-white focus:outline-none focus:border-foreground transition";
-const inputErrorClass = "border-danger focus:border-danger";
-export const labelClass = "block text-sm font-medium mb-1.5";
+// What every box shares, without its edge. Tailwind writes `border-danger`
+// before `border-field`, whatever order they're typed in, so a string that held
+// both would lose the red: a box takes exactly one of the two edges.
+const BOX = "rounded-md border bg-white transition focus:outline-hidden focus:ring-1";
+const PLAIN_EDGE = "border-field focus:border-foreground focus:ring-foreground";
+const ERROR_EDGE = "border-danger focus:border-danger focus:ring-danger";
+
+const FULL_BOX = `${BOX} w-full min-h-12 px-3.5 py-2.75`;
+
+export const inputClass = `${FULL_BOX} ${PLAIN_EDGE}`;
+export const labelClass = "block text-base font-medium mb-1.5";
 
 // Dense variant for inline tool bars (the project status select, list
 // filters, upload rows) where the full field padding would overwhelm the row.
-// No width — callers add
-// `w-full`/`flex-1` as the layout needs.
-export const compactInputClass =
-  "px-3 py-2 rounded border border-border bg-white text-sm focus:outline-none focus:border-foreground";
+// As tall as the buttons beside it. No width: callers add `w-full`/`flex-1` as
+// the layout needs.
+export const compactInputClass = `${BOX} min-h-11 px-3 py-2 text-sm ${PLAIN_EDGE}`;
 
-// The control class with an error outline when `error` is set.
+// The control class, with the error's edge when `error` is set.
 export function controlClass(error?: boolean, extra = ""): string {
-  return `${inputClass} ${error ? inputErrorClass : ""} ${extra}`.trim();
+  return `${FULL_BOX} ${error ? ERROR_EDGE : PLAIN_EDGE} ${extra}`.trim();
 }
 
 // Stable id for a field's error node, referenced by `aria-describedby`.

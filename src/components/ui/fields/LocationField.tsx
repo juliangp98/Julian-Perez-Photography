@@ -158,7 +158,7 @@ export default function LocationField({
             // Pressing the list, or its scrollbar, leaves the box focused, so
             // it stays open for the pick.
             onMouseDown={(e) => e.preventDefault()}
-            className="absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-auto rounded-lg border border-border bg-white py-1 shadow-xl"
+            className="fade-in absolute left-0 right-0 z-30 mt-1 max-h-64 overflow-auto rounded-lg border border-border bg-white py-1 shadow-xl"
           >
             {predictions.map((p, i) => (
               <li

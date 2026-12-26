@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { labelClass } from "@/components/ui/fields/Field";
 import Select from "@/components/ui/fields/Select";
 
 // Which service's call guide the Content page shows: choosing one opens it
@@ -15,7 +16,7 @@ export default function GuidePicker({
   const router = useRouter();
   return (
     <div>
-      <label htmlFor="guide-for" className="block text-sm font-medium mb-1.5">
+      <label htmlFor="guide-for" className={labelClass}>
         Guide for
       </label>
       <Select

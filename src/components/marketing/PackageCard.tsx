@@ -1,19 +1,41 @@
 import type { ReactNode } from "react";
 import type { Package } from "@/lib/types";
 
-// A package or a bundle on a service page. `action` is a link at the card's
-// foot, which the bundles have ("Ask about this bundle").
+// The grid the package cards stand in, which lines them up: every card in a
+// row shares its five lines (name, tagline, price, list, foot), so prices start
+// level however the taglines wrap. A card brings its own space below in place
+// of a row gap, which would open once for each line, the empty ones included.
+export function PackageGrid({ children }: { children: ReactNode }) {
+  return <div className="-mb-5 grid grid-cols-1 gap-x-5 md:grid-cols-2 xl:grid-cols-3">{children}</div>;
+}
+
+// A price with words around its amount ("Starting at $2,500", "+$2,400 added to
+// your photo package"), split so only the amount is large. One with no amount
+// ("Custom quote") or with two stays whole.
+function priceParts(price: string): { before?: string; amount: string; after?: string } {
+  const parts = /^(?:(.*)\s)?(\+?\$\d\S*)(?:\s(.*))?$/.exec(price.trim());
+  if (!parts || price.split("$").length > 2) return { amount: price };
+  const [, before, amount, after] = parts;
+  return { before, amount, after };
+}
+
+// A package or a bundle on a service page, inside a PackageGrid. `action` is a
+// link at the card's foot, which the bundles have ("Ask about this bundle").
 export default function PackageCard({ pkg, action }: { pkg: Package; action?: ReactNode }) {
+  const { before, amount, after } = priceParts(pkg.price);
+  // Each part names its line, so a card without one leaves it empty rather than
+  // moving up. The thicker edge takes its extra from the padding, so the words
+  // stay level with the cards beside it.
   return (
     <div
-      className={`rounded-lg border p-6 flex flex-col ${
+      className={`row-span-5 mb-5 grid grid-cols-1 grid-rows-subgrid rounded-lg bg-white wrap-break-word ${
         pkg.featured
-          ? "border-accent bg-white shadow-sm"
-          : "border-border bg-white"
+          ? "border-2 border-accent p-[27px] shadow-md shadow-send/8"
+          : "border border-border p-7"
       }`}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h3 className="font-serif text-2xl">{pkg.name}</h3>
+      <div className="row-start-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="min-w-0 font-serif text-[25px] leading-tight">{pkg.name}</h3>
         {pkg.featured && (
           <span className="text-sm uppercase tracking-[0.08em] text-accent-text">
             Most popular
@@ -21,49 +43,64 @@ export default function PackageCard({ pkg, action }: { pkg: Package; action?: Re
         )}
       </div>
       {pkg.tagline && (
-        <p className="mt-2 text-sm text-muted italic">
+        <p className="row-start-2 mt-1.5 text-base text-muted italic">
           {pkg.tagline}
         </p>
       )}
-      <div className="mt-3">
-        <div className="text-3xl font-serif">{pkg.price}</div>
+      <div className="row-start-3">
+        {/* One element with its spaces in it, so the whole price is copied and
+            read out as it was typed. */}
+        <div data-price className="mt-3.5 font-serif text-4xl leading-[1.3]">
+          {before && (
+            <>
+              <span className="font-sans text-[15px] text-muted">{before}</span>{" "}
+            </>
+          )}
+          {amount}
+          {after && (
+            <>
+              {" "}
+              <span className="block font-sans text-[15px] leading-normal text-muted">{after}</span>
+            </>
+          )}
+        </div>
         {pkg.priceNote && (
-          <div className="text-sm text-muted mt-1">
+          <div className="mt-1 text-sm text-muted">
             {pkg.priceNote}
           </div>
         )}
         {pkg.duration && (
-          <div className="text-sm text-muted mt-2">{pkg.duration}</div>
+          <div className="mt-1 text-[15px] text-muted">{pkg.duration}</div>
         )}
-        {/* Crew configuration sits adjacent to duration since both are
-            descriptive metadata about the offering. Photo packages leave
-            this unset; wedding-films hybrid + Solo Story Film tiers
-            populate it. */}
+        {/* Who films, on the film tiers. A photo package leaves it unset. */}
         {pkg.crewSize && (
-          <div className="text-sm text-muted mt-1">
-            <span className="text-accent mr-2" aria-hidden>·</span>
-            {pkg.crewSize}
-          </div>
+          <div className="text-[15px] text-muted">{pkg.crewSize}</div>
         )}
       </div>
-      <ul className="mt-5 space-y-2 text-sm flex-1">
+      {/* Safari reads a list without bullets as no list, unless it's told. The
+          dash is a drawn line, so nothing reads it out on every item, and a
+          border, so it's still there in high contrast. */}
+      <ul role="list" className="row-start-4 mt-5 space-y-2 border-t border-border pt-5 text-base">
         {pkg.inclusions.map((item) => (
-          <li key={item} className="flex gap-2">
-            <span className="text-accent">—</span>
-            <span>{item}</span>
+          <li key={item} className="flex gap-3">
+            <span aria-hidden className="mt-[0.7em] w-3 shrink-0 border-t-2 border-accent/60" />
+            <span className="min-w-0">{item}</span>
           </li>
         ))}
       </ul>
-      {/* Honesty disclosure — surfaces a tradeoff that the tier's price
-          reflects (e.g. the gear-switch coverage gap on Solo Hybrid).
-          Visually distinct from the inclusions list above so it reads
-          as a disclosure rather than a feature bullet. */}
-      {pkg.honestyNote && (
-        <div className="mt-5 pt-4 border-t border-border text-sm leading-relaxed text-muted italic">
-          {pkg.honestyNote}
+      {(pkg.honestyNote || action) && (
+        <div className="row-start-5">
+          {/* The small print: a tradeoff the price reflects (the coverage gap
+              on Solo Hybrid). Set apart from the list, so it doesn't read as
+              one more thing included. */}
+          {pkg.honestyNote && (
+            <div className="mt-6 border-t border-border pt-4 text-sm leading-relaxed text-muted italic">
+              {pkg.honestyNote}
+            </div>
+          )}
+          {action && <div className="mt-6">{action}</div>}
         </div>
       )}
-      {action && <div className="mt-6">{action}</div>}
     </div>
   );
 }

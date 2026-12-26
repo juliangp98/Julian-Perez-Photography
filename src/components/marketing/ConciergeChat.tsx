@@ -199,7 +199,7 @@ export default function ConciergeChat({
             rows={2}
             maxLength={QUESTION_MAX}
             placeholder="Ask about services, pricing, or booking…"
-            className="flex-1 resize-none rounded-lg border border-border bg-white px-3 py-2 text-base sm:pointer-fine:text-sm focus:outline-none focus:border-foreground transition"
+            className="flex-1 resize-none rounded-lg border border-field bg-white px-3 py-2 text-base sm:pointer-fine:text-sm focus:outline-none focus:border-foreground transition"
           />
           <Button
             type="submit"

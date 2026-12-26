@@ -508,7 +508,7 @@ export default function RichTextEditor({
           // may be open for the next link.
           if (linkOpen.current && !dialog.current?.open) cancelLink();
         }}
-        className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-5 text-foreground shadow-lg backdrop:bg-foreground/40"
+        className="fade-in m-auto w-[min(28rem,calc(100vw-2rem))] rounded-lg border border-border bg-background p-5 text-foreground shadow-lg backdrop:bg-foreground/40"
       >
         <h2 id={`${id}-link-title`} className="font-serif text-xl">
           {link?.editing ? "Edit link" : "Add a link"}

@@ -107,14 +107,14 @@ export default function StartBundleForm({
             required
           />
           <section aria-labelledby="start-bundle-sessions" className="space-y-2">
-            <h4 id="start-bundle-sessions" className="text-sm font-medium">
+            <h4 id="start-bundle-sessions" className="text-base font-medium">
               Sessions
             </h4>
             <ul className="divide-y divide-border">
               {choice.rows.map((row, i) => (
                 <li key={`${choice.id} ${i}`} className="space-y-2 py-3 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">{row.name}</span>
+                    <span className="text-base font-medium">{row.name}</span>
                     {row.mine && <Badge tone="muted">This project</Badge>}
                   </div>
                   {row.day ? (

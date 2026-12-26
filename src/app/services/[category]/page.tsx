@@ -20,7 +20,7 @@ import {
 } from "@/lib/bundles";
 import type { Package } from "@/lib/types";
 import JsonLd from "@/components/JsonLd";
-import PackageCard from "@/components/marketing/PackageCard";
+import PackageCard, { PackageGrid } from "@/components/marketing/PackageCard";
 import FeaturedReel from "@/components/marketing/FeaturedReel";
 import { featuredFilm } from "@/lib/film-view";
 import { renderInline } from "@/lib/inline";
@@ -29,7 +29,11 @@ import { getQuestionnaire } from "@/lib/questionnaires";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 import Button from "@/components/ui/Button";
+import GroupDivider, { groupTitle } from "@/components/ui/GroupDivider";
 import Label from "@/components/ui/Label";
+import PageHeader from "@/components/ui/PageHeader";
+import { groupGap, pageBox } from "@/components/ui/page-spacing";
+
 // Slugs come from Studio, or from the code where src/lib/content.ts gives its
 // own. A deploy made while Studio can't be read stops at the pages themselves.
 export async function generateStaticParams() {
@@ -98,6 +102,14 @@ export default async function ServiceCategoryPage({
   // link; with neither when the bundle can't be described.
   const bundles = bundlesBeside(offered, s.slug);
   const bundleCards = bundles.map(bundleCard);
+  // The packages under each group's name, in the order the names first appear.
+  // With no groups they stand together under "Packages", so the page's title
+  // and a card's name have a heading between them. Studio gives null for a
+  // service that has none.
+  const packages = s.packages ?? [];
+  const hasGroups = packages.some((p) => p.group);
+  const groupOf = (p: Package) => p.group || (hasGroups ? "Other" : "Packages");
+  const groups = [...new Set(packages.map(groupOf))];
   const packageCard = (pkg: Package) => {
     const own = offered.find((b) => b.name === pkg.name.trim() && isOwnPackage(b, s.slug));
     return (
@@ -128,7 +140,7 @@ export default async function ServiceCategoryPage({
     hasOfferCatalog: {
       "@type": "OfferCatalog",
       name: `${s.title} Packages`,
-      itemListElement: [...s.packages, ...bundleCards].map((p) => ({
+      itemListElement: [...packages, ...bundleCards].map((p) => ({
         "@type": "Offer",
         name: p.name,
         price: soleAmount(p.price),
@@ -167,18 +179,18 @@ export default async function ServiceCategoryPage({
   facetTabs.push({ label: `${s.title} pricing`, href: `/services/${s.slug}` });
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <JsonLd data={serviceJsonLd} />
       {faqJsonLd && <JsonLd data={faqJsonLd} />}
       <SubNav
         items={facetTabs}
         back={{ label: "All services", href: "/services" }}
       />
-      <div className="mt-6 max-w-3xl">
-        <Label tone="gold">{s.tagline}</Label>
-        <h1 className="mt-3 font-serif text-5xl">{s.title}</h1>
-        <p className="mt-5 text-lg text-muted">{s.description}</p>
-      </div>
+      {/* The description is a paragraph of its own: a tagline typed without a
+          full stop would run into it. */}
+      <PageHeader title={s.title} line={s.tagline}>
+        <p className="mt-2 max-w-[36em] text-lg text-muted">{s.description}</p>
+      </PageHeader>
 
       {s.heroPhoto && (
         <div className="relative mt-8 aspect-[21/9] overflow-hidden rounded-lg border border-border">
@@ -228,6 +240,8 @@ export default async function ServiceCategoryPage({
             video={featured}
             portfolioSlug={portfolio?.slug}
             portfolioTitle={portfolio?.title}
+            // Alone it has the page's whole width.
+            sizes={introBlock ? undefined : "(min-width: 1280px) 1200px, 100vw"}
           />
         ) : null;
 
@@ -251,31 +265,19 @@ export default async function ServiceCategoryPage({
         </div>
       )}
 
-      {(() => {
-        // Each group under its own name, in the order they first appear. With
-        // no groups they stand together under "Packages", so the page's title
-        // and a card's name have a heading between them.
-        const hasGroups = s.packages.some((p) => p.group);
-        const groupOf = (p: Package) => p.group || (hasGroups ? "Other" : "Packages");
-        return (
-          <div className="mt-14 space-y-14">
-            {[...new Set(s.packages.map(groupOf))].map((label) => (
-              <div key={label}>
-                <h2 className="font-serif text-3xl">{label}</h2>
-                <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                  {s.packages.filter((p) => groupOf(p) === label).map(packageCard)}
-                </div>
-              </div>
-            ))}
-          </div>
-        );
-      })()}
+      {groups.map((name) => (
+        <div key={name} className={groupGap}>
+          <GroupDivider label={s.title} title={name} />
+          <PackageGrid>
+            {packages.filter((p) => groupOf(p) === name).map(packageCard)}
+          </PackageGrid>
+        </div>
+      ))}
 
       {bundles.length > 0 && (
-        <div className="mt-16">
-          <h2 className="font-serif text-3xl">Bundles</h2>
-          <p className="mt-2 text-sm text-muted">{BUNDLE_RETAINER_LINE}</p>
-          <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+        <div className={groupGap}>
+          <GroupDivider label={s.title} title="Bundles" note={BUNDLE_RETAINER_LINE} />
+          <PackageGrid>
             {bundles.map((bundle, i) => (
               <PackageCard
                 key={bundle.id}
@@ -283,20 +285,20 @@ export default async function ServiceCategoryPage({
                 action={<AskAboutBundle bundle={bundle} service={s.slug} />}
               />
             ))}
-          </div>
+          </PackageGrid>
         </div>
       )}
 
       {s.addOns && s.addOns.length > 0 && (
-        <div className="mt-16 max-w-3xl">
-          <h2 className="font-serif text-3xl">Add-ons</h2>
+        <div className={`${groupGap} max-w-3xl`}>
+          <h2 className={groupTitle}>Add-ons</h2>
           <ul className="mt-6 border-t border-border">
             {s.addOns.map((a) => (
               <li
                 key={a.name}
                 className="flex justify-between items-baseline py-4 border-b border-border gap-6"
               >
-                <div>
+                <div className="min-w-0 wrap-break-word">
                   <div className="font-medium">{a.name}</div>
                   {a.description && (
                     <div className="text-sm text-muted mt-1">
@@ -304,7 +306,7 @@ export default async function ServiceCategoryPage({
                     </div>
                   )}
                 </div>
-                <div className="font-serif text-xl whitespace-nowrap">
+                <div className="max-w-[55%] shrink-0 text-right font-serif text-xl">
                   {a.price}
                 </div>
               </li>
@@ -326,8 +328,8 @@ export default async function ServiceCategoryPage({
           <details>/<summary> for keyboard + screen-reader accessibility
           without a JS dependency. */}
       {s.faqs && s.faqs.length > 0 && (
-        <div className="mt-20 max-w-3xl">
-          <h2 className="font-serif text-3xl">Frequently asked</h2>
+        <div className={`${groupGap} max-w-3xl`}>
+          <h2 className={groupTitle}>Frequently asked</h2>
           <div className="mt-6 border-y border-border divide-y divide-border">
             {s.faqs.map((faq) => (
               <details key={faq.question} className="group py-5">
@@ -349,7 +351,7 @@ export default async function ServiceCategoryPage({
         </div>
       )}
 
-      <div className="mt-16 max-w-3xl p-8 border border-accent rounded-lg bg-white">
+      <div className={`${groupGap} max-w-3xl p-8 border border-accent rounded-lg bg-white`}>
         {questionnaire ? (
           <>
             <Label tone="gold">Booked or seriously considering?</Label>

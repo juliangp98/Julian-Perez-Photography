@@ -1,6 +1,6 @@
-// Draws the home and services pages with one Studio service that has a photo,
-// and prints their HTML as JSON: the test site has no Studio, so its cards have
-// no photos. Run with node --import tsx and NODE_ENV=production, since in
+// Draws the home and services pages with a group of three services from Studio,
+// the first with a photo, and prints their HTML as JSON: the test site has no
+// Studio, so its cards have no photos. Run with node --import tsx and NODE_ENV=production, since in
 // development next/image asks for the host to be in the config it can't see.
 
 import { text } from "node:stream/consumers";
@@ -22,8 +22,12 @@ async function main() {
       metadata: { lqip: "data:image/jpeg;base64,AAAA", dimensions: { width: 4000, height: 3000, aspectRatio: 4 / 3 } },
     },
   };
+  // Three, as a group really has, so the card stands in a row of three.
+  const group = services.filter((s) => s.umbrella === services[0].umbrella);
   sanityClient.fetch = (async (query: string) =>
-    query.includes('_type == "serviceCategory"') ? [{ ...services[0], heroPhoto }] : null) as typeof sanityClient.fetch;
+    query.includes('_type == "serviceCategory"')
+      ? group.map((s, i) => (i === 0 ? { ...s, heroPhoto } : s))
+      : null) as typeof sanityClient.fetch;
   const { default: HomePage } = await import("../../../src/app/page");
   const { default: ServicesIndex } = await import("../../../src/app/services/page");
   process.stdout.write(

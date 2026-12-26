@@ -15,6 +15,7 @@ import { useState } from "react";
 import Button from "@/components/ui/Button";
 import Panel from "@/components/ui/Panel";
 import FormStatus from "@/components/ui/FormStatus";
+import { compactInputClass } from "@/components/ui/fields/Field";
 import { bookingEndsLine, holdsMoney } from "@/lib/booking-money";
 import type { BookingMoney } from "@/lib/bookings";
 import { postJson } from "@/lib/post-json";
@@ -89,7 +90,7 @@ export default function DeleteProjectButton({
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          className="px-4 py-2 rounded border border-border bg-white text-sm focus:outline-none focus:border-danger/60"
+          className={compactInputClass}
         />
         <Button
           variant="delete"

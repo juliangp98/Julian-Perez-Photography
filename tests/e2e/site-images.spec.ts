@@ -1,37 +1,63 @@
 import { test, expect } from "@playwright/test";
 
-// Smoke coverage for the surfaces that became Studio-uploadable: the home hero
-// (full-bleed when a photo is set, text otherwise), the service cards + detail
-// hero, and the About sidebar. The test env blanks Sanity, so every surface
-// renders its fallback (text hero, text-only cards, no sidebar) — which is
-// exactly the graceful-degradation path we care about guarding. How a Studio
-// photo's crop and focus circle carry over is covered in site-photos.spec.ts;
-// the rendered images are verified live against the real dataset (same
-// constraint as the portfolio-gallery spec). public/scans.spec.ts scans these
-// pages for accessibility violations.
+// Smoke coverage for the surfaces whose photos come from Studio: the home hero
+// (full-bleed when a photo is set, text otherwise), the session cards on Home,
+// Services and Plan your session, and the About sidebar. This suite has no
+// Studio, so each one shows what it does without a photo. The cards with photos
+// are in public/session-cards.spec.ts, which has a stand-in Studio, how a
+// photo's crop and focus circle carry over is in site-photos.spec.ts, and
+// public/scans.spec.ts scans these pages for accessibility violations.
 
-test("home: hero + teasers render in the text/fallback state", async ({
+test("home: the services show without photos, and recent work is left out with nothing to show", async ({
   page,
 }) => {
   await page.goto("/");
   // Hero tagline (H1) renders whether or not a hero photo is set.
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  // Restructured service + portfolio teaser cards still link through.
-  await expect(
-    page.getByRole("link", { name: /View all portfolios/i }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What I photograph", level: 2 })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: /^Weddings .* Explore$/ })).toHaveAttribute(
+    "href",
+    "/services/weddings",
+  );
+  // No gallery has a photo or a film here, so there's no section, and no link
+  // to more of it.
+  await expect(page.getByRole("heading", { name: "Recent work" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /View all portfolios/i })).toHaveCount(0);
 });
 
-test("services index: cards render with pricing affordance", async ({
+test("services index: each card says where its price starts", async ({
   page,
 }) => {
   await page.goto("/services");
   await expect(
     page.getByRole("heading", { name: "What I offer", level: 1 }),
   ).toBeVisible();
-  // The restructured card (image banner moved padding into an inner div) still
-  // shows its title + the "View pricing" affordance.
   await expect(page.getByText("View pricing →").first()).toBeVisible();
+  // The lowest price he sells by itself. Headshots and Real Estate have a lower
+  // one, for a minimum order.
+  const cards = page.getByRole("main").getByRole("link").filter({ has: page.getByRole("heading", { level: 3 }) });
+  for (const [name, from] of [
+    ["Weddings", "from $900"],
+    ["Corporate Headshots", "from $250"],
+    ["Real Estate & Airbnb", "from $250"],
+  ]) {
+    const card = cards.filter({ has: page.getByRole("heading", { name, level: 3, exact: true }) });
+    await expect(card, name).toContainText(from);
+  }
+  // Every service has a price to start from, and none counts its packages.
+  await expect(cards.filter({ hasNotText: /from \$\d/ })).toHaveCount(0);
+  await expect(cards.filter({ hasText: /\bpackages\b/ })).toHaveCount(0);
+});
+
+test("plan your session: a card has its service's own line, the minutes and the sections", async ({ page }) => {
+  await page.goto("/questionnaire");
+  const cards = page.getByRole("main").getByRole("link").filter({ has: page.getByRole("heading", { level: 3 }) });
+  const weddings = cards.filter({ has: page.getByRole("heading", { name: "Weddings", level: 3, exact: true }) });
+  await expect(weddings).toContainText("Your whole day, told honestly.");
+  await expect(weddings).toContainText("Get started →");
+  await expect(weddings).toContainText(/~\d+ min · \d+ sections/);
+  // Who a form is for was a note to himself.
+  await expect(page.getByText("Booked and prospective")).toHaveCount(0);
 });
 
 test("about: renders bio; sidebar absent without photos", async ({ page }) => {

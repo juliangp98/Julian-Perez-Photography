@@ -44,14 +44,18 @@ export type RichTextFieldProps = Naming & {
 
 // The writing area: small text at a relaxed line height, padded like an
 // input. Its minimum height is `rows` lines of that text plus the padding.
-const PAD = "px-4 py-3 text-sm leading-relaxed";
+const PAD = "px-3.5 py-2.75 text-sm leading-relaxed";
 const LINE_REM = 0.875 * 1.625;
-const PAD_REM = 1.5;
+const PAD_REM = 1.375;
 const AREA = `${PAD} break-words outline-none space-y-3 [&_a]:underline [&_a]:underline-offset-4 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li+li]:mt-1 [&_li>*+*]:mt-1 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted [&_blockquote>*+*]:mt-3`;
 
+// The box around the toolbar and the text, edged like any other (Field.tsx),
+// and with one edge or the other for the same reason.
 function frameClass(error: boolean): string {
-  return `rounded border bg-white transition focus-within:border-foreground ${
-    error ? "border-danger focus-within:border-danger" : "border-border"
+  return `rounded-md border bg-white transition focus-within:outline-hidden focus-within:ring-1 ${
+    error
+      ? "border-danger focus-within:border-danger focus-within:ring-danger"
+      : "border-field focus-within:border-foreground focus-within:ring-foreground"
   }`;
 }
 

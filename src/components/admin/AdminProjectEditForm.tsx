@@ -412,7 +412,7 @@ export default function AdminProjectEditForm({
               <label
                 id="a-plan-label"
                 htmlFor="a-plan"
-                className="text-sm font-medium"
+                className="text-base font-medium"
                 onClick={() => setPlanFocus((n) => n + 1)}
               >
                 Plan summary

@@ -8,10 +8,11 @@ import { STUDIO_DATASET } from "./tests/e2e/public/support/studio";
 import { PHONE } from "./tests/e2e/support/phone";
 
 // The public pages with Studio on (npm run test:public): their layout,
-// accessibility, links and menu, at a desktop's size and a phone's. Studio is
-// on or off for a whole build, so these run apart from the suite, against a
-// stand-in holding made-up content (tests/e2e/public/support/studio.ts). They
-// need no database and never reach the suite's.
+// accessibility, links and menu, and the cards, packages, films and viewers
+// Studio fills, at a desktop's size and a phone's. Studio is on or off for a
+// whole build, so these run apart from the suite, against a stand-in holding
+// made-up content (tests/e2e/public/support/studio.ts). They need no database
+// and never reach the suite's.
 //
 // Everything else is the suite's own (playwright.config.ts): the fakes, the
 // app's settings, and a browser that reaches nothing but this computer. The

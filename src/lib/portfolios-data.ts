@@ -168,7 +168,7 @@ export const portfoliosFallback: PortfolioCategory[] = [
     hidden: true,
   },
   // Wedding video archive. Lives at /portfolio/wedding-films and renders
-  // a video grid + lightbox instead of an image gallery.
+  // a grid of films instead of an image gallery.
   //
   // Editing model (Sanity-first, mirrors how services and photo
   // portfolios already work):

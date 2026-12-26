@@ -20,11 +20,14 @@ export const chatOn = (page: Page) => {
   };
 };
 
-// Opens the chat. A press before the page runs scripts does nothing.
+// Opens the chat, faded all the way in: a scan that caught it half way would
+// read its words as too faint. A press before the page runs scripts does
+// nothing.
 export async function openChat(page: Page) {
   const { corner, panel } = chatOn(page);
   await expect(async () => {
     if (!(await panel.isVisible())) await corner.click();
     await expect(panel).toBeVisible({ timeout: 1_000 });
   }).toPass();
+  await expect(panel).toHaveCSS("opacity", "1");
 }

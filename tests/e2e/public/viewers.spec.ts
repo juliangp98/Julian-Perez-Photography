@@ -1,0 +1,169 @@
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { test, expect } from "./support/test";
+import {
+  closeButton,
+  expectDarkBehind,
+  expectShut,
+  holdFiles,
+  noIdle,
+  openAt,
+  refuseFiles,
+  slide,
+  viewerOn,
+  viewerScripts,
+} from "./support/viewer";
+
+// A gallery's photos in the viewer, and how it's fetched: ahead of a press where
+// there's something to open, never where there isn't, and with the screen dark
+// from the press when it's late or can't come. films.spec.ts plays the films.
+
+const GALLERY = "/portfolio/weddings";
+const VOWS = "A couple saying their vows on a lawn";
+const DANCE = "A first dance under string lights";
+const DIDNT_OPEN = "That didn't open. Reload the page and try again.";
+
+const photo = (page: Page, name: string) => page.getByRole("main").getByRole("button", { name, exact: true });
+
+// Opened with nothing left to load but the viewer.
+async function openQuiet(page: Page) {
+  await noIdle(page);
+  await page.goto(GALLERY);
+  await page.waitForLoadState("networkidle");
+}
+
+test("a photo opens where it was pressed, steps, and closes back to it", async ({ page }) => {
+  await page.goto(GALLERY);
+  const pressed = photo(page, DANCE);
+  await openAt(page, pressed);
+  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await expect(slide(page, "2 of 4").getByRole("img", { name: DANCE })).toBeVisible();
+  await viewerOn(page).getByRole("button", { name: "Next", exact: true }).click();
+  await expect(slide(page, "3 of 4")).toBeInViewport();
+  // It stays there while the page behind draws itself again.
+  await page.waitForTimeout(1_000);
+  await expect(slide(page, "3 of 4")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expectShut(page, pressed);
+
+  // By key, and shut by its button.
+  await pressed.press("Enter");
+  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await closeButton(page).click();
+  await expectShut(page, pressed);
+});
+
+test("the viewer is fetched before anyone presses, and only where there's something to open", async ({ page }) => {
+  const scripts = viewerScripts(page);
+  for (const path of ["/portfolio/maternity", "/services/weddings", "/portfolio"]) {
+    await page.goto(path);
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(1_000);
+    expect(await scripts(), path).toEqual([]);
+  }
+  await page.goto(GALLERY);
+  await expect.poll(async () => (await scripts()).length).toBeGreaterThan(0);
+});
+
+test("opened twice, the viewer is fetched once", async ({ page }) => {
+  const scripts = viewerScripts(page);
+  await page.goto(GALLERY);
+  for (const name of [VOWS, DANCE]) {
+    await openAt(page, photo(page, name));
+    await expect(slide(page, name === VOWS ? "1 of 4" : "2 of 4")).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expectShut(page, photo(page, name));
+  }
+  const asked = await scripts();
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked).toEqual([...new Set(asked)]);
+});
+
+test("pressed before the viewer is there, the screen is dark at once with Close on it, and the photo follows", async ({ page }) => {
+  await openQuiet(page);
+  const letGo = await holdFiles(page);
+  await openAt(page, photo(page, DANCE));
+  await expectDarkBehind(page);
+  await expect(closeButton(page)).toBeVisible();
+  await expect(slide(page, "2 of 4")).toHaveCount(0);
+
+  // The second press of a double click lands on the dark.
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.click(width / 2, height / 2);
+  await expect(viewerOn(page)).toBeVisible();
+  // Close is the only stop.
+  for (const key of ["Tab", "Tab", "Shift+Tab"]) {
+    await page.keyboard.press(key);
+    await expect(closeButton(page), key).toBeFocused();
+  }
+
+  letGo();
+  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await expectDarkBehind(page);
+  // The viewer's own Close and no other.
+  await expect(closeButton(page)).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expectShut(page, photo(page, DANCE));
+});
+
+test("closed before the viewer is there, it stays shut when it comes", async ({ page }) => {
+  const scripts = viewerScripts(page);
+  await openQuiet(page);
+  const letGo = await holdFiles(page);
+  await openAt(page, photo(page, DANCE));
+  await page.keyboard.press("Escape");
+  await expectShut(page, photo(page, DANCE));
+  await openAt(page, photo(page, VOWS));
+  await closeButton(page).click();
+  await expectShut(page, photo(page, VOWS));
+
+  letGo();
+  await expect.poll(async () => (await scripts()).length).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  await expectShut(page, photo(page, VOWS));
+});
+
+test("a viewer that can't be loaded says so on the dark, and the next press asks again", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  await openQuiet(page);
+  const allow = await refuseFiles(page);
+  const pressed = photo(page, DANCE);
+  await openAt(page, pressed);
+  await expect(viewerOn(page).getByRole("alert")).toHaveText(DIDNT_OPEN);
+  await expect(closeButton(page)).toBeFocused();
+  // Read once it has faded in, since a scan in between reads a paler ground.
+  await expect(viewerOn(page)).toHaveCSS("opacity", "1");
+  const { violations } = await new AxeBuilder({ page }).include("[role=dialog]").withTags(["wcag2a", "wcag2aa"]).analyze();
+  expect(violations).toEqual([]);
+  await closeButton(page).click();
+  await expectShut(page, pressed);
+
+  await allow();
+  await openAt(page, pressed);
+  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expectShut(page, pressed);
+
+  // What the words tell a visitor to do works too.
+  await page.reload();
+  await openAt(page, pressed);
+  await expect(slide(page, "2 of 4")).toBeInViewport();
+  expect(errors).toEqual([]);
+});
+
+test("with less motion it opens and closes the same, and a photo holds still under the pointer", async ({ page, isMobile }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(GALLERY);
+  await openAt(page, photo(page, DANCE));
+  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expectShut(page, photo(page, DANCE));
+  if (isMobile) return;
+
+  const picture = photo(page, VOWS).getByRole("img");
+  await photo(page, VOWS).hover();
+  await expect(picture).toHaveCSS("scale", "none");
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(picture).toHaveCSS("scale", "1.02");
+});

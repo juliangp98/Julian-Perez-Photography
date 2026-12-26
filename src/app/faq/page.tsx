@@ -7,7 +7,9 @@ import { aiEnabled } from "@/lib/ai/ai";
 import { pageMetadata } from "@/lib/page-metadata";
 import FaqBrowser from "@/components/marketing/FaqBrowser";
 import ConciergeChat from "@/components/marketing/ConciergeChat";
+import PageHeader from "@/components/ui/PageHeader";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
+import { pageBox } from "@/components/ui/page-spacing";
 
 export function generateMetadata(): Promise<Metadata> {
   return pageMetadata({
@@ -38,17 +40,21 @@ export default async function FaqPage() {
   };
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <JsonLd data={faqJsonLd} />
 
       <SubNav items={FUNNEL_TABS} />
 
-      <h1 className="mt-6 font-serif text-5xl">Frequently asked questions</h1>
-      <p className="mt-3 text-muted max-w-2xl">
-        Everything about services, pricing, booking, travel, and delivery.
-        Search or filter to find your answer. If it&rsquo;s not here, ask
-        below or send an inquiry.
-      </p>
+      <PageHeader
+        title="Frequently asked questions"
+        line={
+          <>
+            Everything about services, pricing, booking, travel, and delivery.
+            Search or filter to find your answer. If it&rsquo;s not here, ask
+            below or send an inquiry.
+          </>
+        }
+      />
 
       <div
         className={`mt-10 ${

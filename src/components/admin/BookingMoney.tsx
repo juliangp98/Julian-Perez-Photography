@@ -81,7 +81,7 @@ export type PanelMoney = {
 type Named = { id: string; label: string };
 
 const linkClass = "underline underline-offset-4 hover:text-accent";
-const headingClass = "text-sm font-medium";
+const headingClass = "text-base font-medium";
 const dollars = (cents?: number) => (cents === undefined ? "" : formatDollars(cents));
 // A cleared field is posted as null, which clears the saved value.
 const orNull = (text: string) => text.trim() || null;

@@ -3,6 +3,8 @@ import { getAboutPage, getSiteSettings } from "@/lib/content";
 import Image from "next/image";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
 import CalloutCard from "@/components/ui/CalloutCard";
+import PageHeader from "@/components/ui/PageHeader";
+import { pageBox } from "@/components/ui/page-spacing";
 import { pageMetadata } from "@/lib/page-metadata";
 import { pressItems } from "@/lib/press-data";
 
@@ -32,9 +34,9 @@ export default async function AboutPage() {
   const headshot = about.headshotPhoto;
   const hasAside = photos.length > 0 || !!headshot;
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <SubNav items={ABOUT_TABS} />
-      <h1 className="mt-8 font-serif text-5xl">{about.heading}</h1>
+      <PageHeader title={about.heading} />
 
       <div className="mt-8 lg:grid lg:grid-cols-3 lg:gap-12 lg:items-start">
         <div

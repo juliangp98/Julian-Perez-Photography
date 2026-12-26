@@ -24,6 +24,7 @@ import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-for
 import Badge from "@/components/ui/Badge";
 import Label from "@/components/ui/Label";
 import SafeImage from "@/components/ui/SafeImage";
+import { photoGrow } from "@/components/ui/photo-look";
 import { urlFor } from "@/sanity/image";
 import type { JournalPostCard } from "@/sanity/types";
 
@@ -74,7 +75,7 @@ export default function FeaturedJournalPost({
                 sizes="(min-width: 1024px) 50vw, 100vw"
                 placeholder={lqip ? "blur" : "empty"}
                 blurDataURL={lqip}
-                className="w-full h-full object-cover group-hover:scale-[1.02] transition duration-500"
+                className={`w-full h-full object-cover ${photoGrow}`}
                 // Below the fold on most viewports (after hero + services
                 // + portfolio teasers) — keep it out of the LCP fight.
                 loading="lazy"

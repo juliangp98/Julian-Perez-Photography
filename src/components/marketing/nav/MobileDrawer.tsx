@@ -78,7 +78,7 @@ function CatalogList({
 
 export default function MobileDrawer({ onNavigate }: { onNavigate: () => void }) {
   return (
-    <div className="lg:hidden border-t border-border bg-background max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
+    <div className="fade-in lg:hidden border-t border-border bg-background max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
       <div className="max-w-7xl mx-auto px-6 py-4 pb-10 flex flex-col gap-4 text-sm">
         <details>
           <summary className="cursor-pointer py-2">Portfolio</summary>

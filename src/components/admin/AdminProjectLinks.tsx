@@ -300,7 +300,7 @@ export default function AdminProjectLinks({
             </Link>
           </p>
         )}
-        <h3 className="text-sm font-medium">Add a link or file</h3>
+        <h3 className="text-base font-medium">Add a link or file</h3>
         <SelectField
           id="link-type"
           label="Kind"

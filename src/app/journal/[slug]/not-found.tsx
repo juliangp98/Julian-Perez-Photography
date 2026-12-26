@@ -6,14 +6,13 @@
 
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
+import { pageTitle } from "@/components/ui/PageHeader";
 
 export default function JournalPostNotFound() {
   return (
     <section className="max-w-3xl mx-auto px-6 lg:px-10 py-24 text-center">
       <Label tone="gold">Journal · not found</Label>
-      <h1 className="mt-4 font-serif text-5xl">
-        That story isn&apos;t here.
-      </h1>
+      <h1 className={`mt-4 ${pageTitle}`}>That story isn&apos;t here.</h1>
       <p className="mt-5 text-muted">
         It may have been unpublished or moved. The full journal index is a
         good place to start.

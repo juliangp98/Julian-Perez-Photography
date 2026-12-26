@@ -18,6 +18,7 @@ import JsonLd from "@/components/JsonLd";
 import { PortableText } from "@/components/marketing/PortableText";
 import Badge from "@/components/ui/Badge";
 import Label from "@/components/ui/Label";
+import { pageTitle } from "@/components/ui/PageHeader";
 import SafeImage from "@/components/ui/SafeImage";
 import { isSanityConfigured } from "@/sanity/client";
 import { urlFor } from "@/sanity/image";
@@ -27,6 +28,8 @@ import {
   getRelatedPosts,
 } from "@/sanity/queries";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
+import { pageEnds } from "@/components/ui/page-spacing";
+import { photoGrow } from "@/components/ui/photo-look";
 import { quietLink } from "@/components/ui/tab-look";
 import { toSiteImage } from "@/lib/content";
 import { getSharePicture, pageMetadata } from "@/lib/page-metadata";
@@ -112,7 +115,7 @@ export default async function JournalPostPage({
   };
 
   return (
-    <article className="max-w-3xl mx-auto px-6 lg:px-10 py-20">
+    <article className={`max-w-3xl mx-auto px-6 lg:px-10 ${pageEnds}`}>
       <JsonLd data={jsonLd} />
 
       <SubNav items={ABOUT_TABS} />
@@ -121,9 +124,7 @@ export default async function JournalPostPage({
         <Label tone="gold">
           {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
         </Label>
-        <h1 className="mt-3 font-serif text-4xl md:text-5xl leading-[1.1]">
-          {post.title}
-        </h1>
+        <h1 className={`mt-3 ${pageTitle}`}>{post.title}</h1>
         <p className="mt-4 text-lg text-muted leading-relaxed">
           {post.excerpt}
         </p>
@@ -201,7 +202,7 @@ export default async function JournalPostPage({
                         sizes="(min-width: 640px) 33vw, 100vw"
                         placeholder={rLqip ? "blur" : "empty"}
                         blurDataURL={rLqip}
-                        className="w-full h-full object-cover group-hover:scale-[1.02] transition duration-500"
+                        className={`w-full h-full object-cover ${photoGrow}`}
                       />
                     )}
                   </div>
