@@ -1,6 +1,7 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
 import { SITE_URL } from "../../src/lib/site-settings-data";
+import { sitemapPaths } from "./support/links";
 import { structured } from "./support/structured-data";
 
 // What each public page tells search engines and shared links: its own address
@@ -24,15 +25,14 @@ function tag(html: string, key: string): string | undefined {
 }
 const pageTitle = (html: string) => html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1];
 
-async function sitemapPaths(request: APIRequestContext): Promise<string[]> {
+async function listed(request: APIRequestContext): Promise<string[]> {
   const xml = await (await request.get("/sitemap.xml")).text();
-  const locs = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-  for (const loc of locs) expect(loc.startsWith(SITE_URL), loc).toBe(true);
-  return locs.map((loc) => new URL(loc).pathname);
+  for (const [, address] of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) expect(address.startsWith(SITE_URL), address).toBe(true);
+  return sitemapPaths(xml);
 }
 
 test("the sitemap lists the journal, and no page that asks not to be indexed", async ({ request }) => {
-  const paths = await sitemapPaths(request);
+  const paths = await listed(request);
   expect(paths).toEqual(expect.arrayContaining(["/", "/journal", "/questionnaire", "/services/weddings", "/portfolio/weddings"]));
   expect(new Set(paths).size, "each page once").toBe(paths.length);
   for (const service of Object.keys(QUESTIONNAIRES)) expect(paths).not.toContain(`/questionnaire/${service}`);
@@ -45,7 +45,7 @@ test("the sitemap lists the journal, and no page that asks not to be indexed", a
 test("every page in the sitemap names its own address and title", async ({ request }) => {
   test.slow(); // Every page of the site, some compiled for the first time.
   const shareTitles = new Map<string, string>();
-  for (const path of await sitemapPaths(request)) {
+  for (const path of await listed(request)) {
     const { status, html } = await read(request, path);
     const url = path === "/" ? SITE_URL : `${SITE_URL}${path}`;
     const title = tag(html, "og:title") ?? "";

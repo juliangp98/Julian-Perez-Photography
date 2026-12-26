@@ -91,6 +91,21 @@ const dataset = validate(
   PLACEHOLDER_DATASET,
 );
 
+// Where reads go when the tests' stand-in for Studio answers them
+// (tests/e2e/support/fake-providers.mjs). It has to be on this computer, and
+// the live site takes none: visitors would be shown made-up content.
+const STAND_IN_PATTERN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+function standInHost(): string | undefined {
+  const host = sanitize(process.env.SANITY_API_HOST);
+  if (!host) return undefined;
+  if (process.env.VERCEL_ENV !== "production" && STAND_IN_PATTERN.test(host)) return host;
+  console.warn("[sanity/client] SANITY_API_HOST is only for the tests' stand-in on this computer, so it's ignored and Studio is read as usual.");
+  return undefined;
+}
+
+const standIn = standInHost();
+
 // How long a read may take, its two more tries included, before it counts as
 // failed (src/lib/studio-read.ts). Well inside Sanity's own wait for the
 // webhook, and what any function may run.
@@ -103,6 +118,9 @@ export const sanityClient = createClient({
   useCdn: false,
   timeout: ANSWER_WITHIN_MS,
   maxRetries: 2,
+  // The stand-in has one address for every project, so the project's id isn't
+  // put in front of it.
+  ...(standIn && { apiHost: standIn, useProjectHostname: false }),
 });
 
 // Single truth for "is there enough env to actually call Sanity?". The

@@ -30,6 +30,7 @@ import { projectDisplayName } from "../../src/lib/project-name";
 import { fileHref } from "../../src/lib/uploads";
 import { uniqueFile } from "./support/blob";
 import { openInvoice } from "../../src/lib/project-links";
+import { expectFitsPhone } from "./support/page-width";
 import { signedWebhook } from "./support/webhook-sign";
 import { bccOf, ccOf, sentTo, toOf } from "./support/inbound";
 import { htmlOf, openComposeBar, threadStatus, SEND_WAIT } from "./support/thread";
@@ -979,6 +980,7 @@ test("the header shows the facts, the stage and the next step, which opens Compo
   await expect(page.getByText("Step 1 of 10: Inquiry", { exact: true })).toBeVisible();
   await expect(page.getByRole("list", { name: "Stages" }).getByRole("listitem")).toHaveCount(10);
   await expect(nextStep(page)).toContainText("Reply to the inquiry");
+  await expectFitsPhone(page);
 
   const scan = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])

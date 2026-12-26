@@ -10,7 +10,7 @@ async function main() {
   // Before the client is imported, so the queries take the site as configured.
   process.env.NEXT_PUBLIC_SANITY_PROJECT_ID = "placeholder";
   process.env.NEXT_PUBLIC_SANITY_DATASET = "production";
-  const { evaluate, parse } = await import("groq-js");
+  const { runQuery } = await import("./studio-query.mjs");
   const { sanityClient } = await import("../../../src/sanity/client");
   const queries = await import("../../../src/sanity/queries");
   const { default: sitemap } = await import("../../../src/app/sitemap");
@@ -26,7 +26,7 @@ async function main() {
     lives.push(options.next?.revalidate);
     const key = JSON.stringify([query, params]);
     if (!answers.has(key)) {
-      answers.set(key, await (await evaluate(parse(query, { params }), { dataset, params })).get());
+      answers.set(key, await runQuery(dataset, query, params));
     }
     return answers.get(key);
   }) as typeof sanityClient.fetch;

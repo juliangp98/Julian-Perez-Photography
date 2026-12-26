@@ -51,3 +51,6 @@ next-env.d.ts
 # Cloudflare Wrangler (workers/mail-filing): build output and local secrets
 .wrangler/
 .dev.vars
+
+# before and after pictures (npm run pictures)
+/.pictures/

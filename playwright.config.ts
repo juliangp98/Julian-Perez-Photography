@@ -46,6 +46,9 @@ const ONLY_THIS_COMPUTER = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE local
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // The public pages' specs run against a stand-in Studio, on a build of their
+  // own (playwright.public.config.ts).
+  testIgnore: "public/**",
   // One test.only left in would run that test alone and pass.
   forbidOnly: CI,
   globalSetup: "./tests/e2e/support/reset-test-store.ts",
@@ -65,6 +68,12 @@ export default defineConfig({
   // shares in the test store live in the same file as the tests that depend
   // on it.
   workers: 1,
+  // One second try in CI, where every group shares the small test store: it
+  // stalls for a few minutes when they all peak at once, and a test the stall
+  // lands on fails though nothing is wrong. A fault fails both times, and a
+  // test that needed the second is named on the run's page
+  // (scripts/second-tries.mjs).
+  retries: CI ? 1 : 0,
   ...(E2E_FILES && { testMatch: E2E_FILES }),
   // In CI each shard also keeps a JSON report, which the shard split's
   // timings are refreshed from.

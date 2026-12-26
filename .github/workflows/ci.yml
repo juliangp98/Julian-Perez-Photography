@@ -10,6 +10,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tested:
+    # A merge gives main files a pull request's run has usually just passed.
+    # Testing the very same files again proves nothing, and it slows the small
+    # test store for the run after it. So a push first asks whether these exact
+    # files have passed (scripts/tested-files.mjs), and the two test jobs below
+    # are left out if they have. They run in full whenever main differs by a
+    # single byte, and whenever this job can't tell.
+    name: already tested
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        run: node scripts/tested-files.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   check:
     # Pinned so a new runner image never changes CI by itself. Playwright 1.66
     # supports 26.04 too, so this can move forward on its own. The e2e job
@@ -33,17 +56,21 @@ jobs:
     # spec that moves state every project shares keeps the tests that depend
     # on that state in its own file (README, "Testing").
     name: e2e (${{ matrix.shard }}/5)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}
     runs-on: ubuntu-24.04
     # Five shards because runners cost nothing on this public repository. The
-    # files are split by measured time (scripts/e2e-shards.mjs), about 13
+    # files are split by measured time (scripts/e2e-shards.mjs), 15 to 22
     # minutes of tests each after a 2- to 3-minute build; the margin covers a
-    # slow runner.
-    timeout-minutes: 25
+    # slow runner and a stalled store.
+    timeout-minutes: 35
     # One run's five shards at a time on the test store. The store is a small
-    # Supabase project: one run's shards keep its slowest request under a
-    # second, but two branches' runs at once (ten shards) slowed requests to
-    # 20 seconds and tests timed out. So each shard waits for the same shard
-    # of any other run, while a run's own five still run side by side. queue:
+    # Supabase project: most requests take under a tenth of a second, but when
+    # one run's five shards peak together some wait 5 to 20 seconds, for a few
+    # minutes. Two branches' runs at once (ten shards) kept it there. So each
+    # shard waits for the same shard of any other run, while a run's own five
+    # still run side by side, with a second try for a test the store's stall
+    # lands on (`retries` in playwright.config.ts). queue:
     # max keeps every waiting run (up to 100) rather than cancelling all but
     # the newest; the workflow's own group above still cancels a branch's
     # superseded run, its waiting shards included.
@@ -96,8 +123,15 @@ jobs:
           echo "E2E_FILES=$(echo $files)" >> "$GITHUB_ENV"
       # playwright.config.ts builds and starts the app when CI is set, with every
       # provider pointed at the local fakes, and runs only E2E_FILES.
+      # Its own limit is a little under the job's: a job cut off at its limit
+      # skips the steps below, and nobody learns what it was doing.
       - run: npx playwright test
-      - if: failure()
+        timeout-minutes: 32
+      - name: Say which tests needed a second try
+        id: tries
+        if: ${{ !cancelled() }}
+        run: node scripts/second-tries.mjs playwright-report/report.json
+      - if: failure() || steps.tries.outputs.any == '1'
         uses: actions/upload-artifact@v4
         with:
           name: playwright-traces-${{ matrix.shard }}
@@ -112,3 +146,57 @@ jobs:
           name: e2e-timings-${{ matrix.shard }}
           path: playwright-report/report.json
           retention-days: 30
+
+  public:
+    # The public pages with Studio on, read from a stand-in holding made-up
+    # content (playwright.public.config.ts): their layout, accessibility and
+    # links, and the phone's menu. Studio is on or off for a whole build, so
+    # they have a build of their own. They use no database: the job is given no
+    # store keys, and waits for no other run.
+    name: public pages
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:public
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces-public
+          path: test-results/
+          retention-days: 7
+
+  passed:
+    # Leaves the name of the files that passed, for the push to main that
+    # follows the merge (`tested`, above). Only a run of the whole suite counts,
+    # so never one that went without the test store. Each result is named,
+    # since a job with a skipped one behind it counts as not successful.
+    name: remember what passed
+    needs: [check, e2e, public]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request'
+      && needs.check.result == 'success' && needs.e2e.result == 'success' && needs.public.result == 'success'
+      && !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - id: files
+        run: |
+          tree=$(git rev-parse "HEAD^{tree}")
+          echo "$tree" > tested.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-${{ steps.files.outputs.tree }}
+          path: tested.txt
+          retention-days: 7
+          overwrite: true

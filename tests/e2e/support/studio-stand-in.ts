@@ -6,10 +6,10 @@
 // leaves this computer: a script that uses these imports ./offline first.
 
 import * as Sentry from "@sentry/nextjs";
-import { evaluate, parse } from "groq-js";
 import type { StudioKind } from "../../../src/lib/studio-unread";
 import { keepRepeats, sharedOptions } from "../../../sentry.shared";
 import { STUDIO_DOCS, type StudioDoc } from "./studio-docs";
+import { askedOf, runQuery, STUDIO_READ } from "./studio-query.mjs";
 
 // How Studio answers a read:
 // - "rows": from the documents.
@@ -34,13 +34,10 @@ export function studioStandIn(answerFor: (kind: StudioKind) => StudioAnswer, doc
   const asked: Asked[] = [];
   const answer = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response | null> => {
     const url = new URL(input instanceof Request ? input.url : String(input));
-    if (!url.hostname.endsWith(".sanity.io")) return null;
-    const query = url.searchParams.get("query") ?? "";
-    const params = Object.fromEntries(
-      [...url.searchParams].filter(([name]) => name.startsWith("$")).map(([name, value]) => [name.slice(1), JSON.parse(value)]),
-    );
+    if (!STUDIO_READ.test(url.pathname)) return null;
+    const { query, params } = askedOf(url.searchParams);
     const kind = (/_type == "(\w+)"/.exec(query)?.[1] ?? params.kind) as StudioKind;
-    asked.push({ kind, host: url.hostname, next: (init as { next?: unknown } | undefined)?.next });
+    asked.push({ kind, host: url.host, next: (init as { next?: unknown } | undefined)?.next });
     const how = answerFor(kind);
     if (how === "silent") return new Promise<Response>(() => {});
     if (how === "dropped") throw new TypeError("fetch failed", { cause: new Error("read ECONNRESET") });
@@ -55,8 +52,7 @@ export function studioStandIn(answerFor: (kind: StudioKind) => StudioAnswer, doc
       if (doc._type !== kind || how === "rows") return [doc];
       return how === "empty" ? [] : [{ ...doc, slug: undefined, umbrella: undefined }];
     });
-    const result = await (await evaluate(parse(query, { params }), { dataset, params })).get();
-    return Response.json({ ms: 1, query, result: result ?? null });
+    return Response.json({ ms: 1, query, result: await runQuery(dataset, query, params) });
   };
   return { asked, answer };
 }

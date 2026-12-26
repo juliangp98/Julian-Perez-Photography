@@ -8,7 +8,11 @@ import { sanityClient } from "./client";
 
 // Named export `createImageUrlBuilder` — the default export is deprecated
 // and logs a warning at build time (it still works, just noisy).
-const builder = createImageUrlBuilder(sanityClient);
+//
+// It's given the project and dataset rather than the client, whose address it
+// would copy: pictures stay on Sanity's CDN wherever the client reads from.
+const { projectId = "", dataset = "" } = sanityClient.config();
+const builder = createImageUrlBuilder({ projectId, dataset });
 
 export function urlFor(source: SanityImageSource) {
   return builder.image(source);

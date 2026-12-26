@@ -128,6 +128,7 @@ export default function Nav() {
           className="lg:hidden text-sm"
           onClick={() => setMobileOpen((v) => !v)}
           aria-label="Toggle menu"
+          aria-expanded={mobileOpen}
         >
           {mobileOpen ? "Close" : "Menu"}
         </button>

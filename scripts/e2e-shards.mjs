@@ -111,9 +111,10 @@ function reportsIn(path) {
 function update(paths) {
   const reports = paths.flatMap(reportsIn);
   if (!reports.length) throw new Error("No Playwright JSON reports found.");
-  // One sample per file per report: its tests' summed run time (retries
-  // included) and its test count. A file whose tests all skipped says nothing
-  // about its time and is left as it was.
+  // One sample per file per report: its tests' summed run time and its test
+  // count. A test that needed a second try counts by that one, since the first
+  // ran into a stalled store. A file whose tests all skipped says nothing about
+  // its time and is left as it was.
   const samples = {};
   for (const report of reports) {
     const perFile = {};
@@ -121,9 +122,10 @@ function update(paths) {
       for (const { file, test } of testsOf(suite)) {
         const f = (perFile[file] ??= { ms: 0, tests: 0, ran: 0 });
         f.tests += 1;
-        for (const r of test.results ?? []) {
-          f.ms += r.duration;
-          if (r.status !== "skipped") f.ran += 1;
+        const last = test.results?.at(-1);
+        if (last) {
+          f.ms += last.duration;
+          if (last.status !== "skipped") f.ran += 1;
         }
       }
     for (const [file, f] of Object.entries(perFile)) if (f.ran) (samples[file] ??= []).push(f);

@@ -7,8 +7,8 @@ import { test, expect } from "@playwright/test";
 // exactly the graceful-degradation path we care about guarding. How a Studio
 // photo's crop and focus circle carry over is covered in site-photos.spec.ts;
 // the rendered images are verified live against the real dataset (same
-// constraint as the portfolio-gallery spec). a11y.spec.ts separately scans
-// these pages for accessibility violations.
+// constraint as the portfolio-gallery spec). public/scans.spec.ts scans these
+// pages for accessibility violations.
 
 test("home: hero + teasers render in the text/fallback state", async ({
   page,
