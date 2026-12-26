@@ -1,8 +1,8 @@
 // Runs the site's own getters of Studio's content (src/lib/content.ts and
-// src/sanity/queries.ts) against a Studio that answers as each step says, and
-// prints what each gave or threw, how long it waited, and what Sentry would
-// have been sent. Timers run fast, so a wait of ten seconds takes a moment.
-// Run with node --import tsx.
+// src/sanity/queries.ts), and the lists of its pages made from them, against a
+// Studio that answers as each step says, and prints what each gave or threw,
+// how long it waited, and what Sentry would have been sent. Timers run fast, so
+// a wait of ten seconds takes a moment. Run with node --import tsx.
 
 import "./offline";
 import "next/dist/server/node-environment-baseline";
@@ -32,9 +32,11 @@ export type Getter =
   | "menu"
   | "serviceNames"
   | "serviceName"
-  // The galleries with nothing on their page, for the hub. `names` holds the
-  // whole answer.
-  | "noPhotos";
+  // The galleries with nothing on their page, the site's own list of its pages,
+  // and the addresses in its sitemap. `names` holds the whole answer.
+  | "noPhotos"
+  | "sitePages"
+  | "sitemap";
 
 // A service the code hides.
 export const HIDDEN_SERVICE = "modeling";
@@ -92,6 +94,8 @@ async function main() {
   const { workUnitAsyncStorage } = await import("next/dist/server/app-render/work-unit-async-storage.external");
   const content = await import("../../../src/lib/content");
   const queries = await import("../../../src/sanity/queries");
+  const { sitePages } = await import("../../../src/lib/site-pages");
+  const { default: sitemap } = await import("../../../src/app/sitemap");
   const { portfolios } = await import("../../../src/lib/catalog");
   const { services } = await import("../../../src/lib/services-data");
   const { siteSettingsFallback } = await import("../../../src/lib/site-settings-data");
@@ -172,6 +176,14 @@ async function main() {
     noPhotos: async () => {
       const value = await content.getPagesWithoutPhotos();
       return { value, names: value };
+    },
+    sitePages: async () => {
+      const value = await sitePages();
+      return { value, names: value };
+    },
+    sitemap: async () => {
+      const value = await sitemap();
+      return { value, names: value.map(({ url }) => url) };
     },
   };
 

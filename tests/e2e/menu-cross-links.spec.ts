@@ -1,15 +1,15 @@
 import { test, expect } from "@playwright/test";
 
-// The top-level Portfolio and Services index pages connect to each other through
-// the section sub-nav (tab-style links above the page title), which replaced the
-// old top-right cross-link buttons.
-test("portfolio index links to services via the section nav", async ({
+// The top-level Portfolio and Services index pages connect to each other:
+// Portfolio by the places beside the block that closes it, and Services by the
+// section sub-nav (tab-style links above the page title).
+test("portfolio index links to services from its closing block", async ({
   page,
 }) => {
   await page.goto("/portfolio");
   const link = page
-    .getByRole("navigation", { name: "Section" })
-    .getByRole("link", { name: "Services & Pricing" });
+    .getByRole("navigation", { name: "Where to next" })
+    .getByRole("link", { name: /^Services and pricing/ });
   await expect(link).toBeVisible();
   await expect(link).toHaveAttribute("href", "/services");
 });

@@ -19,13 +19,18 @@ import {
 // from the press when it's late or can't come. films.spec.ts plays the films.
 
 const GALLERY = "/portfolio/weddings";
+// Its five photos, in order, by what each shows. The first is its cover, and the
+// last, which nobody has described, goes by the gallery's name.
+const COVER = "A couple laughing in the rain";
 const VOWS = "A couple saying their vows on a lawn";
 const DANCE = "A first dance under string lights";
+const PHOTOS = [COVER, VOWS, DANCE, "A long table set for dinner", "Weddings"];
 const DIDNT_OPEN = "That didn't open. Reload the page and try again.";
 // Only in the scripts that bring the viewers' library.
 const LIBRARY = "yarl__";
 
-const photo = (page: Page, name: string) => page.getByRole("main").getByRole("button", { name, exact: true });
+const photo = (page: Page, shows: string) =>
+  page.getByRole("main").getByRole("button", { name: `Open photo ${PHOTOS.indexOf(shows) + 1} of 5: ${shows}`, exact: true });
 
 // Opened with nothing left to load but the viewer.
 async function openQuiet(page: Page) {
@@ -36,31 +41,34 @@ async function openQuiet(page: Page) {
 
 test("a photo opens where it was pressed, steps, and closes back to it", async ({ page }) => {
   await page.goto(GALLERY);
+  // Each is told from the others by its number, the undescribed one too.
+  for (const shows of PHOTOS) await expect(photo(page, shows)).toHaveCount(1);
   const pressed = photo(page, DANCE);
   await openAt(page, pressed);
-  await expect(slide(page, "2 of 4")).toBeInViewport();
-  await expect(slide(page, "2 of 4").getByRole("img", { name: DANCE })).toBeVisible();
+  await expect(slide(page, "3 of 5")).toBeInViewport();
+  await expect(slide(page, "3 of 5").getByRole("img", { name: DANCE })).toBeVisible();
   await viewerOn(page).getByRole("button", { name: "Next", exact: true }).click();
-  await expect(slide(page, "3 of 4")).toBeInViewport();
+  await expect(slide(page, "4 of 5")).toBeInViewport();
   // It stays there while the page behind draws itself again.
   await page.waitForTimeout(1_000);
-  await expect(slide(page, "3 of 4")).toBeInViewport();
+  await expect(slide(page, "4 of 5")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expectShut(page, pressed);
 
   // By key, and shut by its button.
   await pressed.press("Enter");
-  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await expect(slide(page, "3 of 5")).toBeInViewport();
   await closeButton(page).click();
   await expectShut(page, pressed);
 });
 
 test("a double click opens a photo and leaves it open, and a press beside it later shuts it", async ({ page }) => {
   await page.goto(GALLERY);
-  const pressed = photo(page, VOWS);
+  // The first, since the open photo would cover a tile further in.
+  const pressed = photo(page, COVER);
   // Fetched already, so the second click lands on the viewer itself.
   await openAt(page, pressed);
-  await expect(slide(page, "1 of 4")).toBeInViewport();
+  await expect(slide(page, "1 of 5")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expectShut(page, pressed);
 
@@ -74,7 +82,7 @@ test("a double click opens a photo and leaves it open, and a press beside it lat
   await page.mouse.down({ clickCount: 2 });
   await page.mouse.up({ clickCount: 2 });
   await page.waitForTimeout(1_000);
-  await expect(slide(page, "1 of 4")).toBeInViewport();
+  await expect(slide(page, "1 of 5")).toBeInViewport();
 
   await page.mouse.click(x + 5, y + 5);
   await expectShut(page, pressed);
@@ -97,7 +105,7 @@ test("opened twice, the viewer is fetched once", async ({ page }) => {
   await page.goto(GALLERY);
   for (const name of [VOWS, DANCE]) {
     await openAt(page, photo(page, name));
-    await expect(slide(page, name === VOWS ? "1 of 4" : "2 of 4")).toBeInViewport();
+    await expect(slide(page, name === VOWS ? "2 of 5" : "3 of 5")).toBeInViewport();
     await page.keyboard.press("Escape");
     await expectShut(page, photo(page, name));
   }
@@ -112,7 +120,7 @@ test("pressed before the viewer is there, the screen is dark at once with Close 
   await openAt(page, photo(page, DANCE));
   await expectDarkBehind(page);
   await expect(closeButton(page)).toBeVisible();
-  await expect(slide(page, "2 of 4")).toHaveCount(0);
+  await expect(slide(page, "3 of 5")).toHaveCount(0);
 
   // The second press of a double click lands on the dark.
   const { width, height } = page.viewportSize()!;
@@ -125,7 +133,7 @@ test("pressed before the viewer is there, the screen is dark at once with Close 
   }
 
   letGo();
-  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await expect(slide(page, "3 of 5")).toBeInViewport();
   await expectDarkBehind(page);
   // The viewer's own Close and no other.
   await expect(closeButton(page)).toHaveCount(1);
@@ -168,14 +176,14 @@ test("a viewer that can't be loaded says so on the dark, and the next press asks
 
   await allow();
   await openAt(page, pressed);
-  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await expect(slide(page, "3 of 5")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expectShut(page, pressed);
 
   // What the words tell a visitor to do works too.
   await page.reload();
   await openAt(page, pressed);
-  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await expect(slide(page, "3 of 5")).toBeInViewport();
   expect(errors).toEqual([]);
 });
 
@@ -183,7 +191,7 @@ test("with less motion it opens and closes the same, and a photo holds still und
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(GALLERY);
   await openAt(page, photo(page, DANCE));
-  await expect(slide(page, "2 of 4")).toBeInViewport();
+  await expect(slide(page, "3 of 5")).toBeInViewport();
   await page.keyboard.press("Escape");
   await expectShut(page, photo(page, DANCE));
   if (isMobile) return;

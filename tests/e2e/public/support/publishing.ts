@@ -3,7 +3,7 @@ import { encodeSignatureHeader, SIGNATURE_HEADER_NAME } from "@sanity/webhook";
 import type { StudioDoc } from "../../../../scripts/studio-documents";
 import type { StudioKind } from "../../../../src/lib/studio-unread";
 import { FAKE_PROVIDERS_URL } from "../../support/fixtures";
-import { BESIDE_THE_SITEMAP, sitemapPaths } from "../../support/links";
+import { everyPage } from "../../support/links";
 import { publicStudio, STUDIO_SECRET, writeStudio } from "./studio";
 
 // Changes what the stand-in Studio holds while the built site runs, tells the
@@ -83,7 +83,7 @@ const MADE_WITHIN_MS = 60_000;
 // Waits until no page that shows this kind is waiting to be made, and gives each
 // one as it then is, by its path. Which pages those are follows from the kind,
 // so none is left half made behind a test's back. `also` is for an address the
-// sitemap no longer has.
+// site no longer lists.
 export async function settled(
   request: APIRequestContext,
   kind: StudioKind,
@@ -122,13 +122,10 @@ export async function settled(
 
   let paths = ["/about"];
   if (kind !== "aboutPage") {
-    // First, and alone: the list of the rest comes from it.
-    await untilMade(["/sitemap.xml"]);
-    const listed = sitemapPaths(pages["/sitemap.xml"].html);
-    paths =
-      kind === "journalPost"
-        ? ["/", "/journal", ...listed.filter((path) => path.startsWith("/journal/"))]
-        : [...listed, ...BESIDE_THE_SITEMAP];
+    // First, and alone: the list of the rest comes from these two.
+    await untilMade(["/sitemap.xml", "/portfolio"]);
+    const all = everyPage(pages["/sitemap.xml"].html, pages["/portfolio"].html);
+    paths = kind === "journalPost" ? ["/", "/journal", ...all.filter((path) => path.startsWith("/journal/"))] : all;
   }
   await untilMade([...new Set([...paths, ...also])]);
   // Drawn from answers the stored pages share, so only now are they new.

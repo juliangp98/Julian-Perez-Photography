@@ -1,13 +1,19 @@
 import type { Locator, Page } from "@playwright/test";
+import { expectAskedAsDrawn } from "./support/photo-widths";
 import { test, expect } from "./support/test";
 
 // The session cards (components/marketing/SessionCards) on the four pages that
-// list kinds of session, with a Studio that has a few photos: Weddings has a
-// picked cover, Portraiture two photos, Wedding Films a film whose still stands
-// in, and the Weddings service a photo of its own. How rows of every length
-// are made up, what a card's picture is and where a price starts are checked
-// as pure functions in ../session-cards.spec.ts, and the pages with no photo at
-// all in ../portfolio-gallery.spec.ts and ../site-images.spec.ts.
+// list kinds of session, with a Studio that has a few photos: six galleries
+// have a picture, for Wedding Films a film's still, and the Weddings service has
+// a photo of its own. How rows of every length are made up, what a card's
+// picture is and where a price starts are checked as pure functions in
+// ../session-cards.spec.ts, and the pages with no photo at all in
+// ../portfolio-gallery.spec.ts and ../site-images.spec.ts.
+//
+// Portfolio's groups fade up as they're reached (galleries.spec.ts), so these
+// ask for less motion, and no card is measured on its way up.
+
+test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: "reduce" }));
 
 const cardsIn = (place: Locator, page: Page) =>
   place.getByRole("link").filter({ has: page.getByRole("heading", { level: 3 }) });
@@ -25,7 +31,14 @@ async function place(of: Locator) {
 test("a gallery with a picture is a photo card, and one without offers a full gallery", async ({ page }) => {
   await page.goto("/portfolio");
   const withPhoto = cardsOn(page).filter({ has: page.locator("img") });
-  await expect(withPhoto.getByRole("heading")).toHaveText(["Weddings", "Wedding Films", "Portraiture"]);
+  await expect(withPhoto.getByRole("heading")).toHaveText([
+    "Weddings",
+    "Wedding Films",
+    "Portraiture",
+    "Family Portraits",
+    "Family Celebrations",
+    "Concerts & Performances",
+  ]);
   await expect(withPhoto.filter({ hasText: "Ask for a full gallery" })).toHaveCount(0);
   const plain = cardsOn(page).filter({ hasNot: page.locator("img") });
   expect(await plain.count()).toBeGreaterThan(5);
@@ -110,30 +123,11 @@ test("each photo is asked for at the width it's drawn, in a row of three, of two
     await page.setViewportSize({ width, height: 900 });
     for (const path of ["/", "/portfolio", "/services"]) {
       await page.goto(path);
-      const photos = await page.evaluate(() =>
-        // The journal's story on Home isn't one of these cards.
-        [...document.querySelectorAll("main a:not([href^='/journal']):has(h3)")].flatMap((card) => {
-          const img = card.querySelector("img");
-          if (!img) return [];
-          // The first size whose screen is this one, or the last, which names none.
-          const sizes = img.sizes.split(", ");
-          const size = sizes.find((each) => each.startsWith("(") && matchMedia(each.slice(0, each.indexOf(")") + 1)).matches) ?? sizes.at(-1)!;
-          const amount = parseFloat(size.split(" ").at(-1)!);
-          return [{
-            name: card.querySelector("h3")!.textContent,
-            pixels: size.endsWith("vw") ? (amount / 100) * innerWidth : amount,
-            drawn: img.parentElement!.clientWidth,
-          }];
-        }),
-      );
-      expect(photos.length, `${path} at ${width}`).toBeGreaterThan(0);
-      for (const { name, pixels, drawn } of photos) {
-        const what = `${name} on ${path} at ${width}: drawn at ${drawn}`;
-        expect(pixels, what).toBeGreaterThanOrEqual(drawn);
-        // A tall photo in a row of three is asked for wider than its card, as it
-        // keeps only the middle of its width.
-        expect(pixels, what).toBeLessThanOrEqual(drawn * 1.6);
-      }
+      // The journal's story on Home isn't one of these cards. A tall photo in a
+      // row of three is asked for wider than its card, as it keeps only the
+      // middle of its width.
+      const photos = page.locator("main a:not([href^='/journal']):has(h3) img");
+      await expectAskedAsDrawn(photos, `${path} at ${width}`, 1.6);
     }
   }
 });
@@ -142,7 +136,15 @@ test("Recent work on Home holds only the galleries with a picture, each with its
   await page.goto("/");
   const section = page.locator("section").filter({ has: page.getByRole("heading", { name: "Recent work", level: 2 }) });
   const cards = cardsIn(section, page);
-  await expect(cards.getByRole("heading")).toHaveText(["Weddings", "Portraiture", "Wedding Films"]);
+  // In Studio's order of the galleries, where Portfolio's goes by their groups.
+  await expect(cards.getByRole("heading")).toHaveText([
+    "Weddings",
+    "Family Portraits",
+    "Family Celebrations",
+    "Portraiture",
+    "Concerts & Performances",
+    "Wedding Films",
+  ]);
   for (const each of await cards.all()) {
     await expect(each.locator("img")).toHaveCount(1);
     await expect(each.locator("p")).not.toBeEmpty();

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 import { portfoliosFallback } from "../../src/lib/portfolios-data";
 import { services } from "../../src/lib/services-data";
-import { siteSettingsFallback } from "../../src/lib/site-settings-data";
+import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
+import type { SitePage } from "../../src/lib/site-pages";
 import type { StudioKind } from "../../src/lib/studio-unread";
 import { UMBRELLAS, type SiteSettings } from "../../src/lib/types";
 import type { Asker, Getter, ReadInput, ReadResult, ReadStep } from "./support/read-studio";
@@ -404,7 +405,7 @@ test("a service hidden since a link to it was sent still has its name, Studio's 
   expect(gone.names).toEqual([]);
 });
 
-// ── The galleries with nothing on their page, for the hub ──
+// ── The galleries with nothing on their page, for the hub and the sitemap ──
 
 const PHOTO: StudioDoc = {
   _id: `image-${"a".repeat(40)}-1600x1067-jpg`,
@@ -423,11 +424,15 @@ const GALLERIES: { title: string; holds?: Record<string, unknown>; named: false 
   { title: "Every film hidden", holds: { videos: [{ ...film, hidden: true }] }, named: { films: true } },
   { title: "A films page with none", holds: { videos: [] }, named: { films: true } },
   { title: "Photos whose files are gone", holds: { gallery: [pictureOf("image-gone-1600x1067-jpg")] }, named: { films: false } },
-  { title: "Only a cover", holds: { cover: photo }, named: { films: false } },
+  // The path a gallery had before covers were picked, which is no photo.
+  { title: "Only the old placeholder", holds: { coverImage: "/portfolio/placeholder.svg" }, named: { films: false } },
   { title: "Every photo taken out", holds: { gallery: [] }, named: { films: false } },
   { title: "Never had a photo", named: { films: false } },
   { title: "Hidden, with nothing on it", holds: { hidden: true }, named: false },
   { title: "Hidden films page", holds: { hidden: true, videos: [] }, named: false },
+  // A cover is on its page.
+  { title: "Only a cover", holds: { cover: photo }, named: false },
+  { title: "Only a cover, on a films page with none", holds: { videos: [], cover: photo }, named: false },
   { title: "A film that plays", holds: { videos: [{ ...film, _key: "off", hidden: true }, film] }, named: false },
   { title: "A photo", holds: { gallery: [photo] }, named: false },
 ];
@@ -462,6 +467,58 @@ test("while the code's own galleries stand in, the hub is told of none, though t
     // The read itself says when it failed.
     expect(results[i].reports, studio).toHaveLength(studio === "empty" ? 0 : 1);
   });
+});
+
+// The galleries on a list of the site's pages, and those in its sitemap.
+const galleriesOf = (names: unknown[] | null) => (names as SitePage[]).filter(({ path }) => path.startsWith("/portfolio/"));
+const galleriesIn = (names: unknown[] | null) => (names as string[]).filter((url) => url.startsWith(`${SITE_URL}/portfolio/`));
+
+test("the list of pages has every gallery on the site, and the sitemap leaves out the ones with nothing on their page", async () => {
+  const docs = galleryDocs(GALLERIES);
+  const [pages, sitemap] = await read([
+    { get: "sitePages", studio: "rows", docs },
+    { get: "sitemap", studio: "rows", docs },
+  ]);
+  const shown = GALLERIES.toReversed().filter(({ holds }) => !holds?.hidden);
+  expect(galleriesOf(pages.names)).toEqual(shown.map(({ title, named }) => ({ path: `/portfolio/${slugFor(title)}`, listed: !named })));
+  expect(galleriesIn(sitemap.names)).toEqual(
+    shown.flatMap(({ title, named }) => (named ? [] : [`${SITE_URL}/portfolio/${slugFor(title)}`])),
+  );
+  // Nothing else is left out, and home's address has no slash after it.
+  expect((pages.names as SitePage[]).filter(({ listed }) => !listed)).toHaveLength(GALLERIES.filter(({ named }) => named).length);
+  expect(sitemap.names?.[0]).toBe(SITE_URL);
+});
+
+// A gallery left out of the sitemap asks to be skipped, and search engines can
+// take weeks to list one again, so only Studio's own answer may say it's empty.
+test("no failed read of Studio leaves a gallery out: a page or sitemap to be stored isn't made, and a visit's has them all", async () => {
+  const gets = ["noPhotos", "sitePages", "sitemap"] as const;
+  const ways: StudioAnswer[] = ["500", "dropped", "gateway", "silent", "unusable"];
+  const only: StudioKind[] = ["portfolioCategory"];
+  const stored = ways.flatMap((studio) => gets.map((get): ReadStep => ({ get, studio, only, asker: "stored" })));
+  (await read(spaced(stored))).forEach((result, i) => {
+    expect(result, label(stored[i])).toMatchObject({ threw: unread("portfolioCategory"), names: null });
+  });
+
+  // The code's own galleries stand in, and none of them has a photo. They do
+  // for an emptied Studio too, whoever asks, and with Studio not set up.
+  const codes = portfoliosFallback.filter(({ hidden }) => !hidden).map(({ slug }) => `/portfolio/${slug}`);
+  const lists = ({ studio, asker }: Pick<ReadStep, "studio" | "asker">): ReadStep[] =>
+    (["sitePages", "sitemap"] as const).map((get) => ({ get, studio, only, asker }));
+  const visits = [...ways.map((studio) => ({ studio, asker: "visit" as const })), ...ASKERS.map((asker) => ({ studio: "empty" as const, asker }))];
+  const drawn = visits.flatMap(lists);
+  const results = [
+    ...(await read(spaced(drawn))),
+    ...(await read(ASKERS.flatMap((asker) => lists({ studio: "rows", asker })), { configured: false })),
+  ];
+  for (let i = 0; i < results.length; i += 2) {
+    const at = drawn[i] ? label(drawn[i]) : "not set up";
+    const [pages, sitemap] = results.slice(i, i + 2);
+    const inOrder = (paths: string[]) => paths.toSorted();
+    expect(inOrder(galleriesOf(pages.names).map(({ path }) => path)), at).toEqual(inOrder(codes));
+    expect((pages.names as SitePage[]).every(({ listed }) => listed), at).toBe(true);
+    expect(inOrder(galleriesIn(sitemap.names)), at).toEqual(inOrder(codes.map((path) => SITE_URL + path)));
+  }
 });
 
 test("a failed Studio read isn't reported again as the page's error, and any other error still is", async () => {
