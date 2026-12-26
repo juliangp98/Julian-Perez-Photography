@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
+import { dateBox } from "./support/calendar";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { newProject, patchProject } from "./support/test-store";
 import { PHONE } from "./support/phone";
@@ -304,7 +305,7 @@ test.describe("the questionnaire's sends", () => {
   test("questionnaire: a date half typed stops Next and Previous on its box, before what else the section asks", async ({ page }) => {
     await openForm(page, `?${DETAILS}`);
     await next(page).click();
-    const date = page.getByLabel("Date of your event / session");
+    const date = dateBox(page, "Date of your event / session");
     // The package, asked here too, isn't answered.
     await date.fill("06/07");
     for (const step of [next(page), page.getByRole("button", { name: "← Previous" })]) {

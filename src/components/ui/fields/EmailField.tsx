@@ -50,6 +50,7 @@ export default function EmailField({
         onBlur={leave}
         placeholder={placeholder}
         autoComplete={autoComplete}
+        aria-required={required || undefined}
         aria-invalid={shownError ? true : undefined}
         aria-describedby={describedBy(id, { error: shownError, help })}
         className={controlClass(!!shownError)}

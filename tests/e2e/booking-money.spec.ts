@@ -11,6 +11,8 @@ import {
   takeOut,
   type MoneyColumns,
 } from "./support/bookings";
+import { calendarButton, dateBox, openCalendar } from "./support/calendar";
+import { expectFitsPhone } from "./support/page-width";
 import { newProject, patchProject, readProject } from "./support/test-store";
 import {
   balance,
@@ -1309,11 +1311,11 @@ test.describe("the panel's contract and payments", () => {
     }
     // A day half typed isn't dropped.
     await add.getByLabel("Amount (optional)").fill("$ 840");
-    await add.getByLabel("Due (optional)").fill("0110");
+    await dateBox(add, "Due (optional)").fill("0110");
     await addButton.click();
     await expect(add.getByText("Enter the full date, like 06/07/2027, or leave it blank.")).toBeVisible();
     expect((await moneyOf(b.id)).payments).toEqual([]);
-    await add.getByLabel("Due (optional)").fill("01102027");
+    await dateBox(add, "Due (optional)").fill("01102027");
     await addButton.click();
     await says(add, "Added.");
     const row = (name: string) => part.getByRole("listitem").filter({ hasText: name });
@@ -1335,7 +1337,7 @@ test.describe("the panel's contract and payments", () => {
     await expect(edit.getByLabel("Kind").getByRole("option")).toHaveText(["Payment"]);
     await edit.getByLabel("Amount (optional)").fill("1,960");
     await edit.getByLabel("Link (optional)").fill(link("second"));
-    await edit.getByLabel("Paid on (optional)").fill("12102026");
+    await dateBox(edit, "Paid on (optional)").fill("12102026");
     await edit.getByRole("button", { name: "Save payment" }).click();
     await says(part, "Saved.");
     await expect(edit).toHaveCount(0);
@@ -1480,6 +1482,23 @@ test.describe("the panel's contract and payments", () => {
     expect(await moneyOf(b.id)).toMatchObject({ credit_cents: null, credit_note: null });
   });
 
+  test("on a phone, a payment's open calendar doesn't make the page scroll sideways", async ({ adminRequest, adminPage: page }) => {
+    const b = await engagementAndWedding(adminRequest, "money calendar", { label: stamp("calendar") });
+    await bookingMoney(b.id, { payments: [payment("p1", { label: "Second payment" })] });
+    await page.goto(details(b.wedding.id));
+    const part = payments(page);
+    await part.getByRole("button", { name: "Edit Second payment" }).click();
+    const edit = part.getByRole("form", { name: /^Edit / });
+    for (const label of ["Due (optional)", "Paid on (optional)"]) {
+      const button = calendarButton(edit, label);
+      const box = await openCalendar(button);
+      await expect(box.getByRole("grid")).toBeVisible();
+      await expectFitsPhone(page);
+      await button.click();
+      await expect(box).toHaveCount(0);
+    }
+  });
+
   test("a payment marked paid elsewhere stays paid when its name is saved from a form left open", async ({
     adminRequest,
     adminPage: page,
@@ -1490,7 +1509,7 @@ test.describe("the panel's contract and payments", () => {
     const part = payments(page);
     await part.getByRole("button", { name: "Edit Second payment" }).click();
     const edit = part.getByRole("form", { name: /^Edit / });
-    await expect(edit.getByLabel("Paid on (optional)")).toHaveValue("");
+    await expect(dateBox(edit, "Paid on (optional)")).toHaveValue("");
     await taken(adminRequest, { action: "payment-edit", bookingId: b.id, paymentId: "p1", paid: "2026-12-10", amount: "980" });
     await edit.getByLabel("Shown as (optional)").fill("In September");
     await edit.getByRole("button", { name: "Save payment" }).click();

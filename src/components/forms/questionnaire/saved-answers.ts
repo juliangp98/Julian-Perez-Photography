@@ -32,7 +32,7 @@ import {
   type FieldType,
   type Questionnaire,
   type UploadedFile,
-} from "@/lib/questionnaires";
+} from "@/lib/questionnaire-rules";
 import { referralDetailPrompt } from "@/lib/referral";
 import { QUESTIONNAIRE_UPLOAD_PREFIX, isProjectFile, storeHostOf } from "@/lib/uploads";
 

@@ -4,6 +4,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect, hasTestStore, type Fakes } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
 import { uniqueFile } from "./support/blob";
+import { dateBox } from "./support/calendar";
 import { completeQuestionnaire } from "./support/questionnaire";
 import { newProject, patchProject, readProject, stampedAddress, type NewProjectOptions } from "./support/test-store";
 import { PHONE } from "./support/phone";
@@ -167,7 +168,7 @@ test.describe("signed in", () => {
     await expect(page.getByText("Here's what you sent on June 3. Change anything that's different.", { exact: true })).toBeVisible();
 
     // The project's own word on a detail, with theirs under it.
-    const date = page.getByLabel("Date of your event / session");
+    const date = dateBox(page, "Date of your event / session");
     await goTo(page, date);
     await expect(page.getByText("Here's what you sent", { exact: false })).toHaveCount(0);
     await expect(date).toHaveValue("06/20/2027");
@@ -840,7 +841,7 @@ test("both openings pass an accessibility scan and fit a phone", async ({ adminR
     if (address === p.open) await portalPage(p.email);
     await open(page, address);
     await check(`${address}, its first section`);
-    await goTo(page, page.getByLabel("Date of your event / session"));
+    await goTo(page, dateBox(page, "Date of your event / session"));
     await check(`${address}, its details`);
     await goTo(page, box(page, PRINT));
     await box(page, PRINT).check();

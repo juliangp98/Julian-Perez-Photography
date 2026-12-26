@@ -3,20 +3,17 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { siteSettingsFallback } from "@/lib/site-settings-data";
-import {
-  serviceGroups,
-  portfolioGroups,
-  ABOUT_LINKS,
-  CLIENT_LINKS,
-} from "@/components/marketing/nav/menu-data";
+import { onStudio } from "@/components/marketing/HideOnStudio";
+import { ABOUT_LINKS, CLIENT_LINKS } from "@/components/marketing/nav/menu-data";
 import { MegaMenu, DropdownMenu } from "@/components/marketing/nav/menus";
 import MobileDrawer from "@/components/marketing/nav/MobileDrawer";
 import Button from "@/components/ui/Button";
+import type { MenuGroup } from "@/lib/types";
 
-// Sticky site header: hover menus on desktop, a drawer on mobile. Menu contents
-// live in `nav/menu-data.ts`; Nav owns the open state and hides on /studio, so
-// it reads the code's own content, never Studio's.
+// Sticky site header: hover menus on desktop, a drawer on mobile. Nav owns the
+// open state and hides on /studio, so it runs in the browser, which can't read
+// Studio: the layout hands it the site's name and the two lists (`getMenu` in
+// src/lib/content.ts). The other links are in `nav/menu-data.ts`.
 
 type Submenu = "portfolio" | "services" | "about" | "clients";
 
@@ -52,7 +49,15 @@ function HoverMenu({
   );
 }
 
-export default function Nav() {
+export default function Nav({
+  siteName,
+  services,
+  portfolios,
+}: {
+  siteName: string;
+  services: MenuGroup[];
+  portfolios: MenuGroup[];
+}) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openSubmenu, setOpenSubmenu] = useState<Submenu | null>(null);
@@ -73,7 +78,7 @@ export default function Nav() {
   // chrome on /studio routes both steals vertical space and clashes
   // with Studio's drag/drop + keyboard shortcuts. Must come AFTER hook
   // declarations so React's hook-order invariant holds across renders.
-  if (pathname?.startsWith("/studio")) return null;
+  if (onStudio(pathname)) return null;
 
   const menuProps = { openSubmenu, setOpenSubmenu };
 
@@ -85,14 +90,14 @@ export default function Nav() {
           className="font-serif text-xl tracking-tight"
           onClick={() => setMobileOpen(false)}
         >
-          {siteSettingsFallback.siteName}
+          {siteName}
         </Link>
 
         {/* Desktop nav */}
         <nav className="hidden lg:flex items-center gap-8 text-sm">
           <HoverMenu menu="portfolio" href="/portfolio" label="Portfolio" {...menuProps}>
             <MegaMenu
-              groups={portfolioGroups}
+              groups={portfolios}
               hrefBase="/portfolio"
               viewAllHref="/portfolio"
               viewAllLabel="View all portfolios →"
@@ -100,7 +105,7 @@ export default function Nav() {
           </HoverMenu>
           <HoverMenu menu="services" href="/services" label="Services & Pricing" {...menuProps}>
             <MegaMenu
-              groups={serviceGroups}
+              groups={services}
               hrefBase="/services"
               viewAllHref="/services"
               viewAllLabel="View all services & pricing →"
@@ -133,7 +138,9 @@ export default function Nav() {
         </button>
       </div>
 
-      {mobileOpen && <MobileDrawer onNavigate={() => setMobileOpen(false)} />}
+      {mobileOpen && (
+        <MobileDrawer services={services} portfolios={portfolios} onNavigate={() => setMobileOpen(false)} />
+      )}
     </header>
   );
 }

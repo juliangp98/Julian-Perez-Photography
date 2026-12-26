@@ -6,9 +6,11 @@ import { formKeyFor } from "./support/auth-secret";
 import { newBooking } from "./support/bookings";
 import { newProject, stampedAddress } from "./support/test-store";
 import { EMAIL_TEMPLATES } from "../../src/lib/email/email-pipeline";
+import { listQuestionnaires } from "../../src/lib/questionnaires";
 
 // What a client's browser is sent: none of the scripts on the questionnaire
-// or the portal hold the owner's email templates. A booking's rules
+// or the portal hold the owner's email templates, and a questionnaire's hold
+// none of the forms, since its page hands over the one it shows. A booking's rules
 // (src/lib/bookings.ts) import the templates, so a component that runs in the
 // browser there takes a booking's limits from src/lib/booking-fields.ts,
 // which imports nothing.
@@ -16,8 +18,9 @@ import { EMAIL_TEMPLATES } from "../../src/lib/email/email-pipeline";
 const SUBJECTS = EMAIL_TEMPLATES.flatMap((t) => [t.subject, ...(t.formerly?.subject ? [t.formerly.subject] : [])]);
 
 // Every script the open page loaded from the site, `holds` in one of them at
-// least, so the check is known to have read the component it's about.
-async function expectNoTemplates(page: Page, holds: string) {
+// least, so the check is known to have read the component it's about. `nor` is
+// what else none of them may hold.
+async function expectNoTemplates(page: Page, holds: string, nor: string[] = []) {
   await page.waitForLoadState("load");
   const urls = await page.evaluate(() => [
     ...new Set(
@@ -30,7 +33,7 @@ async function expectNoTemplates(page: Page, holds: string) {
   const scripts = await Promise.all(urls.map(async (url) => ({ url, body: await (await page.request.get(url)).text() })));
   expect(scripts.some((s) => s.body.includes(holds)), `no script on ${page.url()} holds "${holds}"`).toBe(true);
   for (const { url, body } of scripts) {
-    expect(SUBJECTS.filter((subject) => body.includes(subject)), url).toEqual([]);
+    expect([...SUBJECTS, ...nor].filter((words) => body.includes(words)), url).toEqual([]);
   }
 }
 
@@ -49,13 +52,19 @@ pure("what the public forms post with, keep and check with imports nothing from 
   for (const path of ["src/lib/post-json.ts", "src/lib/answer-limit.ts", "src/components/forms/kept.ts"]) {
     expect(importsOf(path), path).toEqual([]);
   }
-  expect(importsOf("src/lib/questionnaire-input.ts").sort()).toEqual(["./answer-limit", "./questionnaires"]);
+  expect(importsOf("src/lib/questionnaire-input.ts").sort()).toEqual(["./answer-limit", "./questionnaire-rules"]);
+  // What a questionnaire follows in the browser brings no form and no price.
+  expect(importsOf("src/lib/questionnaire-rules.ts").sort()).toEqual(["./first-name", "./types"]);
+  expect(importsOf("src/lib/first-name.ts")).toEqual([]);
 });
 
-test("the questionnaire's scripts hold no email template", async ({ page }) => {
+test("the questionnaire's scripts hold no email template, and none of the forms", async ({ page }) => {
   await page.goto("/questionnaire/weddings");
   await expect(page.getByText("Your answers autosave in this browser.")).toBeVisible();
-  await expectNoTemplates(page, "Submit questionnaire");
+  // The page draws its own form's opening line on the server.
+  const intros = listQuestionnaires().map((q) => q.intro);
+  expect(intros).toHaveLength(14);
+  await expectNoTemplates(page, "Submit questionnaire", intros);
 });
 
 test.describe("the portal", () => {

@@ -170,6 +170,8 @@ test("a new project: Create can be tried again, and \"Create another anyway\" ke
   await opens(page.getByRole("button", { name: "+ New project" }), email);
   await page.locator("#np-name").fill("Avery Lane");
   await email.fill("avery.lane@example.com");
+  // Every service, one the site hides included.
+  await expect(page.locator("#np-service option", { hasText: "Modeling" })).toHaveCount(1);
   await page.locator("#np-service").selectOption("weddings");
   const create = page.getByRole("button", { name: "Create project" });
   const kept = async () => {

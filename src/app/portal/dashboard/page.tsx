@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { getSession } from "@/lib/auth-cookies";
 import { listPortalProjects, type ClientRecordSafe } from "@/lib/clients";
+import { getServiceNames } from "@/lib/content";
 import { getBookingSessionsForEmail, listBookings, surprisesOnce } from "@/lib/bookings-store";
 import { groupable, groupableBooking } from "@/lib/bookings";
 import { ownsEverySession, portalStageFacts } from "@/lib/portal-view";
@@ -71,7 +72,10 @@ export default async function PortalProjectsMenuPage() {
   const session = await getSession();
   if (!session) redirect("/portal");
   const surprises = surprisesOnce();
-  const all = await listPortalProjects(session.email, surprises);
+  const [all, offered] = await Promise.all([
+    listPortalProjects(session.email, surprises),
+    getServiceNames(),
+  ]);
   // Projects the viewer owns, as the client or the partner, drive the
   // bookings, the category grouping and the owner actions; projects shared
   // with this viewer (as a second photographer) render in their own
@@ -163,7 +167,7 @@ export default async function PortalProjectsMenuPage() {
       </p>
 
       <div className="mt-8">
-        <NewProjectForm audience="portal" />
+        <NewProjectForm audience="portal" services={offered} />
       </div>
 
       {all.length === 0 ? (

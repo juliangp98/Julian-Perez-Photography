@@ -5,9 +5,7 @@
 // for once the page is quiet, or as soon as a tile is pointed at or reached by
 // key. A press darkens the screen at once, with Close on it, and the viewer
 // opens over that dark when it arrives. If it can't be loaded, the dark says
-// so, and the next press asks again.
-//
-// Loaded by hand and not with next/dynamic, which remembers a failure for good.
+// so, and the next press asks again (ui/use-on-demand.ts).
 //
 // The dark ground is this one alone, from the press until the viewer has faded
 // (150ms, as every dialog's `fade-in`); the library's own is clear
@@ -22,12 +20,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ComponentType,
   type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import * as Sentry from "@sentry/nextjs";
 import Button from "@/components/ui/Button";
+import { useOnDemand, type Load } from "@/components/ui/use-on-demand";
 
 // What every viewer is given beside what it shows.
 export type ViewerProps = {
@@ -38,38 +36,23 @@ export type ViewerProps = {
   onShut: () => void;
 };
 
-type Load<P> = () => Promise<{ default: ComponentType<P & ViewerProps> }>;
-
 const DIDNT_OPEN = "That didn't open. Reload the page and try again.";
 
 // `load` is the viewer's import, kept outside the component. `ready` is false
 // where nothing on the page would open in it, and it's never asked for.
-export function useViewer<P extends object>(load: Load<P>, { name, ready }: { name: string; ready: boolean }) {
-  const [Viewer, setViewer] = useState<ComponentType<P & ViewerProps> | null>(null);
+export function useViewer<P extends object>(load: Load<P & ViewerProps>, { name, ready }: { name: string; ready: boolean }) {
+  const { Part: Viewer, bring, ask: askAhead } = useOnDemand(load);
   const [opened, setOpened] = useState<{ props: P; tile: HTMLElement; press: number; leaving: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
-  const loading = useRef<Promise<void> | null>(null);
   // Counts the presses and the shuts, so what was asked for by a press that's
   // over changes nothing.
   const presses = useRef(0);
   const ground = useRef<HTMLDivElement>(null);
   const close = useRef<HTMLButtonElement>(null);
 
-  const fetchViewer = useCallback(() => {
-    loading.current ??= load().then(
-      (loaded) => setViewer(() => loaded.default),
-      (err) => {
-        loading.current = null;
-        throw err;
-      },
-    );
-    return loading.current;
-  }, [load]);
-
-  // Ahead of any press. Nobody is waiting, so a failure says nothing.
   const ask = useCallback(() => {
-    if (ready) fetchViewer().catch(() => {});
-  }, [ready, fetchViewer]);
+    if (ready) askAhead();
+  }, [ready, askAhead]);
 
   useEffect(() => {
     if (!ready) return;
@@ -86,7 +69,7 @@ export function useViewer<P extends object>(load: Load<P>, { name, ready }: { na
     const press = ++presses.current;
     setFailed(false);
     setOpened({ props, tile, press, leaving: false });
-    fetchViewer().catch((err) => {
+    bring().catch((err) => {
       if (presses.current !== press) return;
       Sentry.captureException(err, { level: "warning", tags: { boundary: "viewer" } });
       setFailed(true);

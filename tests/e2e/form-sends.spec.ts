@@ -153,15 +153,14 @@ test.describe("a text that's too long", () => {
   const long = "x".repeat(ANSWER_MAX + 1);
 
   test("is named by its question, and one at the limit isn't too long", () => {
-    const field = getQuestionnaire("weddings")!
-      .sections.flatMap((s) => s.fields)
-      .find((f) => f.type === "textarea")!;
-    expect(tooLongAnswer("weddings", { [field.id]: long })).toBe(
+    const weddings = getQuestionnaire("weddings")!;
+    const field = weddings.sections.flatMap((s) => s.fields).find((f) => f.type === "textarea")!;
+    expect(tooLongAnswer(weddings, { [field.id]: long })).toBe(
       `Your answer to “${field.label}” is too long. Keep it under 5,000 characters.`,
     );
-    expect(tooLongAnswer("weddings", { [field.id]: long.slice(1) })).toBeNull();
+    expect(tooLongAnswer(weddings, { [field.id]: long.slice(1) })).toBeNull();
     // A field the form doesn't have is never named by its id.
-    expect(tooLongAnswer("weddings", { made_up: long })).toBe(
+    expect(tooLongAnswer(weddings, { made_up: long })).toBe(
       "One of your answers is too long. Keep it under 5,000 characters.",
     );
   });

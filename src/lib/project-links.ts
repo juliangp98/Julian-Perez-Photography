@@ -1,4 +1,4 @@
-import { getQuestionnaire } from "@/lib/questionnaires";
+import { hasQuestionnaire } from "@/lib/questionnaire-rules";
 import { documentType, LINK_WORDS, linkWordsFor, planningCallWords } from "@/lib/labels";
 import { WEDDING_SERVICES } from "@/lib/deliveries";
 import { studioToday } from "@/lib/field-format";
@@ -137,7 +137,7 @@ export function projectLinks(record: ClientRecordSafe, origin: string, opts: { f
 
   let questionnaireUrl: string | undefined;
   let questionnaireBareUrl: string | undefined;
-  if (record.serviceType && getQuestionnaire(record.serviceType)) {
+  if (record.serviceType && hasQuestionnaire(record.serviceType)) {
     const form = `${origin}/questionnaire/${record.serviceType}`;
     questionnaireUrl = `${form}?${keyed.toString()}`;
     questionnaireBareUrl = `${form}?${bare.toString()}`;

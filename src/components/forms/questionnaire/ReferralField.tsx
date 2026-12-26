@@ -1,6 +1,6 @@
 "use client";
 
-import type { Field } from "@/lib/questionnaires";
+import type { Field } from "@/lib/questionnaire-rules";
 import { REFERRAL_OPTIONS, referralDetailPrompt } from "@/lib/referral";
 import SelectField from "@/components/ui/fields/SelectField";
 import { helpLines, inputClass } from "@/components/ui/fields/Field";

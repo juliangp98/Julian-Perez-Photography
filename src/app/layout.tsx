@@ -3,10 +3,11 @@ import { Inter, Playfair_Display } from "next/font/google";
 import "./globals.css";
 import Nav from "@/components/marketing/Nav";
 import Footer from "@/components/marketing/Footer";
+import HideOnStudio from "@/components/marketing/HideOnStudio";
 import ConciergeWidget from "@/components/marketing/ConciergeWidget";
 import SiteAnalytics from "@/components/SiteAnalytics";
 import JsonLd from "@/components/JsonLd";
-import { getSiteSettings } from "@/lib/content";
+import { getMenu, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { getSharePicture, siteOpenGraph } from "@/lib/page-metadata";
 import { SITE_URL } from "@/lib/site-settings-data";
@@ -98,9 +99,10 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [settings, picture] = await Promise.all([
+  const [settings, picture, menu] = await Promise.all([
     getSiteSettings(),
     getSharePicture(),
+    getMenu(),
   ]);
   const ga4 = settings.analytics.ga4Id;
   const jsonLd = {
@@ -159,9 +161,11 @@ export default async function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <JsonLd data={jsonLd} />
-        <Nav />
+        <Nav siteName={settings.siteName} services={menu.services} portfolios={menu.portfolios} />
         <main className="flex-1">{children}</main>
-        <Footer />
+        <HideOnStudio>
+          <Footer settings={settings} />
+        </HideOnStudio>
         {/* Public booking concierge — only when AI is configured. The widget
             self-suppresses on /faq (chat is docked there) and on app chrome
             (studio/admin/portal). */}

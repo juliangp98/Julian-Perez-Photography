@@ -31,14 +31,10 @@ import {
   shownSections,
   type Answers,
 } from "@/lib/questionnaire-merge";
-import type { Field, Questionnaire } from "@/lib/questionnaires";
-import { askedField, isAnswerEmpty } from "@/lib/questionnaires";
-import {
-  bundleSiblings,
-  prefillableFieldIds,
-} from "@/lib/questionnaire-bundles";
-import { serviceNoun } from "@/lib/project-name";
+import type { SiblingForm } from "@/lib/questionnaire-bundles";
+import { askedField, isAnswerEmpty, type Field, type Questionnaire } from "@/lib/questionnaire-rules";
 import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
+import { titleCaseSlug } from "@/lib/labels";
 import { ANSWER_MAX, tooLongLine } from "@/lib/answer-limit";
 import { PLAN_PDF_ROUTE, planPdfFor } from "@/lib/plan-pdfs";
 import { postForFile, postForm } from "@/lib/post-json";
@@ -63,25 +59,29 @@ type QuestionnaireCalls = Pick<
 type Status = "idle" | "submitting" | "success" | "error";
 // A sibling's keyed link, by service, as the route answers a trusted submit
 // with it: a bundle sibling's, or on a booking's session another of its
-// sessions', in the order to offer them.
-type SiblingKeys = Record<string, { project: string; key: string }>;
-// The answers a sibling link never carries: the package and the date name
-// this session's, not the sibling's.
-const NOT_CARRIED = new Set(["package", "eventDate"]);
+// sessions', in the order to offer them. A session's comes with its name and
+// what it carries (siblingForm), since the page knows only the bundle's.
+type SiblingKeys = Record<string, { project: string; key: string } & Partial<SiblingForm>>;
 
 // Whether two email answers are the same address, as typed in any case.
 function sameEmail(a: unknown, b: unknown): boolean {
   return typeof a === "string" && typeof b === "string" && !!a.trim() && a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
-// The sibling links of a route's answer, keeping only well-formed entries.
+// The sibling links of a route's answer, keeping only well-formed entries. One
+// without a name or what it carries still counts.
 function siblingKeysOf(value: unknown): SiblingKeys {
   if (!value || typeof value !== "object") return {};
   const keys: SiblingKeys = {};
   for (const [service, link] of Object.entries(value as Record<string, unknown>)) {
-    const { project, key } = (link ?? {}) as { project?: unknown; key?: unknown };
+    const { project, key, noun, carries } = (link ?? {}) as Record<string, unknown>;
     if (typeof project === "string" && isRecordId(project) && typeof key === "string" && key) {
-      keys[service] = { project, key };
+      keys[service] = {
+        project,
+        key,
+        ...(typeof noun === "string" && noun ? { noun } : {}),
+        ...(Array.isArray(carries) && carries.every((id) => typeof id === "string") ? { carries } : {}),
+      };
     }
   }
   return keys;
@@ -117,6 +117,7 @@ export default function QuestionnaireForm({
   details = NO_DETAILS,
   earlier,
   calls,
+  siblings: matching,
   projectId,
   formKey,
   bookingForm = false,
@@ -139,6 +140,9 @@ export default function QuestionnaireForm({
   // parent server page so the client bundle doesn't pull siteSettings
   // (Sanity-backed and async — not awaitable from a client component).
   calls: QuestionnaireCalls;
+  // The questionnaires that match this one, for the thank-you to go on to.
+  // Worked out by the page (siblingForm), so the browser loads this form alone.
+  siblings: ({ slug: string } & SiblingForm)[];
   // Optional project id (from a completion link's `?project=`) so the
   // submission attaches to that exact project rather than matching by email.
   projectId?: string;
@@ -492,7 +496,7 @@ export default function QuestionnaireForm({
   async function submit() {
     if (stoppedByDate()) return;
     const payload = postedAnswers(questionnaire, state, kept);
-    const err = validateCurrentSection() ?? tooLongAnswer(questionnaire.slug, payload);
+    const err = validateCurrentSection() ?? tooLongAnswer(questionnaire, payload);
     if (err) return stop(err);
 
     setStatus("submitting");
@@ -603,7 +607,7 @@ export default function QuestionnaireForm({
       return;
     }
     const answers = postedAnswers(questionnaire, state, kept);
-    const err = tooLongAnswer(questionnaire.slug, answers);
+    const err = tooLongAnswer(questionnaire, answers);
     if (err) return stop(err);
 
     setErrorMsg(null);
@@ -644,27 +648,23 @@ export default function QuestionnaireForm({
     // it (an email other than the project's lands them on another).
     const projectPage = attached && project ? `/portal/projects/${project}` : undefined;
     // Cross-prefill into siblings: each sibling button carries every answer
-    // shared here (sharedAnswers) that sibling's form also asks for \u2014 the
-    // intersection of what was answered and what the target asks, matched by
-    // canonical field id. No per-pair field list; the harmonized IDs across
-    // questionnaires make it work (file uploads are excluded since they can't
-    // ride a query string). The package and the date are never carried
-    // (NOT_CARRIED). After a trusted submit, a sibling the address has a
-    // project for links to that project's keyed form, which opens with what
-    // the project knows. On a booking's session the siblings are the booking's
-    // other sessions the route answered, alone; elsewhere, the bundle's
-    // services.
+    // shared here (sharedAnswers) that sibling's form also asks for and a link
+    // may hold (`carries`, from siblingForm). After a trusted submit, a sibling
+    // the address has a project for links to that project's keyed form, which
+    // opens with what the project knows. On a booking's session the siblings
+    // are the booking's other sessions the route answered, alone; elsewhere,
+    // the bundle's services. One neither the route nor the page describes is
+    // named from its address and carries nothing, and its form asks.
     const answers = sharedAnswers;
-    const siblings = bookingSiblings ? Object.keys(siblingKeys) : bundleSiblings(questionnaire.slug);
+    const siblings = bookingSiblings ? Object.keys(siblingKeys) : matching.map((m) => m.slug);
     const siblingLinks = answers
       ? siblings.map((sib) => {
-          const fields = prefillableFieldIds(sib);
           const keyed = siblingKeys[sib];
+          const known = matching.find((m) => m.slug === sib);
+          const carries = keyed?.carries ?? known?.carries ?? [];
           const params = new URLSearchParams();
           for (const [id, value] of Object.entries(answers)) {
-            // Contact details never ride in an address, where logs keep them.
-            if (!fields.has(id) || /email|phone/i.test(id)) continue;
-            if (NOT_CARRIED.has(id)) continue;
+            if (!carries.includes(id)) continue;
             if (typeof value === "string" && value) {
               params.set(id, value);
             } else if (Array.isArray(value)) {
@@ -678,7 +678,7 @@ export default function QuestionnaireForm({
           }
           return {
             slug: sib,
-            noun: serviceNoun(sib) ?? sib,
+            noun: keyed?.noun ?? known?.noun ?? titleCaseSlug(sib),
             href: `/questionnaire/${sib}?${params.toString()}`,
           };
         })

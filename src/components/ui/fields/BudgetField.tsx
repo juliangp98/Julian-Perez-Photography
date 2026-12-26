@@ -44,6 +44,7 @@ export default function BudgetField({
           if (edited) onChange(formatBudget(e.target.value));
         }}
         placeholder={placeholder}
+        aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, { error, help })}
         className={controlClass(!!error)}

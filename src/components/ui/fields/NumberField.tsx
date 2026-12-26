@@ -44,6 +44,7 @@ export default function NumberField({
           onChange(integer ? e.target.value.replace(/[^\d]/g, "") : e.target.value)
         }
         placeholder={placeholder}
+        aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, { error, help })}
         className={controlClass(!!error)}

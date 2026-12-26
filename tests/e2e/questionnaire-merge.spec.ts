@@ -1,8 +1,7 @@
 import { test, expect } from "@playwright/test";
+import { apartLines, detailsApart } from "../../src/lib/details-apart";
 import {
-  apartLines,
   changedAnswers,
-  detailsApart,
   differingAnswers,
   earlierAnswers,
   firstUnanswered,
@@ -260,12 +259,24 @@ test.describe("the project's own details", () => {
 test.describe("reworded and older answers", () => {
   test("a choice the form no longer offers is asked again, the package included, and kept until it's answered", () => {
     const stored = { ...STORED, vibe: "Moody", package: "Retired package" };
-    expect(offeredAnswers(stored, { ...FORM, sections: [{ title: "P", fields: [{ id: "package", label: "Package", type: "package" }] }] })).not.toHaveProperty("package");
+    const asking = (options?: string[]) => ({
+      sections: [{ title: "P", fields: [{ id: "package", label: "Package", type: "package" as const, options }] }],
+    });
+    expect(offeredAnswers(stored, asking(resolvePackageOptions("portraiture")))).not.toHaveProperty("package");
+    // One with no choices offers nothing, rather than everything.
+    expect(offeredAnswers({ package: "Still deciding" }, asking())).toEqual({});
     const kept = keptOpen(FORM, stored, HERS);
     expect(kept.answered).not.toContain("vibe");
     const { saved, read } = fromLink({ notes: "More" }, stored);
     expect(saved.vibe).toBe("Moody");
     expect(firstUnanswered(FORM, read)?.field.id).toBe("vibe");
+  });
+
+  test("every form offers its own service's packages, so one already picked is never dropped", () => {
+    for (const q of listQuestionnaires()) {
+      const asked = q.sections.flatMap((s) => s.fields).filter((f) => f.type === "package");
+      expect(asked.map((f) => f.options), q.slug).toEqual([resolvePackageOptions(q.slug)]);
+    }
   });
 
   test("another answer to how they found Julian leaves the last one's detail behind", () => {

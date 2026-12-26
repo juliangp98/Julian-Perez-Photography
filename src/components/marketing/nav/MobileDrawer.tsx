@@ -3,13 +3,8 @@
 import Link from "next/link";
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
-import {
-  serviceGroups,
-  portfolioGroups,
-  ABOUT_LINKS,
-  CLIENT_LINKS,
-  type NavLink,
-} from "./menu-data";
+import type { MenuGroup } from "@/lib/types";
+import { ABOUT_LINKS, CLIENT_LINKS, type NavLink } from "./menu-data";
 
 // The nav's mobile drawer. Height-capped to the viewport minus the 4rem header
 // (100dvh so iOS Safari URL-bar collapse doesn't break it) and scrolls
@@ -42,7 +37,7 @@ function CatalogList({
   allLabel,
   onNavigate,
 }: {
-  groups: { id: string; title: string; items: { slug: string; title: string }[] }[];
+  groups: MenuGroup[];
   hrefBase: string;
   allHref: string;
   allLabel: string;
@@ -53,37 +48,43 @@ function CatalogList({
       <Link href={allHref} onClick={onNavigate} className="py-1 text-muted">
         {allLabel}
       </Link>
-      {groups
-        .filter((g) => g.items.length > 0)
-        .map((g) => (
-          <div key={g.id}>
-            <Label tone="gold" className="mb-1">
-              {g.title}
-            </Label>
-            {g.items.map((item) => (
-              <Link
-                key={item.slug}
-                href={`${hrefBase}/${item.slug}`}
-                onClick={onNavigate}
-                className="block py-1"
-              >
-                {item.title}
-              </Link>
-            ))}
-          </div>
-        ))}
+      {groups.map((g) => (
+        <div key={g.id}>
+          <Label tone="gold" className="mb-1">
+            {g.title}
+          </Label>
+          {g.items.map((item) => (
+            <Link
+              key={item.slug}
+              href={`${hrefBase}/${item.slug}`}
+              onClick={onNavigate}
+              className="block py-1"
+            >
+              {item.title}
+            </Link>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }
 
-export default function MobileDrawer({ onNavigate }: { onNavigate: () => void }) {
+export default function MobileDrawer({
+  services,
+  portfolios,
+  onNavigate,
+}: {
+  services: MenuGroup[];
+  portfolios: MenuGroup[];
+  onNavigate: () => void;
+}) {
   return (
     <div className="fade-in lg:hidden border-t border-border bg-background max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
       <div className="max-w-7xl mx-auto px-6 py-4 pb-10 flex flex-col gap-4 text-sm">
         <details>
           <summary className="cursor-pointer py-2">Portfolio</summary>
           <CatalogList
-            groups={portfolioGroups}
+            groups={portfolios}
             hrefBase="/portfolio"
             allHref="/portfolio"
             allLabel="All portfolios"
@@ -93,7 +94,7 @@ export default function MobileDrawer({ onNavigate }: { onNavigate: () => void })
         <details>
           <summary className="cursor-pointer py-2">Services &amp; Pricing</summary>
           <CatalogList
-            groups={serviceGroups}
+            groups={services}
             hrefBase="/services"
             allHref="/services"
             allLabel="All services"

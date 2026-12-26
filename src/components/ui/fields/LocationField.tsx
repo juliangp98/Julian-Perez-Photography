@@ -144,6 +144,7 @@ export default function LocationField({
           onBlur={close}
           onKeyDown={onKeyDown}
           placeholder={placeholder}
+          aria-required={required || undefined}
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy(id, { error, help })}
           className={controlClass(!!error)}

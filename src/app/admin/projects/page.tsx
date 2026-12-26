@@ -191,7 +191,8 @@ export default async function AdminProjectsPage({
       </div>
 
       <div className="mt-6">
-        <NewProjectForm />
+        {/* Hidden services too: a project can be of one the site doesn't list. */}
+        <NewProjectForm services={catalog.map(({ slug, title }) => ({ slug, title }))} />
       </div>
 
       {all.length > 0 && (

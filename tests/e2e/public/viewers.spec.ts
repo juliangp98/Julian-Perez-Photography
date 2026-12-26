@@ -9,9 +9,9 @@ import {
   noIdle,
   openAt,
   refuseFiles,
+  scriptsHolding,
   slide,
   viewerOn,
-  viewerScripts,
 } from "./support/viewer";
 
 // A gallery's photos in the viewer, and how it's fetched: ahead of a press where
@@ -22,6 +22,8 @@ const GALLERY = "/portfolio/weddings";
 const VOWS = "A couple saying their vows on a lawn";
 const DANCE = "A first dance under string lights";
 const DIDNT_OPEN = "That didn't open. Reload the page and try again.";
+// Only in the scripts that bring the viewers' library.
+const LIBRARY = "yarl__";
 
 const photo = (page: Page, name: string) => page.getByRole("main").getByRole("button", { name, exact: true });
 
@@ -54,7 +56,7 @@ test("a photo opens where it was pressed, steps, and closes back to it", async (
 });
 
 test("the viewer is fetched before anyone presses, and only where there's something to open", async ({ page }) => {
-  const scripts = viewerScripts(page);
+  const scripts = scriptsHolding(page, LIBRARY);
   for (const path of ["/portfolio/maternity", "/services/weddings", "/portfolio"]) {
     await page.goto(path);
     await page.waitForLoadState("networkidle");
@@ -66,7 +68,7 @@ test("the viewer is fetched before anyone presses, and only where there's someth
 });
 
 test("opened twice, the viewer is fetched once", async ({ page }) => {
-  const scripts = viewerScripts(page);
+  const scripts = scriptsHolding(page, LIBRARY);
   await page.goto(GALLERY);
   for (const name of [VOWS, DANCE]) {
     await openAt(page, photo(page, name));
@@ -107,7 +109,7 @@ test("pressed before the viewer is there, the screen is dark at once with Close 
 });
 
 test("closed before the viewer is there, it stays shut when it comes", async ({ page }) => {
-  const scripts = viewerScripts(page);
+  const scripts = scriptsHolding(page, LIBRARY);
   await openQuiet(page);
   const letGo = await holdFiles(page);
   await openAt(page, photo(page, DANCE));

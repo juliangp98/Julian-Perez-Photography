@@ -8,7 +8,7 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
-import { getService, getSiteSettings } from "@/lib/content";
+import { getAnyService, getSiteSettings } from "@/lib/content";
 import { EmailError, sendEmail, type OutgoingEmail } from "@/lib/email/send";
 import { services } from "@/lib/services-data";
 import { settleWithin } from "@/lib/settle-within";
@@ -22,12 +22,14 @@ import type { SiteSettings } from "@/lib/types";
 // answers up.
 export const STUDIO_WAIT_MS = 5_000;
 
-// The site's settings and a service's name, as a submit's emails give them.
+// The site's settings and a service's name, as a submit's emails give them. The
+// service can be one hidden since the form's link was sent, and still goes by
+// the name Studio has for it.
 export async function formContent(service: string): Promise<{ settings: SiteSettings; serviceName: string }> {
   const [settings, found] = await Promise.all([
     settleWithin(getSiteSettings(), STUDIO_WAIT_MS),
     settleWithin(
-      getService(service).then((s) => s ?? null),
+      getAnyService(service).then((s) => s ?? null),
       STUDIO_WAIT_MS,
     ),
   ]);

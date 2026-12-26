@@ -9,7 +9,7 @@
 //   nobody meets an error page and no form is refused. An older answer Next
 //   still holds isn't a failure: it's handed over without a word.
 //
-// Never imported in the browser, which src/lib/catalog.ts is for.
+// Never imported in the browser, which its page hands what it needs.
 
 import { willConsumerServerCache, workUnitAsyncStorage } from "next/dist/server/app-render/work-unit-async-storage.external";
 import { cache } from "react";

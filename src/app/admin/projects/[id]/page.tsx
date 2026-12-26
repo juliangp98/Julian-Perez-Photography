@@ -68,7 +68,7 @@ import { bundleContract } from "@/lib/bundle-contract";
 import { bundleOffer, canStartBundle, type BundleOffer } from "@/lib/bundle-start";
 import { bundleFits, bundleNamed, givesAwaySurprise, isOwnPackage } from "@/lib/bundles";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
-import { apartLines, detailsApart } from "@/lib/questionnaire-merge";
+import { apartLines, detailsApart } from "@/lib/details-apart";
 import { getQuestionnaire } from "@/lib/questionnaires";
 import { emailTokens } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";

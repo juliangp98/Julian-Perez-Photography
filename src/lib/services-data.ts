@@ -1,7 +1,7 @@
 // The hard-coded `services` catalog. Imports only pure modules (no React,
 // Next, or Sanity client) so `scripts/seed-sanity.ts` can load it under tsx.
-// The server reads Studio's services through `@/lib/content`, and the browser
-// takes these grouped by `@/lib/catalog`.
+// The server reads Studio's services through `@/lib/content`, and what runs in
+// the browser is handed the names it needs by its page.
 
 import type { PortfolioCategory, ServiceCategory } from "./types";
 import { owes } from "./deliveries";

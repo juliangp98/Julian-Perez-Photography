@@ -361,6 +361,26 @@ export async function getServicesFromSanity(): Promise<ServiceCategoryRemote[] |
   );
 }
 
+// A service or a gallery as a list names it, for the menu and the forms, which
+// need none of the rest. Hidden ones come too: what reads this leaves them out,
+// so a list that's all hidden is told from an empty one.
+export type ListedRemote = {
+  slug: string;
+  title: string;
+  umbrella: Umbrella;
+  hidden?: boolean | null;
+};
+
+const LISTED_FIELDS = `"slug": slug.current, title, "umbrella": umbrella->id, hidden`;
+
+export async function getServiceNamesFromSanity(): Promise<ListedRemote[] | null> {
+  if (!isSanityConfigured()) return null;
+  return read<ListedRemote[]>(
+    "serviceCategory",
+    `*[_type == "serviceCategory"] | order(order asc) { ${LISTED_FIELDS} }`,
+  );
+}
+
 export async function getUmbrellasFromSanity(): Promise<UmbrellaDoc[] | null> {
   if (!isSanityConfigured()) return null;
   return read<UmbrellaDoc[]>(
@@ -436,6 +456,14 @@ export async function getPortfoliosFromSanity(): Promise<PortfolioMetadata[] | n
   return read<PortfolioMetadata[]>(
     "portfolioCategory",
     `*[_type == "portfolioCategory"] | order(order asc) { ${PORTFOLIO_FIELDS} }`,
+  );
+}
+
+export async function getPortfolioNamesFromSanity(): Promise<ListedRemote[] | null> {
+  if (!isSanityConfigured()) return null;
+  return read<ListedRemote[]>(
+    "portfolioCategory",
+    `*[_type == "portfolioCategory"] | order(order asc) { ${LISTED_FIELDS} }`,
   );
 }
 

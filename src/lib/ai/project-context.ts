@@ -55,7 +55,7 @@ import { BOOKING_PLANS, sourceLabel, statusTitle } from "@/lib/labels";
 import { CLIENT_STATUS_CLIENT_LABEL, type ClientStatus } from "@/lib/client-status";
 import { snapshotAnswers } from "@/lib/project-files";
 import { buildAnswerDigest } from "@/lib/questionnaire-digest";
-import { detailsApart } from "@/lib/questionnaire-merge";
+import { detailsApart } from "@/lib/details-apart";
 import { withoutMarkers } from "@/lib/email/link-markers";
 import { cut } from "@/lib/ai/ai-voice";
 

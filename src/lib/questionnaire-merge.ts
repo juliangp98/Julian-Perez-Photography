@@ -3,24 +3,20 @@
 // saw the earlier answers; sent from the emailed link, which never shows
 // them; and held answers Julian accepts. Also what the emailed link's form
 // may be told of the earlier answers, which is only which questions they
-// answer and open, by id. And the one comparison of a client's date and
-// package with the project's own (detailsApart), read by everything that says
-// the two differ. Pure, and safe in the browser, so the form decides what it
-// shows by the same rules the submit checks it with.
+// answer and open, by id. Pure, and safe in the browser, so the form decides
+// what it shows by the same rules the submit checks it with: it's given the
+// form, and imports the rules alone.
 
-import { bundleNamed, isOwnPackage } from "./bundles";
-import { formatEventDate } from "./field-format";
 import {
   evaluateShowIf,
   isAnswerEmpty,
   parseFiles,
-  resolvePackageOptions,
   type Field,
   type FieldType,
   type Questionnaire,
   type Section,
   type ShowIfClause,
-} from "./questionnaires";
+} from "./questionnaire-rules";
 
 export type Answer = string | string[];
 // Answers by question id.
@@ -30,7 +26,7 @@ export type Answers = Record<string, Answer>;
 // under the ids the forms ask them by. Only the ones the project has.
 export type Details = Answers;
 
-type Form = Pick<Questionnaire, "slug" | "sections">;
+type Form = Pick<Questionnaire, "sections">;
 
 const fieldsOf = (q: Form): Field[] => q.sections.flatMap((s) => s.fields);
 const typesOf = (q: Form) => new Map<string, FieldType>(fieldsOf(q).map((f) => [f.id, f.type]));
@@ -63,12 +59,13 @@ export function sameAnswer(id: string, a: unknown, b: unknown, type?: FieldType)
 // (its option was reworded, a package is no longer sold, or a sibling form
 // asks the same question its own way) shows as nothing picked, can't be taken
 // off, and can hide or show the questions that follow from it. It's left out,
-// and the form asks again.
+// and the form asks again. A package question with no choices offers none,
+// rather than taking any.
 export function offeredAnswers(given: Answers, q: Form): Answers {
   const answers = { ...given };
   for (const field of fieldsOf(q)) {
     const { id, type } = field;
-    const options = type === "package" ? resolvePackageOptions(q.slug) : field.options;
+    const options = type === "package" ? (field.options ?? []) : field.options;
     const value = answers[id];
     if (!options || !["radio", "select", "checkbox", "package"].includes(type) || value === undefined) continue;
     const picked = [value].flat().filter((v) => v !== "");
@@ -336,50 +333,6 @@ export function mergeAnswers(q: Form, stored: Answers, sent: Sent, details: Deta
 export function differingAnswers(q: Form, stored: Answers, set: Answers): string[] {
   const types = typesOf(q);
   return Object.keys(set).filter((id) => !sameAnswer(id, stored[id], set[id], types.get(id)));
-}
-
-// ── Their word against the project's ──
-
-// A detail the client's answers give otherwise than the project does, both in
-// words ("June 14, 2027").
-export type DetailApart = { id: "eventDate" | "package"; wrote: string; says: string };
-
-const APART_LABELS: Record<DetailApart["id"], string> = { eventDate: "date", package: "package" };
-
-// The date and the package, where a project and its client's answers name two
-// different ones. The day has one reading however it's written, and a name one
-// in any case. Not told apart: a detail either side leaves blank, "Still
-// deciding", a package on a booking's session (`session`), where the owner
-// sets it, and one on a project whose own is a bundle, unless that bundle is
-// its service's own package. A package its service's questionnaire doesn't
-// offer was picked for another service, before the project's changed, so it
-// isn't either, except in answers that just came (`justCame`).
-export function detailsApart(
-  answers: Readonly<Record<string, unknown>>,
-  project: { eventDate?: string | null; package?: string | null; serviceType?: string | null; session?: boolean },
-  { justCame = false }: { justCame?: boolean } = {},
-): DetailApart[] {
-  const given = (id: string): string => {
-    const [one, more] = [answers[id]].flat();
-    return typeof one === "string" && more === undefined ? one.trim() : "";
-  };
-  const packageCounts = (name: string): boolean => {
-    if (project.session || name === "Still deciding") return false;
-    const bundle = bundleNamed(project.package);
-    if (bundle && !isOwnPackage(bundle, project.serviceType)) return false;
-    return justCame || !project.serviceType || resolvePackageOptions(project.serviceType).includes(name);
-  };
-  const named = given("package");
-  const pairs: DetailApart[] = [
-    { id: "eventDate", wrote: formatEventDate(given("eventDate")), says: formatEventDate(project.eventDate) },
-    { id: "package", wrote: packageCounts(named) ? named : "", says: project.package?.trim() ?? "" },
-  ];
-  return pairs.filter((d) => d.wrote && d.says && d.wrote.toLowerCase() !== d.says.toLowerCase());
-}
-
-// Each of them in the owner's words, a line each.
-export function apartLines(apart: readonly DetailApart[]): string[] {
-  return apart.map((d) => `They wrote ${d.wrote} for the ${APART_LABELS[d.id]}. The project still says ${d.says}.`);
 }
 
 // ── Answers held for review ──

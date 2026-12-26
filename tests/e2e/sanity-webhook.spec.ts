@@ -72,11 +72,62 @@ test("a notice while Studio isn't answering is answered 503, and nothing is mark
   });
 });
 
+type Expected = { body: ReturnType<typeof published>; tags: string[]; pages: string[] };
+
+// Read past everything kept, and each page asked for afresh, with a limit.
+function expectAsksAfresh(result: NoticeResult, at: string) {
+  expect(result.firstRead, at).toMatchObject({ revalidate: 0 });
+  for (const ask of result.asks) expect(ask, at).toEqual({ cache: "no-store", redirect: "manual", timed: true });
+  expect(result.atOnce, at).toBeLessThanOrEqual(4);
+}
+
 test("with Studio answering, a notice marks what shows that content, answers, and then opens the pages it's looked for on", async () => {
-  // Each kind's tags and pages. A service that shares a bundle has the other's
-  // page made again too, whose cards show its prices.
-  const EXPECTED: { body: ReturnType<typeof published>; tags: string[]; pages: string[] }[] = [
+  const EXPECTED: Expected[] = [
     { body: published("aboutPage"), tags: ["aboutPage"], pages: ["/about"] },
+    {
+      body: published("journalPost"),
+      tags: ["journalPost", "journalPost:studio-post"],
+      pages: ["/", "/journal", "/sitemap.xml", "/journal/studio-post"],
+    },
+  ];
+  const results = await notify(EXPECTED.map(({ body }) => ({ body })));
+  results.forEach((result, i) => {
+    const { body, tags, pages } = EXPECTED[i];
+    const at = `${body._type} ${body.slug ?? ""}`;
+    expect(result, at).toMatchObject({ status: 200, answer: { revalidated: true, tags, paths: pages }, tags, reports: [] });
+    // In that order: read, mark, answer, open. A marked page keeps its old copy
+    // until the new one is made.
+    expect(result.did, at).toEqual([
+      `read ${body._type}`,
+      ...tags.map((tag) => `mark ${tag} "max"`),
+      "answer 200",
+      ...pages.map((path) => `open ${path}`),
+    ]);
+    expectAsksAfresh(result, at);
+  });
+});
+
+const EVERY_PAGE = [
+  "/",
+  "/portfolio",
+  "/services",
+  "/about",
+  "/faq",
+  "/inquire",
+  "/book",
+  "/questionnaire",
+  "/journal",
+  "/portfolio/studio-portfolio",
+  "/services/studio-service",
+  "/journal/studio-post",
+  "/client",
+];
+
+test("what the menu and footer show opens every page, four at once: the ones it's looked for on first, then the sitemap's and the client galleries", async () => {
+  // Each kind's tags, and its own pages. A service that shares a bundle has the
+  // other's page made again too, whose cards show its prices.
+  const EXPECTED: Expected[] = [
+    { body: published("siteSettings"), tags: ["siteSettings"], pages: [] },
     {
       body: published("categoryUmbrella"),
       tags: ["categoryUmbrella"],
@@ -97,54 +148,48 @@ test("with Studio answering, a notice marks what shows that content, answers, an
       tags: ["portfolioCategory", "portfolioCategory:studio-portfolio"],
       pages: ["/", "/portfolio", "/sitemap.xml", "/portfolio/studio-portfolio"],
     },
-    {
-      body: published("journalPost"),
-      tags: ["journalPost", "journalPost:studio-post"],
-      pages: ["/", "/journal", "/sitemap.xml", "/journal/studio-post"],
-    },
   ];
   const results = await notify(EXPECTED.map(({ body }) => ({ body })));
   results.forEach((result, i) => {
     const { body, tags, pages } = EXPECTED[i];
     const at = `${body._type} ${body.slug ?? ""}`;
-    expect(result, at).toMatchObject({ status: 200, answer: { revalidated: true, tags, paths: pages }, tags, reports: [] });
-    // In that order: read, mark, answer, open. A marked page keeps its old copy
-    // until the new one is made.
-    expect(result.did, at).toEqual([
-      `read ${body._type}`,
-      ...tags.map((tag) => `mark ${tag} "max"`),
-      "answer 200",
-      ...pages.map((path) => `open ${path}`),
-    ]);
-    // Read past everything kept, and each page asked for afresh, with a limit.
-    expect(result.firstRead, at).toMatchObject({ revalidate: 0 });
-    for (const ask of result.asks) expect(ask, at).toEqual({ cache: "no-store", redirect: "manual", timed: true });
-    expect(result.atOnce, at).toBeLessThanOrEqual(4);
+    expect(result, at).toMatchObject({ status: 200, answer: { revalidated: true, tags, paths: ["every page"] }, tags, reports: [] });
+    // Each page once, whichever list it's on.
+    expect(result.opened, at).toEqual([...new Set([...pages, ...EVERY_PAGE])]);
+    expect(result.atOnce, at).toBe(4);
+    expectAsksAfresh(result, at);
+    // Read, marked and answered before the first page is opened. The sitemap's
+    // own reads come once Studio has its answer.
+    const answered = result.did.indexOf("answer 200");
+    expect(result.did.slice(0, answered), at).toEqual([`read ${body._type}`, ...tags.map((tag) => `mark ${tag} "max"`)]);
+    expect(result.did.slice(answered + 1).findIndex((did) => did.startsWith("open")), at).toBeGreaterThan(0);
   });
 });
 
-const EVERY_PAGE = [
-  "/",
-  "/portfolio",
-  "/services",
-  "/about",
-  "/faq",
-  "/inquire",
-  "/book",
-  "/questionnaire",
-  "/journal",
-  "/portfolio/studio-portfolio",
-  "/services/studio-service",
-  "/journal/studio-post",
-  "/client",
-];
+test("a service just hidden has its own page opened, though the sitemap no longer lists it", async () => {
+  const docs = STUDIO_DOCS.map((doc) => (doc._type === "serviceCategory" ? { ...doc, hidden: true } : doc));
+  const [result] = await notify([{ body: published("serviceCategory"), docs }]);
+  // From the notice alone: that's how its stored page turns into a missing one.
+  expect(result.opened).toContain("/services/studio-service");
+  expect(result.opened.indexOf("/services/studio-service")).toBeLessThan(result.opened.indexOf("/about"));
+  expect(result.opened).toEqual(expect.arrayContaining(EVERY_PAGE.filter((path) => path !== "/services/studio-service")));
+});
 
-test("the site's settings mark every page, and the sitemap's and the client galleries are opened, four at once", async () => {
-  const [result] = await notify([{ body: published("siteSettings") }]);
-  expect(result).toMatchObject({ status: 200, tags: ["siteSettings"], answer: { paths: ["every page"] }, reports: [] });
-  expect(result.opened).toEqual(EVERY_PAGE);
-  expect(result.atOnce).toBe(4);
-  expect(result.did.indexOf("answer 200")).toBeLessThan(result.did.indexOf("open /"));
+test("with the sitemap's list out of reach, the pages the change is looked for on are opened all the same", async () => {
+  // The journal is the one read behind it with no stand-in.
+  const [result] = await notify([{ body: published("serviceCategory"), studio: "500", only: ["journalPost"] }]);
+  expect(result).toMatchObject({ status: 200, answer: { paths: ["every page"] } });
+  expect(result.opened).toEqual([
+    "/",
+    "/services",
+    "/questionnaire",
+    "/faq",
+    "/sitemap.xml",
+    "/services/studio-service",
+    "/questionnaire/studio-service",
+    "/client",
+  ]);
+  expect(result.reports).toMatchObject([{ level: "warning", tags: { route: "studio-read", stage: "journalPost" } }]);
 });
 
 test("a post dated ahead, or one that's gone, stops showing at once and is never opened", async () => {

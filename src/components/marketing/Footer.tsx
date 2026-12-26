@@ -1,44 +1,38 @@
-"use client";
-
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { FaInstagram, FaFacebook, FaYoutube } from "react-icons/fa6";
 import Button from "@/components/ui/Button";
-import { siteSettingsFallback } from "@/lib/site-settings-data";
+import { studioToday } from "@/lib/field-format";
+import type { SiteSettings } from "@/lib/types";
 
-// A client component because of the `usePathname()` gate below, so it can't
-// read Studio: it shows the code's own settings (`siteSettingsFallback`), and a
-// change to one of them in Studio doesn't reach the footer.
-export default function Footer() {
-  const pathname = usePathname();
-  // Mirror Nav.tsx — Studio owns its viewport. Skip the footer too so Studio's
-  // own bottom chrome (status bar, etc.) isn't shoved below ours.
-  if (pathname?.startsWith("/studio")) return null;
-
-  const year = new Date().getFullYear();
+// Drawn on the server from the settings the layout read, so what's changed in
+// Studio shows here and none of the settings is sent to the browser. The layout
+// leaves it out on /studio (HideOnStudio).
+export default function Footer({ settings }: { settings: SiteSettings }) {
+  // The studio's year: the server's own turns over hours before it.
+  const year = studioToday().slice(0, 4);
   return (
     <footer className="border-t border-border mt-24">
       <div className="max-w-7xl mx-auto px-6 lg:px-10 py-14 grid gap-10 md:grid-cols-4">
         <div className="md:col-span-2">
-          <div className="font-serif text-2xl">{siteSettingsFallback.siteName}</div>
+          <div className="font-serif text-2xl">{settings.siteName}</div>
           <p className="mt-3 text-sm text-muted max-w-sm">
-            {siteSettingsFallback.tagline}
+            {settings.tagline}
           </p>
           <p className="mt-3 text-sm text-muted">
-            {siteSettingsFallback.coverageArea}
+            {settings.coverageArea}
           </p>
           <p className="mt-3 text-sm">
             <a
-              href={`mailto:${siteSettingsFallback.contactEmail}`}
+              href={`mailto:${settings.contactEmail}`}
               className="underline underline-offset-4"
             >
-              {siteSettingsFallback.contactEmail}
+              {settings.contactEmail}
             </a>
           </p>
           <div className="mt-5 flex gap-3">
-            {siteSettingsFallback.social.instagram && (
+            {settings.social.instagram && (
               <Button
-                href={siteSettingsFallback.social.instagram}
+                href={settings.social.instagram}
                 external
                 variant="choice"
                 size="icon"
@@ -47,9 +41,9 @@ export default function Footer() {
                 <FaInstagram size={16} />
               </Button>
             )}
-            {siteSettingsFallback.social.facebook && (
+            {settings.social.facebook && (
               <Button
-                href={siteSettingsFallback.social.facebook}
+                href={settings.social.facebook}
                 external
                 variant="choice"
                 size="icon"
@@ -58,9 +52,9 @@ export default function Footer() {
                 <FaFacebook size={16} />
               </Button>
             )}
-            {siteSettingsFallback.social.youtube && (
+            {settings.social.youtube && (
               <Button
-                href={siteSettingsFallback.social.youtube}
+                href={settings.social.youtube}
                 external
                 variant="choice"
                 size="icon"
@@ -134,7 +128,7 @@ export default function Footer() {
             </li>
             <li>
               <a
-                href={siteSettingsFallback.clientGalleryUrl}
+                href={settings.clientGalleryUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="hover:text-foreground"
@@ -148,9 +142,9 @@ export default function Footer() {
       <div className="border-t border-border">
         <div className="max-w-7xl mx-auto px-6 lg:px-10 py-6 text-sm text-muted flex flex-col md:flex-row gap-3 justify-between">
           <div>
-            © {year} {siteSettingsFallback.siteName}. All rights reserved.
+            © {year} {settings.siteName}. All rights reserved.
           </div>
-          <div>{siteSettingsFallback.bookingStatus}</div>
+          <div>{settings.bookingStatus}</div>
         </div>
       </div>
     </footer>

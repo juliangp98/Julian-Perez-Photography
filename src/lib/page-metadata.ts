@@ -14,8 +14,8 @@ type Photo = SiteImage | null | undefined;
 
 // Which photo stands for a page: its own, else the Share photo from Studio's
 // site settings, else the home photo, else the Weddings cover. The cover is
-// read only when it's needed: a page that reads the portfolios is rebuilt each
-// time one is published, and most pages never get that far.
+// read only when it's needed, since it comes with every gallery and all their
+// photos, and most pages never get that far.
 export async function pickSharePhoto(
   own: Photo,
   settings: Pick<SiteSettings, "shareImage" | "heroImage">,

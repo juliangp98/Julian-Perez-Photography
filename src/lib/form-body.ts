@@ -68,7 +68,7 @@ function withoutListed(answers: Answers, stored: Answers): Answers {
 // (tooLongAnswer).
 export function postedProblem(q: Questionnaire, answers: Answers, stored?: Answers): string | null {
   const added = stored ? withoutListed(answers, stored) : answers;
-  return fileAnswerProblem(q, added, blobStoreHost()) ?? tooLongAnswer(q.slug, answers);
+  return fileAnswerProblem(q, added, blobStoreHost()) ?? tooLongAnswer(q, answers);
 }
 
 // Why these answers can't be accepted, or null when they can: a required

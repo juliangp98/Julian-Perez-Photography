@@ -100,7 +100,7 @@ test("inquire form: Wedding Films appears in the Service dropdown", async ({
   page,
 }) => {
   await page.goto("/inquire");
-  // The dropdown is auto-populated from `visibleServices`, so the
+  // The dropdown takes the menu's services (`getServiceNames`), so the
   // wedding-films entry appears alongside the photo services. This
   // guards against an accidental regression that would drop the
   // option (e.g. a bad filter or a removed slug).

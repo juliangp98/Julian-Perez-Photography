@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { dateBox } from "./support/calendar";
 import { satisfyVisible } from "./support/questionnaire";
 
 // Exercises the conditional-reveal fields added to the weddings
@@ -34,7 +35,7 @@ test("weddings questionnaire: style 'Other' reveals a free-text field", async ({
     .getByRole("radio", { name: /already booked/i })
     .check();
   await page.getByLabel(/Which package/).selectOption("Premium");
-  await page.getByLabel(/Date of your event/).fill("06/12/2027");
+  await dateBox(page, "Date of your event / session").fill("06/12/2027");
   await page.getByRole("button", { name: /Next →/ }).click();
 
   // Section 4 — Your photography style. The free-text field is hidden
