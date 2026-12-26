@@ -57,8 +57,12 @@
 //
 // Studio's reads are answered by running the query the site sent over the
 // documents in the JSON file FAKE_STUDIO_DOCS names. The file is read anew each
-// time, so a spec can change what Studio holds. Without the variable there is
-// no Studio here, and a read gets the 404 of any address with no stand-in.
+// time, so a spec can change what Studio holds. script.studioDown makes every
+// read fail and script.studioDelayMs holds each one first; with
+// script.studioPagesOnly the read a publish notice makes is left alone, so the
+// pages can meet a Studio that's down or slow after the notice was taken.
+// Without the variable there is no Studio here, and a read gets the 404 of any
+// address with no stand-in.
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -122,6 +126,11 @@ function fresh() {
     // failingGets: email ids whose every GET /emails/:id answers 500, as an
     // email that keeps failing does.
     // emailListFailures: how many upcoming lists (GET /emails) answer 500.
+    // studioDown: how every read of Studio fails, "" for not at all: "500" is
+    // Studio's own error, and "dropped" cuts the connection with no answer.
+    // studioDelayMs: how long each read of Studio is held first.
+    // studioPagesOnly: the two above leave alone the read a publish notice
+    // makes, the one read that names its kind as a parameter ($kind).
     script: {
       replies: [], models: null, retired: [], rateLimited: [], tooLarge: [], cutOff: [], aiDelayMs: 0,
       smsDelayMs: 0, emailFailures: 0, emailSendDelayMs: 0,
@@ -130,6 +139,7 @@ function fresh() {
       receivingAttachmentFailures: 0, receivingAttachmentPageSize: 0, messageIds: false, emailGetDelayMs: 0,
       lastEvents: {}, createdAt: {}, emailGetFailures: 0, emailGetStatus: null, failingGets: [],
       emailListFailures: 0,
+      studioDown: "", studioDelayMs: 0, studioPagesOnly: false,
     },
     // The Blob store's files, keyed by address, as a lookup answers them.
     blobs: new Map(),
@@ -656,10 +666,18 @@ const routes = [
   // params } when the query is too long for an address. One that can't be run
   // is refused in Studio's shape, so the site's error says why. The answer goes
   // as bytes, which the call record only counts: every page reads the whole
-  // price list.
+  // price list. The script is taken before the hold, as a lookup's state is,
+  // and the documents after it, as Studio would have them by then.
   ...(STUDIO_DOCS_FILE ? ["GET", "POST"] : []).map((method) => [method, STUDIO_READ, "studio", async (body, _, __, sent) => {
+    const { studioDown, studioDelayMs, studioPagesOnly } = state.script;
     try {
       const { query, params } = method === "GET" ? askedOf(new URLSearchParams(sent)) : body;
+      const steered = !(studioPagesOnly && params?.kind);
+      if (steered && studioDelayMs > 0) await sleep(studioDelayMs);
+      if (steered && studioDown === "dropped") return null;
+      if (steered && studioDown === "500") {
+        return [500, { statusCode: 500, error: "Internal Server Error", message: "Studio broke" }];
+      }
       const result = await runQuery(JSON.parse(await readFile(STUDIO_DOCS_FILE, "utf8")), query, params);
       return [200, Buffer.from(JSON.stringify({ ms: 1, query, result })), { "content-type": "application/json" }];
     } catch (err) {
@@ -739,7 +757,10 @@ const server = createServer(async (req, res) => {
     if (!match) continue;
     const call = { provider, method, path: url.pathname, query, headers: req.headers, body };
     state.calls.push(call);
-    const [status, payload, headers] = await handle(body, req.headers, match.slice(1), query, bytes);
+    const answer = await handle(body, req.headers, match.slice(1), query, bytes);
+    // None at all: the connection is cut, and the call stays unanswered.
+    if (!answer) return res.destroy();
+    const [status, payload, headers] = answer;
     // What it was answered, bytes counted rather than kept.
     call.status = status;
     call.response = Buffer.isBuffer(payload) ? { size: payload.length } : payload;

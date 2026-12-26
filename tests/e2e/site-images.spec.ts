@@ -3,10 +3,11 @@ import { test, expect } from "@playwright/test";
 // Smoke coverage for the surfaces whose photos come from Studio: the home hero
 // (full-bleed when a photo is set, text otherwise), the session cards on Home,
 // Services and Plan your session, and the About sidebar. This suite has no
-// Studio, so each one shows what it does without a photo. The cards with photos
-// are in public/session-cards.spec.ts, which has a stand-in Studio, how a
-// photo's crop and focus circle carry over is in site-photos.spec.ts, and
-// public/scans.spec.ts scans these pages for accessibility violations.
+// Studio, so each one shows what it does without a photo. The same surfaces with
+// photos, from a stand-in Studio, are in public/studio-pages.spec.ts, and the
+// cards in public/session-cards.spec.ts. How a photo's crop and focus circle
+// carry over is in site-photos.spec.ts, and public/scans.spec.ts scans these
+// pages for accessibility violations.
 
 test("home: the services show without photos, and recent work is left out with nothing to show", async ({
   page,

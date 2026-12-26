@@ -404,6 +404,66 @@ test("a service hidden since a link to it was sent still has its name, Studio's 
   expect(gone.names).toEqual([]);
 });
 
+// ── The galleries with nothing on their page, for the hub ──
+
+const PHOTO: StudioDoc = {
+  _id: `image-${"a".repeat(40)}-1600x1067-jpg`,
+  _type: "sanity.imageAsset",
+  url: `https://cdn.sanity.io/images/placeholder/production/${"a".repeat(40)}-1600x1067.jpg`,
+  metadata: { lqip: "", dimensions: { width: 1600, height: 1067, aspectRatio: 1600 / 1067 } },
+};
+const pictureOf = (_ref: string) => ({ _key: _ref, _type: "image", asset: { _type: "reference", _ref } });
+const photo = pictureOf(PHOTO._id);
+const film = { _key: "film", _type: "videoEntry", id: "film", title: "A Film", sourceKind: "youtube", youtubeId: "madeUpFilm1" };
+
+// A gallery of each kind there can be, and whether the hub names it. Listed
+// from the last to the first in Studio's order.
+const GALLERIES: { title: string; holds?: Record<string, unknown>; named: false | { films: boolean } }[] = [
+  { title: "Films that can't play", holds: { videos: [{ ...film, youtubeId: "our film" }] }, named: { films: true } },
+  { title: "Every film hidden", holds: { videos: [{ ...film, hidden: true }] }, named: { films: true } },
+  { title: "A films page with none", holds: { videos: [] }, named: { films: true } },
+  { title: "Photos whose files are gone", holds: { gallery: [pictureOf("image-gone-1600x1067-jpg")] }, named: { films: false } },
+  { title: "Only a cover", holds: { cover: photo }, named: { films: false } },
+  { title: "Every photo taken out", holds: { gallery: [] }, named: { films: false } },
+  { title: "Never had a photo", named: { films: false } },
+  { title: "Hidden, with nothing on it", holds: { hidden: true }, named: false },
+  { title: "Hidden films page", holds: { hidden: true, videos: [] }, named: false },
+  { title: "A film that plays", holds: { videos: [{ ...film, _key: "off", hidden: true }, film] }, named: false },
+  { title: "A photo", holds: { gallery: [photo] }, named: false },
+];
+const slugFor = (title: string) => title.toLowerCase().replace(/[^a-z]+/g, "-");
+const galleryDocs = (galleries: typeof GALLERIES): StudioDoc[] => [
+  umbrella("family-life", "Studio's group", 0),
+  PHOTO,
+  ...galleries.map(({ title, holds }, i) => entry("portfolioCategory", slugFor(title), title, "family-life", galleries.length - i, holds)),
+];
+
+test("the hub is told of each gallery on the site with nothing on its page, in Studio's order, and which of them need a film", async () => {
+  const [each, none] = await read([
+    { get: "noPhotos", studio: "rows", docs: galleryDocs(GALLERIES) },
+    { get: "noPhotos", studio: "rows", docs: galleryDocs(GALLERIES.filter(({ named }) => !named)) },
+  ]);
+  expect(each).toMatchObject({ threw: null, reports: [] });
+  expect(each.names).toEqual(
+    GALLERIES.toReversed().flatMap(({ title, named }) => (named ? [{ slug: slugFor(title), title, films: named.films }] : [])),
+  );
+  // The read the rest of the hub's page makes, and no other.
+  expect(each.asked).toMatchObject([{ kind: "portfolioCategory", next: { revalidate: 3600, tags: ["portfolioCategory"] } }]);
+  expect(none).toMatchObject({ threw: null, names: [] });
+});
+
+test("while the code's own galleries stand in, the hub is told of none, though they have no photos", async () => {
+  const ways: StudioAnswer[] = ["empty", "500", "silent", "unusable"];
+  const [off] = await read([{ get: "noPhotos", studio: "rows" }], { configured: false });
+  const results = await read(spaced(ways.map((studio) => ({ get: "noPhotos", studio, asker: "visit" }))));
+  expect(off).toMatchObject({ threw: null, names: [], asked: [] });
+  ways.forEach((studio, i) => {
+    expect(results[i], studio).toMatchObject({ threw: null, names: [] });
+    // The read itself says when it failed.
+    expect(results[i].reports, studio).toHaveLength(studio === "empty" ? 0 : 1);
+  });
+});
+
 test("a failed Studio read isn't reported again as the page's error, and any other error still is", async () => {
   expect(await runScript("request-errors")).toEqual({
     thrown: [],
