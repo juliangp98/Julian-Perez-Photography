@@ -14,13 +14,18 @@ import type { ReactNode } from "react";
 // What every box shares, without its edge. Tailwind writes `border-danger`
 // before `border-field`, whatever order they're typed in, so a string that held
 // both would lose the red: a box takes exactly one of the two edges.
-const BOX = "rounded-md border bg-white transition focus:outline-hidden focus:ring-1";
+const SHAPE = "rounded-md border transition focus:outline-hidden focus:ring-1";
+const BOX = `${SHAPE} bg-white`;
 const PLAIN_EDGE = "border-field focus:border-foreground focus:ring-foreground";
 const ERROR_EDGE = "border-danger focus:border-danger focus:ring-danger";
 
-const FULL_BOX = `${BOX} w-full min-h-12 px-3.5 py-2.75`;
+const FULL = "w-full min-h-12 px-3.5 py-2.75";
+const FULL_BOX = `${BOX} ${FULL}`;
 
 export const inputClass = `${FULL_BOX} ${PLAIN_EDGE}`;
+// The same box for a value that can't be typed over, on the page's grey. Added
+// to `inputClass`, that grey would lose to its white as an edge does.
+export const readOnlyInputClass = `${SHAPE} bg-background text-muted ${FULL} ${PLAIN_EDGE}`;
 export const labelClass = "block text-base font-medium mb-1.5";
 
 // Dense variant for inline tool bars (the project status select, list

@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newProject, readMessages, readProject } from "./support/test-store";
 import { appendRich, editor, richText, writeRich } from "./support/rich-text";
+import { expectTall, lookOf } from "./support/looks";
 
 // What the hub's and the portal's controls show when their request fails: one
 // line beside the button that was pressed, never the browser's or the server's
@@ -196,6 +197,10 @@ test("a new project: Create can be tried again, and \"Create another anyway\" ke
   await create.click();
   const another = page.getByRole("button", { name: "Create another anyway" });
   await expect(another).toBeVisible();
+  for (const choice of [page.getByRole("link", { name: "Open it" }), another]) {
+    expect(await lookOf(choice)).toBe("words");
+    await expectTall(choice);
+  }
   await expect(beside(create)).toHaveCount(0);
   for (const [given, words] of [
     [broken, "Couldn't create. Try again."],

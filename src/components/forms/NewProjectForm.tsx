@@ -14,7 +14,6 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import EmailField from "@/components/ui/fields/EmailField";
@@ -216,21 +215,13 @@ export default function NewProjectForm({
             {dup.as === "partner" && c.dupPartnerTail
               ? c.dupPartnerTail(dup.clientFirst)
               : c.dupTail}
-            <div className="mt-2 flex flex-wrap gap-4">
-              <Link
-                href={`${c.projectPath}/${dup.id}`}
-                className="underline underline-offset-2 hover:text-accent"
-              >
+            <div className="mt-1 flex flex-wrap items-center gap-x-4">
+              <Button variant="text" href={`${c.projectPath}/${dup.id}`}>
                 Open it
-              </Link>
-              <button
-                type="button"
-                onClick={() => create(true)}
-                disabled={status === "saving"}
-                className="underline underline-offset-2 hover:text-accent"
-              >
+              </Button>
+              <Button variant="text" onClick={() => create(true)} disabled={status === "saving"}>
                 {c.forceLabel}
-              </button>
+              </Button>
               {forced && failure}
             </div>
           </div>

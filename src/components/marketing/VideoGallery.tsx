@@ -15,19 +15,20 @@ type Props = { videos: VideoEntry[] };
 const loadViewer = () => import("./FilmViewer");
 
 // Where the film at `index` of `count` stands, and how wide its picture is
-// drawn. A featured one leads: with two or more beside it, it's as tall as the
-// two. The first is 5:4 on a phone, which crops a wide still at its sides, so
-// its picture is asked for wider than the screen.
-function placeOf(index: number, count: number, featured: boolean): { className: string; sizes: string } {
+// drawn. `led` says the first is featured, so it leads: with two or more beside
+// it, it's as tall as the two. On a tablet it has a row to itself, and so has a
+// lone one after it, which would leave half of its row empty. The first is 5:4
+// on a phone, which crops a wide still at its sides, so its picture is asked
+// for wider than the screen.
+function placeOf(index: number, count: number, led: boolean): { className: string; sizes: string } {
   const phone = index === 0 ? "(min-width: 640px) 100vw, 142vw" : "100vw";
-  const leads = index === 0 && featured;
   if (count === 1) return { className: "md:col-span-2", sizes: `(min-width: 1024px) 66vw, ${phone}` };
   if (count === 2) {
-    return leads
+    return led
       ? { className: "md:col-span-2 lg:col-span-1", sizes: `(min-width: 1024px) 50vw, ${phone}` }
       : { className: "", sizes: `(min-width: 768px) 50vw, ${phone}` };
   }
-  return leads
+  return led && index === 0
     ? { className: "md:col-span-2 lg:row-span-2 lg:aspect-auto lg:h-full", sizes: `(min-width: 1024px) 66vw, ${phone}` }
     : { className: "", sizes: `(min-width: 1024px) 33vw, (min-width: 768px) 50vw, ${phone}` };
 }
@@ -62,7 +63,7 @@ export default function VideoGallery({ videos }: Props) {
             lead={i === 0}
             // The page's largest picture, and in view as it opens.
             preload={i === 0}
-            {...placeOf(i, films.length, !!film.featured)}
+            {...placeOf(i, films.length, !!films[0].featured)}
           />
         ))}
       </div>

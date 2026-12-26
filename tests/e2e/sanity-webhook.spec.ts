@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import type { StudioKind } from "../../src/lib/studio-unread";
 import type { Notice, NoticeInput, NoticeResult } from "./support/publish-notice";
+import { NOT_A_PAGE } from "./support/links";
 import { runScript } from "./support/run-script";
 import { STUDIO_DOCS, slugOf } from "./support/studio-docs";
 
@@ -121,11 +122,13 @@ const EVERY_PAGE = [
   "/services/studio-service",
   "/journal/studio-post",
   "/client",
+  NOT_A_PAGE,
 ];
 
-test("what the menu and footer show opens every page, four at once: the ones it's looked for on first, then the sitemap's and the client galleries", async () => {
-  // Each kind's tags, and its own pages. A service that shares a bundle has the
-  // other's page made again too, whose cards show its prices.
+test("what the menu and footer show opens every page, four at once: the ones it's looked for on first, then the sitemap's, the client galleries and the one for an address no route matches", async () => {
+  // Each kind's tag, and its own pages. A service that shares a bundle has the
+  // other's page made again too, whose cards show its prices. Its questionnaire
+  // is drawn on each visit, so there's no copy to open.
   const EXPECTED: Expected[] = [
     { body: published("siteSettings"), tags: ["siteSettings"], pages: [] },
     {
@@ -135,17 +138,17 @@ test("what the menu and footer show opens every page, four at once: the ones it'
     },
     {
       body: published("serviceCategory"),
-      tags: ["serviceCategory", "serviceCategory:studio-service"],
-      pages: ["/", "/services", "/questionnaire", "/faq", "/sitemap.xml", "/services/studio-service", "/questionnaire/studio-service"],
+      tags: ["serviceCategory"],
+      pages: ["/", "/services", "/questionnaire", "/faq", "/sitemap.xml", "/services/studio-service"],
     },
     {
       body: published("serviceCategory", "maternity"),
-      tags: ["serviceCategory", "serviceCategory:maternity"],
-      pages: ["/", "/services", "/questionnaire", "/faq", "/sitemap.xml", "/services/maternity", "/questionnaire/maternity", "/services/newborn"],
+      tags: ["serviceCategory"],
+      pages: ["/", "/services", "/questionnaire", "/faq", "/sitemap.xml", "/services/maternity", "/services/newborn"],
     },
     {
       body: published("portfolioCategory"),
-      tags: ["portfolioCategory", "portfolioCategory:studio-portfolio"],
+      tags: ["portfolioCategory"],
       pages: ["/", "/portfolio", "/sitemap.xml", "/portfolio/studio-portfolio"],
     },
   ];
@@ -186,8 +189,8 @@ test("with the sitemap's list out of reach, the pages the change is looked for o
     "/faq",
     "/sitemap.xml",
     "/services/studio-service",
-    "/questionnaire/studio-service",
     "/client",
+    NOT_A_PAGE,
   ]);
   expect(result.reports).toMatchObject([{ level: "warning", tags: { route: "studio-read", stage: "journalPost" } }]);
 });

@@ -281,7 +281,7 @@ export const serviceCategory = defineType({
       type: "boolean",
       initialValue: false,
       description:
-        "If true, excluded from nav, listings, sitemap, and generateStaticParams. The doc stays in Sanity so content isn't lost.",
+        "Turn this on to take the service off the site: the menu, every list and its own page. Nothing is deleted, and turning it off brings it back.",
     }),
     defineField({
       name: "order",

@@ -43,7 +43,7 @@ function YouTubeSlide({ videoId, inView }: { videoId: string; inView: boolean })
   );
 }
 
-export default function FilmViewer({ films, film, name, onLeaving, onShut }: Props) {
+export default function FilmViewer({ films, film, name, pressShuts, onLeaving, onShut }: Props) {
   // Kept from one draw to the next: the library takes a new list for new
   // films, and goes back to where it opened.
   const slides = useMemo(() => filmSlides(films), [films]);
@@ -61,7 +61,7 @@ export default function FilmViewer({ films, film, name, onLeaving, onShut }: Pro
       labels={{ Lightbox: name }}
       animation={{ fade: 150 }}
       carousel={{ finite: true }}
-      controller={{ closeOnBackdropClick: true }}
+      controller={{ closeOnBackdropClick: pressShuts }}
       render={{
         // Undefined leaves a video file to the Video plugin.
         slide: ({ slide, offset }) => {

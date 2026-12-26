@@ -136,6 +136,13 @@ test("the Call tab shows the guide for each kind of shoot, without the AI", asyn
   // Opening the tab asked the AI nothing.
   expect(await fakes.calls("ai")).toEqual([]);
 
+  // A question reads at the size of any form's label, as the notes' does.
+  const sizes = await page
+    .locator('label[for^="call-"]')
+    .evaluateAll((labels) => labels.map((label) => getComputedStyle(label).fontSize));
+  expect(sizes.length).toBeGreaterThan(1);
+  expect([...new Set(sizes)]).toEqual(["16px"]);
+
   const scan = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa"])
     .disableRules(["color-contrast", "region"])

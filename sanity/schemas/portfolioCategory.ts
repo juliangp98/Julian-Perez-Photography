@@ -279,7 +279,7 @@ export const portfolioCategory = defineType({
       type: "array",
       of: [{ type: "videoEntry" }],
       description:
-        "Optional video archive. Photo galleries leave this empty; the wedding-films portfolio populates it. The page renderer switches to a video grid + lightbox when this array has any entries.",
+        "Films for this page, shown in place of photos. Each one opens over the page when it's pressed, or in a new tab if it's a link. Leave this empty for a photo gallery.",
     }),
     defineField({
       name: "serviceSlug",
@@ -292,7 +292,7 @@ export const portfolioCategory = defineType({
       type: "boolean",
       initialValue: false,
       description:
-        "If true, excluded from nav, listings, sitemap, and generateStaticParams. The doc stays in Sanity so content isn't lost.",
+        "Turn this on to take the gallery off the site: the menu, every list and its own page. Nothing is deleted, and turning it off brings it back.",
     }),
     defineField({
       name: "order",

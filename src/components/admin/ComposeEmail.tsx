@@ -74,7 +74,7 @@ import {
 import { dateLine, dateWarning } from "@/lib/email/date-lines";
 import { STUDIO_UNREAD } from "@/lib/studio-unread";
 import type { DateCheck } from "@/lib/date-check";
-import { inputClass } from "@/components/ui/fields/Field";
+import { inputClass, readOnlyInputClass } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import { composeDraft, handoffPay } from "@/components/admin/compose-draft";
@@ -731,7 +731,7 @@ export default function ComposeEmail({
             className={input}
           />
         ) : (
-          <input value={shownSubject} readOnly aria-label="Subject" className={`${input} bg-background text-muted`} />
+          <input value={shownSubject} readOnly aria-label="Subject" className={`${readOnlyInputClass} text-sm`} />
         )}
         {threadSubject && (
           <label className="flex items-center gap-2 text-sm text-muted">

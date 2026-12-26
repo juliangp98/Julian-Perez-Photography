@@ -59,7 +59,10 @@ export default defineConfig({
   // a compile in dev. The production build in CI is quick but for the projects
   // board, which draws every project: with the last half hour's test projects
   // on it (2,400 after two runs), CI's runners take over 5 seconds.
-  expect: { timeout: CI ? 10_000 : 15_000 },
+  // A press retried with toPass() has no limit of its own, so a broken page
+  // would take the whole test's time to say so. It gets longer on a computer,
+  // where a page may still be compiling.
+  expect: { timeout: CI ? 10_000 : 15_000, toPass: { timeout: CI ? 30_000 : 60_000 } },
   // One worker: the fake providers keep one shared record of calls, and specs
   // assert on it. CI splits the suite across runners instead, each with its
   // own app and fakes, and hands each the spec files it runs in E2E_FILES

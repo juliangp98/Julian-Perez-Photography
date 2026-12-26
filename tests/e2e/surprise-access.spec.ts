@@ -526,6 +526,7 @@ test.describe("what is sent about a surprise", () => {
     await adminPage.goto(`/admin/projects/${p.id}?tab=details`);
     const card = adminPage.getByRole("heading", { name: "Who gets the emails" }).locator("..");
     await expect(card.getByText(PARTNER_LEFT_OUT, { exact: true })).toBeVisible();
+    await expect(card.getByText(/^Gets your emails from the site/)).toHaveCount(0);
     await expect(card.getByText(SURPRISE_OVER, { exact: true })).toHaveCount(1);
     await expect(card.getByText(p.sam, { exact: true })).toBeVisible();
 
@@ -743,9 +744,10 @@ test.describe("the forms and a surprise", () => {
     }
   });
 
-  test("a session beside a surprise tells Julian the package and sessions its short form asked for, and links to nothing", async ({
+  test("a session beside a surprise tells Julian the package and sessions its short form asked for, and its answer says nothing of the booking but to the client signed in", async ({
     adminRequest,
     keyless,
+    portalPage,
     fakes,
   }) => {
     const couple = {
@@ -766,12 +768,25 @@ test.describe("the forms and a surprise", () => {
     const answers = { ...form.answers, bundleInterest: ["Wedding Films"] };
     const res = await submit(keyless, "/api/questionnaire", { ...form, answers });
     expect(res.status(), await res.text()).toBe(200);
-    expect(await res.json()).toMatchObject({ attachedToProject: true, siblings: {}, booking: true });
+    // As a one-off's answer reads.
+    const said = await res.json();
+    expect(said).toMatchObject({ ok: true, attachedToProject: true });
+    expect(said).not.toHaveProperty("booking");
+    expect(said).not.toHaveProperty("siblings");
     const alert = textOf(await lastAlert(fakes));
     expect(alert).toMatch(/Which package are you booked into[^\n]*\n {2}Mini\n/);
     expect(alert).toMatch(/Interested in adding any of these\?:\n {2}Wedding Films\n/);
     // A session of a booking takes its package from Julian alone.
     expect((await readProject(wedding.id, "package")).package).toBeNull();
+
+    const client = (await portalPage(couple.email)).request;
+    const theirs = await submit(client, "/api/questionnaire", { ...form, answers });
+    expect(theirs.status(), await theirs.text()).toBe(200);
+    expect(await theirs.json()).toMatchObject({
+      attachedToProject: true,
+      siblings: { "engagements-couples": { project: proposal.id } },
+      booking: true,
+    });
   });
 
   test("signed in as the partner, the client's address and the project's id don't make a form trusted", async ({

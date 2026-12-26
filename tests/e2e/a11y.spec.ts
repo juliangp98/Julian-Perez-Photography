@@ -11,9 +11,11 @@ import { shiftDay, studioToday } from "../../src/lib/field-format";
 // journal draft), each scanned with its editor mounted, and a booking: its page
 // in the portal, its sessions and panel on the owner's project page, and the
 // form that starts a bundle's there. The public pages are scanned in
-// public/scans.spec.ts.
+// public/scans.spec.ts, with Studio on; Home and About draw something else
+// with it off, so those two are scanned here as well.
 //
-// `color-contrast` is on in the public scans and still off here. Small text
+// `color-contrast` is on for every public page and still off for the signed-in
+// screens. Small text
 // needs 4.5 to 1. The gold accent #8a6e4b has it on white (4.76) and on the
 // page's background (4.55), but falls short on the border's grey (3.75), as the
 // muted text does (4.20), and nobody has gone through these screens for either.
@@ -186,4 +188,14 @@ test.describe("with the writing field's editor mounted", () => {
       expect(results.violations).toEqual([]);
     });
   });
+});
+
+test.describe("with Studio off", () => {
+  for (const path of ["/", "/about"]) {
+    test(`a11y: ${path} has no violations, color contrast and heading order included`, async ({ page }) => {
+      expect((await page.goto(path))?.status()).toBe(200);
+      const results = await runAxe(page, ["color-contrast", "heading-order"]);
+      expect(results.violations).toEqual([]);
+    });
+  }
 });

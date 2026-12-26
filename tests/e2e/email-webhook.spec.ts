@@ -215,6 +215,9 @@ test.describe("the thread against the test store", () => {
       await expect.poll(() => richText(body), { timeout: 1_000 }).not.toBe("");
     }).toPass({ timeout: 60_000 });
     await expect(adminPage.getByRole("textbox", { name: "Subject" })).toHaveValue("Re: Opening note");
+    // On the page's grey while it can't be typed over.
+    const grey = await adminPage.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    await expect(adminPage.getByRole("textbox", { name: "Subject" })).toHaveCSS("background-color", grey);
     await adminPage.getByRole("checkbox", { name: /New subject/ }).check();
     await adminPage.getByRole("textbox", { name: "Subject" }).fill("Second note");
     await writeRich(body, "Following up from Compose.");

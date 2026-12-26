@@ -50,16 +50,9 @@
 // ---------------------------------------------------------------------------
 // Tag strategy — keep in sync with src/sanity/queries.ts
 // ---------------------------------------------------------------------------
-// Every GROQ fetch in queries.ts tags its result with the doc-type name:
-//   - siteSettings     → ["siteSettings"]
-//   - aboutPage        → ["aboutPage"]
-//   - categoryUmbrella → ["categoryUmbrella"]
-//   - serviceCategory  → ["serviceCategory"]                (catalog reads)
-//                      + ["serviceCategory:<slug>"]         (detail reads)
-//   - portfolioCategory→ ["portfolioCategory"]              (catalog reads)
-//                      + ["portfolioCategory:<slug>"]       (detail reads)
-//   - journalPost      → ["journalPost"]                    (index reads)
-//                      + ["journalPost:<slug>"]             (detail reads)
+// Every GROQ fetch in queries.ts tags its result with the doc-type name. Only a
+// journal post is read by itself, and that read has the post's own tag too,
+// `journalPost:<slug>`.
 //
 // A page carries the tags of every read it was made from, so a kind's own tag
 // reaches each page that shows any of it. The menu and footer show the settings,
@@ -73,8 +66,11 @@
 //   - serviceCategory  → also the pages of the services it shares a bundle
 //                        with, whose cards show its packages' prices
 // Then, for a kind every page shows (ON_EVERY_PAGE), all the rest: the
-// sitemap's, and the client galleries page, which isn't on it. A page that shows
-// the other kinds and isn't in the map is refreshed as it's visited.
+// sitemap's, and the two stored ones that aren't on it, the client galleries
+// page and the one for an address no route matches. A page that shows the other
+// kinds and isn't in the map is refreshed as it's visited. Each service's
+// questionnaire is drawn on every visit, so it has no copy to refresh and is
+// never opened.
 //
 // When you add a new schema or surface existing content on a new route, update
 // this map and the tags above.
@@ -105,15 +101,6 @@ const KNOWN_TYPES = new Set<string>([
   "journalPost",
 ] satisfies StudioKind[]);
 
-// Subset of the above whose queries in src/sanity/queries.ts ALSO tag a
-// per-slug cache entry (`<type>:<slug>`). Singletons + locked-sets don't
-// have a detail page, so no per-slug tag exists.
-const PER_SLUG_TYPES = new Set([
-  "serviceCategory",
-  "portfolioCategory",
-  "journalPost",
-]);
-
 // The kinds the menu and footer show, so a change to one is on every page.
 const ON_EVERY_PAGE = new Set<string>([
   "siteSettings",
@@ -121,6 +108,12 @@ const ON_EVERY_PAGE = new Set<string>([
   "serviceCategory",
   "portfolioCategory",
 ] satisfies StudioKind[]);
+
+// Stored, on no list of pages: the client galleries, and an address no route
+// matches, for the one page all such addresses share. A wrong one under a route
+// that takes a name, such as /services, has a stored page of its own, which is
+// refreshed as it's visited.
+const BESIDE_THE_SITEMAP = ["/client", "/not-a-page"];
 
 // The pages opened first after a publish of each kind. The settings have none
 // of their own.
@@ -144,7 +137,7 @@ function pathsForType(type: string, slug?: string): string[] {
         "/faq",
         "/sitemap.xml",
         ...(slug
-          ? [`/services/${slug}`, `/questionnaire/${slug}`, ...servicesSharingBundles(slug).map((s) => `/services/${s}`)]
+          ? [`/services/${slug}`, ...servicesSharingBundles(slug).map((s) => `/services/${s}`)]
           : []),
       ];
     case "portfolioCategory":
@@ -254,9 +247,9 @@ export async function POST(req: Request) {
   const out = _type !== "journalPost" || (published !== null && published <= Date.now());
   const tags: string[] = [_type];
   revalidateTag(_type, "max");
-  if (typeof slug === "string" && slug.length > 0 && PER_SLUG_TYPES.has(_type)) {
-    tags.push(`${_type}:${slug}`);
-    revalidateTag(`${_type}:${slug}`, out ? "max" : { expire: 0 });
+  if (_type === "journalPost" && typeof slug === "string" && slug.length > 0) {
+    tags.push(`journalPost:${slug}`);
+    revalidateTag(`journalPost:${slug}`, out ? "max" : { expire: 0 });
   }
 
   // Opened once Studio has its answer, so a slow page never makes it send the
@@ -274,7 +267,7 @@ export async function POST(req: Request) {
     await openPages(origin, [
       ...paths,
       ...rest.map(({ url }) => new URL(url).pathname),
-      ...(everywhere ? ["/client"] : []),
+      ...(everywhere ? BESIDE_THE_SITEMAP : []),
     ]);
   });
 

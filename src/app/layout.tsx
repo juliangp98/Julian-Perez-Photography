@@ -7,9 +7,10 @@ import HideOnStudio from "@/components/marketing/HideOnStudio";
 import ConciergeWidget from "@/components/marketing/ConciergeWidget";
 import SiteAnalytics from "@/components/SiteAnalytics";
 import JsonLd from "@/components/JsonLd";
-import { getMenu, getSiteSettings } from "@/lib/content";
+import { getMenu, getServiceNames, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { getSharePicture, siteOpenGraph } from "@/lib/page-metadata";
+import { searchedName } from "@/lib/services-data";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 const inter = Inter({
@@ -99,10 +100,11 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [settings, picture, menu] = await Promise.all([
+  const [settings, picture, menu, services] = await Promise.all([
     getSiteSettings(),
     getSharePicture(),
     getMenu(),
+    getServiceNames(),
   ]);
   const ga4 = settings.analytics.ga4Id;
   const jsonLd = {
@@ -133,25 +135,9 @@ export default async function RootLayout({
       settings.social.facebook,
       settings.social.youtube,
     ].filter(Boolean),
-    makesOffer: [
-      "Wedding Photography",
-      "Engagement & Couples Photography",
-      "Maternity Photography",
-      "Newborn & First Year Photography",
-      "Family Portrait Photography",
-      "Family Celebration & Party Photography",
-      "Cultural Milestone Photography",
-      "Pet Photography",
-      "Personal Branding & Creative Portraiture",
-      "Graduation Photography",
-      "Corporate Headshots",
-      "Corporate & Community Event Photography",
-      "Concert & Live Performance Photography",
-      "Brand & Commercial Content Photography",
-      "Real Estate & Airbnb Listing Photography",
-    ].map((name) => ({
+    makesOffer: services.map((service) => ({
       "@type": "Offer",
-      itemOffered: { "@type": "Service", name },
+      itemOffered: { "@type": "Service", name: searchedName(service) },
     })),
   };
   return (

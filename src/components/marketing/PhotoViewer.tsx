@@ -19,7 +19,7 @@ type Props = ViewerProps & {
   index: number;
 };
 
-export default function PhotoViewer({ images, index, name, onLeaving, onShut }: Props) {
+export default function PhotoViewer({ images, index, name, pressShuts, onLeaving, onShut }: Props) {
   // Kept from one draw to the next: the library takes a new list for new
   // photos, and goes back to where it opened.
   const slides = useMemo(() => images.map(({ src, alt, width, height }) => ({ src, alt, width, height })), [images]);
@@ -34,7 +34,7 @@ export default function PhotoViewer({ images, index, name, onLeaving, onShut }: 
       plugins={[Zoom, Counter, Fullscreen]}
       labels={{ Lightbox: name }}
       animation={{ fade: 150 }}
-      controller={{ closeOnBackdropClick: true }}
+      controller={{ closeOnBackdropClick: pressShuts }}
     />
   );
 }

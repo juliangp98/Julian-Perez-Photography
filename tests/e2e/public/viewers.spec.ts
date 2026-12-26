@@ -55,6 +55,31 @@ test("a photo opens where it was pressed, steps, and closes back to it", async (
   await expectShut(page, pressed);
 });
 
+test("a double click opens a photo and leaves it open, and a press beside it later shuts it", async ({ page }) => {
+  await page.goto(GALLERY);
+  const pressed = photo(page, VOWS);
+  // Fetched already, so the second click lands on the viewer itself.
+  await openAt(page, pressed);
+  await expect(slide(page, "1 of 4")).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expectShut(page, pressed);
+
+  // The tile's corner, near the top of the screen: the photo is drawn in the
+  // middle of it, so that's beside it.
+  await pressed.evaluate((el) => window.scrollBy({ top: el.getBoundingClientRect().top - 80, behavior: "instant" }));
+  const { x, y } = (await pressed.boundingBox())!;
+  await page.mouse.click(x + 5, y + 5);
+  await page.waitForTimeout(150);
+  // One press, the second of the two: a click counted twice would press twice.
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await page.waitForTimeout(1_000);
+  await expect(slide(page, "1 of 4")).toBeInViewport();
+
+  await page.mouse.click(x + 5, y + 5);
+  await expectShut(page, pressed);
+});
+
 test("the viewer is fetched before anyone presses, and only where there's something to open", async ({ page }) => {
   const scripts = scriptsHolding(page, LIBRARY);
   for (const path of ["/portfolio/maternity", "/services/weddings", "/portfolio"]) {

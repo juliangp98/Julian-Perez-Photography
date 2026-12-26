@@ -76,10 +76,26 @@ test("a package with a minimum order isn't where a price starts, and one priced 
     "Per person, at least 4",
     "5 or more people",
     "For groups of 10+ people",
+    "10+ people, 20+ photos each",
+    "Minimum 5 people · 20+ photos each",
+    "At least 4 people per photo",
+    "10+ people in each photo",
   ]) {
     expect(plainPrice(pkg("$150", note)), note).toBeUndefined();
   }
-  for (const note of [undefined, "", "Per person", "Base (2 graduates) · +$50 per additional graduate"]) {
+  for (const note of [
+    undefined,
+    "",
+    "Per person",
+    "Base (2 graduates) · +$50 per additional graduate",
+    // How many photos come back, which is no minimum order.
+    "20+ photos",
+    "Per person · 40+ fully edited images",
+    "At least 20 edited photos",
+    "At least 20 fully edited photos",
+    "40+ fully edited high-res images",
+    "30 or more pictures",
+  ]) {
     expect(plainPrice(pkg("$150", note)), note).toBe(15_000);
   }
 });
