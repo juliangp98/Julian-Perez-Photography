@@ -67,9 +67,13 @@ import { mailHash } from "../../src/lib/email/inbound";
 const SECRET = "e2e-cron-secret";
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 
+// The job makes many reads, so on a slow store a run takes longer than the
+// usual 30 seconds. One given up on would carry on, and its emails would land
+// among the next try's.
 const runCron = async (request: APIRequestContext) => {
   const res = await request.get("/api/cron/keepalive", {
     headers: { authorization: `Bearer ${SECRET}` },
+    timeout: 100_000,
   });
   expect(res.status()).toBe(200);
   return res.json();
