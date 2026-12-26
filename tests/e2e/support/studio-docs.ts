@@ -1,6 +1,8 @@
 // What the stand-in Studio holds (studio-stand-in.ts), for a spec to name.
 
-export type StudioDoc = { _id: string; _type: string } & Record<string, unknown>;
+import type { StudioDoc } from "../../../scripts/studio-documents";
+
+export type { StudioDoc };
 
 const reference = (_ref: string) => ({ _type: "reference", _ref });
 const slug = (current: string) => ({ _type: "slug", current });

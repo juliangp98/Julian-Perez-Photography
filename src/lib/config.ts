@@ -58,6 +58,7 @@ export const SETTINGS: Setting[] = [
   { area: "Tests", name: "RESEND_BASE_URL", purpose: "Points Resend at the e2e fake provider. Never set in production.", without: "" },
   { area: "Tests", name: "TWILIO_BASE_URL", purpose: "Points Twilio at the e2e fake provider. Never set in production.", without: "" },
   { area: "Tests", name: "VERCEL_BLOB_API_URL", purpose: "Points Vercel Blob at the e2e fake provider, file reads too (test-only), and lets the daily file cleanup run off the live site. Never set in production.", without: "" },
+  { area: "Tests", name: "SANITY_API_HOST", purpose: "Points Studio's reads at the tests' stand-in. Never set in production.", without: "" },
   { area: "Tests", name: "NEXT_PUBLIC_SENTRY_OFF", purpose: "Turns Sentry off for the e2e suite. Never set in production.", without: "" },
   { area: "Tests", name: "APP_SETTINGS_PREFIX", purpose: "Starts every key the site keeps in app_settings (the AI model choice, the morning email's day, the Gmail check's marker, the file cleanup's mode and notes, the owner notices), so each e2e run against the shared test store keeps its own. Never set in production.", without: "" },
 ];

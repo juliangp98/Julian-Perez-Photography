@@ -253,35 +253,21 @@ export default async function ServiceCategoryPage({
       )}
 
       {(() => {
+        // Each group under its own name, in the order they first appear. With
+        // no groups they stand together under "Packages", so the page's title
+        // and a card's name have a heading between them.
         const hasGroups = s.packages.some((p) => p.group);
-        if (!hasGroups) {
-          return (
-            <div className="mt-14 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {s.packages.map(packageCard)}
-            </div>
-          );
-        }
-        // Preserve first-seen order of group labels.
-        const groupOrder: string[] = [];
-        for (const p of s.packages) {
-          const g = p.group ?? "Other";
-          if (!groupOrder.includes(g)) groupOrder.push(g);
-        }
+        const groupOf = (p: Package) => p.group || (hasGroups ? "Other" : "Packages");
         return (
           <div className="mt-14 space-y-14">
-            {groupOrder.map((label) => {
-              const items = s.packages.filter(
-                (p) => (p.group ?? "Other") === label,
-              );
-              return (
-                <div key={label}>
-                  <h2 className="font-serif text-3xl">{label}</h2>
-                  <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                    {items.map(packageCard)}
-                  </div>
+            {[...new Set(s.packages.map(groupOf))].map((label) => (
+              <div key={label}>
+                <h2 className="font-serif text-3xl">{label}</h2>
+                <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  {s.packages.filter((p) => groupOf(p) === label).map(packageCard)}
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         );
       })()}
