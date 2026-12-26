@@ -1,13 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { portfolioGroups, portfolios, serviceGroups, visibleServices, withManifest } from "../../src/lib/catalog";
+import { portfolios, withManifest } from "../../src/lib/catalog";
 import { portfolioManifest } from "../../src/lib/portfolio-manifest";
 import { portfoliosFallback } from "../../src/lib/portfolios-data";
-import { services } from "../../src/lib/services-data";
-import { UMBRELLAS, type PortfolioCategory, type SiteImage } from "../../src/lib/types";
+import type { PortfolioCategory, SiteImage } from "../../src/lib/types";
 
-// The code's own services and portfolios, as the menu, the footer and the forms
-// take them (src/lib/catalog.ts), and what photos exported from Lightroom do to
-// a portfolio. Pure, so run without a browser or server.
+// The code's own portfolios (src/lib/catalog.ts), and what photos exported from
+// Lightroom do to one. What the menu makes of the lists is in
+// studio-read.spec.ts. Pure, so run without a browser or server.
 
 const photo = (name: string): SiteImage => ({
   src: `/portfolio/example/${name}.jpg`,
@@ -59,20 +58,7 @@ test("with exported photos a portfolio has them, the first as its cover, and a p
   expect(portfolio).toMatchObject({ coverImage: "/a-placeholder.jpg", images: [] });
 });
 
-test("the menu's groups hold every visible service and portfolio once, and no hidden one", () => {
-  const slugs = (groups: { items: { slug: string }[] }[]) => groups.flatMap((g) => g.items.map((item) => item.slug)).sort();
-  const shown = (list: { slug: string; hidden?: boolean }[]) => list.filter((item) => !item.hidden).map((item) => item.slug).sort();
-  expect(slugs(serviceGroups)).toEqual(shown(services));
-  expect(slugs(portfolioGroups)).toEqual(shown(portfoliosFallback));
-  // Both lists have a hidden one to leave out, or the check above says less
-  // than it seems to.
-  for (const list of [services, portfoliosFallback]) expect(list.some((item) => item.hidden)).toBe(true);
-  expect(visibleServices.map((s) => s.slug).sort()).toEqual(shown(services));
-  // A hidden portfolio is still in the whole list.
+test("the code's list holds every portfolio, the hidden one included", () => {
   expect(portfolios.map((p) => p.slug)).toEqual(portfoliosFallback.map((p) => p.slug));
-  // Under the umbrella each names, in the umbrellas' order.
-  for (const groups of [serviceGroups, portfolioGroups]) {
-    expect(groups.map(({ id, title }) => ({ id, title }))).toEqual(UMBRELLAS.map(({ id, title }) => ({ id, title })));
-    for (const group of groups) for (const item of group.items) expect(item.umbrella, item.slug).toBe(group.id);
-  }
+  expect(portfolios.some((p) => p.hidden)).toBe(true);
 });

@@ -12,7 +12,7 @@ import { services } from "../../src/lib/services-data";
 import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 import { UMBRELLAS } from "../../src/lib/types";
 import type { SanityImageAsset } from "../../src/sanity/types";
-import { publicStudio, STUDIO_DATASET } from "./public/support/studio";
+import { EDITED, publicStudio, STUDIO_DATASET } from "./public/support/studio";
 import type { PublicRead, PublicReadInput } from "./support/read-public-studio";
 import { runScript } from "./support/run-script";
 import { slugOf } from "./support/studio-docs";
@@ -150,12 +150,21 @@ test("every document fits its content type, and every photo's file is there", ()
   expect(strays({ gallery: [{ _type: "image", credit: "x" }] }, portfolioCategory as SchemaField, "a")).toEqual(["a.gallery[0].credit"]);
 });
 
-test("it holds the code's whole content, and what only Studio can add", () => {
+test("it holds the code's whole content but for a few edits, and what only Studio can add", () => {
   const docs = publicStudio();
-  for (const seeded of studioDocuments()) {
+  const seed = studioDocuments();
+  for (const seeded of seed) {
+    const held = docs.find((doc) => doc._id === seeded._id)!;
+    const edits = EDITED[seeded._id] ?? {};
     // Studio's films take the place of the code's own list of them.
-    expect(docs.find((doc) => doc._id === seeded._id), seeded._id).toMatchObject(without(seeded, "videos"));
+    expect(held, seeded._id).toMatchObject(without(seeded, "videos", ...Object.keys(edits)));
+    // An edit that says what the code does would prove nothing.
+    for (const [name, value] of Object.entries(edits)) {
+      expect(held[name], `${seeded._id} ${name}`).toEqual(value);
+      expect(seeded[name], `${seeded._id} ${name}`).not.toEqual(value);
+    }
   }
+  expect(seed.map((doc) => doc._id), "each edit is of a document that's there").toEqual(expect.arrayContaining(Object.keys(EDITED)));
 
   const portfolios = ofKind(docs, "portfolioCategory");
   const photos = (doc: StudioDoc) => (doc.gallery as unknown[] | undefined)?.length;
@@ -227,9 +236,16 @@ test("every query runs over it, and gives back what was put in", async () => {
   expect(filled(answers.getSiteSettings)).toEqual({ ...settings, paymentInstructions: { ...lines, "apple-pay": applePay } });
   expect(filled(answers.getAboutPageFromSanity)).toEqual(all("aboutPage")[0]);
   // The list's order is its own; the number behind it isn't read.
-  expect(filled(answers.getUmbrellasFromSanity)).toEqual(UMBRELLAS);
+  const umbrellas = (all("categoryUmbrella") as (Fields & { order: number })[]).sort((a, b) => a.order - b.order);
+  expect(filled(answers.getUmbrellasFromSanity)).toEqual(umbrellas.map((u) => without(u, "order")));
   expect(filled(answers.getServicesFromSanity)).toEqual(all("serviceCategory"));
   expect(filled(answers.getPortfoliosFromSanity)).toEqual(all("portfolioCategory"));
+  // The short lists hold every document too, hidden ones among them, and of
+  // each only what a list of names is made from.
+  const listed = (kind: string) =>
+    (all(kind) as Fields[]).map(({ slug, title, umbrella, hidden }) => filled({ slug, title, umbrella, hidden }));
+  expect(filled(answers.getServiceNamesFromSanity)).toEqual(listed("serviceCategory"));
+  expect(filled(answers.getPortfolioNamesFromSanity)).toEqual(listed("portfolioCategory"));
 
   const card = (slug: string) => {
     const doc = ofKind(docs, "journalPost").find((d) => slugOf(d) === slug)!;

@@ -1,11 +1,14 @@
 // What Studio holds for the public pages: the code's own content, as the seed
 // script uploads it, with what only Studio can give laid over it (photos,
-// films, journal posts). The whole content is there because any list Studio
-// holds takes the place of the code's. The people and places added here are
-// made up, and no picture exists at its address: test.ts answers for them all.
+// films, journal posts), and a few things changed from the code's (EDITED), so
+// a page that shows the code's in their place is seen to. The whole content is
+// there because any list Studio holds takes the place of the code's. The people
+// and places added here are made up, and no picture exists at its address:
+// test.ts answers for them all.
 
 import { createHash } from "node:crypto";
 import { studioDocuments, type StudioDoc } from "../../../../scripts/studio-documents";
+import { siteSettingsFallback } from "../../../../src/lib/site-settings-data";
 
 type Fields = Record<string, unknown>;
 
@@ -25,6 +28,22 @@ const paragraph = (text: string, style = "normal"): Fields => ({
   markDefs: [],
   children: [{ _type: "span", _key: "text", text, marks: [] }],
 });
+
+const { instagram, facebook } = siteSettingsFallback.social;
+
+// What's been changed in Studio since the seed: a service and a gallery hidden
+// that the code shows, a service and an umbrella renamed, two umbrellas in the
+// other order, another booking line and a YouTube link taken out. No page's own
+// words link to what's hidden.
+export const EDITED: Record<string, Fields> = {
+  "service-pet": { hidden: true },
+  "portfolio-cultural-milestones": { hidden: true },
+  "service-graduation": { title: "Caps & Gowns" },
+  "umbrella-brand-events": { title: "Business & Shows" },
+  "umbrella-portraits-pro": { order: 1 },
+  "umbrella-family-life": { order: 2 },
+  siteSettings: { bookingStatus: "Booking well ahead", social: { instagram, facebook } },
+};
 
 export function publicStudio(): StudioDoc[] {
   const files: StudioDoc[] = [];
@@ -178,7 +197,7 @@ export function publicStudio(): StudioDoc[] {
     }),
   ];
 
-  return [...studioDocuments().map((doc) => ({ ...doc, ...added[doc._id] })), ...posts, ...files];
+  return [...studioDocuments().map((doc) => ({ ...doc, ...EDITED[doc._id], ...added[doc._id] })), ...posts, ...files];
 }
 
 // The dataset the site is built to read. It's named after what it holds, so an

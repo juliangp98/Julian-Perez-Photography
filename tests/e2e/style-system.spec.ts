@@ -13,10 +13,10 @@ import ts from "typescript";
 // file is linked only through the file route, what the AI is told carries no em
 // dashes, bookings are read and written in one module, controls post through
 // the one helper that words a failure, what the browser runs reaches neither
-// the server's own code nor more of the heavy pieces than it does today, the
-// viewers and the editor load only when they're wanted, and writing goes
-// through the one rich-text field, with Tiptap, the HTML libraries and the
-// server's mail code each kept where they belong.
+// the server's own code nor, off the hub, every service's prices or every form's
+// questions, the viewers, the calendar and the editor load only when they're
+// wanted, and writing goes through the one rich-text field, with Tiptap, the
+// HTML libraries and the server's mail code each kept where they belong.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -513,8 +513,8 @@ const waysTo = (from: string[], targets: string[], options?: { onDemand?: boolea
 
 test("nothing the browser runs reaches the server's reads of Studio or its mail code, by any route", () => {
   // The first four bring Studio's client, Sentry's server side and Next's
-  // internals into every page's scripts, and src/lib/catalog.ts and the *-data
-  // files hold what the browser takes instead. The last two bring a mail parser
+  // internals into every page's scripts: a page or the layout, drawn on the
+  // server, hands the browser what it needs. The last two bring a mail parser
   // and a stand-in for Node's cryptography, over 400 KB of it.
   const serverOnly = [
     "src/lib/content.ts",
@@ -535,9 +535,8 @@ test("nothing the browser runs reaches the server's reads of Studio or its mail 
       "src/app/studio/[[...tool]]/page.tsx",
     ]),
   );
-  // The imports are followed: the menu's lists come through two files, and the
-  // site's own reads and routes reach what the browser can't.
-  expect(wayTo("src/components/marketing/Nav.tsx", ["src/lib/services-data.ts"])).toBeDefined();
+  // The imports are followed: the site's own reads and routes reach what the
+  // browser can't.
   expect(wayTo("src/app/about/page.tsx", ["src/sanity/client.ts"])).toBeDefined();
   expect(wayTo("src/lib/content.ts", ["src/lib/studio-read.ts"])).toBeDefined();
   expect(wayTo("src/lib/message-visibility.ts", ["src/lib/email/inbound.ts"])).toBeDefined();
@@ -558,22 +557,22 @@ test("the hub's emails, bookings and guides stay out of what a visitor or a clie
   expect(waysTo(browserFiles().filter((path) => !isHis(path)), hubOnly)).toEqual([]);
 });
 
-// What still brings every service's prices, or every form's questions, to a
-// page that needs a few names or one form. A file leaves the list when it stops.
-const BRINGS_EVERY_LIST = [
-  "src/components/forms/InquiryForm.tsx",
-  "src/components/forms/NewProjectForm.tsx",
-  "src/components/forms/QuestionnaireForm.tsx",
-  "src/components/forms/questionnaire/FieldRenderer.tsx",
-  "src/components/forms/questionnaire/FileField.tsx",
-  "src/components/marketing/Nav.tsx",
-  "src/components/marketing/nav/MobileDrawer.tsx",
-];
-
-test("no more of the browser's files bring every service and question to a visitor or a client", () => {
-  const lists = ["src/lib/services-data.ts", "src/lib/questionnaires.ts", "src/lib/bundles.ts", "src/lib/price-history.ts"];
-  const ways = waysTo(browserFiles().filter((path) => !isHis(path)), lists);
-  expect(ways.map((way) => way.split(" > ")[0]).sort(), ways.join("\n")).toEqual(BRINGS_EVERY_LIST);
+test("nothing a visitor or a client downloads brings every service's prices or every form's questions", () => {
+  // A page hands the browser the few names or the one form it needs.
+  const lists = [
+    "src/lib/services-data.ts",
+    "src/lib/portfolios-data.ts",
+    "src/lib/questionnaires.ts",
+    "src/lib/bundles.ts",
+    "src/lib/price-history.ts",
+  ];
+  const [his, theirs] = [true, false].map((one) => browserFiles().filter((path) => isHis(path) === one));
+  // The project form offers every package, so the hub is excused the prices.
+  expect(wayTo("src/components/admin/AdminProjectEditForm.tsx", lists)).toBeDefined();
+  expect(waysTo(theirs, lists)).toEqual([]);
+  // Its questions it has no use for: the answers are drawn on the server.
+  expect(wayTo("src/app/admin/projects/[id]/page.tsx", ["src/lib/questionnaires.ts"])).toBeDefined();
+  expect(waysTo(his, ["src/lib/questionnaires.ts"])).toEqual([]);
 });
 
 // The viewers, the calendar and the editor are heavy, and most visits never
@@ -583,21 +582,22 @@ const HEAVY = {
     "src/components/marketing/FilmViewer.tsx",
     "src/components/marketing/PhotoViewer.tsx",
   ],
-  "react-day-picker": ["src/components/ui/fields/DateField.tsx"],
+  "react-day-picker": ["src/components/ui/fields/DateCalendar.tsx"],
   "@tiptap": ["src/components/ui/fields/RichTextEditor.tsx"],
 };
 
-// All but the calendar are loaded only when they're wanted, and by whom.
+// Each is loaded only when it's wanted, and by whom.
 const ON_DEMAND = {
   "src/components/marketing/FilmViewer.tsx": [
     "src/components/marketing/FeaturedReel.tsx",
     "src/components/marketing/VideoGallery.tsx",
   ],
   "src/components/marketing/PhotoViewer.tsx": ["src/components/marketing/PortfolioGallery.tsx"],
+  "src/components/ui/fields/DateCalendar.tsx": ["src/components/ui/fields/DateField.tsx"],
   "src/components/ui/fields/RichTextEditor.tsx": ["src/components/ui/fields/RichTextField.tsx"],
 };
 
-test("no more files load a viewer, the calendar or the editor, and only the calendar comes with the page", () => {
+test("no more files load a viewer, the calendar or the editor, and none comes with the page", () => {
   for (const [name, known] of Object.entries(HEAVY)) {
     const using = files.filter((f) => {
       const { packages, packagesLater } = loadedBy(f.path);

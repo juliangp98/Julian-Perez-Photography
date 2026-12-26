@@ -567,8 +567,19 @@ test.describe("a question on the page", () => {
   const question = (type: Field["type"], required = true) => ({ id: "q", label: "Which one?", type, required, options: ["Soft", "Bold"] });
 
   test("one that must be answered says so to a screen reader, and one that needn't doesn't", async () => {
-    const says = { radio: /<div role="radiogroup"[^>]* aria-required="true"/, time: /<input[^>]* aria-required="true"/, textarea: /<textarea[^>]* aria-required="true"/ };
-    for (const [type, words] of Object.entries(says) as [keyof typeof says, RegExp][]) {
+    const box = /<input[^>]* aria-required="true"/;
+    const says: Partial<Record<Field["type"], RegExp>> = {
+      text: box,
+      email: box,
+      tel: box,
+      number: box,
+      date: box,
+      time: box,
+      textarea: /<textarea[^>]* aria-required="true"/,
+      select: /<select[^>]* aria-required="true"/,
+      radio: /<div role="radiogroup"[^>]* aria-required="true"/,
+    };
+    for (const [type, words] of Object.entries(says) as [Field["type"], RegExp][]) {
       expect(await drawn({ field: question(type) }), type).toMatch(words);
       expect(await drawn({ field: question(type, false) }), type).not.toContain("aria-required");
     }

@@ -4,6 +4,7 @@ import { formKeyFor } from "./support/auth-secret";
 import { bccOf, ccOf, toOf } from "./support/inbound";
 import { opened, openRow, rowOn, threadStatus } from "./support/thread";
 import { newBooking } from "./support/bookings";
+import { dateBox } from "./support/calendar";
 import {
   freeDay,
   newProject,
@@ -161,7 +162,7 @@ test("inquiry form: phone / budget / date auto-format and a bad email flags", as
   await phone.fill("7035551234");
   await expect(phone).toHaveValue("(703) 555-1234");
 
-  const date = page.getByLabel("Event date (if known)");
+  const date = dateBox(page, "Event date (if known)");
   await date.fill("06152027");
   await expect(date).toHaveValue("06/15/2027");
 
@@ -232,7 +233,7 @@ test.describe("the inquiry form's sends", () => {
   const VISION = "E2E: a morning by the river.";
 
   const vision = (page: Page) => page.getByLabel("Tell me about your vision");
-  const date = (page: Page) => page.getByLabel("Event date (if known)");
+  const date = (page: Page) => dateBox(page, "Event date (if known)");
   const alertOf = (page: Page, words: string) => page.getByRole("alert").filter({ hasText: words });
   const thanks = (page: Page) => page.getByRole("heading", { name: "Thank you." });
   const press = (page: Page) => page.getByRole("button", { name: /Send inquiry/i }).click();
@@ -402,6 +403,47 @@ test.describe("the inquiry form's sends", () => {
     await open(about("newborn"));
     await expect(service).toHaveValue("newborn");
     await expect(asking).toBeVisible();
+  });
+
+  test("a link to a service hidden since asks about that one each time it's opened, and without the link it isn't offered", async ({ page }) => {
+    const service = page.getByLabel("Service");
+    const hidden = service.locator("option", { hasText: "Modeling" });
+    const route = await answering(page, "ok");
+    await page.goto("/inquire?service=modeling");
+    await expect(service).toHaveValue("modeling");
+    await expect(service.locator("option:checked")).toHaveText("Modeling");
+    await vision(page).fill(VISION);
+    await expect.poll(() => kept(page)).toContain(VISION);
+
+    // Nothing takes its place on the plain page.
+    await page.goto("/inquire");
+    await expect(vision(page)).toHaveValue(VISION);
+    await expect(service).toHaveValue("");
+    await expect(hidden).toHaveCount(0);
+
+    await page.goto("/inquire?service=modeling");
+    await expect(vision(page)).toHaveValue(VISION);
+    await expect(service).toHaveValue("modeling");
+    await page.getByLabel("Name").fill("Avery Lane");
+    await page.getByLabel("Email").fill("avery.lane@example.com");
+    await press(page);
+    await expect(thanks(page)).toBeVisible();
+    expect(route.posts).toEqual([expect.objectContaining({ service: "modeling", message: VISION })]);
+  });
+
+  test("a link to a service nobody has chooses none, and Send asks for one", async ({ page }) => {
+    const service = page.getByLabel("Service");
+    const route = await answering(page, "ok");
+    await page.goto("/inquire?service=nothing-real");
+    await page.getByLabel("Name").fill("Avery Lane");
+    await page.getByLabel("Email").fill("avery.lane@example.com");
+    await vision(page).fill(VISION);
+    await expect.poll(() => kept(page)).toContain(VISION);
+    await expect(service).toHaveValue("");
+    await press(page);
+    await expect(page.getByText("Please choose a service.")).toBeVisible();
+    await expect(service).toBeFocused();
+    expect(route.posts).toEqual([]);
   });
 
   test("a budget or a phone number sent with Enter, before its box is left, goes as the box leaves it, and again under the same id", async ({

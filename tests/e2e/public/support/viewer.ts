@@ -2,7 +2,8 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 // The photo and film viewers (components/marketing/useViewer.tsx), found by
 // their role and a slide by its own name, so they can be redrawn without a
-// change here.
+// change here. The last part, on files a page asks for later, serves the
+// calendar too.
 
 // The one dialog on the page: the dark that shows at once, then the viewer
 // that opens over it.
@@ -49,16 +50,16 @@ export async function expectShut(page: Page, tile: Locator) {
   await expect(tile).toBeFocused();
 }
 
-// Which of the scripts the page has asked for so far hold the viewers'
-// library. They're told by what's in them, since a build renames its files.
-export function viewerScripts(page: Page): () => Promise<string[]> {
+// Which of the scripts the page has asked for so far hold this text. They're
+// told by what's in them, since a build renames its files.
+export function scriptsHolding(page: Page, text: string): () => Promise<string[]> {
   const asked: Promise<string | undefined>[] = [];
   page.on("response", (res) => {
     const { pathname } = new URL(res.url());
     if (!/^\/_next\/.*\.js$/.test(pathname)) return;
     asked.push(
       res.text().then(
-        (text) => (text.includes("yarl__") ? pathname : undefined),
+        (script) => (script.includes(text) ? pathname : undefined),
         () => undefined,
       ),
     );
@@ -73,19 +74,20 @@ export const noIdle = (page: Page) =>
     window.requestIdleCallback = () => 0;
   });
 
-// The viewer's files are the only ones asked for once a page has loaded, so
-// what happens to them is settled then.
+// A viewer's or the calendar's files are the only ones asked for once a page
+// has loaded, so what happens to them is settled then.
 const LATER_FILES = "**/_next/static/**";
 
-// Holds them until the function it gives back is called.
-export async function holdFiles(page: Page): Promise<() => void> {
-  let letGo = () => {};
-  const held = new Promise<void>((resolve) => (letGo = resolve));
+// Holds them until the function it gives back is called, which lets them
+// through or, told to, refuses them.
+export async function holdFiles(page: Page): Promise<(how?: "refused") => void> {
+  let letGo: (how?: "refused") => void = () => {};
+  const held = new Promise<"refused" | undefined>((resolve) => (letGo = resolve));
   await page.route(LATER_FILES, async (route) => {
-    await held;
-    await route.continue();
+    if ((await held) === "refused") await route.abort();
+    else await route.continue();
   });
-  return () => letGo();
+  return (how) => letGo(how);
 }
 
 // Refuses them, until the function it gives back is called.

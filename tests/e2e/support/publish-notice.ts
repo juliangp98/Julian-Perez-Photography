@@ -10,6 +10,7 @@ import "./offline";
 import "next/dist/server/node-environment-baseline";
 import { createRequire } from "node:module";
 import { encodeSignatureHeader, SIGNATURE_HEADER_NAME } from "@sanity/webhook";
+import type { StudioKind } from "../../../src/lib/studio-unread";
 import { STUDIO_DOCS, type StudioDoc } from "./studio-docs";
 import { keptReports, studioStandIn, type Report, type StudioAnswer } from "./studio-stand-in";
 
@@ -17,6 +18,8 @@ export type Notice = {
   // The notice's body, sent as it is.
   body: Record<string, unknown>;
   studio?: StudioAnswer;
+  // The kinds `studio` is about. The rest answer from their documents.
+  only?: StudioKind[];
   // Signed with another secret, or not at all.
   signed?: "wrong" | "no";
   // Pages that fail when they're opened: with a status, or no answer at all.
@@ -74,7 +77,7 @@ async function main() {
   Object.assign(nextOwn("next/server"), { after: (work: () => unknown) => void later.push(work) });
 
   const studio = studioStandIn(
-    () => notice.studio ?? "rows",
+    (kind) => (!notice.only || notice.only.includes(kind) ? (notice.studio ?? "rows") : "rows"),
     () => notice.docs ?? STUDIO_DOCS,
   );
   let opening = 0;

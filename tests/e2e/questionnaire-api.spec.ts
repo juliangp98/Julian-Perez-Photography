@@ -17,6 +17,7 @@ import {
 } from "./support/test-store";
 import { STUDIO_TIME_ZONE, formatHumanDate } from "../../src/lib/field-format";
 import { answerLabel, fileAnswerProblem, getQuestionnaire, type Questionnaire } from "../../src/lib/questionnaires";
+import { siblingForm } from "../../src/lib/questionnaire-bundles";
 import { fileKey } from "../../src/lib/uploads";
 import { projectDisplayName, sessionName } from "../../src/lib/project-name";
 
@@ -2154,7 +2155,9 @@ test.describe("a booking's sessions", () => {
     expect(await res.json()).toEqual({
       ok: true,
       attachedToProject: false,
-      siblings: { newborn: { project: newborn.id, key: formKeyFor(newborn.id) } },
+      siblings: {
+        newborn: { project: newborn.id, key: formKeyFor(newborn.id), ...siblingForm("portraiture", "newborn") },
+      },
       booking: true,
     });
     expect(String(await snapshotOf(landing.id))).toContain("E2E signed in");
@@ -2263,7 +2266,13 @@ test.describe("a booking's sessions", () => {
       ok: true,
       attachedToProject: true,
       planEmailed: true,
-      siblings: { "engagements-couples": { project: engagement.id, key: formKeyFor(engagement.id) } },
+      siblings: {
+        "engagements-couples": {
+          project: engagement.id,
+          key: formKeyFor(engagement.id),
+          ...siblingForm("weddings", "engagements-couples"),
+        },
+      },
       booking: true,
     });
     expect(await readProject(wedding.id, "package, status")).toEqual({ package: "E2E Session Package", status: "planning" });

@@ -8,6 +8,7 @@ import "./offline";
 import "next/dist/server/node-environment-baseline";
 import { isDeepStrictEqual } from "node:util";
 import type { StudioKind } from "../../../src/lib/studio-unread";
+import { STUDIO_DOCS, type StudioDoc } from "./studio-docs";
 import { keptReports, studioStandIn, type Asked, type Report, type StudioAnswer } from "./studio-stand-in";
 
 export type Getter =
@@ -22,7 +23,16 @@ export type Getter =
   // The services and settings for a record that copies a price, and whether
   // what a page shows of them is the code's.
   | "pricesToKeep"
-  | "pricesUnread";
+  | "pricesUnread"
+  // What the menu lists, the services a visitor's form offers, and the name of
+  // one service (HIDDEN_SERVICE) for a form opened by a link to it. `names`
+  // holds the whole answer.
+  | "menu"
+  | "serviceNames"
+  | "serviceName";
+
+// A service the code hides.
+export const HIDDEN_SERVICE = "modeling";
 
 // Who asks: a page about to be stored, one drawn for a visit, or neither (a
 // form, an email, the chat).
@@ -34,6 +44,8 @@ export type ReadStep = {
   asker?: Asker;
   // The kinds `studio` is about. The rest answer from their documents.
   only?: StudioKind[];
+  // The documents in Studio, in place of the stand-in's own.
+  docs?: StudioDoc[];
   // How far the clock moves on before it.
   hoursLater?: number;
 };
@@ -62,7 +74,10 @@ async function main() {
   setInterval(() => {}, 60_000);
   const { reports, flush } = keptReports();
   let step: ReadStep = steps[0];
-  const studio = studioStandIn((kind) => (!step.only || step.only.includes(kind) ? step.studio : "rows"));
+  const studio = studioStandIn(
+    (kind) => (!step.only || step.only.includes(kind) ? step.studio : "rows"),
+    () => step.docs ?? STUDIO_DOCS,
+  );
   globalThis.fetch = async (input, init) => {
     const res = await studio.answer(input, init);
     if (!res) throw new Error(`Nothing here answers ${String(input)}`);
@@ -132,6 +147,18 @@ async function main() {
     pricesUnread: async () => {
       const value = !!(await content.getPrices()).unread;
       return { value, names: [value] };
+    },
+    menu: async () => {
+      const value = await content.getMenu();
+      return { value, names: [value] };
+    },
+    serviceNames: async () => {
+      const value = await content.getServiceNames();
+      return { value, names: value };
+    },
+    serviceName: async () => {
+      const value = await content.getServiceName(HIDDEN_SERVICE);
+      return { value, names: value ? [value] : [] };
     },
   };
 

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { dateBox } from "./support/calendar";
 
 // Smoke coverage for the wedding-films planning questionnaire — the
 // page renders, the conditional `showIf` branches respond to the
@@ -102,7 +103,7 @@ test("cross-prefill: multi-select (checkbox) answers round-trip via repeated par
   // Advance: Your details → Booking status → What the session is for.
   await page.getByRole("button", { name: /Next →/ }).click();
   await page.getByLabel(/Which package are you booked into/).selectOption("Still deciding");
-  await page.getByLabel("Date of your event / session").fill("03/03/2027");
+  await dateBox(page, "Date of your event / session").fill("03/03/2027");
   await page.getByRole("button", { name: /Next →/ }).click();
 
   await expect(

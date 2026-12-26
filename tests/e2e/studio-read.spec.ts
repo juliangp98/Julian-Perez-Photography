@@ -2,9 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
+import { portfoliosFallback } from "../../src/lib/portfolios-data";
+import { services } from "../../src/lib/services-data";
 import type { StudioKind } from "../../src/lib/studio-unread";
+import { UMBRELLAS } from "../../src/lib/types";
 import type { Asker, Getter, ReadInput, ReadResult, ReadStep } from "./support/read-studio";
 import { runScript } from "./support/run-script";
+import type { StudioDoc } from "./support/studio-docs";
 import type { StudioAnswer } from "./support/studio-stand-in";
 
 // What the site does when Studio can't be read (src/lib/studio-read.ts): what
@@ -197,6 +201,144 @@ test("a price to be kept in a record is Studio's or nothing, and a page knows wh
   });
   expect(results[0].names).toEqual([KINDS.siteSettings, KINDS.serviceCategory]);
   expect(results[2].codes).toBe(true);
+});
+
+// ── The menu's names, and the forms' ──
+
+const umbrella = (id: string, title: string, order: number): StudioDoc => ({ _id: id, _type: "categoryUmbrella", id, title, tagline: "", order });
+const entry = (_type: StudioKind, slug: string, title: string, under: string, order: number, more = {}): StudioDoc => ({
+  _id: `${_type}-${slug}`,
+  _type,
+  slug: { _type: "slug", current: slug },
+  title,
+  umbrella: { _type: "reference", _ref: under },
+  order,
+  // What a list of names has no use for.
+  description: "More than a list needs.",
+  ...more,
+});
+// In no order of their own, with what should be left out among them: a hidden
+// one of each, a group with nothing to show, and what only an edit made outside
+// Studio can leave, a service with no group and one with no address.
+const MENU_DOCS: StudioDoc[] = [
+  umbrella("family-life", "Studio's second group", 1),
+  umbrella("portraits-pro", "Studio's empty group", 2),
+  umbrella("brand-events", "Studio's first group", 0),
+  entry("serviceCategory", "pet", "Studio's pets", "family-life", 2),
+  entry("serviceCategory", "newborn", "Studio's newborns", "family-life", 0),
+  entry("serviceCategory", "concerts-performances", "Studio's concerts", "brand-events", 1, { hidden: false }),
+  entry("serviceCategory", "modeling", "Studio's modeling", "portraits-pro", 3, { hidden: true }),
+  entry("serviceCategory", "graduation", "Studio's lost service", "no-such-group", 4),
+  entry("serviceCategory", "maternity", "Studio's service with no page", "family-life", 5, { slug: undefined }),
+  entry("portfolioCategory", "weddings", "Studio's hidden gallery", "brand-events", 0, { hidden: true }),
+  entry("portfolioCategory", "newborn", "Studio's newborn gallery", "family-life", 1),
+];
+const STUDIO_MENU = {
+  services: [
+    { id: "brand-events", title: "Studio's first group", items: [{ slug: "concerts-performances", title: "Studio's concerts" }] },
+    {
+      id: "family-life",
+      title: "Studio's second group",
+      items: [
+        { slug: "newborn", title: "Studio's newborns" },
+        { slug: "pet", title: "Studio's pets" },
+      ],
+    },
+  ],
+  portfolios: [
+    { id: "family-life", title: "Studio's second group", items: [{ slug: "newborn", title: "Studio's newborn gallery" }] },
+  ],
+};
+// The code's list under these groups, as the menu has it.
+const codesUnder = (groups: { id: string; title: string }[], list: { slug: string; title: string; umbrella: string; hidden?: boolean }[]) =>
+  groups
+    .map(({ id, title }) => ({
+      id,
+      title,
+      items: list.filter((item) => item.umbrella === id && !item.hidden).map(({ slug, title }) => ({ slug, title })),
+    }))
+    .filter((group) => group.items.length > 0);
+const STUDIO_GROUPS = [
+  { id: "brand-events", title: "Studio's first group" },
+  { id: "family-life", title: "Studio's second group" },
+  { id: "portraits-pro", title: "Studio's empty group" },
+];
+
+test("the menu is handed an address and a title for each entry and nothing else, in Studio's order, without what's hidden or an empty group", async () => {
+  // It's written into every page, so a field more here is a field more on each.
+  const [menu, names, fromCode] = await read([
+    { get: "menu", studio: "rows", docs: MENU_DOCS },
+    { get: "serviceNames", studio: "rows", docs: MENU_DOCS },
+    { get: "menu", studio: "empty" },
+  ]);
+  expect(menu).toMatchObject({ threw: null, reports: [] });
+  expect(menu.names).toEqual([STUDIO_MENU]);
+  // Three reads, each kept an hour under the tag its kind is published by.
+  const byKind = (a: { kind: string }, b: { kind: string }) => a.kind.localeCompare(b.kind);
+  expect([...menu.asked].sort(byKind)).toEqual(
+    ["categoryUmbrella", "portfolioCategory", "serviceCategory"].map((kind) => ({
+      kind,
+      host: "placeholder.api.sanity.io",
+      next: { revalidate: 3600, tags: [kind] },
+    })),
+  );
+  // A form offers the same services, in the same order.
+  expect(names.names).toEqual(STUDIO_MENU.services.flatMap((group) => group.items));
+
+  // The code's own lists hold whole services, and give up no more of them.
+  expect(fromCode.names).toEqual([{ services: codesUnder(UMBRELLAS, services), portfolios: codesUnder(UMBRELLAS, portfoliosFallback) }]);
+  // Both have a hidden one to leave out, or that says less than it seems to.
+  for (const list of [services, portfoliosFallback]) expect(list.some((item) => item.hidden)).toBe(true);
+});
+
+test("a list that's all hidden leaves the menu without one, and only a list with nothing in it gives the code's", async () => {
+  const allHidden = MENU_DOCS.map((doc) => (doc._type === "serviceCategory" ? { ...doc, hidden: true } : doc));
+  const [hidden, none, noNames] = await read([
+    { get: "menu", studio: "rows", docs: allHidden },
+    { get: "menu", studio: "empty", only: ["serviceCategory"], docs: MENU_DOCS },
+    { get: "serviceNames", studio: "rows", docs: allHidden },
+  ]);
+  expect(hidden.names).toEqual([{ ...STUDIO_MENU, services: [] }]);
+  expect(none.names).toEqual([{ ...STUDIO_MENU, services: codesUnder(STUDIO_GROUPS, services) }]);
+  expect(noNames.names).toEqual([]);
+});
+
+test("one list that can't be read keeps a page from being stored, and on a visit only that one is the code's", async () => {
+  const results = await read(
+    spaced([
+      { get: "menu", studio: "500", only: ["serviceCategory"], asker: "stored", docs: MENU_DOCS },
+      { get: "menu", studio: "500", only: ["serviceCategory"], asker: "visit", docs: MENU_DOCS },
+      { get: "menu", studio: "500", only: ["portfolioCategory"], asker: "visit", docs: MENU_DOCS },
+      { get: "menu", studio: "500", only: ["categoryUmbrella"], asker: "stored", docs: MENU_DOCS },
+      // Rows, and not one of them with an address and a group.
+      { get: "menu", studio: "unusable", only: ["portfolioCategory"], asker: "stored", docs: MENU_DOCS },
+    ]),
+  );
+  const [stored, visit, galleries, groups, unusable] = results;
+  const down = "Error: Internal Server Error - Studio broke";
+  expect(stored).toMatchObject({ threw: unread("serviceCategory"), names: null, reports: [reportOf("serviceCategory", down)] });
+  expect(visit).toMatchObject({ threw: null, reports: [reportOf("serviceCategory", down)] });
+  expect(visit.names).toEqual([{ ...STUDIO_MENU, services: codesUnder(STUDIO_GROUPS, services) }]);
+  expect(galleries.names).toEqual([{ ...STUDIO_MENU, portfolios: codesUnder(STUDIO_GROUPS, portfoliosFallback) }]);
+  expect(groups.threw).toEqual(unread("categoryUmbrella"));
+  expect(unusable).toMatchObject({
+    threw: unread("portfolioCategory"),
+    reports: [reportOf("portfolioCategory", "Error: No portfolio in Studio has a slug and an umbrella.")],
+  });
+});
+
+test("a service hidden since a link to it was sent still has its name, Studio's or the code's, and one nobody has is none", async () => {
+  const [studios, codes, gone] = await read(
+    spaced([
+      { get: "serviceName", studio: "rows", docs: MENU_DOCS },
+      { get: "serviceName", studio: "500", docs: MENU_DOCS },
+      // Studio has services, and this isn't one of them.
+      { get: "serviceName", studio: "rows" },
+    ]),
+  );
+  expect(studios.names).toEqual([{ slug: "modeling", title: "Studio's modeling" }]);
+  expect(codes.names).toEqual([{ slug: "modeling", title: "Modeling" }]);
+  expect(gone.names).toEqual([]);
 });
 
 test("a failed Studio read isn't reported again as the page's error, and any other error still is", async () => {

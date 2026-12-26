@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { calendarButton, openCalendar } from "./support/calendar";
 
 // What globals.css and src/lib/motion.ts settle for every page: level numerals,
 // an example in an empty box that can be read, a menu or a list that fades in
@@ -66,31 +67,28 @@ test("for a visitor who asks for less motion, nothing slides or fades, and the r
 
 // The menus, the chat's panel, the place list and the link box share the fade
 // (`fade-in`), so the calendar stands for them all. What's read is the fade as
-// it runs: a box with the class and no start to fade from runs none.
+// it runs: a box with the class and no start to fade from runs none. It's the
+// box that fades, since the calendar may come into it later.
 test("the calendar fades in as it opens, and shows at once for a visitor who asks for less motion", async ({ page }) => {
   await page.goto("/inquire");
   await page.evaluate(() =>
     document.addEventListener("transitionrun", (e) => {
       const box = e.target as Element;
-      if (e.propertyName !== "opacity" || !box.querySelector('[role="grid"]')) return;
+      if (e.propertyName !== "opacity" || !box.id || !document.querySelector(`button[aria-controls="${box.id}"]`)) return;
       document.body.dataset.faded = getComputedStyle(box).transitionDuration;
     }),
   );
   const faded = async () => seconds((await page.locator("body").getAttribute("data-faded")) ?? "0s");
-  const button = page.getByRole("button", { name: /^(?:Open|Close) calendar$/ });
-  const calendar = page.getByRole("grid");
-  // A press before the page runs its scripts does nothing.
-  await expect(async () => {
-    if (!(await calendar.isVisible())) await button.click();
-    await expect(calendar).toBeVisible({ timeout: 1_000 });
-  }).toPass();
+  const button = calendarButton(page, "Event date (if known)");
+  const box = await openCalendar(button);
   await expect.poll(faded).toBeCloseTo(0.15);
+  await expect(box.getByRole("grid")).toBeVisible();
 
   await button.click();
-  await expect(calendar).toHaveCount(0);
+  await expect(box).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await button.click();
-  await expect(calendar).toBeVisible();
+  await openCalendar(button);
+  await expect(box.getByRole("grid")).toBeVisible();
   await expect.poll(faded).toBeLessThan(0.001);
 });
 

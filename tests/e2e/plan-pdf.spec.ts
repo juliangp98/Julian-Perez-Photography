@@ -7,6 +7,7 @@ import { formKeyFor } from "./support/auth-secret";
 import { advanceToLastSection, completeQuestionnaire, satisfyVisible } from "./support/questionnaire";
 import { BLOB_STORE_HOST } from "./support/blob";
 import { PLAN_PDFS, PLAN_PDF_PREFIX, PLAN_PDF_ROUTE, planPdfFor, planPdfKey } from "../../src/lib/plan-pdfs";
+import { siblingForm } from "../../src/lib/questionnaire-bundles";
 import {
   getQuestionnaire,
   isAnswerEmpty,
@@ -430,7 +431,13 @@ test("weddings: a booking's session's keyed form previews and downloads its plan
     ok: true,
     attachedToProject: true,
     planEmailed: true,
-    siblings: { "engagements-couples": { project: engagement.id, key: formKeyFor(engagement.id) } },
+    siblings: {
+      "engagements-couples": {
+        project: engagement.id,
+        key: formKeyFor(engagement.id),
+        ...siblingForm("weddings", "engagements-couples"),
+      },
+    },
     booking: true,
   });
   await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();

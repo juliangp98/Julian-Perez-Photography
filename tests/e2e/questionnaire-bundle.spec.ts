@@ -1,10 +1,13 @@
-import type { Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { test as pure, type Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { formKeyFor } from "./support/auth-secret";
 import { newBooking } from "./support/bookings";
 import { newProject, patchProject, stampedAddress } from "./support/test-store";
 import { serviceNoun } from "../../src/lib/project-name";
+import { bundleSiblings, siblingForm } from "../../src/lib/questionnaire-bundles";
+import { listQuestionnaires, type Field } from "../../src/lib/questionnaires";
 
 // Every bundled service's questionnaire ends with the same generated
 // "Related sessions" prompt, listing the other services in its bundle group.
@@ -19,7 +22,27 @@ import { serviceNoun } from "../../src/lib/project-name";
 // that project's keyed form, which opens with what the project knows; after a
 // keyless one the links are plain. On a booking's session the thank-you links
 // only the booking's other services, each to its first open session with no
-// answers, under "Your other sessions".
+// answers, under "Your other sessions". What a link is called and carries is
+// siblingForm's (src/lib/questionnaire-bundles.ts), worked out on the server.
+
+pure("every form hands another the answers both ask for, and never a file, a package, a date or a contact detail", () => {
+  const forms = listQuestionnaires().map((q) => ({ slug: q.slug, fields: q.sections.flatMap((s) => s.fields) }));
+  expect(forms).toHaveLength(14);
+  const stays = (f: Field) =>
+    ["file", "package", "date", "email", "tel"].includes(f.type) || /email|phone/i.test(f.id) || f.id === "bundleInterest";
+  for (const from of forms) {
+    for (const to of forms.filter((f) => f !== from)) {
+      const asks = (id: string) => [from, to].map(({ fields }) => fields.filter((f) => f.id === id));
+      const both = new Set(from.fields.map((f) => f.id).filter((id) => asks(id).every((fields) => fields.length)));
+      const { noun, carries } = siblingForm(from.slug, to.slug);
+      expect([...carries].sort(), `${from.slug} to ${to.slug}`).toEqual(
+        [...both].filter((id) => !asks(id).flat().some(stays)).sort(),
+      );
+      expect(carries, `${from.slug} to ${to.slug}`).toContain("fullName");
+      expect(noun).toBe(serviceNoun(to.slug));
+    }
+  }
+});
 
 test("questionnaire: a bundled service ends with the consistent bundle prompt", async ({
   page,
@@ -90,9 +113,23 @@ test("questionnaire: a keyless submit's sibling links carry the answers as befor
     bookingStatus: "I'm already booked, let's plan",
   });
   await page.goto(`/questionnaire/maternity?${params.toString()}`);
+  let answers: Record<string, unknown> = {};
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/questionnaire" && r.method() === "POST") answers = r.postDataJSON().answers;
+  });
   const reply = await submitWalked(page);
   expect(reply).not.toHaveProperty("siblings");
   await expect(page.getByText("Booking more than one session?", { exact: true })).toBeVisible();
+
+  // Each link holds the answers just given that its form asks for too, and
+  // nothing else.
+  await expect(page.getByRole("link", { name: /^Continue planning your / })).toHaveCount(bundleSiblings("maternity").length);
+  for (const service of bundleSiblings("maternity")) {
+    const given = siblingForm("maternity", service).carries.filter((id) => id in answers);
+    const { searchParams } = await siblingLink(page, service);
+    expect([...new Set(searchParams.keys())].sort(), service).toEqual(given.sort());
+    for (const id of given) expect(searchParams.getAll(id), `${service}: ${id}`).toEqual([answers[id]].flat());
+  }
 
   const link = await siblingLink(page, "newborn");
   expect(link.pathname).toBe("/questionnaire/newborn");
@@ -105,6 +142,55 @@ test("questionnaire: a keyless submit's sibling links carry the answers as befor
   // Contact details never ride in an address.
   expect(link.searchParams.has("email")).toBe(false);
   expect(link.searchParams.has("phone")).toBe(false);
+});
+
+test("questionnaire: a booking's other sessions the answer doesn't describe still link by project and key, and carry only what the page knows to", async ({
+  page,
+}) => {
+  test.slow();
+  const session = () => ({ project: randomUUID(), key: "0123456789abcdef" });
+  const [described, bare, matching, broken] = [session(), session(), session(), session()];
+  await page.route("**/api/questionnaire", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        attachedToProject: true,
+        booking: true,
+        siblings: {
+          weddings: { ...described, noun: "Wedding", carries: ["fullName"] },
+          // As the route answered before it named them.
+          portraiture: bare,
+          newborn: matching,
+          graduation: { ...broken, noun: 7, carries: "fullName" },
+        },
+      },
+    }),
+  );
+  const params = new URLSearchParams({
+    fullName: "Bundle Older Answer",
+    email: "bundle-older-answer@example.com",
+    phone: "(703) 555-7777",
+    bookingStatus: "I'm already booked, let's plan",
+  });
+  await page.goto(`/questionnaire/maternity?${params.toString()}`);
+  await submitWalked(page);
+  await expect(page.getByText("Your other sessions", { exact: true })).toBeVisible();
+
+  const links = page.getByRole("link", { name: /^Continue planning your / });
+  await expect(links).toHaveText([/your wedding\b/, /your portraiture\b/, /your newborn session\b/, /your graduation\b/]);
+  const hrefs = await links.evaluateAll((all) => all.map((a) => a.getAttribute("href")!));
+  const [wedding, portrait, newborn, graduation] = hrefs.map((href) => new URL(href, "http://localhost"));
+  expect(wedding.pathname).toBe("/questionnaire/weddings");
+  expect(Object.fromEntries(wedding.searchParams)).toEqual({ fullName: "Bundle Older Answer", ...described });
+  // Outside maternity's own matches, so the page can't say what it's called or
+  // asks.
+  expect(portrait.pathname).toBe("/questionnaire/portraiture");
+  expect(Object.fromEntries(portrait.searchParams)).toEqual(bare);
+  expect(graduation.pathname).toBe("/questionnaire/graduation");
+  expect(Object.fromEntries(graduation.searchParams)).toEqual(broken);
+  // One of them, so the page knows both.
+  expect(newborn.pathname).toBe("/questionnaire/newborn");
+  expect(Object.fromEntries(newborn.searchParams)).toMatchObject({ fullName: "Bundle Older Answer", ...matching });
 });
 
 test("questionnaire: an older link carrying the package and the date prefills neither, and its other answers still prefill", async ({
@@ -216,8 +302,8 @@ test("questionnaire: after a trusted submit on a booking's session, the thank-yo
     ok: true,
     attachedToProject: true,
     siblings: {
-      newborn: { project: newbornSoon.id, key: formKeyFor(newbornSoon.id) },
-      portraiture: { project: portrait.id, key: formKeyFor(portrait.id) },
+      newborn: { project: newbornSoon.id, key: formKeyFor(newbornSoon.id), ...siblingForm("maternity", "newborn") },
+      portraiture: { project: portrait.id, key: formKeyFor(portrait.id), ...siblingForm("maternity", "portraiture") },
     },
     booking: true,
   });

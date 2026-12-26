@@ -1864,6 +1864,9 @@ test.describe("the partner and the Cc list in the portal", () => {
 
     await page.goto("/portal/dashboard");
     await page.getByRole("button", { name: "+ Start a new project" }).click();
+    // A service the site hides isn't offered here, and is in the hub
+    // (control-lines.spec.ts).
+    await expect(page.getByLabel("What are you thinking?").locator("option", { hasText: "Modeling" })).toHaveCount(0);
     await page.getByLabel("What are you thinking?").selectOption("weddings");
     await page.getByRole("button", { name: "Create project" }).click();
     await expect(page.getByText("You already have a Weddings project with Avery.")).toBeVisible();
