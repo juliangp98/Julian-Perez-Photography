@@ -103,7 +103,6 @@ export type Questionnaire = {
   slug: ServiceSlug;
   title: string;
   intro: string;
-  audience: string; // who this is for ("booked clients" / "serious prospects")
   estimatedMinutes: number;
   sections: Section[];
 };
@@ -236,7 +235,6 @@ const weddingQuestionnaire: Questionnaire = {
   title: "Wedding planning questionnaire",
   intro:
     "Welcome! This is the questionnaire I send to every booked wedding couple. It's how I learn your day inside and out, so I show up prepared. Take your time. You can save your answers and come back later.",
-  audience: "Booked and prospective wedding couples",
   estimatedMinutes: 30,
   sections: [
     yourDetailsSection,
@@ -1042,7 +1040,6 @@ const culturalMilestonesQuestionnaire: Questionnaire = {
   title: "Cultural milestone planning questionnaire",
   intro:
     "Quinceañeras, Sweet 16s, Bar and Bat Mitzvahs, and debuts are once-in-a-lifetime celebrations. This questionnaire helps me show up ready for every tradition, every family combination, and every emotional moment.",
-  audience: "Booked and prospective cultural-milestone clients",
   estimatedMinutes: 15,
   sections: [
     yourDetailsSection,
@@ -1229,7 +1226,6 @@ const familyCelebrationsQuestionnaire: Questionnaire = {
   title: "Family celebration planning questionnaire",
   intro:
     "Family events deserve the same documentary eye as a wedding. This questionnaire helps me arrive prepared for the moments that matter most to your family.",
-  audience: "Booked and prospective family-celebration clients",
   estimatedMinutes: 8,
   sections: [
     yourDetailsSection,
@@ -1361,7 +1357,6 @@ const corporateEventsQuestionnaire: Questionnaire = {
   title: "Corporate / community event planning questionnaire",
   intro:
     "This brief tells me who matters, what to capture, and how the photos will be used.",
-  audience: "Booked and prospective corporate / community event clients",
   estimatedMinutes: 10,
   sections: [
     yourDetailsSection,
@@ -1564,7 +1559,6 @@ const concertsPerformancesQuestionnaire: Questionnaire = {
   title: "Concert / performance planning questionnaire",
   intro:
     "Concert and stage photography is its own discipline. The light changes fast and there are no second chances. This brief helps me work with your stage manager and lighting crew so I'm never in the way of the show.",
-  audience: "Booked and prospective artists, venues, and event organizers",
   estimatedMinutes: 8,
   sections: [
     yourDetailsSection,
@@ -1761,7 +1755,6 @@ const maternityQuestionnaire: Questionnaire = {
   title: "Maternity session planning questionnaire",
   intro:
     "Maternity sessions are paced around your comfort. This questionnaire helps me plan a session that feels easy and looks like the version of this chapter you'll want to remember.",
-  audience: "Booked and prospective maternity clients",
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
@@ -1870,7 +1863,6 @@ const newbornQuestionnaire: Questionnaire = {
   title: "Newborn & first-year planning questionnaire",
   intro:
     "Newborn sessions are slow, quiet, and built around the baby's pace. This questionnaire helps me plan around your home, your family, and the chapter you're in.",
-  audience: "Booked and prospective newborn / first-year clients",
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
@@ -1973,7 +1965,6 @@ const portraitureQuestionnaire: Questionnaire = {
   title: "Portrait session planning questionnaire",
   intro:
     "Portrait sessions feel best when we've talked through the location and what you want the photos to do for you before we shoot. This brief helps me plan a session you'll actually enjoy and walk away with a set of photos you love.",
-  audience: "Booked and prospective portraiture clients",
   estimatedMinutes: 7,
   sections: [
     yourDetailsSection,
@@ -2120,7 +2111,6 @@ const graduationQuestionnaire: Questionnaire = {
   title: "Graduation session planning questionnaire",
   intro:
     "This brief helps me plan around your school, your locations, and the people who got you here. It also lets me handle any National Mall permits ahead of time.",
-  audience: "Booked and prospective graduation clients",
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
@@ -2310,7 +2300,6 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
   title: "Headshots planning questionnaire",
   intro:
     "Headshot sessions are quick on the day of, but the more I know about your branding, end use, and team logistics ahead of time, the more polished the result.",
-  audience: "Booked and prospective headshot clients (individuals and teams)",
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
@@ -2487,7 +2476,6 @@ const engagementsCouplesQuestionnaire: Questionnaire = {
   title: "Engagement & couples session questionnaire",
   intro:
     "A few questions so I can plan a session that feels like the two of you. Whether it's an engagement, an anniversary, a surprise proposal, or just because, your answers help me show up with the right plan.",
-  audience: "Booked and prospective engagement / couples clients",
   estimatedMinutes: 8,
   sections: [
     yourDetailsSection,
@@ -2742,7 +2730,6 @@ const familyPortraitsQuestionnaire: Questionnaire = {
   title: "Family portrait questionnaire",
   intro:
     "A few questions so the session feels like your family and not a stiff formal portrait. Tell me who's coming, how they show up, and what you'd actually want printed afterward.",
-  audience: "Booked and prospective family portrait clients",
   estimatedMinutes: 7,
   sections: [
     yourDetailsSection,
@@ -2959,7 +2946,6 @@ const brandCommercialQuestionnaire: Questionnaire = {
   title: "Brand & commercial shoot questionnaire",
   intro:
     "A planning brief so we hit the ground running. Tell me about your brand, where the photos will live, and the specific scope of this shoot. I'll build the shot list around your answers.",
-  audience: "Booked and prospective brand / commercial clients",
   estimatedMinutes: 9,
   sections: [
     yourDetailsSection,
@@ -3364,7 +3350,6 @@ const weddingFilmsQuestionnaire: Questionnaire = {
   title: "Wedding films planning questionnaire",
   intro:
     "Welcome! This is the questionnaire I send to every booked wedding-films couple. It's how I learn the day inside and out, so I show up ready to film. Hybrid couples (photo + video) fill this alongside the photo questionnaire; on the last screen I'll offer a one-click jump to the other side with your basics already filled in. Take your time. Answers autosave in your browser.",
-  audience: "Booked and prospective wedding-films couples",
   estimatedMinutes: 20,
   sections: [
     yourDetailsSection,

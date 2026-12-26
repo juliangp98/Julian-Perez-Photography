@@ -9,6 +9,7 @@
 import { useState } from "react";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { inputClass, labelClass } from "@/components/ui/fields/Field";
 import { postJson } from "@/lib/post-json";
 
 type Status = "idle" | "sending" | "sent" | "error";
@@ -67,10 +68,7 @@ export default function PortalLoginForm({
   return (
     <form onSubmit={submit} className="space-y-4">
       <div>
-        <label
-          htmlFor="portal-email"
-          className="block text-sm font-medium mb-1.5"
-        >
+        <label htmlFor="portal-email" className={labelClass}>
           Email
         </label>
         <input
@@ -80,7 +78,7 @@ export default function PortalLoginForm({
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           placeholder="you@example.com"
-          className="w-full px-4 py-3 rounded border border-border bg-white focus:outline-none focus:border-foreground transition"
+          className={inputClass}
         />
       </div>
       {/* Honeypot — kept empty; bots that fill it are silently ignored. */}

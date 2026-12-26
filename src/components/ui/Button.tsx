@@ -13,8 +13,8 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 //   delete   a press that removes something for good: a red outline
 //   choice   one of several to pick or switch (a filter, a toggle, a starter
 //            question), and an icon on its own: filled while it's on
-//   photo    the second button over Home's photo, where bare words would be
-//            lost
+//   photo    a white outline, for a dark ground: the second button over Home's
+//            photo, where bare words would be lost, and a viewer's Close
 //
 //   md       44px tall
 //   sm       as tall and narrower, for a row or a small form

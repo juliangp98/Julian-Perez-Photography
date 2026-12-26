@@ -1,7 +1,7 @@
 // What a film on the site is, and which films show: where one plays (YouTube,
-// a video file, or a link that opens in a new tab), its picture and year, the
-// order films show in, the lightbox's slides, and what Studio says about an
-// entry that can't play. The players, the service page, showsWork
+// a video file, or a link that opens in a new tab), its picture and its words,
+// the order films show in, the viewer's slides, and what Studio says about an
+// entry that can't play. The tiles, the service page, showsWork
 // (services-data.ts) and the Studio's checks all read it here. Pure, and it
 // imports by relative path only, since the Studio loads it too.
 
@@ -99,9 +99,9 @@ export function featuredFilm(videos: readonly VideoEntry[] | null | undefined): 
   return shownFilms(videos).find((film) => film.featured);
 }
 
-// ── What its tile and the lightbox read ──
+// ── What its tile and the viewer read ──
 
-// An entry as the players read it. A poster uploaded in Studio takes the place
+// An entry as the site reads it. A poster uploaded in Studio takes the place
 // of the /public thumbnail path, and brings its blur.
 export function filmEntry(film: StudioFilm, poster: Pick<SiteImage, "src" | "blurDataURL"> | null): VideoEntry {
   const { sourceKind, youtubeId: videoId, blobUrl, linkUrl, ...entry } = film;
@@ -125,14 +125,35 @@ export function filmYear(date: string | null | undefined): string | undefined {
   return date?.match(/^\d{4}/)?.[0];
 }
 
-// A lightbox slide, with the film it plays. The lightbox's Video plugin plays
-// "video"; "youtube" is drawn by the player's own slide.
+// Between two things on one line. The space before the dot doesn't break, so no
+// line starts with one.
+const DOT = "\u00a0· ";
+
+// A film's title and whose film it is. Studio asks for both in one field with a
+// | between them; without one the whole of it is the title.
+export function filmTitle(typed: string): { title: string; names?: string } {
+  const [title, ...names] = typed.split("|").map((part) => part.trim()).filter(Boolean);
+  if (!title) return { title: typed };
+  return names.length ? { title, names: names.join(DOT) } : { title };
+}
+
+// The line under a film's title: whose it is, where, and the year unless
+// something shown already says it. Empty when there's nothing to say.
+export function filmLine({ title, venue, date }: Pick<VideoEntry, "title" | "venue" | "date">): string {
+  const place = venue?.trim();
+  const year = filmYear(date);
+  const said = year && new RegExp(`\\b${year}\\b`).test(`${title} ${place ?? ""}`);
+  return [filmTitle(title).names, place, said ? undefined : year].filter(Boolean).join(DOT);
+}
+
+// A viewer slide, with the film it plays. The library's Video plugin plays
+// "video"; "youtube" is drawn by FilmViewer's own slide.
 export type FilmSlide = { film: ShownFilm; title: string } & (
   | { type: "youtube"; videoId: string }
   | { type: "video"; sources: { src: string; type: string }[] }
 );
 
-// The lightbox's slides: only the films that play in it, so a link film is
+// The viewer's slides: only the films that play in it, so a link film is
 // neither opened nor counted there.
 export function filmSlides(films: readonly ShownFilm[]): FilmSlide[] {
   return films.flatMap((film): FilmSlide[] => {

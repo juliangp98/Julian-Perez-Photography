@@ -18,7 +18,7 @@ import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
 import SelectField from "@/components/ui/fields/SelectField";
 import RichTextField from "@/components/ui/fields/RichTextField";
-import { inputClass } from "@/components/ui/fields/Field";
+import { inputClass, labelClass } from "@/components/ui/fields/Field";
 import { parseRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
 import { useAiAction } from "./useAiAction";
 
@@ -122,7 +122,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
     <div className="space-y-4">
       <div className="grid sm:grid-cols-2 gap-3">
         <div>
-          <label htmlFor="cd-subject" className="block text-sm font-medium mb-1.5">
+          <label htmlFor="cd-subject" className={labelClass}>
             What to draft
           </label>
           <Select id="cd-subject" value={selected} onChange={(e) => choose(e.target.value)} className="text-sm">
@@ -170,7 +170,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
       </div>
       {journal ? (
         <div>
-          <label htmlFor="cd-topic" className="block text-sm font-medium mb-1.5">
+          <label htmlFor="cd-topic" className={labelClass}>
             Topic or brief
           </label>
           <textarea
@@ -184,7 +184,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
         </div>
       ) : (
         <div>
-          <label htmlFor="cd-angle" className="block text-sm font-medium mb-1.5">
+          <label htmlFor="cd-angle" className={labelClass}>
             Angle / emphasis <span className="text-muted font-normal">(optional)</span>
           </label>
           <input

@@ -10,11 +10,13 @@ import {
 import GoogleReviews from "@/components/marketing/GoogleReviews";
 import FeaturedJournalPost from "@/components/marketing/FeaturedJournalPost";
 import PressStrip from "@/components/marketing/PressStrip";
+import SessionCards from "@/components/marketing/SessionCards";
 import ImageScrim, { overlayTextClass } from "@/components/ui/ImageScrim";
 
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
 import { pageMetadata } from "@/lib/page-metadata";
+import { workPhoto } from "@/lib/session-cards";
 
 // No photo named here: a photo chosen as the Share photo in Studio is for this
 // page first, and without one the picture is the hero below anyway.
@@ -45,6 +47,14 @@ export default async function HomePage() {
   // a dark gradient, so the text and the second button turn white and Inquire
   // stands on the page's own ground.
   const hero = settings.heroImage;
+  // Only the galleries with something to show. With none, the section is left
+  // out.
+  const recentWork = portfolios
+    .flatMap((p) => {
+      const photo = workPhoto(p);
+      return photo ? [{ href: `/portfolio/${p.slug}`, title: p.title, line: p.description, photo }] : [];
+    })
+    .slice(0, 6);
   return (
     <>
       {/* Hero */}
@@ -109,87 +119,36 @@ export default async function HomePage() {
             See all services &amp; pricing →
           </Link>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {services.slice(0, 6).map((s) => (
-            <Link
-              key={s.slug}
-              href={`/services/${s.slug}`}
-              className="group border border-border rounded-lg overflow-hidden bg-white hover:border-foreground transition"
-            >
-              {s.heroPhoto && (
-                <div className="relative aspect-[16/10]">
-                  <Image
-                    src={s.heroPhoto.src}
-                    alt=""
-                    fill
-                    sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                    placeholder={s.heroPhoto.blurDataURL ? "blur" : "empty"}
-                    blurDataURL={s.heroPhoto.blurDataURL || undefined}
-                    className="object-cover transition duration-500 group-hover:scale-[1.02]"
-                    style={{ objectPosition: s.heroPhoto.focus }}
-                  />
-                </div>
-              )}
-              <div className="p-6">
-                <h3 className="font-serif text-2xl">{s.title}</h3>
-                <p className="mt-2 text-sm text-muted">{s.tagline}</p>
-                <div className="mt-6 text-sm text-accent-text group-hover:text-foreground">
-                  Explore →
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
+        <SessionCards
+          shape="banner"
+          cards={services.slice(0, 6).map((s) => ({
+            href: `/services/${s.slug}`,
+            title: s.title,
+            line: s.tagline,
+            photo: s.heroPhoto,
+            go: "Explore",
+          }))}
+        />
       </section>
 
       {/* Portfolio teaser */}
-      <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20 border-t border-border">
-        <div className="flex items-end justify-between mb-10 gap-6 flex-wrap">
-          <div>
-            <Label>Portfolio</Label>
-            <h2 className="mt-2 font-serif text-4xl">Recent work</h2>
+      {recentWork.length > 0 && (
+        <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20 border-t border-border">
+          <div className="flex items-end justify-between mb-10 gap-6 flex-wrap">
+            <div>
+              <Label>Portfolio</Label>
+              <h2 className="mt-2 font-serif text-4xl">Recent work</h2>
+            </div>
+            <Link
+              href="/portfolio"
+              className="text-sm underline underline-offset-4"
+            >
+              View all portfolios →
+            </Link>
           </div>
-          <Link
-            href="/portfolio"
-            className="text-sm underline underline-offset-4"
-          >
-            View all portfolios →
-          </Link>
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {portfolios.slice(0, 6).map((p) => {
-            const cover = p.coverPhoto ?? p.images[0];
-            return (
-              <Link
-                key={p.slug}
-                href={`/portfolio/${p.slug}`}
-                className="aspect-[4/5] bg-border/40 rounded-lg flex items-end p-5 relative overflow-hidden group"
-              >
-                {cover && (
-                  <>
-                    <Image
-                      src={cover.src}
-                      alt=""
-                      fill
-                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                      placeholder={cover.blurDataURL ? "blur" : "empty"}
-                      blurDataURL={cover.blurDataURL || undefined}
-                      className="object-cover transition duration-500 group-hover:scale-[1.02]"
-                      style={{ objectPosition: cover.focus }}
-                    />
-                    <ImageScrim />
-                  </>
-                )}
-                <span
-                  className={`relative font-serif text-xl ${cover ? `text-white ${overlayTextClass}` : "text-foreground"}`}
-                >
-                  {p.title}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+          <SessionCards shape="tall" cards={recentWork} />
+        </section>
+      )}
 
       {/* Featured journal post — null → section hidden, no empty shell */}
       {featuredPost && <FeaturedJournalPost post={featuredPost} />}

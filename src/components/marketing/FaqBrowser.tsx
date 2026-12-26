@@ -6,6 +6,7 @@
 
 import { useMemo, useState } from "react";
 import Button from "@/components/ui/Button";
+import { inputClass } from "@/components/ui/fields/Field";
 import Select from "@/components/ui/fields/Select";
 import Link from "next/link";
 import type { FaqItem } from "@/lib/faq";
@@ -82,7 +83,7 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search questions…"
-            className="w-full rounded-lg border border-border bg-white px-4 py-3 focus:outline-none focus:border-foreground transition"
+            className={inputClass}
           />
         </div>
 

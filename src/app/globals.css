@@ -10,6 +10,8 @@
   --border: #e7e4dd;
   /* A divider's line and a fine underline. A card's edge is the border. */
   --rule: #cbc2b0;
+  /* The edge of a box someone types in, darker than a card's so it shows on white. */
+  --field: #b9b3a6;
   /* The ground of a button that sends or pays. */
   --send: #3a342d;
   --danger: #b91c1c;
@@ -23,6 +25,7 @@
   --color-accent-text: var(--accent-text);
   --color-border: var(--border);
   --color-rule: var(--rule);
+  --color-field: var(--field);
   --color-send: var(--send);
   --color-danger: var(--danger);
   --font-sans: var(--font-inter);
@@ -71,9 +74,10 @@ body {
   width: 100%;
 }
 
-/* Lightbox theme — yet-another-react-lightbox overrides */
+/* The viewers' library (yet-another-react-lightbox). Its own ground is clear:
+   the dark behind a photo or a film is useViewer's, there from the press. */
 .yarl__root {
-  --yarl__color_backdrop: rgba(14, 14, 14, 0.95);
+  --yarl__color_backdrop: transparent;
   --yarl__color_button: rgba(255, 255, 255, 0.8);
   --yarl__color_button_active: #fff;
 }
@@ -95,6 +99,24 @@ p.is-editor-empty:first-child::before {
 @media (max-width: 639px) {
   html:has([data-chat-panel]) {
     scroll-padding: 4rem 0 calc(55dvh + 5.5rem);
+  }
+}
+
+/* A menu, a list or a dialog fades in as it opens, and so does the dark behind
+   a dialog. It says nothing about shutting: most are taken out of the page at
+   once, and one that fades out adds `opacity-0` while it goes. A browser that
+   can't start a transition from nothing shows it at once. An element that also
+   carries a `transition` class would lose one of the two. */
+@utility fade-in {
+  transition: opacity 150ms ease;
+  &::backdrop {
+    transition: opacity 150ms ease;
+  }
+  @starting-style {
+    opacity: 0;
+    &::backdrop {
+      opacity: 0;
+    }
   }
 }
 

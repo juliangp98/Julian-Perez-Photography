@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import * as Sentry from "@sentry/nextjs";
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
+import { pageTitle } from "@/components/ui/PageHeader";
 
 export default function RouteError({
   error,
@@ -27,9 +28,7 @@ export default function RouteError({
   return (
     <section className="max-w-3xl mx-auto px-6 lg:px-10 py-24 text-center">
       <Label tone="gold">Something went wrong</Label>
-      <h1 className="mt-4 font-serif text-4xl">
-        This page hit an unexpected error.
-      </h1>
+      <h1 className={`mt-4 ${pageTitle}`}>This page hit an unexpected error.</h1>
       <p className="mt-4 text-muted">
         A retry will often resolve it. If the problem persists, the inquiry
         form is the fastest way to reach me directly. I&apos;ll help sort

@@ -18,6 +18,7 @@ import { useRef, useState } from "react";
 import Image from "next/image";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { compactInputClass } from "@/components/ui/fields/Field";
 import SelectField from "@/components/ui/fields/SelectField";
 import { postJson } from "@/lib/post-json";
 
@@ -31,8 +32,7 @@ type Row = { alt: string; status: RowStatus; error?: string };
 const NO_ALT = "No alt text came back. Try again, or write it yourself.";
 const NOT_SAVED = "Couldn't save. Try again.";
 
-const input =
-  "w-full px-3 py-2 rounded border border-border bg-white text-sm focus:outline-none focus:border-foreground transition";
+const input = `w-full ${compactInputClass}`;
 
 export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
   const [slug, setSlug] = useState("");

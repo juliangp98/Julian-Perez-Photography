@@ -265,7 +265,7 @@ export const portfolioCategory = defineType({
       type: "image",
       options: { hotspot: true },
       description:
-        "The thumbnail that represents this collection on the portfolio index and home teaser. Leave empty to use the first gallery image.",
+        "The thumbnail that represents this collection on the portfolio index and home teaser. Leave empty to use the first photo, or the first film's picture.",
       fields: [
         {
           name: "alt",

@@ -1,10 +1,13 @@
-import Link from "next/link";
-import Image from "next/image";
 import type { Metadata } from "next";
 import { getServicesByUmbrella } from "@/lib/content";
 import { pageMetadata } from "@/lib/page-metadata";
+import { startingPrice } from "@/lib/session-cards";
+import SessionCards from "@/components/marketing/SessionCards";
 import SubNav, { MAIN_TABS } from "@/components/ui/SubNav";
 import CalloutCard from "@/components/ui/CalloutCard";
+import GroupDivider from "@/components/ui/GroupDivider";
+import PageHeader from "@/components/ui/PageHeader";
+import { firstGroupGap, groupGap, pageBox } from "@/components/ui/page-spacing";
 
 export function generateMetadata(): Promise<Metadata> {
   return pageMetadata({
@@ -20,70 +23,40 @@ export default async function ServicesIndex() {
     (g) => g.items.length > 0,
   );
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <SubNav items={MAIN_TABS} />
-      <h1 className="mt-8 font-serif text-5xl">What I offer</h1>
-      <p className="mt-4 text-muted max-w-2xl">
-        Every session starts with a conversation. Pick the service that fits
-        and I&rsquo;ll walk you through the details on a quick call or email.
-      </p>
+      <PageHeader
+        title="What I offer"
+        line={
+          <>
+            Every session starts with a conversation. Pick the service that fits
+            and I&rsquo;ll walk you through the details on a quick call or email.
+          </>
+        }
+      />
 
-      {groups.map((group) => (
-        <div key={group.id} className="mt-16">
-          <div className="flex items-end justify-between gap-6 flex-wrap mb-6 pb-4 border-b border-border">
-            <div>
-              <div className="text-sm uppercase tracking-[0.12em] text-accent-text">
-                {group.title}
-              </div>
-              <h2 className="mt-1 font-serif text-3xl">{group.tagline}</h2>
-            </div>
-            <div className="text-sm text-muted">
-              {group.items.length} service
-              {group.items.length === 1 ? "" : "s"}
-            </div>
-          </div>
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {group.items.map((s) => (
-              <Link
-                key={s.slug}
-                href={`/services/${s.slug}`}
-                className="group border border-border rounded-lg overflow-hidden bg-white hover:border-foreground transition flex flex-col"
-              >
-                {s.heroPhoto && (
-                  <div className="relative aspect-[16/10]">
-                    <Image
-                      src={s.heroPhoto.src}
-                      alt=""
-                      fill
-                      sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-                      placeholder={s.heroPhoto.blurDataURL ? "blur" : "empty"}
-                      blurDataURL={s.heroPhoto.blurDataURL || undefined}
-                      className="object-cover transition duration-500 group-hover:scale-[1.02]"
-                      style={{ objectPosition: s.heroPhoto.focus }}
-                    />
-                  </div>
-                )}
-                <div className="p-6 flex flex-col flex-1">
-                  <h3 className="font-serif text-2xl">{s.title}</h3>
-                  <p className="mt-2 text-sm text-muted flex-1">
-                    {s.tagline}
-                  </p>
-                  <div className="mt-6 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                    <div className="text-sm text-accent-text group-hover:text-foreground">
-                      View pricing →
-                    </div>
-                    <p className="text-sm text-muted">
-                      {s.packages.length} packages
-                    </p>
-                  </div>
-                </div>
-              </Link>
-            ))}
-          </div>
+      {groups.map((group, i) => (
+        <div key={group.id} className={i === 0 ? firstGroupGap : groupGap}>
+          <GroupDivider
+            label={group.title}
+            title={group.tagline}
+            note={`${group.items.length} service${group.items.length === 1 ? "" : "s"}`}
+          />
+          <SessionCards
+            shape="banner"
+            cards={group.items.map((s) => ({
+              href: `/services/${s.slug}`,
+              title: s.title,
+              line: s.tagline,
+              photo: s.heroPhoto,
+              go: "View pricing",
+              from: startingPrice(s),
+            }))}
+          />
         </div>
       ))}
 
-      <div className="mt-20 max-w-3xl">
+      <div className={`${groupGap} max-w-3xl`}>
         <CalloutCard
           eyebrow="Need something custom?"
           title="Don't see your service?"

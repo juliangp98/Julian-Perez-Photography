@@ -9,12 +9,13 @@
 
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
+import { pageTitle } from "@/components/ui/PageHeader";
 
 export default function NotFound() {
   return (
     <section className="max-w-3xl mx-auto px-6 lg:px-10 py-24 text-center">
       <Label tone="gold">404 · Not found</Label>
-      <h1 className="mt-4 font-serif text-5xl">This page wandered off.</h1>
+      <h1 className={`mt-4 ${pageTitle}`}>This page wandered off.</h1>
       <p className="mt-5 text-muted">
         The link may be outdated, or the page might have moved as the site
         evolved. The links below cover where most visitors are headed.

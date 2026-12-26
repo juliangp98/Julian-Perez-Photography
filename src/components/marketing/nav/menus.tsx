@@ -27,7 +27,7 @@ export function MegaMenu({
   viewAllLabel: string;
 }) {
   return (
-    <div className="absolute left-1/2 -translate-x-1/2 top-full pt-3 w-[760px]">
+    <div className="fade-in absolute left-1/2 -translate-x-1/2 top-full pt-3 w-[760px]">
       <div className="bg-background border border-border shadow-xl rounded-lg p-6 grid grid-cols-2 gap-x-8 gap-y-6">
         {groups
           .filter((g) => g.items.length > 0)
@@ -64,7 +64,7 @@ export function MegaMenu({
 
 export function DropdownMenu({ links }: { links: NavLink[] }) {
   return (
-    <div className="absolute left-1/2 -translate-x-1/2 top-full pt-3 w-56">
+    <div className="fade-in absolute left-1/2 -translate-x-1/2 top-full pt-3 w-56">
       <div className="bg-background border border-border shadow-xl rounded-lg p-4 flex flex-col">
         {links.map((l) => (
           <Link

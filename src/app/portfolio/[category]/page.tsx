@@ -12,6 +12,9 @@ import VideoGallery from "@/components/marketing/VideoGallery";
 import SubNav, { type SubNavItem } from "@/components/ui/SubNav";
 
 import Button from "@/components/ui/Button";
+import PageHeader from "@/components/ui/PageHeader";
+import { pageBox } from "@/components/ui/page-spacing";
+
 // Slugs come from Studio, or from the code where src/lib/content.ts gives its
 // own. A deploy made while Studio can't be read stops at the pages themselves.
 export async function generateStaticParams() {
@@ -96,13 +99,12 @@ export default async function PortfolioCategoryPage({
   }
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <SubNav
         items={facetTabs}
         back={{ label: "All portfolios", href: "/portfolio" }}
       />
-      <h1 className="mt-6 font-serif text-5xl">{p.title}</h1>
-      <p className="mt-3 text-muted max-w-2xl">{p.description}</p>
+      <PageHeader title={p.title} line={p.description} />
 
       {isVideoPortfolio ? (
         <div className="mt-12">

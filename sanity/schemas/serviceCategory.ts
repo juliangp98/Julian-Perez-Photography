@@ -54,7 +54,8 @@ export const pkg = defineType({
     defineField({
       name: "priceNote",
       type: "string",
-      description: "Small muted note rendered next to the price.",
+      description:
+        "Small muted note rendered next to the price. Write \"minimum\" for a minimum order, so its price isn't shown as where the service starts.",
     }),
     defineField({
       name: "duration",

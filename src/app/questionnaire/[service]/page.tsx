@@ -14,6 +14,7 @@ import type { Answers } from "@/lib/questionnaire-merge";
 import { pageMetadata } from "@/lib/page-metadata";
 import Label from "@/components/ui/Label";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
+import { pageBox } from "@/components/ui/page-spacing";
 
 export function generateStaticParams() {
   return Object.keys(QUESTIONNAIRES).map((service) => ({ service }));
@@ -94,7 +95,7 @@ export default async function QuestionnairePage({
   }
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <SubNav items={FUNNEL_TABS} />
 
       <div className="mx-auto max-w-3xl">

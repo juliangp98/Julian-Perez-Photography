@@ -144,7 +144,7 @@ export default function DateField({
           onClick={() => setOpen((o) => !o)}
           aria-label={open ? "Close calendar" : "Open calendar"}
           aria-expanded={open}
-          className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-2 text-muted transition hover:text-accent"
+          className="absolute right-0.5 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded text-muted transition hover:text-accent"
         >
           <svg
             viewBox="0 0 24 24"
@@ -161,7 +161,7 @@ export default function DateField({
           </svg>
         </button>
         {open && (
-          <div className="absolute left-0 z-30 mt-2 rounded-lg border border-accent bg-white p-3 shadow-xl">
+          <div className="fade-in absolute left-0 z-30 mt-2 rounded-lg border border-accent bg-white p-3 shadow-xl">
             {/* The theme vars go on the DayPicker root (not the wrapper): the
                 base stylesheet sets `--rdp-accent-color` on `.rdp-root` itself,
                 which beats an inherited value — only an inline style on the same

@@ -4,7 +4,9 @@ import { getSiteSettings } from "@/lib/content";
 import CalloutCard from "@/components/ui/CalloutCard";
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
+import PageHeader from "@/components/ui/PageHeader";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
+import { pageBox } from "@/components/ui/page-spacing";
 import { pageMetadata } from "@/lib/page-metadata";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
@@ -19,13 +21,12 @@ export function generateMetadata(): Promise<Metadata> {
 export default async function BookPage() {
   const settings = await getSiteSettings();
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
+    <section className={pageBox}>
       <SubNav items={FUNNEL_TABS} />
-      <h1 className="mt-6 font-serif text-5xl">Book a call</h1>
-      <p className="mt-4 text-muted max-w-2xl">
-        Pick a call and a time below. My Square calendar is live, so what you
-        see is open.
-      </p>
+      <PageHeader
+        title="Book a call"
+        line="Pick a call and a time below. My Square calendar is live, so what you see is open."
+      />
 
       {/* The calendar takes calls only: a session starts with a date sent
           through /inquire. Two boxes above the embed, stacked on mobile, say
