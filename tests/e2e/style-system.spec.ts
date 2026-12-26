@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { test, expect } from "@playwright/test";
 import ts from "typescript";
@@ -9,10 +10,10 @@ import ts from "typescript";
 // address and its reply-time promise live in one place, a stored file is
 // linked only through the file route, what the AI is told carries no em
 // dashes, bookings are read and written in one module, controls post through
-// the one helper that words a failure, nothing the browser runs reaches the
-// server's reads of Studio, and writing goes through the one rich-text field,
-// with Tiptap, the HTML libraries and the server's mail code each kept where
-// they belong.
+// the one helper that words a failure, what the browser runs reaches neither
+// the server's own code nor more of the heavy pieces than it does today, and
+// writing goes through the one rich-text field, with Tiptap, the HTML libraries
+// and the server's mail code each kept where they belong.
 
 const ROOT = join(__dirname, "..", "..");
 const walk = (dir: string): string[] =>
@@ -121,7 +122,9 @@ test("colors come from theme tokens, not hex or rgb in components", () => {
 });
 
 test("theme colors are written as tokens (text-muted), not var() arbitrary values", () => {
-  expect(offenders(/\b[a-z-]+-\[var\(--(muted|border|accent|foreground|background|danger)\)\]/)).toEqual([]);
+  const names = [...readFileSync(join(ROOT, "src/app/globals.css"), "utf8").matchAll(/^  --color-([a-z-]+):/gm)].map((m) => m[1]);
+  expect(names).toEqual(["background", "foreground", "muted", "accent", "accent-text", "border", "rule", "send", "danger"]);
+  expect(offenders(new RegExp(`\\b[a-z-]+-\\[var\\(--(${names.join("|")})\\)\\]`))).toEqual([]);
 });
 
 test("retired pieces stay gone", () => {
@@ -247,14 +250,16 @@ test("a project's first place is named by placeName, and a journal post is read 
 
 // ── What the browser runs ──
 
-// The files of this repo that one loads: every import, re-export and import()
-// in it that's still there once the types are gone.
-const loads = new Map<string, string[]>();
-function loadedBy(path: string): string[] {
+// What a file loads once the types are gone: this repo's files, and packages
+// by name, each at once or on demand (an import()).
+type Loads = { files: string[]; packages: string[]; later: string[]; packagesLater: string[] };
+const loads = new Map<string, Loads>();
+function loadedBy(path: string): Loads {
   const known = loads.get(path);
   if (known) return known;
   const source = ts.createSourceFile(path, readFileSync(join(ROOT, path), "utf8"), ts.ScriptTarget.Latest, true);
-  const names: string[] = [];
+  const atOnce: string[] = [];
+  const onDemand: string[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause;
@@ -262,61 +267,152 @@ function loadedBy(path: string): string[] {
       const typesOnly =
         clause?.phaseModifier === ts.SyntaxKind.TypeKeyword ||
         (clause && !clause.name && named && ts.isNamedImports(named) && named.elements.length > 0 && named.elements.every((e) => e.isTypeOnly));
-      if (!typesOnly) names.push((node.moduleSpecifier as ts.StringLiteral).text);
+      if (!typesOnly) atOnce.push((node.moduleSpecifier as ts.StringLiteral).text);
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
-      if (!node.isTypeOnly) names.push((node.moduleSpecifier as ts.StringLiteral).text);
+      if (!node.isTypeOnly) atOnce.push((node.moduleSpecifier as ts.StringLiteral).text);
     } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const [name] = node.arguments;
-      if (ts.isStringLiteralLike(name)) names.push(name.text);
+      if (ts.isStringLiteralLike(name)) onDemand.push(name.text);
     }
     ts.forEachChild(node, visit);
   };
   visit(source);
-  const found = names.flatMap((name) => {
-    const base = name.startsWith("@/") ? join("src", name.slice(2)) : name.startsWith(".") ? join(dirname(path), name) : null;
-    // A package, or a stylesheet, is no file of ours to follow.
-    if (!base || /\.(css|json)$/.test(base)) return [];
-    const file = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].map((end) => base + end).find((f) => statSync(join(ROOT, f), { throwIfNoEntry: false })?.isFile());
-    expect(file, `${path} imports ${name}, which this check can't find`).toBeDefined();
-    return [file!];
-  });
+  const ours = (names: string[]) =>
+    names.flatMap((name) => {
+      const base = name.startsWith("@/") ? join("src", name.slice(2)) : name.startsWith(".") ? join(dirname(path), name) : null;
+      // A package, or a stylesheet, is no file of ours to follow.
+      if (!base || /\.(css|json)$/.test(base)) return [];
+      const file = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"].map((end) => base + end).find((f) => statSync(join(ROOT, f), { throwIfNoEntry: false })?.isFile());
+      expect(file, `${path} imports ${name}, which this check can't find`).toBeDefined();
+      return [file!];
+    });
+  const packages = (names: string[]) => names.filter((name) => !/^(@\/|\.)/.test(name));
+  const found = { files: ours(atOnce), packages: packages(atOnce), later: ours(onDemand), packagesLater: packages(onDemand) };
   loads.set(path, found);
   return found;
 }
 
-// The shortest way from a file to one of these, as the files passed through.
-function wayTo(from: string, targets: readonly string[]): string[] | undefined {
+// The shortest way from a file to one of these, as the files passed through:
+// what's loaded at once, and on demand too unless told not to.
+function wayTo(from: string, targets: readonly string[], { onDemand = true } = {}): string[] | undefined {
   const ways = [[from]];
   const seen = new Set([from]);
   for (let way = ways.shift(); way; way = ways.shift()) {
     const last = way.at(-1)!;
     if (targets.includes(last)) return way;
-    for (const next of loadedBy(last)) {
-      if (!seen.has(next)) ways.push([...way, next]);
-      seen.add(next);
+    const { files: next, later } = loadedBy(last);
+    for (const file of onDemand ? [...next, ...later] : next) {
+      if (!seen.has(file)) ways.push([...way, file]);
+      seen.add(file);
     }
   }
 }
 
-test("nothing the browser runs reaches the server's reads of Studio, by any route", () => {
-  // They bring Studio's client, Sentry's server side and Next's internals into
-  // every page's scripts. src/lib/catalog.ts and the *-data files hold what the
-  // browser takes instead.
-  const serverOnly = ["src/lib/content.ts", "src/lib/studio-read.ts", "src/sanity/client.ts"];
-  for (const path of serverOnly) fileAt(path);
-  const browser = files.filter((f) => /^\s*["']use client["']/.test(f.code)).map((f) => f.path);
-  // Next loads this one in every page, with no "use client" of its own.
-  browser.push(fileAt("src/instrumentation-client.ts").path);
+// Every file the browser starts from. Next loads the last in every page, with
+// no "use client" of its own.
+const browserFiles = () => [
+  ...files.filter((f) => /^\s*["']use client["']/.test(f.code)).map((f) => f.path),
+  fileAt("src/instrumentation-client.ts").path,
+];
+// Only Julian downloads these: the hub and Studio.
+const isHis = (path: string) => /^src\/((components|app)\/admin|app\/studio)\//.test(path);
+const waysTo = (from: string[], targets: string[], options?: { onDemand?: boolean }) => {
+  for (const path of targets) fileAt(path);
+  return from.flatMap((path) => wayTo(path, targets, options)?.join(" > ") ?? []);
+};
+
+test("nothing the browser runs reaches the server's reads of Studio or its mail code, by any route", () => {
+  // The first four bring Studio's client, Sentry's server side and Next's
+  // internals into every page's scripts, and src/lib/catalog.ts and the *-data
+  // files hold what the browser takes instead. The last two bring a mail parser
+  // and a stand-in for Node's cryptography, over 400 KB of it.
+  const serverOnly = [
+    "src/lib/content.ts",
+    "src/lib/studio-read.ts",
+    "src/sanity/client.ts",
+    "src/sanity/queries.ts",
+    "src/lib/email/inbound.ts",
+    "src/lib/email/mail-html.ts",
+  ];
+  const browser = browserFiles();
   // Studio itself is in there: its page brings its own client, not the site's.
   expect(browser).toEqual(
-    expect.arrayContaining(["src/components/marketing/Nav.tsx", "src/components/forms/InquiryForm.tsx", "src/app/studio/[[...tool]]/page.tsx"]),
+    expect.arrayContaining([
+      "src/components/marketing/Nav.tsx",
+      "src/components/forms/InquiryForm.tsx",
+      "src/components/admin/ComposeEmail.tsx",
+      "src/app/error.tsx",
+      "src/app/studio/[[...tool]]/page.tsx",
+    ]),
   );
   // The imports are followed: the menu's lists come through two files, and the
-  // site's own reads reach all three.
+  // site's own reads and routes reach what the browser can't.
   expect(wayTo("src/components/marketing/Nav.tsx", ["src/lib/services-data.ts"])).toBeDefined();
   expect(wayTo("src/app/about/page.tsx", ["src/sanity/client.ts"])).toBeDefined();
   expect(wayTo("src/lib/content.ts", ["src/lib/studio-read.ts"])).toBeDefined();
-  expect(browser.flatMap((path) => wayTo(path, serverOnly)?.join(" > ") ?? [])).toEqual([]);
+  expect(wayTo("src/lib/message-visibility.ts", ["src/lib/email/inbound.ts"])).toBeDefined();
+  expect(waysTo([...browser, "src/lib/rich-text.ts"], serverOnly)).toEqual([]);
+  // Nor any of Node's own modules, named with "node:" or without, which the
+  // browser gets a stand-in for.
+  const usesNode = files
+    .filter((f) => [...loadedBy(f.path).packages, ...loadedBy(f.path).packagesLater].some(isBuiltin))
+    .map((f) => f.path);
+  expect(usesNode).toEqual(expect.arrayContaining(["src/lib/email/inbound.ts", "src/lib/pdf/parts.tsx"]));
+  expect(waysTo(browser, usesNode)).toEqual([]);
+});
+
+test("the hub's emails, bookings and guides stay out of what a visitor or a client downloads", () => {
+  const hubOnly = ["src/lib/email/email-pipeline.ts", "src/lib/bookings.ts", "src/lib/next-step.ts", "src/lib/discovery-guides.ts"];
+  // Compose fills the templates in the browser, so the hub is excused.
+  expect(wayTo("src/components/admin/ComposeEmail.tsx", hubOnly)).toBeDefined();
+  expect(waysTo(browserFiles().filter((path) => !isHis(path)), hubOnly)).toEqual([]);
+});
+
+// What still brings every service's prices, or every form's questions, to a
+// page that needs a few names or one form. A file leaves the list when it stops.
+const BRINGS_EVERY_LIST = [
+  "src/components/forms/InquiryForm.tsx",
+  "src/components/forms/NewProjectForm.tsx",
+  "src/components/forms/QuestionnaireForm.tsx",
+  "src/components/forms/questionnaire/FieldRenderer.tsx",
+  "src/components/forms/questionnaire/FileField.tsx",
+  "src/components/marketing/Nav.tsx",
+  "src/components/marketing/nav/MobileDrawer.tsx",
+];
+
+test("no more of the browser's files bring every service and question to a visitor or a client", () => {
+  const lists = ["src/lib/services-data.ts", "src/lib/questionnaires.ts", "src/lib/bundles.ts", "src/lib/price-history.ts"];
+  const ways = waysTo(browserFiles().filter((path) => !isHis(path)), lists);
+  expect(ways.map((way) => way.split(" > ")[0]).sort(), ways.join("\n")).toEqual(BRINGS_EVERY_LIST);
+});
+
+// The viewers, the calendar and the editor are heavy, and most visits never
+// open one. The files that load one with the page, and not on demand: the last
+// is itself only ever loaded on demand.
+const HEAVY = {
+  "yet-another-react-lightbox": [
+    "src/components/marketing/FeaturedReel.tsx",
+    "src/components/marketing/PortfolioGallery.tsx",
+    "src/components/marketing/VideoGallery.tsx",
+  ],
+  "react-day-picker": ["src/components/ui/fields/DateField.tsx"],
+  "@tiptap": ["src/components/ui/fields/RichTextEditor.tsx"],
+};
+
+test("no more files load a viewer, the calendar or the editor with the page", () => {
+  for (const [name, known] of Object.entries(HEAVY)) {
+    const using = files.filter((f) => loadedBy(f.path).packages.some((p) => p === name || p.startsWith(`${name}/`)));
+    expect(using.map((f) => f.path).sort(), name).toEqual(known);
+  }
+  const editor = "src/components/ui/fields/RichTextEditor.tsx";
+  expect(wayTo("src/components/ui/fields/RichTextField.tsx", [editor])).toBeDefined();
+  expect(waysTo(browserFiles().filter((path) => path !== editor), [editor], { onDemand: false })).toEqual([]);
+});
+
+test("a script that moves the page asks how the visitor likes it moved", () => {
+  // globals.css can't stop a scroll that's asked for as smooth.
+  expect(offenders(/behavior:\s*["']smooth["']/)).toEqual([]);
+  expect(offenders(/scrollBehavior\(\)/).length).toBeGreaterThan(2);
 });
 
 // ── Writing ──
@@ -373,17 +469,13 @@ test("sanitize-html is imported only in mail-html.ts, and htmlparser2 only in ri
   expect(fileAt(RICH_TEXT).code).toMatch(/["']htmlparser2["']/);
 });
 
-test("no component, client file or rich-text.ts imports mail-html or inbound", () => {
+test("no component imports the server's mail code itself", () => {
+  // One drawn on the server reads a thread through message-visibility.ts. What
+  // the browser runs may not reach it by any route (above).
   const serverMail = /["'](?:@\/lib\/email\/|(?:\.\.?\/)+(?:lib\/)?(?:email\/)?)(?:mail-html|inbound)["']/;
-  const isClient = (code: string) => /^\s*["']use client["']/.test(code);
-  const browserSide = files.filter((f) => f.path.startsWith("src/components/") || isClient(f.code) || f.path === RICH_TEXT);
-  // The scan reads what it should: the kit's field, a client file outside
-  // src/components, and rich-text.ts.
-  expect(browserSide.map((f) => f.path)).toEqual(
-    expect.arrayContaining(["src/components/ui/fields/RichTextField.tsx", "src/app/error.tsx", RICH_TEXT]),
-  );
-  expect(isClient(fileAt("src/app/error.tsx").code)).toBe(true);
-  expect(browserSide.filter((f) => serverMail.test(f.code)).map((f) => f.path)).toEqual([]);
+  const components = files.filter((f) => f.path.startsWith("src/components/"));
+  expect(components.map((f) => f.path)).toContain("src/components/messages/MessageThread.tsx");
+  expect(components.filter((f) => serverMail.test(f.code)).map((f) => f.path)).toEqual([]);
 });
 
 test("every screen that writes uses RichTextField: no <textarea in Compose or the project form, and no AssistedTextarea in the portal box", () => {

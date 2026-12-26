@@ -48,12 +48,11 @@ export const THREAD_SUMMARY_PROMPT_CHARS = 14_000;
 // Past this many rows, an update that isn't "changed" brings the last summary
 // up to date rather than reading the thread afresh.
 export const THREAD_SUMMARY_FULL_MAX = 40;
-// The whole request, the system prompt included, stays under this, as the
-// drafter's does (about 4,650 tokens). With the answer's room
-// (THREAD_SUMMARY_ANSWER_TOKENS, plus 1,500 to reason on gpt-oss) it fits the
-// provider's per-minute limits, which count the room asked for: 8,000 tokens
-// on gpt-oss, 6,000 on the fallback.
-export const THREAD_SUMMARY_REQUEST_CHARS = 17_800;
+// The answer's room. The whole request, the system prompt included, stays under
+// 17,800 characters (about 4,650 tokens), as the drafter's does. With this room
+// (and 1,500 more to reason on gpt-oss) it fits the provider's per-minute
+// limits, which count the room asked for: 8,000 tokens on gpt-oss, 6,000 on the
+// fallback.
 export const THREAD_SUMMARY_ANSWER_TOKENS = 1_000;
 
 // The fixed parts' own limits, so the rows always keep room for several.

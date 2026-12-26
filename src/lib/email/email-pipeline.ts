@@ -559,7 +559,7 @@ Julian`,
   },
   {
     // The plan for a surprise proposal, to the one asking and nobody else
-    // (CLIENT_ALONE in src/lib/message-visibility.ts). Its subject gives
+    // (CLIENT_ALONE in src/lib/client-alone.ts). Its subject gives
     // nothing away on a phone someone else can see.
     id: "surprise-plan",
     name: "Surprise proposal plan",

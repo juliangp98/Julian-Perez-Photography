@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { visibleServices as services } from "@/lib/catalog";
+import { scrollBehavior } from "@/lib/motion";
 import { REFERRAL_OPTIONS, referralDetailPrompt } from "@/lib/referral";
 import AssistedTextarea, {
   type AssistContext,
@@ -243,7 +244,7 @@ export default function InquiryForm({
     if (first) {
       const el = document.getElementById(BOX[first]);
       el?.focus();
-      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
       return;
     }
 

@@ -22,6 +22,7 @@ import {
 } from "@/components/forms/questionnaire/saved-answers";
 import type { Value } from "@/components/forms/questionnaire/types";
 import type { Earlier } from "@/lib/form-key";
+import { scrollBehavior } from "@/lib/motion";
 import {
   firstUnanswered,
   isBlankAnswer,
@@ -473,7 +474,7 @@ export default function QuestionnaireForm({
     setErrorMsg(null);
     setStatus("idle");
     setSectionIndex((i) => Math.min(i + 1, visibleSections.length - 1));
-    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
   function prev() {
@@ -481,7 +482,7 @@ export default function QuestionnaireForm({
     setErrorMsg(null);
     setStatus("idle");
     setSectionIndex((i) => Math.max(i - 1, 0));
-    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+    if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: scrollBehavior() });
   }
 
   async function submit() {
@@ -590,7 +591,7 @@ export default function QuestionnaireForm({
       if (targetIdx !== -1) setSectionIndex(targetIdx);
       stop(`Please answer: ${missing.field.label}`);
       if (typeof window !== "undefined") {
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        window.scrollTo({ top: 0, behavior: scrollBehavior() });
       }
       return;
     }

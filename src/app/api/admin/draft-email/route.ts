@@ -79,6 +79,7 @@ export const runtime = "nodejs";
 import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
+import { clientAlone } from "@/lib/client-alone";
 import { getClientFull, keepDraft } from "@/lib/clients";
 import { EMAIL_TEMPLATES, STEER_MAX, fillTemplate } from "@/lib/email/email-pipeline";
 import { filmName } from "@/lib/email/delivery-tokens";
@@ -117,7 +118,7 @@ import { buildVoiceSystemPrompt, cut, quoted } from "@/lib/ai/ai-voice";
 import { fitExtras, pickVoiceSamples, voiceSection, type RequestExtras } from "@/lib/ai/voice-samples";
 import { listVoiceRows, voiceLearning } from "@/lib/ai/voice-store";
 import { listBookingMessages, readThreadRows, type BookingThreadRead } from "@/lib/booking-thread";
-import { clientAlone, heldNewest, type VisibilityPeople } from "@/lib/message-visibility";
+import { heldNewest, type VisibilityPeople } from "@/lib/message-visibility";
 import { clientFirst, partnerFirst, threadSubject, type ThreadRow } from "@/lib/email/thread-mail";
 import { personFor, projectPeople } from "@/lib/project-people";
 import {

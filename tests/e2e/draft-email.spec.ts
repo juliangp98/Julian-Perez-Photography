@@ -3,6 +3,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import { bookingMoney, engagementAndWedding, newBooking } from "./support/bookings";
+import { PHONE } from "./support/phone";
 import {
   addMessage,
   clearSetting,
@@ -1809,7 +1810,7 @@ test.describe("with the test store", () => {
     // null: no answer at all.
     let answer: { status?: number; json?: unknown; body?: string } | null = null;
     await page.route("**/api/admin/draft-email", (route) => (answer ? route.fulfill(answer) : route.abort()));
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize(PHONE);
     await page.goto(`/admin/projects/${p.id}?tab=messages`);
     await openComposeBar(page);
     const panel = page.locator("#compose");

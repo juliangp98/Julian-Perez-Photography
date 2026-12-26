@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newBooking } from "./support/bookings";
+import { PHONE } from "./support/phone";
 import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
 import { NOT_ASKED, SHARING_REFUSAL, type OnlineSharing } from "../../src/lib/sharing";
 
@@ -200,7 +201,7 @@ test.describe("on a project", () => {
     await patchProject(p.id, {
       questionnaire_snapshot: answers({ sharingConsent: PARTIAL, sharingNotes: `https://example.com/${"a".repeat(180)}` }),
     });
-    await page.setViewportSize({ width: 390, height: 800 });
+    await page.setViewportSize(PHONE);
     const sharing = await details(page, p.id);
     await expect(sharing.getByText("https://example.com/")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

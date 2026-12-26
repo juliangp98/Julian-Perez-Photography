@@ -49,7 +49,7 @@ import { formatHumanDate, shiftDay, studioToday } from "../../src/lib/field-form
 import { projectDisplayName } from "../../src/lib/project-name";
 import { mailHash } from "../../src/lib/email/inbound";
 import { unfilledParts } from "../../src/lib/rich-text";
-import { CLIENT_ALONE_REFUSAL } from "../../src/lib/message-visibility";
+import { CLIENT_ALONE_REFUSAL } from "../../src/lib/client-alone";
 import { fileKey } from "../../src/lib/uploads";
 import type { BookingPayment } from "../../src/lib/bookings";
 

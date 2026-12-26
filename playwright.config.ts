@@ -17,8 +17,8 @@ import { storeKeysRefusal } from "./tests/e2e/support/store-keys";
 // never reused by mistake. The browser's own uploads go to Vercel's address,
 // which a spec answers with page.route, putting the file in the stand-in so it
 // opens afterwards. Nothing reaches the live monitoring and analytics either:
-// Sentry is off in the app (NEXT_PUBLIC_SENTRY_OFF), and Chromium can't resolve
-// Google's analytics hosts, whatever a spec imports. A server reused from an
+// Sentry is off in the app (NEXT_PUBLIC_SENTRY_OFF), and Chromium resolves no
+// host but this computer, whatever a spec imports. A server reused from an
 // earlier run keeps that run's env, so restart it after changing the env here.
 if (existsSync(".env.test")) process.loadEnvFile(".env.test");
 
@@ -37,11 +37,12 @@ if (refusal) throw new Error(refusal);
 const E2E_FILES = process.env.E2E_FILES?.split(/\s+/).filter(Boolean);
 if (process.env.E2E_FILES !== undefined && !E2E_FILES?.length) throw new Error("E2E_FILES is set but names no spec files.");
 
-// Google's tag and analytics hosts resolve nowhere in the suite's Chromium:
-// the gtag.js request fails with net::ERR_NAME_NOT_RESOLVED, no hit leaves,
-// and the page's own window.dataLayer still records what it would have sent.
-const BLOCK_GOOGLE_ANALYTICS =
-  "--host-resolver-rules=MAP *.googletagmanager.com ~NOTFOUND, MAP *.google-analytics.com ~NOTFOUND, MAP analytics.google.com ~NOTFOUND, MAP *.analytics.google.com ~NOTFOUND, MAP *.doubleclick.net ~NOTFOUND";
+// No host but this computer resolves in the suite's Chromium, so a page never
+// reaches a live service: the booking calendar and the client galleries in
+// their frames, a film's player, Google's tag. A request to one fails with
+// net::ERR_NAME_NOT_RESOLVED, unless the spec answers it itself (page.route),
+// and window.dataLayer still records what Google would have been sent.
+const ONLY_THIS_COMPUTER = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1";
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -76,7 +77,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"], launchOptions: { args: [BLOCK_GOOGLE_ANALYTICS] } },
+      use: { ...devices["Desktop Chrome"], launchOptions: { args: [ONLY_THIS_COMPUTER] } },
     },
   ],
   webServer: [

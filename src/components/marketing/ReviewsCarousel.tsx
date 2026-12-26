@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { scrollBehavior } from "@/lib/motion";
 
 // Horizontally scrolling rail of review cards with snap, prev/next buttons,
 // and pagination dots, for GoogleReviews in `variant="carousel"` mode. Also
@@ -83,7 +84,7 @@ export default function ReviewsCarousel({
     const cards = Array.from(el.children) as HTMLElement[];
     const target = cards[Math.max(0, Math.min(cards.length - 1, index))];
     if (!target) return;
-    el.scrollTo({ left: target.offsetLeft, behavior: "smooth" });
+    el.scrollTo({ left: target.offsetLeft, behavior: scrollBehavior() });
   }, []);
 
   const onPrev = () => scrollToIndex(activeIndex - 1);

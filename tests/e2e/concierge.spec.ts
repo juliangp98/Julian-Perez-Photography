@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect, type Fakes } from "./support/fixtures";
 import { chatOn, openChat } from "./support/chat";
-import { PHONE } from "./support/thank-you";
+import { PHONE } from "./support/phone";
 import { getBundles } from "../../src/lib/bundle-catalog";
 import { BUNDLE_RETAINER_LINE, bundleFacts } from "../../src/lib/bundles";
 
