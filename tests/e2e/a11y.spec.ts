@@ -5,7 +5,7 @@ import { newProject, patchProject, stampedAddress } from "./support/test-store";
 import { bookingMoney, newBooking } from "./support/bookings";
 import { chatOn, openChat } from "./support/chat";
 import { editor } from "./support/rich-text";
-import { PHONE } from "./support/thank-you";
+import { PHONE } from "./support/phone";
 import { shiftDay, studioToday } from "../../src/lib/field-format";
 
 // Automated a11y smoke test covering the highest-stakes public surfaces, and,

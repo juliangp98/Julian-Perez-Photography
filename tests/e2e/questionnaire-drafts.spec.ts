@@ -3,7 +3,8 @@ import { test, expect, hasTestStore } from "./support/fixtures";
 import { formKeyFor } from "./support/auth-secret";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { newProject, patchProject } from "./support/test-store";
-import { PHONE, expectThankYouInView } from "./support/thank-you";
+import { PHONE } from "./support/phone";
+import { expectThankYouInView } from "./support/thank-you";
 import { getQuestionnaire } from "../../src/lib/questionnaires";
 
 // Questionnaire drafts in the browser (QuestionnaireForm): a form opened for

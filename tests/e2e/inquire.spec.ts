@@ -14,7 +14,8 @@ import {
   stampedAddress,
   testStore,
 } from "./support/test-store";
-import { PHONE, expectThankYouInView } from "./support/thank-you";
+import { PHONE } from "./support/phone";
+import { expectThankYouInView } from "./support/thank-you";
 
 const OWNER = "owner@example.com"; // INQUIRY_TO in playwright.config.ts
 const OWNER_PHONE = "+15555550199"; // INQUIRY_SMS_TO in playwright.config.ts

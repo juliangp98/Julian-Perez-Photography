@@ -10,6 +10,7 @@ import {
   seedBookingSummary,
   takeOut,
 } from "./support/bookings";
+import { PHONE } from "./support/phone";
 import {
   addMessage,
   newProject,
@@ -1503,7 +1504,7 @@ test.describe("with the test store", () => {
       expect(Math.abs(wide.filing.x - wide.summary.x)).toBeLessThanOrEqual(1);
       expect(wide.filing.y).toBeGreaterThanOrEqual(wide.summary.y + wide.summary.height);
 
-      await page.setViewportSize({ width: 390, height: 844 });
+      await page.setViewportSize(PHONE);
       const narrow = [
         await box(summaryCard(page)),
         await box(composeToggle(page)),

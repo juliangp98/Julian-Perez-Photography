@@ -1,9 +1,5 @@
 import { expect, type Page } from "@playwright/test";
 
-// A phone's screen, where a sent form's thank-you is furthest from the button
-// that sent it.
-export const PHONE = { width: 390, height: 844 };
-
 // A sent form's thank-you: its heading has the focus and is all on screen,
 // below the sticky header.
 export async function expectThankYouInView(page: Page) {
