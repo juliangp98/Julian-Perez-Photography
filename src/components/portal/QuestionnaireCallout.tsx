@@ -1,5 +1,7 @@
+import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import CalloutCard from "@/components/ui/CalloutCard";
+import Label from "@/components/ui/Label";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
 
 // One "Planning questionnaire" callout, shared by the admin project page and the
@@ -10,7 +12,7 @@ import type { AnswerGroup } from "@/lib/questionnaire-digest";
 //   chrome (there's nothing to collapse yet).
 // - Submitted: a collapsible <details> (the FAQ-accordion pattern, no JS,
 //   keyboard- and screen-reader-accessible). Collapsed by default to a
-//   "✓ Submitted" card that pops out to the grouped answer read-out, an optional
+//   "Submitted" card that pops out to the grouped answer read-out, an optional
 //   raw-JSON disclosure (admin), and an optional action (the portal's, to
 //   change them). An answer that lists uploaded files shows their names, each a
 //   link when the viewer may open it (buildAnswerGroups decides).
@@ -62,12 +64,10 @@ export default function QuestionnaireCallout({
       <summary className="flex items-start justify-between gap-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs uppercase tracking-[0.2em] text-accent">
+            <Label as="span" tone="gold">
               Planning questionnaire
-            </span>
-            <span className="inline-block rounded-full bg-accent/10 px-2 py-0.5 text-[0.65rem] uppercase tracking-[0.15em] text-accent">
-              ✓ Submitted
-            </span>
+            </Label>
+            <Badge tone="gold">Submitted</Badge>
           </div>
           <div className="mt-1.5 font-serif text-xl">{title ?? "Your answers"}</div>
         </div>
@@ -84,9 +84,7 @@ export default function QuestionnaireCallout({
           <div className="space-y-5">
             {groups!.map((g) => (
               <div key={g.section}>
-                <div className="text-xs uppercase tracking-[0.18em] text-accent">
-                  {g.section}
-                </div>
+                <Label tone="gold">{g.section}</Label>
                 <dl className="mt-2 divide-y divide-border">
                   {g.items.map((it, i) => (
                     <div
@@ -145,7 +143,9 @@ export default function QuestionnaireCallout({
 
         {action && (
           <div className="mt-5">
-            <Button href={action.href}>{action.label}</Button>
+            <Button href={action.href} variant="main">
+              {action.label}
+            </Button>
           </div>
         )}
       </div>

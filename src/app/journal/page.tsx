@@ -13,6 +13,8 @@
 import Link from "next/link";
 import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import type { Metadata } from "next";
+import Badge from "@/components/ui/Badge";
+import Label from "@/components/ui/Label";
 import SafeImage from "@/components/ui/SafeImage";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
 import { toSiteImage } from "@/lib/content";
@@ -109,9 +111,9 @@ export default async function JournalIndex() {
                 )}
               </div>
               <div className="mt-4">
-                <div className="text-xs uppercase tracking-[0.18em] text-accent">
+                <Label tone="gold">
                   {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
-                </div>
+                </Label>
                 <h2 className="mt-2 font-serif text-2xl leading-tight group-hover:text-accent transition">
                   {post.title}
                 </h2>
@@ -121,12 +123,9 @@ export default async function JournalIndex() {
                 {post.tags && post.tags.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
                     {post.tags.slice(0, 3).map((tag) => (
-                      <span
-                        key={tag}
-                        className="text-[10px] uppercase tracking-[0.14em] text-muted border border-border rounded-full px-2 py-0.5"
-                      >
+                      <Badge key={tag} tone="muted">
                         {tag}
-                      </span>
+                      </Badge>
                     ))}
                   </div>
                 )}

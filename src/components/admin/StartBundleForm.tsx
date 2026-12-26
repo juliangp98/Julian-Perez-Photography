@@ -146,7 +146,7 @@ export default function StartBundleForm({
             <p>{choice.sees}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" size="sm" disabled={!label.trim()} loading={busy} loadingLabel="Starting…">
+            <Button type="submit" variant="main" size="sm" disabled={!label.trim()} loading={busy} loadingLabel="Starting…">
               Start {choice.name}
             </Button>
             {report && <FormStatus state={report.state} ok={report.text} error={report.text} />}

@@ -121,7 +121,6 @@ export default function EmailListField({
                 <span className="min-w-0 truncate text-sm">{address}</span>
                 <Button
                   variant="text"
-                  className="whitespace-nowrap"
                   data-remove=""
                   aria-label={`Remove ${address}`}
                   onClick={() => remove(address, i)}
@@ -158,7 +157,7 @@ export default function EmailListField({
           className={controlClass(!!shownError, "flex-1")}
         />
         <Button
-          variant="secondary"
+          variant="main"
           size="sm"
           onClick={() => void add()}
           disabled={!text.trim()}
@@ -168,7 +167,7 @@ export default function EmailListField({
           {addLabel}
         </Button>
       </div>
-      <p id={countId} className="mt-1 text-xs text-muted">
+      <p id={countId} className="mt-1 text-sm text-muted">
         {values.length} of {max}
       </p>
     </Field>

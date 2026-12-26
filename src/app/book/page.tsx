@@ -3,6 +3,7 @@ import Link from "next/link";
 import { getSiteSettings } from "@/lib/content";
 import CalloutCard from "@/components/ui/CalloutCard";
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 import { pageMetadata } from "@/lib/page-metadata";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
@@ -31,9 +32,9 @@ export default async function BookPage() {
           which is which before the calendar. */}
       <div className="mt-10 grid gap-5 lg:grid-cols-2">
         <div className="p-6 border border-accent rounded-lg bg-white">
-          <h2 className="text-xs uppercase tracking-[0.2em] text-accent">
+          <Label as="h2" tone="gold">
             Booking a session?
-          </h2>
+          </Label>
           <p className="mt-2 text-foreground">
             <Link href="/inquire" className="underline underline-offset-4 hover:text-accent">
               Send me your date
@@ -47,9 +48,7 @@ export default async function BookPage() {
           </p>
         </div>
         <div className="p-6 border border-border rounded-lg bg-white">
-          <h2 className="text-xs uppercase tracking-[0.2em] text-muted">
-            Which call?
-          </h2>
+          <Label as="h2">Which call?</Label>
           <ul className="mt-2 space-y-2 text-sm text-foreground">
             <li>
               <strong>Discovery:</strong>{" "}
@@ -93,11 +92,11 @@ export default async function BookPage() {
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-        <p className="text-xs text-muted">
+        <p className="text-sm text-muted">
           Embed not loading? Use the &ldquo;Open in new tab&rdquo; button.
           Some browsers block cross-site iframes by default.
         </p>
-        <Button href={settings.bookingUrl} external>
+        <Button href={settings.bookingUrl} external variant="main">
           Open in new tab →
         </Button>
       </div>
@@ -107,22 +106,20 @@ export default async function BookPage() {
           eyebrow="Booked or seriously considering?"
           title="Plan your session"
           description="Start your service-specific planning questionnaire so I can show up with everything I need on the day. It autosaves in your browser, so you can fill it out in pieces."
-          actions={[{ label: "Plan your session →", href: "/questionnaire" }]}
+          actions={[{ label: "Plan your session →", href: "/questionnaire", variant: "second" }]}
         >
           <div className="mt-8 pt-8 border-t border-border">
-            <div className="text-xs uppercase tracking-[0.2em] text-muted">
-              Or, prefer to write?
-            </div>
+            <Label>Or, prefer to write?</Label>
             <p className="mt-2 text-sm text-muted leading-relaxed">
               No need to pick a time today. Send a note and I&rsquo;ll help you
               figure out the right fit, or email me directly.
             </p>
-            <div className="mt-4 flex flex-wrap gap-3">
-              <Button href={`mailto:${settings.contactEmail}`} external>
-                Email me directly
-              </Button>
-              <Button href="/inquire" variant="secondary">
+            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
+              <Button href="/inquire" variant="main">
                 Inquire
+              </Button>
+              <Button href={`mailto:${settings.contactEmail}`} external variant="second">
+                Email me directly
               </Button>
             </div>
           </div>

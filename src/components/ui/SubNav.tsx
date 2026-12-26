@@ -2,18 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import BackLink from "./BackLink";
+import { quietLink, tabLook } from "./tab-look";
 
 export type SubNavItem = { label: string; href: string };
 
 // Tab-style section navigation rendered above a page title, used across the
 // public page groups AND the authenticated admin + client portals. The active
-// tab (matched by pathname) takes the gold accent; the rest are muted with a
-// hover. A bottom rule ties the row to the page.
+// tab (matched by pathname) stands dark over a gold line; the rest are muted
+// (tab-look.ts). A bottom rule ties the row to the page, and tabs that don't
+// fit wrap to another line.
 //
 // - Peer groups (Portfolio/Services, the booking funnel, the client surfaces)
 //   pass only `items`.
 // - A child page that scopes its tabs to one parent passes `back`, an inline
-//   "← up to the index" link set off from the tabs by a divider.
+//   "← up to the index" link set off from the tabs by a divider, which a phone
+//   leaves out, since the tabs may start a line of their own there.
 // - Authenticated portal pages (admin + client) pass `logoutAction`, which adds
 //   a right-aligned Sign out form so the one bar is the whole portal chrome.
 // - Tabs within one page (a ?tab= address) pass `activeHref`, the tab that's
@@ -33,25 +37,19 @@ export default function SubNav({
 }) {
   const pathname = usePathname();
   return (
-    <div className="border-b border-border pb-4">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="border-b border-border">
+      <div className="flex flex-wrap items-center justify-between gap-x-4">
+        <div className="flex flex-wrap items-center gap-x-4">
           {back && (
             <>
-              <Link
-                href={back.href}
-                className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.2em] text-muted transition hover:text-foreground"
-              >
-                <span aria-hidden>←</span>
-                {back.label}
-              </Link>
+              <BackLink href={back.href}>{back.label}</BackLink>
               <span
                 aria-hidden
-                className="h-4 w-px shrink-0 bg-border"
+                className="hidden h-4 w-px shrink-0 bg-border sm:block"
               />
             </>
           )}
-          <nav aria-label={label} className="flex flex-wrap gap-x-6 gap-y-2">
+          <nav aria-label={label} className="flex flex-wrap gap-x-5 sm:gap-x-6">
             {items.map((it) => {
               const active = activeHref
                 ? it.href === activeHref
@@ -61,11 +59,7 @@ export default function SubNav({
                   key={it.href}
                   href={it.href}
                   aria-current={active ? "page" : undefined}
-                  className={`text-xs uppercase tracking-[0.2em] transition ${
-                    active
-                      ? "text-accent"
-                      : "text-muted hover:text-foreground"
-                  }`}
+                  className={tabLook(!!active)}
                 >
                   {it.label}
                 </Link>
@@ -77,7 +71,7 @@ export default function SubNav({
           <form action={logoutAction} method="post">
             <button
               type="submit"
-              className="cursor-pointer border-0 bg-transparent p-0 text-xs uppercase tracking-[0.2em] text-muted transition hover:text-foreground"
+              className={`cursor-pointer ${quietLink}`}
             >
               Sign out
             </button>

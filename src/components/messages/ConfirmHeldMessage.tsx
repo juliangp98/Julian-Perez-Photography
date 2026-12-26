@@ -64,10 +64,10 @@ export default function ConfirmHeldMessage({
   if (!active && state === "idle") return null;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3">
-      <Button size="sm" variant="secondary" onClick={confirm} loading={state === "sending"} loadingLabel="Confirming…">
+      <Button variant="main" size="sm" onClick={confirm} loading={state === "sending"} loadingLabel="Confirming…">
         {`It's from ${who}`}
       </Button>
-      <FormStatus state={state} error={error} className="text-xs" />
+      <FormStatus state={state} error={error} />
     </div>
   );
 }

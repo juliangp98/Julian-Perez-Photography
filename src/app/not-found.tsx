@@ -7,39 +7,34 @@
 // the most common cause, and "lost" reads better than "error" for
 // visitors who may just be browsing.
 
-import Link from "next/link";
-
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
+
 export default function NotFound() {
   return (
     <section className="max-w-3xl mx-auto px-6 lg:px-10 py-24 text-center">
-      <div className="text-xs uppercase tracking-[0.2em] text-accent">
-        404 · Not found
-      </div>
+      <Label tone="gold">404 · Not found</Label>
       <h1 className="mt-4 font-serif text-5xl">This page wandered off.</h1>
       <p className="mt-5 text-muted">
         The link may be outdated, or the page might have moved as the site
         evolved. The links below cover where most visitors are headed.
       </p>
-      <nav className="mt-10 flex flex-wrap justify-center gap-3 text-sm">
-        <Button href="/" variant="secondary">
+      <nav className="mt-10 flex flex-wrap justify-center gap-x-6 gap-y-2">
+        <Button href="/" variant="second">
           Home
         </Button>
-        <Button href="/portfolio" variant="secondary">
+        <Button href="/portfolio" variant="second">
           Portfolio
         </Button>
-        <Button href="/services" variant="secondary">
+        <Button href="/services" variant="second">
           Services
         </Button>
-        <Button href="/journal" variant="secondary">
+        <Button href="/journal" variant="second">
           Journal
         </Button>
-        <Link
-          href="/inquire"
-          className="px-5 py-2 rounded-full bg-accent text-white hover:opacity-90 transition"
-        >
+        <Button href="/inquire" variant="main">
           Inquire
-        </Link>
+        </Button>
       </nav>
     </section>
   );

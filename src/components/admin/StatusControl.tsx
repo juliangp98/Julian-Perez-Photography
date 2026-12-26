@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import Select from "@/components/ui/fields/Select";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import { CLIENT_STATUS_OPTIONS, CLIENT_STATUS_TERMINAL, type ClientStatus } from "@/lib/client-status";
 import { postJson } from "@/lib/post-json";
 
@@ -70,10 +71,10 @@ export default function StatusControl({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <label htmlFor="project-status" className="text-xs uppercase tracking-[0.18em] text-muted">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <Label as="label" htmlFor="project-status">
         Status
-      </label>
+      </Label>
       <Select
         id="project-status"
         density="compact"
@@ -92,7 +93,7 @@ export default function StatusControl({
       </Select>
       {changed && (
         <>
-          <Button size="sm" loading={state === "saving"} loadingLabel="Saving…" onClick={save}>
+          <Button variant="main" size="sm" loading={state === "saving"} loadingLabel="Saving…" onClick={save}>
             Save status
           </Button>
           <Button
@@ -110,7 +111,6 @@ export default function StatusControl({
       <FormStatus
         state={state === "ok" ? "ok" : state === "error" ? "error" : "idle"}
         error={error}
-        className="text-xs"
       />
     </div>
   );

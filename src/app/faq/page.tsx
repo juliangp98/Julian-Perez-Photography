@@ -77,7 +77,7 @@ export default async function FaqPage() {
       </div>
 
       <div className="mt-12">
-        <Button href="/inquire" variant="secondary" size="lg">
+        <Button href="/inquire" variant="main">
           Send an inquiry
         </Button>
       </div>

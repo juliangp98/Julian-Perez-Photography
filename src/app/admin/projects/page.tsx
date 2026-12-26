@@ -50,7 +50,7 @@ const PHASES: { key: string; title: string; statuses: string[]; folded?: boolean
 // A project on the board, with the booking it's a session of (BookingTag).
 type BoardRow = ClientRecordFull & BookingTag;
 
-// The name a card's pill shows: its booking's, or, for a group older code
+// The name a card's chip shows: its booking's, or, for a group older code
 // made that isn't a booking (two or more projects sharing a `bundle_id` with
 // different people on them), the group's own. Nothing for a one-off.
 function groupLabel(r: BoardRow): string | undefined {
@@ -76,13 +76,11 @@ function ProjectCard({ r, today }: { r: BoardRow; today: string }) {
   const contact = contactLine(last.lastInAt, last.lastOutAt, today);
   const group = groupLabel(r);
   return (
-    <Panel className="hover:border-foreground transition">
+    <Panel className="min-w-0 hover:border-foreground transition">
       <Link href={`/admin/projects/${r.id}`} className="block">
-        <div className="flex items-start justify-between gap-3">
-          <div className="font-serif text-xl">{listedName(r)}</div>
-          <Badge tone="muted" className="whitespace-nowrap">
-            {statusTitle(r.status)}
-          </Badge>
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+          <div className="min-w-0 wrap-break-word font-serif text-xl">{listedName(r)}</div>
+          <Badge tone="muted">{statusTitle(r.status)}</Badge>
         </div>
         <div className="mt-2 text-sm text-muted">
           {[serviceTitle(r.serviceType), formatEventDate(r.eventDate, { month: "short" })]
@@ -92,8 +90,10 @@ function ProjectCard({ r, today }: { r: BoardRow; today: string }) {
         {next && <div className="mt-1 text-sm">{next}</div>}
         {contact && <div className="mt-1 text-xs text-muted">{contact}</div>}
         {group && (
-          <div className="mt-2 inline-block px-2 py-0.5 rounded-full border border-accent text-accent text-[10px] uppercase tracking-widest">
-            ↔ {group}
+          <div className="mt-2">
+            <Badge tone="gold">
+              <span aria-hidden>↔</span> {group}
+            </Badge>
           </div>
         )}
       </Link>
@@ -119,7 +119,7 @@ export default async function AdminProjectsPage({
   // Each project with its booking, and each booking's session with the
   // booking's last contact as of today (the day Today's rows are worked out
   // for). A failed read of the bookings leaves the board as it was before
-  // them: no pills, and each card and Today row reading its own contact.
+  // them: no chips, and each card and Today row reading its own contact.
   let all: BoardRow[] = clients;
   try {
     all = await attachBookings(clients, "admin/projects", { today });

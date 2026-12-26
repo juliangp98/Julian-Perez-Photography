@@ -1,3 +1,4 @@
+import Label from "@/components/ui/Label";
 import { monthYear } from "@/lib/field-format";
 import { fetchGoogleReviews } from "@/lib/google-reviews";
 import { getSiteSettings } from "@/lib/content";
@@ -73,14 +74,12 @@ export default async function GoogleReviews({
     <section className={className}>
       <div className="flex items-end justify-between gap-6 flex-wrap mb-8">
         <div>
-          <div className="text-xs uppercase tracking-[0.2em] text-muted">
-            Reviews
-          </div>
+          <Label>Reviews</Label>
           <h2 className="mt-2 font-serif text-4xl">{heading}</h2>
         </div>
         {aggregateRating != null && (
           <div className="text-sm text-muted">
-            <span className="text-accent font-medium">
+            <span className="text-accent-text font-medium">
               ★ {aggregateRating.toFixed(1)}
             </span>{" "}
             ·{" "}
@@ -132,13 +131,13 @@ export default async function GoogleReviews({
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="w-10 h-10 rounded-full bg-border/60 flex items-center justify-center text-xs font-medium">
+                  <div className="w-10 h-10 rounded-full bg-border/60 flex items-center justify-center text-sm font-medium">
                     {r.author.slice(0, 1)}
                   </div>
                 )}
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-medium truncate">{r.author}</div>
-                  {r.when && <div className="text-xs text-muted">{r.when}</div>}
+                  {r.when && <div className="text-sm text-muted">{r.when}</div>}
                 </div>
               </div>
               <div className="mt-3">
@@ -153,7 +152,7 @@ export default async function GoogleReviews({
       )}
 
       {attributionLabel && (
-        <div className="mt-6 text-xs text-muted">
+        <div className="mt-6 text-sm text-muted">
           {attributionUrl ? (
             <a
               href={attributionUrl}

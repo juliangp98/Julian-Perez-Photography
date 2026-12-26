@@ -42,7 +42,7 @@ export default function SafeImage({ alt, ...rest }: ImageProps) {
       <div
         className={[
           "bg-border/40 flex items-center justify-center",
-          "text-xs uppercase tracking-[0.18em] text-muted",
+          "text-sm text-muted",
           className ?? "",
         ]
           .filter(Boolean)

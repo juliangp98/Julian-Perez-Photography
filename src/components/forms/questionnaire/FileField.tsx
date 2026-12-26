@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { parseFiles, type Field } from "@/lib/questionnaires";
 import { UPLOAD_KINDS, UPLOAD_ROUTE, questionnaireUploadPath, safeName } from "@/lib/uploads";
-import Button from "@/components/ui/Button";
+import Button, { FILE_BUTTON } from "@/components/ui/Button";
 import FieldChrome, { describedBy } from "@/components/ui/fields/Field";
 import type { Value } from "./types";
 
@@ -120,7 +120,7 @@ export default function FileField({
           void handleFiles(picked);
         }}
         aria-describedby={describedBy(field.id, { help })}
-        className="block w-full text-sm text-muted file:mr-3 file:px-4 file:py-2 file:border-0 file:rounded-full file:bg-foreground file:text-background hover:file:opacity-90 file:cursor-pointer disabled:file:opacity-60"
+        className={FILE_BUTTON}
       />
       {/* Single live region for the uploader so screen readers announce
           in-progress uploads and summary results without the user
@@ -128,12 +128,12 @@ export default function FileField({
       <div
         role="status"
         aria-live="polite"
-        className="mt-2 text-xs text-muted min-h-[1rem]"
+        className="mt-2 text-sm text-muted min-h-5"
       >
         {uploading ? "Uploading…" : message || null}
       </div>
       {files.length > 0 && (
-        <ul className="mt-3 space-y-1.5 text-sm">
+        <ul className="mt-1 text-sm">
           {files.map((f, i) => (
             <li key={f.url} className="flex justify-between items-center gap-3">
               <span className="truncate text-foreground">{f.name}</span>
@@ -144,7 +144,7 @@ export default function FileField({
           ))}
         </ul>
       )}
-      <p className="mt-1.5 text-xs text-muted">
+      <p className="mt-1.5 text-sm text-muted">
         Up to {maxFiles} files, {maxSizeMb} MB each. Images and PDFs.
       </p>
     </FieldChrome>

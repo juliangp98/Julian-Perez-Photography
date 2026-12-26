@@ -5,13 +5,13 @@ import { stageLine, stagesFor, type StageProject } from "@/lib/client-status";
 // over isn't shown. Server-safe; the admin project page's header and the
 // client's portal page draw it.
 // Below the large breakpoint only the step line is visible and the step names
-// are read out to screen readers.
+// are read out to screen readers. Above it a long name wraps under its own bar.
 export default function StageTracker({ project }: { project: StageProject }) {
   const { stages, closed } = stagesFor(project);
   return (
     <div>
-      <p className="text-xs uppercase tracking-[0.2em] text-muted">{stageLine(project)}</p>
-      <ol aria-label="Stages" className="mt-2 flex gap-1">
+      <p className="text-sm text-muted">{stageLine(project)}</p>
+      <ol aria-label="Stages" className="mt-2 flex gap-1.5">
         {stages.map((s) => (
           <li
             key={s.key}
@@ -31,8 +31,12 @@ export default function StageTracker({ project }: { project: StageProject }) {
               }`}
             />
             <span
-              className={`sr-only lg:not-sr-only lg:mt-1.5 lg:block lg:text-[10px] lg:uppercase lg:leading-tight lg:tracking-wide ${
-                s.state === "upcoming" ? "text-muted" : "text-foreground"
+              className={`sr-only lg:not-sr-only lg:mt-1.5 lg:block lg:text-sm lg:leading-tight ${
+                s.state === "upcoming"
+                  ? "text-muted"
+                  : s.state === "current"
+                    ? "font-medium text-foreground"
+                    : "text-foreground"
               }`}
             >
               {s.label}

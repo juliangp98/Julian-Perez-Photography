@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 import {
   serviceGroups,
   portfolioGroups,
@@ -55,9 +57,9 @@ function CatalogList({
         .filter((g) => g.items.length > 0)
         .map((g) => (
           <div key={g.id}>
-            <div className="text-[10px] uppercase tracking-[0.18em] text-accent mb-1">
+            <Label tone="gold" className="mb-1">
               {g.title}
-            </div>
+            </Label>
             {g.items.map((item) => (
               <Link
                 key={item.slug}
@@ -106,16 +108,9 @@ export default function MobileDrawer({ onNavigate }: { onNavigate: () => void })
           <summary className="cursor-pointer py-2">Clients</summary>
           <LinkList links={CLIENT_LINKS} onNavigate={onNavigate} />
         </details>
-        <Link href="/inquire" onClick={onNavigate}>
+        <Button href="/inquire" onClick={onNavigate} variant="main" className="mt-2">
           Inquire
-        </Link>
-        <Link
-          href="/book"
-          onClick={onNavigate}
-          className="mt-2 text-center px-4 py-2 bg-foreground text-background rounded-full"
-        >
-          Book
-        </Link>
+        </Button>
       </div>
     </div>
   );

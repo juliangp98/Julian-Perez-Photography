@@ -138,7 +138,9 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
   if (!open) {
     return (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Button onClick={() => setOpen(true)}>{c.openLabel}</Button>
+        <Button variant="main" onClick={() => setOpen(true)}>
+          {c.openLabel}
+        </Button>
         {c.openHint && <p className="text-sm text-muted">{c.openHint}</p>}
       </div>
     );
@@ -227,6 +229,7 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
         <div className="flex items-center gap-4">
           <Button
             type="submit"
+            variant="main"
             disabled={withContact && !v.email.trim()}
             loading={status === "saving"}
             loadingLabel="Creating…"

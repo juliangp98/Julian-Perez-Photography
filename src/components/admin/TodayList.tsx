@@ -17,7 +17,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Panel from "@/components/ui/Panel";
-import Button, { buttonClass } from "@/components/ui/Button";
+import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { shiftDay } from "@/lib/field-format";
 import { postJson } from "@/lib/post-json";
@@ -88,7 +88,7 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
                 >
                   {group.projectName}
                 </Link>
-                <ul role="list" className="mt-1 space-y-2">
+                <ul role="list" className="mt-1 space-y-1">
                   {group.rows.map((row) => {
                     const id = `${row.projectId}|${row.key}`;
                     // Each task's buttons are described by its reason, since a
@@ -99,14 +99,10 @@ export default function TodayList({ rows, today }: { rows: TodayRow[]; today: st
                         <p id={reasonId} className="min-w-0 text-sm text-muted">
                           {row.reason}
                         </p>
-                        <div className="flex flex-wrap items-center gap-3">
-                          <Link
-                            href={row.action.href}
-                            aria-describedby={reasonId}
-                            className={buttonClass("secondary", "sm")}
-                          >
+                        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                          <Button href={row.action.href} variant="main" size="sm" aria-describedby={reasonId}>
                             {row.action.label}
-                          </Link>
+                          </Button>
                           <Button
                             variant="text"
                             aria-describedby={reasonId}

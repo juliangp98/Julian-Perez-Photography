@@ -174,7 +174,7 @@ export default function LocationField({
               >
                 <div className="font-medium">{p.mainText}</div>
                 {p.secondaryText && (
-                  <div className="text-xs text-muted">
+                  <div className="text-sm text-muted">
                     {p.secondaryText}
                   </div>
                 )}

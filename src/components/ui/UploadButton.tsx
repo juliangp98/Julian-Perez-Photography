@@ -24,7 +24,7 @@ import {
 export default function UploadButton({
   projectId,
   children,
-  variant = "secondary",
+  variant,
   size = "md",
   disabled,
   ready,
@@ -34,7 +34,7 @@ export default function UploadButton({
 }: {
   projectId: string;
   children: ReactNode;
-  variant?: ButtonVariant;
+  variant: ButtonVariant;
   size?: ButtonSize;
   disabled?: boolean;
   // Asked when the button is pressed; false keeps the file picker shut.

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Label from "@/components/ui/Label";
 import type { NavLink } from "./menu-data";
 
 // Desktop hover panels for the nav: MegaMenu (two-column grouped catalog with a
@@ -32,9 +33,9 @@ export function MegaMenu({
           .filter((g) => g.items.length > 0)
           .map((g) => (
             <div key={g.id}>
-              <div className="text-xs uppercase tracking-[0.18em] text-accent mb-2">
+              <Label tone="gold" className="mb-2">
                 {g.title}
-              </div>
+              </Label>
               <div className="flex flex-col">
                 {g.items.map((item) => (
                   <Link
@@ -48,7 +49,7 @@ export function MegaMenu({
               </div>
             </div>
           ))}
-        <div className="col-span-2 pt-3 border-t border-border text-xs">
+        <div className="col-span-2 pt-3 border-t border-border text-sm">
           <Link
             href={viewAllHref}
             className="text-muted hover:text-foreground"

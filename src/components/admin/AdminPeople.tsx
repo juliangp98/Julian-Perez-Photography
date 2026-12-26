@@ -221,9 +221,9 @@ export default function AdminPeople({
               autoComplete="off"
             />
             {partnerError === SURPRISE_REFUSAL && <p className="text-xs text-muted">{SURPRISE_OVER}</p>}
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               <Button
-                variant="secondary"
+                variant="main"
                 size="sm"
                 onClick={savePartner}
                 disabled={!partnerText.trim()}
@@ -260,9 +260,9 @@ export default function AdminPeople({
                   <p>{SURPRISE_OVER}</p>
                 </div>
               )}
-              <div className="mt-3 flex flex-wrap items-center gap-3">
+              <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
                 <Button
-                  variant="secondary"
+                  variant="main"
                   size="sm"
                   onClick={sendInvite}
                   loading={busy === "invite"}
@@ -286,7 +286,7 @@ export default function AdminPeople({
                 {partnerLine}
               </div>
             </div>
-            <p className="mt-1.5 text-xs text-muted">{partnerHelp}</p>
+            <p className="mt-1.5 text-sm text-muted">{partnerHelp}</p>
           </div>
         )}
       </div>

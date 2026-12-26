@@ -1,10 +1,10 @@
 import { redirect } from "next/navigation";
-import Link from "next/link";
 import type { Metadata } from "next";
 import { getAdminSession } from "@/lib/auth-cookies";
 import { getClientFull, getProjectForEmail } from "@/lib/clients";
 import { getBooking, getBookingSessionsForEmail, surprisesAmong } from "@/lib/bookings-store";
 import { bookingViewProps, clientViewProps } from "@/lib/portal-view";
+import BackLink from "@/components/ui/BackLink";
 import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import PortalProjectView from "@/components/portal/PortalProjectView";
 import PortalBookingView from "@/components/portal/PortalBookingView";
@@ -38,12 +38,9 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
       <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
-      <Link
-        href={`/admin/projects/${id}`}
-        className="mt-6 inline-block text-xs uppercase tracking-[0.2em] text-muted hover:text-foreground"
-      >
-        ← Back to the project
-      </Link>
+      <BackLink href={`/admin/projects/${id}`} className="mt-2">
+        Back to the project
+      </BackLink>
       {booking && owned?.sessions.length ? (
         <PortalBookingView {...await bookingViewProps(booking, owned, ROUTE)} preview />
       ) : record ? (

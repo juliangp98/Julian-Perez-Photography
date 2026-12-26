@@ -14,6 +14,8 @@ import BookingCard, { StageBar } from "@/components/portal/BookingCard";
 import PortalGrouping from "@/components/portal/PortalGrouping";
 import NewProjectForm from "@/components/forms/NewProjectForm";
 import { projectDisplayName, sessionNames } from "@/lib/project-name";
+import Badge from "@/components/ui/Badge";
+import Label from "@/components/ui/Label";
 import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 
 // The portal home: a menu of the signed-in person's projects. Each booking
@@ -51,13 +53,11 @@ function ProjectCard({
   return (
     <Link
       href={`/portal/projects/${p.id}`}
-      className="block rounded-lg border border-border bg-white p-5 transition hover:border-foreground"
+      className="block min-w-0 rounded-lg border border-border bg-white p-5 transition hover:border-foreground"
     >
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="font-serif text-xl">{projectDisplayName(p)}</div>
-        <span className="text-[10px] uppercase tracking-widest text-accent whitespace-nowrap">
-          {shownLabel(facts, p.status)}
-        </span>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 wrap-break-word font-serif text-xl">{projectDisplayName(p)}</div>
+        <Badge tone="gold">{shownLabel(facts, p.status)}</Badge>
       </div>
       {p.eventDate && (
         <div className="mt-2 text-sm text-muted">{formatEventDate(p.eventDate)}</div>
@@ -156,9 +156,7 @@ export default async function PortalProjectsMenuPage() {
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
       <SubNav items={CLIENT_TABS} logoutAction="/portal/logout" />
-      <div className="mt-8 text-xs uppercase tracking-[0.2em] text-muted">
-        Your projects
-      </div>
+      <Label className="mt-8">Your projects</Label>
       <h1 className="mt-2 font-serif text-4xl">Welcome back</h1>
       <p className="mt-3 text-muted">
         Pick a project to see its status, dates, documents, and to add details.

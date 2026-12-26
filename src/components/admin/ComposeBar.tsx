@@ -101,7 +101,7 @@ export default function ComposeBar({
   return (
     <div id="compose" ref={rootRef} className="scroll-mt-24">
       <Button
-        variant="secondary"
+        variant="main"
         size="sm"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}

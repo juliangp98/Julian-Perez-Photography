@@ -108,7 +108,7 @@ export default function Field({
         </p>
       )}
       {help && !error && (
-        <p id={helpId(id)} className="mt-1.5 text-xs text-muted">
+        <p id={helpId(id)} className="mt-1.5 text-sm text-muted">
           {help}
         </p>
       )}

@@ -15,6 +15,7 @@ import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
 import CopyField from "@/components/ui/CopyField";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import SelectField from "@/components/ui/fields/SelectField";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import { inputClass } from "@/components/ui/fields/Field";
@@ -68,14 +69,10 @@ function DraftBody({ body, help }: { body: string; help: ReactNode }) {
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <div id="cd-body-label" className="text-xs uppercase tracking-[0.18em] text-muted">
-          Body
-        </div>
+        <Label id="cd-body-label">Body</Label>
         <CopyButton text={copy.text} html={copy.html} what="Body" />
       </div>
-      <div className="mt-1.5">
-        <RichTextField id="cd-body" labelledBy="cd-body-label" value={html} onChange={setHtml} rows={12} help={help} />
-      </div>
+      <RichTextField id="cd-body" labelledBy="cd-body-label" value={html} onChange={setHtml} rows={12} help={help} />
     </div>
   );
 }
@@ -201,7 +198,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
       )}
       <div className="flex flex-wrap items-center gap-3">
         <Button
-          variant="secondary"
+          variant="main"
           onClick={submit}
           loading={status === "loading"}
           loadingLabel="Drafting…"

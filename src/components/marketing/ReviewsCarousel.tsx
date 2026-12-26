@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import Button from "@/components/ui/Button";
 import { scrollBehavior } from "@/lib/motion";
 
 // Horizontally scrolling rail of review cards with snap, prev/next buttons,
@@ -128,13 +129,13 @@ export default function ReviewsCarousel({
                   referrerPolicy="no-referrer"
                 />
               ) : (
-                <div className="w-10 h-10 rounded-full bg-border/60 flex items-center justify-center text-xs font-medium">
+                <div className="w-10 h-10 rounded-full bg-border/60 flex items-center justify-center text-sm font-medium">
                   {r.author.slice(0, 1)}
                 </div>
               )}
               <div className="flex-1 min-w-0">
                 <div className="text-sm font-medium truncate">{r.author}</div>
-                {r.when && <div className="text-xs text-muted">{r.when}</div>}
+                {r.when && <div className="text-sm text-muted">{r.when}</div>}
               </div>
             </div>
             <div className="mt-3">
@@ -147,7 +148,7 @@ export default function ReviewsCarousel({
         ))}
       </div>
 
-      <div className="mt-4 flex items-center justify-between gap-4">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex items-center gap-2">
           {reviews.map((_, i) => (
             <button
@@ -165,24 +166,24 @@ export default function ReviewsCarousel({
           ))}
         </div>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
+          <Button
+            variant="choice"
+            size="icon"
             onClick={onPrev}
             disabled={!canPrev}
             aria-label="Previous review"
-            className="w-9 h-9 rounded-full border border-border flex items-center justify-center hover:bg-border/40 disabled:opacity-30 disabled:cursor-not-allowed transition"
           >
             ←
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="choice"
+            size="icon"
             onClick={onNext}
             disabled={!canNext}
             aria-label="Next review"
-            className="w-9 h-9 rounded-full border border-border flex items-center justify-center hover:bg-border/40 disabled:opacity-30 disabled:cursor-not-allowed transition"
           >
             →
-          </button>
+          </Button>
         </div>
       </div>
     </div>

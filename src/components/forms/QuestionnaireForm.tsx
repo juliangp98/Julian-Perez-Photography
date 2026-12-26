@@ -48,6 +48,7 @@ import { isRecordId } from "@/lib/record-id";
 import type { SiteSettings } from "@/lib/types";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 import { halfTyped } from "@/components/ui/fields/DateField";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
@@ -694,18 +695,19 @@ export default function QuestionnaireForm({
         {pdfPlan && kept && planEmailed && (
           <Panel className="mt-6">
             <p className="text-sm font-medium">Your {pdfPlan.label}</p>
-            <p className="mt-1 text-xs text-muted">Your updated plan is in your email.</p>
+            <p className="mt-1 text-sm text-muted">Your updated plan is in your email.</p>
           </Panel>
         )}
         {pdfPlan && !kept && submittedAnswers && (
           <Panel className="mt-6">
             <p className="text-sm font-medium">Your {pdfPlan.label}</p>
             {planEmailed && (
-              <p className="mt-1 text-xs text-muted">
+              <p className="mt-1 text-sm text-muted">
                 A PDF copy was also sent to your email.
               </p>
             )}
             <Button
+              variant="main"
               onClick={downloadPdf}
               loading={pdfDownloading}
               loadingLabel="Generating PDF…"
@@ -725,7 +727,7 @@ export default function QuestionnaireForm({
         )}
         <Panel className="mt-6">
           <p className="text-sm font-medium">Track your project</p>
-          <p className="mt-1 text-xs text-muted">
+          <p className="mt-1 text-sm text-muted">
             {/* Answers without the project's link read the same whatever
                 became of them. */}
             {withJulian
@@ -736,7 +738,7 @@ export default function QuestionnaireForm({
           </p>
           {/* Opened from the project's own link: straight back to it (signing
               in first returns there too). */}
-          <Button href={projectPage ?? "/portal"} className="mt-3">
+          <Button href={projectPage ?? "/portal"} variant="main" className="mt-3">
             {projectPage ? "Back to your project" : "Open your portal"}{" "}&rarr;
           </Button>
         </Panel>
@@ -745,13 +747,13 @@ export default function QuestionnaireForm({
             <p className="text-sm font-medium">
               {bookingSiblings ? "Your other sessions" : "Booking more than one session?"}
             </p>
-            <p className="mt-1 mb-3 text-xs text-muted">
+            <p className="my-1 text-sm text-muted">
               Continue into a matching questionnaire. The details you just
               shared arrive prefilled, so you won&rsquo;t retype them.
             </p>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
               {siblingLinks.map((s) => (
-                <Button key={s.slug} href={s.href} variant="secondary">
+                <Button key={s.slug} href={s.href} variant="second">
                   Continue planning your {s.noun.toLowerCase()}{" "}&rarr;
                 </Button>
               ))}
@@ -762,29 +764,29 @@ export default function QuestionnaireForm({
         <Panel className="mt-6 space-y-4">
           <div>
             <p className="text-sm font-medium">Ready to hop on a call?</p>
-            <p className="mt-1 text-xs text-muted">
+            <p className="mt-1 text-sm text-muted">
               Now that I have your answers, a quick call lets us align on the
               details. Pick the one that fits.
             </p>
           </div>
-          <Button href={firstCall.url} external>
+          <Button href={firstCall.url} external variant="main">
             {firstCall.label}{" "}&rarr;
           </Button>
           {otherCalls.length > 0 && (
-            <div className="flex gap-3 flex-wrap">
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
               {otherCalls.map((c) => (
-                <Button key={c.label} href={c.url} external variant="secondary">
+                <Button key={c.label} href={c.url} external variant="second">
                   {c.label}{" "}&rarr;
                 </Button>
               ))}
             </div>
           )}
         </Panel>
-        <div className="mt-6 flex gap-3 flex-wrap">
-          <Button href={`/services/${questionnaire.slug}`} variant="secondary">
+        <div className="mt-6 flex flex-wrap gap-x-6 gap-y-2">
+          <Button href={`/services/${questionnaire.slug}`} variant="second">
             Back to pricing
           </Button>
-          <Button href="/" variant="secondary">
+          <Button href="/" variant="second">
             Home
           </Button>
         </div>
@@ -798,14 +800,10 @@ export default function QuestionnaireForm({
           the denominator stays accurate when scope-narrowing branches drop
           sections out of the flow. */}
       <div className="flex items-center justify-between mb-6">
-        <div
-          className="text-xs uppercase tracking-[0.2em] text-muted"
-          aria-live="polite"
-          aria-atomic="true"
-        >
+        <Label aria-live="polite" aria-atomic="true">
           Section {safeIndex + 1} of {visibleSections.length}
-        </div>
-        <div className="text-xs text-muted">
+        </Label>
+        <div className="text-sm text-muted">
           ~{questionnaire.estimatedMinutes} min total
         </div>
       </div>
@@ -879,20 +877,20 @@ export default function QuestionnaireForm({
         className="mt-6 min-h-[1.25rem]"
       />
 
-      <div className="mt-10 flex gap-3 flex-wrap">
+      <div className="mt-10 flex flex-wrap gap-x-6 gap-y-2">
         {!isFirst && (
-          <Button variant="secondary" size="lg" onClick={prev}>
+          <Button variant="second" onClick={prev}>
             ← Previous
           </Button>
         )}
         {!isLast && (
-          <Button size="lg" onClick={next}>
+          <Button variant="main" onClick={next}>
             Next →
           </Button>
         )}
         {isLast && (
           <Button
-            size="lg"
+            variant="send"
             onClick={submit}
             loading={status === "submitting"}
             loadingLabel="Sending…"
@@ -902,8 +900,7 @@ export default function QuestionnaireForm({
         )}
         {isLast && pdfPlan && !kept && (
           <Button
-            variant="secondary"
-            size="lg"
+            variant="second"
             onClick={previewPdf}
             disabled={status === "submitting"}
             loading={previewLoading}
@@ -932,7 +929,7 @@ export default function QuestionnaireForm({
       )}
 
       {hydrated && (
-        <p className="mt-6 text-xs text-muted">
+        <p className="mt-6 text-sm text-muted">
           Your answers autosave in this browser. You can close the tab and come
           back.
         </p>

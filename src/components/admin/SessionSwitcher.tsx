@@ -31,20 +31,16 @@ export default function SessionSwitcher({
         {sessions.map((s) => {
           const current = s.id === currentId;
           return (
-            <li key={s.id}>
+            <li key={s.id} className="max-w-full">
               <Link
                 href={`/admin/projects/${s.id}${query}`}
                 aria-current={current ? "page" : undefined}
-                className={`inline-flex items-center gap-2 rounded-full border py-1 pl-3 text-sm transition ${
-                  s.status ? "pr-1" : "pr-3"
+                className={`inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border py-1 pl-3 text-sm transition ${
+                  s.status ? "pr-2" : "pr-3"
                 } ${current ? "border-foreground" : "border-border hover:border-foreground"}`}
               >
-                <span>{s.name}</span>
-                {s.status && (
-                  <Badge tone="muted" className="whitespace-nowrap">
-                    {s.status}
-                  </Badge>
-                )}
+                <span className="min-w-0 wrap-break-word">{s.name}</span>
+                {s.status && <Badge tone="muted">{s.status}</Badge>}
               </Link>
             </li>
           );

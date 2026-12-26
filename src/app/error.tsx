@@ -7,6 +7,7 @@
 import { useEffect } from "react";
 import * as Sentry from "@sentry/nextjs";
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 
 export default function RouteError({
   error,
@@ -25,9 +26,7 @@ export default function RouteError({
 
   return (
     <section className="max-w-3xl mx-auto px-6 lg:px-10 py-24 text-center">
-      <div className="text-xs uppercase tracking-[0.2em] text-accent">
-        Something went wrong
-      </div>
+      <Label tone="gold">Something went wrong</Label>
       <h1 className="mt-4 font-serif text-4xl">
         This page hit an unexpected error.
       </h1>
@@ -36,11 +35,13 @@ export default function RouteError({
         form is the fastest way to reach me directly. I&apos;ll help sort
         out whatever you were trying to do.
       </p>
-      <div className="mt-10 flex flex-wrap justify-center gap-3">
-        <Button variant="secondary" onClick={reset}>
+      <div className="mt-10 flex flex-wrap justify-center gap-x-6 gap-y-2">
+        <Button variant="main" onClick={reset}>
           Try again
         </Button>
-        <Button href="/inquire">Send me a note instead</Button>
+        <Button href="/inquire" variant="second">
+          Send me a note instead
+        </Button>
       </div>
     </section>
   );

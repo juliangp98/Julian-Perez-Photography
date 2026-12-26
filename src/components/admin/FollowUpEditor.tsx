@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import DateField from "@/components/ui/fields/DateField";
 import TextField from "@/components/ui/fields/TextField";
 import { formatHumanDate } from "@/lib/field-format";
@@ -113,7 +114,7 @@ export default function FollowUpEditor({
     <FormStatus
       state={state === "ok" ? "ok" : state === "error" ? "error" : "idle"}
       error={error}
-      className="block text-xs"
+      className="block"
     />
   );
 
@@ -128,8 +129,9 @@ export default function FollowUpEditor({
           onChange={setText}
           maxLength={200}
         />
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Button
+            variant="main"
             size="sm"
             disabled={!/^\d{4}-\d{2}-\d{2}$/.test(day)}
             loading={state === "saving"}
@@ -156,7 +158,7 @@ export default function FollowUpEditor({
 
   return (
     <div className="space-y-1">
-      <div className="text-xs uppercase tracking-[0.18em] text-muted">Next follow-up</div>
+      <Label>Next follow-up</Label>
       {followUp ? (
         <p className={`text-sm ${followUp.quiet ? "text-muted" : ""}`}>
           <span>{`${formatHumanDate(followUp.at)}${followUp.note ? `: ${followUp.note}` : ""}`}</span>
@@ -170,7 +172,7 @@ export default function FollowUpEditor({
         <p className="text-sm text-muted">None set.</p>
       )}
       {followUp?.quiet && <p className="text-xs text-muted">{FOLLOW_UP_QUIET[followUp.quiet]}</p>}
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Button variant="text" onClick={open}>
           {followUp ? "Change" : "Set a follow-up"}
         </Button>

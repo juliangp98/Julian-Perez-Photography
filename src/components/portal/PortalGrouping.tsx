@@ -19,6 +19,7 @@ import { useRouter } from "next/navigation";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import TextField from "@/components/ui/fields/TextField";
 import SelectField from "@/components/ui/fields/SelectField";
 import { BOOKING_LABEL_MAX } from "@/lib/booking-fields";
@@ -81,7 +82,9 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
 
       {bookings.map((b) => (
         <div key={b.id}>
-          <h3 className="text-xs uppercase tracking-[0.18em] text-accent">{b.label}</h3>
+          <Label as="h3" tone="gold" className="wrap-break-word">
+            {b.label}
+          </Label>
           <ul className="mt-2 divide-y divide-border rounded-lg border border-border bg-white">
             {b.sessions.map((s) => (
               <li key={s.id} className="px-4 py-2.5 text-sm">
@@ -111,9 +114,7 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
       {projects.length > 0 && (
         <div className="space-y-5">
           <fieldset>
-            <legend className="text-xs uppercase tracking-[0.18em] text-muted">
-              {bookings.length ? "Your other projects" : "Your projects"}
-            </legend>
+            <Label as="legend">{bookings.length ? "Your other projects" : "Your projects"}</Label>
             <div className="mt-2 space-y-2">
               {projects.map((p) => (
                 <label key={p.id} className="flex cursor-pointer items-center gap-3 text-sm">
@@ -141,6 +142,7 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
                 ))}
               </div>
               <Button
+                variant="main"
                 disabled={selected.length < 2 || !name || busy}
                 loading={busy}
                 loadingLabel="Saving…"
@@ -166,7 +168,7 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
                 />
               )}
               <Button
-                variant="secondary"
+                variant="main"
                 disabled={selected.length < 1 || busy}
                 onClick={() =>
                   post(

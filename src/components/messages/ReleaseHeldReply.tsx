@@ -62,10 +62,10 @@ export default function ReleaseHeldReply({
   return (
     <div className="mt-3 space-y-2">
       <div className="flex flex-wrap items-center gap-3">
-        <Button size="sm" onClick={release} loading={state === "sending"} loadingLabel="Sending…">
+        <Button variant="send" size="sm" onClick={release} loading={state === "sending"} loadingLabel="Sending…">
           Release to {who}
         </Button>
-        <FormStatus state={state} error={error} className="text-xs" />
+        <FormStatus state={state} error={error} />
       </div>
       {notTo.map((address) => (
         <p key={address} className="text-xs text-muted">

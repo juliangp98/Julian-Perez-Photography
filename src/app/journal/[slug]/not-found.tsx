@@ -4,15 +4,13 @@
 // obvious — visitors landing here almost always want the index rather
 // than the root site 404.
 
-import Link from "next/link";
-
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
+
 export default function JournalPostNotFound() {
   return (
     <section className="max-w-3xl mx-auto px-6 lg:px-10 py-24 text-center">
-      <div className="text-xs uppercase tracking-[0.2em] text-accent">
-        Journal · not found
-      </div>
+      <Label tone="gold">Journal · not found</Label>
       <h1 className="mt-4 font-serif text-5xl">
         That story isn&apos;t here.
       </h1>
@@ -20,16 +18,13 @@ export default function JournalPostNotFound() {
         It may have been unpublished or moved. The full journal index is a
         good place to start.
       </p>
-      <div className="mt-10 flex flex-wrap justify-center gap-3 text-sm">
-        <Button href="/journal" variant="secondary">
+      <div className="mt-10 flex flex-wrap justify-center gap-x-6 gap-y-2">
+        <Button href="/journal" variant="main">
           All journal posts
         </Button>
-        <Link
-          href="/"
-          className="px-5 py-2 rounded-full bg-accent text-white hover:opacity-90 transition"
-        >
+        <Button href="/" variant="second">
           Back to home
-        </Link>
+        </Button>
       </div>
     </section>
   );

@@ -1,4 +1,5 @@
 import CopyButton from "./CopyButton";
+import Label from "./Label";
 
 // A read-only value with a Copy action, for lifting AI drafts into Studio or a
 // link into an email. With `href`, the label is a link next to the Copy action
@@ -34,10 +35,10 @@ export default function CopyField({
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <div className="text-xs uppercase tracking-[0.18em] text-muted">{label}</div>
+        <Label className="min-w-0">{label}</Label>
         <CopyButton text={value} what={what} />
       </div>
-      <p className="mt-1.5 whitespace-pre-line break-words rounded border border-border bg-white p-3 text-sm leading-relaxed">
+      <p className="whitespace-pre-line break-words rounded border border-border bg-white p-3 text-sm leading-relaxed">
         {value}
       </p>
     </div>

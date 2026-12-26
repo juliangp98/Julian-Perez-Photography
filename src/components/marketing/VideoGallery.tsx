@@ -80,7 +80,7 @@ export default function VideoGallery({ videos }: Props) {
                   className="object-cover transition duration-500 group-hover:scale-[1.02]"
                 />
               ) : (
-                <div className="absolute inset-0 flex items-center justify-center text-muted text-xs uppercase tracking-[0.18em]">
+                <div className="absolute inset-0 flex items-center justify-center text-muted text-sm">
                   Thumbnail unavailable
                 </div>
               )}
@@ -95,7 +95,7 @@ export default function VideoGallery({ videos }: Props) {
                 </span>
               </div>
               {v.durationSeconds != null && (
-                <span className="absolute top-3 right-3 rounded bg-foreground/65 px-2 py-1 text-[11px] font-medium text-white tabular-nums">
+                <span className="absolute top-3 right-3 rounded bg-foreground/65 px-2 py-1 text-sm font-medium text-white tabular-nums">
                   {formatDuration(v.durationSeconds)}
                 </span>
               )}
@@ -104,7 +104,7 @@ export default function VideoGallery({ videos }: Props) {
                   {v.title}
                 </div>
                 {(v.venue || v.date) && (
-                  <div className="mt-1 text-xs uppercase tracking-[0.16em] text-white/85">
+                  <div className="mt-1 text-sm text-white/85">
                     {[v.venue, filmYear(v.date)]
                       .filter(Boolean)
                       .join(" · ")}

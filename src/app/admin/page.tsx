@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getAdminSession } from "@/lib/auth-cookies";
 import { adminReturnPath } from "@/lib/auth";
 import PortalLoginForm from "@/components/portal/PortalLoginForm";
+import Label from "@/components/ui/Label";
 
 // Admin login (public). The authenticated admin area lives under /admin/* and
 // is gated by the proxy + the ADMIN_EMAIL allowlist. noindex.
@@ -33,9 +34,7 @@ export default async function AdminLoginPage({
 
   return (
     <section className="max-w-md mx-auto px-6 lg:px-10 py-20">
-      <div className="text-xs uppercase tracking-[0.2em] text-muted">
-        Admin
-      </div>
+      <Label>Admin</Label>
       <h1 className="mt-2 font-serif text-4xl">Owner sign-in</h1>
       <p className="mt-4 text-muted leading-relaxed">
         Enter your owner email and I&rsquo;ll send a secure sign-in link.

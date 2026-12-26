@@ -61,6 +61,7 @@ export default function PortalDocumentUpload({
       </Select>
       <UploadButton
         projectId={projectId}
+        variant="main"
         onStart={() => setStatus("uploading")}
         onUploaded={attach}
         onError={(words) => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { buttonClass } from "./Button";
+import Button from "./Button";
 
 // A small "Copy" action that says "Copied" for a moment after the copy works,
 // and "Couldn't copy" when the browser refuses it. With `html`, it copies the
@@ -58,9 +58,9 @@ export default function CopyButton({
     timer.current = setTimeout(() => setShown("idle"), 1500);
   }
   return (
-    <button type="button" onClick={copy} className={`shrink-0 ${buttonClass("text")}`}>
+    <Button variant="text" onClick={copy}>
       {shown === "copied" ? "Copied" : shown === "failed" ? "Couldn't copy" : label}
       {what && <span className="sr-only"> {what}</span>}
-    </button>
+    </Button>
   );
 }

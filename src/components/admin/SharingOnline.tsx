@@ -169,7 +169,7 @@ export default function SharingOnline({
                   />
                   They wrote this. I&rsquo;ve checked with them.
                 </label>
-                <p id="a-sharing-check-help" className="mt-1 text-xs text-muted">
+                <p id="a-sharing-check-help" className="mt-1 text-sm text-muted">
                   Your yes doesn&rsquo;t count until you tick this and save.
                 </p>
               </div>

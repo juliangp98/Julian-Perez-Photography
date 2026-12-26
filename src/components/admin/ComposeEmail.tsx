@@ -626,7 +626,7 @@ export default function ComposeEmail({
                 {templateId ? "Personalize this with AI" : "Draft a reply with AI"}
               </p>
               <Button
-                variant="secondary"
+                variant="main"
                 size="sm"
                 onClick={draft}
                 loading={status === "drafting"}
@@ -788,8 +788,9 @@ export default function ComposeEmail({
             {nothingToRemind && <li>{nothingToRemind}</li>}
           </ul>
         )}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Button
+            variant="send"
             onClick={send}
             disabled={!hasEmail || (ownSubject && !subject.trim()) || !bodyText.trim()}
             loading={status === "sending"}

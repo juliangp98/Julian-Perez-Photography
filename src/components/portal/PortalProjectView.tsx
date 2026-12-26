@@ -18,6 +18,7 @@
 
 import MessageThread from "@/components/messages/MessageThread";
 import ProjectSections, { MessagesSection, ViewerBanner } from "@/components/portal/ProjectSections";
+import Badge from "@/components/ui/Badge";
 import type { ClientRecordSafe, PortalViewer, PortalViewerRole } from "@/lib/clients";
 import type { ClientMessage } from "@/lib/messages";
 import type { ProjectPeople } from "@/lib/project-people";
@@ -91,9 +92,7 @@ export default function PortalProjectView({
     <div className="max-w-4xl">
       <h1 className="mt-4 font-serif text-4xl">{projectDisplayName(record)}</h1>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="inline-block rounded-full bg-accent/10 px-3 py-1 text-xs uppercase tracking-[0.18em] text-accent">
-          {clientLabel}
-        </span>
+        <Badge tone="gold">{clientLabel}</Badge>
       </div>
 
       {(isCollaborator || preview) && <ViewerBanner kind={preview ? "preview" : "shared"} />}

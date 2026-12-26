@@ -21,6 +21,8 @@
 
 import Link from "next/link";
 import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
+import Badge from "@/components/ui/Badge";
+import Label from "@/components/ui/Label";
 import SafeImage from "@/components/ui/SafeImage";
 import { urlFor } from "@/sanity/image";
 import type { JournalPostCard } from "@/sanity/types";
@@ -44,9 +46,7 @@ export default function FeaturedJournalPost({
       <div className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
         <div className="flex items-end justify-between mb-10 gap-6 flex-wrap">
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-muted">
-              From the journal
-            </div>
+            <Label>From the journal</Label>
             <h2 className="mt-2 font-serif text-4xl">Latest story</h2>
           </div>
           <Link
@@ -82,9 +82,9 @@ export default function FeaturedJournalPost({
             )}
           </div>
           <div>
-            <div className="text-xs uppercase tracking-[0.18em] text-accent">
+            <Label tone="gold">
               {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
-            </div>
+            </Label>
             <h3 className="mt-3 font-serif text-3xl lg:text-4xl leading-tight group-hover:text-accent transition">
               {post.title}
             </h3>
@@ -94,16 +94,13 @@ export default function FeaturedJournalPost({
             {post.tags && post.tags.length > 0 && (
               <div className="mt-5 flex flex-wrap gap-2">
                 {post.tags.slice(0, 3).map((tag) => (
-                  <span
-                    key={tag}
-                    className="text-[10px] uppercase tracking-[0.14em] text-muted border border-border rounded-full px-2 py-0.5"
-                  >
+                  <Badge key={tag} tone="muted">
                     {tag}
-                  </span>
+                  </Badge>
                 ))}
               </div>
             )}
-            <div className="mt-8 text-xs uppercase tracking-widest text-accent group-hover:text-foreground">
+            <div className="mt-8 text-sm text-accent-text group-hover:text-foreground">
               Read the story &rarr;
             </div>
           </div>

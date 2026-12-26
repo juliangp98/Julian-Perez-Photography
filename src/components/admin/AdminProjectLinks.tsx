@@ -247,7 +247,7 @@ export default function AdminProjectLinks({
                   {d.id && (
                     <Button
                       variant="text"
-                      className="whitespace-nowrap"
+                      className="-my-2.5"
                       loading={busy === d.id}
                       loadingLabel="Saving…"
                       onClick={() => remove(d)}
@@ -257,7 +257,7 @@ export default function AdminProjectLinks({
                   )}
                 </div>
                 {(template || (d.type === "invoice" && d.id)) && (
-                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                  <div className="flex flex-wrap gap-x-5 gap-y-1">
                     {d.type === "invoice" && d.id && (
                       <Button
                         variant="text"
@@ -331,9 +331,9 @@ export default function AdminProjectLinks({
         {type === "invoice" && (
           <DateField id="link-due" label="Due (optional)" value={dueAt} onChange={setDueAt} />
         )}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <Button
-            variant="secondary"
+            variant="main"
             size="sm"
             onClick={addLink}
             disabled={!url.trim() || busy === "upload"}
@@ -346,8 +346,7 @@ export default function AdminProjectLinks({
           {(!linkOnly || busy === "upload") && (
             <UploadButton
               projectId={projectId}
-              variant="ghost"
-              size="sm"
+              variant="text"
               disabled={busy !== null}
               ready={() => !dueHalfTyped()}
               onStart={() => {

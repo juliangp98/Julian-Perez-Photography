@@ -1,91 +1,132 @@
 import Link from "next/link";
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
-// The site's buttons. With `href` it renders a link (an anchor when external);
-// without, a <button> that takes the usual button props plus `loading`, which
-// disables it and swaps in `loadingLabel`, and `pressed`, which makes it a
-// toggle (`aria-pressed`) drawn filled while on. Left undefined, a button is
-// no toggle and carries no `aria-pressed`. Variants and sizes live here only;
-// `icon` is a small square for a toolbar's icon, named by its aria-label.
+// The site's buttons, and the only place their looks and sizes live. A caller
+// always names the look, and its `className` only places the button (a margin,
+// a position, a shadow).
+//
+//   main     the one main action: a thin bronze outline that fills under the
+//            pointer
+//   send     a press that sends or pays: filled
+//   second   the quiet choice beside a main one: words over a fine line
+//   text     a small act on a row (Edit, Remove, Cancel, Copy)
+//   delete   a press that removes something for good: a red outline
+//   choice   one of several to pick or switch (a filter, a toggle, a starter
+//            question), and an icon on its own: filled while it's on
+//   photo    the second button over Home's photo, where bare words would be
+//            lost
+//
+//   md       44px tall
+//   sm       as tall and narrower, for a row or a small form
+//   icon     a 44px circle for an icon, named by its aria-label
+//   tool     a 32px circle, for the writing toolbar alone
+//   inline   no height or text size of its own: a `text` button inside a
+//            sentence
+//
+// With `href` it's a link (an anchor in a new tab when `external`) and takes
+// an anchor's props; without, a <button> that takes a button's, plus `loading`,
+// which disables it and swaps in `loadingLabel`, and `pressed`, which makes a
+// `choice` a toggle (`aria-pressed`). Left undefined, a button is no toggle and
+// carries no `aria-pressed`. `ground` puts the page's color behind an outline
+// that stands on a photo or floats over the page.
 
-export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "text";
-export type ButtonSize = "sm" | "md" | "lg" | "icon";
+export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "photo";
+export type ButtonSize = "md" | "sm" | "icon" | "tool" | "inline";
 
-const PILL = "inline-flex items-center justify-center gap-2 rounded-full font-medium transition disabled:opacity-50";
+const SHARED = "transition duration-250 disabled:pointer-events-none disabled:opacity-50";
+
+// A pill takes the width its words need and never more than its row, so a long
+// name inside wraps, and a short word beside a long name isn't squeezed.
+const PILL = `inline-flex shrink-0 max-w-full items-center justify-center gap-2 rounded-full font-normal tracking-[0.01em] wrap-anywhere ${SHARED}`;
 
 const SIZES: Record<ButtonSize, string> = {
-  sm: "px-4 py-1.5 text-xs",
-  md: "px-5 py-2.5 text-sm",
-  lg: "px-6 py-3",
-  icon: "h-8 w-8 shrink-0 text-sm",
+  md: "min-h-11 px-6 py-2 text-[15px]",
+  sm: "min-h-11 px-4.5 py-2 text-[15px]",
+  icon: "size-11 text-[15px]",
+  tool: "size-8 text-sm",
+  inline: "",
 };
 
-// A toggle's look follows its aria-pressed, so the two can't disagree.
-const PRESSED = "aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background";
+// Words with no edge, so a side padding would only push them out of line.
+const WORDS = `inline-flex min-h-11 shrink-0 max-w-full items-center gap-1 text-left text-[15px] wrap-anywhere ${SHARED}`;
+const INLINE = `inline text-left ${SHARED}`;
 
-const VARIANTS: Record<ButtonVariant, string> = {
-  primary: "bg-foreground text-background hover:opacity-90",
-  secondary: "border border-foreground hover:bg-foreground hover:text-background",
-  ghost: "border border-border hover:border-foreground",
-  danger: "border border-danger text-danger hover:bg-danger hover:text-white",
-  text: "",
+// What's on is read from the attribute a screen reader hears, so the two can't
+// disagree. `data-on` is the toolbar's Link, which looks on without being a
+// toggle.
+const ON =
+  "aria-pressed:border-send aria-pressed:bg-send aria-pressed:text-background aria-[current=page]:border-send aria-[current=page]:bg-send aria-[current=page]:text-background data-[on=true]:border-send";
+
+const LOOKS: Record<ButtonVariant, string> = {
+  main: "border border-accent text-center text-foreground hover:bg-accent hover:text-white",
+  send: "border border-send bg-send text-center text-background hover:border-accent hover:bg-accent hover:text-white",
+  second:
+    "text-foreground underline decoration-rule decoration-1 underline-offset-[7px] hover:text-accent-text hover:decoration-accent",
+  text: "text-muted underline decoration-rule underline-offset-4 hover:text-foreground",
+  delete: "border border-danger text-center text-danger hover:bg-danger hover:text-white",
+  choice: `border border-rule text-left text-foreground hover:border-accent ${ON}`,
+  photo: "border border-white text-center text-white hover:bg-white hover:text-foreground hover:text-shadow-none",
 };
 
-// A quiet inline action: small, muted, underlined on hover.
-const TEXT =
-  "inline-flex items-center gap-1 text-xs text-muted underline-offset-4 hover:text-foreground hover:underline transition disabled:opacity-50";
+const GROUND = "bg-background text-shadow-none";
 
-export function buttonClass(variant: ButtonVariant = "primary", size: ButtonSize = "md") {
-  return variant === "text" ? TEXT : `${PILL} ${SIZES[size]} ${VARIANTS[variant]}`;
+// The look alone, for a link that isn't a plain one (ComposeLink, the message
+// filters).
+export function buttonClass(variant: ButtonVariant, size: ButtonSize = "md") {
+  const shape =
+    variant === "second" || variant === "text" ? (size === "inline" ? INLINE : WORDS) : `${PILL} ${SIZES[size]}`;
+  return `${shape} ${LOOKS[variant]}`;
 }
 
+// The browser's own button inside a file box, drawn as `main`.
+export const FILE_BUTTON =
+  "block w-full text-sm text-muted file:mr-4 file:min-h-11 file:cursor-pointer file:rounded-full file:border file:border-accent file:bg-transparent file:px-4.5 file:text-[15px] file:text-foreground hover:file:bg-accent hover:file:text-white disabled:file:opacity-50";
+
 type Common = {
-  variant?: ButtonVariant;
+  variant: ButtonVariant;
   size?: ButtonSize;
+  ground?: boolean;
   className?: string;
   children: ReactNode;
 };
-type AsLink = Common & { href: string; external?: boolean };
+type AsLink = Common &
+  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "className" | "children" | "href" | "target" | "rel"> & {
+    href: string;
+    external?: boolean;
+  };
 type AsButton = Common &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children" | "aria-pressed"> & {
     href?: undefined;
+    ref?: Ref<HTMLButtonElement>;
     loading?: boolean;
     loadingLabel?: string;
     pressed?: boolean;
   };
 
-export default function Button(props: AsLink | AsButton) {
-  const { variant = "primary", size = "md", className = "", children } = props;
-  const cls = `${buttonClass(variant, size)} ${className}`.trim();
+export default function Button({
+  variant,
+  size = "md",
+  ground = false,
+  className = "",
+  children,
+  ...props
+}: AsLink | AsButton) {
+  const cls = [buttonClass(variant, size), ground && GROUND, className].filter(Boolean).join(" ");
 
   if (props.href !== undefined) {
-    return props.external ? (
-      <a href={props.href} target="_blank" rel="noreferrer" className={cls}>
+    const { external, ...rest } = props;
+    return external ? (
+      <a {...rest} target="_blank" rel="noreferrer" className={cls}>
         {children}
       </a>
     ) : (
-      <Link href={props.href} className={cls}>
+      <Link {...rest} className={cls}>
         {children}
       </Link>
     );
   }
 
-  const {
-    loading = false,
-    loadingLabel = "Working…",
-    pressed,
-    type = "button",
-    disabled,
-    variant: _v,
-    size: _s,
-    className: _c,
-    children: _ch,
-    ...rest
-  } = props;
-  void _v;
-  void _s;
-  void _c;
-  void _ch;
+  const { loading = false, loadingLabel = "Working…", pressed, type = "button", disabled, ...rest } = props;
   return (
     <button
       {...rest}
@@ -93,7 +134,7 @@ export default function Button(props: AsLink | AsButton) {
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       aria-pressed={pressed}
-      className={pressed === undefined ? cls : `${cls} ${PRESSED}`}
+      className={cls}
     >
       {loading ? loadingLabel : children}
     </button>

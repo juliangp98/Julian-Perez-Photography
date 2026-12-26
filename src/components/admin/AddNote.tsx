@@ -53,9 +53,10 @@ export default function AddNote({ projectId }: { projectId: string }) {
         }}
         className={inputClass}
       />
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Button
           type="submit"
+          variant="main"
           size="sm"
           disabled={!note.trim()}
           loading={state === "saving"}

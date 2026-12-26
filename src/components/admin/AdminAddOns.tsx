@@ -135,7 +135,6 @@ export default function AdminAddOns({
                 </span>
                 <Button
                   variant="text"
-                  className="whitespace-nowrap"
                   disabled={busy !== null}
                   loading={busy === a.id}
                   loadingLabel="Removing…"
@@ -177,7 +176,7 @@ export default function AdminAddOns({
         <div className="flex flex-wrap items-center gap-3">
           <Button
             type="submit"
-            variant="secondary"
+            variant="main"
             size="sm"
             disabled={busy !== null}
             loading={busy === "add"}

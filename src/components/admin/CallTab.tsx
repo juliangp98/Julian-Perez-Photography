@@ -5,6 +5,7 @@
 // project's header, above every tab (ThisDate).
 
 import Badge, { type BadgeTone } from "@/components/ui/Badge";
+import Label from "@/components/ui/Label";
 import Panel from "@/components/ui/Panel";
 import DiscoveryCall from "@/components/admin/DiscoveryCall";
 import ServiceCollections from "@/components/admin/ServiceCollections";
@@ -66,9 +67,7 @@ export default async function CallTab({
     <div className="mt-8 space-y-8">
       <Panel className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="text-xs uppercase tracking-[0.18em] text-muted">
-            {guide.family.label} call
-          </span>
+          <Label as="span">{guide.family.label} call</Label>
           {triage && triageCurrent && (
             <Badge tone={FIT_TONE[triage.result.fit]}>{triageVerdict(triage.result)}</Badge>
           )}

@@ -15,6 +15,7 @@ import "yet-another-react-lightbox/styles.css";
 import "yet-another-react-lightbox/plugins/counter.css";
 import FilmTile from "@/components/marketing/FilmTile";
 import ImageScrim from "@/components/ui/ImageScrim";
+import { goldLink } from "@/components/ui/tab-look";
 import { filmPicture, filmSlides, filmYear, type ShownFilm } from "@/lib/film-view";
 
 type Props = {
@@ -53,7 +54,7 @@ export default function FeaturedReel({
             className="object-cover transition duration-500 group-hover:scale-[1.02]"
           />
         ) : (
-          <div className="absolute inset-0 flex items-center justify-center text-muted text-xs uppercase tracking-[0.18em]">
+          <div className="absolute inset-0 flex items-center justify-center text-muted text-sm">
             Thumbnail unavailable
           </div>
         )}
@@ -72,16 +73,18 @@ export default function FeaturedReel({
             mobile-stack breakpoint kicks in. Padding + font ramps
             mirror the tile's own width breakpoints. Title is clamped
             to two lines so longer film names don't push the date row
-            below the play affordance. */}
+            below the play affordance, and the line under it is set
+            tight so that a second one still stops short of the play
+            button on a phone. */}
         <div className="absolute bottom-0 left-0 right-0 p-3 sm:p-4 lg:p-5 text-left text-white">
-          <div className="text-[9px] sm:text-[10px] uppercase tracking-[0.2em] text-white/85">
+          <div className="text-sm text-white/85">
             Featured film
           </div>
           <div className="mt-1 font-serif text-base sm:text-lg lg:text-xl leading-tight line-clamp-2">
             {video.title}
           </div>
           {(video.venue || video.date) && (
-            <div className="mt-1 text-[10px] sm:text-xs uppercase tracking-[0.16em] text-white/80 line-clamp-1">
+            <div className="mt-0.5 text-sm leading-tight text-white/80 line-clamp-1">
               {[video.venue, filmYear(video.date)]
                 .filter(Boolean)
                 .join(" · ")}
@@ -91,10 +94,10 @@ export default function FeaturedReel({
       </FilmTile>
 
       {portfolioSlug && (
-        <div className="mt-3 flex justify-end">
+        <div className="flex justify-end">
           <Link
             href={`/portfolio/${portfolioSlug}`}
-            className="text-xs uppercase tracking-[0.2em] text-accent hover:text-foreground"
+            className={goldLink}
           >
             View all {portfolioTitle?.toLowerCase() ?? "films"} →
           </Link>

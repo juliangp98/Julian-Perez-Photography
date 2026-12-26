@@ -309,22 +309,22 @@ export default function InquiryForm({
         </p>
         <Panel className="mt-6">
           <p className="text-sm font-medium">Want to chat first?</p>
-          <p className="mt-1 text-xs text-muted">
+          <p className="mt-1 text-sm text-muted">
             A quick discovery call is the easiest way to see if we&rsquo;re a
             good fit. No commitment, no pressure.
           </p>
-          <Button href={discoveryCall.url} external className="mt-3">
-            {discoveryCall.label}{" "}&rarr;
+          <Button href={discoveryCall.url} external variant="main" size="sm" className="mt-3">
+            {discoveryCall.label}&nbsp;&rarr;
           </Button>
         </Panel>
         <Panel className="mt-6">
           <p className="text-sm font-medium">Track your project</p>
-          <p className="mt-1 text-xs text-muted">
+          <p className="mt-1 text-sm text-muted">
             Sign in to your client portal anytime to check your status, add
             details, and find your documents. Use this same email. No
             password needed.
           </p>
-          <Button href="/portal" variant="secondary" className="mt-3">
+          <Button href="/portal" variant="second" className="mt-1">
             Open your portal &rarr;
           </Button>
         </Panel>
@@ -344,7 +344,7 @@ export default function InquiryForm({
         aria-hidden="true"
       />
 
-      <p className="text-xs text-muted">
+      <p className="text-sm text-muted">
         <span className="text-accent">*</span> Required
       </p>
 
@@ -398,6 +398,7 @@ export default function InquiryForm({
               {asked.line}{" "}
               <Button
                 variant="text"
+                size="inline"
                 aria-label={`Remove ${asked.name}`}
                 onClick={() => {
                   set("bundle")("");
@@ -486,7 +487,7 @@ export default function InquiryForm({
       <div>
         <Button
           type="submit"
-          size="lg"
+          variant="send"
           loading={status === "submitting"}
           loadingLabel="Sending…"
         >

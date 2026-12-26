@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import { inputClass, labelClass } from "@/components/ui/fields/Field";
 import {
   answerKey,
@@ -178,7 +179,7 @@ export default function DiscoveryCall({
             <h2 className="font-serif text-xl">For this client</h2>
             {canRun && (
               <Button
-                variant="secondary"
+                variant="main"
                 size="sm"
                 onClick={() => tailor.run({ projectId, kind: "call-guide" })}
                 loading={tailor.status === "loading"}
@@ -206,23 +207,23 @@ export default function DiscoveryCall({
                 Made {formatHumanDate(tailor.result!.at, { timeZone: STUDIO_TIME_ZONE, withTime: true })}
               </p>
               <div>
-                <div className="text-xs uppercase tracking-[0.18em] text-muted">At a glance</div>
+                <Label>At a glance</Label>
                 <p className="mt-1 text-sm leading-relaxed">{fitted.glance}</p>
               </div>
               <div>
-                <div className="text-xs uppercase tracking-[0.18em] text-muted">Your angle</div>
+                <Label>Your angle</Label>
                 <p className="mt-1 text-sm leading-relaxed">{fitted.angle}</p>
               </div>
               {fitted.internal && (
                 <Panel tone="danger" surface="background">
-                  <div className="text-xs uppercase tracking-[0.18em] text-danger">
+                  <Label tone="danger" className="font-medium">
                     Internal, don&rsquo;t read aloud
-                  </div>
+                  </Label>
                   <p className="mt-1 text-sm leading-relaxed">{fitted.internal}</p>
                 </Panel>
               )}
               <div className="space-y-3">
-                <div className="text-xs uppercase tracking-[0.18em] text-muted">Their questions</div>
+                <Label>Their questions</Label>
                 {fittedQuestions.map(([key, q]) => answerBox(key, q))}
               </div>
             </>
@@ -436,7 +437,7 @@ function CallSummaryPanel({
         <h2 className="font-serif text-xl">After the call</h2>
         {canRun && (
           <Button
-            variant="secondary"
+            variant="main"
             size="sm"
             onClick={summarize}
             loading={draft.status === "loading"}
@@ -487,7 +488,7 @@ function CallSummaryPanel({
 
       {suggested.length > 0 && (
         <div className="space-y-2">
-          <div className="text-xs uppercase tracking-[0.18em] text-muted">Suggested updates</div>
+          <Label>Suggested updates</Label>
           <ul className="space-y-2">
             {suggested.map((field) => (
               <li key={field} className="flex flex-wrap items-center gap-3 text-sm">
@@ -512,8 +513,9 @@ function CallSummaryPanel({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Button
+          variant="main"
           onClick={async () => {
             if (await save()) onSaved();
           }}

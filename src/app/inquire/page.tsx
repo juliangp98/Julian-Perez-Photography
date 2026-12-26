@@ -85,6 +85,7 @@ export default async function InquirePage({
               {
                 label: "Browse planning questionnaires →",
                 href: "/questionnaire",
+                variant: "second",
               },
             ]}
           />

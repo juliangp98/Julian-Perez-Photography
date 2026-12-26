@@ -9,6 +9,7 @@
 
 import Panel from "@/components/ui/Panel";
 import Button, { buttonClass } from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 import ComposeLink from "@/components/admin/ComposeLink";
 import StepSettled from "@/components/admin/StepSettled";
 import type { NextStep } from "@/lib/next-step";
@@ -21,7 +22,7 @@ export default function NextStepStrip({ projectId, step }: { projectId: string; 
     <section aria-label="Next step">
       <Panel tone="accent" className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <div className="text-xs uppercase tracking-[0.2em] text-muted">Next step</div>
+          <Label>Next step</Label>
           <p className="mt-1 font-medium">{step.title}</p>
           {step.detail && <p className="mt-1 text-sm text-muted">{step.detail}</p>}
         </div>
@@ -36,11 +37,13 @@ export default function NextStepStrip({ projectId, step }: { projectId: string; 
           />
           {action &&
             (action.href.includes("#compose") && onPage(action.href) ? (
-              <ComposeLink href={action.href} className={buttonClass("primary", "md")}>
+              <ComposeLink href={action.href} className={buttonClass("main")}>
                 {action.label}
               </ComposeLink>
             ) : (
-              <Button href={action.href}>{action.label}</Button>
+              <Button href={action.href} variant="main">
+                {action.label}
+              </Button>
             ))}
         </div>
       </Panel>

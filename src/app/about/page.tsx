@@ -121,7 +121,7 @@ export default async function AboutPage() {
           description="Tell me about your shoot and I'll be in touch. Or browse recent work first to get a feel for my style."
           actions={[
             { label: "Start an inquiry", href: "/inquire" },
-            { label: "See recent work", href: "/portfolio", variant: "secondary" },
+            { label: "See recent work", href: "/portfolio", variant: "second" },
           ]}
         />
       </div>

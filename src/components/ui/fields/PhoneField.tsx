@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import Field, { controlClass, describedBy } from "./Field";
+import { useTouched } from "./use-touched";
 import { formatPhone, isCompletePhone, tidyPhone } from "@/lib/field-format";
 
 // Phone input that masks a US number to "(703) 555-1234" as it's typed and
@@ -33,7 +34,7 @@ export default function PhoneField({
   placeholder?: string;
   autoComplete?: string;
 }) {
-  const [touched, setTouched] = useState(false);
+  const [touched, leave] = useTouched();
   const [edited, setEdited] = useState(false);
   const internalError =
     touched && value.trim() && !isCompletePhone(value)
@@ -42,7 +43,7 @@ export default function PhoneField({
   const shownError = error || internalError;
 
   function onLeave(typed: string) {
-    setTouched(true);
+    leave();
     const tidy = tidyPhone(typed);
     if (edited && tidy !== typed) onChange(tidy);
   }

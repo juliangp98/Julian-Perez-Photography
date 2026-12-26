@@ -97,7 +97,7 @@ export default function PortalMessageBox({
       <div className="flex flex-wrap items-center gap-4">
         <Button
           type="submit"
-          size="lg"
+          variant="send"
           disabled={!text.trim()}
           loading={state === "sending"}
           loadingLabel="Sending…"

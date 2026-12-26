@@ -9,6 +9,7 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import Button from "@/components/ui/Button";
 import ConciergeChat from "./ConciergeChat";
 import { chat, useChat } from "./concierge-store";
 
@@ -63,22 +64,22 @@ export default function ConciergeWidget({
           }}
           className="fixed z-50 bottom-[5.5rem] right-4 sm:right-6 flex flex-col w-[min(24rem,calc(100vw-2rem))] h-[55dvh] sm:h-[32rem] sm:max-h-[calc(100vh-9rem)] rounded-2xl border border-border bg-background shadow-2xl overflow-hidden"
         >
-          <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
             <div>
               <div className="font-medium text-sm">Ask the studio</div>
-              <div className="text-[11px] text-muted">
+              <div className="text-sm text-muted">
                 Services · pricing · booking
               </div>
             </div>
-            <button
+            <Button
               ref={minimizeRef}
-              type="button"
+              variant="choice"
+              size="icon"
               onClick={minimize}
               aria-label="Minimize chat"
-              className="shrink-0 h-8 w-8 inline-flex items-center justify-center rounded-full border border-border text-muted hover:text-foreground hover:border-foreground transition"
             >
               <span aria-hidden>−</span>
-            </button>
+            </Button>
           </div>
           <div className="flex-1 min-h-0">
             <ConciergeChat
@@ -90,9 +91,11 @@ export default function ConciergeWidget({
         </div>
       )}
 
-      <button
+      <Button
         ref={toggleRef}
-        type="button"
+        variant="choice"
+        size="sm"
+        ground
         onClick={() => {
           if (open) return minimize();
           opening.current = true;
@@ -100,7 +103,7 @@ export default function ConciergeWidget({
         }}
         aria-expanded={open}
         aria-label={unread ? "Open chat, new reply" : unanswered ? "Open chat, no answer yet" : "Open chat"}
-        className="fixed z-50 bottom-5 right-4 sm:right-6 inline-flex items-center gap-2 rounded-full bg-foreground text-background pl-4 pr-5 py-3 shadow-lg hover:opacity-90 transition"
+        className="fixed z-50 bottom-5 right-4 sm:right-6 shadow-md"
       >
         <svg
           aria-hidden
@@ -114,14 +117,14 @@ export default function ConciergeWidget({
         >
           <path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 0 1-.9-3.8A8.38 8.38 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z" />
         </svg>
-        <span className="text-sm font-medium">Ask</span>
+        Ask
         {(unread || unanswered) && (
           <span
             aria-hidden
             className="absolute -right-0.5 -top-0.5 h-3.5 w-3.5 rounded-full border-2 border-background bg-accent"
           />
         )}
-      </button>
+      </Button>
     </>
   );
 }

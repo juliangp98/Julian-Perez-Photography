@@ -25,6 +25,7 @@ import { useRouter } from "next/navigation";
 import { RailCard } from "@/components/ui/RailCard";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import type { SavedThreadSummary } from "@/lib/ai/thread-summary";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { useAiAction } from "./useAiAction";
@@ -65,7 +66,7 @@ function Section({ title, items }: { title: string; items: ReactNode[] }) {
   if (!items.length) return null;
   return (
     <div>
-      <h3 className="text-xs uppercase tracking-[0.18em] text-muted">{title}</h3>
+      <Label as="h3">{title}</Label>
       <ul className="mt-1.5 list-disc pl-5 text-sm space-y-1">
         {items.map((item, i) => (
           <li key={i}>{item}</li>
@@ -181,7 +182,7 @@ export default function ThreadSummary({
         {aiEnabled ? (
           <div className="flex flex-wrap items-center gap-3">
             <Button
-              variant="secondary"
+              variant="main"
               size="sm"
               onClick={() => summarize(!!shown)}
               loading={status === "loading"}

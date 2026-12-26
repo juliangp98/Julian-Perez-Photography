@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Label from "@/components/ui/Label";
 import { pressItems } from "@/lib/press-data";
 
 // "Featured in" strip — publication wordmarks linking to the interviews and
@@ -12,9 +13,7 @@ export default function PressStrip() {
   return (
     <section className="border-t border-border" aria-label="Press features">
       <div className="max-w-7xl mx-auto px-6 lg:px-10 py-14 text-center">
-        <div className="text-xs uppercase tracking-[0.2em] text-muted">
-          Featured in
-        </div>
+        <Label>Featured in</Label>
         <div className="mt-6 flex flex-wrap items-center justify-center gap-x-12 gap-y-8">
           {pressItems.map((p) => (
             <a
@@ -42,7 +41,7 @@ export default function PressStrip() {
                   {p.name}
                 </span>
               )}
-              <span className="mt-2 block text-xs text-muted transition group-hover:text-accent">
+              <span className="mt-2 block text-sm text-muted transition group-hover:text-accent">
                 {p.title} →
               </span>
             </a>

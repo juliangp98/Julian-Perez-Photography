@@ -44,10 +44,8 @@ export default function GlobalError({
         <main style={{ maxWidth: "520px", padding: "40px 24px", textAlign: "center" }}>
           <div
             style={{
-              fontSize: "11px",
-              letterSpacing: "0.2em",
-              textTransform: "uppercase",
-              color: "#8a6e4b",
+              fontSize: "14px",
+              color: "#7a6040",
             }}
           >
             Unexpected error
@@ -70,11 +68,13 @@ export default function GlobalError({
             onClick={reset}
             style={{
               marginTop: "32px",
-              padding: "10px 20px",
-              border: "1px solid #0e0e0e",
+              minHeight: "44px",
+              padding: "0 24px",
+              border: "1px solid #8a6e4b",
               borderRadius: "9999px",
               background: "transparent",
-              fontSize: "14px",
+              color: "#0e0e0e",
+              fontSize: "15px",
               cursor: "pointer",
             }}
           >

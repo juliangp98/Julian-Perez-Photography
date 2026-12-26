@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DayPicker } from "react-day-picker";
 import "react-day-picker/style.css";
 import Field, { controlClass, describedBy } from "./Field";
+import { useTouched } from "./use-touched";
 import { maskDate, displayToIso, isoToDisplay, isoFromDate } from "@/lib/field-format";
 
 // Date entry that types as `MM/DD/YYYY` (slashes typed by hand stay, digits
@@ -57,7 +58,7 @@ export default function DateField({
 }) {
   const [display, setDisplay] = useState(() => isoToDisplay(value));
   const [open, setOpen] = useState(false);
-  const [touched, setTouched] = useState(false);
+  const [touched, leave] = useTouched();
   const rootRef = useRef<HTMLDivElement>(null);
 
   // Re-sync the visible text when the ISO value changes from outside (prefill).
@@ -109,7 +110,7 @@ export default function DateField({
   function onLeave() {
     const iso = displayToIso(display);
     if (iso) setDisplay(isoToDisplay(iso));
-    setTouched(true);
+    leave();
   }
 
   function pick(date: Date | undefined) {
@@ -117,7 +118,7 @@ export default function DateField({
     const iso = isoFromDate(date);
     setDisplay(isoToDisplay(iso));
     onChange(iso);
-    setTouched(true);
+    leave();
     setOpen(false);
   }
 

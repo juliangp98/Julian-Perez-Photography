@@ -108,7 +108,7 @@ export default function AdminCollaborators({
                 </div>
                 <Button
                   variant="text"
-                  className="whitespace-nowrap"
+                  className="-my-2.5"
                   loading={busy === c.email}
                   loadingLabel="Removing…"
                   onClick={() =>
@@ -151,7 +151,7 @@ export default function AdminCollaborators({
           Email them a one-click sign-in link
         </label>
         <Button
-          variant="secondary"
+          variant="main"
           size="sm"
           onClick={add}
           disabled={!email.trim()}

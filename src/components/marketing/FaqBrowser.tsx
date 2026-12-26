@@ -5,6 +5,7 @@
 // by service as native <details> accordions.
 
 import { useMemo, useState } from "react";
+import Button from "@/components/ui/Button";
 import Select from "@/components/ui/fields/Select";
 import Link from "next/link";
 import type { FaqItem } from "@/lib/faq";
@@ -67,13 +68,6 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
     return [...map.entries()];
   }, [filtered]);
 
-  const chip = (active: boolean) =>
-    `text-sm rounded-full px-4 py-1.5 border transition ${
-      active
-        ? "border-foreground bg-foreground text-background"
-        : "border-border hover:border-foreground"
-    }`;
-
   return (
     <div>
       {/* Controls */}
@@ -97,32 +91,32 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
           aria-label="Filter by collection"
           className="flex flex-wrap gap-2"
         >
-          <button
-            type="button"
+          <Button
+            variant="choice"
+            size="sm"
+            pressed={umbrella === "all"}
             onClick={() => pickUmbrella("all")}
-            aria-pressed={umbrella === "all"}
-            className={chip(umbrella === "all")}
           >
             All
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="choice"
+            size="sm"
+            pressed={umbrella === "general"}
             onClick={() => pickUmbrella("general")}
-            aria-pressed={umbrella === "general"}
-            className={chip(umbrella === "general")}
           >
             General
-          </button>
+          </Button>
           {umbrellas.map((u) => (
-            <button
+            <Button
               key={u.id}
-              type="button"
+              variant="choice"
+              size="sm"
+              pressed={umbrella === u.id}
               onClick={() => pickUmbrella(u.id)}
-              aria-pressed={umbrella === u.id}
-              className={chip(umbrella === u.id)}
             >
               {u.title}
-            </button>
+            </Button>
           ))}
         </div>
 
@@ -184,7 +178,7 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
                     {faq.serviceSlug && (
                       <Link
                         href={`/services/${faq.serviceSlug}`}
-                        className="mt-3 inline-block text-sm text-accent hover:text-foreground underline underline-offset-4"
+                        className="mt-3 inline-block text-sm text-accent-text hover:text-foreground underline underline-offset-4"
                       >
                         View {faq.serviceTitle}{" "}details &amp; pricing →
                       </Link>

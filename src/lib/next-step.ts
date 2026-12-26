@@ -1104,8 +1104,18 @@ export function questionnaireOutstanding(
 export type ClientStep = {
   title: string;
   detail?: string;
-  action?: { label: string; href: string; external?: boolean };
-  secondary?: { label: string; href: string; external?: boolean };
+  action?: ClientAction;
+  secondary?: ClientAction;
+};
+
+// `pays` marks a press that opens an invoice, so the page never guesses it from
+// the words: "now" stands filled, and "with-contract" is the quiet one beside a
+// contract still to sign.
+export type ClientAction = {
+  label: string;
+  href: string;
+  external?: boolean;
+  pays?: "now" | "with-contract";
 };
 
 export type ClientStepProject = {
@@ -1177,6 +1187,8 @@ function reservation(r: {
 }): ClientStep {
   const { contract, retainer } = r;
   const open = (label: string, href?: string) => (href ? { label, href, external: true } : undefined);
+  const pay = (pays: ClientAction["pays"]): ClientAction | undefined =>
+    retainer?.href ? { label: "Pay the retainer", href: retainer.href, external: true, pays } : undefined;
   const due = dueSentence("The retainer", retainer?.dueAt, r.today);
   if (!contract) {
     // The invoice can come before the contract.
@@ -1185,7 +1197,7 @@ function reservation(r: {
       return {
         title: "Your contract is on its way",
         detail: [due, r.paymentLine].filter(Boolean).join(" ") || undefined,
-        secondary: open("Pay the retainer", retainer.href),
+        secondary: pay("now"),
       };
     }
     return { title: "Your contract is on its way", detail: "It comes with the invoice for the retainer." };
@@ -1214,7 +1226,7 @@ function reservation(r: {
       .filter(Boolean)
       .join(" "),
     action: open("Sign the contract", contract),
-    secondary: open("Pay the retainer", retainer.href),
+    secondary: pay("with-contract"),
   };
 }
 
@@ -1232,7 +1244,8 @@ export function clientNextStep(p: ClientStepProject, ctx: ClientStepContext): Cl
   // When an invoice is due, as the owner's step words it.
   const dueLine = (what: string, dueAt?: string) => dueSentence(what, dueAt, today);
   const invoice = openInvoice(p, today);
-  const invoiceLink = link("Pay the invoice", invoice?.url);
+  const toPay = link("Pay the invoice", invoice?.url);
+  const invoiceLink: ClientAction | undefined = toPay && { ...toPay, pays: "now" };
   const shoot = eventDay(p.eventDate);
   // What the project hands over: Julian's links to them, the newest of each,
   // and their buttons. The gallery sign-in is for a gallery whose link isn't on
@@ -1612,6 +1625,6 @@ export function clientPaymentsStep(
   return {
     title: due && (next.dueAt ?? "") < today ? "A payment is overdue" : "Your next payment",
     detail: [due ?? `${what} is ready to pay.`, paymentLine].filter(Boolean).join(" "),
-    action: { label: "Pay the invoice", href: next.url, external: true },
+    action: { label: "Pay the invoice", href: next.url, external: true, pays: "now" },
   };
 }

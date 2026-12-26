@@ -58,7 +58,7 @@ function InlineImage({ value }: PortableTextTypeComponentProps<InlineImageValue>
         className="w-full h-auto rounded-lg"
       />
       {value.alt && (
-        <figcaption className="mt-3 text-xs text-muted text-center">
+        <figcaption className="mt-3 text-sm text-muted text-center">
           {value.alt}
         </figcaption>
       )}
