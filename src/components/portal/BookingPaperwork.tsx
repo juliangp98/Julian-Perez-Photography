@@ -9,13 +9,12 @@
 // "View as client" (`preview`) draws the same. Server-rendered.
 
 import { LinkRow, LINK_ROWS, NextStepCard } from "@/components/portal/ProjectSections";
+import Label from "@/components/ui/Label";
 import { Detail } from "@/components/ui/RailCard";
 import type { Paperwork } from "@/lib/portal-view";
 
 // Its heading, which the page's list to jump to reads too.
 export const PAPERWORK_TITLE = "Contract and payments";
-
-const PART = "text-xs uppercase tracking-[0.18em] text-muted";
 
 export default function BookingPaperwork({ paperwork, preview }: { paperwork: Paperwork; preview: boolean }) {
   const { next, packageName, total, credit, payingBy, contractHref, payments, perSession, paymentLine } = paperwork;
@@ -37,7 +36,7 @@ export default function BookingPaperwork({ paperwork, preview }: { paperwork: Pa
         )}
         {contractHref && (
           <div>
-            <h3 className={PART}>Contract</h3>
+            <Label as="h3">Contract</Label>
             <ul className={LINK_ROWS}>
               <LinkRow href={contractHref} label="Your contract" />
             </ul>
@@ -45,7 +44,7 @@ export default function BookingPaperwork({ paperwork, preview }: { paperwork: Pa
         )}
         {(payments.length > 0 || perSession) && (
           <div>
-            <h3 className={PART}>Payments</h3>
+            <Label as="h3">Payments</Label>
             {payments.length > 0 && (
               <ul className={LINK_ROWS}>
                 {payments.map((p) => (

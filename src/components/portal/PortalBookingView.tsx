@@ -24,6 +24,7 @@
 import MessageThread from "@/components/messages/MessageThread";
 import BookingPaperwork, { PAPERWORK_TITLE } from "@/components/portal/BookingPaperwork";
 import ProjectSections, { MessagesSection, ViewerBanner } from "@/components/portal/ProjectSections";
+import Badge from "@/components/ui/Badge";
 import { shownLabel } from "@/lib/client-status";
 import { formatEventDate } from "@/lib/field-format";
 import type { BookingViewProps } from "@/lib/portal-view";
@@ -94,9 +95,7 @@ export default function PortalBookingView({
                 <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
                   <span>{formatEventDate(s.record.eventDate) || "Date to be set"}</span>
                   {includedIn && <span>Included in {includedIn}</span>}
-                  <span className="inline-block rounded-full bg-accent/10 px-3 py-1 text-xs uppercase tracking-[0.18em] text-accent">
-                    {shownLabel(s.stage, s.record.status)}
-                  </span>
+                  <Badge tone="gold">{shownLabel(s.stage, s.record.status)}</Badge>
                 </div>
               </div>
               <ProjectSections

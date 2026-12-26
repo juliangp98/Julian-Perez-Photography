@@ -29,6 +29,7 @@ import { getQuestionnaire } from "@/lib/questionnaires";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 // Slugs come from Studio, or from the code where src/lib/content.ts gives its
 // own. A deploy made while Studio can't be read stops at the pages themselves.
 export async function generateStaticParams() {
@@ -67,7 +68,7 @@ function soleAmount(price: string): string | undefined {
 // page can hold several.
 function AskAboutBundle({ bundle, service }: { bundle: Bundle; service: string }) {
   return (
-    <Button href={bundleInquiryHref(bundle, service)} variant="secondary">
+    <Button href={bundleInquiryHref(bundle, service)} variant="main">
       <span aria-hidden>Ask about this bundle</span>
       <span className="sr-only">{`Ask about this bundle: ${bundle.name}`}</span>
     </Button>
@@ -174,9 +175,7 @@ export default async function ServiceCategoryPage({
         back={{ label: "All services", href: "/services" }}
       />
       <div className="mt-6 max-w-3xl">
-        <div className="text-xs uppercase tracking-[0.2em] text-accent">
-          {s.tagline}
-        </div>
+        <Label tone="gold">{s.tagline}</Label>
         <h1 className="mt-3 font-serif text-5xl">{s.title}</h1>
         <p className="mt-5 text-lg text-muted">{s.description}</p>
       </div>
@@ -353,37 +352,31 @@ export default async function ServiceCategoryPage({
       <div className="mt-16 max-w-3xl p-8 border border-accent rounded-lg bg-white">
         {questionnaire ? (
           <>
-            <div className="text-xs uppercase tracking-[0.2em] text-accent">
-              Booked or seriously considering?
-            </div>
+            <Label tone="gold">Booked or seriously considering?</Label>
             <h2 className="mt-2 font-serif text-2xl">{questionnaire.title}</h2>
             <p className="mt-2 text-sm text-muted">
               ~{questionnaire.estimatedMinutes} min · autosaves in your browser
             </p>
-            <Button href={`/questionnaire/${s.slug}`} className="mt-4">
+            <Button href={`/questionnaire/${s.slug}`} variant="second" className="mt-2">
               Start the questionnaire →
             </Button>
             <div className="mt-8 pt-8 border-t border-border">
-              <div className="text-xs uppercase tracking-[0.2em] text-muted">
-                Or explore another way
-              </div>
+              <Label>Or explore another way</Label>
             </div>
           </>
         ) : (
-          <div className="text-xs uppercase tracking-[0.2em] text-muted">
-            Next steps
-          </div>
+          <Label>Next steps</Label>
         )}
-        <div className="mt-4 flex gap-3 flex-wrap">
+        <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
+          <Button href={`/inquire?service=${s.slug}`} variant="main">
+            Inquire
+          </Button>
           {portfolio && (
-            <Button href={`/portfolio/${s.slug}`} variant="secondary">
+            <Button href={`/portfolio/${s.slug}`} variant="second">
               View portfolio
             </Button>
           )}
-          <Button href={`/inquire?service=${s.slug}`} variant="secondary">
-            Inquire
-          </Button>
-          <Button href={settings.calls.discoveryCall.url} external variant="secondary">
+          <Button href={settings.calls.discoveryCall.url} external variant="second">
             Schedule a discovery call
           </Button>
         </div>

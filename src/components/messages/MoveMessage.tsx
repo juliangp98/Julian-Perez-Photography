@@ -164,8 +164,8 @@ export default function MoveMessage({
                 />
               </div>
               <Button
+                variant="main"
                 size="sm"
-                variant="secondary"
                 onClick={move}
                 disabled={!to || busy !== null}
                 loading={busy === "move"}
@@ -181,7 +181,7 @@ export default function MoveMessage({
           )}
         </div>
       )}
-      <FormStatus state={error ? "error" : "idle"} error={error} className="text-xs" />
+      <FormStatus state={error ? "error" : "idle"} error={error} />
     </div>
   );
 }

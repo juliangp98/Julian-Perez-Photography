@@ -45,22 +45,3 @@ export async function openUnfolded(page: Page, path: string) {
   expect(res?.status(), path).toBe(path === NOT_A_PAGE ? 404 : 200);
   await page.evaluate(() => document.querySelectorAll("details").forEach((fold) => (fold.open = true)));
 }
-
-// The menu on a phone: its button, and the groups in it once it's open.
-export function phoneMenu(page: Page) {
-  const header = page.getByRole("banner");
-  return {
-    header,
-    toggle: header.getByRole("button", { name: "Toggle menu", exact: true }),
-    groups: header.locator("details"),
-  };
-}
-
-// Opens it. A press before the page runs its scripts does nothing.
-export async function openPhoneMenu(page: Page) {
-  const { toggle } = phoneMenu(page);
-  await expect(async () => {
-    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-expanded", "true", { timeout: 1_000 });
-  }).toPass();
-}

@@ -96,7 +96,7 @@ export default function PortalLoginForm({
       />
       <Button
         type="submit"
-        size="lg"
+        variant="send"
         loading={status === "sending"}
         loadingLabel="Sending…"
       >

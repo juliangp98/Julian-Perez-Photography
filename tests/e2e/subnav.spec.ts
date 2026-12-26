@@ -1,7 +1,11 @@
 import { test, expect } from "@playwright/test";
+import { expectTall } from "./support/looks";
+import { expectFitsScreen } from "./support/page-width";
+import { PHONE } from "./support/phone";
 
 // Tab-style section sub-nav above the page title across the public page groups,
-// with the active tab marked `aria-current="page"` (gold in the UI).
+// with the active tab marked `aria-current="page"`: dark words over a bronze
+// line, so it doesn't differ by color alone.
 
 test("subnav: Portfolio/Services index marks the active tab", async ({
   page,
@@ -39,7 +43,7 @@ test("subnav: category detail pages scope their tabs to that category, with a wa
     svcNav.getByRole("link", { name: "Weddings portfolio" }),
   ).toHaveAttribute("href", "/portfolio/weddings");
   await expect(
-    page.getByRole("link", { name: "All services" }),
+    page.getByRole("link", { name: "All services", exact: true }),
   ).toHaveAttribute("href", "/services");
 
   // The portfolio side mirrors it: portfolio active, pricing links across, and
@@ -53,7 +57,7 @@ test("subnav: category detail pages scope their tabs to that category, with a wa
     pfNav.getByRole("link", { name: "Wedding Films pricing" }),
   ).toHaveAttribute("href", "/services/wedding-films");
   await expect(
-    page.getByRole("link", { name: "All portfolios" }),
+    page.getByRole("link", { name: "All portfolios", exact: true }),
   ).toHaveAttribute("href", "/portfolio");
 });
 
@@ -131,4 +135,44 @@ test("subnav: the client surfaces share a Portal/Galleries bar (no Plan)", async
   await expect(
     nav.getByRole("link", { name: "Plan your session" }),
   ).toHaveCount(0);
+});
+
+test("subnav: on a phone the tabs are tall enough to press, the open one stands over a line, and long ones wrap", async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  const tabs = page.getByRole("navigation", { name: "Section" }).getByRole("link");
+
+  // The booking funnel's four fit one row.
+  await page.goto("/inquire");
+  await expect(tabs).toHaveCount(4);
+  const tops = new Set<number>();
+  for (const tab of await tabs.all()) {
+    await expectTall(tab);
+    tops.add(Math.round((await tab.boundingBox())!.y));
+  }
+  expect([...tops]).toHaveLength(1);
+  const lines = await tabs.evaluateAll((links) =>
+    links
+      .filter((a) => {
+        const { borderBottomWidth, borderBottomColor } = getComputedStyle(a);
+        return parseFloat(borderBottomWidth) > 0 && borderBottomColor !== "rgba(0, 0, 0, 0)";
+      })
+      .map((a) => a.textContent),
+  );
+  expect(lines).toEqual(["Inquire"]);
+
+  // The longest names, at two phones' widths: both tabs are on the screen, and
+  // the page doesn't slide.
+  await page.goto("/services/corporate-community-events");
+  await expect(tabs).toHaveCount(2);
+  for (const width of [PHONE.width, 320]) {
+    await page.setViewportSize({ ...PHONE, width });
+    await expectFitsScreen(page);
+    for (const tab of await tabs.all()) {
+      const { x, width: wide } = (await tab.boundingBox())!;
+      expect(x, `${width}px`).toBeGreaterThanOrEqual(0);
+      expect(x + wide, `${width}px`).toBeLessThanOrEqual(width);
+    }
+  }
 });

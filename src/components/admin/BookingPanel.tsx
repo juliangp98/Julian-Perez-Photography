@@ -138,14 +138,14 @@ function NotesForm({
           aria-describedby={helpId("booking-notes")}
           className={inputClass}
         />
-        <p id={helpId("booking-notes")} className="mt-1.5 text-xs text-muted">
+        <p id={helpId("booking-notes")} className="mt-1.5 text-sm text-muted">
           Only you see these.
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="submit"
-          variant="secondary"
+          variant="main"
           size="sm"
           disabled={!form.dirty}
           loading={busy}
@@ -342,6 +342,7 @@ export default function BookingPanel({
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 type="submit"
+                variant="main"
                 size="sm"
                 disabled={!newName.trim()}
                 loading={busy === "create"}
@@ -391,7 +392,7 @@ export default function BookingPanel({
           <div className="flex flex-wrap items-center gap-3">
             <Button
               type="submit"
-              variant="secondary"
+              variant="main"
               size="sm"
               disabled={!label.trim()}
               loading={busy === "name"}
@@ -506,7 +507,7 @@ export default function BookingPanel({
                 <div className="flex flex-wrap items-center gap-3">
                   <Button
                     type="submit"
-                    variant="secondary"
+                    variant="main"
                     size="sm"
                     disabled={!picked.length}
                     loading={busy === "link"}
@@ -548,7 +549,7 @@ export default function BookingPanel({
                 <div className="flex flex-wrap items-center gap-3">
                   <Button
                     type="submit"
-                    variant="secondary"
+                    variant="main"
                     size="sm"
                     disabled={!other}
                     loading={busy === "merge"}

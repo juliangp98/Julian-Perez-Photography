@@ -3,6 +3,7 @@ import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newProject as createProject, patchProject, readProject, type NewProjectOptions } from "./support/test-store";
 import { uniqueFile } from "./support/blob";
+import { looksIn } from "./support/looks";
 import { editor, richLinks } from "./support/rich-text";
 import { fileHref, projectUploadFolder } from "../../src/lib/uploads";
 
@@ -576,6 +577,10 @@ test("portal: the client sees their links, the invoice's due date and how they'r
   const next = page.getByRole("region", { name: "Your next step" });
   await expect(next.getByRole("link", { name: "View your gallery" })).toHaveAttribute("href", link("gallery"));
   await expect(next.getByRole("link", { name: "Pay the invoice" })).toHaveAttribute("href", link("retainer"));
+  expect(await looksIn(next)).toEqual([
+    ["View your gallery", "outlined"],
+    ["Pay the invoice", "filled"],
+  ]);
   const invoice = page.getByRole("link", { name: /Retainer invoice/ });
   await expect(invoice).toHaveAttribute("href", link("retainer"));
   await expect(invoice).toContainText("Due June 1, 2027");

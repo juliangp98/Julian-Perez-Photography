@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { PHONE } from "./phone";
 
 // The before and after pictures (npm run pictures): the pages they cover, and
@@ -143,16 +143,28 @@ async function loadEverything(page: Page) {
   });
 }
 
-// Takes the page as it is, full length, into
-// .pictures/<set>/<area>/<name>-<size>.png.
-export async function takePicture(page: Page, area: string, name: string, size: PictureSize) {
+// Takes the page as it is, into .pictures/<set>/<area>/<name>-<size>.png: full
+// length, or from `from` down and no taller than `tallest`.
+export async function takePicture(
+  page: Page,
+  area: string,
+  name: string,
+  size: PictureSize,
+  { from, tallest = Infinity }: { from?: Locator; tallest?: number } = {},
+) {
   const set = pictureSet();
   if (!set) throw new Error("PICTURES names no set of pictures.");
   await loadEverything(page);
   await coverWhatChanges(page);
+  // The page is at its top here, so what's on it is where the picture has it.
+  const top = Math.floor((await from?.boundingBox())?.y ?? 0);
+  const left = (await page.evaluate(() => document.documentElement.scrollHeight)) - top;
   await page.screenshot({
     path: join(ROOT, ".pictures", set, area, `${name}-${size}.png`),
     fullPage: true,
+    ...((top > 0 || left > tallest) && {
+      clip: { x: 0, y: top, width: PICTURE_SIZES[size].width, height: Math.min(left, tallest) },
+    }),
     animations: "disabled",
     caret: "hide",
     scale: "css",

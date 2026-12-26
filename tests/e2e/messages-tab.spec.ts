@@ -10,6 +10,7 @@ import {
   seedBookingSummary,
   takeOut,
 } from "./support/bookings";
+import { expectLook } from "./support/looks";
 import { PHONE } from "./support/phone";
 import {
   addMessage,
@@ -96,7 +97,7 @@ const details = (row: Locator) => row.locator("details");
 // the body starts (shown only while the row is closed).
 const lineOne = (row: Locator) => row.locator("summary > span > span").first();
 const lineTwo = (row: Locator) => row.locator("summary > span > span").nth(1);
-const badge = (row: Locator) => row.locator("summary .rounded-full");
+const badge = (row: Locator) => row.locator("summary [data-badge]");
 const replyButton = (row: Locator) => opened(row).getByRole("button", { name: "Reply", exact: true });
 // The same Reply on a booking's session whose answer goes from another one.
 const replyLink = (row: Locator) => opened(row).getByRole("link", { name: "Reply", exact: true });
@@ -1155,6 +1156,9 @@ test.describe("with the test store", () => {
         await expect(filters(page).getByRole("link", { name: show.link, exact: true })).toHaveAttribute("aria-current", "page");
         await expect.poll(() => drawn(page, tags), show.key || "all").toEqual(show.rows);
       }
+      // The one showing is filled, and the others aren't.
+      await expectLook(filters(page).getByRole("link", { name: "Needs attention (2)", exact: true }), "filled");
+      await expectLook(filters(page).getByRole("link", { name: "All", exact: true }), "faint");
       // Each link keeps the tab and sets the filter; All drops it.
       await expect(filters(page).getByRole("link", { name: "From the client (2)", exact: true })).toHaveAttribute(
         "href",

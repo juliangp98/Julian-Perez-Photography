@@ -180,7 +180,7 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="submit"
-          variant="secondary"
+          variant="main"
           size="sm"
           disabled={!form.dirty || !url.trim() || !!busy}
           loading={busy === "save"}
@@ -296,7 +296,7 @@ function AddPayment({ booking, hasRetainer }: { booking: Named; hasRetainer: boo
         amountError={tried ? amount.error : undefined}
       />
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="secondary" size="sm" loading={busy === "add"} loadingLabel="Adding…">
+        <Button type="submit" variant="main" size="sm" loading={busy === "add"} loadingLabel="Adding…">
           Add payment
         </Button>
         {line()}
@@ -388,8 +388,8 @@ function EditPayment({
         value={fields.paid}
         onChange={(paid) => form.set({ paid })}
       />
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" variant="secondary" size="sm" disabled={!form.dirty} loading={busy} loadingLabel="Saving…">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+        <Button type="submit" variant="main" size="sm" disabled={!form.dirty} loading={busy} loadingLabel="Saving…">
           Save payment
         </Button>
         <Button variant="text" onClick={cancel}>
@@ -477,7 +477,7 @@ function Payments({ booking, money, welcomeNext }: { booking: Named; money: Mone
                   "No link yet"
                 )}
               </div>
-              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+              <div className="flex flex-wrap gap-x-5 gap-y-1">
                 <Button variant="text" disabled={!!busy} onClick={() => togglePaid(p)}>
                   {p.paidAt ? "Mark unpaid" : "Mark paid"}
                   <span className="sr-only"> {names[i]}</span>
@@ -587,7 +587,7 @@ function Plan({ booking, money, packages }: { booking: Named; money: Money; pack
           }
         />
         {packages.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
             {packages.map((name) => (
               <Button key={name} variant="text" onClick={() => form.set({ package: name })}>
                 Use {name}
@@ -625,7 +625,7 @@ function Plan({ booking, money, packages }: { booking: Named; money: Money; pack
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="submit"
-          variant="secondary"
+          variant="main"
           size="sm"
           disabled={!form.dirty}
           loading={busy === "save"}
@@ -682,7 +682,7 @@ function Method({ booking, method, methods }: { booking: Named; method: string; 
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="submit"
-          variant="secondary"
+          variant="main"
           size="sm"
           disabled={methods.every((m) => m === value)}
           loading={busy === "save"}
@@ -737,7 +737,7 @@ function OnTheSessions({ booking, papers, hasRetainer }: { booking: Named; paper
                 <p className="mt-1 text-muted">A stored PDF stays on its session.</p>
               ) : (
                 p.id && (
-                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                  <div className="flex flex-wrap gap-x-5 gap-y-1">
                     {p.type === "contract" ? (
                       <Button variant="text" disabled={!!busy} onClick={() => move(p, "contract")}>
                         Move to the booking{named}

@@ -103,6 +103,7 @@ import StatusControl from "@/components/admin/StatusControl";
 import ThisDate from "@/components/admin/ThisDate";
 import StageTracker from "@/components/ui/StageTracker";
 import CopyField from "@/components/ui/CopyField";
+import BackLink from "@/components/ui/BackLink";
 import Button, { buttonClass } from "@/components/ui/Button";
 import { RailCard, Detail } from "@/components/ui/RailCard";
 import Panel from "@/components/ui/Panel";
@@ -704,12 +705,9 @@ export default async function AdminProjectDetailPage({
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
       <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
-      <Link
-        href="/admin/projects"
-        className="mt-6 inline-block text-xs uppercase tracking-[0.2em] text-muted hover:text-foreground"
-      >
-        ← All projects
-      </Link>
+      <BackLink href="/admin/projects" className="mt-2">
+        All projects
+      </BackLink>
 
       {!record || !next ? (
         <div className="mt-8 p-8 border border-dashed border-border rounded-lg text-muted">
@@ -761,11 +759,11 @@ export default async function AdminProjectDetailPage({
                 state={standing ? followUpState(standing, today) : undefined}
                 today={today}
               />
-              <div className="flex flex-wrap gap-3">
-                <ComposeLink href={`${page}?tab=messages#compose`} className={buttonClass("ghost", "sm")}>
+              <div className="flex flex-wrap gap-x-5 gap-y-1">
+                <ComposeLink href={`${page}?tab=messages#compose`} className={buttonClass("main", "sm")}>
                   Write email
                 </ComposeLink>
-                <Button href={view ? `${page}/client#session-${record.id}` : `${page}/client`} variant="ghost" size="sm">
+                <Button href={view ? `${page}/client#session-${record.id}` : `${page}/client`} variant="text">
                   View as client
                 </Button>
               </div>

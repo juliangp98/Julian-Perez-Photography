@@ -220,7 +220,7 @@ export default function AddSessionForm({
         required
       />
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" size="sm" loading={busy} loadingLabel="Adding…">
+        <Button type="submit" variant="main" size="sm" loading={busy} loadingLabel="Adding…">
           Add a session
         </Button>
         <FormStatus state={state} ok={line} error={line} />

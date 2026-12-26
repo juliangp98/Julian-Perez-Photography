@@ -26,7 +26,7 @@ plain("every page is pictured, or listed with the reason it isn't", () => {
   expect(appRoutes().sort(), "tests/e2e/support/pictures.ts lists each page once").toEqual(listed.sort());
 });
 
-type Shot = { route: string; area: "portal" | "hub"; name: string; path: string; ready?: "compose" };
+type Shot = { route: string; area: "portal" | "hub"; name: string; path: string; ready?: "compose"; from?: RegExp; tallest?: number };
 
 test.describe("signed in", () => {
   test.skip(!pictureSet(), "pictures are taken only when PICTURES names a set (npm run pictures)");
@@ -37,12 +37,16 @@ test.describe("signed in", () => {
     expect(hasTestStore, "the hub's and portal's pictures need the test store's keys in .env.test").toBe(true);
     test.setTimeout(20 * 60_000);
 
+    // Days nobody else in the test store is likely to have, over a year out:
+    // a project page names every other booking on its date.
+    const far = 400 + (Math.floor(Date.now() / 1_000) % 1_500);
+    const on = (days: number) => shiftDay(studioToday(), { days });
     // A booked engagement and wedding in one booking, a project on its own,
     // and a second photographer on it.
     const booking = await engagementAndWedding(adminRequest, "pictures", {
       label: "Avery and Jordan",
-      engagement: { status: "booked" },
-      wedding: { status: "booked", guest_count: 120, locations: [{ label: "Stone Barn", address: "1 Farm Rd" }] },
+      engagement: { status: "booked", event_date: on(far - 100) },
+      wedding: { status: "booked", event_date: on(far), guest_count: 120, locations: [{ label: "Stone Barn", address: "1 Farm Rd" }] },
     });
     const { wedding } = booking;
     await bookingMoney(booking.id, {
@@ -62,7 +66,7 @@ test.describe("signed in", () => {
     const single = await newProject(adminRequest, "pictures family", { email: wedding.email, serviceType: "family" });
     await patchProject(single.id, {
       status: "proposal-sent",
-      event_date: shiftDay(studioToday(), { days: 60 }),
+      event_date: on(far - 200),
       documents: [
         { id: "pr", type: "proposal", label: "Your proposal", url: "https://links.example.com/proposal", uploadedBy: "julian" },
       ],
@@ -80,7 +84,17 @@ test.describe("signed in", () => {
 
     const project = `/admin/projects/${wedding.id}`;
     const hub: Shot[] = [
-      { route: "/admin/projects", area: "hub", name: "projects", path: "/admin/projects" },
+      // Today and the board list every project in the test store, so the top of
+      // the page, then the board with this run's own.
+      { route: "/admin/projects", area: "hub", name: "projects", path: "/admin/projects", tallest: 3_000 },
+      {
+        route: "/admin/projects",
+        area: "hub",
+        name: "projects-found",
+        path: `/admin/projects?q=${encodeURIComponent(wedding.email)}`,
+        from: /^(Leads|Booked)\b.*\(\d+\)$/,
+        tallest: 3_000,
+      },
       ...PROJECT_TABS.map((t): Shot => ({
         route: "/admin/projects/[id]",
         area: "hub",
@@ -123,7 +137,8 @@ test.describe("signed in", () => {
             // A redirect would file another page under this one's name.
             expect(onRoute(shot.route, new URL(page.url()).pathname), `${shot.path} went to ${page.url()}`).toBe(true);
             if (shot.ready === "compose") await openComposeBar(page);
-            await takePicture(page, shot.area, shot.name, size);
+            const from = shot.from && page.getByRole("heading", { level: 2, name: shot.from }).first();
+            await takePicture(page, shot.area, shot.name, size, { from, tallest: shot.tallest });
             taken.add(shot.route);
           } catch (err) {
             // The other pages are still taken; this one reads as missing.

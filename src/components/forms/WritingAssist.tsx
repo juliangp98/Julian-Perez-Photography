@@ -12,7 +12,7 @@
 import { useRef, useState } from "react";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
-import { inputClass } from "@/components/ui/fields/Field";
+import { inputClass, labelClass } from "@/components/ui/fields/Field";
 import { postJson } from "@/lib/post-json";
 
 export type AssistContext = {
@@ -124,8 +124,8 @@ export default function WritingAssist({
 
   if (!open) {
     return (
-      <div className="mt-2">
-        <Button variant="secondary" size="sm" onClick={openPanel}>
+      <div>
+        <Button variant="text" onClick={openPanel}>
           Help me write this
         </Button>
       </div>
@@ -137,7 +137,7 @@ export default function WritingAssist({
       <div>
         <label
           htmlFor={`${id}-assist-notes`}
-          className="block text-xs font-medium uppercase tracking-[0.15em] text-muted mb-1.5"
+          className={labelClass}
         >
           Your rough notes
         </label>
@@ -152,9 +152,9 @@ export default function WritingAssist({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Button
-          variant="secondary"
+          variant={drafted ? "second" : "main"}
           size="sm"
           onClick={runDraft}
           loading={status === "drafting"}
@@ -172,7 +172,7 @@ export default function WritingAssist({
         <div className="space-y-2 border-t border-accent/20 pt-3">
           <label
             htmlFor={`${id}-assist-draft`}
-            className="block text-xs font-medium uppercase tracking-[0.15em] text-muted"
+            className={labelClass}
           >
             Suggested draft: edit it, then use it
           </label>
@@ -184,11 +184,11 @@ export default function WritingAssist({
             className={inputClass}
           />
           {tip && (
-            <p className="text-xs text-muted">
-              <span className="text-accent">Tip:</span> {tip}
+            <p className="text-sm text-muted">
+              <span className="text-accent-text">Tip:</span> {tip}
             </p>
           )}
-          <Button size="sm" onClick={applyDraft}>
+          <Button variant="main" size="sm" onClick={applyDraft}>
             Use this
           </Button>
         </div>

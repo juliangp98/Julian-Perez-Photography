@@ -19,6 +19,7 @@
 // (src/lib/deliveries.ts) or has one on it.
 
 import Link from "next/link";
+import Label from "@/components/ui/Label";
 import Panel from "@/components/ui/Panel";
 import HeldAnswers, { type HeldSet } from "@/components/admin/HeldAnswers";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
@@ -145,7 +146,7 @@ export default function ProjectOverview({
         <dl className="mt-4 space-y-3">
           {SUMMARY_PARTS.filter((p) => summary[p.key]?.trim()).map((p) => (
             <div key={p.key}>
-              <dt className="text-xs uppercase tracking-[0.18em] text-muted">{p.label}</dt>
+              <Label as="dt">{p.label}</Label>
               <dd className="mt-1 text-sm whitespace-pre-line">{summary[p.key]}</dd>
             </div>
           ))}
@@ -222,7 +223,7 @@ export default function ProjectOverview({
             <dl className="mt-4 space-y-3 text-sm">
               {proposal && (
                 <div>
-                  <dt className="text-xs uppercase tracking-[0.18em] text-muted">Proposal link</dt>
+                  <Label as="dt">Proposal link</Label>
                   <dd className="mt-1">
                     <a
                       href={fileHref(record.id, proposal.url)}
@@ -236,7 +237,7 @@ export default function ProjectOverview({
                 </div>
               )}
               <div>
-                <dt className="text-xs uppercase tracking-[0.18em] text-muted">Date held until</dt>
+                <Label as="dt">Date held until</Label>
                 <dd className="mt-1">{holdUntil ? formatHumanDate(holdUntil) : <span className="text-muted">No hold running</span>}</dd>
               </div>
             </dl>
@@ -248,7 +249,7 @@ export default function ProjectOverview({
 
   const earlier = (inquiry || bundleLine || hasSummary) && (
     <details className="group">
-      <summary className="cursor-pointer text-xs uppercase tracking-[0.2em] text-muted hover:text-foreground">
+      <summary className="cursor-pointer py-3 text-[15px] text-muted hover:text-foreground">
         Earlier: the inquiry and the call
       </summary>
       <div className="mt-6 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-8 items-start">

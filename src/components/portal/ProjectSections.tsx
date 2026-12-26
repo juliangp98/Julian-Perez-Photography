@@ -27,6 +27,7 @@
 
 import type { ReactNode } from "react";
 import CalloutCard from "@/components/ui/CalloutCard";
+import Label from "@/components/ui/Label";
 import Panel from "@/components/ui/Panel";
 import StageTracker from "@/components/ui/StageTracker";
 import { Detail } from "@/components/ui/RailCard";
@@ -50,7 +51,7 @@ import { DOCUMENT_TYPES, documentTypeLabel, invoiceState, paymentMethodLabel } f
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { autoProjectName } from "@/lib/project-name";
 import { serviceTitle } from "@/lib/services-data";
-import { preparingForShoot, type ClientStep } from "@/lib/next-step";
+import { preparingForShoot, type ClientAction, type ClientStep } from "@/lib/next-step";
 import { withNewestPlan } from "@/lib/plan-pdfs";
 import { fileHref } from "@/lib/uploads";
 import { addOnText } from "@/lib/add-ons";
@@ -112,32 +113,37 @@ export function ViewerBanner({ kind }: { kind: "preview" | "shared" }) {
 // saves to the project and emails the client) is left out. Links out of the
 // site stay: the client's paperwork and galleries, the call to book and the
 // review page, none of which does anything until it's filled in there.
+//
+// A button that opens an invoice due now stands filled (`pays`, marked on the
+// step). Of the others the first is outlined and the second quiet beside it,
+// unless it stands alone.
 export function NextStepCard({
   step,
   preview,
   level,
   name,
 }: { step: ClientStep; preview: boolean } & Placement) {
-  const shown = (a?: ClientStep["action"]) => (a && (!preview || a.external) ? a : undefined);
+  const shown = (a?: ClientAction) => (a && (!preview || a.external) ? a : undefined);
   const action = shown(step.action);
   const secondary = shown(step.secondary);
+  const look = (a: ClientAction, lead: boolean) => (a.pays === "now" ? "send" : lead ? "main" : "second");
   return (
     <section aria-label={name ? `Next step for ${name}` : "Your next step"}>
       <Panel tone="accent" className="space-y-3">
-        <div className="text-xs uppercase tracking-[0.2em] text-muted">Your next step</div>
+        <Label>Your next step</Label>
         <Heading level={level} className="font-serif text-2xl">
           {step.title}
         </Heading>
         {step.detail && <p className="text-sm text-muted">{step.detail}</p>}
         {(action || secondary) && (
-          <div className="flex flex-wrap gap-3 pt-1">
+          <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1">
             {action && (
-              <Button href={action.href} external={action.external}>
+              <Button href={action.href} external={action.external} variant={look(action, true)}>
                 {action.label}
               </Button>
             )}
             {secondary && (
-              <Button href={secondary.href} external={secondary.external} variant="secondary">
+              <Button href={secondary.href} external={secondary.external} variant={look(secondary, !action)}>
                 {secondary.label}
               </Button>
             )}
@@ -228,7 +234,7 @@ export function LinksByKind({
       <div className="mt-4 space-y-5">
         {groups.map((g) => (
           <div key={g.kind}>
-            <Heading level={inner(level)} className="text-xs uppercase tracking-[0.18em] text-muted">
+            <Heading level={inner(level)} className="text-sm text-muted">
               {documentTypeLabel(g.kind) || "Files"}
             </Heading>
             <ul className={LINK_ROWS}>
@@ -302,12 +308,12 @@ export function CallSheet({
         </div>
         {record.locations && record.locations.length > 0 && (
           <div>
-            <div className="text-xs uppercase tracking-[0.18em] text-muted">Where</div>
+            <Label>Where</Label>
             <LocationList locations={record.locations} />
           </div>
         )}
         <div>
-          <div className="text-xs uppercase tracking-[0.18em] text-muted">Timeline</div>
+          <Label>Timeline</Label>
           {timelines.length ? (
             <ul className="mt-2 space-y-1 text-sm">
               {timelines.map((t, i) => (
@@ -402,7 +408,7 @@ export function PlanPanel({
       )}
       {addOns.length > 0 && (
         <div className="mt-5">
-          <div className="text-xs uppercase tracking-[0.18em] text-muted">Add-ons</div>
+          <Label>Add-ons</Label>
           <ul className="mt-1 space-y-1 text-sm">
             {addOns.map((a) => (
               <li key={a.id}>{addOnText(a)}</li>
@@ -413,7 +419,7 @@ export function PlanPanel({
       {paymentLine && !payingAbove && <p className="mt-4 text-sm text-muted">{paymentLine}</p>}
       {hasLocations && record.locations && (
         <div className="mt-5">
-          <div className="text-xs uppercase tracking-[0.18em] text-muted">Locations</div>
+          <Label>Locations</Label>
           <LocationList locations={record.locations} />
         </div>
       )}

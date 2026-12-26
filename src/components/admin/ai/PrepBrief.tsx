@@ -8,6 +8,7 @@ import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import type { SavedAiResult, ShootBrief as Brief } from "@/lib/ai-results";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { useAiAction } from "./useAiAction";
@@ -45,10 +46,10 @@ export default function PrepBrief({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         {canRun && (
           <Button
-            variant="secondary"
+            variant="main"
             onClick={() => run({ projectId, kind: "shoot-brief" })}
             loading={status === "loading"}
             loadingLabel="Reading the questionnaire…"
@@ -73,9 +74,7 @@ export default function PrepBrief({
           )}
           {brief.sections.map((s, i) => (
             <div key={i}>
-              <div className="text-xs uppercase tracking-[0.18em] text-muted">
-                {s.heading}
-              </div>
+              <Label>{s.heading}</Label>
               <ul className="mt-1.5 list-disc pl-5 text-sm space-y-1">
                 {s.bullets.map((b, j) => (
                   <li key={j}>{b}</li>

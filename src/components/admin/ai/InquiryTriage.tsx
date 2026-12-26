@@ -10,6 +10,7 @@ import Panel from "@/components/ui/Panel";
 import Badge, { type BadgeTone } from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import {
   TRIAGE_FIT_LABEL,
   TRIAGE_URGENCY_LABEL,
@@ -55,7 +56,7 @@ export default function InquiryTriage({
       {canRun && (
         <div className="flex flex-wrap items-center gap-3">
           <Button
-            variant="secondary"
+            variant="main"
             onClick={() => run({ projectId, kind: "triage" })}
             loading={status === "loading"}
             loadingLabel="Reading the inquiry…"
@@ -95,9 +96,7 @@ export default function InquiryTriage({
 
           {triage.keyDetails.length > 0 && (
             <div>
-              <div className="text-xs uppercase tracking-[0.18em] text-muted">
-                Key details
-              </div>
+              <Label>Key details</Label>
               <ul className="mt-1.5 list-disc pl-5 text-sm space-y-1">
                 {triage.keyDetails.map((d, i) => (
                   <li key={i}>{d}</li>

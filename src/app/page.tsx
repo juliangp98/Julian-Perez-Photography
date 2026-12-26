@@ -13,6 +13,7 @@ import PressStrip from "@/components/marketing/PressStrip";
 import ImageScrim, { overlayTextClass } from "@/components/ui/ImageScrim";
 
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 import { pageMetadata } from "@/lib/page-metadata";
 
 // No photo named here: a photo chosen as the Share photo in Studio is for this
@@ -41,7 +42,8 @@ export default async function HomePage() {
   ]);
   // Optional full-bleed hero photo (uploaded in Studio). When absent the hero
   // stays the text-only treatment; when present the copy sits over the photo on
-  // a dark gradient, so the text + buttons flip to light styling.
+  // a dark gradient, so the text and the second button turn white and Inquire
+  // stands on the page's own ground.
   const hero = settings.heroImage;
   return (
     <>
@@ -68,9 +70,9 @@ export default async function HomePage() {
         <div className="relative max-w-7xl mx-auto px-6 lg:px-10 py-24 lg:py-32">
           <div className={`max-w-3xl ${hero ? overlayTextClass : ""}`}>
             <div
-              className={`text-xs uppercase tracking-[0.2em] ${hero ? "text-white/80" : "text-muted"}`}
+              className={`text-sm ${hero ? "text-white/80" : "text-muted"}`}
             >
-              {settings.coverageArea} · {settings.bookingStatus}
+              {settings.coverageArea} · <span className="whitespace-nowrap">{settings.bookingStatus}</span>
             </div>
             <h1 className="mt-6 font-serif text-5xl lg:text-7xl leading-[1.05]">
               {settings.tagline}
@@ -81,24 +83,11 @@ export default async function HomePage() {
               Wedding, engagement, graduation, portrait, and event photography
               across the DMV. I build each shoot around who you are, not a shot list.
             </p>
-            <div className="mt-10 flex flex-wrap gap-4">
-              <Button
-                href="/portfolio"
-                variant="secondary"
-                size="lg"
-                className={
-                  hero
-                    ? "border-white text-white hover:bg-white hover:text-foreground"
-                    : ""
-                }
-              >
+            <div className="mt-10 flex flex-wrap gap-x-6 gap-y-2">
+              <Button href="/portfolio" variant={hero ? "photo" : "second"}>
                 View portfolio
               </Button>
-              <Button
-                href="/inquire"
-                size="lg"
-                className={hero ? "bg-white text-foreground" : ""}
-              >
+              <Button href="/inquire" variant="main" ground={!!hero}>
                 Inquire
               </Button>
             </div>
@@ -110,9 +99,7 @@ export default async function HomePage() {
       <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
         <div className="flex items-end justify-between mb-10 gap-6 flex-wrap">
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-muted">
-              Services
-            </div>
+            <Label>Services</Label>
             <h2 className="mt-2 font-serif text-4xl">What I photograph</h2>
           </div>
           <Link
@@ -146,7 +133,7 @@ export default async function HomePage() {
               <div className="p-6">
                 <h3 className="font-serif text-2xl">{s.title}</h3>
                 <p className="mt-2 text-sm text-muted">{s.tagline}</p>
-                <div className="mt-6 text-xs uppercase tracking-widest text-accent group-hover:text-foreground">
+                <div className="mt-6 text-sm text-accent-text group-hover:text-foreground">
                   Explore →
                 </div>
               </div>
@@ -159,9 +146,7 @@ export default async function HomePage() {
       <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20 border-t border-border">
         <div className="flex items-end justify-between mb-10 gap-6 flex-wrap">
           <div>
-            <div className="text-xs uppercase tracking-[0.2em] text-muted">
-              Portfolio
-            </div>
+            <Label>Portfolio</Label>
             <h2 className="mt-2 font-serif text-4xl">Recent work</h2>
           </div>
           <Link
@@ -230,14 +215,14 @@ export default async function HomePage() {
             Have questions? Start with an inquiry. Already know which service
             you want? Jump straight into the planning questionnaire.
           </p>
-          <div className="mt-8 flex flex-wrap justify-center gap-4">
-            <Button href="/inquire" variant="secondary" size="lg">
+          <div className="mt-8 flex flex-wrap justify-center gap-x-6 gap-y-2">
+            <Button href="/inquire" variant="main">
               Start an inquiry
             </Button>
-            <Button href="/questionnaire" size="lg">
+            <Button href="/questionnaire" variant="second">
               Plan your session
             </Button>
-            <Button href="/book" variant="secondary" size="lg">
+            <Button href="/book" variant="second">
               Book a call
             </Button>
           </div>

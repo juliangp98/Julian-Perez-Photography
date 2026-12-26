@@ -204,9 +204,9 @@ test.describe("the inquiry form's sends", () => {
   const press = (page: Page) => page.getByRole("button", { name: /Send inquiry/i }).click();
   const kept = (page: Page) => page.evaluate(() => JSON.stringify({ ...window.sessionStorage }));
 
-  async function fillIn(page: Page) {
+  async function fillIn(page: Page, { email = "avery.lane@example.com" } = {}) {
     await page.getByLabel("Name").fill("Avery Lane");
-    await page.getByLabel("Email").fill("avery.lane@example.com");
+    if (email) await page.getByLabel("Email").fill(email);
     await page.getByLabel("Service").selectOption("maternity");
     await vision(page).fill(VISION);
   }
@@ -421,6 +421,49 @@ test.describe("the inquiry form's sends", () => {
     await page.goto("/inquire");
     await expect(page.getByRole("button", { name: /Send inquiry/i })).toBeVisible();
     await expect(vision(page)).toHaveValue("");
+  });
+
+  // The line under a box that was left moves the button below it. Pressed at
+  // its top edge, it would be gone from under the pointer.
+  test("what's wrong with a box shows once the press that left it ends, so the press isn't lost", async ({ page }) => {
+    const route = await answering(page, "ok");
+    const button = page.getByRole("button", { name: /Send inquiry/i });
+    const top = async () => Math.round((await button.boundingBox())!.y);
+    const wrong = [
+      { box: date(page), typed: "06/07", line: HALF_DATE },
+      { box: page.getByLabel("Email"), typed: "avery.lane@", line: "Please enter a valid email address." },
+      // A phone number that isn't one is said, and never stops the send.
+      { box: page.getByLabel("Phone"), typed: "555", line: "Enter a 10-digit US number, or start with + for another country." },
+    ];
+    for (const { box, typed, line } of wrong) {
+      await page.goto("/inquire");
+      // The box last, and never left before: once it has been, it says what's
+      // wrong as it's typed in.
+      await fillIn(page, { email: typed.includes("@") ? "" : undefined });
+      await box.fill(typed);
+      await button.scrollIntoViewIfNeeded();
+      const { x, y, width } = (await button.boundingBox())!;
+      const before = await top();
+      await page.mouse.move(x + width / 2, y + 3);
+      await page.mouse.down();
+      await expect(box).not.toBeFocused();
+      await expect(page.getByText(line)).toHaveCount(0);
+      expect(await top(), `${typed}: the button stays under the pointer`).toBe(before);
+      await page.mouse.up();
+      if (typed === "555") {
+        await expect(thanks(page)).toBeVisible();
+      } else {
+        await expect(box).toBeFocused();
+        await expect(box).toHaveAccessibleDescription(line);
+      }
+    }
+    expect(route.posts).toHaveLength(1);
+
+    // Left with the keyboard, there's no press to wait for.
+    await page.goto("/inquire");
+    await date(page).fill("06/07");
+    await date(page).press("Tab");
+    await expect(date(page)).toHaveAccessibleDescription(HALF_DATE);
   });
 
   test("a date half typed stops the send with the focus on its box, and 6/7/2027 goes as that day", async ({ page }) => {

@@ -537,12 +537,12 @@ export default function RichTextEditor({
             autoComplete="off"
           />
         </div>
-        <div className="mt-5 flex flex-wrap items-center gap-3">
-          <Button size="sm" onClick={saveLink}>
+        <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-1">
+          <Button variant="main" size="sm" onClick={saveLink}>
             Save
           </Button>
           {link?.editing && (
-            <Button size="sm" variant="ghost" onClick={removeLink}>
+            <Button variant="text" onClick={removeLink}>
               Remove
             </Button>
           )}

@@ -4,6 +4,7 @@ import TextField from "@/components/ui/fields/TextField";
 import LocationField from "@/components/ui/fields/LocationField";
 import { labelClass } from "@/components/ui/fields/Field";
 import Button from "@/components/ui/Button";
+import Label from "@/components/ui/Label";
 
 export type LocationEntry = { label?: string; address?: string; notes?: string };
 
@@ -25,7 +26,7 @@ export default function AdminLocationsEditor({
     <div>
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className={labelClass}>Locations</span>
-        <Button variant="secondary" size="sm" onClick={() => onChange([...locations, {}])}>
+        <Button variant="main" size="sm" onClick={() => onChange([...locations, {}])}>
           + Add location
         </Button>
       </div>
@@ -41,9 +42,7 @@ export default function AdminLocationsEditor({
               className="space-y-3 rounded-lg border border-border p-4"
             >
               <div className="flex items-center justify-between">
-                <span className="text-xs uppercase tracking-[0.18em] text-muted">
-                  Location {i + 1}
-                </span>
+                <Label as="span">Location {i + 1}</Label>
                 <Button
                   variant="text"
                   onClick={() => onChange(locations.filter((_, j) => j !== i))}

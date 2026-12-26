@@ -185,6 +185,7 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
             )}
             <div className="flex flex-wrap items-center gap-3">
               <Button
+                variant="main"
                 size="sm"
                 onClick={() => act("accept")}
                 loading={busy === "accept"}
@@ -194,8 +195,8 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
                 Accept
               </Button>
               <Button
+                variant="delete"
                 size="sm"
-                variant="danger"
                 onClick={() => act("discard")}
                 loading={busy === "discard"}
                 loadingLabel="Discarding…"

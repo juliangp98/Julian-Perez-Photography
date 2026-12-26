@@ -16,6 +16,8 @@ import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import JsonLd from "@/components/JsonLd";
 import { PortableText } from "@/components/marketing/PortableText";
+import Badge from "@/components/ui/Badge";
+import Label from "@/components/ui/Label";
 import SafeImage from "@/components/ui/SafeImage";
 import { isSanityConfigured } from "@/sanity/client";
 import { urlFor } from "@/sanity/image";
@@ -25,6 +27,7 @@ import {
   getRelatedPosts,
 } from "@/sanity/queries";
 import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
+import { quietLink } from "@/components/ui/tab-look";
 import { toSiteImage } from "@/lib/content";
 import { getSharePicture, pageMetadata } from "@/lib/page-metadata";
 import { SITE_URL } from "@/lib/site-settings-data";
@@ -115,9 +118,9 @@ export default async function JournalPostPage({
       <SubNav items={ABOUT_TABS} />
 
       <header className="mt-6">
-        <div className="text-xs uppercase tracking-[0.18em] text-accent">
+        <Label tone="gold">
           {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
-        </div>
+        </Label>
         <h1 className="mt-3 font-serif text-4xl md:text-5xl leading-[1.1]">
           {post.title}
         </h1>
@@ -140,7 +143,7 @@ export default async function JournalPostPage({
             className="w-full h-auto lg:rounded-lg"
           />
           {cover.alt && (
-            <figcaption className="mt-3 text-xs text-muted text-center px-6">
+            <figcaption className="mt-3 text-sm text-muted text-center px-6">
               {cover.alt}
             </figcaption>
           )}
@@ -153,17 +156,12 @@ export default async function JournalPostPage({
 
       {post.tags && post.tags.length > 0 && (
         <div className="mt-12 pt-6 border-t border-border">
-          <div className="text-xs uppercase tracking-[0.18em] text-muted mb-3">
-            Tagged
-          </div>
+          <Label className="mb-3">Tagged</Label>
           <div className="flex flex-wrap gap-2">
             {post.tags.map((tag) => (
-              <span
-                key={tag}
-                className="text-xs tracking-wide text-muted border border-border rounded-full px-3 py-1"
-              >
+              <Badge key={tag} tone="muted">
                 {tag}
-              </span>
+              </Badge>
             ))}
           </div>
         </div>
@@ -171,12 +169,9 @@ export default async function JournalPostPage({
 
       {related.length > 0 && (
         <section className="mt-16 pt-10 border-t border-border">
-          <div className="flex items-end justify-between gap-4 flex-wrap mb-6">
+          <div className="flex items-baseline justify-between gap-x-4 flex-wrap mb-4">
             <h2 className="font-serif text-2xl">More stories</h2>
-            <Link
-              href="/journal"
-              className="text-xs uppercase tracking-[0.18em] text-muted hover:text-foreground"
-            >
+            <Link href="/journal" className={quietLink}>
               All posts →
             </Link>
           </div>
@@ -210,9 +205,9 @@ export default async function JournalPostPage({
                       />
                     )}
                   </div>
-                  <div className="mt-3 text-[10px] uppercase tracking-[0.18em] text-accent">
+                  <Label tone="gold" className="mt-3">
                     {formatDate(r.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
-                  </div>
+                  </Label>
                   <h3 className="mt-1 font-serif text-lg leading-tight group-hover:text-accent transition">
                     {r.title}
                   </h3>

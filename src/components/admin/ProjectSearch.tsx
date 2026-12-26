@@ -95,7 +95,7 @@ export default function ProjectSearch({
 
   return (
     <div className="space-y-3">
-      <form onSubmit={search} className="flex flex-wrap items-center gap-3">
+      <form onSubmit={search} className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -122,13 +122,12 @@ export default function ProjectSearch({
             ))}
           </Select>
         )}
-        <Button type="submit" size="sm" disabled={status === "asking"}>
+        <Button type="submit" variant="main" size="sm" disabled={status === "asking"}>
           Search
         </Button>
         {canAsk && (
           <Button
-            variant="secondary"
-            size="sm"
+            variant="second"
             onClick={ask}
             disabled={!query.trim()}
             loading={status === "asking"}

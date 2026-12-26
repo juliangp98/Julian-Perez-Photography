@@ -12,10 +12,10 @@ export default function PackageCard({ pkg, action }: { pkg: Package; action?: Re
           : "border-border bg-white"
       }`}
     >
-      <div className="flex items-baseline justify-between gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h3 className="font-serif text-2xl">{pkg.name}</h3>
         {pkg.featured && (
-          <span className="text-[10px] uppercase tracking-widest text-accent">
+          <span className="text-sm uppercase tracking-[0.08em] text-accent-text">
             Most popular
           </span>
         )}
@@ -28,7 +28,7 @@ export default function PackageCard({ pkg, action }: { pkg: Package; action?: Re
       <div className="mt-3">
         <div className="text-3xl font-serif">{pkg.price}</div>
         {pkg.priceNote && (
-          <div className="text-xs text-muted mt-1">
+          <div className="text-sm text-muted mt-1">
             {pkg.priceNote}
           </div>
         )}
@@ -59,7 +59,7 @@ export default function PackageCard({ pkg, action }: { pkg: Package; action?: Re
           Visually distinct from the inclusions list above so it reads
           as a disclosure rather than a feature bullet. */}
       {pkg.honestyNote && (
-        <div className="mt-5 pt-4 border-t border-border text-xs leading-relaxed text-muted italic">
+        <div className="mt-5 pt-4 border-t border-border text-sm leading-relaxed text-muted italic">
           {pkg.honestyNote}
         </div>
       )}

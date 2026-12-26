@@ -978,7 +978,18 @@ test("the header shows the facts, the stage and the next step, which opens Compo
     page.getByText("Weddings · June 12, 2027 · Stone Barn · 120 guests · Pays by Zelle", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Step 1 of 10: Inquiry", { exact: true })).toBeVisible();
-  await expect(page.getByRole("list", { name: "Stages" }).getByRole("listitem")).toHaveCount(10);
+  const stages = page.getByRole("list", { name: "Stages" }).getByRole("listitem");
+  await expect(stages).toHaveCount(10);
+  // Each step's name keeps to its own column, at the narrowest width that shows
+  // them too.
+  const before = page.viewportSize()!;
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 768 });
+    const past = await stages.evaluateAll((steps) => steps.filter((s) => s.scrollWidth > s.clientWidth).map((s) => s.textContent));
+    expect(past, `${width}px`).toEqual([]);
+  }
+  await page.setViewportSize(before);
+  await expect(page.getByRole("link", { name: "All projects", exact: true })).toHaveAttribute("href", "/admin/projects");
   await expect(nextStep(page)).toContainText("Reply to the inquiry");
   await expectFitsPhone(page);
 

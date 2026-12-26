@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/test";
-import { openPhoneMenu, phoneMenu } from "./support/pages";
+import { openPhoneMenu, phoneMenu } from "../support/menu";
 
 // The menu on a phone (components/marketing/nav/MobileDrawer.tsx). The desktop's
 // open by pointing at them, which links.spec.ts does.

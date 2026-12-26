@@ -60,7 +60,7 @@ export default function DeleteProjectButton({
 
   if (!confirming) {
     return (
-      <Button variant="danger" onClick={() => setConfirming(true)}>
+      <Button variant="delete" onClick={() => setConfirming(true)}>
         Delete project
       </Button>
     );
@@ -80,7 +80,7 @@ export default function DeleteProjectButton({
         <code className="font-mono">DELETE</code>
         {" to confirm."}
       </p>
-      <div className="mt-3 flex flex-wrap items-center gap-3">
+      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
         <label htmlFor="del-confirm" className="sr-only">
           Type DELETE to confirm
         </label>
@@ -92,7 +92,7 @@ export default function DeleteProjectButton({
           className="px-4 py-2 rounded border border-border bg-white text-sm focus:outline-none focus:border-danger/60"
         />
         <Button
-          variant="danger"
+          variant="delete"
           disabled={text !== "DELETE"}
           loading={busy}
           loadingLabel="Deleting…"

@@ -100,20 +100,20 @@ export default function ConciergeChat({
 
         {turns.length === 0 && (
           <div className="pt-1">
-            <p className="text-xs text-muted mb-2">Try asking:</p>
+            <p className="text-sm text-muted mb-2">Try asking:</p>
             <div className="flex flex-wrap gap-2">
               {STARTERS.map((s) => (
-                <button
+                <Button
                   key={s}
-                  type="button"
+                  variant="choice"
+                  size="sm"
                   onClick={() => {
                     chat.ask(s, trap());
                     toLog();
                   }}
-                  className="text-xs rounded-full border border-border px-3 py-1.5 text-left hover:border-foreground transition"
                 >
                   {s}
-                </button>
+                </Button>
               ))}
             </div>
           </div>
@@ -140,11 +140,10 @@ export default function ConciergeChat({
         )}
 
         {unanswered && (
-          <div className="text-xs text-danger flex items-center gap-2">
+          <div className="text-sm text-danger flex items-center gap-3">
             {problem}
             <Button
               variant="text"
-              className="shrink-0"
               onClick={() => {
                 chat.retry(trap());
                 toLog();
@@ -204,43 +203,48 @@ export default function ConciergeChat({
           />
           <Button
             type="submit"
+            variant="send"
+            size="sm"
             disabled={!draft.trim() || sending}
-            className="shrink-0"
           >
             Send
           </Button>
         </div>
-        <div className="mt-2 flex items-start justify-between gap-3">
-          <p className="text-[11px] leading-snug text-muted">
-            AI assistant. Answers may be wrong, so confirm details by{" "}
-            <Link href={inquireHref} className="underline underline-offset-2">
-              sending an inquiry
-            </Link>
-            {faqHref ? (
-              <>
-                {" "}
-                or browsing the{" "}
-                <Link href={faqHref} className="underline underline-offset-2">
-                  FAQ
-                </Link>
-              </>
-            ) : null}
-            .
-          </p>
+        {/* One run of words, Start over included: beside the note it would take a
+            fifth of the row, and on a small phone the lines that adds come out
+            of the conversation. */}
+        <p className="mt-2 text-sm leading-snug text-muted">
+          AI assistant. Answers may be wrong, so confirm details by{" "}
+          <Link href={inquireHref} className="underline underline-offset-2">
+            sending an inquiry
+          </Link>
+          {faqHref ? (
+            <>
+              {" "}
+              or browsing the{" "}
+              <Link href={faqHref} className="underline underline-offset-2">
+                FAQ
+              </Link>
+            </>
+          ) : null}
+          .
           {turns.length > 0 && (
-            <Button
-              variant="text"
-              className="shrink-0"
-              onClick={() => {
-                chat.startOver();
-                setSaid("");
-                toLog();
-              }}
-            >
-              Start over
-            </Button>
+            <>
+              {" "}
+              <Button
+                variant="text"
+                size="inline"
+                onClick={() => {
+                  chat.startOver();
+                  setSaid("");
+                  toLog();
+                }}
+              >
+                Start over
+              </Button>
+            </>
           )}
-        </div>
+        </p>
       </form>
     </div>
   );

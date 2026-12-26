@@ -89,7 +89,7 @@ export default function VoiceExamples({ learning, groups }: { learning: boolean;
           : "Drafts aren't using your emails. Turn this on and each one reads up to three of them, as they are here, to sound like you."}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Button variant="ghost" size="sm" pressed={on} onClick={toggle} loading={busy === "learning"} loadingLabel="Saving…">
+        <Button variant="choice" size="sm" pressed={on} onClick={toggle} loading={busy === "learning"} loadingLabel="Saving…">
           Learn from my emails
         </Button>
         {status(TOP)}
@@ -210,11 +210,11 @@ function AddEmail({ onAdded }: { onAdded: () => void }) {
           )}
           <div className="flex flex-wrap items-center gap-3">
             {preview ? (
-              <Button size="sm" onClick={save} type="button" disabled={!kind} loading={busy === "save"} loadingLabel="Adding…">
+              <Button variant="main" size="sm" onClick={save} type="button" disabled={!kind} loading={busy === "save"} loadingLabel="Adding…">
                 Add it
               </Button>
             ) : (
-              <Button size="sm" type="submit" disabled={!text.trim()} loading={busy === "check"} loadingLabel="Checking…">
+              <Button variant="main" size="sm" type="submit" disabled={!text.trim()} loading={busy === "check"} loadingLabel="Checking…">
                 Check it
               </Button>
             )}

@@ -1,10 +1,10 @@
 import { notFound, redirect } from "next/navigation";
-import Link from "next/link";
 import type { Metadata } from "next";
 import * as Sentry from "@sentry/nextjs";
 import { getSession } from "@/lib/auth-cookies";
 import { getBooking, getBookingSessionsForEmail } from "@/lib/bookings-store";
 import { bookingViewProps, ownsEverySession } from "@/lib/portal-view";
+import BackLink from "@/components/ui/BackLink";
 import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 import PortalBookingView from "@/components/portal/PortalBookingView";
 
@@ -42,12 +42,9 @@ export default async function PortalBookingPage({ params }: { params: Promise<{ 
   return (
     <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
       <SubNav items={CLIENT_TABS} logoutAction="/portal/logout" />
-      <Link
-        href="/portal/dashboard"
-        className="mt-6 inline-block text-xs uppercase tracking-[0.2em] text-muted hover:text-foreground"
-      >
-        ← Your projects
-      </Link>
+      <BackLink href="/portal/dashboard" className="mt-2">
+        Your projects
+      </BackLink>
       <PortalBookingView {...await bookingViewProps(booking, owned, ROUTE)} />
     </section>
   );

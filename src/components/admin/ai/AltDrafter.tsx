@@ -137,7 +137,7 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
         />
         {gallery && gallery.images.length > 0 && (
           <Button
-            variant="secondary"
+            variant="main"
             onClick={generateAll}
             loading={bulk}
             loadingLabel="Generating…"
@@ -191,10 +191,9 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
                     aria-label={`Alt text for ${img.src}`}
                     className={input}
                   />
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                     <Button
-                      variant="secondary"
-                      size="sm"
+                      variant="second"
                       onClick={() => generate(img.src)}
                       loading={row.status === "generating"}
                       loadingLabel="Generating…"
@@ -203,6 +202,7 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
                       Generate
                     </Button>
                     <Button
+                      variant="main"
                       size="sm"
                       onClick={() => save(img.src)}
                       loading={row.status === "saving"}

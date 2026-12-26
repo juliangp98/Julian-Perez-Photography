@@ -1,3 +1,4 @@
+import Label from "@/components/ui/Label";
 import GuideSectionFold from "./GuideSectionFold";
 import type { DiscoveryGuide } from "@/lib/discovery-guides";
 
@@ -11,7 +12,7 @@ export default function GuideView({ guide }: { guide: DiscoveryGuide }) {
         <GuideSectionFold key={section.id} section={section}>
           {section.questions && section.questions.length > 0 && (
             <div>
-              <div className="text-xs uppercase tracking-[0.18em] text-muted">Ask</div>
+              <Label>Ask</Label>
               <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm">
                 {section.questions.map((q) => (
                   <li key={q.id}>{q.ask}</li>

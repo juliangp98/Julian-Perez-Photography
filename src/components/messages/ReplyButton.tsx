@@ -11,13 +11,13 @@ import { openCompose } from "@/components/admin/ComposeBar";
 export default function ReplyButton({ href }: { href?: string }) {
   if (href) {
     return (
-      <Button href={href} size="sm" variant="secondary">
+      <Button href={href} variant="main" size="sm">
         Reply
       </Button>
     );
   }
   return (
-    <Button size="sm" variant="secondary" onClick={() => openCompose({ reply: true })}>
+    <Button variant="main" size="sm" onClick={() => openCompose({ reply: true })}>
       Reply
     </Button>
   );

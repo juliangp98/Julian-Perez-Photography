@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { FaInstagram, FaFacebook, FaYoutube } from "react-icons/fa6";
+import Button from "@/components/ui/Button";
 import { siteSettingsFallback } from "@/lib/site-settings-data";
 
 // A client component because of the `usePathname()` gate below, so it can't
@@ -15,8 +16,6 @@ export default function Footer() {
   if (pathname?.startsWith("/studio")) return null;
 
   const year = new Date().getFullYear();
-  const socialIconClass =
-    "w-9 h-9 flex items-center justify-center rounded-full border border-border text-foreground hover:bg-foreground hover:text-background hover:border-foreground transition";
   return (
     <footer className="border-t border-border mt-24">
       <div className="max-w-7xl mx-auto px-6 lg:px-10 py-14 grid gap-10 md:grid-cols-4">
@@ -38,37 +37,37 @@ export default function Footer() {
           </p>
           <div className="mt-5 flex gap-3">
             {siteSettingsFallback.social.instagram && (
-              <a
+              <Button
                 href={siteSettingsFallback.social.instagram}
-                target="_blank"
-                rel="noreferrer"
+                external
+                variant="choice"
+                size="icon"
                 aria-label="Instagram"
-                className={socialIconClass}
               >
                 <FaInstagram size={16} />
-              </a>
+              </Button>
             )}
             {siteSettingsFallback.social.facebook && (
-              <a
+              <Button
                 href={siteSettingsFallback.social.facebook}
-                target="_blank"
-                rel="noreferrer"
+                external
+                variant="choice"
+                size="icon"
                 aria-label="Facebook"
-                className={socialIconClass}
               >
                 <FaFacebook size={16} />
-              </a>
+              </Button>
             )}
             {siteSettingsFallback.social.youtube && (
-              <a
+              <Button
                 href={siteSettingsFallback.social.youtube}
-                target="_blank"
-                rel="noreferrer"
+                external
+                variant="choice"
+                size="icon"
                 aria-label="YouTube"
-                className={socialIconClass}
               >
                 <FaYoutube size={16} />
-              </a>
+              </Button>
             )}
           </div>
         </div>
@@ -147,7 +146,7 @@ export default function Footer() {
         </div>
       </div>
       <div className="border-t border-border">
-        <div className="max-w-7xl mx-auto px-6 lg:px-10 py-6 text-xs text-muted flex flex-col md:flex-row gap-3 justify-between">
+        <div className="max-w-7xl mx-auto px-6 lg:px-10 py-6 text-sm text-muted flex flex-col md:flex-row gap-3 justify-between">
           <div>
             © {year} {siteSettingsFallback.siteName}. All rights reserved.
           </div>

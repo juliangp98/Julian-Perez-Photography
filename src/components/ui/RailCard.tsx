@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Label from "./Label";
 import Panel from "./Panel";
 
 // RailCard is the admin project page's rail module; Detail is the labeled
@@ -39,9 +40,7 @@ export function Detail({
   if (!value) return null;
   return (
     <div className={className}>
-      <div className="text-xs uppercase tracking-[0.18em] text-muted">
-        {label}
-      </div>
+      <Label>{label}</Label>
       <div className={`mt-1 text-sm ${preLine ? "whitespace-pre-line" : ""}`}>
         {value}
       </div>

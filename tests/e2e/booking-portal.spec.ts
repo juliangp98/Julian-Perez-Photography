@@ -20,6 +20,7 @@ import {
   seedBundle,
 } from "./support/bookings";
 import { OWNER, sentTo } from "./support/inbound";
+import { looksIn } from "./support/looks";
 import { openRow, rowOn, textOf, thread } from "./support/thread";
 import { editor, noRichBox, richLinks, writeRich } from "./support/rich-text";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
@@ -822,6 +823,11 @@ test.describe("a booking's own contract and payments on its page", () => {
     await expect(step).toContainText("Your dates are reserved once both are in.");
     await expect(step.getByRole("link", { name: "Sign the contract" })).toHaveAttribute("href", CONTRACT_URL);
     await expect(step.getByRole("link", { name: "Pay the retainer" })).toHaveAttribute("href", RETAINER_URL);
+    // One of the two leads: the contract, with the retainer in words beside it.
+    expect(await looksIn(step)).toEqual([
+      ["Sign the contract", "outlined"],
+      ["Pay the retainer", "words"],
+    ]);
 
     // What they booked, the contract, and each payment by its name.
     for (const words of ["Silver", "$2,800", "$300", paymentMethodLabel("zelle")]) {
@@ -914,7 +920,8 @@ test.describe("a booking's own contract and payments on its page", () => {
     await expect(paperwork(page).getByText("$300", { exact: true })).toBeVisible();
     await expect(paperworkStep(page).getByRole("heading", { name: "Your next payment" })).toBeVisible();
     await expect(paperworkStep(page)).toContainText(`Second payment, $980, is due ${formatHumanDate(due)}.`);
-    await expect(paperworkStep(page).getByRole("link")).toHaveText(["Pay the invoice"]);
+    // A payment on its own is filled.
+    expect(await looksIn(paperworkStep(page))).toEqual([["Pay the invoice", "filled"]]);
     await expect(paperwork(page).getByRole("heading", { level: 3, name: "Contract", exact: true })).toHaveCount(0);
     await expect(wedding.getByRole("link", { name: "Pay the retainer" })).toBeVisible();
   });

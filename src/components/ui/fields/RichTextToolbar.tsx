@@ -149,8 +149,8 @@ export default function RichTextToolbar({
         <Fragment key={tool.command}>
           {tool.group && <span aria-hidden className="mx-1 h-5 w-px bg-border" />}
           <Button
-            variant="ghost"
-            size="icon"
+            variant="choice"
+            size="tool"
             disabled={disabled}
             tabIndex={disabled ? undefined : i === current ? 0 : -1}
             pressed={tool.kind === "toggle" ? !disabled && !!active?.[tool.command] : undefined}
@@ -158,7 +158,6 @@ export default function RichTextToolbar({
             aria-label={tool.label}
             title={tool.label}
             data-on={tool.kind === "dialog" && !disabled && active?.[tool.command] ? "true" : undefined}
-            className="data-[on=true]:border-foreground"
             onFocus={() => setCurrent(i)}
             onClick={() => run?.(tool.command)}
           >

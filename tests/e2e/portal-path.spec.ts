@@ -729,12 +729,14 @@ test("client next step: a stored contract or invoice opens through the file rout
     label: "Pay the retainer",
     href: link(invoice.url),
     external: true,
+    pays: "now",
   });
   // After delivery, the invoice still open.
   expect(step({ status: "delivered", documents: [own("gallery"), invoice] })?.secondary).toEqual({
     label: "Pay the invoice",
     href: link(invoice.url),
     external: true,
+    pays: "now",
   });
   // A Square invoice is its own link.
   const square = own("invoice", { url: "https://square.link/u/abc123" });
@@ -742,12 +744,41 @@ test("client next step: a stored contract or invoice opens through the file rout
     label: "Pay the retainer",
     href: "https://square.link/u/abc123",
     external: true,
+    pays: "with-contract",
   });
   expect(step({ status: "delivered", documents: [own("gallery"), square] })?.secondary).toEqual({
     label: "Pay the invoice",
     href: "https://square.link/u/abc123",
     external: true,
+    pays: "now",
   });
+});
+
+// The page fills a button that pays by the mark on it (`pays`), never by its
+// words, so a Pay with no mark would be drawn as any other.
+test("client next step: every button that pays is marked so, and only the one beside a contract to sign isn't for now", () => {
+  const LISTS = [[], ["contract"], ["invoice"], ["contract", "invoice"], ["gallery", "invoice"], ["gallery", "film", "invoice"], ["film"]];
+  const marks = new Set<string>();
+  for (const status of Object.keys(CLIENT_STATUS_CLIENT_LABEL)) {
+    for (const list of LISTS) {
+      for (const paid of [false, true]) {
+        const documents = list.map((type) => own(type, type === "invoice" && paid ? { paidAt: "2026-11-20" } : {}));
+        const shown = step({ status, documents });
+        for (const button of [shown?.action, shown?.secondary]) {
+          if (!button) continue;
+          const what = `${status}, ${list.join(" and ") || "nothing"}${paid ? ", paid" : ""}: ${button.label}`;
+          const expected = !button.label.startsWith("Pay ")
+            ? undefined
+            : shown?.action?.label === "Sign the contract"
+              ? "with-contract"
+              : "now";
+          expect(button.pays, what).toBe(expected);
+          if (button.pays) marks.add(`${button.label}, ${button.pays}`);
+        }
+      }
+    }
+  }
+  expect([...marks].sort()).toEqual(["Pay the invoice, now", "Pay the retainer, now", "Pay the retainer, with-contract"]);
 });
 
 test("sign-in returns only to the projects list, a project page, a booking page or one of a project's files", () => {
@@ -820,6 +851,8 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   await page.goto(`/portal/projects/${p.id}`);
   // A project in no booking keeps its own page.
   await expect(page).toHaveURL(new RegExp(`/portal/projects/${p.id}$`));
+  // The arrow on the way back isn't read out.
+  await expect(page.getByRole("link", { name: "Your projects", exact: true })).toHaveAttribute("href", "/portal/dashboard");
   const next = page.getByRole("region", { name: "Your next step" });
   await expect(next.getByRole("heading", { name: "Book a discovery call" })).toBeVisible();
   await expect(page.getByText(/^Step 1 of 10: Inquiry$/)).toBeVisible();

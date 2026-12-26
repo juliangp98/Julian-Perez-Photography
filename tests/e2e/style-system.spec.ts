@@ -5,8 +5,10 @@ import { test, expect } from "@playwright/test";
 import ts from "typescript";
 
 // Keeps the UI kit the only source of its pieces, and other things written
-// once. A file scan, no browser: one dropdown control, colors only from the
-// theme tokens, the retired patterns, routes and columns stay gone, the site's
+// once. A file scan, no browser: one dropdown control, buttons and chips drawn
+// only by the kit, small text and capitals only where they're listed, colors
+// only from the theme tokens, the retired patterns, routes and columns stay
+// gone, the site's
 // address and its reply-time promise live in one place, a stored file is
 // linked only through the file route, what the AI is told carries no em
 // dashes, bookings are read and written in one module, controls post through
@@ -33,6 +35,22 @@ function offenders(pattern: RegExp, allowed: string[] = []) {
   return files
     .filter((f) => !allowed.includes(f.path) && pattern.test(f.code))
     .map((f) => f.path);
+}
+
+// How many times each file does something, for a rule that allows a named few.
+// Held to its whole list, so one more fails, and so does a file that has
+// stopped and is still named.
+const tally = (count: (file: (typeof files)[number]) => number) =>
+  Object.fromEntries(files.map((f) => [f.path, count(f)] as const).filter(([, n]) => n));
+
+// A file's syntax tree, parsed once. Comments aren't in it.
+const trees = new Map<string, ts.SourceFile>();
+function treeOf(path: string) {
+  const known = trees.get(path);
+  if (known) return known;
+  const tree = ts.createSourceFile(path, readFileSync(join(ROOT, path), "utf8"), ts.ScriptTarget.Latest, true);
+  trees.set(path, tree);
+  return tree;
 }
 
 // One file's scanned code, failing when the file isn't there, so a rule about
@@ -66,7 +84,7 @@ test("a reply time is promised in one place, as REPLY_WITHIN", () => {
 test("no space is lost between a value and the text after it", () => {
   const lost: string[] = [];
   for (const path of files.map((f) => f.path).filter((p) => p.endsWith(".tsx"))) {
-    const source = ts.createSourceFile(path, readFileSync(join(ROOT, path), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const source = treeOf(path);
     const visit = (node: ts.Node) => {
       if (ts.isJsxText(node)) {
         const text = node.getFullText();
@@ -103,6 +121,140 @@ test("stored files are private, and linked only through the file route", () => {
 
 test("one dropdown: <select> only inside ui/fields/Select", () => {
   expect(offenders(/<select\b/, ["src/components/ui/fields/Select.tsx"])).toEqual([]);
+});
+
+// ── Buttons, chips and small text ──
+//
+// The compiler refuses a look the kit doesn't have. These catch a piece drawn
+// by hand beside the kit's, and a kit piece redrawn by the page that uses it.
+
+// A <button> of its own, and why it isn't `Button`.
+const RAW_BUTTONS = {
+  "src/app/global-error.tsx": 1, // drawn with no stylesheet
+  "src/components/forms/NewProjectForm.tsx": 1, // the twin of a link, in a sentence
+  "src/components/marketing/FilmTile.tsx": 1, // a film's whole tile
+  "src/components/marketing/Nav.tsx": 1, // the phone's Menu
+  "src/components/marketing/PortfolioGallery.tsx": 1, // a photo
+  "src/components/marketing/ReviewsCarousel.tsx": 1, // the dots under the reviews
+  "src/components/ui/Button.tsx": 1,
+  "src/components/ui/SubNav.tsx": 1, // Sign out, drawn as the links beside it
+  "src/components/ui/fields/DateField.tsx": 1, // the calendar's, inside its box
+  "src/components/ui/fields/EmailField.tsx": 1, // the address offered for a typo
+};
+
+test("a button is the kit's Button, and only the kit says a button is on", () => {
+  expect(tally((f) => f.code.match(/<button\b/g)?.length ?? 0)).toEqual(RAW_BUTTONS);
+  expect(offenders(/\baria-pressed\b/, ["src/components/ui/Button.tsx"])).toEqual([]);
+});
+
+// A fully round shape that answers the pointer, or has room at its sides for
+// words, is a button or a chip. What's left (bars, dots, faces, the play mark)
+// has neither.
+const PILLS = {
+  "src/components/admin/SessionSwitcher.tsx": 1, // the sessions, each with its chip
+  "src/components/marketing/ReviewsCarousel.tsx": 1, // the dots
+  "src/components/ui/Button.tsx": 1, // the browser's own button in a file box
+};
+
+test("nothing outside the kit is drawn as a pill", () => {
+  // Read from the strings and not the elements, so a class kept in a constant
+  // counts too. Someone else's `group-hover:` isn't the shape's own.
+  const pill = (words: string) => /\brounded-full\b/.test(words) && /(?:^|[\s"'`:])(?:p[xlr]?-|hover:)/.test(words);
+  const count = (node: ts.Node): number => {
+    if ((ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) && pill(node.getText())) return 1;
+    let found = 0;
+    ts.forEachChild(node, (child) => void (found += count(child)));
+    return found;
+  };
+  expect(tally((f) => count(treeOf(f.path)))).toEqual(PILLS);
+});
+
+// What a caller's `className` may not hold: a ground, an edge, a height, a
+// padding, a size or color of text, an underline. It would win or lose to the
+// kit's by the order Tailwind writes the two in, not the order they're typed.
+const LOOK =
+  /(?:^|[\s"'`:])(?:(?:bg|border|p[xytrbl]?|h|min-h|size|text|decoration|leading|tracking|rounded)-|(?:border|rounded|underline|no-underline|uppercase)(?![\w-]))/;
+
+test("a page places a kit piece and never redraws it", () => {
+  expect(["mt-2", "-my-2.5", "fixed z-50 bottom-5 right-4 shadow-md", "wrap-break-word"].filter((c) => LOOK.test(c))).toEqual([]);
+  expect(["bg-white", "mt-2 border", "sm:px-8", "hover:text-accent", "underline"].filter((c) => !LOOK.test(c))).toEqual([]);
+  const pieces = ["Button", "UploadButton", "BackLink", "Label", "Badge"];
+  const redrawn: string[] = [];
+  let placed = 0;
+  for (const { path } of files.filter((f) => f.path.endsWith(".tsx"))) {
+    const report = (node: ts.Node, words: string) => {
+      placed++;
+      if (LOOK.test(words)) redrawn.push(`${path}:${treeOf(path).getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+    };
+    const visit = (node: ts.Node) => {
+      if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && pieces.includes(node.tagName.getText())) {
+        const given = node.attributes.properties.find((a) => ts.isJsxAttribute(a) && a.name.getText() === "className");
+        const words = given?.getText().replace(/^className=/, "") ?? "";
+        // A label may stand out by its weight. A button may not.
+        if (given) report(given, node.tagName.getText() === "Label" ? words : words.replace(/\bfont-/g, "text-"));
+      }
+      // The kit's looks as class strings, for a link that isn't a kit piece.
+      if (ts.isTemplateExpression(node) && node.templateSpans.some((s) => /^(?:quietLink|goldLink|tabLook|buttonClass|FILE_BUTTON)\b/.test(s.expression.getText()))) {
+        report(node, [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(" "));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(treeOf(path));
+  }
+  expect(placed).toBeGreaterThan(20);
+  expect(redrawn).toEqual([]);
+});
+
+// Hub, portal and message lines still under 14px, by file and how many. The
+// count only goes down, and a file leaves the list at none.
+const SMALL_TEXT = {
+  "src/app/admin/content/page.tsx": 1,
+  "src/app/admin/links/page.tsx": 1,
+  "src/app/admin/projects/[id]/page.tsx": 1,
+  "src/app/admin/projects/page.tsx": 1,
+  "src/components/admin/ActivityLog.tsx": 1,
+  "src/components/admin/AdminAddOns.tsx": 2,
+  "src/components/admin/AdminCollaborators.tsx": 2,
+  "src/components/admin/AdminPeople.tsx": 2,
+  "src/components/admin/AdminProjectEditForm.tsx": 1,
+  "src/components/admin/AdminProjectLinks.tsx": 3,
+  "src/components/admin/BookingPanel.tsx": 1,
+  "src/components/admin/ComposeEmail.tsx": 12,
+  "src/components/admin/DiscoveryCall.tsx": 2,
+  "src/components/admin/FollowUpEditor.tsx": 1,
+  "src/components/admin/GuideSectionFold.tsx": 1,
+  "src/components/admin/ProjectSearch.tsx": 1,
+  "src/components/admin/VoiceExamples.tsx": 3,
+  "src/components/admin/ai/CopyDrafter.tsx": 1,
+  "src/components/admin/ai/InquiryTriage.tsx": 1,
+  "src/components/admin/ai/PrepBrief.tsx": 1,
+  "src/components/admin/ai/ThreadSummary.tsx": 2,
+  "src/components/messages/EventRow.tsx": 1,
+  "src/components/messages/MessageThread.tsx": 3,
+  "src/components/messages/MoveMessage.tsx": 1,
+  "src/components/messages/ReleaseHeldReply.tsx": 1,
+  "src/components/messages/ThreadRow.tsx": 2,
+  "src/components/portal/PortalLoginForm.tsx": 1,
+  "src/components/portal/ProjectSections.tsx": 2,
+  "src/components/portal/QuestionnaireCallout.tsx": 2,
+};
+
+test("no text is under 14px but the lines still listed", () => {
+  const small = /\btext-xs\b|\btext-\[(?:(?:\d|1[0-3])(?:\.\d+)?px|0?\.\d+r?em)\]|\bfontSize:\s*["']?(?:\d|1[0-3])(?:\.\d+)?(?:px)?["']?\s*[,}]/g;
+  // Emails and PDFs have sizes of their own.
+  const outside = /^src\/lib\/(?:email|pdf)\//;
+  expect(tally((f) => (outside.test(f.path) ? 0 : (f.code.match(small)?.length ?? 0)))).toEqual(SMALL_TEXT);
+});
+
+test("capitals are only on the lines between groups and on Most popular", () => {
+  // A small name over something is `Label`, in plain words.
+  expect(tally((f) => f.code.match(/\buppercase\b/g)?.length ?? 0)).toEqual({
+    "src/app/portfolio/page.tsx": 1,
+    "src/app/questionnaire/page.tsx": 1,
+    "src/app/services/page.tsx": 1,
+    "src/components/marketing/PackageCard.tsx": 1,
+    "src/lib/email/email-templates.tsx": 2,
+  });
 });
 
 test("colors come from theme tokens, not hex or rgb in components", () => {
@@ -257,7 +409,7 @@ const loads = new Map<string, Loads>();
 function loadedBy(path: string): Loads {
   const known = loads.get(path);
   if (known) return known;
-  const source = ts.createSourceFile(path, readFileSync(join(ROOT, path), "utf8"), ts.ScriptTarget.Latest, true);
+  const source = treeOf(path);
   const atOnce: string[] = [];
   const onDemand: string[] = [];
   const visit = (node: ts.Node) => {

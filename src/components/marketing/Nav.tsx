@@ -115,11 +115,10 @@ export default function Nav() {
             <DropdownMenu links={CLIENT_LINKS} />
           </HoverMenu>
 
-          <Link href="/inquire" className="nav-link">
+          {/* The menu's one button. /book is reached from the footer, Home and
+              the tabs. */}
+          <Button href="/inquire" variant="main" size="sm" className="ml-2">
             Inquire
-          </Link>
-          <Button href="/book" className="ml-2">
-            Book
           </Button>
         </nav>
 

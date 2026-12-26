@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Badge from "@/components/ui/Badge";
 import { shownLabel, stageLine, stagesFor, type StageProject } from "@/lib/client-status";
 import { formatEventDate } from "@/lib/field-format";
 
@@ -35,23 +36,21 @@ export default function BookingCard({
   const headingId = `booking-${id}`;
   return (
     <article aria-labelledby={headingId} className="rounded-lg border-2 border-accent/40 bg-accent/[0.03] p-5 lg:p-6">
-      <h2 id={headingId} className="font-serif text-2xl">
+      <h2 id={headingId} className="wrap-break-word font-serif text-2xl">
         <Link href={`/portal/bookings/${id}`} className="transition hover:text-accent">
           {label}
         </Link>
       </h2>
       <ul className="mt-5 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
         {sessions.map((s) => (
-          <li key={s.id}>
+          <li key={s.id} className="min-w-0">
             <Link
               href={`/portal/bookings/${id}#session-${s.id}`}
               className="block h-full rounded-lg border border-accent bg-white p-5 transition hover:border-foreground"
             >
-              <div className="flex items-baseline justify-between gap-3">
-                <div className="font-serif text-xl">{s.name}</div>
-                <span className="whitespace-nowrap text-[10px] uppercase tracking-widest text-accent">
-                  {shownLabel(s.stage, s.status)}
-                </span>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <div className="min-w-0 wrap-break-word font-serif text-xl">{s.name}</div>
+                <Badge tone="gold">{shownLabel(s.stage, s.status)}</Badge>
               </div>
               <div className="mt-2 text-sm text-muted">{formatEventDate(s.eventDate) || "Date to be set"}</div>
               <StageBar stage={s.stage} />

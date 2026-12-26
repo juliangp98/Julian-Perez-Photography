@@ -114,14 +114,15 @@ export default async function PortfolioCategoryPage({
             Gallery coming soon. Ask and I&rsquo;ll send you photos from a
             session like yours.
           </p>
-          <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <div className="mt-6 flex flex-wrap justify-center gap-x-6 gap-y-2">
             <Button
               href={service ? `/inquire?service=${service.slug}` : "/inquire"}
+              variant="main"
             >
               Inquire
             </Button>
             {service && (
-              <Button href={`/services/${linkedServiceSlug}`} variant="secondary">
+              <Button href={`/services/${linkedServiceSlug}`} variant="second">
                 View {p.title.toLowerCase()} pricing
               </Button>
             )}

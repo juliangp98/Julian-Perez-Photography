@@ -419,7 +419,7 @@ export default function AdminProjectEditForm({
               </label>
               {aiEnabled && (
                 <Button
-                  variant="secondary"
+                  variant="main"
                   size="sm"
                   onClick={draftPlan}
                   loading={planStatus === "drafting"}
@@ -468,8 +468,8 @@ export default function AdminProjectEditForm({
         </div>
       </fieldset>
 
-      <div className="flex items-center gap-4">
-        <Button type="submit" size="lg" loading={status === "saving"} loadingLabel="Saving…">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <Button type="submit" variant="main" loading={status === "saving"} loadingLabel="Saving…">
           Save changes
         </Button>
         <FormStatus state={status === "saved" ? "ok" : status} error={error} />

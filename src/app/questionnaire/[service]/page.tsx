@@ -12,6 +12,7 @@ import { getSession } from "@/lib/auth-cookies";
 import { bookingSessionForm, openForm } from "@/lib/form-key";
 import type { Answers } from "@/lib/questionnaire-merge";
 import { pageMetadata } from "@/lib/page-metadata";
+import Label from "@/components/ui/Label";
 import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 
 export function generateStaticParams() {
@@ -99,9 +100,7 @@ export default async function QuestionnairePage({
       <div className="mx-auto max-w-3xl">
         <div className="mt-6 mb-12">
           {svc && (
-            <div className="text-xs uppercase tracking-[0.2em] text-accent">
-              {svc.title}
-            </div>
+            <Label tone="gold">{svc.title}</Label>
           )}
           <h1 className="mt-3 font-serif text-4xl">{q.title}</h1>
           <p className="mt-5 text-muted">{q.intro}</p>

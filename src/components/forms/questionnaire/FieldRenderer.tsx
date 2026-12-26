@@ -200,7 +200,6 @@ export default function FieldRenderer({
           {clearable && str && (
             <Button
               variant="text"
-              className="mt-2"
               aria-label={`Clear: ${field.label}`}
               onClick={() => {
                 onChange("");

@@ -15,6 +15,7 @@ import {
   type MoneyColumns,
 } from "./support/bookings";
 import { newProject, patchProject, readProject, seedPeople, stampedAddress, testStore } from "./support/test-store";
+import { PHONE } from "./support/phone";
 import { openComposeBar } from "./support/thread";
 import {
   BOOKING_REFUSAL,
@@ -39,6 +40,7 @@ import {
   type BookingSession,
   type BookingView,
 } from "../../src/lib/bookings";
+import { BOOKING_LABEL_MAX } from "../../src/lib/booking-fields";
 import { CLIENT_STATUS_CLIENT_LABEL, stageLine } from "../../src/lib/client-status";
 import { DELIVERIES } from "../../src/lib/deliveries";
 import { deliveryAsksReview } from "../../src/lib/email/delivery-tokens";
@@ -1207,7 +1209,7 @@ test("the client's step for the booking's contract and payments: the reservation
     title: "Sign your contract and pay the retainer",
     detail: `The retainer is due July 5, 2026. ${LINE} Your date is reserved once both are in.`,
     action: sign,
-    secondary: { label: "Pay the retainer", href: "https://sq.example/r", external: true },
+    secondary: { label: "Pay the retainer", href: "https://sq.example/r", external: true, pays: "with-contract" },
   });
   expect(panel(moneyView([weddingAt("booked"), engagementAt("booked")], both()))?.detail).toMatch(
     /Your dates are reserved once both are in\.$/,
@@ -1224,13 +1226,13 @@ test("the client's step for the booking's contract and payments: the reservation
   });
   expect(panel(moneyView([weddingAt("booked")], { payments: [retainerOn()] }))).toMatchObject({
     title: "Your contract is on its way",
-    secondary: { label: "Pay the retainer" },
+    secondary: { label: "Pay the retainer", pays: "now" },
   });
 
   // Confirmed: the first payment that can be paid.
   const later = (payments: BookingPayment[], today = "2027-08-10") =>
     panel(moneyView([weddingAt("planning")], both({ payments: [PAID_RETAINER, ...payments] }), { w: WELCOMED }), today);
-  const pay = { label: "Pay the invoice", href: "https://sq.example/p2", external: true };
+  const pay = { label: "Pay the invoice", href: "https://sq.example/p2", external: true, pays: "now" };
   expect(later([paymentOn()])).toEqual({
     title: "Your next payment",
     detail: `Second payment, $980, is due September 1, 2027. ${LINE}`,
@@ -2771,6 +2773,21 @@ test.describe("the project page and the board", () => {
     await page.goto(`/admin/projects?q=${encodeURIComponent(renamed)}`);
     await expect(page.getByText(/^2 of \d+ projects$/)).toBeVisible();
     for (const p of [wedding, engagement]) await expect(pill(p.id, renamed)).toHaveCount(1);
+
+    // The longest name there is, with nowhere to break: on a phone it wraps
+    // inside its card, and the card keeps to the screen.
+    const long = `${Date.now()}`.padEnd(BOOKING_LABEL_MAX, "m");
+    expect((await post(adminRequest, { action: "rename", bookingId, label: long })).status()).toBe(200);
+    await page.setViewportSize(PHONE);
+    await page.goto(`/admin/projects?q=${long}`);
+    await expect(page.getByText(/^2 of \d+ projects$/)).toBeVisible();
+    for (const p of [wedding, engagement]) {
+      const card = (await pill(p.id, long).boundingBox())!;
+      const chip = (await pill(p.id, long).locator("[data-badge]", { hasText: long }).boundingBox())!;
+      expect(chip.x).toBeGreaterThanOrEqual(card.x);
+      expect(chip.x + chip.width).toBeLessThanOrEqual(card.x + card.width);
+      expect(card.x + card.width).toBeLessThanOrEqual(PHONE.width);
+    }
   });
 
   test("the panel names the client, the partner and each session's Cc list by session", async ({ adminRequest, adminPage: page }) => {

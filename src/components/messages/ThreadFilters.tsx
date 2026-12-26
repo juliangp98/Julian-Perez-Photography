@@ -46,7 +46,7 @@ export default function ThreadFilters({
             href={showHref(page, keep, key)}
             scroll={false}
             aria-current={current ? "page" : undefined}
-            className={buttonClass(current ? "primary" : "ghost", "sm")}
+            className={buttonClass("choice", "sm")}
           >
             {label}
             {count !== undefined && (

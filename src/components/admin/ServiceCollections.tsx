@@ -1,4 +1,5 @@
 import Badge from "@/components/ui/Badge";
+import Label from "@/components/ui/Label";
 import { Detail } from "@/components/ui/RailCard";
 import { webAddress } from "@/lib/admin-links";
 import { bookingTerms } from "@/lib/services-data";
@@ -68,7 +69,7 @@ export default function ServiceCollections({
       )}
       {bundles.length > 0 && (
         <div>
-          <div className="text-xs uppercase tracking-[0.18em] text-muted">Bundles</div>
+          <Label>Bundles</Label>
           <ul className="mt-1.5 space-y-1.5">
             {bundles.map((line) => (
               <li key={line}>{line}</li>
@@ -78,7 +79,7 @@ export default function ServiceCollections({
       )}
       {addOns.length > 0 && (
         <div>
-          <div className="text-xs uppercase tracking-[0.18em] text-muted">Add-ons</div>
+          <Label>Add-ons</Label>
           <ul className="mt-1.5 space-y-1.5">
             {addOns.map((a, i) => (
               <li key={`${i}-${a.name}`}>

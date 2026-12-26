@@ -48,7 +48,7 @@ export default async function ClientGalleriesPage() {
         />
       </div>
 
-      <p className="mt-6 text-xs text-muted">
+      <p className="mt-6 text-sm text-muted">
         Gallery not showing here?{" "}
         <a href={url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
           Open Pic-Time
@@ -73,7 +73,7 @@ export default async function ClientGalleriesPage() {
             {
               label: "Sign in to your portal →",
               href: "/portal",
-              variant: "secondary",
+              variant: "second",
             },
           ]}
         />

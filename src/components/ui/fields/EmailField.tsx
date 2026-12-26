@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import Field, { controlClass, describedBy } from "./Field";
+import { useTouched } from "./use-touched";
 import { isValidEmail, suggestEmailFix } from "@/lib/field-format";
 
 // Email input that, on blur, flags an invalid address and offers a one-click
@@ -30,7 +31,7 @@ export default function EmailField({
   placeholder?: string;
   autoComplete?: string;
 }) {
-  const [touched, setTouched] = useState(false);
+  const [touched, leave] = useTouched();
   const trimmed = value.trim();
   const formatError =
     touched && trimmed && !isValidEmail(trimmed)
@@ -46,7 +47,7 @@ export default function EmailField({
         type="email"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        onBlur={() => setTouched(true)}
+        onBlur={leave}
         placeholder={placeholder}
         autoComplete={autoComplete}
         aria-invalid={shownError ? true : undefined}
@@ -56,11 +57,8 @@ export default function EmailField({
       {suggestion && (
         <button
           type="button"
-          onClick={() => {
-            onChange(suggestion);
-            setTouched(true);
-          }}
-          className="mt-1 text-sm text-accent underline underline-offset-2 transition hover:text-foreground"
+          onClick={() => onChange(suggestion)}
+          className="mt-1 text-sm text-accent-text underline underline-offset-2 transition hover:text-foreground"
         >
           Did you mean {suggestion}?
         </button>
