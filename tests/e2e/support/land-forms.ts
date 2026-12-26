@@ -1,7 +1,8 @@
 // Runs the forms' captures and Accept on held answers (src/lib/clients.ts),
 // what a questionnaire opens with (src/lib/form-key.ts) and the surprise check
-// (src/lib/bookings-store.ts), and what the owner's alert and an email draft
-// are told of a project's date, over projects given as JSON, with an in-memory
+// (src/lib/bookings-store.ts), the links a thank-you gets, what an email says
+// before the questionnaire's, and what the owner's alert and an email draft are
+// told of a project's date, over projects given as JSON, with an in-memory
 // table answering what they ask of the store: a read or a write that fails,
 // and a project that changes at one moment, can't be tried on the test store,
 // and the rest is quicker to try here. Prints each step's answer, how many
@@ -43,13 +44,15 @@ export type Step =
   // One opened before (`as`), sent with some answers changed, a blank one
   // cleared: what the form posts, and what the route makes of it. `session`
   // is the sign-in as it's sent. `before` are the questions changed in an
-  // earlier send that may have arrived, which the form still says it changed.
+  // earlier send that may have arrived, which the form still says it changed,
+  // and `draft` what an earlier visit's form showed, still in the boxes.
   | {
       form: "send";
       as: string;
       edits: Answers;
       session?: string;
       before?: string[];
+      draft?: Answers;
       pdf?: { label: string; url: string };
     }
   // An edit of Julian's on the first project.
@@ -64,13 +67,24 @@ export type Step =
   // going on the project's thread or, with `straight`, to the client.
   | { form: "alert"; id: string; date?: string; straight?: boolean }
   // The project as an email draft is told it (projectFacts).
-  | { form: "facts"; id: string };
+  | { form: "facts"; id: string }
+  // The keyed links the thank-you gets after a send trusted under `email`,
+  // `session` signed in: the address's open projects of these services, or
+  // with `on` its booking's other sessions.
+  | { form: "links"; email: string; session?: string; services?: readonly string[]; on?: { bookingId: string; sessionId: string; service: string } }
+  // What the inquiry form opens with from a project's link (knownDetails).
+  | { form: "known"; id: string }
+  // What an email to the couple says before the questionnaire's link, and
+  // whether its outfit tips are a surprise's own (emailTokens).
+  | { form: "asks"; id: string };
 export type LandForms = {
   rows: Row[];
   // The store's first reads of the surprise check that fail.
   failing?: number;
   // The forms' first reads of a project by its id that fail.
   unread?: number;
+  // The first whole reads of one project (getClientFull) that fail.
+  unopened?: number;
   // The first writes made only while a project is as it was read that fail.
   unwritten?: number;
   // The store's functions and tables that always fail, by name, and the
@@ -104,6 +118,7 @@ async function main() {
     rows,
     failing = 0,
     unread = 0,
+    unopened = 0,
     unwritten = 0,
     broken = [],
     stuck = [],
@@ -116,6 +131,7 @@ async function main() {
   const down = () => reply({ code: "XX000", message: "down" }, 500);
   let left = failing;
   let unreadLeft = unread;
+  let unopenedLeft = unopened;
   let unwrittenLeft = unwritten;
   // Counted from the claim on.
   let unansweredLeft = 0;
@@ -184,6 +200,8 @@ async function main() {
     if (checking && left-- > 0) return down();
     const formRead = searchParams.has("id") && /^id,email,client_name,.*guest_count/.test((select ?? "").replace(/\s/g, ""));
     if (formRead && unreadLeft-- > 0) return down();
+    const whole = searchParams.has("id") && !!select?.includes("inquiryMessage:inquiry_message");
+    if (whole && unopenedLeft-- > 0) return down();
     if (select?.startsWith("questionnaire_snapshot,") && unansweredLeft-- > 0) return down();
     if (init?.method === "PATCH" && searchParams.has("updated_at")) {
       if (meanwhile.length) Object.assign(rows[0], meanwhile.shift(), { updated_at: stamp() });
@@ -199,7 +217,7 @@ async function main() {
   const clients = await import("../../../src/lib/clients");
   const forms = await import("../../../src/lib/form-key");
   const { answersProblem, postedProblem } = await import("../../../src/lib/form-body");
-  const { getBooking, surprisesAmong } = await import("../../../src/lib/bookings-store");
+  const { bookingOf, getBooking, surprisesAmong } = await import("../../../src/lib/bookings-store");
   const { bundleById } = await import("../../../src/lib/bundles");
   const { changedAnswers, isBlankAnswer } = await import("../../../src/lib/questionnaire-merge");
   const { postedAnswers } = await import("../../../src/components/forms/questionnaire/saved-answers");
@@ -280,8 +298,12 @@ async function main() {
           ...(earlier?.by === "signed-in" ? earlier.answers : details),
           ...(booking?.package ? { package: booking.package } : {}),
         };
-        const state = { ...base, ...step.edits };
+        const from = earlier?.by === "short" ? { ...step.draft, package: "", ...base } : base;
+        const state = { ...step.draft, ...base, ...step.edits };
         const posted = postedAnswers(form, state, kept);
+        // What the route checks it as, which reads the project anew: a form
+        // that opened short on a booking's session is the booking's there.
+        const checkedAs = await forms.checkedAsBookingForm({ project: projectId, key, bookingForm: !!booking }, "test");
         const text = (id: string) => (typeof posted[id] === "string" ? (posted[id] as string) : "");
         return send(
           {
@@ -291,14 +313,14 @@ async function main() {
             answers: posted,
             projectId,
             trust: { keyFor: key ? projectId : undefined, sessionEmail: step.session },
-            changed: [...new Set([...changedAnswers(form, base, state, kept), ...(step.before ?? [])])],
+            changed: [...new Set([...changedAnswers(form, from, state, kept), ...(step.before ?? [])])],
             ...(earlier?.by === "signed-in"
               ? { opened: { ids: Object.keys(base).filter((id) => !isBlankAnswer(base[id])), seen: earlier.seen } }
               : {}),
             pdf: step.pdf,
             checked: true,
           },
-          booking,
+          checkedAs,
         );
       }
       case "edit":
@@ -330,6 +352,22 @@ async function main() {
       case "facts": {
         const { projectFacts } = await import("../../../src/lib/ai/project-context");
         return projectFacts((await clients.getClientFull(step.id))!, "client");
+      }
+      case "links": {
+        const { email, session: sessionEmail, services = [], on } = step;
+        return on
+          ? forms.keyedBookingSessions({ ...on, email, sessionEmail }, "test")
+          : forms.keyedOpenProjects({ email, sessionEmail, services }, "test");
+      }
+      case "known":
+        return forms.knownDetails(step.id, forms.formKey(step.id), "test");
+      case "asks": {
+        const { emailTokens } = await import("../../../src/lib/email/email-tokens");
+        const { UNREAD } = await import("../../../src/lib/date-check");
+        const record = (await clients.getClientFull(step.id))!;
+        const booking = await bookingOf(record, "test");
+        const of = await emailTokens(record, "https://site.example", { sent: new Map(), booking, date: UNREAD });
+        return { nudge: of.questionnaireNudge, lead: of.questionnaireLead, ask: of.questionnaireAsk, wear: of.whatToWear };
       }
     }
   };

@@ -1,5 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { bundleById, isSurprise, namesSurprise, type SurpriseSession } from "../../src/lib/bundles";
+import { BOOKING_REFUSAL } from "../../src/lib/bookings";
+import {
+  bundleById,
+  givesAwaySurprise,
+  isSurprise,
+  namesSurprise,
+  type CoupleSession,
+  type SurpriseSession,
+} from "../../src/lib/bundles";
 import { answerReachesLine } from "../../src/lib/email/thread-mail";
 import {
   canRelease,
@@ -9,10 +17,12 @@ import {
   STRANGER_DETAIL,
 } from "../../src/lib/message-visibility";
 import { ownerNextStep } from "../../src/lib/next-step";
-import { SURPRISE_OVER } from "../../src/lib/people-limits";
+import { SURPRISE_OVER, SURPRISE_SEEN } from "../../src/lib/people-limits";
 import {
   isCouple,
   PARTNER_LEFT_OUT,
+  partnerRemovedNote,
+  partnerTakenOff,
   PEOPLE_REFUSALS,
   peopleRefusal,
   personFor,
@@ -23,8 +33,9 @@ import {
 } from "../../src/lib/project-people";
 
 // A surprise proposal's partner learns of it from nobody until the day has
-// passed: which projects are one (isSurprise in src/lib/bundles.ts), and who
-// an email about one may still reach (withoutPartner in
+// passed: which projects are one (isSurprise in src/lib/bundles.ts), which
+// bookings would show one to them all the same (givesAwaySurprise there), and
+// who an email about one may still reach (withoutPartner in
 // src/lib/project-people.ts). No browser, no server, no store.
 
 const TODAY = "2028-03-04";
@@ -153,6 +164,74 @@ const engagementOnly = session("other", { package: "Essentials", eventDate: "202
 const CLIENT = "avery@example.com";
 const PARTNER = "jordan@example.com";
 const PLANNER = "planner@plans.example.test";
+
+test.describe("which bookings give a surprise away", () => {
+  // The proposal, with Avery the client and Jordan left out of it, and another
+  // session with the two the other way round.
+  const averys = { email: CLIENT, partnerEmail: PARTNER };
+  const jordans = { email: PARTNER, partnerEmail: CLIENT };
+  const proposal: CoupleSession = {
+    ...session("proposal", { package: "Surprise Proposal", eventDate: "2028-05-01" }),
+    ...averys,
+  };
+  const family: CoupleSession = {
+    ...session("family", { serviceType: "family-portraits", package: "Signature", eventDate: "2028-08-01" }),
+    ...jordans,
+  };
+  const gives = (sessions: CoupleSession[], packageName?: string) => givesAwaySurprise(sessions, packageName, TODAY);
+
+  test("one whose partner is the client on another session, in either order and however the address is typed", () => {
+    expect(gives([proposal, family])).toBe(true);
+    expect(gives([family, proposal])).toBe(true);
+    expect(gives([proposal, { ...family, email: " Jordan@Example.com " }])).toBe(true);
+    // The partner's side of the other session doesn't matter: they read it
+    // as its client.
+    expect(gives([proposal, { ...family, partnerEmail: undefined }])).toBe(true);
+  });
+
+  test("not one with the couple the same way round, without a partner, or without a surprise", () => {
+    expect(gives([])).toBe(false);
+    expect(gives([proposal])).toBe(false);
+    expect(gives([proposal, { ...family, ...averys }])).toBe(false);
+    expect(gives([proposal, { ...family, email: CLIENT, partnerEmail: undefined }])).toBe(false);
+    expect(gives([{ ...proposal, package: "Essentials" }, family])).toBe(false);
+    // An older row with the client's own address as its partner's: the client
+    // knows.
+    expect(gives([{ ...proposal, partnerEmail: CLIENT }, { ...family, ...averys }])).toBe(false);
+  });
+
+  test("until the day has passed or it's marked Shot, and called off before that it still does", () => {
+    const the = (over: Partial<CoupleSession>) => gives([{ ...proposal, ...over }, family]);
+    for (const eventDate of [undefined, "Fall 2028", TODAY]) expect(the({ eventDate }), String(eventDate)).toBe(true);
+    expect(the({ eventDate: "2028-03-03" })).toBe(false);
+    expect(the({ status: "shot" })).toBe(false);
+    for (const status of ["lost", "declined"]) {
+      expect(the({ status, statusHistory: [{ status: "contract-signed" }, { status }] }), status).toBe(true);
+    }
+  });
+
+  test("where only the booking's package names the surprise", () => {
+    const unnamed = { ...proposal, package: undefined };
+    expect(gives([unnamed, family])).toBe(false);
+    expect(gives([unnamed, family], "Our year")).toBe(false);
+    expect(gives([unnamed, family], BUNDLE)).toBe(true);
+    expect(gives([unnamed, { ...family, ...averys }], BUNDLE)).toBe(false);
+  });
+
+  test("the words Julian reads of it, and a partner taken off is known by the note that says so", () => {
+    expect(BOOKING_REFUSAL.surprise).toBe(
+      "That would give the surprise away: the partner is the client on another session here. Keep that session out of this booking until the day has passed.",
+    );
+    expect(SURPRISE_SEEN).toBe(
+      "The person being proposed to can see this surprise: they're the client on one of this booking's sessions. Take that session out until the day has passed.",
+    );
+    expect(partnerRemovedNote(PARTNER)).toBe(`Partner email removed (${PARTNER}).`);
+    expect(partnerTakenOff([{ note: "Inquiry received" }, { note: partnerRemovedNote(PARTNER) }])).toBe(true);
+    for (const history of [undefined, null, [], [{ note: `Partner email set to ${PARTNER}.` }, {}]]) {
+      expect(partnerTakenOff(history), JSON.stringify(history)).toBe(false);
+    }
+  });
+});
 const STUDIO = { addresses: ["julian@studio.example.test"], domains: ["studio.example.test", "in.example.test"] };
 const PROJECT: PeopleRecord = {
   email: CLIENT,

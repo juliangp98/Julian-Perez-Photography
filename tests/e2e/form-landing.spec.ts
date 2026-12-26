@@ -6,6 +6,7 @@ import { bundleById } from "../../src/lib/bundles";
 import type { FormOpening } from "../../src/lib/form-key";
 import type { AnswerChange, Answers } from "../../src/lib/questionnaire-merge";
 import { getQuestionnaire } from "../../src/lib/questionnaires";
+import { SURPRISE_TIP } from "../../src/lib/what-to-wear";
 import type { LandForms, Step } from "./support/land-forms";
 import { without } from "./support/questionnaire";
 
@@ -14,9 +15,11 @@ import { without } from "./support/questionnaire";
 // read, which the test store can't be made to do. What becomes of a
 // questionnaire sent twice, on a project and on a booking, and of one sent to
 // a project that has answers: what stays, what changes, and who is shown what.
-// What a booked project keeps whatever a form gives, what Accept changes
-// there, as the held panel lists it first, and what the owner's alert and an
-// email draft are told of the date.
+// What a surprise's link opens with, what it can't change, and who a
+// thank-you or an email tells of it. What a booked
+// project keeps whatever a form gives, what Accept changes there, as the held
+// panel lists it first, and what the owner's alert and an email draft are told
+// of the date.
 // Run without a browser or server, over projects made up here
 // (support/land-forms.ts). What the site's own routes do with a surprise is in
 // surprise-access.spec.ts, and with a repeat, the alert and the plan PDF in
@@ -388,6 +391,25 @@ const WEDDING: Answers = {
   sharingConsent: "Yes, share anywhere (website, social, blog, vendor features)",
   inspirationFiles: files("arch.jpg", "table.jpg"),
 };
+// A surprise proposal's, from a form that didn't ask for the package.
+const PROPOSAL: Answers = {
+  fullName: "Avery Lane",
+  email: AVERY,
+  phone: "555-0100",
+  bookingStatus: "I'm already booked, let's plan",
+  eventDate: "2028-06-12",
+  partnerFullName: "Sam Lane",
+  relationshipLength: "Six years",
+  vibe: "Warm documentary",
+  proposalDate: "2028-06-12",
+  proposalTimeOfDay: "18:00",
+  proposalLocation: "By the water",
+  proposalArrival: "Walking (we'll just show up)",
+  proposalHidingPlan: "Behind the trees",
+  proposalSignal: "A wave",
+  proposalAfterPlan: "Dinner",
+  proposalBackupPlan: "Indoors",
+};
 const CAME = "2026-06-01T15:00:00.000Z";
 const HELD_AT = "2026-06-03T15:00:00.000Z";
 const project = (columns: Record<string, unknown> = {}) =>
@@ -545,7 +567,7 @@ test.describe("a questionnaire on a project that has answers", () => {
     });
     expect(opening(hidden).earlier).toBeUndefined();
     expect(opening(hidden).key).toBeUndefined();
-    expect(opening(hidden, 1).earlier?.by).toBe("link");
+    expect(opening(hidden, 1).earlier).toEqual({ by: "short" });
     expect(JSON.stringify(hidden.answers)).not.toContain("By the water");
   });
 
@@ -1097,24 +1119,6 @@ test.describe("a questionnaire beside his own edits", () => {
   });
 
   test("a surprise proposal with the package left blank asks the proposal's questions", async () => {
-    const PROPOSAL: Answers = {
-      fullName: "Avery Lane",
-      email: AVERY,
-      phone: "555-0100",
-      bookingStatus: "I'm already booked, let's plan",
-      eventDate: "2028-06-12",
-      partnerFullName: "Sam Lane",
-      relationshipLength: "Six years",
-      vibe: "Warm documentary",
-      proposalDate: "2028-06-12",
-      proposalTimeOfDay: "18:00",
-      proposalLocation: "By the water",
-      proposalArrival: "Walking (we'll just show up)",
-      proposalHidingPlan: "Behind the trees",
-      proposalSignal: "A wave",
-      proposalAfterPlan: "Dinner",
-      proposalBackupPlan: "Indoors",
-    };
     const service = "engagements-couples";
     const row = lead(1, {
       package: "Surprise Proposal",
@@ -1137,6 +1141,303 @@ test.describe("a questionnaire beside his own edits", () => {
       expect(drawn[0].read, name).toMatchObject({ package: "Surprise Proposal", proposalLocation: "By the water" });
       expect(rows[0].package, name).toBe("Surprise Proposal");
     }
+  });
+});
+
+// Its partner may hold the link from before it was one, so the link alone says
+// who the couple are and nothing else, and can't end the surprise.
+test.describe("a surprise's own link", () => {
+  const SERVICE = "engagements-couples";
+  const BOOKING = "00000000-0000-4000-8000-0000000000b1";
+  const REMOVED = { partner_email: null, status_history: [{ kind: "note", note: `Partner email removed (${SAM}).` }] };
+  const DATE = "They wrote June 20, 2028 for the date. The project still says June 12, 2028.";
+  const PACKAGE = "They wrote Essentials for the package. The project still says Surprise Proposal.";
+  const row = (columns: Record<string, unknown> = {}) =>
+    lead(1, {
+      phone: "555-0100",
+      partner_email: SAM,
+      partner_name: "Sam Lane",
+      status: "proposal-sent",
+      package: "Surprise Proposal",
+      event_date: "2028-06-12",
+      guest_count: 2,
+      questionnaire_snapshot: JSON.stringify(PROPOSAL),
+      questionnaire_at: CAME,
+      updated_at: CAME,
+      ...columns,
+    });
+  // The same project alone, and as the proposal of a bundle's booking.
+  const bundled = { bundle_id: BOOKING, package: BUNDLE.name, project_name: "Surprise proposal" };
+  const bookings = [{ id: BOOKING, label: "Our year", package_name: BUNDLE.name }];
+  const engagement = lead(2, { bundle_id: BOOKING, included_in: BUNDLE.name, partner_email: SAM });
+  const kinds = {
+    "on its own": (columns = {}) => ({ rows: [row(columns)], bookings: [] }),
+    "on a bundle's session": (columns = {}) => ({ rows: [row({ ...bundled, ...columns }), engagement], bookings }),
+  } satisfies Record<string, (columns?: Record<string, unknown>) => Pick<LandForms, "rows" | "bookings">>;
+
+  // What every one of them opens with.
+  const SHORT = {
+    details: { fullName: "Avery Lane", email: AVERY, phone: "555-0100", partnerFullName: "Sam Lane" },
+    createdAt: "2028-01-01T12:00:00Z",
+    booking: null,
+    key: expect.stringMatching(/^[0-9a-f]{16}$/),
+    earlier: { by: "short" },
+    answered: [],
+  };
+  // Every question the form asks someone who picks Essentials.
+  const ESSENTIALS: Answers = {
+    bookingStatus: "I'm already booked, let's plan",
+    package: "Essentials",
+    eventDate: "2028-06-20",
+    relationshipLength: "Six years",
+    vibe: "Playful & goofy",
+    sessionPurpose: "Engagement",
+    preferredDateWindow: "October",
+    timeOfDay: "Daytime",
+  };
+  // The proposal's own answers, which only the client gave.
+  const SECRET = Object.fromEntries(Object.entries(PROPOSAL).filter(([id]) => id.startsWith("proposal")));
+
+  for (const [kind, of] of Object.entries(kinds)) {
+    test(`${kind}: opens with the couple alone while it has or had a partner, and when the check can't be read`, async () => {
+      const cases: Record<string, LandForms> = {
+        "with a partner": { ...of(), submits: [open(LINK, "a", SERVICE)] },
+        "with no answers": { ...of({ questionnaire_snapshot: null, questionnaire_at: null }), submits: [open(LINK, "a", SERVICE)] },
+        "with one taken off": { ...of(REMOVED), submits: [open(LINK, "a", SERVICE)] },
+        "signed in as the partner": { ...of(), submits: [open({ ...LINK, session: SAM }, "a", SERVICE)] },
+        "the check unread": { ...of(), failing: 99, submits: [open(LINK, "a", SERVICE)] },
+        "the booking unread": { ...of({ bundle_id: BOOKING }), broken: ["bookings"], submits: [open(LINK, "a", SERVICE)] },
+      };
+      for (const [name, input] of Object.entries(cases)) {
+        const { answers: got } = await land(input);
+        expect(got, name).toEqual([SHORT]);
+      }
+      // An ordinary project reads the same while nobody can say it's one.
+      const unread = await land({ ...of({ package: "Essentials", project_name: null }), failing: 99, submits: [open(LINK, "a", SERVICE)] });
+      expect(unread.answers).toEqual([SHORT]);
+    });
+
+    test(`${kind}: opens in full with no partner ever, for its client signed in, and once it has passed`, async () => {
+      const full = { eventDate: "2028-06-12", guestCount: "2" };
+      const never = await land({ ...of({ partner_email: null }), submits: [open(LINK, "a", SERVICE)] });
+      expect(opening(never)).toMatchObject({ details: full, earlier: { by: "link", kept: { sections: ["Surprise proposal logistics"] } } });
+      const client = await land({ ...of(), failing: 99, submits: [open({ ...LINK, ...SIGNED }, "a", SERVICE), open(SIGNED, "b", SERVICE)] });
+      for (const n of [0, 1]) {
+        expect(opening(client, n), String(n)).toMatchObject({ details: full, earlier: { by: "signed-in", answers: SECRET } });
+      }
+      for (const [name, columns] of Object.entries({ "the day after": { event_date: "2026-06-12" }, shot: { status: "shot" } })) {
+        const passed = await land({ ...of(columns), submits: [open(LINK, "a", SERVICE)] });
+        expect(opening(passed).earlier, name).toMatchObject({ by: "link", kept: { sections: ["Surprise proposal logistics"] } });
+        expect(opening(passed).booking, name).toEqual(kind === "on its own" ? null : { package: "Surprise Proposal" });
+      }
+    });
+
+    test(`${kind}: another package and date sent from it change neither, lose no answer, and are told`, async () => {
+      const cases: Record<string, Partial<LandForms> & { columns?: Record<string, unknown> }> = {
+        "with a partner": {},
+        "with one taken off": { columns: REMOVED },
+        "with no partner ever": { columns: { partner_email: null } },
+        "the check unread": { failing: 99 },
+        booked: { columns: { status: "booked" } },
+      };
+      for (const [name, { columns = {}, ...trouble }] of Object.entries(cases)) {
+        const { answers: got, rows } = await land({
+          ...of(columns),
+          ...trouble,
+          submits: [open(LINK, "a", SERVICE), send(ESSENTIALS, LINK)],
+        });
+        // Opened in full, a booking's session never asks for the package.
+        const asks = kind === "on its own" || name !== "with no partner ever";
+        const kept = asks ? [DATE, PACKAGE] : [DATE];
+        expect(got[1], name).toMatchObject({ outcome: "applied", trusted: { by: "key" } });
+        expect(got[1].kept, name).toEqual(kept);
+        expect(got[1].dateSet, name).toBeUndefined();
+        expect(got[1].replaced, name).toBeUndefined();
+        expect(rows[0], name).toMatchObject({
+          package: kind === "on its own" ? "Surprise Proposal" : BUNDLE.name,
+          event_date: "2028-06-12",
+        });
+        expect(savedOn(rows[0]), name).toMatchObject({ ...SECRET, vibe: "Playful & goofy" });
+        expect(got[1].joined!.had!.changes.map((c) => c.id), name).not.toContain("proposalLocation");
+        expect(notesOn(rows[0]), name).toContain(`Not changed by the questionnaire. ${kept.join(" ")}`);
+      }
+    });
+
+    test(`${kind}: its client signed in still changes them, the link's key posted too`, async () => {
+      const { answers: got, rows } = await land({
+        ...of(),
+        submits: [
+          open({ ...LINK, ...SIGNED }, "a", SERVICE),
+          send(kind === "on its own" ? ESSENTIALS : { eventDate: "2028-06-20" }, SIGNED),
+        ],
+      });
+      expect(got[1]).toMatchObject({ outcome: "applied", trusted: { by: "key" } });
+      expect(got[1].kept).toBeUndefined();
+      // A booking's session takes its package from Julian alone.
+      expect(rows[0]).toMatchObject({
+        event_date: "2028-06-20",
+        package: kind === "on its own" ? "Essentials" : BUNDLE.name,
+      });
+    });
+  }
+
+  test("a project that can't be read opens empty, with nothing of what its session is", async () => {
+    for (const [kind, of] of Object.entries(kinds)) {
+      const { answers: got } = await land({ ...of(), unopened: 1, submits: [open(LINK, "a", SERVICE)] });
+      expect(got, kind).toEqual([{ details: {}, booking: null, key: SHORT.key, answered: [] }]);
+    }
+  });
+
+  test("a lead that asked about the bundle keeps its name and every answer, and so does a session whose booking can't be read", async () => {
+    const asked = { package: BUNDLE.name, questionnaire_snapshot: JSON.stringify({ ...PROPOSAL, package: "Surprise Proposal" }) };
+    const cases: Record<string, LandForms> = {
+      "the bundle's lead": { rows: [row(asked)], submits: [] },
+      "the booking unread": { ...kinds["on a bundle's session"](), broken: ["bookings"], submits: [] },
+    };
+    for (const [name, input] of Object.entries(cases)) {
+      const { answers: got, rows } = await land({ ...input, submits: [open(LINK, "a", SERVICE), send(ESSENTIALS, LINK)] });
+      expect(got[0], name).toEqual(SHORT);
+      expect(got[1], name).toMatchObject({ outcome: "applied", kept: [DATE] });
+      expect(rows[0], name).toMatchObject({ package: BUNDLE.name, event_date: "2028-06-12" });
+      expect(savedOn(rows[0]), name).toMatchObject(SECRET);
+    }
+  });
+
+  test("first answers are saved whole, and only a project with no single day takes the date", async () => {
+    const none = { questionnaire_snapshot: null, questionnaire_at: null };
+    for (const [was, now, kept] of [
+      ["2028-06-12", "2028-06-12", [DATE, PACKAGE]],
+      ["Fall 2028", "2028-06-20", [PACKAGE]],
+      [null, "2028-06-20", [PACKAGE]],
+    ] as const) {
+      const { answers: got, rows } = await land({
+        rows: [row({ ...none, event_date: was })],
+        submits: [open(LINK, "a", SERVICE), send(ESSENTIALS, LINK)],
+      });
+      expect(got[1].kept, String(was)).toEqual(kept);
+      expect(rows[0], String(was)).toMatchObject({ package: "Surprise Proposal", event_date: now });
+      expect(savedOn(rows[0]), String(was)).toMatchObject(ESSENTIALS);
+    }
+  });
+
+  test("what an earlier visit's full form showed is no word of theirs, and what they typed over it is", async () => {
+    const draft = { eventDate: "2028-06-05", guestCount: "80" };
+    const rows = [row({ guest_count: 120, questionnaire_snapshot: null, questionnaire_at: null })];
+    const sent = (edits: Answers) => land({ rows, submits: [open(LINK, "a", SERVICE), { ...send(edits, LINK), draft } as Step] });
+    const left = await sent({ ...ESSENTIALS, eventDate: draft.eventDate });
+    expect(left.answers[1]).toMatchObject({ outcome: "applied", kept: [PACKAGE] });
+    expect(left.rows[0]).toMatchObject({ event_date: "2028-06-12", guest_count: 120 });
+    const typed = await sent(ESSENTIALS);
+    expect(typed.answers[1].kept).toEqual([DATE, PACKAGE]);
+    expect(typed.rows[0]).toMatchObject({ event_date: "2028-06-12", guest_count: 120 });
+  });
+
+  // A refusal names the question it wants, and "Proposal date" on the
+  // partner's screen would be the end of the surprise.
+  test("a send that leaves the proposal's questions blank is taken, never refused by their names, from a short form with an old draft or a page left open", async () => {
+    const answered = savedOn(row({ package: "Premium" }))!;
+    const ordinary = Object.fromEntries(Object.entries(answered).filter(([id]) => !(id in SECRET)));
+    const blank = { questionnaire_snapshot: null, questionnaire_at: null };
+    const earlier = { questionnaire_snapshot: JSON.stringify({ ...ordinary, package: "Premium" }) };
+    const booked = { bundle_id: BOOKING };
+    const typed = { ...ESSENTIALS, package: "", eventDate: "2028-06-12" };
+    for (const [where, columns] of Object.entries({ "on its own": {}, "in a booking": booked })) {
+      for (const [had, theirs] of Object.entries({ "with earlier answers": earlier, "with none": blank })) {
+        for (const [who, people] of Object.entries({ "a partner": {}, "one taken off": REMOVED })) {
+          const name = `${where}, ${had}, ${who}`;
+          const at = (extra: Record<string, unknown>) => ({
+            rows: [row({ ...columns, ...theirs, ...people, ...extra })],
+            ...("bundle_id" in columns ? { bookings: [{ id: BOOKING, label: "Our year" }] } : {}),
+          });
+          // The box holds the package a full form showed before.
+          const draft = await land({
+            ...at({ package: "Surprise Proposal" }),
+            submits: [open(LINK, "a", SERVICE), { ...send(typed, LINK), draft: { package: "Premium" }, edits: { ...typed, package: "Premium" } } as Step],
+          });
+          expect(draft.answers[1], `${name}: a draft`).toMatchObject({ outcome: "applied" });
+          expect(draft.answers[1].kept, `${name}: a draft`).toContain("They wrote Premium for the package. The project still says Surprise Proposal.");
+          expect(draft.rows[0], `${name}: a draft`).toMatchObject({ package: "Surprise Proposal", event_date: "2028-06-12" });
+
+          const stale = await land({
+            ...at({ package: "Premium" }),
+            submits: [open(LINK, "a", SERVICE), { form: "edit", set: { package: "Surprise Proposal" } }, send({ ...typed, package: "Premium" }, LINK)],
+          });
+          expect(stale.answers.at(-1), `${name}: a page left open`).toMatchObject({ outcome: "applied" });
+          expect(stale.rows[0], `${name}: a page left open`).toMatchObject({ package: "Surprise Proposal" });
+        }
+      }
+    }
+    // With no partner ever, nobody else has the link, and the form shows them.
+    const never = await land({
+      rows: [row({ ...blank, partner_email: null })],
+      submits: [open(LINK, "a", SERVICE), send({ ...typed, package: "Surprise Proposal" }, LINK)],
+    });
+    expect(never.answers[1]).toEqual({ refused: "problem", problem: expect.stringMatching(/^Missing required field: /) });
+  });
+
+  // The partner's own wedding form, and one sent from a surprise's own
+  // booking, under the client's address.
+  test("a thank-you links to a surprise for its client signed in alone, and to anything else for whoever has the link", async () => {
+    const wedding = lead(3, { service_type: "weddings", partner_email: SAM, event_date: "2029-05-05" });
+    const keyed = (n: number) => ({ project: idOf(n), key: expect.stringMatching(/^[0-9a-f]{16}$/) });
+    const alone = { form: "links", email: AVERY, services: [SERVICE, "weddings"] } as const;
+    const booked = { form: "links", email: AVERY, on: { bookingId: BOOKING, sessionId: idOf(3), service: "weddings" } } as const;
+    const plain = { package: "Essentials", project_name: null, questionnaire_snapshot: null };
+    // Its sessions share the couple.
+    const inBooking = (columns: Record<string, unknown> = {}) => ({
+      rows: [
+        row({ bundle_id: BOOKING, questionnaire_snapshot: null, ...columns }),
+        { ...wedding, bundle_id: BOOKING, ...("partner_email" in columns ? { partner_email: columns.partner_email } : {}) },
+      ],
+      bookings: [{ id: BOOKING, label: "Our year" }],
+    });
+    const outside = (columns: Record<string, unknown> = {}) => ({ rows: [row(columns), wedding] });
+    for (const [name, step, of, others] of [
+      ["on its own", alone, outside, { weddings: keyed(3) }],
+      ["in a booking", booked, inBooking, {}],
+    ] as const) {
+      const both = { ...others, [SERVICE]: keyed(1) };
+      const ways = [step, { ...step, session: SAM }, { ...step, session: AVERY }];
+      // With no partner saved the link would open in full.
+      for (const columns of [{}, { partner_email: null }]) {
+        const { answers: got } = await land({ ...of(columns), submits: ways });
+        expect(got, name).toEqual([others, others, both]);
+      }
+      const { answers: ordinary } = await land({ ...of(plain), submits: ways });
+      expect(ordinary, name).toEqual([both, both, both]);
+      const { answers: passed } = await land({ ...of({ event_date: "2026-06-12" }), submits: ways });
+      expect(passed, name).toEqual([both, both, both]);
+      const { answers: unread } = await land({ ...of(plain), failing: 99, submits: ways });
+      expect(unread, name).toEqual([{}, {}, both]);
+    }
+  });
+
+  test("the inquiry form opens with the client's name, email and phone, and no date or guest count", async () => {
+    const { answers: got } = await land({ rows: [row()], submits: [{ form: "known", id: idOf(1) }] });
+    expect(got).toEqual([{ fullName: "Avery Lane", email: AVERY, phone: "555-0100" }]);
+  });
+
+  test("an email says the form is filled in only where its link opens it in full", async () => {
+    const asks = async (input: Pick<LandForms, "rows" | "bookings" | "failing">) =>
+      (await land({ ...input, submits: [{ form: "asks", id: idOf(1) }] })).answers[0] as unknown as Record<string, string>;
+    const waiting = { questionnaire_snapshot: null, questionnaire_at: null };
+    const FILLED = "already filled in with what I have";
+    for (const [kind, of] of Object.entries(kinds)) {
+      for (const [name, columns] of Object.entries({ "with a partner": {}, "with one taken off": REMOVED })) {
+        const said = await asks(of({ ...waiting, ...columns }));
+        expect(said.lead, `${kind} ${name}`).toBe("Here it is:");
+        expect(said.ask, `${kind} ${name}`).toMatch(/^Here it is: /);
+        expect(said.nudge, `${kind} ${name}`).toMatch(/one thing that helps me prepare: /);
+        // Its own tips still go to the client alone.
+        expect(said.wear, `${kind} ${name}`).toContain(SURPRISE_TIP);
+      }
+      for (const columns of [{ partner_email: null }, { event_date: "2026-06-12" }, { status: "shot" }]) {
+        expect((await asks(of({ ...waiting, ...columns }))).lead, `${kind} ${JSON.stringify(columns)}`).toContain(FILLED);
+      }
+    }
+    const ordinary = row({ ...waiting, package: "Essentials" });
+    expect((await asks({ rows: [ordinary] })).nudge).toContain(FILLED);
+    expect((await asks({ rows: [ordinary], failing: 99 })).nudge).not.toContain(FILLED);
   });
 });
 

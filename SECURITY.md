@@ -37,7 +37,9 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] A project's form links carry only the project id and its key, never
       the client's email or phone. The form reads their details on the
       server when the key matches. Without it, all it reads is the day the
-      project was created, which picks the prices its help lines name.
+      project was created, which picks the prices its help lines name. The key
+      never changes, so on a surprise whose partner may hold it, the form
+      reads less (see the surprise item below).
 - [ ] `RESEND_WEBHOOK_SECRET` verifies Resend's signed events at
       `/api/email/webhook`. Without it the route refuses every event. Rotate
       it in the Resend webhook settings and the Vercel env var together; a
@@ -396,17 +398,53 @@ suspected of being exposed, and as part of a quarterly audit.
       once more, and while the project or its booking can't be read the
       partner is left out and Sentry gets a warning. What they send
       through the project's own link is then held on it for the owner,
-      untrusted. Who is left out is each session's own partner, so in a
-      booking whose sessions name the couple the other way round, the
-      person left out of the proposal can still open the other session,
-      where the client is left out in their place, until the day has
-      passed. The proposal's own project stays closed to them, but the
-      booking's name, the subject its emails share, and a bundle the other
-      session is included in don't, so a surprise's booking should name
-      the same client on every session. What was sent before the project
-      became a surprise can't be taken back: a questionnaire link the
-      partner already holds still opens that form, with the project's
-      details and none of the answers it has.
+      untrusted. Who is left out is each session's own partner, and a
+      booking's sessions may name the couple either way round, so a surprise
+      is kept out of a booking where its partner is the client on another
+      session (`givesAwaySurprise` in `src/lib/bundles.ts`): they'd read the
+      booking's name and the bundle's there. Adding a project, joining two
+      bookings, adding a session, typing the booking's package, and a save of
+      a session's package, included package, name, date or status are refused
+      with 422 before anything is written. Grouping them in the portal is
+      refused in the words for different people, which say nothing of a
+      surprise. A booking already that way says so in red on every session,
+      in "Who gets the emails" and in Compose.
+- [ ] A surprise's questionnaire link may be in the partner's hands from
+      before it was one, with the client's address filled in. While a surprise
+      has a partner, or its activity log says one was taken off, the link's
+      key opens the form short for everyone but its client signed in
+      (`openForm` in `src/lib/form-key.ts`): the couple's names, the client's
+      email and phone, the day the project was created and the key. No date,
+      no package, no booking, and one line that's the same whether or not
+      there are answers. A project that can't be read opens the form empty.
+      The inquiry form's link gives only the client's name, email and phone,
+      whatever the project. The thank-you after a questionnaire links to a
+      surprise only for its client signed in (`siblingLinks` in the same
+      file), since a form trusted by its key may be the partner's.
+      Answers sent on any surprise without its client's sign-in can't change
+      its package or a date that is a single day, and picking another package
+      takes none of the earlier answers away (`keepsSurprise` in
+      `src/lib/clients.ts`). The alert says what they wrote. A surprise check
+      that can't be read, after two tries, counts as a surprise for both.
+      Where the project has or had a partner, such a send is never refused
+      for a question left blank, whether the form opened short or was left
+      open since before: the refusal would name a question about the
+      proposal.
+- [ ] What the surprise rules don't cover. What the partner already read or
+      was emailed can't be taken back. The full form still opens for a
+      forwarded link, for an address that used to be the client's, and where
+      the note of a partner taken off failed to save; none of them can change
+      the package or a set date. Two changes in the same second, or a row
+      edited by hand, can still name the couple both ways round in one
+      booking, and in one that is that way already a rename in the portal, a
+      form's date or accepted held answers can make a surprise: it's open
+      until Julian acts on the red line. The site can't tell when the person
+      being proposed to is the client on the proposal itself, or on a session
+      taken out of the booking that keeps the bundle's name as its package.
+      The client signed in can still pick another package before Booked, which
+      ends the surprise, and the alert says so. With no single day on the
+      project, a date sent on the form becomes its date. A request written by
+      hand with the link's key could learn the package from an error message.
 - [ ] Mail to and about the people beside the client. Saving a partner or a
       Cc address emails the client at their saved address alone (no Cc, no
       Bcc, never the new address), on the thread from julian@, naming the

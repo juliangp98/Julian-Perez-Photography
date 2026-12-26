@@ -2,7 +2,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import { uniqueFile } from "./support/blob";
-import { newBooking } from "./support/bookings";
+import { bookingMoney, newBooking, readBookingMoney } from "./support/bookings";
 import {
   ADMIN,
   bccOf,
@@ -16,7 +16,7 @@ import {
   VERIFIED,
   type Thread,
 } from "./support/inbound";
-import { completeQuestionnaire } from "./support/questionnaire";
+import { completeQuestionnaire, satisfyVisible } from "./support/questionnaire";
 import { act, FIRST_BUILD, keyed, lastAlert, openComposeBar, openThread, rowOn, textOf } from "./support/thread";
 import {
   newProject,
@@ -27,10 +27,11 @@ import {
   stampedAddress,
   testStore,
 } from "./support/test-store";
-import { shiftDay, studioToday } from "../../src/lib/field-format";
+import { formatEventDate, shiftDay, studioToday } from "../../src/lib/field-format";
+import { BOOKING_REFUSAL } from "../../src/lib/bookings";
 import { bundleById } from "../../src/lib/bundles";
 import { LEFT_OUT_DETAIL } from "../../src/lib/message-visibility";
-import { SURPRISE_OVER } from "../../src/lib/people-limits";
+import { SURPRISE_OVER, SURPRISE_SEEN } from "../../src/lib/people-limits";
 import { PARTNER_LEFT_OUT, PEOPLE_REFUSALS } from "../../src/lib/project-people";
 import { fileKey, projectUploadFolder } from "../../src/lib/uploads";
 
@@ -38,11 +39,14 @@ import { fileKey, projectUploadFolder } from "../../src/lib/uploads";
 // store: its partner finds nothing of it in the portal, its files or its
 // thread, can't be added or invited, and is sent nothing, whether the email is
 // Julian's from Compose, his answer from Gmail, a released reply or a form's
-// confirmation. Which projects are one, and the rule for who an email reaches,
-// are checked without a server in surprise.spec.ts. Each project here is made
-// with the partner first and the package after, as when a package is changed
-// on a project that already has one. Sentry is off in the suite, so its
-// warnings aren't asserted.
+// confirmation. A booking that would show it to them as another session's
+// client is refused, and its form's link says only who the couple are. Which
+// projects are one, which bookings would show one, and the rule for who an
+// email reaches, are checked without a server in surprise.spec.ts, and what the
+// link opens with and can change, and which links a thank-you gets, in
+// form-landing.spec.ts. Each project here is made with the partner first and
+// the package after, as when a package is changed on a project that already has
+// one. Sentry is off in the suite, so its warnings aren't asserted.
 
 test.describe.configure({ timeout: 120_000 });
 
@@ -290,6 +294,216 @@ test.describe("adding and inviting a partner on a surprise", () => {
   });
 });
 
+test.describe("a booking that would show a surprise to the person being proposed to", () => {
+  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+
+  const BUNDLE = bundleById("proposal-engagement")!.name;
+  const REFUSED = [422, { error: BOOKING_REFUSAL.surprise }];
+  const COLUMNS =
+    "bundle_id, bundle_label, package, included_in, project_name, event_date, status, status_history, phone, updated_at";
+  const rowsOf = (...projects: { id: string }[]) => Promise.all(projects.map((p) => readProject(p.id, COLUMNS)));
+  const answer = async (res: { status(): number; json(): Promise<unknown> }) => [res.status(), await res.json()];
+  const post = async (ctx: APIRequestContext, data: object) => answer(await ctx.post("/api/admin/booking", { data }));
+  const save = async (ctx: APIRequestContext, id: string, fields: object) =>
+    answer(await ctx.post("/api/admin/update", { data: { id, fields } }));
+  const label = (tag: string) => `E2E ${tag} ${Date.now()}`;
+
+  // Two projects of one couple: a couples session with Avery the client, and a
+  // family session with the two the other way round.
+  async function bothWaysRound(request: APIRequestContext, tag: string) {
+    const [avery, sam] = [stampedAddress(`${tag} client`), stampedAddress(`${tag} partner`)];
+    const averys = await newProject(request, `${tag} couples`, {
+      serviceType: "engagements-couples",
+      eventDate: day(60),
+      email: avery,
+      partner: { email: sam, name: "Sam Lane" },
+    });
+    const sams = await newProject(request, `${tag} family`, {
+      serviceType: "family-portraits",
+      eventDate: day(200),
+      email: sam,
+      partner: { email: avery, name: "Avery Lane" },
+    });
+    return { averys, sams, avery, sam };
+  }
+
+  test("adding a project and joining two bookings are refused and change nothing, and work the day after", async ({
+    adminRequest,
+  }) => {
+    const { averys, sams } = await bothWaysRound(adminRequest, "both ways");
+    await patchProject(averys.id, { package: "Surprise Proposal" });
+    const [into, from] = [
+      await newBooking(adminRequest, [averys], label("into")),
+      await newBooking(adminRequest, [sams], label("from")),
+    ];
+    const merge = { action: "merge", bookingId: into, fromBookingId: from };
+    let before = await rowsOf(averys, sams);
+    expect(await post(adminRequest, merge)).toEqual(REFUSED);
+    expect(await post(adminRequest, { ...merge, bookingId: from, fromBookingId: into })).toEqual(REFUSED);
+    expect(await rowsOf(averys, sams)).toEqual(before);
+
+    // Named only by the package of the booking that's joined into the other.
+    await patchProject(averys.id, { package: null });
+    await bookingMoney(into, { package_name: BUNDLE });
+    before = await rowsOf(averys, sams);
+    expect(await post(adminRequest, { ...merge, bookingId: from, fromBookingId: into })).toEqual(REFUSED);
+    expect(await rowsOf(averys, sams)).toEqual(before);
+    await bookingMoney(into, { package_name: null });
+    await patchProject(averys.id, { package: "Surprise Proposal" });
+
+    expect(await post(adminRequest, { action: "unlink", projectId: sams.id })).toEqual([200, { ok: true, dissolved: true }]);
+    const link = { action: "link", bookingId: into, projectIds: [sams.id] };
+    before = await rowsOf(averys, sams);
+    expect(await post(adminRequest, link)).toEqual(REFUSED);
+    expect(await rowsOf(averys, sams)).toEqual(before);
+
+    await patchProject(averys.id, { event_date: day(-1) });
+    expect(await post(adminRequest, link)).toEqual([200, { ok: true }]);
+    expect((await readProject(sams.id, "bundle_id")).bundle_id).toBe(into);
+  });
+
+  test("a session added and a package typed are refused only where they make a surprise, never on a one-off", async ({
+    adminRequest,
+  }) => {
+    const { averys, sams, avery } = await bothWaysRound(adminRequest, "both ways added");
+    // An ordinary pair, the two ways round, is a booking like any other.
+    const booking = await newBooking(adminRequest, [averys, sams], label("added"));
+    const sessions = async () =>
+      ((await testStore()!.from("client_records").select("id").eq("bundle_id", booking)).data ?? []).length;
+    const add = (projectId: string, more: object = {}) =>
+      post(adminRequest, {
+        action: "add-session",
+        projectId,
+        serviceType: "engagements-couples",
+        pkg: { kind: "own", name: "Surprise Proposal" },
+        status: "contract-signed",
+        ...more,
+      });
+    const before = await rowsOf(averys, sams);
+    for (const from of [averys, sams]) expect(await add(from.id, { eventDate: day(90) }), from.name).toEqual(REFUSED);
+    expect(await sessions()).toBe(2);
+    const terms = (fields: object) => post(adminRequest, { action: "terms", bookingId: booking, ...fields });
+    expect(await terms({ package: BUNDLE.toLowerCase(), total: "700" })).toEqual(REFUSED);
+    expect(await readBookingMoney(booking)).toMatchObject({ package_name: null, total_cents: null });
+    expect(await rowsOf(averys, sams)).toEqual(before);
+
+    expect(await terms({ package: "Our year", total: "700" })).toEqual([200, { ok: true }]);
+    expect((await add(averys.id, { pkg: { kind: "own", name: "Essentials" } }))[0]).toBe(200);
+    // One that's over already gives nothing away.
+    expect((await add(averys.id, { eventDate: day(-1) }))[0]).toBe(200);
+    expect(await sessions()).toBe(4);
+
+    const alone = await newProject(adminRequest, "Both ways one-off", {
+      serviceType: "family-portraits",
+      email: avery,
+      partner: { email: stampedAddress("both ways other"), name: "Sam Lane" },
+    });
+    expect((await add(alone.id, { label: label("one-off") }))[0]).toBe(200);
+  });
+
+  test("a save that would make one is refused, a booking already that way still saves, and so does the fix", async ({
+    adminRequest,
+  }) => {
+    const { averys, sams } = await bothWaysRound(adminRequest, "both ways saved");
+    await newBooking(adminRequest, [averys, sams], label("saved"));
+    const over = { package: "Surprise Proposal", project_name: null, included_in: null };
+    // What the couples session is before each save, and the save.
+    for (const [tag, was, fields] of [
+      ["package", { package: "Essentials" }, { package: "Surprise Proposal" }],
+      ["name", { package: "Essentials" }, { projectName: "Surprise proposal" }],
+      ["date", { ...over, event_date: day(-1) }, { eventDate: day(30) }],
+      ["no date", { ...over, event_date: day(-1) }, { eventDate: "" }],
+      ["status", { ...over, event_date: day(60), status: "shot" }, { status: "planning" }],
+    ] as const) {
+      await patchProject(averys.id, { event_date: day(60), status: "contract-signed", ...was });
+      const before = await rowsOf(averys, sams);
+      expect(await save(adminRequest, averys.id, { ...fields, phone: "(703) 555-0111" }), tag).toEqual(REFUSED);
+      expect(await rowsOf(averys, sams), tag).toEqual(before);
+    }
+    // Included in a bundle another session holds, which is over by itself.
+    await patchProject(sams.id, { package: BUNDLE, event_date: day(-1) });
+    await patchProject(averys.id, { package: "Essentials", project_name: "Downtown at sunset", status: "contract-signed" });
+    const before = await rowsOf(averys, sams);
+    expect(await save(adminRequest, averys.id, { includedIn: BUNDLE })).toEqual(REFUSED);
+    expect(await rowsOf(averys, sams)).toEqual(before);
+    await patchProject(sams.id, { package: null, event_date: day(200) });
+
+    // Already that way, by hand.
+    await patchProject(averys.id, over);
+    expect((await save(adminRequest, averys.id, { phone: "(703) 555-0122" }))[0]).toBe(200);
+    expect((await save(adminRequest, averys.id, { eventDate: day(61) }))[0]).toBe(200);
+    expect(await readProject(averys.id, "phone, event_date")).toEqual({ phone: "(703) 555-0122", event_date: day(61) });
+    expect((await save(adminRequest, averys.id, { package: "Essentials" }))[0]).toBe(200);
+    expect((await readProject(averys.id, "package")).package).toBe("Essentials");
+  });
+
+  test("grouping them in the portal is refused in the words for different people, and works the day after", async ({
+    adminRequest,
+    portalPage,
+  }) => {
+    const { averys, sams, avery } = await bothWaysRound(adminRequest, "both ways portal");
+    await patchProject(averys.id, { package: "Surprise Proposal" });
+    const { request } = await portalPage(avery);
+    const join = async () =>
+      answer(
+        await request.post("/api/portal/booking", {
+          data: { action: "join", projectIds: [averys.id, sams.id], label: label("portal") },
+        }),
+      );
+    const before = await rowsOf(averys, sams);
+    expect(await join()).toEqual([422, { error: BOOKING_REFUSAL.mixedPortal }]);
+    expect(await rowsOf(averys, sams)).toEqual(before);
+    await patchProject(averys.id, { event_date: day(-1) });
+    expect((await join())[0]).toBe(200);
+  });
+
+  test("one already that way says so in red on every session, by the people card and in Compose, until the day has passed", async ({
+    adminRequest,
+    adminPage,
+  }) => {
+    test.slow();
+    const { averys, sams } = await bothWaysRound(adminRequest, "both ways red");
+    await newBooking(adminRequest, [averys, sams], label("red"));
+    const card = adminPage.getByRole("heading", { name: "Who gets the emails" }).locator("..");
+    const details = async (id: string) => {
+      await adminPage.goto(`/admin/projects/${id}?tab=details`);
+      await expect(card).toBeVisible();
+    };
+    const seen = adminPage.getByText(SURPRISE_SEEN, { exact: true });
+    const leftOut = adminPage.getByText(PARTNER_LEFT_OUT, { exact: true });
+    await details(averys.id);
+    await expect(seen).toHaveCount(0);
+
+    await patchProject(averys.id, { package: "Surprise Proposal" });
+    for (const { id } of [averys, sams]) {
+      await details(id);
+      await expect(card.getByText(SURPRISE_SEEN, { exact: true })).toBeVisible();
+      await expect(seen).toHaveClass(/text-danger/);
+      await expect(leftOut).toHaveCount(0);
+      await adminPage.goto(`/admin/projects/${id}?tab=messages`);
+      await openComposeBar(adminPage);
+      await expect(seen).toBeVisible();
+      await expect(seen).toHaveClass(/text-danger/);
+      await expect(leftOut).toHaveCount(0);
+    }
+
+    await patchProject(averys.id, { event_date: day(-1) });
+    await details(averys.id);
+    await expect(seen).toHaveCount(0);
+  });
+
+  test("a refused save says why beside its button", async ({ adminRequest, adminPage }) => {
+    const { averys, sams } = await bothWaysRound(adminRequest, "both ways button");
+    await newBooking(adminRequest, [averys, sams], label("button"));
+    await patchProject(averys.id, { package: "Surprise Proposal", status: "shot" });
+    await adminPage.goto(`/admin/projects/${averys.id}`);
+    await adminPage.locator("#project-status").selectOption("planning");
+    await adminPage.getByRole("button", { name: "Save status" }).click();
+    await expect(adminPage.getByRole("alert").filter({ hasText: BOOKING_REFUSAL.surprise })).toBeVisible();
+    expect((await readProject(averys.id, "status")).status).toBe("shot");
+  });
+});
+
 test.describe("what is sent about a surprise", () => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
@@ -446,6 +660,118 @@ test.describe("the forms and a surprise", () => {
     for (const email of reaching(await sends(fakes), p.sam)) {
       expect(JSON.stringify(email.body)).not.toContain(p.id);
     }
+  });
+
+  test("the bare link opens with the couple alone, and Essentials sent from it changes nothing but the alert", async ({
+    adminRequest,
+    page,
+    fakes,
+  }) => {
+    test.slow();
+    const service = "engagements-couples";
+    const bundle = bundleById("proposal-engagement")!.name;
+    const couple = {
+      serviceType: service,
+      eventDate: day(60),
+      email: stampedAddress("bare link client"),
+      partner: { email: stampedAddress("bare link partner"), name: "Sam Lane" },
+    };
+    const secret = "The rose garden gate";
+    const { answers } = completeQuestionnaire(service, undefined, {
+      fullName: "Avery Lane",
+      email: couple.email,
+      partnerFullName: "Sam Lane",
+      package: "Surprise Proposal",
+      eventDate: day(60),
+      proposalLocation: secret,
+    });
+    const answered = { client_name: "Avery Lane", phone: PHONE, guest_count: 2, questionnaire_snapshot: JSON.stringify(answers) };
+
+    const alone = await newProject(adminRequest, "Bare link alone", couple);
+    await patchProject(alone.id, { ...answered, package: "Surprise Proposal" });
+    const proposal = await newProject(adminRequest, "Bare link proposal", couple);
+    const engagement = await newProject(adminRequest, "Bare link engagement", { ...couple, eventDate: day(200) });
+    const booking = await newBooking(adminRequest, [proposal, engagement], `E2E bare link ${Date.now()}`);
+    await bookingMoney(booking, { package_name: bundle });
+    await patchProject(proposal.id, { ...answered, package: bundle, project_name: "Surprise proposal" });
+    await patchProject(engagement.id, { included_in: bundle });
+
+    await page.setExtraHTTPHeaders({ "x-forwarded-for": freshIp() });
+    const [year, month, date] = day(90).split("-");
+    for (const p of [alone, proposal]) {
+      const res = await page.goto(`/questionnaire/${service}?project=${p.id}&key=${formKeyFor(p.id)}`);
+      const source = (await res?.text()) ?? "";
+      for (const words of [secret, day(60), formatEventDate(day(60))]) expect(source, words).not.toContain(words);
+      await expect(page.getByText("Your answers autosave in this browser.")).toBeVisible();
+      const line = page.getByText("Already sent your answers?", { exact: false });
+      await expect(line).toHaveText("Already sent your answers? Sign in to see them.");
+      await expect(line.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", `/portal/projects/${p.id}`);
+      await expect(page.locator("#fullName")).toHaveValue("Avery Lane");
+      await expect(page.locator("#email")).toHaveValue(couple.email);
+
+      const sections: string[] = [];
+      for (let i = 1; i <= 20; i++) {
+        await expect(page.getByText(new RegExp(`^Section ${i} of \\d+$`))).toBeVisible();
+        sections.push(...(await page.getByRole("heading", { level: 2 }).allInnerTexts()));
+        const packages = page.locator("#package");
+        if (await packages.count()) {
+          await expect(packages).toHaveValue("");
+          await expect(page.locator("#eventDate")).toHaveValue("");
+          await packages.selectOption("Essentials");
+          await page.locator("#eventDate").fill(`${month}/${date}/${year}`);
+        }
+        await satisfyVisible(page);
+        const next = page.getByRole("button", { name: /Next →/ });
+        if (!(await next.count())) break;
+        await next.click();
+      }
+      expect(sections).toContain("Session planning");
+      expect(sections).not.toContain("Surprise proposal logistics");
+
+      const before = await readProject(p.id, "package, event_date");
+      const sent = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/api/questionnaire" && r.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: "Submit questionnaire" }).click();
+      expect((await sent).status()).toBe(200);
+      expect(await readProject(p.id, "package, event_date")).toEqual(before);
+      const { questionnaire_snapshot } = await readProject(p.id, "questionnaire_snapshot");
+      expect(JSON.parse(String(questionnaire_snapshot))).toMatchObject({ proposalLocation: secret });
+      const alert = textOf(await lastAlert(fakes));
+      expect(alert).toContain("They wrote Essentials for the package. The project still says Surprise Proposal.");
+      expect(alert).toContain(`The project still says ${formatEventDate(day(60))}.`);
+    }
+  });
+
+  test("a session beside a surprise tells Julian the package and sessions its short form asked for, and links to nothing", async ({
+    adminRequest,
+    keyless,
+    fakes,
+  }) => {
+    const couple = {
+      email: stampedAddress("short form client"),
+      partner: { email: stampedAddress("short form partner"), name: "Sam Lane" },
+    };
+    const proposal = await newProject(adminRequest, "Short form proposal", {
+      ...couple,
+      serviceType: "engagements-couples",
+      eventDate: day(60),
+    });
+    const wedding = await newProject(adminRequest, "Short form wedding", { ...couple, serviceType: "weddings", eventDate: day(300) });
+    await newBooking(adminRequest, [proposal, wedding], `E2E short form ${Date.now()}`);
+    await patchProject(proposal.id, { package: "Surprise Proposal" });
+
+    const who = { fullName: "Avery Lane", email: couple.email, partnerFullName: "Sam Lane", package: "Mini", eventDate: day(300) };
+    const form = completeQuestionnaire("weddings", wedding.id, who, formKeyFor(wedding.id));
+    const answers = { ...form.answers, bundleInterest: ["Wedding Films"] };
+    const res = await submit(keyless, "/api/questionnaire", { ...form, answers });
+    expect(res.status(), await res.text()).toBe(200);
+    expect(await res.json()).toMatchObject({ attachedToProject: true, siblings: {}, booking: true });
+    const alert = textOf(await lastAlert(fakes));
+    expect(alert).toMatch(/Which package are you booked into[^\n]*\n {2}Mini\n/);
+    expect(alert).toMatch(/Interested in adding any of these\?:\n {2}Wedding Films\n/);
+    // A session of a booking takes its package from Julian alone.
+    expect((await readProject(wedding.id, "package")).package).toBeNull();
   });
 
   test("signed in as the partner, the client's address and the project's id don't make a form trusted", async ({
