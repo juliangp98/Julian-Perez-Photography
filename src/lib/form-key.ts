@@ -45,10 +45,10 @@ import { answerTarget, bookingTodayOn, sameBooking, sessionOrder, type BookingVi
 import { bundleNamed, packageByName, realPackage } from "@/lib/bundles";
 import { studioToday } from "@/lib/field-format";
 import { questionnaireBody } from "@/lib/form-body";
+import { detailsApart } from "@/lib/details-apart";
 import { snapshotAnswers } from "@/lib/project-files";
 import { hadPartner } from "@/lib/project-people";
 import {
-  detailsApart,
   earlierAnswers,
   isBlankAnswer,
   keptOpen,

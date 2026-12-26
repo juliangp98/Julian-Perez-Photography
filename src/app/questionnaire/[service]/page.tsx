@@ -10,6 +10,7 @@ import { aiEnabled } from "@/lib/ai/ai";
 import QuestionnaireForm from "@/components/forms/QuestionnaireForm";
 import { getSession } from "@/lib/auth-cookies";
 import { bookingSessionForm, openForm } from "@/lib/form-key";
+import { bundleSiblings, siblingForm } from "@/lib/questionnaire-bundles";
 import type { Answers } from "@/lib/questionnaire-merge";
 import { pageMetadata } from "@/lib/page-metadata";
 import Label from "@/components/ui/Label";
@@ -117,6 +118,7 @@ export default async function QuestionnairePage({
             weddingTimelineCall: settings.calls.weddingTimelineCall,
             venueWalkthrough: settings.calls.venueWalkthrough,
           }}
+          siblings={bundleSiblings(service).map((slug) => ({ slug, ...siblingForm(service, slug) }))}
           projectId={projectId}
           formKey={key}
           bookingForm={!!booking}

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { visibleServices as services } from "@/lib/catalog";
 import { scrollBehavior } from "@/lib/motion";
 import { REFERRAL_OPTIONS, referralDetailPrompt } from "@/lib/referral";
 import AssistedTextarea, {
@@ -27,6 +26,7 @@ import { isRecordId } from "@/lib/record-id";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
+import type { CatalogName } from "@/lib/types";
 
 type CallLink = { label: string; url: string };
 
@@ -83,6 +83,7 @@ type KeptInquiry = {
 };
 
 export default function InquiryForm({
+  services,
   defaultService,
   bundle,
   discoveryCall,
@@ -93,6 +94,8 @@ export default function InquiryForm({
   defaultPhone,
   aiEnabled = false,
 }: {
+  // The services offered. One a link names is among them even when it's hidden.
+  services: CatalogName[];
   defaultService?: string;
   // Asked about only while the service chosen is one it includes, and not
   // once it's removed.
@@ -150,6 +153,12 @@ export default function InquiryForm({
     for (const [key, value] of Object.entries(kept?.answers ?? {})) {
       if (key in BLANK && typeof value === "string") saved[key] = value;
     }
+    // A kept service the form no longer offers is dropped. Left in, its box
+    // would show the first service in its place. Kept as blank, it would pass
+    // for the visitor's own change, and the link that named it couldn't fill it
+    // in again.
+    const gone = !!saved.service && !services.some((s) => s.slug === saved.service);
+    if (gone) delete saved.service;
     const { name, email, phone, service, bundle: named } = initial;
     if (!project) {
       // An older link's own details fill in only what's blank.
@@ -160,6 +169,7 @@ export default function InquiryForm({
     // A link that names neither leaves the last one that did in place.
     link.current = service || named ? JSON.stringify([service, named]) : (kept?.link ?? "");
     const before = { ...kept?.prefilled };
+    if (gone) delete before.service;
     if (link.current !== kept?.link) {
       delete before.service;
       delete before.bundle;

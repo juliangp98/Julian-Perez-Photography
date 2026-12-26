@@ -3,9 +3,9 @@
 // the seed script (`scripts/seed-sanity.ts`) imports from here under tsx
 // without pulling React, Next, or the Sanity client into scope.
 //
-// The server reads the settings through `getSiteSettings()` in content.ts.
-// What runs in the browser, or can't use Studio, imports from here: the whole
-// object, `CONTACT_EMAIL` and `SITE_URL`.
+// The server reads the settings through `getSiteSettings()` in content.ts, and
+// the menu and footer are given them by the layout. What can't use Studio
+// imports from here: the whole object, `CONTACT_EMAIL` and `SITE_URL`.
 
 import type { SiteSettings } from "./types";
 

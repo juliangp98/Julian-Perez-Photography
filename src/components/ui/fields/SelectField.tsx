@@ -51,6 +51,7 @@ export default function SelectField({
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
         invalid={!!error}
+        aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy(id, { error, help })}
       >

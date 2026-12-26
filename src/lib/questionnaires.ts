@@ -1,111 +1,31 @@
 // Planning questionnaires for booked clients (and serious prospects).
 //
 // Each questionnaire is a schema that the QuestionnaireForm component renders
-// dynamically. To add a new questionnaire, add an entry to QUESTIONNAIRES below
-// keyed by ServiceSlug. The form, the index page, the service-page CTA, and
-// the API validator all derive from this file — no other edits required.
+// dynamically. To add a new questionnaire, add its service to
+// QUESTIONNAIRE_SLUGS in questionnaire-rules.ts and an entry to QUESTIONNAIRES
+// below: the types ask for both. The form, the index page, the service-page
+// CTA, and the API validator all derive from these two.
+//
+// Only the server loads this file: it holds every form and reads the price
+// list. The page hands the browser its one form, and what the browser needs to
+// run it is in questionnaire-rules.ts, passed on here for the server.
 
 import type { Package, ServiceSlug } from "./types";
 import { earlierPrices, keepsEarlierPrices } from "./price-history";
-import { firstName } from "./project-name";
+import {
+  evaluateShowIf,
+  isAnswerEmpty,
+  parseFiles,
+  type Field,
+  type Questionnaire,
+  type QuestionnaireSlug,
+  type Section,
+  type UploadedFile,
+} from "./questionnaire-rules";
 import { services } from "./services-data";
 import { QUESTIONNAIRE_UPLOAD_PREFIX, isProjectFile } from "./uploads";
 
-// ----------------------------------------------------------------------------
-// Types
-// ----------------------------------------------------------------------------
-
-export type FieldType =
-  | "text"
-  | "textarea"
-  | "email"
-  | "tel"
-  | "date"
-  | "time"
-  | "number"
-  | "location" // address / venue field with Google-Places autocomplete (free text retained)
-  | "select"
-  | "radio"
-  | "checkbox"
-  | "package" // auto-populated from the service's packages
-  | "file"; // uploads to Vercel Blob; value is a JSON-encoded { url, name, size }[]
-
-// Conditional visibility clause used by both fields and sections. Lets a
-// question or an entire section appear/disappear based on the value of another
-// field — most commonly the booked package, so the form can scale to scope
-// (e.g. hide the Reception section when an elopement Mini is selected).
-//
-//   equals       — show when parent value === this string
-//   equalsAny    — show when parent value matches any of these strings
-//   notEquals    — show when parent has been answered AND value !== this
-//   notEqualsAny — show when parent has been answered AND value ∉ list
-//
-// `equals`/`equalsAny` default to HIDDEN until the parent is answered.
-// `notEquals`/`notEqualsAny` default to VISIBLE when the parent is unset, so
-// scope-narrowing rules don't accidentally hide everything before the user
-// picks a package.
-export type ShowIfClause = {
-  id: string;
-  equals?: string;
-  equalsAny?: string[];
-  notEquals?: string;
-  notEqualsAny?: string[];
-};
-
-// The two names a couple's form asks for: whoever fills it in, then their
-// partner.
-type CoupleName = "fullName" | "partnerFullName";
-
-export type Field = {
-  id: string;
-  label: string;
-  // A question about one of a couple goes by the first name typed for them,
-  // `what` after it ("Alex's parents' names"); `label` asks it before there's
-  // a name (askedField).
-  named?: { by: CoupleName; what: string };
-  // What the answer is called wherever it's read back, when how it's asked
-  // depends on who fills in the form (answerLabel).
-  readAs?: string;
-  type: FieldType;
-  required?: boolean;
-  placeholder?: string;
-  help?: string;
-  // The help line for a project that keeps the prices before the catalog's,
-  // when it names a price (pricedHelp) or what one covered. formAtPrices puts
-  // it in place of `help`, or takes it off.
-  earlierHelp?: string;
-  options?: string[]; // for select / radio / checkbox
-  showIf?: ShowIfClause;
-  // About the booking itself (the tier, an add-on, a bundle) rather than the
-  // shoot. A second photographer's read of the answers leaves these out.
-  booking?: boolean;
-  // Asked with a promise that the answer goes no further. A second
-  // photographer's read of the answers leaves it out too.
-  confidential?: boolean;
-  // Asks what may be shared online, or what to leave out. A no or a limit
-  // written here holds the answer noted on the project
-  // (src/lib/sharing-words.ts).
-  sharing?: boolean;
-  // File-field-only options:
-  accept?: string; // passed to <input accept="…">, defaults to images + PDFs
-  maxFiles?: number; // defaults to 10
-  maxFileSizeMb?: number; // defaults to 10
-};
-
-export type Section = {
-  title: string;
-  description?: string;
-  fields: Field[];
-  showIf?: ShowIfClause;
-};
-
-export type Questionnaire = {
-  slug: ServiceSlug;
-  title: string;
-  intro: string;
-  estimatedMinutes: number;
-  sections: Section[];
-};
+export * from "./questionnaire-rules";
 
 // ----------------------------------------------------------------------------
 // Shared building blocks
@@ -188,8 +108,8 @@ const yourDetailsSection: Section = {
 };
 
 // Booking-status section — branches the form's tone. Every questionnaire uses
-// this as the second section.
-function bookingStatusSection(): Section {
+// this as the second section, with its own service's packages to pick from.
+function bookingStatusSection(slug: QuestionnaireSlug): Section {
   return {
     title: "Booking status",
     description:
@@ -210,10 +130,9 @@ function bookingStatusSection(): Section {
         id: "package",
         booking: true,
         label: "Which package are you booked into (or interested in)?",
-        // The renderer resolves the option list at render time from the
-        // packages of the questionnaire's own service (see resolvePackageOptions).
         type: "package",
         required: true,
+        options: resolvePackageOptions(slug),
         help: `If you're not sure yet, pick "Still deciding" and we'll talk it through.`,
       },
       {
@@ -255,7 +174,7 @@ const weddingQuestionnaire: Questionnaire = {
         },
       ],
     },
-    bookingStatusSection(),
+    bookingStatusSection("weddings"),
     {
       title: "Your photography style",
       description:
@@ -1043,7 +962,7 @@ const culturalMilestonesQuestionnaire: Questionnaire = {
   estimatedMinutes: 15,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("cultural-milestones"),
     {
       title: "About the celebration",
       fields: [
@@ -1229,7 +1148,7 @@ const familyCelebrationsQuestionnaire: Questionnaire = {
   estimatedMinutes: 8,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("family-celebrations"),
     {
       title: "About the celebration",
       fields: [
@@ -1360,7 +1279,7 @@ const corporateEventsQuestionnaire: Questionnaire = {
   estimatedMinutes: 10,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("corporate-community-events"),
     {
       title: "About the event",
       fields: [
@@ -1562,7 +1481,7 @@ const concertsPerformancesQuestionnaire: Questionnaire = {
   estimatedMinutes: 8,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("concerts-performances"),
     {
       title: "About the show",
       fields: [
@@ -1758,7 +1677,7 @@ const maternityQuestionnaire: Questionnaire = {
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("maternity"),
     {
       title: "About the session",
       fields: [
@@ -1866,7 +1785,7 @@ const newbornQuestionnaire: Questionnaire = {
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("newborn"),
     {
       title: "About the baby",
       fields: [
@@ -1968,7 +1887,7 @@ const portraitureQuestionnaire: Questionnaire = {
   estimatedMinutes: 7,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("portraiture"),
     {
       title: "What the session is for",
       fields: [
@@ -2114,7 +2033,7 @@ const graduationQuestionnaire: Questionnaire = {
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("graduation"),
     {
       title: "About the graduate",
       fields: [
@@ -2303,7 +2222,7 @@ const corporateHeadshotsQuestionnaire: Questionnaire = {
   estimatedMinutes: 6,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("corporate-headshots"),
     {
       title: "Session type",
       fields: [
@@ -2479,7 +2398,7 @@ const engagementsCouplesQuestionnaire: Questionnaire = {
   estimatedMinutes: 8,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("engagements-couples"),
     {
       title: "About the two of you",
       fields: [
@@ -2733,7 +2652,7 @@ const familyPortraitsQuestionnaire: Questionnaire = {
   estimatedMinutes: 7,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("family-portraits"),
     {
       title: "Your family",
       fields: [
@@ -2949,7 +2868,7 @@ const brandCommercialQuestionnaire: Questionnaire = {
   estimatedMinutes: 9,
   sections: [
     yourDetailsSection,
-    bookingStatusSection(),
+    bookingStatusSection("brand-commercial"),
     {
       title: "About the brand",
       fields: [
@@ -3370,7 +3289,7 @@ const weddingFilmsQuestionnaire: Questionnaire = {
         },
       ],
     },
-    bookingStatusSection(),
+    bookingStatusSection("wedding-films"),
     {
       title: "Lead-role preference",
       description:
@@ -3765,7 +3684,7 @@ export const QUESTIONNAIRES: Partial<Record<ServiceSlug, Questionnaire>> = {
   "portraiture": portraitureQuestionnaire,
   "graduation": graduationQuestionnaire,
   "corporate-headshots": corporateHeadshotsQuestionnaire,
-};
+} satisfies Record<QuestionnaireSlug, Questionnaire>;
 
 // ----------------------------------------------------------------------------
 // Bundles — services a single client commonly books together. The same groups
@@ -3834,19 +3753,6 @@ export function getQuestionnaire(slug: string): Questionnaire | undefined {
     : base;
 }
 
-// A question as the form asks it: one about one of the couple goes by their
-// first name once it's typed, unless the two share it.
-export function askedField(field: Field, answers: Record<string, unknown>): Field {
-  if (!field.named) return field;
-  const typed = (id: CoupleName) => firstName(typeof answers[id] === "string" ? (answers[id] as string) : undefined);
-  const [name, other] =
-    field.named.by === "fullName"
-      ? [typed("fullName"), typed("partnerFullName")]
-      : [typed("partnerFullName"), typed("fullName")];
-  if (!name || name.toLowerCase() === other?.toLowerCase()) return field;
-  return { ...field, label: `${name}'s ${field.named.what}` };
-}
-
 // What an answer is called wherever it's read back (the alert, the project
 // page, the portal, the AI's digest).
 export const answerLabel = (field: Field): string => field.readAs ?? field.label;
@@ -3879,8 +3785,8 @@ export function listQuestionnaires(): Questionnaire[] {
     .filter((q): q is Questionnaire => !!q);
 }
 
-// Resolve a "package" type field's options at runtime by reading the matching
-// service's package list. Adds a "Still deciding" option for prospects.
+// A package question's choices: the service's own packages, and "Still
+// deciding" for prospects.
 export function resolvePackageOptions(slug: string): string[] {
   const svc = services.find((s) => s.slug === slug);
   if (!svc) return ["Still deciding"];
@@ -3890,32 +3796,6 @@ export function resolvePackageOptions(slug: string): string[] {
 // ----------------------------------------------------------------------------
 // Visibility evaluation
 // ----------------------------------------------------------------------------
-
-// Single source of truth for showIf semantics — used by the form component
-// (client) and the /api/questionnaire route (server) so visibility logic can't
-// drift between rendering and validation.
-export function evaluateShowIf(
-  clause: ShowIfClause | undefined,
-  state: Record<string, string | string[] | undefined>,
-): boolean {
-  if (!clause) return true;
-  const v = state[clause.id];
-  const matches = (target: string): boolean => {
-    if (v === undefined) return false;
-    return Array.isArray(v) ? v.includes(target) : v === target;
-  };
-  if (clause.equals !== undefined) return matches(clause.equals);
-  if (clause.equalsAny !== undefined) return clause.equalsAny.some(matches);
-  if (clause.notEquals !== undefined) {
-    if (v === undefined || v === "") return true;
-    return !matches(clause.notEquals);
-  }
-  if (clause.notEqualsAny !== undefined) {
-    if (v === undefined || v === "") return true;
-    return !clause.notEqualsAny.some(matches);
-  }
-  return true;
-}
 
 // Returns the sections that should currently be shown given the form state.
 export function visibleSectionsFor(
@@ -3928,35 +3808,6 @@ export function visibleSectionsFor(
 // ----------------------------------------------------------------------------
 // Answers
 // ----------------------------------------------------------------------------
-
-// One uploaded file in a file field's answer. The field's value is these as a
-// JSON-encoded string, so it fits the string | string[] answer type.
-export type UploadedFile = { url: string; name: string; size?: number };
-
-// The files in a file field's value: [] for anything that isn't a JSON array,
-// and entries without a string url and name are dropped.
-export function parseFiles(v: unknown): UploadedFile[] {
-  if (typeof v !== "string" || !v) return [];
-  try {
-    const parsed: unknown = JSON.parse(v);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (f): f is UploadedFile =>
-        !!f && typeof f.url === "string" && typeof f.name === "string",
-    );
-  } catch {
-    return [];
-  }
-}
-
-// Whether an answer counts as unanswered: missing, "", an empty multi-select,
-// or a file field with no files (its value can be the string "[]").
-export function isAnswerEmpty(type: FieldType, v: unknown): boolean {
-  if (v === undefined || v === "") return true;
-  if (Array.isArray(v) && v.length === 0) return true;
-  if (type === "file") return parseFiles(v).length === 0;
-  return false;
-}
 
 // The first required question left unanswered, in the order the form shows
 // them, among the sections and fields visible for these answers; null when

@@ -2,6 +2,8 @@ import { cache } from "react";
 import {
   UMBRELLAS,
   type AboutPage,
+  type CatalogName,
+  type MenuGroup,
   type PortfolioCategory,
   type PortfolioImage,
   type ServiceCategory,
@@ -22,11 +24,14 @@ import { services } from "./services-data";
 import { aboutPageFallback } from "./about-data";
 import {
   getSiteSettings as fetchSiteSettingsFromSanity,
+  getServiceNamesFromSanity,
   getServicesFromSanity,
   getUmbrellasFromSanity,
+  getPortfolioNamesFromSanity,
   getPortfoliosFromSanity,
   getAboutPageFromSanity,
   getFeaturedPostFromSanity,
+  type ListedRemote,
   type PortfolioMetadata,
   type SiteSettingsRemote,
   type ServiceCategoryRemote,
@@ -38,8 +43,8 @@ import type { JournalPostCard } from "@/sanity/types";
 // reads Studio through fromStudio (src/lib/studio-read.ts), which says what
 // happens when that fails, and gives the code's content when Studio isn't set
 // up or has nothing: a list emptied in Studio shows the code's list. Never
-// imported in the browser, which takes the code's own lists from catalog.ts and
-// the *-data files.
+// imported in the browser, which is handed the names it needs by its page
+// (getMenu, getServiceNames).
 
 // ---------------------------------------------------------------------------
 // Site-wide settings
@@ -125,25 +130,32 @@ type UmbrellaGroup = {
   tagline: string;
 };
 
-// All-or-nothing merge policy: if Sanity returned any services, trust
-// that list wholesale. Defensive filter drops services whose `umbrella`
-// reference failed to dereference (e.g. locked-set invariant broken by
-// a direct dataset edit outside Studio) — rendering a service with
-// `undefined` umbrella would crash the grouping code downstream.
+// The services or the portfolios Studio holds, trusted wholesale once there are
+// any, and null when there are none. One whose umbrella reference leads nowhere,
+// or that has no slug, is left out: only an edit made outside Studio can leave
+// one so, and it has no group to stand in or no page to link to. A list with
+// nothing else in it is a failed read.
+function usable<T extends { slug: string; umbrella: Umbrella }>(
+  rows: T[] | null,
+  kind: "service" | "portfolio",
+): T[] | null {
+  if (!rows?.length) return null;
+  const valid = rows.filter((row) => !!row.umbrella && !!row.slug);
+  if (!valid.length) throw new Error(`No ${kind} in Studio has a slug and an umbrella.`);
+  return valid;
+}
+
+// Each service with its Studio hero photo made a SiteImage. Without one its
+// card and its page stay text alone.
 function normalizeRemoteServices(
   remote: ServiceCategoryRemote[] | null,
 ): ServiceCategory[] | null {
-  if (!remote?.length) return null;
-  const valid = remote
-    .filter((s) => !!s.umbrella && !!s.slug)
-    // Resolve the raw Studio hero asset → SiteImage (absent → text-only card
-    // and detail page, exactly as today).
-    .map(({ heroPhoto, ...s }) => ({
+  return (
+    usable(remote, "service")?.map(({ heroPhoto, ...s }) => ({
       ...s,
       heroPhoto: toSiteImage(heroPhoto, s.title) ?? undefined,
-    }));
-  if (!valid.length) throw new Error("No service in Studio has a slug and an umbrella.");
-  return valid;
+    })) ?? null
+  );
 }
 
 const readServices = fromStudio<ServiceCategory[]>(
@@ -221,8 +233,7 @@ const readUmbrellas = fromStudio<UmbrellaGroup[]>(
 
 export const getUmbrellas = async (): Promise<UmbrellaGroup[]> => (await readUmbrellas()).value;
 
-// Services grouped by umbrella, for the /services index. The menu takes the
-// code's own (`serviceGroups` in catalog.ts).
+// Services grouped by umbrella, for the /services index.
 export const getServicesByUmbrella = cache(async () => {
   const [umbrellas, visible] = await Promise.all([
     getUmbrellas(),
@@ -332,15 +343,10 @@ function withPhotos({ gallery, cover, ...rest }: ResolvedPortfolio): PortfolioCa
   return { ...base, coverPhoto, coverImage: coverPhoto.src, images };
 }
 
-// All-or-nothing merge policy, same as services. Dropped entries: those
-// with broken umbrella references or missing slugs.
 function normalizeRemotePortfolios(
   remote: PortfolioMetadata[] | null,
 ): PortfolioCategory[] | null {
-  if (!remote?.length) return null;
-  const valid = remote.filter((p) => !!p.umbrella && !!p.slug);
-  if (!valid.length) throw new Error("No portfolio in Studio has a slug and an umbrella.");
-  return valid.map((p) => withPhotos(withFilms(p)));
+  return usable(remote, "portfolio")?.map((p) => withPhotos(withFilms(p))) ?? null;
 }
 
 const readPortfolios = fromStudio<PortfolioCategory[]>(
@@ -370,8 +376,7 @@ export async function getPortfolio(
   return visible.find((p) => p.slug === slug);
 }
 
-// Portfolios grouped by umbrella, for the /portfolio index. The menu takes the
-// code's own (`portfolioGroups` in catalog.ts).
+// Portfolios grouped by umbrella, for the /portfolio index.
 export const getPortfoliosByUmbrella = cache(async () => {
   const [umbrellas, visible] = await Promise.all([
     getUmbrellas(),
@@ -382,6 +387,65 @@ export const getPortfoliosByUmbrella = cache(async () => {
     items: visible.filter((p) => p.umbrella === u.id),
   }));
 });
+
+// ---------------------------------------------------------------------------
+// The menu's names, and the forms'
+//
+// The menu is on every page and runs in the browser, so what it's handed is
+// written into every page. It gets an address and a title for each entry and
+// nothing else, from short reads of their own. They follow the same rules as
+// the full ones above, so what the menu lists is what /services and /portfolio
+// do.
+// ---------------------------------------------------------------------------
+
+const readServiceNames = fromStudio<ListedRemote[]>(
+  "serviceCategory",
+  async () => usable(await getServiceNamesFromSanity(), "service"),
+  services,
+);
+
+const readPortfolioNames = fromStudio<ListedRemote[]>(
+  "portfolioCategory",
+  async () => usable(await getPortfolioNamesFromSanity(), "portfolio"),
+  portfolios,
+);
+
+// The code's lists, which stand in, hold whole services and galleries, so each
+// name is built from its two fields rather than passed along.
+const nameOf = ({ slug, title }: ListedRemote): CatalogName => ({ slug, title });
+
+// The names under each umbrella, less the hidden ones and any group that
+// leaves with none.
+const menuGroups = (umbrellas: UmbrellaGroup[], listed: ListedRemote[]): MenuGroup[] =>
+  umbrellas.flatMap(({ id, title }) => {
+    const items = listed.filter((entry) => entry.umbrella === id && !entry.hidden).map(nameOf);
+    return items.length ? [{ id, title, items }] : [];
+  });
+
+// What the menu lists, in the order and under the names Studio gives them.
+export const getMenu = cache(async (): Promise<{ services: MenuGroup[]; portfolios: MenuGroup[] }> => {
+  const [umbrellas, serviceNames, portfolioNames] = await Promise.all([
+    getUmbrellas(),
+    readServiceNames(),
+    readPortfolioNames(),
+  ]);
+  return {
+    services: menuGroups(umbrellas, serviceNames.value),
+    portfolios: menuGroups(umbrellas, portfolioNames.value),
+  };
+});
+
+// The services a visitor's or a client's form offers: the menu's, in the
+// menu's order.
+export async function getServiceNames(): Promise<CatalogName[]> {
+  return (await getMenu()).services.flatMap((group) => group.items);
+}
+
+// One service's name, hidden or not, for a form opened by a link that names it.
+export async function getServiceName(slug: string): Promise<CatalogName | undefined> {
+  const found = (await readServiceNames()).value.find((service) => service.slug === slug);
+  return found && nameOf(found);
+}
 
 // ---------------------------------------------------------------------------
 // About page

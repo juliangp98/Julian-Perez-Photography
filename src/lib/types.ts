@@ -51,6 +51,12 @@ export type ServiceSlug =
   | "brand-commercial"
   | "real-estate";
 
+// A service or a gallery as a list names it: its address and its title.
+export type CatalogName = { slug: string; title: string };
+
+// The services or the galleries under one umbrella, as the menu lists them.
+export type MenuGroup = { id: string; title: string; items: CatalogName[] };
+
 // Portfolio slugs are 1:1 with service slugs — every service has a
 // parallel portfolio category at the same slug. If a future portfolio
 // ever needs a slug that doesn't have a matching service, extend this

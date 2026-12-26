@@ -1,27 +1,39 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { DayPicker } from "react-day-picker";
-import "react-day-picker/style.css";
-import Field, { controlClass, describedBy } from "./Field";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import * as Sentry from "@sentry/nextjs";
+import FormStatus from "@/components/ui/FormStatus";
+import { useOnDemand } from "@/components/ui/use-on-demand";
+import Field, { controlClass, describedBy, labelId } from "./Field";
 import { useTouched } from "./use-touched";
-import { maskDate, displayToIso, isoToDisplay, isoFromDate } from "@/lib/field-format";
+import { maskDate, displayToIso, isoToDisplay } from "@/lib/field-format";
 
 // Date entry that types as `MM/DD/YYYY` (slashes typed by hand stay, digits
 // alone get them; `6/7/2027`, `2027-06-07` and `June 7, 2027` all count, and
-// read `06/07/2027` once the box is left) and opens a site-styled
-// react-day-picker calendar (a callout-card popover, the selected day ringed
-// in the brand accent). The stored `value` is ISO `yyyy-MM-dd`; a hidden
-// `name` input carries it for FormData-based forms.
+// read `06/07/2027` once the box is left) and opens a site-styled calendar (a
+// callout-card popover, the selected day ringed in the brand accent). The
+// stored `value` is ISO `yyyy-MM-dd`; a hidden `name` input carries it for
+// FormData-based forms.
+//
+// Most dates are typed, so the calendar (DateCalendar) isn't loaded with the
+// page: it's asked for once the box or its button is pointed at or reached by
+// key. A press opens its box at full size at once, and the calendar arrives
+// inside it. If it can't be loaded, the box shuts, a line says to type the date,
+// and the next press asks again.
+const loadCalendar = () => import("./DateCalendar");
 
-// Map react-day-picker's theme variables onto the site palette: the selected
-// day is ringed in --accent, today's number is --accent, hover/range tint is a
-// soft accent wash.
-const CALENDAR_THEME = {
-  "--rdp-accent-color": "var(--accent)",
-  "--rdp-accent-background-color":
-    "color-mix(in srgb, var(--accent) 12%, white)",
-} as React.CSSProperties;
+const DIDNT_OPEN = "The calendar didn't open. Type the date as MM/DD/YYYY.";
+
+// The room the calendar takes on the month it opens on, from its stylesheet:
+// seven days across and a row a week, each 44px, under the month's name and the
+// weekdays.
+function calendarSize(value: string) {
+  const day = value ? new Date(`${value}T00:00:00`) : new Date();
+  const first = new Date(day.getFullYear(), day.getMonth(), 1);
+  const last = new Date(day.getFullYear(), day.getMonth() + 1, 0);
+  const weeks = Math.ceil((first.getDay() + last.getDate()) / 7);
+  return { width: 7 * 44, height: `calc(5rem + ${weeks * 44}px)` };
+}
 
 // Whether a date box holds text that isn't a date yet. A DateField reads as
 // empty until it is one, so without this a slip while typing would send no
@@ -58,8 +70,41 @@ export default function DateField({
 }) {
   const [display, setDisplay] = useState(() => isoToDisplay(value));
   const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [touched, leave] = useTouched();
+  const { Part: Calendar, bring, ask } = useOnDemand(loadCalendar);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  // Counts the presses and the shuts, so a calendar that fails to load after
+  // its box was shut, or left with the form's section, says nothing.
+  const presses = useRef(0);
+  useEffect(
+    () => () => {
+      presses.current++;
+    },
+    [],
+  );
+
+  // The focus would be lost with the box it's in, so it goes to the button.
+  const shut = useCallback(() => {
+    presses.current++;
+    if (popoverRef.current?.contains(document.activeElement)) buttonRef.current?.focus({ preventScroll: true });
+    setOpen(false);
+  }, []);
+
+  function onPress() {
+    if (open) return shut();
+    const press = ++presses.current;
+    setFailed(false);
+    setOpen(true);
+    bring().catch((err) => {
+      if (presses.current !== press) return;
+      Sentry.captureException(err, { level: "warning", tags: { boundary: "calendar" } });
+      setOpen(false);
+      setFailed(true);
+    });
+  }
 
   // Re-sync the visible text when the ISO value changes from outside (prefill).
   // Guarded so an incomplete in-progress entry (which maps to "") isn't wiped.
@@ -73,12 +118,10 @@ export default function DateField({
   useEffect(() => {
     if (!open) return;
     function onDown(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) shut();
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") shut();
     }
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -86,22 +129,15 @@ export default function DateField({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open]);
+  }, [open, shut]);
 
-  const selected = value ? new Date(`${value}T00:00:00`) : undefined;
-  // Bound the month/year dropdowns: a generous window around the current year,
-  // widened to include the selected date so a far-out (or past) value stays
-  // reachable. Only used inside the open popover, so this runs client-side.
-  const thisYear = new Date().getFullYear();
-  const selectedYear = selected?.getFullYear() ?? thisYear;
-  const calStartMonth = new Date(Math.min(thisYear - 5, selectedYear), 0);
-  const calEndMonth = new Date(Math.max(thisYear + 6, selectedYear), 11);
   const invalidTyped =
     touched && display.trim() !== "" && !displayToIso(display);
   const shownError =
     error || (invalidTyped ? "Enter the full date, like 06/07/2027, or leave it blank." : undefined);
 
   function onType(raw: string) {
+    setFailed(false);
     const masked = maskDate(raw, display);
     setDisplay(masked);
     onChange(displayToIso(masked)); // "" while incomplete
@@ -113,18 +149,19 @@ export default function DateField({
     leave();
   }
 
-  function pick(date: Date | undefined) {
-    if (!date) return;
-    const iso = isoFromDate(date);
+  function pick(iso: string) {
     setDisplay(isoToDisplay(iso));
     onChange(iso);
     leave();
-    setOpen(false);
+    shut();
   }
+
+  const calendarId = `${id}-calendar`;
+  const buttonId = `${id}-calendar-button`;
 
   return (
     <Field id={id} label={label} required={required} help={help} error={shownError}>
-      <div className="relative" ref={rootRef}>
+      <div className="relative" ref={rootRef} onPointerEnter={ask} onFocus={ask}>
         {name && <input type="hidden" name={name} value={value} />}
         <input
           id={id}
@@ -135,15 +172,22 @@ export default function DateField({
           onBlur={onLeave}
           placeholder={placeholder}
           autoComplete="off"
+          aria-required={required || undefined}
           aria-invalid={shownError ? true : undefined}
           aria-describedby={describedBy(id, { error: shownError, help })}
           className={controlClass(!!shownError, "pr-11")}
         />
+        {/* Named by its own words and the box's label, so two date boxes on a
+            form don't sound alike. */}
         <button
+          ref={buttonRef}
+          id={buttonId}
           type="button"
-          onClick={() => setOpen((o) => !o)}
+          onClick={onPress}
           aria-label={open ? "Close calendar" : "Open calendar"}
+          aria-labelledby={label ? `${buttonId} ${labelId(id)}` : undefined}
           aria-expanded={open}
+          aria-controls={open ? calendarId : undefined}
           className="absolute right-0.5 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded text-muted transition hover:text-accent"
         >
           <svg
@@ -161,25 +205,17 @@ export default function DateField({
           </svg>
         </button>
         {open && (
-          <div className="fade-in absolute left-0 z-30 mt-2 rounded-lg border border-accent bg-white p-3 shadow-xl">
-            {/* The theme vars go on the DayPicker root (not the wrapper): the
-                base stylesheet sets `--rdp-accent-color` on `.rdp-root` itself,
-                which beats an inherited value — only an inline style on the same
-                element overrides it to the brand gold. */}
-            <DayPicker
-              mode="single"
-              captionLayout="dropdown"
-              startMonth={calStartMonth}
-              endMonth={calEndMonth}
-              selected={selected}
-              onSelect={pick}
-              defaultMonth={selected}
-              showOutsideDays
-              style={CALENDAR_THEME}
-            />
+          <div
+            ref={popoverRef}
+            id={calendarId}
+            className="fade-in absolute left-0 z-30 mt-2 rounded-lg border border-accent bg-white p-2 text-base shadow-xl sm:p-3"
+          >
+            {Calendar ? <Calendar value={value} onPick={pick} /> : <div style={calendarSize(value)} />}
           </div>
         )}
       </div>
+      {/* Below the box and not in it, or the button would move down with it. */}
+      <FormStatus state={failed ? "error" : "idle"} error={DIDNT_OPEN} className="mt-1 block" />
     </Field>
   );
 }

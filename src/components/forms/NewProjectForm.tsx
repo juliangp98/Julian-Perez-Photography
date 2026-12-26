@@ -15,7 +15,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { services, serviceTitle } from "@/lib/services-data";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import EmailField from "@/components/ui/fields/EmailField";
@@ -26,6 +25,7 @@ import FormStatus from "@/components/ui/FormStatus";
 import Panel from "@/components/ui/Panel";
 import type { DuplicateProject } from "@/lib/clients";
 import { errorMessage, postJson } from "@/lib/post-json";
+import type { CatalogName } from "@/lib/types";
 
 type Audience = "admin" | "portal";
 
@@ -72,7 +72,15 @@ const CONFIG = {
   },
 } satisfies Record<Audience, unknown>;
 
-export default function NewProjectForm({ audience = "admin" }: { audience?: Audience }) {
+export default function NewProjectForm({
+  audience = "admin",
+  services,
+}: {
+  audience?: Audience;
+  // The services to pick from: every one in the hub, the ones on the site in
+  // the portal.
+  services: CatalogName[];
+}) {
   const c = CONFIG[audience];
   const withContact = audience === "admin";
   const router = useRouter();
@@ -133,6 +141,8 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
     setStatus("error");
   }
 
+  // A duplicate is of the service that was picked, so its name is in the list.
+  const dupTitle = services.find((s) => s.slug === dup?.serviceType)?.title;
   const failure = <FormStatus state={status === "error" ? "error" : "idle"} error={error} />;
 
   if (!open) {
@@ -202,7 +212,7 @@ export default function NewProjectForm({ audience = "admin" }: { audience?: Audi
         {dup && (
           <div className="rounded-lg border border-accent/40 bg-accent/[0.05] p-3 text-sm">
             {c.dupLead}{" "}
-            {dup.serviceType ? `${serviceTitle(dup.serviceType)} ` : ""}
+            {dupTitle ? `${dupTitle} ` : ""}
             {dup.as === "partner" && c.dupPartnerTail
               ? c.dupPartnerTail(dup.clientFirst)
               : c.dupTail}

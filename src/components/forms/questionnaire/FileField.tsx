@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { parseFiles, type Field } from "@/lib/questionnaires";
+import { parseFiles, type Field } from "@/lib/questionnaire-rules";
 import { UPLOAD_KINDS, UPLOAD_ROUTE, questionnaireUploadPath, safeName } from "@/lib/uploads";
 import Button, { FILE_BUTTON } from "@/components/ui/Button";
 import FieldChrome, { describedBy } from "@/components/ui/fields/Field";

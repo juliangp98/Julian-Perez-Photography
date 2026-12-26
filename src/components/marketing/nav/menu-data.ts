@@ -1,9 +1,6 @@
-// The nav's menu contents, shared by the desktop megamenus/dropdowns and the
-// mobile drawer so the two presentations can never drift. The grouped catalogs
-// are the code's own (src/lib/catalog.ts): the nav runs in the browser and
-// can't read Studio, so a change to them there shows at the next deploy.
-
-export { portfolioGroups, serviceGroups } from "@/lib/catalog";
+// The menu's links to pages of the site's own, shared by the desktop's dropdowns
+// and the phone's drawer so the two never drift. The services and the galleries
+// are Studio's, and come from the layout.
 
 export type NavLink = { href: string; label: string };
 

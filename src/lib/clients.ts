@@ -76,16 +76,14 @@ import { planPdfFor } from "@/lib/plan-pdfs";
 import { answersWithin, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName, sessionName, sessionNames, type NameableRecord } from "@/lib/project-name";
 import { isBooked } from "@/lib/project-state";
+import { apartLines, detailsApart, type DetailApart } from "@/lib/details-apart";
 import {
-  apartLines,
-  detailsApart,
   differingAnswers,
   isBlankAnswer,
   leftOfHeld,
   mergeAnswers,
   type AnswerChange,
   type Answers,
-  type DetailApart,
   type Merged,
   type Sent,
 } from "@/lib/questionnaire-merge";

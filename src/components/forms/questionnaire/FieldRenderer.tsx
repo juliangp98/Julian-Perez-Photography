@@ -13,8 +13,7 @@ import LocationField from "@/components/ui/fields/LocationField";
 import SelectField from "@/components/ui/fields/SelectField";
 import Button from "@/components/ui/Button";
 import FieldChrome, { describedBy, helpLines, inputClass, labelId } from "@/components/ui/fields/Field";
-import type { Field } from "@/lib/questionnaires";
-import { resolvePackageOptions } from "@/lib/questionnaires";
+import type { Field } from "@/lib/questionnaire-rules";
 import type { Value } from "./types";
 import FileField from "./FileField";
 
@@ -240,8 +239,7 @@ export default function FieldRenderer({
         </FieldChrome>
       );
     }
-    case "package": {
-      const opts = resolvePackageOptions(slug);
+    case "package":
       return (
         <SelectField
           {...chrome}
@@ -249,10 +247,9 @@ export default function FieldRenderer({
           onChange={onChange}
           placeholder="Select a package…"
           clearable={clearable}
-          options={opts}
+          options={field.options ?? []}
         />
       );
-    }
     case "file":
       return (
         <FileField

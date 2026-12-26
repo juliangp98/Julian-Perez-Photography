@@ -8,8 +8,8 @@
 //      published, by its tag (`revalidateTag` with "max"). A marked page still
 //      answers with its old copy until a new one has been made, so none is ever
 //      missing when Studio can't be read, however long until its next visit.
-//   3. Answers, then opens the pages that show it most (src/lib/open-pages.ts),
-//      which is what makes their new copies. Any other is refreshed by its next
+//   3. Answers, then opens the pages that show it (src/lib/open-pages.ts), which
+//      is what makes their new copies. Any other is refreshed by its next
 //      visitor, who sees the old copy that once.
 //
 // Two publishes a few seconds apart can leave a page made between them with the
@@ -62,19 +62,19 @@
 //                      + ["journalPost:<slug>"]             (detail reads)
 //
 // A page carries the tags of every read it was made from, so a kind's own tag
-// reaches each page that shows any of it: a service's reaches every service
-// page, the portfolios that link to one, and the common questions.
+// reaches each page that shows any of it. The menu and footer show the settings,
+// the services, the portfolios and the umbrellas, so those four reach every page.
 //
 // ---------------------------------------------------------------------------
 // Pages opened again
 // ---------------------------------------------------------------------------
-// Hand-maintained map of doc-type → the pages where a change to that content
-// is looked for first (pathsForType). Kept tight, so one publish doesn't make
-// the whole site again: the rest are marked, and refreshed as they're visited.
-//   - siteSettings     → every page shows them, so the sitemap's, and the
-//                        client galleries page, which isn't on it
+// First the pages where a change is looked for first, from a hand-maintained
+// map of doc-type → pages (pathsForType):
 //   - serviceCategory  → also the pages of the services it shares a bundle
 //                        with, whose cards show its packages' prices
+// Then, for a kind every page shows (ON_EVERY_PAGE), all the rest: the
+// sitemap's, and the client galleries page, which isn't on it. A page that shows
+// the other kinds and isn't in the map is refreshed as it's visited.
 //
 // When you add a new schema or surface existing content on a new route, update
 // this map and the tags above.
@@ -114,8 +114,16 @@ const PER_SLUG_TYPES = new Set([
   "journalPost",
 ]);
 
-// The pages opened after a publish of each kind. The site's settings are the
-// sitemap's to list.
+// The kinds the menu and footer show, so a change to one is on every page.
+const ON_EVERY_PAGE = new Set<string>([
+  "siteSettings",
+  "categoryUmbrella",
+  "serviceCategory",
+  "portfolioCategory",
+] satisfies StudioKind[]);
+
+// The pages opened first after a publish of each kind. The settings have none
+// of their own.
 function pathsForType(type: string, slug?: string): string[] {
   switch (type) {
     case "aboutPage":
@@ -254,12 +262,20 @@ export async function POST(req: Request) {
   // Opened once Studio has its answer, so a slow page never makes it send the
   // notice again. A post that isn't out has no page to open.
   const post = `/journal/${slug}`;
-  const everywhere = _type === "siteSettings";
+  const everywhere = ON_EVERY_PAGE.has(_type);
   const paths = pathsForType(_type, slug).filter((path) => out || path !== post);
   const origin = originOf(req);
   after(async () => {
-    const pages = everywhere ? [...(await sitemap()).map(({ url }) => new URL(url).pathname), "/client"] : paths;
-    await openPages(origin, pages);
+    // The kind's own pages stay in front: a service just hidden is gone from the
+    // sitemap, and its page is there to be opened, which is what takes it down.
+    // A list that can't be read, reported where it's read (studio-read.ts),
+    // holds up none of them.
+    const rest = everywhere ? await sitemap().catch(() => []) : [];
+    await openPages(origin, [
+      ...paths,
+      ...rest.map(({ url }) => new URL(url).pathname),
+      ...(everywhere ? ["/client"] : []),
+    ]);
   });
 
   return NextResponse.json({

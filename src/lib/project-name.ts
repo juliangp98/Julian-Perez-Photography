@@ -1,13 +1,15 @@
 // Friendly project naming: a custom name when set, otherwise an auto name
 // built from who + what + when, e.g. "Julian Perez's Wedding on 6/7/2026".
 // Also a session's name inside its booking (what + when, without the who),
-// the client's first name, the label a project's thread mail goes
-// under when it has no subject of its own, and how mail to the client names
-// their project.
+// the label a project's thread mail goes under when it has no subject of its
+// own, and how mail to the client names their project. The client's first name
+// is in first-name.ts, which loads no services, and passed on here.
 
 import { services } from "./services-data";
 import { titleCaseSlug } from "./labels";
 import { eventDay } from "./field-format";
+
+export { firstName } from "./first-name";
 
 // Service slug → a singular, human noun for the project name.
 export function serviceNoun(serviceType?: string): string | null {
@@ -93,12 +95,6 @@ export function sessionNames(sessions: readonly (NameableRecord & { id: string }
     names.set(s.id, `${name} (${n})`);
   });
   return names;
-}
-
-// The client's first name: the first word of their name, or undefined when
-// there's no name. Each caller keeps its own fallback.
-export function firstName(clientName?: string | null): string | undefined {
-  return clientName?.trim().split(/\s+/)[0] || undefined;
 }
 
 // What a project's thread mail is about when it has no subject of its own

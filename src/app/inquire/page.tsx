@@ -3,7 +3,7 @@ import InquiryForm, { type AskedBundle } from "@/components/forms/InquiryForm";
 import GoogleReviews from "@/components/marketing/GoogleReviews";
 import { askingLine, bundleById, bundleHasService, bundleServices } from "@/lib/bundles";
 import { getBundles } from "@/lib/bundle-catalog";
-import { getSiteSettings } from "@/lib/content";
+import { getServiceName, getServiceNames, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { knownDetails } from "@/lib/form-key";
 import CalloutCard from "@/components/ui/CalloutCard";
@@ -50,14 +50,19 @@ export default async function InquirePage({
     phone?: string;
   }>;
 }) {
-  const [sp, settings] = await Promise.all([searchParams, getSiteSettings()]);
+  const [sp, settings, offered] = await Promise.all([searchParams, getSiteSettings(), getServiceNames()]);
   // A project's link (?project=&key=) opens with what it knows about the
   // client, read here; an older link's own fields still prefill. The form
   // posts the key beside the project, so the inquiry is trusted there.
-  const [known, bundle] = await Promise.all([
+  const [known, bundle, linked] = await Promise.all([
     knownDetails(sp.project, sp.key, "inquire"),
     askedBundle(sp.bundle, sp.service),
+    sp.service ? getServiceName(sp.service) : undefined,
   ]);
+  // An old link to a service hidden since still asks about that one, so it's
+  // offered here and nowhere else. A service nobody knows fills in nothing.
+  const services =
+    linked && !offered.some((s) => s.slug === linked.slug) ? [...offered, linked] : offered;
   return (
     <section className={pageBox}>
       <SubNav items={FUNNEL_TABS} />
@@ -101,7 +106,8 @@ export default async function InquirePage({
               kept and what that link fills in. */}
           <InquiryForm
             key={JSON.stringify([sp.project, sp.service, sp.bundle])}
-            defaultService={sp.service}
+            services={services}
+            defaultService={linked?.slug}
             bundle={bundle}
             discoveryCall={settings.calls.discoveryCall}
             projectId={sp.project}

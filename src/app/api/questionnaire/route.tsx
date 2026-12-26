@@ -135,7 +135,7 @@ import {
   sessionPackage,
   type SiblingLinks,
 } from "@/lib/form-key";
-import { bundleSiblings } from "@/lib/questionnaire-bundles";
+import { bundleSiblings, siblingForm } from "@/lib/questionnaire-bundles";
 import { getBooking, surpriseOn, surprisesAmong } from "@/lib/bookings-store";
 import { namesSurprise } from "@/lib/bundles";
 
@@ -677,8 +677,19 @@ export const POST = defineRoute({
       // the same projects the portal shows that address, by service, each
       // with its keyed link's project and key. On a booking's session, its
       // booking's other services' sessions, with `booking`, so the thank-you
-      // shows those alone, none included.
-      ...(onBooking ? { siblings, booking: true } : Object.keys(siblings).length ? { siblings } : {}),
+      // shows those alone, none included. Those can be of any service, and the
+      // page knows only its bundle's, so each says what its link is called and
+      // carries (siblingForm).
+      ...(onBooking
+        ? {
+            siblings: Object.fromEntries(
+              Object.entries(siblings).map(([service, link]) => [service, { ...link, ...siblingForm(slug, service) }]),
+            ),
+            booking: true,
+          }
+        : Object.keys(siblings).length
+          ? { siblings }
+          : {}),
     };
   },
 });

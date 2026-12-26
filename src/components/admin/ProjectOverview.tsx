@@ -91,7 +91,7 @@ export default function ProjectOverview({
   // Questionnaire answers held for review, when there are.
   held?: HeldSet;
   // A line for the date and the package where their answers and the project
-  // name different ones (apartLines in src/lib/questionnaire-merge.ts).
+  // name different ones (apartLines in src/lib/details-apart.ts).
   differs?: string[];
   // The booking, on one of its sessions.
   booking?: BookingStepContext;
