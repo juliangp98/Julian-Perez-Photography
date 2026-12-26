@@ -31,6 +31,8 @@ export default defineConfig({
   ...base,
   testDir: "./tests/e2e/public",
   testIgnore: [],
+  // The suite's second try is for its test store, and these use none.
+  retries: 0,
   // The suite's clears old records out of the test store.
   globalSetup: undefined,
   // The suite's JSON report is for timing its shards.

@@ -60,15 +60,17 @@ jobs:
     if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}
     runs-on: ubuntu-24.04
     # Five shards because runners cost nothing on this public repository. The
-    # files are split by measured time (scripts/e2e-shards.mjs), about 13
+    # files are split by measured time (scripts/e2e-shards.mjs), 15 to 22
     # minutes of tests each after a 2- to 3-minute build; the margin covers a
-    # slow runner.
-    timeout-minutes: 25
+    # slow runner and a stalled store.
+    timeout-minutes: 35
     # One run's five shards at a time on the test store. The store is a small
-    # Supabase project: one run's shards keep its slowest request under a
-    # second, but two branches' runs at once (ten shards) slowed requests to
-    # 20 seconds and tests timed out. So each shard waits for the same shard
-    # of any other run, while a run's own five still run side by side. queue:
+    # Supabase project: most requests take under a tenth of a second, but when
+    # one run's five shards peak together some wait 5 to 20 seconds, for a few
+    # minutes. Two branches' runs at once (ten shards) kept it there. So each
+    # shard waits for the same shard of any other run, while a run's own five
+    # still run side by side, with a second try for a test the store's stall
+    # lands on (`retries` in playwright.config.ts). queue:
     # max keeps every waiting run (up to 100) rather than cancelling all but
     # the newest; the workflow's own group above still cancels a branch's
     # superseded run, its waiting shards included.
@@ -121,8 +123,15 @@ jobs:
           echo "E2E_FILES=$(echo $files)" >> "$GITHUB_ENV"
       # playwright.config.ts builds and starts the app when CI is set, with every
       # provider pointed at the local fakes, and runs only E2E_FILES.
+      # Its own limit is a little under the job's: a job cut off at its limit
+      # skips the steps below, and nobody learns what it was doing.
       - run: npx playwright test
-      - if: failure()
+        timeout-minutes: 32
+      - name: Say which tests needed a second try
+        id: tries
+        if: ${{ !cancelled() }}
+        run: node scripts/second-tries.mjs playwright-report/report.json
+      - if: failure() || steps.tries.outputs.any == '1'
         uses: actions/upload-artifact@v4
         with:
           name: playwright-traces-${{ matrix.shard }}
