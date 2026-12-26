@@ -95,7 +95,7 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
     const alt = rows[src]?.alt?.trim();
     if (!alt) return;
     patch(src, { status: "saving" });
-    const answer = await postJson("/api/admin/save-alt", { src, alt }, { fallback: NOT_SAVED });
+    const answer = await postJson("/api/admin/save-alt", { slug, src, alt }, { fallback: NOT_SAVED });
     if (answer.ok && answer.json.saved) patch(src, { status: "saved" });
     else patch(src, { status: "error", error: answer.ok ? NOT_SAVED : answer.error });
   }

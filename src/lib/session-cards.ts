@@ -45,8 +45,8 @@ export type CardPhoto = Pick<SiteImage, "src" | "focus"> & { blurDataURL?: strin
 // photo, or the still of its first film that has one. Undefined is a plain card.
 //
 // `showsWork` (services-data.ts) asks something else, whether the gallery's own
-// page has work on it, which is what lets an email link it. A cover alone isn't
-// on that page, so it counts here and not there.
+// page has work on it, which is what lets an email link it. A film with no
+// picture is work on that page and a plain card here.
 export function workPhoto(p: Pick<PortfolioCategory, "coverPhoto" | "images" | "videos">): CardPhoto | undefined {
   const photo = p.coverPhoto ?? p.images[0];
   if (photo) return photo;

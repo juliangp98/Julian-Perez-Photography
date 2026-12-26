@@ -17,11 +17,18 @@ const TABLE = "portfolio_image_alt";
 const url = process.env.SUPABASE_URL;
 const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
+// On every page made with these texts, for a save to mark (admin/save-alt).
+export const PHOTO_TEXT_TAG = "photoText";
+
 let cached: SupabaseClient | null = null;
 function db(): SupabaseClient {
   if (!cached) {
     cached = createClient(url as string, serviceKey as string, {
       auth: { persistSession: false, autoRefreshToken: false },
+      // The tag goes on the page and nothing else is asked of Next, so the
+      // answer itself isn't kept: with a `revalidate` here, the hub would show
+      // the old text once more after a save.
+      global: { fetch: (input, init) => fetch(input, { ...init, next: { tags: [PHOTO_TEXT_TAG] } }) },
     });
   }
   return cached;

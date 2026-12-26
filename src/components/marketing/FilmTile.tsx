@@ -24,6 +24,7 @@ type Props = {
   sizes: string;
   // The first on its page, which is taller on a phone.
   lead?: boolean;
+  // Its picture is the page's largest, and is asked for ahead of everything.
   preload?: boolean;
   // Its place in the grid.
   className?: string;
@@ -59,6 +60,7 @@ export default function FilmTile({ film, onPlay, sizes, lead = false, preload = 
           placeholder={film.thumbnailBlurDataURL ? "blur" : "empty"}
           blurDataURL={film.thumbnailBlurDataURL}
           preload={preload}
+          fetchPriority={preload ? "high" : undefined}
           onError={() => setPictureFailed(true)}
           className={`object-cover ${photoGrow}`}
         />

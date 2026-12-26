@@ -31,11 +31,10 @@ import type {
 } from "@/lib/types";
 
 // Portfolio docs in Sanity carry metadata plus an OPTIONAL Studio-uploaded
-// `gallery[]`. The runtime `images[]` (and resolved coverImage) are produced
-// by the resolver in src/lib/content.ts, which prefers the Sanity gallery,
-// then the Lightroom-generated src/lib/portfolio-manifest.ts, then a
-// placeholder. So GROQ returns the metadata + the raw Sanity gallery; it
-// never returns the resolved `images[]`. Films come as Studio stores them,
+// `gallery[]` and `cover`, returned here as raw assets. The resolver in
+// src/lib/content.ts makes `images[]` and `coverPhoto` of them: the Sanity
+// gallery's photos, else the ones in the Lightroom-generated
+// src/lib/portfolio-manifest.ts, else none. Films come as Studio stores them,
 // each with its plain source fields and its raw poster; the resolver builds
 // their `source` and picture. `videos` is null for a photo portfolio.
 export type PortfolioMetadata = Omit<
@@ -398,15 +397,14 @@ export async function getUmbrellasFromSanity(): Promise<UmbrellaDoc[] | null> {
 // Portfolio categories
 //
 // Parallels the services projection above, with two differences:
-//   1. No `images[]` — the gallery comes from the Lightroom-generated
-//      portfolio-manifest.ts at runtime. GROQ returns metadata only.
-//   2. `coverImage` is a plain string path; the manifest overrides it
-//      when an export exists for the slug.
+//   1. `gallery[]` holds the photos uploaded in Studio. A portfolio with none
+//      takes the Lightroom-generated portfolio-manifest.ts at runtime.
+//   2. `coverImage` is a plain string path from before covers were uploaded;
+//      `cover` is the hand-picked one.
 //
-// Consumers in src/lib/content.ts union the remote metadata with the
-// manifest (coverImage + images[] spliced in) before exposing a full
-// `PortfolioCategory`. All-or-nothing fallback policy matches services:
-// if Sanity returns any docs, trust the list wholesale.
+// src/lib/content.ts resolves these into `images` and `coverPhoto` before
+// exposing a full `PortfolioCategory`. All-or-nothing fallback policy matches
+// services: if Sanity returns any docs, trust the list wholesale.
 // ---------------------------------------------------------------------------
 
 const PORTFOLIO_FIELDS = `
@@ -424,8 +422,8 @@ const PORTFOLIO_FIELDS = `
     hotspot,
     crop
   },
-  // Optional hand-picked cover for cards/teasers; resolver falls back to
-  // gallery[0] when unset.
+  // Optional hand-picked cover, for cards and the page itself; resolver
+  // falls back to gallery[0] when unset.
   cover { ${IMAGE_FIELDS} },
   // The plain source fields, handed over as they are: filmSource
   // (src/lib/film-view.ts) turns them into the discriminated VideoSource

@@ -12,7 +12,9 @@ import { cardRows } from "@/lib/session-cards";
 //                   alone takes half the row, never a wide strip, with up to
 //                   three plain cards stacked beside it.
 //
-// On a phone it's one column, and on a tablet two.
+// On a phone it's one column, and on a tablet two. `opens` is for the first list
+// on a page whose photos are in view as it opens: the first three are asked for
+// at once, the very first ahead of everything.
 
 // By how many share a row on a wide screen. Four wait for a screen wide enough
 // for a card's foot to stay on one line, and are two and two until then.
@@ -48,7 +50,15 @@ function photoSizes(shape: "banner" | "tall", share: number, alone: boolean): st
   return `(max-width: 640px) 100vw, (max-width: 1024px) ${tablet}, ${share > 2 ? "33vw" : "50vw"}`;
 }
 
-export default function SessionCards({ cards, shape }: { cards: SessionCardWords[]; shape: "banner" | "tall" }) {
+export default function SessionCards({
+  cards,
+  shape,
+  opens = false,
+}: {
+  cards: SessionCardWords[];
+  shape: "banner" | "tall";
+  opens?: boolean;
+}) {
   const photos = shape === "tall" ? cards.filter((card) => card.photo) : [];
   const others = shape === "tall" ? cards.filter((card) => !card.photo) : cards;
   // How many stand beside a lone photo, each half the row like the photo.
@@ -67,6 +77,8 @@ export default function SessionCards({ cards, shape }: { cards: SessionCardWords
             {...card}
             shape={fills ? "beside" : shape}
             sizes={photoSizes(shape, share, alone)}
+            loading={opens && i < 3 ? "eager" : undefined}
+            fetchPriority={opens && i === 0 ? "high" : undefined}
             className={fills && STACKED[beside] ? `${className} ${STACKED[beside]}` : className}
           />
         );

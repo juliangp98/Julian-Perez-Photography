@@ -1,4 +1,4 @@
-// Pure-data module: exports the hard-coded `portfolios` array (the 16
+// Pure-data module: exports the hard-coded `portfolios` array (the 17
 // portfolio categories with metadata — slug, umbrella, title,
 // description, placeholder cover path, hidden flag). Zero runtime
 // imports beyond types so the seed script (`scripts/seed-sanity.ts`)
@@ -24,7 +24,7 @@
 // Every entry starts with `coverImage: "/portfolio/placeholder.svg"`
 // and `images: []`. The manifest replaces both at runtime for any
 // slug that has Lightroom exports; slugs without exports keep the
-// placeholder + empty gallery and render the "coming soon" block.
+// placeholder + empty gallery, and their page offers photos on request.
 
 import type { PortfolioCategory } from "./types";
 

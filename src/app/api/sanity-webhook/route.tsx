@@ -65,8 +65,9 @@
 // map of doc-type → pages (pathsForType):
 //   - serviceCategory  → also the pages of the services it shares a bundle
 //                        with, whose cards show its packages' prices
-// Then, for a kind every page shows (ON_EVERY_PAGE), all the rest: the
-// sitemap's, and the two stored ones that aren't on it, the client galleries
+// Then, for a kind every page shows (ON_EVERY_PAGE), all the rest: the site's
+// own list of them (src/lib/site-pages.ts), which has the galleries the sitemap
+// leaves out, and the two stored ones that aren't on it, the client galleries
 // page and the one for an address no route matches. A page that shows the other
 // kinds and isn't in the map is refreshed as it's visited. Each service's
 // questionnaire is drawn on every visit, so it has no copy to refresh and is
@@ -80,10 +81,10 @@ export const runtime = "nodejs";
 import { NextResponse, after } from "next/server";
 import { revalidateTag } from "next/cache";
 import { isValidSignature, SIGNATURE_HEADER_NAME } from "@sanity/webhook";
-import sitemap from "@/app/sitemap";
 import { originOf } from "@/lib/api-route";
 import { servicesSharingBundles } from "@/lib/bundles";
 import { openPages } from "@/lib/open-pages";
+import { sitePages } from "@/lib/site-pages";
 import type { StudioKind } from "@/lib/studio-unread";
 import { readForPublish } from "@/sanity/queries";
 
@@ -113,7 +114,7 @@ const ON_EVERY_PAGE = new Set<string>([
 // matches, for the one page all such addresses share. A wrong one under a route
 // that takes a name, such as /services, has a stored page of its own, which is
 // refreshed as it's visited.
-const BESIDE_THE_SITEMAP = ["/client", "/not-a-page"];
+const BESIDE_THE_LIST = ["/client", "/not-a-page"];
 
 // The pages opened first after a publish of each kind. The settings have none
 // of their own.
@@ -260,15 +261,15 @@ export async function POST(req: Request) {
   const origin = originOf(req);
   after(async () => {
     // The kind's own pages stay in front: a service just hidden is gone from the
-    // sitemap, and its page is there to be opened, which is what takes it down.
+    // list, and its page is there to be opened, which is what takes it down.
     // A list that can't be read, reported where it's read (studio-read.ts),
     // holds up none of them.
-    const rest = everywhere ? await sitemap().catch(() => []) : [];
-    await openPages(origin, [
-      ...paths,
-      ...rest.map(({ url }) => new URL(url).pathname),
-      ...(everywhere ? BESIDE_THE_SITEMAP : []),
-    ]);
+    const rest = everywhere ? await sitePages().catch(() => []) : [];
+    await openPages(
+      origin,
+      [...paths, ...rest.map(({ path }) => path), ...(everywhere ? BESIDE_THE_LIST : [])],
+      "sanity-webhook",
+    );
   });
 
   return NextResponse.json({
