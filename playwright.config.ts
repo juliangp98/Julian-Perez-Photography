@@ -46,6 +46,9 @@ const ONLY_THIS_COMPUTER = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE local
 
 export default defineConfig({
   testDir: "./tests/e2e",
+  // The public pages' specs run against a stand-in Studio, on a build of their
+  // own (playwright.public.config.ts).
+  testIgnore: "public/**",
   // One test.only left in would run that test alone and pass.
   forbidOnly: CI,
   globalSetup: "./tests/e2e/support/reset-test-store.ts",

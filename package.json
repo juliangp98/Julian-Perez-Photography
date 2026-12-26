@@ -9,6 +9,8 @@
     "lint": "eslint && node scripts/check-copy.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
+    "test:public": "playwright test -c playwright.public.config.ts",
+    "check:links": "tsx scripts/check-links.ts",
     "e2e:shards": "node scripts/e2e-shards.mjs",
     "import-photos": "node scripts/import-photos.mjs",
     "seed:sanity": "tsx --env-file=.env.local scripts/seed-sanity.ts",
@@ -16,7 +18,8 @@
     "deps:check": "node --env-file-if-exists=.env.local scripts/check-deps.mjs",
     "deps:update": "node --env-file-if-exists=.env.local scripts/check-deps.mjs --update",
     "env:docs": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/env-docs.mjs",
-    "email:check": "node --env-file-if-exists=.env.local scripts/check-email.mjs"
+    "email:check": "node --env-file-if-exists=.env.local scripts/check-email.mjs",
+    "pictures": "node scripts/pictures.mjs"
   },
   "dependencies": {
     "@portabletext/react": "^8.0.3",

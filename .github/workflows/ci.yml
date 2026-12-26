@@ -112,3 +112,28 @@ jobs:
           name: e2e-timings-${{ matrix.shard }}
           path: playwright-report/report.json
           retention-days: 30
+
+  public:
+    # The public pages with Studio on, read from a stand-in holding made-up
+    # content (playwright.public.config.ts): their layout, accessibility and
+    # links, and the phone's menu. Studio is on or off for a whole build, so
+    # they have a build of their own. They use no database: the job is given no
+    # store keys, and waits for no other run.
+    name: public pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:public
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces-public
+          path: test-results/
+          retention-days: 7

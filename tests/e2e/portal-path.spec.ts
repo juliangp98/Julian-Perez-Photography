@@ -49,6 +49,7 @@ import {
   stagesFor,
 } from "../../src/lib/client-status";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
+import { expectFitsPhone } from "./support/page-width";
 import { AUTH_SECRET, formKeyFor } from "./support/auth-secret";
 import { SignJWT } from "jose";
 
@@ -853,6 +854,7 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   // Links grouped by kind, each under its own heading.
   await expect(page.getByRole("heading", { name: "Proposal", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Timeline", exact: true })).toBeVisible();
+  await expectFitsPhone(page);
 
   // Scanned with the message box's editor mounted.
   await editor(page, "Write to Julian");

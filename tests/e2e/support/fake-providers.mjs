@@ -1,7 +1,8 @@
-// Stand-ins for Resend, the OpenAI-compatible AI provider, Twilio and the Vercel
-// Blob API. The app under test reaches them through RESEND_BASE_URL,
-// AI_BASE_URL, TWILIO_BASE_URL and VERCEL_BLOB_API_URL (see
-// playwright.config.ts), so no spec can reach a real provider. Specs read what
+// Stand-ins for Resend, the OpenAI-compatible AI provider, Twilio, the Vercel
+// Blob API and Studio. The app under test reaches them through RESEND_BASE_URL,
+// AI_BASE_URL, TWILIO_BASE_URL, VERCEL_BLOB_API_URL and SANITY_API_HOST (see
+// playwright.config.ts, and playwright.public.config.ts for the last), so no
+// spec can reach a real provider. Specs read what
 // was sent from GET /__calls (each call with the answer it got) and steer
 // replies with POST /__script; DELETE /__calls resets everything. The Blob
 // stand-in keeps its files in memory, bytes included: POST /__blobs seeds them
@@ -53,12 +54,20 @@
 // seeds Julian's mail from Gmail, which Resend's SMTP makes one email per
 // recipient, by posting each copy to /emails itself (From julian@, no tags,
 // Gmail's id in its headers).
+//
+// Studio's reads are answered by running the query the site sent over the
+// documents in the JSON file FAKE_STUDIO_DOCS names. The file is read anew each
+// time, so a spec can change what Studio holds. Without the variable there is
+// no Studio here, and a read gets the 404 of any address with no stand-in.
 import { createHash, randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { askedOf, runQuery, STUDIO_READ } from "./studio-query.mjs";
 
 const PORT = Number(process.env.FAKE_PROVIDERS_PORT || 4010);
 // With no token set, every file read is refused.
 const BLOB_TOKEN = process.env.FAKE_BLOB_TOKEN ?? "";
+const STUDIO_DOCS_FILE = process.env.FAKE_STUDIO_DOCS;
 
 const DEFAULT_MODELS = [
   { id: "openai/gpt-oss-120b", context_window: 131072 },
@@ -643,6 +652,20 @@ const routes = [
     const bytes = s.bytes.get(record.url) ?? Buffer.alloc(0);
     return [200, bytes, { "content-type": record.contentType, "content-length": String(bytes.length) }];
   }],
+  // A read of Studio. The client sends it as a GET, or as a POST of { query,
+  // params } when the query is too long for an address. One that can't be run
+  // is refused in Studio's shape, so the site's error says why. The answer goes
+  // as bytes, which the call record only counts: every page reads the whole
+  // price list.
+  ...(STUDIO_DOCS_FILE ? ["GET", "POST"] : []).map((method) => [method, STUDIO_READ, "studio", async (body, _, __, sent) => {
+    try {
+      const { query, params } = method === "GET" ? askedOf(new URLSearchParams(sent)) : body;
+      const result = await runQuery(JSON.parse(await readFile(STUDIO_DOCS_FILE, "utf8")), query, params);
+      return [200, Buffer.from(JSON.stringify({ ms: 1, query, result })), { "content-type": "application/json" }];
+    } catch (err) {
+      return [400, { error: { type: "queryParseError", description: `The stand-in Studio couldn't answer: ${err.message}` } }];
+    }
+  }]),
 ];
 
 async function readBytes(req) {
