@@ -89,7 +89,6 @@ export default function DeleteProjectButton({
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="DELETE"
           className="px-4 py-2 rounded border border-border bg-white text-sm focus:outline-none focus:border-danger/60"
         />
         <Button

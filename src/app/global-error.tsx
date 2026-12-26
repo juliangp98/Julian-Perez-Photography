@@ -6,7 +6,6 @@
 
 import { useEffect } from "react";
 import * as Sentry from "@sentry/nextjs";
-import Error from "next/error";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 
 export default function GlobalError({

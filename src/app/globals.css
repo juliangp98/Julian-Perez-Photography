@@ -5,7 +5,13 @@
   --foreground: #0e0e0e;
   --muted: #6b6b6b;
   --accent: #8a6e4b;
+  /* Gold words, darker than the accent so small ones read. */
+  --accent-text: #7a6040;
   --border: #e7e4dd;
+  /* A divider's line and a fine underline. A card's edge is the border. */
+  --rule: #cbc2b0;
+  /* The ground of a button that sends or pays. */
+  --send: #3a342d;
   --danger: #b91c1c;
 }
 
@@ -14,7 +20,10 @@
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
   --color-border: var(--border);
+  --color-rule: var(--rule);
+  --color-send: var(--send);
   --color-danger: var(--danger);
   --font-sans: var(--font-inter);
   --font-serif: var(--font-playfair);
@@ -29,8 +38,18 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+/* Playfair draws old-style numerals unless asked, which leaves a price or a
+   year bobbing above and below the line. */
 .font-serif {
   font-family: var(--font-playfair), Georgia, serif;
+  font-variant-numeric: lining-nums;
+}
+
+/* An example in an empty box, at full strength: the browser's own is too faint
+   to read. The writing field's is further down. */
+::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 
 /* Utility: nice underline-on-hover for nav links */
@@ -76,5 +95,22 @@ p.is-editor-empty:first-child::before {
 @media (max-width: 639px) {
   html:has([data-chat-panel]) {
     scroll-padding: 4rem 0 calc(55dvh + 5.5rem);
+  }
+}
+
+/* For a visitor who asks for less motion, nothing slides, fades, pulses or
+   grows. Each still ends, at once, so what waits for one to end hears it. A
+   script that scrolls asks scrollBehavior (src/lib/motion.ts). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

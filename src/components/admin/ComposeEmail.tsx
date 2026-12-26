@@ -53,6 +53,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Select from "@/components/ui/fields/Select";
 import { useRouter } from "next/navigation";
+import { clientAlone } from "@/lib/client-alone";
 import {
   EMAIL_TEMPLATES,
   GROUPED_TEMPLATES,
@@ -90,7 +91,6 @@ import {
 } from "@/lib/email/link-markers";
 import { normalizeEmail } from "@/lib/field-format";
 import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT } from "@/lib/people-limits";
-import { clientAlone } from "@/lib/message-visibility";
 import { postJson } from "@/lib/post-json";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
@@ -718,7 +718,7 @@ export default function ComposeEmail({
               setSubject(e.target.value);
               newVersion();
             }}
-            placeholder={threadSubject ? "New subject" : "Subject"}
+            placeholder="Write a subject"
             aria-label="Subject"
             className={input}
           />

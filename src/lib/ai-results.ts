@@ -43,7 +43,6 @@ export const AI_KINDS = [
   "call-summary",
   "thread-summary",
 ] as const;
-export type AiKind = (typeof AI_KINDS)[number];
 
 export type SavedAiResult<T> = {
   result: T;

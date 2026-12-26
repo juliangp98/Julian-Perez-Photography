@@ -313,7 +313,7 @@ export default function AdminProjectLinks({
           label="Shown as (optional)"
           value={label}
           onChange={setLabel}
-          placeholder={documentTypeLabel(type)}
+          placeholder={`e.g. ${documentTypeLabel(type)}`}
         />
         <TextField
           id="link-url"

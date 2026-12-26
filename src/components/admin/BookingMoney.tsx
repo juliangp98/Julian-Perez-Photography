@@ -224,7 +224,7 @@ function PaymentFields({
         label="Shown as (optional)"
         value={values.label}
         onChange={(label) => onChange({ label })}
-        placeholder={paymentKindLabel(values.kind as BookingPayment["kind"])}
+        placeholder={`e.g. ${paymentKindLabel(values.kind as BookingPayment["kind"])}`}
         maxLength={PAYMENT_LABEL_MAX}
       />
       <TextField
