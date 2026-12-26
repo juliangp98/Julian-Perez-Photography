@@ -11,7 +11,9 @@
 // What a questionnaire opens with is read in one place (openForm): the
 // project's details with its key, and the project's earlier answers only for
 // its client or partner signed in to the portal. An emailed link gets
-// forwarded, so its key alone says which questions they answer, never how.
+// forwarded, so its key alone says which questions they answer, never how. On
+// a surprise whose partner may hold the link, the key alone opens it short:
+// with who the couple are and nothing of the date, the package or the answers.
 //
 // On a booking's session the keyed form is the booking's: it leaves out the
 // package and "Related sessions" (bookingSessionForm), and a trusted submit's
@@ -44,6 +46,7 @@ import { bundleNamed, packageByName, realPackage } from "@/lib/bundles";
 import { studioToday } from "@/lib/field-format";
 import { questionnaireBody } from "@/lib/form-body";
 import { snapshotAnswers } from "@/lib/project-files";
+import { hadPartner } from "@/lib/project-people";
 import {
   detailsApart,
   earlierAnswers,
@@ -80,26 +83,43 @@ export function keyFor(projectId: string | undefined, key: string | undefined): 
 // A sibling's keyed form link: its project and key, by service.
 export type SiblingLinks = Record<string, { project: string; key: string }>;
 
-// A keyed form link's project and key, for each of `services` the address has
-// an open project of, as its client or its partner (openProjectsByService):
+// The keyed links to the projects found for a thank-you, by service. A submit
+// trusted by the key alone may be a partner's, under the client's address,
+// which the form fills in. So a surprise's link goes only to its client
+// (`client`) signed in, and to nobody else while that can't be checked
+// (surprisesAmong). One with no key (no AUTH_SECRET) is left out.
+async function siblingLinks(
+  found: readonly { service: string; project: string; client?: string }[],
+  sessionEmail: string | undefined,
+  route: string,
+): Promise<SiblingLinks> {
+  const visitor = sessionEmail?.trim() ? normalizeEmail(sessionEmail) : "";
+  const others = found.filter(({ client }) => !visitor || !client || normalizeEmail(client) !== visitor);
+  const hidden = await surprisesAmong(others.map((f) => f.project), route);
+  const links: SiblingLinks = {};
+  for (const { service, project } of found) {
+    const key = formKey(project);
+    if (key && !hidden.has(project)) links[service] = { project, key };
+  }
+  return links;
+}
+
+// A keyed form link's project and key, for each of `services` the trusting
+// address has an open project of, as its client or its partner
+// (openProjectsByService, which leaves out a surprise whose partner it is):
 // what a trusted submit's bundle siblings link to on a one-off (a booking's
-// session links its own, keyedBookingSessions). A service with no such
-// project, or no key (no AUTH_SECRET), is left out. Empty when the store
-// can't be read (reported at warning).
+// session links its own, keyedBookingSessions). `sessionEmail` is the portal
+// sign-in it came with, if any (siblingLinks). A service with no such project
+// is left out. Empty when the store can't be read (reported at warning).
 export async function keyedOpenProjects(
-  email: string,
-  services: readonly string[],
+  { email, sessionEmail, services }: { email: string; sessionEmail?: string; services: readonly string[] },
   route: string,
 ): Promise<SiblingLinks> {
   if (!services.length) return {};
   try {
-    const found = await openProjectsByService(email, services, surprisesAmong);
-    const links: SiblingLinks = {};
-    for (const [service, project] of Object.entries(found)) {
-      const key = formKey(project);
-      if (key) links[service] = { project, key };
-    }
-    return links;
+    const open = Object.entries(await openProjectsByService(email, services, surprisesAmong));
+    const found = open.map(([service, project]) => ({ service, project, client: email }));
+    return await siblingLinks(found, sessionEmail, route);
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "siblings" }, level: "warning" });
     return {};
@@ -113,9 +133,11 @@ export async function keyedOpenProjects(
 // (sameBooking; one left out is reported) and owned by the trusting address
 // count. A service whose sessions all have answers gets no link, and the
 // form's own service none (a second session's answers come nearer its
-// date). Empty when the sessions can't be read (reported at warning).
+// date). In a surprise's booking only the client signed in (`sessionEmail`)
+// gets any (siblingLinks). Empty when the sessions can't be read (reported at
+// warning).
 export async function keyedBookingSessions(
-  input: { bookingId: string; sessionId: string; service: string; email: string },
+  input: { bookingId: string; sessionId: string; service: string; email: string; sessionEmail?: string },
   route: string,
 ): Promise<SiblingLinks> {
   try {
@@ -127,15 +149,12 @@ export async function keyedBookingSessions(
     const email = normalizeEmail(input.email);
     const owned = same.filter((s) => [s.email, s.partnerEmail].some((a) => !!a && normalizeEmail(a) === email));
     const today = studioToday();
-    const links: SiblingLinks = {};
-    for (const s of owned) {
-      const service = s.serviceType;
-      if (!service || service === input.service || Object.hasOwn(links, service) || !getQuestionnaire(service)) continue;
+    const services = new Set(owned.map((s) => s.serviceType).filter((s): s is string => !!s && s !== input.service));
+    const found = [...services].filter((s) => !!getQuestionnaire(s)).flatMap((service) => {
       const target = answerTarget(owned, service, today);
-      const key = target ? formKey(target.id) : undefined;
-      if (target && key) links[service] = { project: target.id, key };
-    }
-    return links;
+      return target ? [{ service, project: target.id, client: target.email }] : [];
+    });
+    return await siblingLinks(found, input.sessionEmail, route);
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "siblings" }, level: "warning" });
     return {};
@@ -272,8 +291,9 @@ export async function checkedAsBookingForm(
   return null;
 }
 
-// What the inquiry form opens with for this project: the client's name,
-// email, phone, partner, date and guest count, in the forms' own field names.
+// What the inquiry form opens with for this project: the client's name, email
+// and phone, in the forms' own field names. Never its date or anything else it
+// has, which the form doesn't show: a surprise's partner may hold the link.
 // Nothing for a wrong or missing key, or when the project can't be read
 // (reported).
 export async function knownDetails(
@@ -285,7 +305,9 @@ export async function knownDetails(
   if (!id) return {};
   try {
     const project = await getClientFull(id);
-    return project ? projectDetails(project) : {};
+    if (!project) return {};
+    const { clientName, email, phone } = project;
+    return projectDetails({ clientName, email, phone });
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "prefill" }, level: "warning" });
     return {};
@@ -303,18 +325,23 @@ export type Earlier =
   | { by: "signed-in"; at?: string; seen: string; answers: Answers; wrote: Record<string, string> }
   // The emailed link, with its key: that there are answers, and which
   // questions they answer and open, by id.
-  | { by: "link"; at?: string; kept: KeptOpen };
+  | { by: "link"; at?: string; kept: KeptOpen }
+  // A form that opened short: nothing, not even whether there are any, so
+  // every one reads the same.
+  | { by: "short"; at?: undefined };
 
 export type FormOpening = {
   // The project's own details (projectDetails), for a link with its key or
-  // its client or partner signed in.
+  // its client or partner signed in. Opened short, only who the couple are.
   details: Answers;
   // When the project was created, which decides the prices the form names
   // (formAtPrices in questionnaires.ts). Told without a key too, since the
   // link in an email with anyone in Cc carries none: the day says only which
   // price list applies.
   createdAt?: string;
-  // The booking form's session, when the project is one (BookingForm).
+  // The booking form's session, when the project is one (BookingForm). None
+  // on a form opened short or a project that can't be read, which ask for the
+  // package themselves.
   booking: BookingForm | null;
   // The project's key, when the link had it or the visitor is signed in as
   // its client or partner: what the form posts.
@@ -323,7 +350,7 @@ export type FormOpening = {
   earlier?: Earlier;
   // Every question the project has an answer to, by id, so the page doesn't
   // fill one in from the address. For the page alone: on the emailed link the
-  // form is told only of the required ones.
+  // form is told only of the required ones. None on a form opened short.
   answered: string[];
 };
 
@@ -356,15 +383,6 @@ function wroteFor(form: Questionnaire, saved: Answers, details: Answers, fromPar
   ]);
 }
 
-// Whether this address is the project's client's, or its partner's while the
-// project isn't a surprise. One that can't be checked leaves the partner out.
-async function ownedBy(project: ClientRecordFull, visitor: string, route: string): Promise<boolean> {
-  const is = (address: string | undefined) => !!address && normalizeEmail(address) === visitor;
-  if (is(project.email)) return true;
-  if (!is(project.partnerEmail)) return false;
-  return !(await surprisesAmong([project.id], route)).has(project.id);
-}
-
 // What a questionnaire opens with for this link and this visitor. With the
 // project's key, or for its client or partner signed in, the project's details
 // and its booking's form. Of the answers it has, a signed-in client or partner
@@ -372,11 +390,18 @@ async function ownedBy(project: ClientRecordFull, visitor: string, route: string
 // open (Earlier). Anyone else, a studio or second photographer's sign-in
 // included, gets the day the project was created and nothing that says there
 // are answers. A project that can't be read opens the form empty (reported at
-// warning).
+// warning), as any other form asks, so nothing tells what the session is.
+//
+// A partner is nobody on a surprise, signed in or not, and they may hold its
+// link from before it was one, as may one taken off since. So on a surprise
+// that has or had a partner, the key alone opens the form short for everyone
+// but its client signed in: the couple's names, the client's email and phone,
+// the created day and the key. A surprise check that can't be read counts as
+// one (surprisesAmong, which tries twice and reports it).
 export async function openForm({
   questionnaire,
   projectId,
-  key,
+  key: linkKey,
   sessionEmail,
 }: {
   questionnaire: Questionnaire;
@@ -386,7 +411,7 @@ export async function openForm({
 }): Promise<FormOpening> {
   const route = "questionnaire";
   if (!projectId || !isRecordId(projectId)) return { details: {}, booking: null, answered: [] };
-  const keyed = formKeyMatches(projectId, key);
+  const keyed = formKeyMatches(projectId, linkKey);
   const visitor = sessionEmail?.trim() ? normalizeEmail(sessionEmail) : "";
   // Read beside the project; it never throws.
   const reading = keyed || visitor ? keyedSession(projectId, route) : null;
@@ -396,13 +421,26 @@ export async function openForm({
   } catch (err) {
     Sentry.captureException(err, { tags: { route, stage: "prefill" }, level: "warning" });
   }
-  const signedIn = !!project && !!visitor && (await ownedBy(project, visitor, route));
+  const isVisitor = (address: string | undefined) => !!visitor && !!address && normalizeEmail(address) === visitor;
+  const client = isVisitor(project?.email);
+  const partner = !client && isVisitor(project?.partnerEmail);
+  // Asked only where the answer changes what opens.
+  const mayTell = !!project && !client && (partner || (keyed && hadPartner(project)));
+  const hidden = mayTell && (await surprisesAmong([projectId], route)).has(projectId);
+  const signedIn = client || (partner && !hidden);
   if (!keyed && !signedIn) return { details: {}, createdAt: project?.createdAt, booking: null, answered: [] };
+
+  const key = formKey(projectId);
+  if (!project) return { details: {}, booking: null, key, answered: [] };
+  if (hidden) {
+    const { clientName, email, phone, partnerName, createdAt } = project;
+    const couple = projectDetails({ clientName, email, phone, partnerName });
+    return { details: couple, createdAt, booking: null, key, earlier: { by: "short" }, answered: [] };
+  }
 
   const session = await reading;
   const booking: BookingForm | null = session?.inBooking ? { package: session.package } : null;
-  const opening = { booking, key: formKey(projectId) };
-  if (!project) return { details: {}, ...opening, answered: [] };
+  const opening = { booking, key };
   const details = projectDetails(project);
   const saved = snapshotAnswers(project.questionnaireSnapshot) as Answers;
   if (Object.values(saved).every((v) => isBlankAnswer(v))) {

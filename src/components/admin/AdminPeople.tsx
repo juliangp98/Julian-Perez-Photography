@@ -7,7 +7,14 @@ import FormStatus from "@/components/ui/FormStatus";
 import EmailField from "@/components/ui/fields/EmailField";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import { labelClass } from "@/components/ui/fields/Field";
-import { CC_FULL, CC_MAX, PARTNER_LEFT_OUT, SURPRISE_OVER, SURPRISE_REFUSAL } from "@/lib/people-limits";
+import {
+  CC_FULL,
+  CC_MAX,
+  PARTNER_LEFT_OUT,
+  SURPRISE_OVER,
+  SURPRISE_REFUSAL,
+  SURPRISE_SEEN,
+} from "@/lib/people-limits";
 import { postJson } from "@/lib/post-json";
 
 // Who gets a project's emails beside the client, on the Details tab: the
@@ -23,9 +30,11 @@ import { postJson } from "@/lib/post-json";
 // session of a booking (`booking`) the partner is every session's, which the
 // partner's confirms say; the Cc list stays this session's own. While the
 // project is a surprise (`partnerLeftOut`), a partner on it shows with a line
-// saying they're left out, and the route refuses a new one and the invite.
-// What to change when it's no longer one (SURPRISE_OVER) shows under that
-// line, or under the field when a new partner was refused for it.
+// saying they're left out, and the route refuses a new one and the invite. On
+// a booking that shows them the surprise all the same (`surpriseSeen`), a red
+// line on every session says so instead. What to change when it's no longer
+// one (SURPRISE_OVER) shows under that line, or under the field when a new
+// partner was refused for it.
 
 // `typed` is false for a button that sends nothing anyone typed.
 const postPeople = (body: Record<string, unknown>, { fallback = "Couldn't save. Try again.", typed = true } = {}) =>
@@ -38,6 +47,7 @@ export default function AdminPeople({
   partnerName,
   ccEmails,
   partnerLeftOut = false,
+  surpriseSeen = false,
   booking,
 }: {
   projectId: string;
@@ -48,6 +58,9 @@ export default function AdminPeople({
   ccEmails: string[];
   // The partner gets nothing yet: it's a surprise whose day hasn't passed.
   partnerLeftOut?: boolean;
+  // They can see it all the same: they're the client on another session of
+  // the booking (givesAwaySurprise in src/lib/bundles.ts).
+  surpriseSeen?: boolean;
   // The booking this project is a session of, by its name.
   booking?: { label: string };
 }) {
@@ -186,12 +199,14 @@ export default function AdminPeople({
   }
 
   const partnerLine = <FormStatus state={atPartner ? state : "idle"} error={line} />;
+  const seenLine = surpriseSeen && <p className="text-sm text-danger">{SURPRISE_SEEN}</p>;
 
   return (
     <div className="space-y-6">
       <div>
         {showPartnerField ? (
           <div className="space-y-3">
+            {seenLine}
             <EmailField
               id="people-partner"
               label="Partner"
@@ -239,9 +254,9 @@ export default function AdminPeople({
             <div className="rounded-lg border border-border p-3">
               {partnerName?.trim() && <div className="truncate text-sm">{partnerName}</div>}
               <div className={`truncate text-sm ${partnerName?.trim() ? "text-muted" : ""}`}>{partnerEmail}</div>
-              {partnerLeftOut && (
+              {(partnerLeftOut || surpriseSeen) && (
                 <div className="mt-2 space-y-1 text-xs text-muted">
-                  <p>{PARTNER_LEFT_OUT}</p>
+                  {seenLine || <p>{PARTNER_LEFT_OUT}</p>}
                   <p>{SURPRISE_OVER}</p>
                 </div>
               )}

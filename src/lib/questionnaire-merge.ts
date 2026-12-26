@@ -193,8 +193,9 @@ export function keptOpen(q: Form, saved: Answers, details: Details): KeptOpen {
 // is for answers Julian accepts, which take nothing away: one they hide stays
 // saved, and is only left out of what a form reads. `standing` are the
 // details the project keeps though these give another (a booked project's date
-// and package): what they gave is saved, and the project's own word is what a
-// form reads, so an answer only their package would hide stays.
+// and package, and a surprise's): what they gave is saved, and the project's
+// own word is what a form reads, so an answer only their package would hide
+// stays.
 export type Sent = {
   answers: Answers;
   changed?: readonly string[];

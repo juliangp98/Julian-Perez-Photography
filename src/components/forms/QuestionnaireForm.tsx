@@ -16,6 +16,7 @@ import {
   draftStands,
   planAnswers,
   postedAnswers,
+  withBlanks,
   withChanges,
   withDraft,
   type Changes,
@@ -130,7 +131,8 @@ export default function QuestionnaireForm({
   // What the project's answers let this visitor see: the answers themselves
   // when its client or partner is signed in, and from the emailed link only
   // which questions they answer and open. None without either, and on a
-  // project with no answers.
+  // project with no answers. A form opened short (openForm) isn't told whether
+  // there are any, and asks everything.
   earlier?: Earlier;
   // Call-booking CTAs shown on the success screen. Passed from the
   // parent server page so the client bundle doesn't pull siteSettings
@@ -168,6 +170,7 @@ export default function QuestionnaireForm({
   // What the project itself gave, which a change is told from: never what the
   // address or a draft did.
   const base = signedIn ? signedIn.answers : details;
+  const short = earlier?.by === "short";
   const projectGave = !!earlier || Object.keys(details).length > 0;
   // Drafts are kept per project, so the forms of two projects of one service
   // never share answers in a browser; a form with no project keeps the
@@ -288,7 +291,7 @@ export default function QuestionnaireForm({
     if (signedIn) return saveChanges(state);
     if (state !== openedOn.current) changedAt.current = new Date().toISOString();
     keep("local", keys.draft, state);
-    keep("local", keys.prefilled, prefilled.current);
+    keep("local", keys.prefilled, short ? withBlanks(questionnaire, prefilled.current) : prefilled.current);
     if (changedAt.current) keep("local", keys.saved, changedAt.current);
   }
 
@@ -496,9 +499,12 @@ export default function QuestionnaireForm({
     // What the visitor changed from what the project gave. When its details
     // couldn't be read, it's told from what the form was prefilled with
     // instead, now or on the visit the draft comes from, so a value nobody
-    // touched isn't taken for the visitor's own. The same answers sent again
-    // say what they said the first time.
-    const from = projectGave ? base : formKey ? prefilled.current : undefined;
+    // touched isn't taken for the visitor's own. On a form that opened short
+    // it's told from both, since a draft may hold what a full one showed, but
+    // for the package: the short form asks for it, so whatever is in its box
+    // is what they answered. The same answers sent again say what they said
+    // the first time.
+    const from = short ? { ...prefilled.current, package: "", ...base } : projectGave ? base : formKey ? prefilled.current : undefined;
     const changed = from && changesToSend(questionnaire, from, state, kept, unsure.current);
     lastSend.current = sendFor(lastSend.current ?? readKept<KeptSend>("local", sendKey), payload, {
       changed,

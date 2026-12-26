@@ -13,7 +13,10 @@
 // (groupable), a booking touched must hold no contract, payment or terms of
 // its own (groupableBooking, checked again under the booking's lock by the
 // write), and all must share one client and partner; else 422, in Julian's
-// words (BOOKING_REFUSAL). A request is refused whole, writing nothing. Each
+// words (BOOKING_REFUSAL). A booking that would show a surprise to the person
+// being proposed to (givesAwaySurprise in src/lib/bundles.ts) is refused in the
+// words for different people, so the answer never says there's a surprise. A
+// request is refused whole, writing nothing. Each
 // change is noted on the sessions it moved, and Julian is emailed
 // (notifyOwnerOfPortal, muted with the other portal notices); the note is the
 // record even when the email doesn't go. A store without the bookings SQL
@@ -26,6 +29,7 @@ import { z } from "zod";
 import { apiError, defineRoute, originOf } from "@/lib/api-route";
 import {
   addNote,
+  getClientFull,
   getProjectForEmail,
   listBookingMembers,
   listProjectsByEmail,
@@ -50,6 +54,7 @@ import {
   surprisesAmong,
   type ClientJoinOutcome,
 } from "@/lib/bookings-store";
+import { givesAwaySurprise } from "@/lib/bundles";
 import { notifyOwnerOfPortal } from "@/lib/email/notify";
 import { firstName, sessionName, sessionNames } from "@/lib/project-name";
 
@@ -162,6 +167,12 @@ export const POST = defineRoute({
       const joining = mine.filter((r) => !booking || r.bundleId !== booking.id);
       if (booking && !joining.length) return { ok: true, bookingId: booking.id };
       const ids = joining.map((r) => r.id);
+      // Read whole: the portal's own list leaves out what a surprise is told by.
+      const whole = (await Promise.all(ids.map((p) => getClientFull(p)))).filter((p) => p !== null);
+      if (whole.length < ids.length) return notTheirs();
+      if (givesAwaySurprise([...members, ...whole], booking?.money?.packageName)) {
+        return apiError(422, BOOKING_REFUSAL.mixedPortal);
+      }
       const joined = booking
         ? await joinBookingAsClient(booking.id, ids)
         : await joinBooking({ bookingId: null, label, projectIds: ids });

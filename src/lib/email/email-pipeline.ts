@@ -87,8 +87,8 @@ export const OPTIONAL_TOKENS: readonly EmailToken[] = [
 export const FILM_NEXT = "I'm still working on your full film, and I'll send it over as soon as it's ready.";
 
 // What those tokens say before the questionnaire's link: `keyed` when the
-// link opens the form with the client's details in it, `bare` when it
-// doesn't.
+// link opens the form with the project's details in it, `bare` when it
+// doesn't, or opens it short.
 export const QUESTIONNAIRE_NUDGE = {
   keyed:
     "When you have a few minutes, there's one thing that helps me prepare, and it's already filled in with what I have:",

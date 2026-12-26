@@ -51,7 +51,11 @@
 // is never checked, so a session whose holder changed its package still
 // saves), and the session's own package and an included one are never both
 // kept. A pipeline email for a booking's sessions alone is refused on a
-// one-off.
+// one-off. A package, an included one, a name, a date or a status that would
+// make the booking show a surprise to the person being proposed to
+// (givesAwaySurprise in src/lib/bundles.ts) is refused (422) with nothing
+// saved. On a booking that shows it already every save goes through, so
+// putting it right does too.
 //
 // The form's answer about sharing online (`sharing`, src/lib/sharing.ts) is
 // checked before anything is saved, and written after the project's fields. It
@@ -92,6 +96,7 @@ import {
 } from "@/lib/clients";
 import { BOOKING_REFUSAL, type BookingView } from "@/lib/bookings";
 import { bookingOf, replaceBookingAddress } from "@/lib/bookings-store";
+import { givesAwaySurprise } from "@/lib/bundles";
 import { sessionName, sessionNames } from "@/lib/project-name";
 import { CALL_ANSWER_MAX, CALL_NOTES_MAX, SUMMARY_PART_MAX } from "@/lib/calls";
 import {
@@ -220,6 +225,24 @@ function packageSide(
   const own = typeof edits.package === "string" && edits.package.trim();
   if (own && (view || record.includedIn)) return { ...edits, includedIn: "" };
   return edits;
+}
+
+// What decides whether a session is a surprise (isSurprise in
+// src/lib/bundles.ts), of the fields a save carries.
+const SURPRISE_FIELDS = ["package", "includedIn", "projectName", "eventDate", "status"] as const;
+
+// Whether these edits to one session are what would give a surprise away on
+// its booking: they would, and it isn't given away as it stands.
+function tellsSurprise(
+  id: string,
+  edits: Record<string, unknown>,
+  { booking, sessions }: BookingView<ClientRecordFull>,
+): boolean {
+  const changed = Object.fromEntries(SURPRISE_FIELDS.flatMap((k) => (edits[k] === undefined ? [] : [[k, edits[k]]])));
+  if (!Object.keys(changed).length) return false;
+  const packageName = booking.money?.packageName;
+  const after = sessions.map((s) => (s.id === id ? { ...s, ...changed } : s));
+  return givesAwaySurprise(after, packageName) && !givesAwaySurprise(sessions, packageName);
 }
 
 // The answer about sharing as the form posts it: what it says, whether he has
@@ -423,9 +446,9 @@ export const POST = defineRoute({
     if (sharingNext instanceof Response) return sharingNext;
     if (edits) {
       // The project as it is, read for the checks a save needs (the client's
-      // email, and a package's side), with the booking it's a session of.
-      const checked =
-        fields?.email !== undefined || fields?.includedIn !== undefined || !!fields?.package?.trim();
+      // email, a package's side, and what makes a surprise), with the booking
+      // it's a session of.
+      const checked = fields?.email !== undefined || SURPRISE_FIELDS.some((k) => fields?.[k] !== undefined);
       let record = checked ? await getClientFull(id) : null;
       // At most twice: a one-off whose email write found it joined a booking
       // since it was read is read again and saved the booking's way, once.
@@ -437,6 +460,7 @@ export const POST = defineRoute({
           if (sided instanceof Response) return sided;
           patch = sided;
         }
+        if (view && tellsSurprise(id, patch, view)) return apiError(422, BOOKING_REFUSAL.surprise);
         const email = typeof patch.email === "string" ? patch.email : undefined;
         const changed = !!record && email !== undefined && normalizeEmail(email) !== normalizeEmail(record.email ?? "");
         const studio = changed ? studioMatch(await getSiteSettings()) : undefined;
