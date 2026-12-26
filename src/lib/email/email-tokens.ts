@@ -4,6 +4,7 @@ import { planningCallFor, projectLinks } from "@/lib/project-links";
 import { formKey } from "@/lib/form-key";
 import { emailPlaceName } from "@/lib/place-name";
 import { surpriseOn } from "@/lib/bookings-store";
+import { hadPartner } from "@/lib/project-people";
 import { paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
 import { getBundles } from "@/lib/bundle-catalog";
 import { getPrices, getVisiblePortfolios } from "@/lib/content";
@@ -40,8 +41,9 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // project's key and open filled in with the client's details, for an email
 // to the couple alone; and `keyed: false`, for an email with anyone in Cc,
 // whose links carry no key and whose questionnaire lines don't promise a
-// filled-in form. The key stays with the couple, since it can't be taken
-// back once sent.
+// filled-in form. Neither do a surprise's whose partner may hold its link,
+// which the key alone opens short (openForm in src/lib/form-key.ts). The key
+// stays with the couple, since it can't be taken back once sent.
 //
 // `sent` is the templates that went out on this project (sentTemplates),
 // which say whether its full film is still to come and whether each delivery
@@ -101,6 +103,10 @@ export async function emailTokens(
   const asks = questionnaireOutstanding(record, { today, hasQuestionnaire: !!links.questionnaireUrl });
   // Whether the service's page shows prices this project doesn't have.
   const repriced = [...(service?.packages ?? []), ...(service?.addOns ?? [])].some((item) => item.priceYear);
+  // Read only where it changes what the email says: whether it's a surprise
+  // that has or had a partner.
+  const hidden = keyed && hadPartner(record) && (await surpriseOn(record.id));
+  const wording = keyed && !hidden ? "keyed" : "bare";
   return {
     firstName: firstName(record.clientName),
     clientName: record.clientName,
@@ -164,14 +170,14 @@ export async function emailTokens(
     // sentence never names it too.
     questionnaireNudge:
       asks
-        ? `${QUESTIONNAIRE_NUDGE[keyed ? "keyed" : "bare"]} ${QUESTIONNAIRE_MARKER}`
+        ? `${QUESTIONNAIRE_NUDGE[wording]} ${QUESTIONNAIRE_MARKER}`
         : undefined,
     // What the questionnaire reminder says before its link, and the kickoff's
     // whole line, whose paragraph goes once there's nothing to ask for.
-    questionnaireLead: QUESTIONNAIRE_LEAD[keyed ? "keyed" : "bare"],
+    questionnaireLead: QUESTIONNAIRE_LEAD[wording],
     questionnaireAsk:
       asks
-        ? `${QUESTIONNAIRE_LEAD[keyed ? "keyed" : "bare"]} ${QUESTIONNAIRE_MARKER}`
+        ? `${QUESTIONNAIRE_LEAD[wording]} ${QUESTIONNAIRE_MARKER}`
         : undefined,
     // The call that plans the shoot: the timeline call for a wedding or its
     // film, the planning call otherwise.
@@ -187,7 +193,7 @@ export async function emailTokens(
         record,
         booking && { packageName: booking.booking.money?.packageName, sessions: booking.sessions },
       ),
-      alone: keyed && (!record.partnerEmail?.trim() || (await surpriseOn(record.id))),
+      alone: keyed && (!record.partnerEmail?.trim() || hidden),
     }),
   };
 }

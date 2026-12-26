@@ -66,7 +66,7 @@ import { earliestMade, pricesFor } from "@/lib/price-history";
 import { placeName } from "@/lib/place-name";
 import { bundleContract } from "@/lib/bundle-contract";
 import { bundleOffer, canStartBundle, type BundleOffer } from "@/lib/bundle-start";
-import { bundleFits, bundleNamed, isOwnPackage } from "@/lib/bundles";
+import { bundleFits, bundleNamed, givesAwaySurprise, isOwnPackage } from "@/lib/bundles";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { apartLines, detailsApart } from "@/lib/questionnaire-merge";
 import { getQuestionnaire } from "@/lib/questionnaires";
@@ -339,6 +339,9 @@ export default async function AdminProjectDetailPage({
   // whom Compose, Release and the people card then say is left out.
   const reach = record ? await mailPeople(record, ROUTE) : people;
   const partnerLeftOut = !!people.partner && !reach.partner;
+  // On a booking whose sessions name the couple both ways round, the person
+  // left out of one session is the client on another and can see it there.
+  const surpriseSeen = !!view && givesAwaySurprise(view.sessions, view.booking.money?.packageName, today);
   const rowPeople = read?.rowPeople ?? peopleBySession(record?.id ?? "", people);
   const first = clientFirst(people.client);
   const lastContact = (sessionId: string) => {
@@ -866,6 +869,7 @@ export default async function AdminProjectDetailPage({
                         record.email ? [first, ...(reach.partner ? [partnerFirst(reach.partner)] : [])] : []
                       }
                       partnerLeftOut={partnerLeftOut}
+                      surpriseSeen={surpriseSeen}
                       savedCc={people.cc}
                       photographers={people.photographers.map((p) => p.email)}
                       sendPlans={sendPlans}
@@ -1078,6 +1082,7 @@ export default async function AdminProjectDetailPage({
                     partnerName={record.partnerName}
                     ccEmails={record.ccEmails ?? []}
                     partnerLeftOut={partnerLeftOut}
+                    surpriseSeen={surpriseSeen}
                     {...(view ? { booking: { label: view.booking.label } } : {})}
                   />
                 </RailCard>

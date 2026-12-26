@@ -5,9 +5,10 @@
 // project, read in this order: client, partner, second photographer, Cc
 // (owner addresses are checked before any of them). Also who an email to the
 // couple goes to, why an address can't be saved as the partner or on the Cc
-// list, who is left once a surprise's partner is taken out, whether an address
-// is the studio's own, how a person's projects rank when their mail is filed,
-// and an address list as a quoted Postgres array.
+// list, who is left once a surprise's partner is taken out, whether a project
+// has or had a partner, whether an address is the studio's own, how a
+// person's projects rank when their mail is filed, and an address list as a
+// quoted Postgres array.
 // Pure: no store, no settings, so the specs and every server path share it.
 // Client components read CC_MAX from people-limits.ts instead, since this
 // module reaches the mail parser.
@@ -101,6 +102,18 @@ export function withoutPartner<P extends PeopleLike>(people: P): P {
   if (!isAddress(theirs)) return rest as P;
   return { ...rest, cc: (people.cc ?? []).filter((a) => bare(a) !== theirs) } as P;
 }
+
+// The activity note a partner taken off a project leaves, whether its log has
+// one, and whether a project has a partner or had one taken off: either may
+// hold a link to its form (openForm in src/lib/form-key.ts).
+const PARTNER_REMOVED = "Partner email removed (";
+export const partnerRemovedNote = (address: string) => `${PARTNER_REMOVED}${address}).`;
+export const partnerTakenOff = (history: readonly { note?: string }[] | null | undefined): boolean =>
+  (history ?? []).some((h) => !!h.note?.startsWith(PARTNER_REMOVED));
+export const hadPartner = (project: {
+  partnerEmail?: string | null;
+  statusHistory?: readonly { note?: string }[] | null;
+}): boolean => !!project.partnerEmail?.trim() || partnerTakenOff(project.statusHistory);
 
 // Who an address is on the project: the client, the partner, a second
 // photographer or someone on the Cc list, in that order, or undefined.

@@ -69,7 +69,7 @@ import {
 import type { OnlineSharing } from "@/lib/sharing";
 import type { SharingRow } from "@/lib/sharing-words";
 import { sentTemplates, stillReserving, type SentEmail } from "@/lib/next-step";
-import { pgTextArray, rankOwned } from "@/lib/project-people";
+import { hadPartner, pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
@@ -85,6 +85,7 @@ import {
   mergeAnswers,
   type AnswerChange,
   type Answers,
+  type DetailApart,
   type Merged,
   type Sent,
 } from "@/lib/questionnaire-merge";
@@ -1834,11 +1835,11 @@ export type FormOutcome = "applied" | "filled" | "held" | "already";
 // (`clearedHeld`: when it came, as stored, and its plan PDF, for the caller to
 // delete), or still waiting, less what these answered (`stillHeld`: when it
 // came); the activity log says either already. On a booked project, whatever
-// became of them, a line for the date and the package they give otherwise than
-// it does and that it keeps (`kept`, from apartLines; the activity log says it
-// of applied ones already). The date they gave a project that had none, or
-// another (`dateSet`, as sent). Held, the plan PDF of the held
-// set these replaced (`replacedPdf`, for the caller to delete), or that the
+// became of them, and on a surprise they were applied to, a line for the date
+// and the package they give otherwise than it does and that it keeps (`kept`,
+// from apartLines; the activity log says it of applied ones already). The date
+// they gave a project that had none, or another (`dateSet`, as sent). Held, the
+// plan PDF of the held set these replaced (`replacedPdf`, for the caller to delete), or that the
 // same answers were waiting there already (`waiting`), that set left as it
 // came. That they make it a surprise its partner, who's on the project, would
 // learn of from an answer sent before they're accepted (`tellsSurprise`).
@@ -1916,9 +1917,10 @@ const rowDocuments = (row: QRow): ClientDocumentEntry[] =>
   Array.isArray(row.documents) ? (row.documents as ClientDocumentEntry[]) : [];
 
 // The project as answers join the ones it has: when those came, a set held
-// for review beside them, and the row's updated_at for the write to be made
-// against.
+// for review beside them, its activity log, which says whether a partner was
+// taken off it, and the row's updated_at for the write to be made against.
 type JoinRow = QRow & {
+  status_history?: { note?: string }[] | null;
   updated_at?: string | null;
   questionnaire_at?: string | null;
   questionnaire_pending?: string | null;
@@ -1928,7 +1930,7 @@ type JoinRow = QRow & {
 };
 const joinProjection = () =>
   questionnaireProjection() +
-  ", updated_at" +
+  ", status_history, updated_at" +
   (questionnaireAtGroup.present ? ", questionnaire_at" : "") +
   (pendingGroup.present && pendingAtGroup.present
     ? ", questionnaire_pending, questionnaire_pending_service, questionnaire_pending_at, questionnaire_pending_pdf"
@@ -2165,9 +2167,9 @@ type Join = {
   details: boolean;
   replaced: string[];
   unapplied: string[];
-  // A line for each one a booked project keeps either way (apartLines), and
-  // the project's own word on it, by question id, which is what a plan PDF
-  // drawn from these answers says.
+  // A line for each one a booked project or a surprise keeps either way
+  // (apartLines), and the project's own word on it, by question id, which is
+  // what a plan PDF drawn from these answers says.
   kept: string[];
   keeps: Answers;
   // The answers as the sender's own form read them, by the package they gave:
@@ -2193,13 +2195,21 @@ type Join = {
 // which is written with the answers that tell of it, so its partner is kept
 // out from that same write (isSurprise in src/lib/bundles.ts). Answers the
 // owner accepts are never kept from it.
+//
+// On a surprise already, sent by anyone but its client signed in
+// (`keepsSurprise`), whoever sent them may be the person being proposed to,
+// who picks another package in good faith and would end it. So its package is
+// never written, nor is a date over its one day, booked or not, and the answers
+// it had are read by its own package, so none goes with the one they picked. A
+// session's package is told apart from what the session really is, since a
+// booking's own names the whole bundle.
 function joinAnswers(
   row: JoinRow,
   a: AnswersIn,
   sent: Sent,
   form: AnswersForm,
   at: string,
-  opts: { booking: boolean; packageName?: string; keepsBooked?: boolean },
+  opts: { booking: boolean; packageName?: string; keepsBooked?: boolean; keepsSurprise?: boolean },
 ): Join {
   const stored = snapshotAnswers(row.questionnaire_snapshot ?? undefined) as Answers;
   const had = hasAnswers(stored);
@@ -2225,17 +2235,26 @@ function joinAnswers(
       counted: had ? counted.filter((id) => Object.hasOwn(saved, id)) : counted,
     });
   let synced = syncedFrom(merged);
-  const project = { eventDate: row.event_date, package: row.package, serviceType: row.service_type };
-  const apart = opts.keepsBooked
-    ? detailsApart({ eventDate: synced.event_date, package: synced.package }, project, { justCame: true }).filter(
-        (d) => (d.id === "eventDate" ? !!eventDay(row.event_date) : !namesSurprise(d.wrote)),
-      )
-    : [];
-  if (apart.length) {
-    merged = mergeAnswers(form, stored, { ...sent, standing: apart.map((d) => d.id) }, known);
+  const { keepsBooked, keepsSurprise } = opts;
+  const own = {
+    eventDate: row.event_date,
+    package: keepsSurprise && opts.booking ? opts.packageName : row.package,
+    serviceType: row.service_type,
+  };
+  const picked = merged.counted.includes("package") ? sent.answers.package : undefined;
+  const wrote = { eventDate: synced.event_date, package: keepsSurprise ? picked : synced.package };
+  const apart =
+    keepsBooked || keepsSurprise
+      ? detailsApart(wrote, own, { justCame: true }).filter((d) =>
+          d.id === "eventDate" ? !!eventDay(row.event_date) : keepsSurprise || !namesSurprise(d.wrote),
+        )
+      : [];
+  const standing = new Set<DetailApart["id"]>([...apart.map((d) => d.id), ...(keepsSurprise ? ["package" as const] : [])]);
+  if (standing.size) {
+    merged = mergeAnswers(form, stored, { ...sent, standing: [...standing] }, known);
     synced = syncedFrom(merged);
   }
-  for (const d of apart) delete synced[d.id === "eventDate" ? "event_date" : "package"];
+  for (const id of standing) delete synced[id === "eventDate" ? "event_date" : "package"];
   const answers = !had || merged.changes.length > 0;
   const details = Object.entries(synced).some(([column, value]) => !sameDetail(row, column, value));
   const changes = answers || details;
@@ -2249,7 +2268,7 @@ function joinAnswers(
     replaced: replacedLines(row, synced),
     unapplied: unappliedLines(row, synced),
     kept: apartLines(apart),
-    keeps: Object.fromEntries(apart.map((d) => [d.id, (d.id === "eventDate" ? row.event_date : row.package) ?? ""])),
+    keeps: Object.fromEntries(apart.map((d) => [d.id, own[d.id] ?? ""])),
     ...dateGiven(row, synced),
     patch: {
       ...(answers
@@ -2360,8 +2379,9 @@ async function fillAnswers(row: QRow, a: AnswersIn): Promise<{ dateSet?: string 
 // was told which questions it may leave blank, so what's missing is laid to
 // the address (`email`). On a booked project the date and the package they give
 // otherwise are never its own (keepsBooked in joinAnswers), and the capture says
-// so whatever became of the answers. Throws when the store fails, holding
-// included.
+// so whatever became of the answers. On a surprise neither are the ones that
+// come without its client's sign-in, whatever its stage (`keepsSurprise`
+// there). Throws when the store fails, holding included.
 export async function attachQuestionnaire(input: {
   name?: string;
   email: string;
@@ -2486,7 +2506,7 @@ export async function attachQuestionnaire(input: {
 // (`own`), and whether a project it may go to is booked (bookedCheck).
 type Coming = Pick<
   Parameters<typeof attachQuestionnaire>[0],
-  "sent" | "checks" | "drawPlan" | "trust" | "sessionPackage"
+  "sent" | "checks" | "drawPlan" | "trust" | "sessionPackage" | "surprises"
 > & { answers: AnswersIn; own: AnswersRefused | null; booked: (row: QRow) => Promise<boolean> };
 
 // Joins trusted answers to a project's (joinAnswers), on the project its link
@@ -2509,10 +2529,16 @@ type Coming = Pick<
 // of it that hasn't written yet finds newer answers and stands down. Then
 // Booked or later moves to planning and the plan PDF is listed, unless nothing
 // changed and the one there is as new as the answers. What became of the held
-// set, the details these replaced, and the ones a booked project kept
-// (`keepsBooked` in joinAnswers), are noted in the activity log. The
-// answers are saved by then, whatever fails after them (onceWritten). On a
-// booking's session (`booking`) the package isn't synced.
+// set, the details these replaced, and the ones a booked project or a surprise
+// kept (`keepsBooked` and `keepsSurprise` in joinAnswers), are noted in the
+// activity log. Whether they may change a surprise goes by the sign-in alone,
+// since the client's own form posts the link's key signed in too; a check that
+// can't be read counts as a surprise (SurpriseCheck). On one that has or had
+// a partner, such a send is never refused for a question left blank: its short
+// form doesn't show the ones about the proposal, nor does a full one left open
+// since before it was a surprise, and naming one would tell what the project
+// is. The answers are saved by then, whatever fails after them (onceWritten).
+// On a booking's session (`booking`) the package isn't synced.
 async function applyTrusted(
   landed: QRow,
   trusted: TrustedBy,
@@ -2539,22 +2565,26 @@ async function applyTrusted(
   const changed = on.named ? sent.changed : undefined;
   const opened = on.named && signedInOn(landed, coming.trust) ? sent.opened : undefined;
   const posted = on.named ? sent.booking : undefined;
+  const byClient = !!signedInOn({ email: landed.email }, coming.trust);
   const sessionPackage = on.booking ? (posted ? posted.package : await coming.sessionPackage(landed.id)) : undefined;
   for (let attempt = 0; attempt < JOIN_TRIES; attempt++) {
     const read = await readProjectRow<JoinRow>(landed.id, joinProjection);
     if (!read) throw new Error("The project the answers go to wasn't found.");
     const row: JoinRow = { ...read, partner_email: landed.partner_email };
+    const keepsSurprise = !byClient && (await coming.surprises([row.id])).has(row.id);
+    const mayTell = keepsSurprise && hadPartner({ partnerEmail: read.partner_email, statusHistory: read.status_history });
     const join = joinAnswers(row, a, { answers, changed, ...(opened ? { opened: opened.ids } : {}) }, form, nowIso(), {
       booking: on.booking,
       packageName: on.booking ? sessionPackage : (row.package ?? undefined),
       keepsBooked: await coming.booked(row),
+      keepsSurprise,
     });
     const { had, merged } = join;
     const stale = !!opened && opened.seen !== answersSeen(row.questionnaire_snapshot);
     if (stale && (!had || merged.changes.length)) return { refused: "changed" };
-    if (!had && coming.own) return coming.own;
+    if (!had && coming.own && !(mayTell && coming.own.refused === "problem")) return coming.own;
     const stored = opened && (snapshotAnswers(row.questionnaire_snapshot ?? undefined) as Answers);
-    const problem = had ? checks.joined(join.asked, stored) : null;
+    const problem = mayTell ? checks.posted : had ? checks.joined(join.asked, stored) : null;
     if (problem) return { refused: "problem", problem };
     // First answers are read as they were shown, but for a detail the visitor
     // left alone, where the project's own word stands. The plan PDF says what

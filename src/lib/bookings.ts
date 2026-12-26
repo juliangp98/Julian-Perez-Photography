@@ -895,6 +895,8 @@ export const BOOKING_REFUSAL = {
     `Both bookings have a ${term}. Clear it on one of them first.`,
   twoPlans: "The two bookings are paid in different ways. Clear one's plan first.",
   bookingChanged: (label: string) => `${label} changed since this page loaded. Reload the page.`,
+  surprise:
+    "That would give the surprise away: the partner is the client on another session here. Keep that session out of this booking until the day has passed.",
   // The portal's.
   notTheirs: "That project isn't on your account any more. Reload the page.",
   notGroupable: "Only projects that aren't booked yet can be grouped here. Write to me to change a booking.",

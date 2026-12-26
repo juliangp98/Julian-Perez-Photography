@@ -31,11 +31,14 @@
 // Amounts come as typed and are parsed here (src/lib/money.ts); a contract
 // and a payment take a link, never a stored file.
 // Every refusal writes nothing, and says why in the owner's words
-// (BOOKING_REFUSAL in src/lib/bookings.ts). A store without the bookings SQL
-// answers 503. Each change to the sessions, a moved contract or invoice among
-// them, is noted in the activity log of those it touched; a note that can't
-// be written is reported at warning and never fails the request. Nothing here
-// emails anyone.
+// (BOOKING_REFUSAL in src/lib/bookings.ts). A session added or joined, a merge
+// and a typed package are refused (422) when the booking they'd leave shows a
+// surprise to the person being proposed to (givesAwaySurprise in
+// src/lib/bundles.ts), read before anything is written, so a read that fails
+// writes nothing either. A store without the bookings SQL answers 503. Each
+// change to the sessions, a moved contract or invoice among them, is noted in
+// the activity log of those it touched; a note that can't be written is
+// reported at warning and never fails the request. Nothing here emails anyone.
 
 export const runtime = "nodejs";
 
@@ -81,7 +84,7 @@ import {
   type TermsPatch,
 } from "@/lib/bookings-store";
 import { canStartBundle, packageBefore, startPlan, startRefusal } from "@/lib/bundle-start";
-import { BUNDLES, missingBundleLine, sessionCount, type BundleId } from "@/lib/bundles";
+import { BUNDLES, givesAwaySurprise, missingBundleLine, namesSurprise, sessionCount, type BundleId } from "@/lib/bundles";
 import { BOOKING_PLANS, PAYMENT_KINDS, PAYMENT_METHODS, paymentKindLabel } from "@/lib/labels";
 import { formatDollars, parseDollars } from "@/lib/money";
 import { projectDisplayName, sessionName, sessionNames } from "@/lib/project-name";
@@ -183,6 +186,7 @@ const schema = z.discriminatedUnion("action", [
 
 const gone = () => apiError(404, BOOKING_REFUSAL.gone);
 const sqlMissing = () => apiError(503, BOOKING_REFUSAL.sqlMissing);
+const surpriseRefused = () => apiError(422, BOOKING_REFUSAL.surprise);
 
 // What a refused join answers. Making a booking of a project already in one
 // says so; adding to a booking names the project in another.
@@ -294,6 +298,22 @@ export const POST = defineRoute({
         if (pkg.kind === "included" && !holders.some((s) => s.package === pkg.name)) {
           return apiError(422, BOOKING_REFUSAL.pickIncluded);
         }
+        // Added to a one-off, the session has the same client and partner as
+        // the only other one.
+        if (view) {
+          const { email, partnerEmail } = record;
+          const added = {
+            id: "added",
+            serviceType: data.serviceType,
+            ...(pkg.kind === "own" ? { package: pkg.name } : {}),
+            ...(pkg.kind === "included" ? { includedIn: pkg.name } : {}),
+            eventDate: data.eventDate,
+            status: data.status,
+            email,
+            partnerEmail,
+          };
+          if (givesAwaySurprise([...view.sessions, added], view.booking.money?.packageName)) return surpriseRefused();
+        }
         if (!view) {
           const made = await joinBooking({ bookingId: null, label: name, projectIds: [record.id] });
           if (made.outcome !== "joined") return joinRefusal(made, true);
@@ -329,8 +349,14 @@ export const POST = defineRoute({
       }
 
       case "link": {
-        const booking = await getBooking(data.bookingId, ROUTE);
+        const booking = await getBooking(data.bookingId, ROUTE, { money: "owner" });
         if (!booking) return gone();
+        const [members, asked] = await Promise.all([
+          listBookingMembers(booking.id),
+          Promise.all([...new Set(data.projectIds)].map((p) => getClientFull(p))),
+        ]);
+        const joining = asked.filter((p) => p !== null).filter((p) => !members.some((s) => s.id === p.id));
+        if (givesAwaySurprise([...members, ...joining], booking.money?.packageName)) return surpriseRefused();
         const joined = await joinBooking({ bookingId: booking.id, projectIds: data.projectIds });
         if (joined.outcome !== "joined") return joinRefusal(joined, false);
         await Promise.all([...new Set(data.projectIds)].map((p) => note(p, BOOKING_NOTE.added(booking.label))));
@@ -363,7 +389,11 @@ export const POST = defineRoute({
           getBooking(data.fromBookingId, ROUTE, { money: "owner" }),
         ]);
         if (!into || !from || into.id === from.id) return gone();
-        const moving = await listBookingMembers(from.id);
+        const [staying, moving] = await Promise.all([listBookingMembers(into.id), listBookingMembers(from.id)]);
+        // The merged booking has whichever package name there is: two are
+        // refused below.
+        const packageName = into.money?.packageName || from.money?.packageName;
+        if (givesAwaySurprise([...staying, ...moving], packageName)) return surpriseRefused();
         const merged = await mergeBookings(into.id, from.id);
         switch (merged.outcome) {
           case "merged":
@@ -501,6 +531,9 @@ export const POST = defineRoute({
           const credit = parseDollars(data.credit ?? "");
           if (credit.error !== undefined) return apiError(422, credit.error);
           patch.creditCents = credit.cents;
+        }
+        if (namesSurprise(data.package) && givesAwaySurprise(await listBookingMembers(data.bookingId), data.package)) {
+          return surpriseRefused();
         }
         const saved = await setBookingTerms(data.bookingId, patch);
         if (saved.outcome === "credit") return apiError(422, BOOKING_REFUSAL.creditOverTotal);

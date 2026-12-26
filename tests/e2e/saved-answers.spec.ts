@@ -13,6 +13,7 @@ import {
   draftStands,
   planAnswers,
   postedAnswers,
+  withBlanks,
   withChanges,
   withDraft,
   type Changes,
@@ -187,6 +188,26 @@ test.describe("a return's answers", () => {
     expect(open({ package: "Full Day" }, { package: "Full Day" })).toEqual({ package: "Full Day", vibe: "Soft" });
     // Off a booking the client's pick stays.
     expect(openingAnswers({ saved, prefilled: null, prefill: {} }).answers).toEqual(saved);
+  });
+
+  test("typed on a form that opened short, an answer stays when a later one opens in full, and a blank takes the project's", () => {
+    // It opened with the couple alone, and can't say the project has a date.
+    const couple: Answers = { fullName: "Sam Lane", email: "sam@example.com" };
+    const full = { ...couple, eventDate: JUNE_12 };
+    const left = (typed: Answers) => ({ saved: { ...couple, ...typed }, prefilled: reread(withBlanks(FORM, couple)) });
+    const opened = openingAnswers({ ...left({ eventDate: JUNE_14 }), prefill: full });
+    expect(opened.answers).toEqual({ ...couple, eventDate: JUNE_14 });
+    // On the visit after it too, one that couldn't read the project between.
+    expect(openingAnswers({ saved: opened.answers, prefilled: opened.prefilled, prefill: full }).answers).toEqual(opened.answers);
+    const unread = openingAnswers({ ...left({ eventDate: JUNE_14 }), prefill: {} });
+    expect(openingAnswers({ saved: unread.answers, prefilled: unread.prefilled, prefill: full }).answers).toEqual(opened.answers);
+    for (const typed of [{}, { eventDate: "" }, { eventDate: " " }] as Answers[]) {
+      expect(openingAnswers({ ...left(typed), prefill: full }).answers, JSON.stringify(typed)).toEqual(full);
+    }
+    // One a full form showed before it isn't blank there, so it still follows
+    // the project.
+    const before = { saved: { ...couple, eventDate: JUNE_12 }, prefilled: withBlanks(FORM, full) };
+    expect(openingAnswers({ ...before, prefill: { ...full, eventDate: JULY_10 } }).answers).toEqual({ ...couple, eventDate: JULY_10 });
   });
 
   test("one choice reads the same as text and as a list of one", () => {
@@ -388,6 +409,15 @@ test.describe("a draft from the emailed link, opened signed in", () => {
     const answers = { ...STORED, ...details };
     expect(join({}, answers, details)).toEqual(answers);
     expect(join({ fullName: "Samantha Lane", email: "" }, answers, details)).toEqual({ ...answers, fullName: "Samantha Lane" });
+  });
+
+  test("one from a form that opened short brings the date they typed there, and a date left blank there brings nothing", () => {
+    const couple: Answers = { fullName: HERS.fullName, email: HERS.email };
+    const short = (typed: Answers) =>
+      withDraft(FORM, STORED, { saved: { ...couple, ...typed }, prefilled: withBlanks(FORM, couple) }, { details: HERS });
+    expect(short({ eventDate: "2027-06-20" })).toEqual({ ...STORED, eventDate: "2027-06-20" });
+    expect(short({ eventDate: "" })).toEqual(STORED);
+    expect(short({})).toEqual(STORED);
   });
 
   test("a follow-up its answers hide keeps the earlier one, so nothing is cleared by turning back", () => {

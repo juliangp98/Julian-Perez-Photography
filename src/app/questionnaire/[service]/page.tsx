@@ -58,7 +58,8 @@ export default async function QuestionnairePage({
   // portal, with the answers they sent before too; the form posts the key, so
   // the answers are trusted on that project. The emailed link never carries
   // an earlier answer into the page, only which questions have one that must
-  // be answered. A booking's session's form leaves out the package and
+  // be answered, and a surprise's whose partner may hold it carries only who
+  // the couple are. A booking's session's form leaves out the package and
   // "Related sessions" (bookingSessionForm) and says so when it posts.
   const projectId = typeof sp.project === "string" ? sp.project : undefined;
   const { details, createdAt, booking, key, earlier, answered } = await openForm({

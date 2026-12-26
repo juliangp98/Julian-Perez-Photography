@@ -4,7 +4,8 @@
 // A form opened signed out, or on a project with no answers, saves its draft:
 // the answers, the values it was prefilled with, and when the visitor last
 // changed one. The second tells an answer the client changed from one the
-// project gave (openingAnswers in ../opening-answers.ts), and the third
+// project gave (openingAnswers in ../opening-answers.ts), with a form that
+// opened short marking the ones it couldn't show (withBlanks), and the third
 // whether the draft came after the answers the project has.
 //
 // A form that opened signed in, with the project's earlier answers, saves
@@ -108,6 +109,14 @@ export function draftStands(savedAt: string | null | undefined, earlier: { at?: 
   if (Number.isNaN(saved)) return false;
   const sent = Date.parse(earlier.at ?? "");
   return Number.isNaN(sent) || saved >= sent;
+}
+
+// The prefilled values a form that opened short keeps: the ones it had, and a
+// blank for every other question, since it can't say whether the project has an
+// answer to it. What the visitor typed over a blank then stays theirs on a form
+// that opens in full (openingAnswers).
+export function withBlanks(form: Form, prefilled: Answers): Answers {
+  return { ...Object.fromEntries(form.sections.flatMap((s) => s.fields).map((f) => [f.id, ""])), ...prefilled };
 }
 
 // ── Signed in ──

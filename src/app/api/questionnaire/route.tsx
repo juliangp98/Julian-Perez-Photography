@@ -34,7 +34,8 @@
 // were there already, filled an empty project or started a new one, so it
 // never says whether the typed address has a project or the project had
 // answers. A trusted submit's answer carries the keyed links of its bundle
-// siblings the trusting address has open.
+// siblings the trusting address has open, a surprise's only to its client
+// signed in.
 //
 // Answers a project had before never come back in the answer, on success or
 // in an error, since the project's link gets forwarded. They leave by email
@@ -64,9 +65,12 @@
 // While a surprise proposal's day hasn't passed (surprisesAmong), a partner on
 // the project isn't one of its people here: their answers start their own
 // project, and an answer to the alert never reaches them. When that can't be
-// checked, answers through the project's own link are held there. A surprise
-// gets no confirmation text, since a text can light up a phone beside the
-// wrong person; the confirmation email still goes.
+// checked, answers through the project's own link are held there. The link may
+// be in the partner's hands from before, under the client's address, which the
+// form fills in: so only the client signed in changes a surprise's package, or
+// the day it's on, and the alert says what anyone else wrote (`kept`). A
+// surprise gets no confirmation text, since a text can light up a phone beside
+// the wrong person; the confirmation email still goes.
 
 export const runtime = "nodejs";
 // Lowers the platform's own limit, 300 seconds, so the function has always
@@ -76,8 +80,9 @@ export const maxDuration = 60;
 
 import { render } from "@react-email/components";
 import { answerLabel, getQuestionnaire, isAnswerEmpty, fileAnswers } from "@/lib/questionnaires";
-import { shownSections, type Answers } from "@/lib/questionnaire-merge";
+import { isBlankAnswer, shownSections, type Answers } from "@/lib/questionnaire-merge";
 import { answerChanges } from "@/lib/answer-changes";
+import { BOOKING_FORM_OMITS } from "@/lib/booking-fields";
 import { fileHref, QUESTIONNAIRE_UPLOAD_PREFIX } from "@/lib/uploads";
 import { answersProblem, postedProblem } from "@/lib/form-body";
 import { formContent, formSendKeys, sendFormAlert, sentOnce, wentBefore } from "@/lib/form-send";
@@ -185,6 +190,10 @@ export const POST = defineRoute({
     const q = booking ? bookingSessionForm(questionnaire) : questionnaire;
 
     const answers = body.answers ?? {};
+    // The questions the alert reads the answers by. A form that opened short on
+    // a booking's session asked for the package and "Related sessions" too
+    // (openForm), so with either sent they're the whole form's.
+    const asked = BOOKING_FORM_OMITS.every((id) => isBlankAnswer(answers[id])) ? q : questionnaire;
     // What the form's sections were shown by: the answers, with a booking's
     // session's real package when they carry none. The answers alone are
     // saved.
@@ -339,15 +348,16 @@ export const POST = defineRoute({
     // The keyed links for the thank-you, read while the emails go: on a
     // booking's session, its booking's other services' sessions; elsewhere,
     // the bundle siblings the trusting address has open. Never throws.
+    const sentBy = { email: capture?.trusted?.email ?? "", sessionEmail: trust.sessionEmail };
     const onBooking = capture?.trusted && capture.booking ? capture.booking : undefined;
     const siblingsPromise: Promise<SiblingLinks> = !capture?.trusted
       ? Promise.resolve({})
       : onBooking
         ? keyedBookingSessions(
-            { bookingId: onBooking.id, sessionId: capture.id, service: slug, email: capture.trusted.email },
+            { bookingId: onBooking.id, sessionId: capture.id, service: slug, ...sentBy },
             "questionnaire",
           )
-        : keyedOpenProjects(capture.trusted.email, bundleSiblings(slug), "questionnaire");
+        : keyedOpenProjects({ ...sentBy, services: bundleSiblings(slug) }, "questionnaire");
     // The plan PDF of a held set these answers cleared or replaced is listed
     // nowhere now, nor is this submit's own when the same answers' PDF is
     // there already. discardStoredFile keeps a file something still lists,
@@ -393,7 +403,7 @@ export const POST = defineRoute({
     lines.push(`Submitted: ${submittedAt}`);
     lines.push("");
 
-    for (const section of shownSections(q, shown)) {
+    for (const section of shownSections(asked, shown)) {
       const populatedFields = section.fields.filter(
         (f) => !isAnswerEmpty(f.type, said[f.id]),
       );
@@ -475,7 +485,7 @@ export const POST = defineRoute({
     const day = formatHumanDate(had?.at, { timeZone: STUDIO_TIME_ZONE, withYear: false });
     const dateLine = await datePromise;
     const changes = had?.changes.length
-      ? { title: CHANGED_ANSWERS.changed(day), rows: answerChanges(q, had.changes, had.cleared) }
+      ? { title: CHANGED_ANSWERS.changed(day), rows: answerChanges(asked, had.changes, had.cleared) }
       : undefined;
     const notes = [
       had && !changes && !had.details && !capture?.unapplied && !capture?.kept

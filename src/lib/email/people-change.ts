@@ -40,7 +40,7 @@ import { bookingOf, replaceBookingAddress, surpriseOn } from "@/lib/bookings-sto
 import { getSiteSettings } from "@/lib/content";
 import { normalizeEmail } from "@/lib/field-format";
 import { sessionName, sessionNames } from "@/lib/project-name";
-import { PEOPLE_REFUSALS, peopleRefusal } from "@/lib/project-people";
+import { PEOPLE_REFUSALS, partnerRemovedNote, peopleRefusal } from "@/lib/project-people";
 import { studioMatch, type StudioMatch } from "./email-helpers";
 import { sendPeopleNotice } from "./notify";
 import { describeEmailFailure } from "./send";
@@ -88,7 +88,7 @@ function changeNote(action: PeopleAction, address: string, before: string | null
       ? `Partner email changed from ${before} to ${address}.`
       : `Partner email set to ${address}.`;
   }
-  if (action === "remove-partner") return `Partner email removed (${address}).`;
+  if (action === "remove-partner") return partnerRemovedNote(address);
   if (action === "add-cc") return `Cc added: ${address}.`;
   return `Cc removed: ${address}.`;
 }

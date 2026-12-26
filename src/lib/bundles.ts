@@ -15,7 +15,7 @@
 
 import type { BookingPayment, BookingSession } from "./bookings";
 import { lastOpenStatus, statusRank } from "./client-status";
-import { eventDay, listOf, studioToday } from "./field-format";
+import { eventDay, listOf, normalizeEmail, studioToday } from "./field-format";
 import { titleCaseSlug } from "./labels";
 import { AMOUNT_REFUSAL, CENTS_MAX, formatDollars, parseDollars } from "./money";
 import type { Package, ServiceCategory, ServiceSlug } from "./types";
@@ -810,6 +810,31 @@ export function isSurprise(
     return (!!day && day < today) || statusRank(reached) >= statusRank("shot");
   };
   return (proposals.length ? proposals : named ? sessions.filter(couldBe) : []).some((s) => !passed(s));
+}
+
+// What the rule below reads of a session: what the surprise rule does, and who
+// the couple on it are.
+export type CoupleSession = SurpriseSession & Pick<BookingSession, "email" | "partnerEmail">;
+
+// Whether a booking of these sessions gives a surprise away: they make one
+// (isSurprise), and one session's partner is the client on another. Only a
+// session's own partner is left out of it, so the person being proposed to
+// would read the booking's name and its bundle's on the session where they're
+// the client. A write asks it of the booking as it would stand, before
+// writing, and the hub of a booking as it is. `packageName` is the booking's.
+// A partner saved with the same session's client's address is that client.
+export function givesAwaySurprise(
+  sessions: readonly CoupleSession[],
+  packageName?: string | null,
+  today: string = studioToday(),
+): boolean {
+  const address = (email: string | undefined) => normalizeEmail(email ?? "");
+  const clients = new Set(sessions.map((s) => address(s.email)));
+  const swapped = sessions.some((s) => {
+    const partner = address(s.partnerEmail);
+    return !!partner && partner !== address(s.email) && clients.has(partner);
+  });
+  return swapped && isSurprise(sessions[0], { packageName, sessions }, today);
 }
 
 // Which of a bundle's sessions a project becomes when its booking is started:

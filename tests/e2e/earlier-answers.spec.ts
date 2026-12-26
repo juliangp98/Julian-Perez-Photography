@@ -288,11 +288,13 @@ test.describe("signed in", () => {
     const page = await portalPage(partner);
     const address = `/questionnaire/engagements-couples?project=${p.id}`;
     expect(await open(page, address)).not.toContain("Millpond");
-    await expect(page.getByText(/what you sent|already sent your answers/)).toHaveCount(0);
+    await expect(page.getByText(/what you sent|already sent your answers/i)).toHaveCount(0);
     await expect(page.getByLabel("Your full name")).toHaveValue("");
-    // With the key, only what the link says to anyone.
+    // With the key, not whether there are any.
     expect(await open(page, `${address}&key=${formKeyFor(p.id)}`)).not.toContain("Millpond");
-    await expect(page.getByText("You've already sent your answers.", { exact: false })).toBeVisible();
+    const line = page.getByText("Already sent your answers?", { exact: false });
+    await expect(line).toHaveText("Already sent your answers? Sign in to see them.");
+    await expect(page.getByText("You've already sent your answers.", { exact: false })).toHaveCount(0);
     await expect(page.getByText("Here's what you sent", { exact: false })).toHaveCount(0);
     expect(await everythingKept(page)).not.toContain("Millpond");
   });

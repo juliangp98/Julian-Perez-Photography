@@ -16,6 +16,8 @@ const same = (a: Answer, b: Answer) => JSON.stringify([a].flat()) === JSON.strin
 //   without its key, or a project that couldn't be read, never blanks one.
 // - A field prefilled as it was before keeps its saved answer too: the
 //   client's own when they changed it, a cleared one included.
+// - A field a form showed blank without saying whether the project has a value
+//   (a blank prefilled one) keeps what the client typed there.
 // - Any other field takes this visit's value: the project changed since, or
 //   nothing says what the form was prefilled with (`prefilled` is null for a
 //   draft taken over from the service's form, or saved without one).
@@ -37,7 +39,9 @@ export function openingAnswers({
   const answers = Object.fromEntries(Object.entries(saved).filter(([id]) => !leaveOut.includes(id)));
   for (const [id, value] of given) {
     const before = prefilled?.[id];
-    if (before === undefined || !same(before, value) || leaveOut.includes(id)) answers[id] = value;
+    const typed = before !== undefined && !says(before) && says(saved[id] ?? "");
+    const theirs = before !== undefined && (typed || same(before, value));
+    if (!theirs || leaveOut.includes(id)) answers[id] = value;
   }
   return { answers, prefilled: { ...prefilled, ...Object.fromEntries(given) } };
 }
