@@ -20,7 +20,7 @@ import { filmEntry } from "./film-view";
 import { croppedSize, focusInCrop } from "./photo-crop";
 import { aboutImages } from "./about-manifest";
 import { siteSettingsFallback } from "./site-settings-data";
-import { services } from "./services-data";
+import { services, showsWork } from "./services-data";
 import { aboutPageFallback } from "./about-data";
 import {
   getSiteSettings as fetchSiteSettingsFromSanity,
@@ -346,6 +346,20 @@ export const getVisiblePortfolios = cache(
     return all.filter((p) => !p.hidden);
   },
 );
+
+export type PageWithoutPhotos = { slug: string; title: string; films: boolean };
+
+// The galleries on the site with nothing on their own page, in Studio's order,
+// for the hub. `films` marks one that shows films, so it's a film it needs.
+// None while the code's own list stands in (Studio off, unread, or holding no
+// gallery): it has no photos, so every page would be named.
+export async function getPagesWithoutPhotos(): Promise<PageWithoutPhotos[]> {
+  const { value } = await readPortfolios();
+  if (value === portfolios) return [];
+  return value.flatMap((p) =>
+    p.hidden || showsWork(p) ? [] : [{ slug: p.slug, title: p.title, films: Array.isArray(p.videos) }],
+  );
+}
 
 /**
  * Look up one portfolio by slug — respects the `hidden` flag so hidden

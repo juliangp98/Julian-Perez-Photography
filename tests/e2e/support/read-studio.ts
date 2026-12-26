@@ -31,7 +31,10 @@ export type Getter =
   // holds the whole answer.
   | "menu"
   | "serviceNames"
-  | "serviceName";
+  | "serviceName"
+  // The galleries with nothing on their page, for the hub. `names` holds the
+  // whole answer.
+  | "noPhotos";
 
 // A service the code hides.
 export const HIDDEN_SERVICE = "modeling";
@@ -165,6 +168,10 @@ async function main() {
     serviceName: async () => {
       const value = await content.getServiceName(HIDDEN_SERVICE);
       return { value, names: value ? [value] : [] };
+    },
+    noPhotos: async () => {
+      const value = await content.getPagesWithoutPhotos();
+      return { value, names: value };
     },
   };
 

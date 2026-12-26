@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint && node scripts/check-copy.mjs",
+    "lint": "eslint && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-copy.mjs",
     "typecheck": "tsc --noEmit",
     "test:e2e": "playwright test",
     "test:public": "playwright test -c playwright.public.config.ts",

@@ -150,10 +150,11 @@ jobs:
   public:
     # The public pages with Studio on, read from a stand-in holding made-up
     # content (playwright.public.config.ts): their layout, accessibility and
-    # links, the phone's menu, and the cards, packages, films and viewers that
-    # Studio fills. Studio is on or off for a whole build, so they have a build
-    # of their own. They use no database: the job is given no
-    # store keys, and waits for no other run.
+    # links, the phone's menu, what they draw from Studio, and the cards,
+    # packages, films and viewers it fills, with one page of the hub. Then, last
+    # and alone, what a publish and an outage do to them. Studio is on or off for
+    # a whole build, so they have a build of their own. They use no database: the
+    # job is given no store keys, and waits for no other run.
     name: public pages
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}

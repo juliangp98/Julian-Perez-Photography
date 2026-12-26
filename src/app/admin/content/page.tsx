@@ -13,10 +13,11 @@ import GuideView from "@/components/admin/GuideView";
 import ServiceCollections from "@/components/admin/ServiceCollections";
 import CopyDrafter, { type CopySubject } from "@/components/admin/ai/CopyDrafter";
 import AltDrafter, { type AltGallery } from "@/components/admin/ai/AltDrafter";
+import PagesWithoutPhotos from "@/components/admin/PagesWithoutPhotos";
 import VoiceExamples, { type VoiceGroup } from "@/components/admin/VoiceExamples";
 import { bundleHubLine, bundlesToCheck } from "@/lib/bundles";
 import { getBundles } from "@/lib/bundle-catalog";
-import { getServices, getVisibleServices, getVisiblePortfolios } from "@/lib/content";
+import { getPagesWithoutPhotos, getServices, getVisibleServices, getVisiblePortfolios } from "@/lib/content";
 import { getPortfolioAltOverrides } from "@/lib/portfolio-alt";
 import { aiEnabled } from "@/lib/ai/ai";
 import { VOICE_KINDS, voiceKindOf } from "@/lib/ai/voice-kinds";
@@ -32,8 +33,9 @@ import type { ServiceCategory } from "@/lib/types";
 
 // What Julian says to clients, to read in one place: the discovery-call guide
 // for each kind of shoot, every email template by stage with what sending it
-// does, and each service's collections. The website copy tools come last. The
-// guides and templates live in code, so these are read-only.
+// does, and each service's collections. The website copy tools come last, under
+// the pages that have no photos yet. The guides and templates live in code, so
+// these are read-only.
 export const metadata: Metadata = {
   title: "Content · Admin",
   robots: { index: false, follow: false },
@@ -77,7 +79,12 @@ export default async function AdminContentPage({
       {tab === "" && <CallGuides service={one(sp.service)} />}
       {tab === "emails" && <Emails />}
       {tab === "collections" && <Collections />}
-      {tab === "copy" && <WebsiteCopy />}
+      {tab === "copy" && (
+        <>
+          <MissingPhotos />
+          <WebsiteCopy />
+        </>
+      )}
     </section>
   );
 }
@@ -245,6 +252,11 @@ async function Collections() {
       })}
     </div>
   );
+}
+
+// On its own, since WebsiteCopy shows nothing but a note while AI is off.
+async function MissingPhotos() {
+  return <PagesWithoutPhotos pages={await getPagesWithoutPhotos()} />;
 }
 
 async function WebsiteCopy() {

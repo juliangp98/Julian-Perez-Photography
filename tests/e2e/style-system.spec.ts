@@ -550,9 +550,17 @@ test("nothing the browser runs reaches the server's reads of Studio or its mail 
 });
 
 test("the hub's emails, bookings and guides stay out of what a visitor or a client downloads", () => {
-  const hubOnly = ["src/lib/email/email-pipeline.ts", "src/lib/bookings.ts", "src/lib/next-step.ts", "src/lib/discovery-guides.ts"];
-  // Compose fills the templates in the browser, so the hub is excused.
+  const hubOnly = [
+    "src/lib/email/email-pipeline.ts",
+    "src/lib/bookings.ts",
+    "src/lib/next-step.ts",
+    "src/lib/discovery-guides.ts",
+    "src/lib/copy-check.ts",
+  ];
+  // Compose fills the templates in the browser, so the hub is excused, and so
+  // is Studio, which checks the wording there as it's typed.
   expect(wayTo("src/components/admin/ComposeEmail.tsx", hubOnly)).toBeDefined();
+  expect(wayTo("src/app/studio/[[...tool]]/page.tsx", ["src/lib/copy-check.ts"])).toBeDefined();
   expect(waysTo(browserFiles().filter((path) => !isHis(path)), hubOnly)).toEqual([]);
 });
 

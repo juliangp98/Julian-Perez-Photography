@@ -23,6 +23,7 @@
 //     listings, sitemap, and static-param generation without deleting.
 
 import { defineField, defineType } from "sanity";
+import { plainWords } from "./wording";
 
 // Re-usable validation callback — the param is typed narrowly by Sanity
 // based on the field's `type`, so don't annotate it as the generic `Rule`
@@ -147,6 +148,7 @@ export const serviceCategory = defineType({
   name: "serviceCategory",
   title: "Service Category",
   type: "document",
+  validation: plainWords,
   fields: [
     defineField({
       name: "slug",

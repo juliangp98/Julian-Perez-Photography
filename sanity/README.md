@@ -25,6 +25,12 @@ The Studio config (`sanity.config.ts`) classifies docs into three buckets:
 - **Locked set** (`categoryUmbrella`): fixed number of docs where the set is code-controlled (mirrors the `Umbrella` union in `src/lib/types.ts`). Listed in the rail, editable, but create/duplicate/delete hidden so editors can't invalidate the code-level type.
 - **Free** (`journalPost`, `serviceCategory`, `portfolioCategory`): editors can freely create, duplicate, and delete — the rendering side handles arbitrary sets.
 
+## Writing warnings
+
+Studio warns when a text breaks the site's writing rules (`src/lib/copy-rules.json`): an em dash, or a phrase the site avoids. The warning stands on the box that has it and names what it found. It never blocks a publish. The check is `src/lib/copy-check.ts`, the one `npm run lint` runs over the code's own text.
+
+`schemas/wording.ts` holds one rule for a whole document, `plainWords`, and every document type sets it as its `validation`. So a box added to a type warns from the start. One that holds a name, a price, a path or an address goes in `LEFT_ALONE` there, by its type and the names down to it (`serviceCategory.packages.price`), and in the same list in `tests/e2e/studio-config.spec.ts`, which fails when the two differ. Left alone too are the client reviews in Site Settings, which stay as they were written, a quote in a journal post, and every slug and link address. A real name inside a sentence can still warn ("the lawn at Cherish Farm"), and can be left as it is.
+
 ## Webhook revalidation
 
 `src/app/api/sanity-webhook/route.tsx` receives Sanity's webhook POSTs and verifies the `sanity-webhook-signature` header against `SANITY_WEBHOOK_SECRET` using `@sanity/webhook`'s `isValidSignature` (HMAC-SHA256 over the raw request body). It reads Studio, and if Studio doesn't answer it touches nothing and answers 503. Otherwise it calls `revalidateTag(tag, "max")` on the kind's own tag, and for a journal post on the post's (`journalPost:<slug>`), which marks every kept answer and page made from it. A marked page shows its old copy until a new one is made. Only a post that's gone or dated ahead has its page thrown away, with `{ expire: 0 }`.
@@ -77,6 +83,7 @@ After saving, publish any doc in Studio and check the "Attempts" tab on the webh
 - `serviceCategory.ts` — services & pricing pages (includes `pkg` + `addOn` inline object types)
 - `portfolioCategory.ts` — portfolio metadata; binaries stay in `/public` via the Lightroom workflow
 - `aboutPage.ts` — singleton; heading + bio paragraphs + optional headshot path for `/about`
+- `wording.ts` — the writing warnings every document type above sets, and the boxes they leave alone
 
 See each file for exact field definitions and the design decisions behind field-shape choices.
 

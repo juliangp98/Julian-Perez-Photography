@@ -18,6 +18,7 @@ import {
   subjectFromText,
 } from "../../src/lib/email/link-markers";
 import { parseRich, textOf, unfilledParts, wordsOf, type RichNode } from "../../src/lib/rich-text";
+import { copyCheck } from "../../src/lib/copy-check";
 import copyRules from "../../src/lib/copy-rules.json";
 import { CLIENT_STATUS_FLOW, statusRank } from "../../src/lib/client-status";
 import { DELIVERIES, emailedDeliveries, SOLO_HYBRID, type DeliveryKind } from "../../src/lib/deliveries";
@@ -330,12 +331,9 @@ test("templates move projects to real statuses, use only known tokens, and attac
   expect(EMAIL_TEMPLATES.map((t) => t.id)).not.toContain("hold-the-date");
 });
 
-// The phrases the writing rules ban (docs/contributing.md), as the copy
-// check reads them.
-const BANNED = copyRules.banned.map((b) => ({
-  phrase: b.phrase,
-  rx: new RegExp(b.pattern ?? b.phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "im"),
-}));
+// What a text breaks of the writing rules (docs/contributing.md), a sentence
+// for each.
+const problemsIn = copyCheck(copyRules);
 
 // The writing rules for an email in Julian's voice: his greeting first and
 // his own closing last, at most three sentences ending in an exclamation mark
@@ -351,8 +349,9 @@ test("every template opens with Hi and the first name and closes as Julian does,
     expect(t.body, t.id).not.toContain("!!!");
     for (const part of [t.subject, t.body]) {
       expect(part, t.id).not.toContain(";");
+      // Nowhere at all, though the check lets one stand alone at either end.
       expect(part, t.id).not.toContain("—");
-      for (const { phrase, rx } of BANNED) expect(rx.test(part), `${t.id} uses "${phrase}"`).toBe(false);
+      expect(problemsIn(part), t.id).toEqual([]);
     }
   }
   // The doubled one is kept for good news and a day close at hand.
@@ -926,7 +925,7 @@ test("the questionnaire line reads as a sentence, with the planning questionnair
     );
     const words = wordsOf([line]);
     expect(words).not.toMatch(/[;!—]/);
-    for (const { phrase, rx } of BANNED) expect(rx.test(words), `uses "${phrase}"`).toBe(false);
+    expect(problemsIn(words)).toEqual([]);
   }
 });
 

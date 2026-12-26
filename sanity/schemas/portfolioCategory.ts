@@ -34,6 +34,7 @@ import {
   youtubeProblem,
   type FilmDraft,
 } from "../../src/lib/film-view";
+import { plainWords } from "./wording";
 
 // The film a field belongs to, for a rule that reads its other fields.
 const filmOf = ({ parent }: { parent?: unknown }) =>
@@ -199,6 +200,7 @@ export const portfolioCategory = defineType({
   name: "portfolioCategory",
   title: "Portfolio Category",
   type: "document",
+  validation: plainWords,
   fields: [
     defineField({
       name: "slug",

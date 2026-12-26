@@ -7,6 +7,9 @@
 // test.ts answers for them all.
 
 import { createHash } from "node:crypto";
+import { renameSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { studioDocuments, type StudioDoc } from "../../../../scripts/studio-documents";
 import { siteSettingsFallback } from "../../../../src/lib/site-settings-data";
 
@@ -200,6 +203,23 @@ export function publicStudio(): StudioDoc[] {
   return [...studioDocuments().map((doc) => ({ ...doc, ...EDITED[doc._id], ...added[doc._id] })), ...posts, ...files];
 }
 
-// The dataset the site is built to read. It's named after what it holds, so an
-// answer Next kept from other documents is never used for these.
+// The dataset the site is built to read. It's named after what it holds as the
+// site is built, so an answer Next kept from another version of these documents
+// is never used. One kept from a publishing test's edits has this same name, so
+// playwright.public.config.ts clears those before it builds.
 export const STUDIO_DATASET = `e2e-${createHash("sha256").update(JSON.stringify(publicStudio())).digest("hex").slice(0, 8)}`;
+
+// Where the stand-in reads its documents from, each time it's asked
+// (support/fake-providers.mjs).
+export const STUDIO_FILE = join(tmpdir(), `${STUDIO_DATASET}.json`);
+
+// Made up. What the site checks a publish notice's signature with.
+export const STUDIO_SECRET = "e2e-studio-secret";
+
+// Puts these in Studio, in place of everything it held. The file is written
+// beside the old one and takes its place whole, so a read never meets half of it.
+export function writeStudio(docs: StudioDoc[] = publicStudio()) {
+  const next = `${STUDIO_FILE}.next`;
+  writeFileSync(next, JSON.stringify(docs));
+  renameSync(next, STUDIO_FILE);
+}

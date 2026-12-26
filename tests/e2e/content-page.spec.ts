@@ -219,6 +219,9 @@ test("website copy: one drafter for journal posts and page copy, beside the alt-
   await page.goto("/admin/content?tab=copy");
   await expect(page.getByRole("heading", { name: "Journal posts and page copy" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Portfolio image alt text" })).toBeVisible();
+  // The code's own galleries stand in for Studio's here, and have no photos,
+  // which isn't his to put right.
+  await expect(page.getByText(/no photos yet/)).toHaveCount(0);
   // The meta-description drafter is gone.
   await expect(page.getByText(/meta description/i)).toHaveCount(0);
 

@@ -25,11 +25,13 @@
 //     field that doesn't need rich formatting.
 
 import { defineField, defineType } from "sanity";
+import { plainWords } from "./wording";
 
 export const aboutPage = defineType({
   name: "aboutPage",
   title: "About Page",
   type: "document",
+  validation: plainWords,
   fields: [
     defineField({
       name: "heading",

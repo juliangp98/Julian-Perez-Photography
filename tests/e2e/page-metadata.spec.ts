@@ -3,13 +3,15 @@ import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
 import { searchedName, services } from "../../src/lib/services-data";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { sitemapPaths } from "./support/links";
+import { tag } from "./support/page-tags";
 import { structured } from "./support/structured-data";
 
 // What each public page tells search engines and shared links: its own address
 // and title, not the home page's. The pages are read as a link preview reads
 // them, which gets every tag in the first answer. The test site has no Studio,
-// so no page has a photo and none names a picture; which photo a page shows,
-// and how it's cut, is covered in site-photos.spec.ts.
+// so no page has a photo and none names a picture. Which photo a page is given,
+// and how it's cut, is the rule in site-photos.spec.ts, and the picture each kind
+// of page names with a Studio that has photos is in public/studio-pages.spec.ts.
 
 const PREVIEW = { "user-agent": "facebookexternalhit/1.1" };
 const SITE_NAME = "Julian Perez Photography";
@@ -19,11 +21,6 @@ async function read(request: APIRequestContext, path: string) {
   return { status: res.status(), html: await res.text() };
 }
 
-// A tag's value, as written in the page (entities and all).
-function tag(html: string, key: string): string | undefined {
-  const found = html.match(new RegExp(`<(?:meta|link)[^>]*\\s(?:property|name|rel)="${key}"[^>]*>`))?.[0];
-  return found?.match(/\s(?:content|href)="([^"]*)"/)?.[1];
-}
 const pageTitle = (html: string) => html.match(/<title[^>]*>([^<]*)<\/title>/)?.[1];
 
 async function listed(request: APIRequestContext): Promise<string[]> {

@@ -2,6 +2,8 @@ import { test, expect } from "@playwright/test";
 import { createSchema, validateDocument, type DocumentActionComponent, type SchemaTypeDefinition } from "sanity";
 import "./support/studio-env";
 import studio from "../../sanity.config";
+import { LEFT_ALONE } from "../../sanity/schemas/wording";
+import { studioDocuments } from "../../scripts/studio-documents";
 import { STUDIO_BUNDLES, studioField } from "../../src/lib/bundles";
 
 // The Studio's setup, read with the installed version of Sanity. The suite
@@ -39,14 +41,22 @@ test("every content type is one Sanity accepts, with no error or warning", () =>
 
 // What the Studio says about a document as it's edited.
 async function validated(doc: Record<string, unknown>) {
-  // Nothing here is looked up, so the project's client is never asked.
-  const client = { withConfig: () => client };
+  // The one thing asked of the project is whether another document has the same
+  // slug, and none does.
+  const client = { withConfig: () => client, fetch: async () => true };
   const workspace = {
     schema: createSchema({ name: "default", types: schema?.types as SchemaTypeDefinition[] }),
     i18n: { t: (key: string) => key, loadNamespaces: async () => {} },
     getClient: () => client,
   };
-  return validateDocument({ document: doc, workspace, getClient: () => client } as never);
+  return validateDocument({
+    document: doc,
+    workspace,
+    getClient: () => client,
+    // Nor is it asked for the umbrella a service or a gallery names.
+    getDocumentExists: async () => true,
+    validateReferenceTypes: false,
+  } as never);
 }
 
 test("a film that can't play stops a publish, one with no picture only warns, and a field that isn't shown says neither", async () => {
@@ -162,4 +172,178 @@ test("the one-of-a-kind pages and the fixed groups can't be duplicated, deleted,
       { creationContext: { type } } as never,
     ).map((item) => item.templateId);
   expect(offered("global")).toEqual(["serviceCategory", "journalPost"]);
+});
+
+// ── Writing warnings ──
+//
+// The site's writing rules as Studio reads them (sanity/schemas/wording.ts).
+// What they say of a text is held in copy-check.spec.ts, and here where they
+// say it, and what they leave alone.
+
+type PathPart = string | number | { _key: string };
+const placeOf = (path: readonly unknown[]) =>
+  (path as PathPart[])
+    .map((part) => (typeof part === "object" ? `[${part._key}]` : typeof part === "number" ? `[${part}]` : `.${part}`))
+    .join("")
+    .slice(1);
+
+// What the writing rules alone say of a document, and on which box: the
+// made-up text here breaks other rules too. A check that throws comes back as
+// an error in Studio's words, and is counted with them.
+async function wording(doc: Record<string, unknown>) {
+  const found = await validated(doc);
+  return found
+    .filter((m) => /em dash|the site avoids|Exception occurred/.test(m.message))
+    .map((m) => ({ level: m.level, on: placeOf(m.path), says: m.message }));
+}
+const remarksOn = async (doc: Record<string, unknown>) => (await wording(doc)).map((m) => `${m.level} on ${m.on}: ${m.says}`);
+
+const DASH = "This has an em dash. Use a comma, a colon or a full stop.";
+const uses = (phrase: string) => `This uses "${phrase}", which the site avoids.`;
+const span = (text: string, ...marks: string[]) => ({ _type: "span", _key: text, text, marks });
+const block = (_key: string, children: unknown, more = {}) => ({ _key, _type: "block", style: "normal", markDefs: [], children, ...more });
+
+// Every box that says nothing about its words, by its document and the names
+// down to it: LEFT_ALONE, box by box.
+const QUIET = [
+  "siteSettings.siteName",
+  "siteSettings.contactEmail",
+  "siteSettings.analytics.ga4Id",
+  "siteSettings.testimonials.author",
+  "siteSettings.testimonials.relativeTime",
+  "siteSettings.testimonials.text",
+  "siteSettings.testimonials.source",
+  "aboutPage.headshot",
+  "aboutPage.images",
+  "categoryUmbrella.id",
+  "serviceCategory.heroImage",
+  "serviceCategory.packages.price",
+  "serviceCategory.addOns.price",
+  "portfolioCategory.coverImage",
+  "portfolioCategory.serviceSlug",
+  "portfolioCategory.videos.id",
+  "portfolioCategory.videos.venue",
+  "portfolioCategory.videos.sourceKind",
+  "portfolioCategory.videos.youtubeId",
+  "portfolioCategory.videos.blobUrl",
+  "portfolioCategory.videos.linkUrl",
+  "portfolioCategory.videos.thumbnail",
+  "journalPost.tags",
+];
+
+test("every box that takes words warns about them, on that box and never as an error, but for the ones listed", async () => {
+  type Type = { name?: string; type: string; fields?: Type[]; of?: Type[] };
+  const types = schema?.types as Type[];
+  // What a document would hold with an em dash in every box, and each box: its
+  // name as LEFT_ALONE has it, and where it is.
+  let boxes: { box: string; on: string }[] = [];
+  const filled = (type: Type, box: string, on: string): unknown => {
+    const fields = (of: Type[] = []) => Object.fromEntries(of.map((f) => [f.name, filled(f, `${box}.${f.name}`, on ? `${on}.${f.name}` : f.name!)]));
+    const named = types.find((t) => t.name === type.type);
+    if (named) return { _type: named.name, ...fields(named.fields) };
+    switch (type.type) {
+      case "string":
+      case "text":
+        boxes.push({ box, on });
+        return "One — two";
+      case "block":
+        boxes.push({ box, on });
+        return block("", [span("One —"), span(" two", "strong")]);
+      case "array":
+        return type.of!.map((entry, i) => {
+          const isText = /^(string|text)$/.test(entry.type);
+          const held = filled(entry, box, `${on}[${isText ? i : `entry-${i}`}]`);
+          return isText ? held : { ...(held as object), _key: `entry-${i}` };
+        });
+      case "object":
+      case "document":
+        return fields(type.fields);
+      case "image":
+        return { _type: "image", ...fields(type.fields) };
+      // An address isn't words.
+      case "url":
+        return "https://example.com/one—two";
+      case "slug":
+        return { _type: "slug", current: "one—two" };
+      case "number":
+      case "boolean":
+      case "date":
+      case "datetime":
+      case "reference":
+        return undefined;
+    }
+    throw new Error(`${box} is a ${type.type}, which this test doesn't know. Say here whether it holds words.`);
+  };
+
+  const quiet: string[] = [];
+  for (const type of types.filter((t) => t.type === "document")) {
+    boxes = [];
+    const doc = { _id: "filled", _type: type.name, ...(filled(type, type.name!, "") as object) };
+    const found = await wording(doc);
+    const left = boxes.filter(({ on }) => !found.some((m) => m.on === on));
+    quiet.push(...left.map(({ box }) => box));
+    // Each of the rest is told once, on the box itself.
+    const rest = boxes.filter((one) => !left.includes(one));
+    expect(rest.length, type.name).toBeGreaterThan(0);
+    const byPlace = (a: { on: string }, b: { on: string }) => a.on.localeCompare(b.on);
+    expect(found.sort(byPlace), type.name).toEqual(rest.map(({ on }) => ({ level: "warning", on, says: DASH })).sort(byPlace));
+  }
+  expect(quiet.sort()).toEqual([...QUIET].sort());
+  // And no name in LEFT_ALONE is of a box that's gone.
+  for (const name of LEFT_ALONE) expect(QUIET.some((box) => box === name || box.startsWith(`${name}.`)), name).toBe(true);
+});
+
+test("a client's review is left as it was written, and the words beside it aren't", async () => {
+  expect(
+    await remarksOn({
+      _id: "siteSettings",
+      _type: "siteSettings",
+      tagline: "Thrilled to meet you — truly",
+      testimonials: [{ _key: "a", author: "Casey — Vale", rating: 5, relativeTime: "May 2024", text: "We were thrilled — truly." }],
+    }),
+  ).toEqual([`warning on tagline: ${DASH}`, `warning on tagline: ${uses("Thrilled")}`]);
+});
+
+test("a film's title warns about an em dash, and not about the | the site reads", async () => {
+  const titled = (title: string) => remarksOn({ _id: "films", _type: "portfolioCategory", videos: [{ _key: "a", _type: "videoEntry", title }] });
+  expect(await titled("A Day in June — Robin & Sage")).toEqual([`warning on videos[a].title: ${DASH}`]);
+  expect(await titled("A Day in June | Robin & Sage")).toEqual([]);
+});
+
+test("a journal post's paragraph is read whole, bold and all, and neither a quote nor a link's address is", async () => {
+  const link = { markDefs: [{ _key: "to", _type: "link", href: "https://example.com/curated—list" }] };
+  expect(
+    await remarksOn({
+      _id: "post",
+      _type: "journalPost",
+      body: [
+        block("bold", [span("I was so "), span("thrilled", "strong"), span(".")]),
+        block("split", [span("can't "), span("wait", "em")]),
+        block("quote", [span("One — two, and thrilled")], { style: "blockquote" }),
+        block("link", [span("The "), span("full list", "to")], link),
+      ],
+    }),
+  ).toEqual([`warning on body[bold]: ${uses("thrilled")}`, `warning on body[split]: ${uses("can't wait")}`]);
+});
+
+test("a document in no shape Studio makes is walked without a word, since a check that throws would stop a publish", async () => {
+  const shapes: Record<string, unknown>[] = [
+    {
+      _type: "journalPost",
+      title: null,
+      excerpt: 4,
+      tags: [null],
+      body: [null, 7, block("none", undefined), block("null", null), block("text", "words"), block("spans", [null, 3, { _key: "n", _type: "span", text: 5 }])],
+    },
+    { _type: "siteSettings", tagline: 12, calls: null, bundles: [null], testimonials: null },
+    { _type: "serviceCategory", intro: [null, 3], packages: [null, { _key: "a", _type: "pkg", name: null, inclusions: [null] }], faqs: 1 },
+    { _type: "portfolioCategory", videos: [null, { _key: "a", _type: "videoEntry", title: 9 }], gallery: "none" },
+  ];
+  for (const shape of shapes) expect(await remarksOn({ _id: "odd", ...shape }), String(shape._type)).toEqual([]);
+});
+
+test("the code's own content, as the seed script uploads it, has no writing warning", async () => {
+  const docs = studioDocuments();
+  expect(docs.length).toBeGreaterThan(30);
+  for (const doc of docs) expect(await remarksOn(doc), doc._id).toEqual([]);
 });
