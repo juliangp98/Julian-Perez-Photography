@@ -27,6 +27,11 @@ export const FORM_PREFIXES = ["/questionnaire", "/inquire"] as const;
 // The campaign tags a counted address keeps, in the order it writes them.
 const CAMPAIGN_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id"] as const;
 
+// The click ids an ad's link carries. Facebook and Instagram put theirs on every
+// link, ad or not. Google's newer `gbraid` and `wbraid` aren't here: a key in
+// this list also counts the form pages that carry it.
+const AD_CLICK_KEYS = ["fbclid", "gclid"] as const;
+
 // What a service page's links tell the inquiry form, each a slug: the service,
 // and the bundle asked about.
 const INQUIRY_KEYS = ["service", "bundle"];
@@ -35,7 +40,7 @@ const SLUG = /^[a-z0-9-]{1,60}$/;
 
 // The query keys a form page may carry and still be counted: `service` and
 // `bundle` (on /inquire only, each a slug), the campaign tags and ad click ids.
-export const FORM_SAFE_KEYS: readonly string[] = [...INQUIRY_KEYS, ...CAMPAIGN_KEYS, "fbclid", "gclid"];
+export const FORM_SAFE_KEYS: readonly string[] = [...INQUIRY_KEYS, ...CAMPAIGN_KEYS, ...AD_CLICK_KEYS];
 
 const SAFE_KEYS = new Set(FORM_SAFE_KEYS);
 
@@ -76,6 +81,15 @@ export function recordable(url: string | URL | null | undefined): boolean {
     if (INQUIRY_KEYS.includes(key) && (form !== INQUIRY_PAGE || !SLUG.test(value))) return false;
   }
   return true;
+}
+
+// Whether a visitor arrived by a link with an ad click id. Google's script reads
+// the id from the live address, since a counted hit's leaves it out, and the
+// first move to another page drops it, so the script can't wait there. Campaign
+// tags can: a counted address keeps them.
+export function fromAd(url: string | URL | null | undefined): boolean {
+  const u = parse(url);
+  return !!u && AD_CLICK_KEYS.some((key) => u.searchParams.get(key));
 }
 
 // The address a router transition is heading to: the raw href resolved

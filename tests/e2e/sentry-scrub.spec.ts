@@ -16,6 +16,7 @@ import {
 import {
   addressOnly,
   campaignAddress,
+  fromAd,
   recordable,
   safeReferrer,
   speedInsightsEvent,
@@ -423,6 +424,18 @@ test("analytics never counts a private page, a keyed or prefilled form link, or 
   }
   for (const bad of ["/portfolio", "portfolio", "", null, undefined]) {
     expect(recordable(bad), String(bad)).toBe(false);
+  }
+});
+
+test("a visit is from an ad when its address carries a click id with a value", () => {
+  for (const path of ["/?gclid=x", "/services/weddings?fbclid=x", "/inquire?utm_source=ig&fbclid=x"]) {
+    expect(fromAd(`${SITE}${path}`), path).toBe(true);
+  }
+  for (const path of ["/", "/?gclid=", "/?fbclid=", "/?utm_medium=cpc", "/portfolio#gclid=x"]) {
+    expect(fromAd(`${SITE}${path}`), path).toBe(false);
+  }
+  for (const bad of ["/?gclid=x", null, undefined]) {
+    expect(fromAd(bad), String(bad)).toBe(false);
   }
 });
 

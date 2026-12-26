@@ -993,11 +993,13 @@ suspected of being exposed, and as part of a quarterly audit.
       counted. A counted hit's address keeps the origin and path plus the
       campaign tags, and its referrer never names a private page or carries
       a query (`safeReferrer`). GA4 (`src/components/SiteAnalytics.tsx`)
-      loads on the first counted page of a visit and sends one page_view of
-      its own per counted path; moving from a counted page into one that
-      isn't reloads that page, so it arrives as a full load, where gtag.js
-      never loads. Vercel's two drop their events on pages that aren't
-      counted.
+      sets up its queue on the first counted page of a visit and sends one
+      page_view of its own per counted path. gtag.js is asked for once that
+      page is quiet, at its first use or after 4 seconds, whichever is first,
+      and at once from an ad; a wait that ends on the way to a private page,
+      or on one, loads nothing. Moving from a counted page into one that isn't
+      reloads that page, so it arrives as a full load, where gtag.js never
+      loads. Vercel's two drop their events on pages that aren't counted.
 - [ ] GA4 Admin → **Data streams** → the site's stream → **Enhanced
       measurement** → Page views: "Page changes based on browser history
       events" stays off. With it on, gtag sends a page_view of its own on
