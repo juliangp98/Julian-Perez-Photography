@@ -1,5 +1,6 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
 import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
+import { searchedName, services } from "../../src/lib/services-data";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { sitemapPaths } from "./support/links";
 import { tag } from "./support/page-tags";
@@ -67,12 +68,26 @@ test("every page in the sitemap names its own address and title", async ({ reque
     // The business once on every page, and the page's own beside it.
     const { LocalBusiness: business = [], Service = [], FAQPage = [], ...others } = structured(html);
     expect.soft(business.map((b) => b.url), `${path}: the business`).toEqual([SITE_URL]);
-    expect.soft(Service.map((b) => b.url), `${path}: the service`).toEqual(path.startsWith("/services/") ? [url] : []);
+    const service = services.find((s) => path === `/services/${s.slug}`);
+    expect.soft(Service.map((b) => b.url), `${path}: the service`).toEqual(service ? [url] : []);
+    if (service) expect.soft(Service[0]?.name, `${path}: the service's name`).toBe(searchedName(service));
     expect.soft(FAQPage.length, `${path}: questions`).toBeLessThanOrEqual(1);
     if (path === "/faq" || path === "/services/weddings") expect.soft(FAQPage, `${path}: questions`).toHaveLength(1);
     expect.soft(Object.keys(others), `${path}: nothing else`).toEqual([]);
     // Nothing is left to next/script, which queues a tag for the browser.
     expect.soft(html, `${path}: queued scripts`).not.toMatch(/__next_s[^<]*ld\+json/);
+  }
+});
+
+test("a search engine is told a service is photography, once, unless it's the films", () => {
+  for (const [slug, title, said] of [
+    ["weddings", "Weddings", "Weddings Photography"],
+    ["real-estate", "Real Estate & Airbnb", "Real Estate & Airbnb Photography"],
+    ["pet", "Pet Photography", "Pet Photography"],
+    ["corporate-headshots", "Corporate Headshots", "Corporate Headshots"],
+    ["wedding-films", "Wedding Films", "Wedding Films"],
+  ]) {
+    expect(searchedName({ slug, title }), title).toBe(said);
   }
 });
 
