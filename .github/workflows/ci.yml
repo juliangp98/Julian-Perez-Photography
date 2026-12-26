@@ -10,6 +10,29 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tested:
+    # A merge gives main files a pull request's run has usually just passed.
+    # Testing the very same files again proves nothing, and it slows the small
+    # test store for the run after it. So a push first asks whether these exact
+    # files have passed (scripts/tested-files.mjs), and the two test jobs below
+    # are left out if they have. They run in full whenever main differs by a
+    # single byte, and whenever this job can't tell.
+    name: already tested
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        run: node scripts/tested-files.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   check:
     # Pinned so a new runner image never changes CI by itself. Playwright 1.66
     # supports 26.04 too, so this can move forward on its own. The e2e job
@@ -33,6 +56,8 @@ jobs:
     # spec that moves state every project shares keeps the tests that depend
     # on that state in its own file (README, "Testing").
     name: e2e (${{ matrix.shard }}/5)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}
     runs-on: ubuntu-24.04
     # Five shards because runners cost nothing on this public repository. The
     # files are split by measured time (scripts/e2e-shards.mjs), about 13
@@ -120,6 +145,8 @@ jobs:
     # they have a build of their own. They use no database: the job is given no
     # store keys, and waits for no other run.
     name: public pages
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -137,3 +164,30 @@ jobs:
           name: playwright-traces-public
           path: test-results/
           retention-days: 7
+
+  passed:
+    # Leaves the name of the files that passed, for the push to main that
+    # follows the merge (`tested`, above). Only a run of the whole suite counts,
+    # so never one that went without the test store. Each result is named,
+    # since a job with a skipped one behind it counts as not successful.
+    name: remember what passed
+    needs: [check, e2e, public]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request'
+      && needs.check.result == 'success' && needs.e2e.result == 'success' && needs.public.result == 'success'
+      && !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - id: files
+        run: |
+          tree=$(git rev-parse "HEAD^{tree}")
+          echo "$tree" > tested.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-${{ steps.files.outputs.tree }}
+          path: tested.txt
+          retention-days: 7
+          overwrite: true
