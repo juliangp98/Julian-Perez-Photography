@@ -26,6 +26,7 @@ import { createPortal } from "react-dom";
 import * as Sentry from "@sentry/nextjs";
 import Button from "@/components/ui/Button";
 import { useOnDemand, type Load } from "@/components/ui/use-on-demand";
+import { whenQuiet } from "@/lib/when-quiet";
 
 // What every viewer is given beside what it shows.
 export type ViewerProps = {
@@ -63,13 +64,7 @@ export function useViewer<P extends object>(load: Load<P & ViewerProps>, { name,
 
   useEffect(() => {
     if (!ready) return;
-    // Safari has no idle callback.
-    if (typeof window.requestIdleCallback !== "function") {
-      const timer = setTimeout(ask, 2000);
-      return () => clearTimeout(timer);
-    }
-    const idle = window.requestIdleCallback(ask);
-    return () => window.cancelIdleCallback(idle);
+    return whenQuiet(ask);
   }, [ready, ask]);
 
   const open = (props: P, tile: HTMLElement) => {
