@@ -40,6 +40,12 @@ for (const path of [...publicPaths(), "/questionnaire/wedding-films"]) {
   });
 }
 
+test("a gallery has none with Skip the photos over its first one", async ({ page }) => {
+  await openUnfolded(page, "/portfolio/weddings");
+  await page.getByRole("link", { name: "Skip the photos", exact: true }).focus();
+  expect(await problems(page, "/portfolio/weddings")).toEqual([]);
+});
+
 test("the open chat has none, empty, answered and unanswered, nor does /faq with the same conversation", async ({ page }) => {
   // The first question gets a reply long enough to scroll, the next none.
   let asked = 0;

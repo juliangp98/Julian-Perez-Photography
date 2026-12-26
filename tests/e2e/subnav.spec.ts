@@ -7,28 +7,20 @@ import { PHONE } from "./support/phone";
 // with the active tab marked `aria-current="page"`: dark words over a bronze
 // line, so it doesn't differ by color alone.
 
-test("subnav: Portfolio/Services index marks the active tab", async ({
+test("subnav: the Services index marks the active tab, with Portfolio beside it", async ({
   page,
 }) => {
-  await page.goto("/portfolio");
+  await page.goto("/services");
   const nav = page.getByRole("navigation", { name: "Section" });
   await expect(
-    nav.getByRole("link", { name: "Portfolio", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(
     nav.getByRole("link", { name: "Services & Pricing" }),
-  ).toBeVisible();
-
-  // The same group on /services flips which tab is active.
-  await page.goto("/services");
-  await expect(
-    page
-      .getByRole("navigation", { name: "Section" })
-      .getByRole("link", { name: "Services & Pricing" }),
   ).toHaveAttribute("aria-current", "page");
+  await expect(
+    nav.getByRole("link", { name: "Portfolio", exact: true }),
+  ).toBeVisible();
 });
 
-test("subnav: category detail pages scope their tabs to that category, with a way back", async ({
+test("subnav: a service's page scopes its tabs to that service, with a way back", async ({
   page,
 }) => {
   // A service detail page's tabs are that category's own portfolio + pricing
@@ -45,20 +37,27 @@ test("subnav: category detail pages scope their tabs to that category, with a wa
   await expect(
     page.getByRole("link", { name: "All services", exact: true }),
   ).toHaveAttribute("href", "/services");
+});
 
-  // The portfolio side mirrors it: portfolio active, pricing links across, and
-  // a back link up to the portfolio index.
+test("Portfolio and its galleries have no tabs: a gallery's path leads back, and its prices are a link away", async ({
+  page,
+}) => {
+  const tabs = page.getByRole("navigation", { name: "Section" });
+  await page.goto("/portfolio");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(tabs).toHaveCount(0);
+
   await page.goto("/portfolio/wedding-films");
-  const pfNav = page.getByRole("navigation", { name: "Section" });
+  const path = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(path.getByRole("listitem")).toHaveText([/Portfolio$/, /Wedding Films$/]);
+  await expect(path.getByText("Wedding Films", { exact: true })).toHaveAttribute("aria-current", "page");
+  const back = path.getByRole("link");
+  await expect(back).toHaveText(["Portfolio"]);
+  await expect(back).toHaveAttribute("href", "/portfolio");
   await expect(
-    pfNav.getByRole("link", { name: "Wedding Films portfolio" }),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(
-    pfNav.getByRole("link", { name: "Wedding Films pricing" }),
+    page.getByRole("main").getByRole("link", { name: "Packages and pricing", exact: true }),
   ).toHaveAttribute("href", "/services/wedding-films");
-  await expect(
-    page.getByRole("link", { name: "All portfolios", exact: true }),
-  ).toHaveAttribute("href", "/portfolio");
+  await expect(tabs).toHaveCount(0);
 });
 
 test("subnav: the booking funnel runs Inquire → Plan → Book", async ({

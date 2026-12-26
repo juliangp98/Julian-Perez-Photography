@@ -17,6 +17,7 @@ import { StudioUnread, type StudioKind } from "./studio-unread";
 import { shareUrlFor, urlFor } from "@/sanity/image";
 import type { SanityImageAsset } from "@/sanity/types";
 import { filmEntry } from "./film-view";
+import { galleryPhotos } from "./gallery-photos";
 import { croppedSize, focusInCrop } from "./photo-crop";
 import { aboutImages } from "./about-manifest";
 import { siteSettingsFallback } from "./site-settings-data";
@@ -232,12 +233,13 @@ export const getServicesByUmbrella = cache(async () => {
 //
 // Sanity is the runtime source of truth for portfolio METADATA (title,
 // description, umbrella, ordering, hidden flag). Gallery IMAGES resolve
-// from the first available source (see `spliceManifest` below): a
+// from the first available source (see `withPhotos` below): a
 // Studio-uploaded Sanity `gallery[]`, else the Lightroom-generated
 // `portfolio-manifest.ts` (slug → {coverImage, images[]} with real
-// dimensions + LQIP), else a placeholder. The two image sources are never
-// merged — a slug uses one or the other — so uploading in Studio
-// supersedes the manifest for that slug with no syncing.
+// dimensions + LQIP), else nothing, and the page offers photos on
+// request. The two image sources are never merged — a slug uses one or
+// the other — so uploading in Studio supersedes the manifest for that
+// slug with no syncing.
 //
 // If Studio returns any portfolios they're the whole list; the code's own
 // (`portfolios` in catalog.ts) stand in otherwise.
@@ -310,9 +312,12 @@ function withFilms({ videos, ...portfolio }: PortfolioMetadata): ResolvedPortfol
 // that keeps the render layer source-agnostic:
 //   1. Sanity `gallery[]` uploaded in Studio (cover = first image).
 //   2. The Lightroom manifest (src/lib/portfolio-manifest.ts).
-//   3. The entry's own placeholder coverImage / empty gallery.
+//   3. Nothing otherwise, and the page offers photos on request.
 // The two image sources are never merged: a slug uses one or the other, so
 // uploading in Studio supersedes the manifest for that slug with no syncing.
+// Whichever it is, `images` is what the gallery's page shows, a picked cover
+// among them (galleryPhotos), so whatever asks if a gallery has photos goes by
+// its page.
 function withPhotos({ gallery, cover, ...rest }: ResolvedPortfolio): PortfolioCategory {
   const base: PortfolioCategory = { ...rest, images: [] };
   // A hand-picked Studio cover wins for the card/teaser thumbnail; otherwise
@@ -320,9 +325,11 @@ function withPhotos({ gallery, cover, ...rest }: ResolvedPortfolio): PortfolioCa
   // fallback for any photo whose alt was left blank in Studio.
   const pickedCover = toSiteImage(cover, base.title);
   const images = galleryToImages(gallery, base.title);
-  if (!images.length) return withManifest(base, pickedCover);
   const coverPhoto = pickedCover ?? images[0];
-  return { ...base, coverPhoto, coverImage: coverPhoto.src, images };
+  const portfolio = images.length
+    ? { ...base, coverPhoto, coverImage: coverPhoto.src, images }
+    : withManifest(base, pickedCover);
+  return { ...portfolio, images: galleryPhotos(portfolio) };
 }
 
 function normalizeRemotePortfolios(
@@ -349,10 +356,15 @@ export const getVisiblePortfolios = cache(
 
 export type PageWithoutPhotos = { slug: string; title: string; films: boolean };
 
-// The galleries on the site with nothing on their own page, in Studio's order,
-// for the hub. `films` marks one that shows films, so it's a film it needs.
+// The galleries on the site with nothing on their own page, in Studio's order:
+// the ones the hub says still need work, and the ones search engines are asked
+// to skip. `films` marks one that shows films, so it's a film it needs.
+//
 // None while the code's own list stands in (Studio off, unread, or holding no
-// gallery): it has no photos, so every page would be named.
+// gallery). It has no photos, so every page would be named, and an outage would
+// tell search engines to drop the full ones. A page or a sitemap about to be
+// stored gets no list then: the failed read throws, and the last good copy
+// stays.
 export async function getPagesWithoutPhotos(): Promise<PageWithoutPhotos[]> {
   const { value } = await readPortfolios();
   if (value === portfolios) return [];

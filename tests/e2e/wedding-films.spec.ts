@@ -85,14 +85,11 @@ test("wedding-films portfolio: page renders", async ({ page }) => {
     page.getByRole("heading", { name: "Wedding Films", level: 1 }),
   ).toBeVisible();
 
-  // The category "pricing" facet tab resolves to the matching service page —
-  // guards the `serviceSlug ?? slug` default in the page renderer against
-  // regression. Scoped to the Section nav so the footer's "Services & Pricing"
-  // link doesn't collide.
+  // The prices link across from the title goes to the matching service page,
+  // which guards the `serviceSlug ?? slug` default in the page renderer against
+  // regression. By its exact name, since the closing block has one too.
   await expect(
-    page
-      .getByRole("navigation", { name: "Section" })
-      .getByRole("link", { name: "Wedding Films pricing" }),
+    page.getByRole("main").getByRole("link", { name: "Packages and pricing", exact: true }),
   ).toHaveAttribute("href", "/services/wedding-films");
 });
 

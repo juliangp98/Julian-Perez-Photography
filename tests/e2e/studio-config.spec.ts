@@ -76,6 +76,12 @@ test("a film that can't play stops a publish, one with no picture only warns, an
   expect(await said({ sourceKind: "youtube", youtubeId: "https://youtu.be/dQw4w9WgXcQ" })).toEqual([]);
 });
 
+test("a gallery's photo has one box, its description, since the site shows no captions there", () => {
+  type Entry = { name: string; title?: string; fields?: Entry[]; of?: Entry[] };
+  const gallery = (schema?.types as Entry[]).find((t) => t.name === "portfolioCategory")!.fields!.find((f) => f.name === "gallery")!;
+  expect(gallery.of![0].fields!.map((f) => [f.name, f.title])).toEqual([["alt", "Alt text (optional)"]]);
+});
+
 test("a review's date asks for a month and year, and only warns about one the site can't show", async () => {
   const said = async (relativeTime?: string) => {
     const found = await validated({

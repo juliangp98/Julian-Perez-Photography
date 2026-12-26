@@ -7,22 +7,22 @@
 //   in src/lib/content.ts):
 //     1. `gallery[]` below — photos uploaded directly in Studio. When this
 //        has any images it is the source of truth for the slug, and the
-//        first image is the cover.
+//        first image is the cover unless one is picked in `cover`.
 //     2. The Lightroom manifest (src/lib/portfolio-manifest.ts, written by
 //        `npm run import-photos`) — used when `gallery[]` is empty.
-//     3. The placeholder `coverImage` path / "coming soon" state otherwise.
+//     3. Nothing otherwise, and the page offers photos on request.
 //   The two sources are never merged: a slug uses one or the other, so
 //   uploading in Studio supersedes the manifest for that slug without any
-//   syncing. `coverImage` (string) remains as the manifest/placeholder
-//   fallback. Sanity also stores the metadata — title, slug, umbrella,
-//   description, ordering, and the visibility flag.
+//   syncing. A picked `cover` shows on the page beside either
+//   (src/lib/gallery-photos.ts). Sanity also stores the metadata — title,
+//   slug, umbrella, description, ordering, and the visibility flag.
 //
 // Notes on field choices:
 //   - `umbrella` reference mirrors `serviceCategory` — same locked-set
 //     of 4 umbrellas; editors can reassign a portfolio to a different
 //     umbrella without a code change.
 //   - `coverImage` is a plain string path (same pattern as `heroImage`
-//     on services). Leave blank to use `/portfolio/placeholder.svg`.
+//     on services), from before photos were kept here. No page draws it.
 //   - `hidden` mirrors the TS flag — hides the category from nav,
 //     listings, sitemap, and static-param generation without deleting.
 
@@ -61,7 +61,7 @@ export const videoEntry = defineType({
       type: "string",
       validation: (r) => r.required(),
       description:
-        "Slug-safe identifier (e.g., 'sarah-marco-2024'). Used as the React key and URL anchor — keep it stable across edits so deep-links don't break.",
+        "A short name no other film on the page has, e.g. 'sarah-marco-2024'. Visitors never see it.",
     }),
     defineField({
       name: "title",
@@ -74,12 +74,12 @@ export const videoEntry = defineType({
       name: "date",
       type: "date",
       description:
-        "Wedding date. Drives the natural-fill sort (newest first) when no manual order is set.",
+        "The wedding's date. Films with no order number show newest first.",
     }),
     defineField({
       name: "venue",
       type: "string",
-      description: "Location or venue name — e.g., 'Goodstone Inn, Middleburg VA'.",
+      description: "The venue and where it is, e.g. 'Goodstone Inn, Middleburg VA'.",
     }),
     defineField({
       name: "description",
@@ -107,7 +107,7 @@ export const videoEntry = defineType({
       name: "youtubeId",
       type: "string",
       description:
-        "Either the bare 11-character video ID (e.g. 'dQw4w9WgXcQ') or a full YouTube URL (watch, share, embed, or shorts) — the renderer extracts the ID automatically. The video must be Public or Unlisted; Private videos can't be embedded.",
+        "The film's address on YouTube, or only its 11-character ID, e.g. 'dQw4w9WgXcQ'. The video must be Public or Unlisted: a Private one can't play here.",
       hidden: (context) => filmOf(context)?.sourceKind !== "youtube",
       validation: (r) =>
         r.custom((_, context) => youtubeProblem(filmOf(context)) ?? true),
@@ -146,7 +146,7 @@ export const videoEntry = defineType({
       name: "thumbnail",
       type: "string",
       description:
-        "Path to a thumbnail in /public (e.g., '/portfolio/wedding-films/thumbnails/sarah-marco.jpg'). YouTube entries can leave this blank — the renderer falls back to maxresdefault.jpg from i.ytimg.com.",
+        "The path of a picture in the site's own files, e.g. '/portfolio/wedding-films/thumbnails/sarah-marco.jpg'. It's used when there's no poster above. A YouTube film can go without either.",
     }),
     defineField({
       name: "durationSeconds",
@@ -159,7 +159,7 @@ export const videoEntry = defineType({
       type: "boolean",
       initialValue: false,
       description:
-        "Pin to the top of the page as the hero tile. If more than one is featured, the lowest order number leads, then the most recent date.",
+        "Shows this film first, and larger than the rest when the page has three or more. If more than one is featured, the lowest order number leads, then the most recent date.",
     }),
     defineField({
       name: "hidden",
@@ -171,7 +171,7 @@ export const videoEntry = defineType({
       name: "order",
       type: "number",
       description:
-        "Manual sort order (lower shows first). Leave blank for natural-fill sorting by date.",
+        "Lower numbers show first. Films without one come after, newest first.",
     }),
   ],
   preview: {
@@ -207,7 +207,7 @@ export const portfolioCategory = defineType({
       type: "slug",
       options: { source: "title", maxLength: 60 },
       description:
-        "URL slug — must match the `PortfolioSlug` union in src/lib/types.ts. Changing this breaks /portfolio/<slug> URLs AND the portfolio-manifest key lookup.",
+        "The end of the page's address, after /portfolio/. Changing it breaks every link to the gallery, and parts it from its Lightroom photos and its service.",
       validation: (r) => r.required(),
     }),
     defineField({
@@ -219,21 +219,22 @@ export const portfolioCategory = defineType({
       name: "umbrella",
       type: "reference",
       to: [{ type: "categoryUmbrella" }],
-      description: "Top-level grouping — controls nav megamenu placement.",
+      description: "The group it's listed under, in the menu and on the Portfolio page.",
       validation: (r) => r.required(),
     }),
     defineField({
       name: "description",
       type: "text",
       rows: 2,
-      description: "Short blurb shown under the page title (muted color).",
+      description:
+        "One short line about the gallery. It shows under the title, on its card, wherever another gallery offers it next, and in search results.",
       validation: (r) => r.required(),
     }),
     defineField({
       name: "coverImage",
       type: "string",
       description:
-        "Fallback cover path in /public (e.g. '/portfolio/weddings/cover.jpg'), used only when neither the gallery below nor the Lightroom manifest has images. Leave blank to use '/portfolio/placeholder.svg'.",
+        "The site doesn't show this one. Pick a cover under 'Cover photo' below.",
     }),
     defineField({
       name: "gallery",
@@ -252,14 +253,13 @@ export const portfolioCategory = defineType({
               type: "string",
               title: "Alt text (optional)",
               description:
-                "Optional — describe the photo for screen readers and SEO (no 'photo of', just what's visible). Leave blank to fill in later; the site falls back to the collection name.",
+                "What's in the photo, for screen readers and search engines. Just what's visible, with no 'photo of'. You can add it later: until then the photo is read out by its number and the gallery's name.",
             },
-            { name: "caption", type: "string", title: "Caption (optional)" },
           ],
         },
       ],
       description:
-        "Upload photos here in Studio — drop or select several at once, then drag to reorder (the first image is the cover) and add alt/captions whenever. When this has any images it becomes the source of truth for the slug, superseding the Lightroom `import-photos` manifest. Leave empty to keep using the manifest.",
+        "Drop or select several photos at once, then drag them into the order the page shows them. The first one is the cover unless you pick another below. With any photo here, the ones imported from Lightroom aren't used.",
     }),
     defineField({
       name: "cover",
@@ -267,7 +267,7 @@ export const portfolioCategory = defineType({
       type: "image",
       options: { hotspot: true },
       description:
-        "The thumbnail that represents this collection on the portfolio index and home teaser. Leave empty to use the first photo, or the first film's picture.",
+        "The photo that stands for this gallery wherever it's listed. It also shows first on the gallery's own page, unless it's already one of the photos there, or the page has films and no photos. Leave empty to use the first photo, or the first film's picture.",
       fields: [
         {
           name: "alt",
@@ -281,13 +281,13 @@ export const portfolioCategory = defineType({
       type: "array",
       of: [{ type: "videoEntry" }],
       description:
-        "Films for this page, shown in place of photos. Each one opens over the page when it's pressed, or in a new tab if it's a link. Leave this empty for a photo gallery.",
+        "Films for this page. With photos too, the photos come first and the films under them. Each film opens over the page when it's pressed, or in a new tab if it's a link.",
     }),
     defineField({
       name: "serviceSlug",
       type: "string",
       description:
-        "Optional override for the 'View pricing' cross-link on the detail page. Defaults to the portfolio's own slug, which works for every current portfolio (each shares a slug with its matching service). Set this only if a future portfolio's slug intentionally diverges from its service's slug.",
+        "Where 'Packages and pricing' leads on the gallery's page: the end of the service's address, after /services/. Leave blank when it's the same as the gallery's own.",
     }),
     defineField({
       name: "hidden",
@@ -300,7 +300,7 @@ export const portfolioCategory = defineType({
       name: "order",
       type: "number",
       description:
-        "Sort order within its umbrella (lower shows first). Defaults to the array position from src/lib/portfolios-data.ts when seeded.",
+        "Where it stands in its group. Lower numbers show first.",
     }),
   ],
   orderings: [

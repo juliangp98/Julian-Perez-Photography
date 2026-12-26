@@ -168,10 +168,19 @@ test("it holds the code's whole content but for a few edits, and what only Studi
 
   const portfolios = ofKind(docs, "portfolioCategory");
   const photos = (doc: StudioDoc) => (doc.gallery as unknown[] | undefined)?.length;
-  expect(portfolios.filter(photos).map(slugOf)).toEqual(["weddings", "portraiture"]);
+  expect(portfolios.filter(photos).map((p) => [slugOf(p), photos(p)])).toEqual([
+    ["weddings", 4],
+    ["family-portraits", 2],
+    ["portraiture", 2],
+    ["concerts-performances", 40],
+  ]);
   expect(portfolios.filter((p) => photos(p) === 0).map(slugOf)).toEqual(["maternity"]);
+  const covered = ["weddings", "family-portraits", "family-celebrations", "concerts-performances"];
+  expect(portfolios.filter((p) => p.cover).map(slugOf)).toEqual(covered);
+  // An emptied list of films, beside photos.
+  expect(portfolios.filter((p) => (p.videos as unknown[] | undefined)?.length === 0).map(slugOf)).toEqual(["family-portraits"]);
   const films = portfolios.flatMap((p) => (p.videos ?? []) as { sourceKind: string; hidden?: boolean }[]);
-  expect(films.filter((f) => !f.hidden).map((f) => f.sourceKind).sort()).toEqual(["blob", "link", "youtube"]);
+  expect(films.filter((f) => !f.hidden).map((f) => f.sourceKind).sort()).toEqual(["blob", "link", "youtube", "youtube"]);
   expect(films.filter((f) => f.hidden)).toHaveLength(1);
   expect(docs.find((doc) => doc._id === "siteSettings")!.heroImage).toBeDefined();
   expect(ofKind(docs, "serviceCategory").filter((s) => s.heroPhoto)).toHaveLength(1);

@@ -1,42 +1,110 @@
 "use client";
 
-// A gallery's photos in columns, each at its own shape. A press opens it in
-// the viewer.
+// A gallery's photos, each at its own shape, one order for the eye, the
+// keyboard and the viewer. Where each stands is worked out on the server
+// (photoLayout in src/lib/gallery-photos.ts) and only drawn here: one column on
+// a phone, and a row or columns from 640px. A press opens one in the viewer.
 
+import type { CSSProperties } from "react";
 import Image from "next/image";
+import { buttonClass } from "@/components/ui/Button";
+import FadeUp from "@/components/ui/FadeUp";
 import { photoGrow } from "@/components/ui/photo-look";
 import { useViewer } from "@/components/marketing/useViewer";
+import type { PhotoLayout } from "@/lib/gallery-photos";
 import type { PortfolioImage } from "@/lib/types";
 
-type Props = { images: PortfolioImage[] };
+type Props = {
+  // At least one.
+  images: PortfolioImage[];
+  layout: PhotoLayout;
+};
 
 const loadViewer = () => import("./PhotoViewer");
 
-export default function PortfolioGallery({ images }: Props) {
-  const { ask, open, viewer } = useViewer(loadViewer, { name: "Photo viewer", ready: images.length > 0 });
+// From 640px up, by the kind of layout: the block the photos stand in, and each
+// of them. The numbers come with the elements, since a class can't be made up
+// while the page is drawn.
+const BLOCK = {
+  row: "sm:max-w-(--row) sm:flex-row sm:items-start sm:gap-5",
+  columns: "sm:aspect-(--two) lg:aspect-(--three)",
+};
+const PHOTO = {
+  row: "sm:basis-0",
+  columns:
+    "sm:absolute sm:left-(--two-left) sm:top-(--two-top) sm:w-(--two-width) lg:left-(--three-left) lg:top-(--three-top) lg:w-(--three-width)",
+};
+
+const blockNumbers = (layout: PhotoLayout) =>
+  (layout.kind === "row"
+    ? { "--row": `${layout.maxWidth}px` }
+    : {
+        "--two": `1 / ${layout.two.height}`,
+        "--two-width": `${layout.two.photoWidth}%`,
+        "--three": `1 / ${layout.three.height}`,
+        "--three-width": `${layout.three.photoWidth}%`,
+      }) as CSSProperties;
+
+function photoNumbers(layout: PhotoLayout, index: number) {
+  if (layout.kind === "row") {
+    const { shape, grow } = layout.photos[index];
+    return { aspectRatio: shape, flexGrow: grow };
+  }
+  const { shape, two, three } = layout.photos[index];
+  return {
+    aspectRatio: shape,
+    "--two-left": `${two.left}%`,
+    "--two-top": `${two.top}%`,
+    "--three-left": `${three.left}%`,
+    "--three-top": `${three.top}%`,
+  } as CSSProperties;
+}
+
+export default function PortfolioGallery({ images, layout }: Props) {
+  const { ask, open, viewer } = useViewer(loadViewer, { name: "Photo viewer", ready: true });
 
   return (
     <>
-      <div onPointerEnter={ask} onFocus={ask} className="columns-1 sm:columns-2 lg:columns-3 gap-4 [column-fill:_balance]">
-        {images.map((img, index) => (
-          <button
-            key={img.src}
-            type="button"
-            onClick={(event) => open({ images, index }, event.currentTarget)}
-            className="group mb-4 w-full rounded break-inside-avoid overflow-hidden block cursor-zoom-in focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
-          >
-            <Image
-              src={img.src}
-              alt={img.alt}
-              width={img.width}
-              height={img.height}
-              placeholder={img.blurDataURL ? "blur" : "empty"}
-              blurDataURL={img.blurDataURL || undefined}
-              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
-              className={`w-full h-auto rounded ${photoGrow}`}
-            />
-          </button>
-        ))}
+      <div onPointerEnter={ask} onFocus={ask} className="relative">
+        {/* Out of sight until the keyboard is on it, then over the first
+            photo's corner, so nothing moves. It leads to what the page draws
+            after the photos. */}
+        <div className="sr-only rounded-full bg-background focus-within:not-sr-only focus-within:absolute focus-within:z-10 focus-within:m-2">
+          <a href="#after-photos" className={buttonClass("choice", "sm")}>
+            Skip the photos
+          </a>
+        </div>
+        <FadeUp
+          className={`relative -mx-3 flex flex-col gap-3 sm:mx-0 ${BLOCK[layout.kind]}`}
+          style={blockNumbers(layout)}
+        >
+          {images.map((img, index) => (
+            <button
+              // One photo can be in a gallery twice.
+              key={index}
+              type="button"
+              onClick={(event) => open({ images, index }, event.currentTarget)}
+              // The ground shows while a photo is on its way, and if it never comes.
+              className={`group relative w-full cursor-zoom-in overflow-hidden rounded-md bg-border/40 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 ${PHOTO[layout.kind]}`}
+              style={photoNumbers(layout, index)}
+            >
+              <span className="sr-only">{`Open photo ${index + 1} of ${images.length}: `}</span>
+              <Image
+                src={img.src}
+                alt={img.alt}
+                fill
+                sizes={layout.photos[index].sizes}
+                // The first ones are in view as the page opens, and the very
+                // first is its largest picture.
+                loading={index < 3 ? "eager" : "lazy"}
+                fetchPriority={index === 0 ? "high" : undefined}
+                placeholder={img.blurDataURL ? "blur" : "empty"}
+                blurDataURL={img.blurDataURL || undefined}
+                className={`object-cover ${photoGrow}`}
+              />
+            </button>
+          ))}
+        </FadeUp>
       </div>
 
       {viewer}

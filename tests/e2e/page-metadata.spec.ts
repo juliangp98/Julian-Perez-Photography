@@ -1,4 +1,5 @@
 import { test, expect, type APIRequestContext } from "@playwright/test";
+import { portfoliosFallback } from "../../src/lib/portfolios-data";
 import { QUESTIONNAIRES } from "../../src/lib/questionnaires";
 import { searchedName, services } from "../../src/lib/services-data";
 import { SITE_URL } from "../../src/lib/site-settings-data";
@@ -33,6 +34,10 @@ test("the sitemap lists the journal, and no page that asks not to be indexed", a
   const paths = await listed(request);
   expect(paths).toEqual(expect.arrayContaining(["/", "/journal", "/questionnaire", "/services/weddings", "/portfolio/weddings"]));
   expect(new Set(paths).size, "each page once").toBe(paths.length);
+  // Every gallery is empty here and none is left out: they're the code's own,
+  // and only Studio can say that one has nothing (public/galleries.spec.ts).
+  const galleries = portfoliosFallback.filter(({ hidden }) => !hidden).map(({ slug }) => `/portfolio/${slug}`);
+  expect(paths).toEqual(expect.arrayContaining(galleries));
   for (const service of Object.keys(QUESTIONNAIRES)) expect(paths).not.toContain(`/questionnaire/${service}`);
   expect(paths).not.toContain("/client");
   // When a page changed is known only for a journal post, and there are none
@@ -66,13 +71,15 @@ test("every page in the sitemap names its own address and title", async ({ reque
     expect.soft(tag(html, "twitter:image"), `${path}: twitter picture`).toBeUndefined();
     expect.soft(html, `${path}: the missing picture`).not.toContain("/og.jpg");
     // The business once on every page, and the page's own beside it.
-    const { LocalBusiness: business = [], Service = [], FAQPage = [], ...others } = structured(html);
+    const { LocalBusiness: business = [], Service = [], FAQPage = [], BreadcrumbList = [], ...others } = structured(html);
     expect.soft(business.map((b) => b.url), `${path}: the business`).toEqual([SITE_URL]);
     const service = services.find((s) => path === `/services/${s.slug}`);
     expect.soft(Service.map((b) => b.url), `${path}: the service`).toEqual(service ? [url] : []);
     if (service) expect.soft(Service[0]?.name, `${path}: the service's name`).toBe(searchedName(service));
     expect.soft(FAQPage.length, `${path}: questions`).toBeLessThanOrEqual(1);
     if (path === "/faq" || path === "/services/weddings") expect.soft(FAQPage, `${path}: questions`).toHaveLength(1);
+    // A gallery tells of the way to it, and with no photo it has none to tell of.
+    expect.soft(BreadcrumbList, `${path}: the way to it`).toHaveLength(path.startsWith("/portfolio/") ? 1 : 0);
     expect.soft(Object.keys(others), `${path}: nothing else`).toEqual([]);
     // Nothing is left to next/script, which queues a tag for the browser.
     expect.soft(html, `${path}: queued scripts`).not.toMatch(/__next_s[^<]*ld\+json/);

@@ -188,12 +188,14 @@ export type PortfolioCategory = {
   // Resolved cover thumbnail for cards/teasers: a Studio-uploaded `cover`
   // when set, else the first gallery image. Populated by the resolver.
   coverPhoto?: SiteImage;
+  // The photos the gallery's page shows, in order: `coverPhoto` first when it
+  // isn't one of them (galleryPhotos in src/lib/gallery-photos.ts).
   images: PortfolioImage[];
-  // Optional video archive. Photo galleries leave this unset; the
-  // wedding-films portfolio populates it. The page renderer branches on
-  // whether `videos` is non-empty.
+  // Optional films. Photo galleries leave this unset; the wedding-films
+  // portfolio populates it. The page shows the ones that can play
+  // (`shownFilms`), under its photos when it has both.
   videos?: VideoEntry[];
-  // Optional override for the "View pricing" cross-link on the detail
+  // Optional override for the "Packages and pricing" cross-link on the detail
   // page. Defaults to `slug` when unset, which works for every current
   // portfolio (each shares a slug with its matching service). Set
   // explicitly only if a future portfolio's slug intentionally diverges

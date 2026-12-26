@@ -1904,6 +1904,18 @@ export function showsWork(p: Pick<PortfolioCategory, "hidden" | "images" | "vide
   return !p.hidden && (p.images.length > 0 || shownFilms(p.videos).length > 0);
 }
 
+// The gallery to offer after this one: the next with work on it in the order
+// the Portfolio page lists them, going round to the first after the last. A
+// gallery with nothing on it starts from its own place too. Undefined when no
+// other has any work.
+export function nextGallery<Gallery extends Pick<PortfolioCategory, "slug" | "hidden" | "images" | "videos">>(
+  inOrder: Gallery[],
+  slug: string,
+): Gallery | undefined {
+  const after = inOrder.findIndex((p) => p.slug === slug) + 1;
+  return [...inOrder.slice(after), ...inOrder.slice(0, after)].find((p) => p.slug !== slug && showsWork(p));
+}
+
 export const portfolioUrl = (slug: string) => `${SITE_URL}/portfolio/${slug}`;
 export const serviceUrl = (slug: string) => `${SITE_URL}/services/${slug}`;
 

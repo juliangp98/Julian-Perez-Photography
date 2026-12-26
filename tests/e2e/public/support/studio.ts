@@ -25,6 +25,9 @@ const TALL = { width: 1067, height: 1600 };
 // Studio gives every object in a list a key.
 const keyed = (list: Fields[]) => list.map((item, i) => ({ _key: `item-${i}`, ...item }));
 
+// Films as a gallery holds them.
+const films = (list: Fields[]) => list.map((film, i) => ({ _key: `video-${i}`, _type: "videoEntry", ...film }));
+
 const paragraph = (text: string, style = "normal"): Fields => ({
   _type: "block",
   style,
@@ -65,6 +68,11 @@ export function publicStudio(): StudioDoc[] {
     return { _type: "image", asset: { _type: "reference", _ref: _id }, ...fields };
   };
 
+  // A long gallery's photos, every third one tall.
+  const stage = Array.from({ length: 39 }, (_, i) =>
+    photo(`stage ${i + 1}`, i % 3 === 1 ? TALL : WIDE, { alt: `A band on stage, song ${i + 1}` }),
+  );
+
   const added: Record<string, Fields> = {
     siteSettings: {
       heroImage: photo("home", WIDE, {
@@ -103,8 +111,38 @@ export function publicStudio(): StudioDoc[] {
     },
     // Every photo was taken out of it.
     "portfolio-maternity": { gallery: [] },
+    // Three photos with its cover, and an emptied list of films.
+    "portfolio-family-portraits": {
+      gallery: keyed([
+        photo("porch", WIDE, { alt: "A family on their front steps" }),
+        photo("leaves", TALL, { alt: "Two kids throwing leaves" }),
+      ]),
+      cover: photo("family portraits cover", WIDE, { alt: "A family walking down a gravel road" }),
+      videos: [],
+    },
+    // A cover and nothing else.
+    "portfolio-family-celebrations": {
+      cover: photo("candles", WIDE, { alt: "A birthday cake with its candles lit" }),
+    },
+    // Forty photos, the first of them put in again at the end, and a film. Its
+    // cover is the second one, cropped another way.
+    "portfolio-concerts-performances": {
+      gallery: keyed([...stage, stage[0]]),
+      cover: { ...stage[1], crop: { _type: "sanity.imageCrop", top: 0.1, bottom: 0.3, left: 0, right: 0 } },
+      videos: films([
+        {
+          id: "one-night-in-november",
+          title: "One Night in November",
+          date: "2025-11-08",
+          venue: "The Lantern Room",
+          sourceKind: "youtube",
+          youtubeId: "madeUpFilm3",
+          durationSeconds: 184,
+        },
+      ]),
+    },
     "portfolio-wedding-films": {
-      videos: [
+      videos: films([
         {
           id: "robin-and-sage",
           title: "A Day in June | Robin & Sage",
@@ -143,7 +181,7 @@ export function publicStudio(): StudioDoc[] {
           youtubeId: "madeUpFilm2",
           hidden: true,
         },
-      ].map((film, i) => ({ _key: `video-${i}`, _type: "videoEntry", ...film })),
+      ]),
     },
   };
 

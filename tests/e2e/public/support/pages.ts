@@ -1,17 +1,19 @@
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import type { StudioDoc } from "../../../../scripts/studio-documents";
-import { BESIDE_THE_SITEMAP, NOT_A_PAGE, sitemapPaths } from "../../support/links";
+import { BESIDE_THE_SITEMAP, everyPage, NOT_A_PAGE } from "../../support/links";
 import { slugOf } from "../../support/studio-docs";
 import { publicStudio } from "./studio";
 
 // The public pages, as a visitor finds them.
 
-// Every one the running site has: the ones its sitemap lists, and the few it
-// leaves out.
+// Every one the running site has.
 export async function publicPages(request: APIRequestContext): Promise<string[]> {
-  const res = await request.get("/sitemap.xml");
-  expect(res.status(), "the sitemap").toBe(200);
-  return [...sitemapPaths(await res.text()), ...BESIDE_THE_SITEMAP];
+  const read = async (path: string) => {
+    const res = await request.get(path);
+    expect(res.status(), path).toBe(200);
+    return res.text();
+  };
+  return everyPage(await read("/sitemap.xml"), await read("/portfolio"));
 }
 
 // The same list before the site is running, for a test to each page: worked
@@ -39,8 +41,10 @@ export function publicPaths(): string[] {
 }
 
 // Opens a page with every folded answer on it unfolded, since what's folded
-// has no size and isn't read by a scan.
+// has no size and isn't read by a scan. Nor is what waits to fade up, which is
+// clear until then, so it's opened for a visitor who asks for less motion.
 export async function openUnfolded(page: Page, path: string) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const res = await page.goto(path);
   expect(res?.status(), path).toBe(path === NOT_A_PAGE ? 404 : 200);
   await page.evaluate(() => document.querySelectorAll("details").forEach((fold) => (fold.open = true)));

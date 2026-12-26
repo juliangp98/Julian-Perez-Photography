@@ -10,12 +10,21 @@ import { SITE_URL } from "../../../src/lib/site-settings-data";
 // An address with no page, for what a visitor with a wrong one is shown.
 export const NOT_A_PAGE = "/not-a-page";
 
-// The public pages a sitemap leaves out: the ones that ask not to be indexed,
-// one questionnaire standing for them all, and the page for a wrong address.
+// The public pages a sitemap never has: the ones that always ask not to be
+// indexed, one questionnaire standing for them all, and the page for a wrong
+// address.
 export const BESIDE_THE_SITEMAP = ["/client", "/portal", "/admin", "/questionnaire/weddings", NOT_A_PAGE];
 
 export const sitemapPaths = (xml: string) =>
   [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, address]) => new URL(address).pathname);
+
+// Every public page, from the sitemap and the Portfolio page's HTML. That page
+// links every gallery, and the sitemap leaves out the ones with nothing on
+// theirs.
+export function everyPage(sitemap: string, portfolio: string): string[] {
+  const galleries = [...portfolio.matchAll(/ href="(\/portfolio\/[^"?#]+)"/g)].map(([, path]) => path);
+  return [...new Set([...sitemapPaths(sitemap), ...galleries, ...BESIDE_THE_SITEMAP])];
+}
 
 // Never asked for: routes that answer with data or with a client's file, and
 // the ones that sign someone out.

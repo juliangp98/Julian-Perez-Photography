@@ -1,13 +1,15 @@
 import type { Metadata } from "next";
-import { getPortfoliosByUmbrella } from "@/lib/content";
+import { GENERAL_PLACES } from "@/lib/closing-places";
+import { getPortfoliosByUmbrella, getSiteSettings } from "@/lib/content";
 import { pageMetadata } from "@/lib/page-metadata";
 import { workPhoto } from "@/lib/session-cards";
 import { showsWork } from "@/lib/services-data";
+import ClosingBlock from "@/components/marketing/ClosingBlock";
 import SessionCards from "@/components/marketing/SessionCards";
+import FadeUp from "@/components/ui/FadeUp";
 import GroupDivider from "@/components/ui/GroupDivider";
 import PageHeader from "@/components/ui/PageHeader";
-import SubNav, { MAIN_TABS } from "@/components/ui/SubNav";
-import { firstGroupGap, groupGap, pageBox } from "@/components/ui/page-spacing";
+import { firstGroupGap, groupGap, pageBox, sectionGap } from "@/components/ui/page-spacing";
 
 export function generateMetadata(): Promise<Metadata> {
   return pageMetadata({
@@ -19,39 +21,41 @@ export function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function PortfolioIndex() {
-  const groups = (await getPortfoliosByUmbrella()).filter(
-    (g) => g.items.length > 0,
-  );
+  const [umbrellas, settings] = await Promise.all([getPortfoliosByUmbrella(), getSiteSettings()]);
+  const groups = umbrellas.filter((g) => g.items.length > 0);
   return (
     <section className={pageBox}>
-      <SubNav items={MAIN_TABS} />
-      <PageHeader
-        title="Collections"
-        line="Browse by category. Every gallery represents real clients and real sessions across the DMV."
-      />
+      <PageHeader title="Portfolio" line="Real clients and real sessions, all around the DMV." />
 
-      {groups.map((group, i) => (
-        <div key={group.id} className={i === 0 ? firstGroupGap : groupGap}>
-          <GroupDivider
-            label={group.title}
-            title={group.tagline}
-            note={`${group.items.length} collection${group.items.length === 1 ? "" : "s"}`}
-          />
-          <SessionCards
-            shape="tall"
-            cards={group.items.map((p) => ({
-              href: `/portfolio/${p.slug}`,
-              title: p.title,
-              line: p.description,
-              photo: workPhoto(p),
-              // A gallery with nothing on it yet offers one, and its page says
-              // how to ask. One whose films play but have no picture is plain
-              // too, and has a gallery to see.
-              go: workPhoto(p) || showsWork(p) ? undefined : "Ask for a full gallery",
-            }))}
-          />
-        </div>
-      ))}
+      <FadeUp>
+        {groups.map((group, i) => (
+          <div key={group.id} className={i === 0 ? firstGroupGap : groupGap}>
+            <GroupDivider
+              label={group.title}
+              title={group.tagline}
+              note={`${group.items.length} kind${group.items.length === 1 ? "" : "s"} of session`}
+            />
+            <SessionCards
+              shape="tall"
+              opens={i === 0}
+              cards={group.items.map((p) => ({
+                href: `/portfolio/${p.slug}`,
+                title: p.title,
+                line: p.description,
+                photo: workPhoto(p),
+                // A gallery with nothing on it yet offers one, and its page says
+                // how to ask. One whose films play but have no picture is plain
+                // too, and has a gallery to see.
+                go: showsWork(p) ? undefined : "Ask for a full gallery",
+              }))}
+            />
+          </div>
+        ))}
+      </FadeUp>
+
+      <div className={sectionGap}>
+        <ClosingBlock call={settings.calls.discoveryCall.url} places={GENERAL_PLACES} />
+      </div>
     </section>
   );
 }

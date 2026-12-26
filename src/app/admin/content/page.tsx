@@ -282,11 +282,11 @@ async function WebsiteCopy() {
     ...services.map((s) => ({ kind: "service" as const, slug: s.slug, title: s.title })),
     ...portfolios.map((p) => ({ kind: "portfolio" as const, slug: p.slug, title: p.title })),
   ];
-  // Photo galleries only (a video portfolio has no stills to describe), Studio
-  // and Lightroom alike, each image with its alt as shown: a saved override,
-  // else the image's own.
+  // Each gallery's photos as its page shows them, its cover and Lightroom's
+  // among them, with their alt as shown: a saved override, else the image's own.
+  // A films page is here only when it has photos to describe.
   const galleries: AltGallery[] = portfolios
-    .filter((p) => !Array.isArray(p.videos))
+    .filter((p) => p.images.length > 0 || !Array.isArray(p.videos))
     .map((p) => ({
       slug: p.slug,
       title: p.title,

@@ -261,7 +261,7 @@ for (const [size, viewport] of [
 
     // Text on the page can be selected, and the page scrolls.
     await page.getByRole("heading", { level: 1 }).click({ clickCount: 3 });
-    expect(await page.evaluate(() => window.getSelection()?.toString())).toContain("Collections");
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toContain("Portfolio");
     await page.mouse.move(100, 200);
     await page.mouse.wheel(0, 500);
     await expect.poll(() => scrolled(page)).toBeGreaterThan(0);

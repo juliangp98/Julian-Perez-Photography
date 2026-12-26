@@ -1,9 +1,11 @@
 import type { APIRequestContext } from "@playwright/test";
+import { portfoliosFallback } from "../../../src/lib/portfolios-data";
 import { services } from "../../../src/lib/services-data";
 import { FAKE_PROVIDERS_URL, productionBuild, type FakeCall } from "../support/fixtures";
 import { NOT_A_PAGE, sitemapPaths } from "../support/links";
+import { tag } from "../support/page-tags";
 import { menuGroups, names, pageGroups } from "./support/menu-names";
-import { notify, publish, settled, steerStudio, studioHolds, type Edits } from "./support/publishing";
+import { notify, publish, settled, steerStudio, studioHolds, type Edits, type SitePage } from "./support/publishing";
 import { publicStudio } from "./support/studio";
 import { test, expect } from "./support/test";
 
@@ -211,6 +213,74 @@ test("with no service left in Studio, the code's own are listed, under Studio's 
   expect(await menuGroups(page, "/services", false)).toEqual(expected);
   expect(names(listed)).toContain("Graduation");
   expect(names(listed)).not.toContain("Caps & Gowns");
+});
+
+// ── What search engines are asked to skip ──
+
+// What search engines are told of some galleries, by their pages and by the
+// sitemap.
+const LISTED = "index, follow, and on the sitemap";
+const SKIPPED = "noindex, follow, and off the sitemap";
+const told = (pages: Record<string, SitePage>, slugs: string[]) => {
+  const listed = sitemapPaths(pages["/sitemap.xml"].html);
+  return Object.fromEntries(
+    slugs.map((slug) => {
+      const path = `/portfolio/${slug}`;
+      return [slug, `${tag(pages[path].html, "robots")}, and ${listed.includes(path) ? "on" : "off"} the sitemap`];
+    }),
+  );
+};
+
+test("a gallery's first photo puts it on the sitemap, and with its last one taken out search engines are asked to skip it", async ({ request }) => {
+  const slugs = ["weddings", "portraiture", "maternity"];
+  const notice = { kind: "portfolioCategory", slug: "maternity" } as const;
+  const asBuilt = await publish(request, {}, [notice]);
+  expect(told(asBuilt, slugs)).toEqual({ weddings: LISTED, portraiture: LISTED, maternity: SKIPPED });
+
+  const [aPhoto] = inStudio("portfolio-portraiture").gallery as Record<string, unknown>[];
+  // Studio can leave an empty film list behind too.
+  const edits = { "portfolio-maternity": { gallery: [aPhoto] }, "portfolio-portraiture": { gallery: [], videos: [] } };
+  const swapped = await publish(request, edits, [notice]);
+  expect(told(swapped, slugs)).toEqual({ weddings: LISTED, portraiture: SKIPPED, maternity: LISTED });
+  // Skipped, it's still on the site, and offers photos and not films.
+  expect(swapped["/portfolio/portraiture"].status).toBe(200);
+  expect(swapped["/portfolio/portraiture"].html).toContain("Ask and I’ll send you photos from a session like yours.");
+  expect(swapped["/portfolio/portraiture"].html).not.toContain("Ask and I’ll send you films");
+  expect(card(swapped["/portfolio"].html, "/portfolio/portraiture")).toContain("Ask for a full gallery");
+});
+
+test("with Studio down search engines are asked to skip no more galleries than before, and to skip one emptied meanwhile once it's back", async ({ request }) => {
+  const slugs = ["weddings", "portraiture", "maternity"];
+  // The galleries' own kind, so it's their read that fails.
+  const notice = { kind: "portfolioCategory", slug: "portraiture" } as const;
+  const before = { weddings: LISTED, portraiture: LISTED, maternity: SKIPPED };
+  expect(told(await publish(request, {}, [notice]), slugs)).toEqual(before);
+
+  // Down for the pages alone, so the notice marks them all and each one fails.
+  await steerStudio({ studioDown: "dropped", studioPagesOnly: true });
+  studioHolds({ "portfolio-portraiture": { gallery: [] } });
+  expect(await notify(request, notice.kind, notice.slug)).toBe(200);
+  expect(told(await settled(request, notice.kind), slugs)).toEqual(before);
+
+  // Down for the notice too, which marks nothing. Waiting once more lets the
+  // last failed try end, as in the test of every page above.
+  await steerStudio({ studioDown: "500", studioPagesOnly: false });
+  expect(await notify(request, notice.kind, notice.slug)).toBe(503);
+  expect(told(await settled(request, notice.kind), slugs)).toEqual(before);
+
+  await steerStudio({ studioDown: "" });
+  expect(await notify(request, notice.kind, notice.slug)).toBe(200);
+  expect(told(await settled(request, notice.kind), slugs)).toEqual({ ...before, portraiture: SKIPPED });
+});
+
+test("with no gallery left in Studio, search engines are asked to skip none of the code's own, though all of them are empty", async ({ request }) => {
+  const none = publicStudio().filter((doc) => doc._type === "portfolioCategory").map((doc) => [doc._id, null]);
+  const pages = await publish(request, Object.fromEntries(none), [{ kind: "portfolioCategory" }]);
+  const slugs = portfoliosFallback.filter(({ hidden }) => !hidden).map(({ slug }) => slug);
+  // Hidden in Studio, and not in the code.
+  expect(slugs).toContain("cultural-milestones");
+  expect(told(pages, slugs)).toEqual(Object.fromEntries(slugs.map((slug) => [slug, LISTED])));
+  expect(pages["/portfolio/weddings"].html).toContain("Ask and I’ll send you photos from a session like yours.");
 });
 
 // ── The journal ──

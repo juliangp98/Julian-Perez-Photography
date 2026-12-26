@@ -1,11 +1,11 @@
-// Opens the site's own pages after a publish in Studio, so the new copies are
-// made and stored while Studio is answering, not when the next visitor comes.
-// Asking for a page marked for a refresh is what refreshes it: the old copy
-// answers, and the new one is made behind it.
+// Opens the site's own pages after a publish, in Studio or of a photo's
+// description in the hub, so the new copies are made and stored right away, not
+// when the next visitor comes. Asking for a page marked for a refresh is what
+// refreshes it: the old copy answers, and the new one is made behind it.
 //
 // One that came straight from its copy, unmarked, was asked for before the
-// notice reached it, and one that failed may have been unlucky, so each of
-// those is opened once more at the end. A page that still can't be opened is
+// mark reached it, and one that failed may have been unlucky, so each of those
+// is opened once more at the end. A page that still can't be opened is
 // refreshed at its next visit as it would have been, so that's only reported.
 
 import { reportHourly } from "./report-rarely";
@@ -44,14 +44,15 @@ async function openEach(origin: string, paths: string[]): Promise<Opened[]> {
   return again;
 }
 
-export async function openPages(origin: string, paths: readonly string[]): Promise<void> {
+// `route` is the one they're opened for, which a failure is reported under.
+export async function openPages(origin: string, paths: readonly string[], route: string): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
   const again = await openEach(origin, [...new Set(paths)]);
   if (!again.length) return;
   for (const { path, failed } of await openEach(origin, again.map((page) => page.path))) {
     if (!failed) continue;
     await reportHourly("A page couldn't be opened after a publish", {
-      tags: { route: "sanity-webhook", stage: "open" },
+      tags: { route, stage: "open" },
       extra: { path },
       cause: failed,
     });

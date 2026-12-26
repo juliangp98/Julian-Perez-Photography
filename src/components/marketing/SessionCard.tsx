@@ -1,4 +1,4 @@
-import Image from "next/image";
+import Image, { type ImageProps } from "next/image";
 import Link from "next/link";
 import { photoGrow } from "@/components/ui/photo-look";
 import type { CardPhoto } from "@/lib/session-cards";
@@ -39,12 +39,16 @@ export default function SessionCard({
   note,
   shape,
   sizes,
+  loading,
+  fetchPriority,
   className,
 }: SessionCardWords & {
   shape: keyof typeof PHOTO;
   // The width the photo is drawn at, for the browser to ask for a file that
-  // size.
+  // size, and how soon it asks. Left out, a photo waits until it's near.
   sizes: string;
+  loading?: ImageProps["loading"];
+  fetchPriority?: ImageProps["fetchPriority"];
   // Its place in the grid, and nothing else.
   className: string;
 }) {
@@ -62,6 +66,8 @@ export default function SessionCard({
             alt=""
             fill
             sizes={sizes}
+            loading={loading}
+            fetchPriority={fetchPriority}
             placeholder={photo.blurDataURL ? "blur" : "empty"}
             blurDataURL={photo.blurDataURL || undefined}
             className={`object-cover ${photoGrow}`}

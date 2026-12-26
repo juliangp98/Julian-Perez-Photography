@@ -128,7 +128,11 @@ test("alt text: Generate all stops at the first refusal and says how far it got,
 
   // A save the store didn't keep, then one it did.
   let kept = false;
-  await page.route("**/api/admin/save-alt", (route) => route.fulfill({ json: { ok: true, saved: kept } }));
+  let sent: unknown;
+  await page.route("**/api/admin/save-alt", (route) => {
+    sent = route.request().postDataJSON();
+    return route.fulfill({ json: { ok: true, saved: kept } });
+  });
   const save = row(1).getByRole("button", { name: "Save", exact: true });
   await save.click();
   await expect(row(1).getByRole("alert")).toHaveText("Couldn't save. Try again.");
@@ -136,6 +140,8 @@ test("alt text: Generate all stops at the first refusal and says how far it got,
   kept = true;
   await save.click();
   await expect(row(1).getByRole("status")).toHaveText("Saved.");
+  // With its gallery, whose page is the one refreshed.
+  expect(sent).toEqual({ slug: "weddings", src: photo(1), alt: "A couple by the lake at dusk" });
   // Words typed after it aren't saved yet.
   await text(1).fill("A couple by the lake");
   await expect(row(1).getByRole("status")).toHaveCount(0);

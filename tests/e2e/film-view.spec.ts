@@ -25,8 +25,8 @@ import type { VideoEntry, VideoSource } from "../../src/lib/types";
 // What a film on the site is, read without Studio, which this suite's site
 // doesn't have: where each entry plays, which films show and in what order,
 // their pictures and words, the viewer's slides, what Studio says about an
-// entry that can't play, and how one, two or three stand on a tablet, since the
-// other suite's gallery always has three. The tiles and the viewer are drawn
+// entry that can't play, and how one to four stand on a tablet, since the other
+// suite's gallery always has three. The tiles and the viewer are drawn
 // with films in them in public/films.spec.ts; wedding-films.spec.ts opens both
 // pages with none.
 
@@ -297,7 +297,7 @@ test("the viewer holds and counts only the films that play in it, so a link betw
   expect(filmSlides(shownFilms([film("link", { source: link() })]))).toEqual([]);
 });
 
-test("on a tablet one film alone, a featured one and the only other after it each take the full row, and two share one", async () => {
+test("on a tablet a featured film has a row to itself, and so has the last when no other is left to share one", async () => {
   const lead = film("lead", { featured: true });
   const galleries: Record<string, VideoEntry[]> = {
     one: [film("a")],
@@ -305,6 +305,9 @@ test("on a tablet one film alone, a featured one and the only other after it eac
     two: [film("a"), film("b")],
     "a featured one and another": [film("a"), lead],
     "a featured one and two more": [film("a"), lead, film("b")],
+    three: [film("a"), film("b"), film("c")],
+    "a featured one and three more": [lead, film("a"), film("b"), film("c")],
+    four: [film("a"), film("b"), film("c"), film("d")],
   };
   const { stdout } = await promisify(execFile)(
     process.execPath,
@@ -325,5 +328,8 @@ test("on a tablet one film alone, a featured one and the only other after it eac
     two: ["half", "half"],
     "a featured one and another": ["row", "row"],
     "a featured one and two more": ["row", "half", "half"],
+    three: ["half", "half", "row"],
+    "a featured one and three more": ["row", "half", "half", "row"],
+    four: ["half", "half", "half", "half"],
   });
 });
