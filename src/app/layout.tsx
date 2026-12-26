@@ -10,6 +10,7 @@ import JsonLd from "@/components/JsonLd";
 import { getMenu, getServiceNames, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { getSharePicture, siteOpenGraph } from "@/lib/page-metadata";
+import { searchedName } from "@/lib/services-data";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 const inter = Inter({
@@ -134,9 +135,9 @@ export default async function RootLayout({
       settings.social.facebook,
       settings.social.youtube,
     ].filter(Boolean),
-    makesOffer: services.map(({ title }) => ({
+    makesOffer: services.map((service) => ({
       "@type": "Offer",
-      itemOffered: { "@type": "Service", name: title },
+      itemOffered: { "@type": "Service", name: searchedName(service) },
     })),
   };
   return (

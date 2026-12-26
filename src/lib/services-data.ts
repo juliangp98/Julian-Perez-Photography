@@ -4,7 +4,7 @@
 // the browser is handed the names it needs by its page.
 
 import type { PortfolioCategory, ServiceCategory } from "./types";
-import { owes } from "./deliveries";
+import { FILM_SERVICE, owes } from "./deliveries";
 import { shownFilms } from "./film-view";
 import { titleCaseSlug } from "./labels";
 import { SITE_URL } from "./site-settings-data";
@@ -1956,4 +1956,11 @@ export function bookingTerms(
 export function serviceTitle(slug?: string): string | undefined {
   if (!slug) return undefined;
   return services.find((s) => s.slug === slug)?.title || titleCaseSlug(slug);
+}
+
+// What search engines are told a service is called: its name on the site, with
+// "Photography" after it, since "Weddings" alone doesn't say what is offered.
+// A name that says so already stays as it is, and so does the films'.
+export function searchedName({ slug, title }: { slug: string; title: string }): string {
+  return slug === FILM_SERVICE || /photo|headshot/i.test(title) ? title : `${title} Photography`;
 }

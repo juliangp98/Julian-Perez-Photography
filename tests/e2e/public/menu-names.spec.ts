@@ -128,7 +128,11 @@ test("a search engine is told of the services on the menu, by Studio's names, an
   await page.goto("/services");
   const [business] = structured(await (await page.request.get("/about")).text()).LocalBusiness;
   const offers = business.makesOffer as { itemOffered: { name: string } }[];
-  expect(offers.map((offer) => offer.itemOffered.name)).toEqual(names(await pageGroups(page, "/services")));
+  // Each by the menu's name, whether or not "Photography" follows it there.
+  const plain = (name: string) => name.replace(/ Photography$/, "");
+  expect(offers.map((offer) => plain(offer.itemOffered.name))).toEqual(
+    names(await pageGroups(page, "/services")).map(plain),
+  );
   const { instagram, facebook } = siteSettingsFallback.social;
   expect(business.sameAs).toEqual([instagram, facebook]);
 });

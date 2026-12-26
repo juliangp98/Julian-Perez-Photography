@@ -26,6 +26,7 @@ import { featuredFilm } from "@/lib/film-view";
 import { renderInline } from "@/lib/inline";
 import { pageMetadata } from "@/lib/page-metadata";
 import { getQuestionnaire } from "@/lib/questionnaires";
+import { searchedName } from "@/lib/services-data";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 import Button from "@/components/ui/Button";
@@ -124,8 +125,8 @@ export default async function ServiceCategoryPage({
   const serviceJsonLd = {
     "@context": "https://schema.org",
     "@type": "Service",
-    name: `${s.title} Photography`,
-    serviceType: `${s.title} Photography`,
+    name: searchedName(s),
+    serviceType: searchedName(s),
     description: s.description,
     url: `${SITE_URL}/services/${s.slug}`,
     provider: {
