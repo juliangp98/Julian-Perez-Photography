@@ -30,11 +30,11 @@ import { postJson } from "@/lib/post-json";
 // session of a booking (`booking`) the partner is every session's, which the
 // partner's confirms say; the Cc list stays this session's own. While the
 // project is a surprise (`partnerLeftOut`), a partner on it shows with a line
-// saying they're left out, and the route refuses a new one and the invite. On
-// a booking that shows them the surprise all the same (`surpriseSeen`), a red
-// line on every session says so instead. What to change when it's no longer
-// one (SURPRISE_OVER) shows under that line, or under the field when a new
-// partner was refused for it.
+// saying they're left out, in place of the one on what a partner gets, and the
+// route refuses a new one and the invite. On a booking that shows them the
+// surprise all the same (`surpriseSeen`), a red line on every session says so
+// instead. What to change when it's no longer one (SURPRISE_OVER) shows under
+// that line, or under the field when a new partner was refused for it.
 
 // `typed` is false for a button that sends nothing anyone typed.
 const postPeople = (body: Record<string, unknown>, { fallback = "Couldn't save. Try again.", typed = true } = {}) =>
@@ -79,7 +79,9 @@ export default function AdminPeople({
   const invite = useRef<{ for: string; key: string } | null>(null);
 
   const showPartnerField = !partnerEmail || editing;
-  const partnerHelp = `Gets your emails from the site and the answers it relays, with ${first}. Can write on the thread, and signs in to the client portal with this address.`;
+  const partnerHelp = partnerLeftOut
+    ? undefined
+    : `Gets your emails from the site and the answers it relays, with ${first}. Can write on the thread, and signs in to the client portal with this address.`;
 
   function say(next: "ok" | "error", text: string) {
     setState(next);
@@ -286,7 +288,7 @@ export default function AdminPeople({
                 {partnerLine}
               </div>
             </div>
-            <p className="mt-1.5 text-sm text-muted">{partnerHelp}</p>
+            {partnerHelp && <p className="mt-1.5 text-sm text-muted">{partnerHelp}</p>}
           </div>
         )}
       </div>

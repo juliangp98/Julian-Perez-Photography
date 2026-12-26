@@ -50,57 +50,39 @@ import type { JournalPostCard } from "@/sanity/types";
 // Site-wide settings
 //
 // Studio holds them; `siteSettingsFallback` (site-settings-data.ts) fills in
-// for each one Studio leaves blank, and is what `scripts/seed-sanity.ts` seeds
-// a new dataset with. Keep its shape in step with `SiteSettings` in ./types.ts
-// and the schema at `sanity/schemas/siteSettings.ts`: a field missing from the
-// query falls back to the code's value without a word.
+// for each one Studio leaves blank but the social links, and is what
+// `scripts/seed-sanity.ts` seeds a new dataset with. Keep its shape in step
+// with `SiteSettings` in ./types.ts and the schema at
+// `sanity/schemas/siteSettings.ts`: a field missing from the query falls back
+// to the code's value without a word.
 // ---------------------------------------------------------------------------
 
-// Per-field merge: remote Sanity values overlay the fallback, but a
-// missing required remote field collapses to the hard-coded default
-// rather than blowing up the page. Nested objects (social, analytics,
-// calls) get their OWN per-key merge so a half-edited doc (editor
-// cleared one of the four call URLs) still renders with the rest
-// intact.
-function mergeWithFallback(remote: SiteSettingsRemote): SiteSettings {
-  // The hero and share photos arrive as raw Sanity assets; resolve each to a
-  // SiteImage (absent/malformed → undefined, so the home page keeps its text
-  // hero, and a shared link falls to the next picture).
-  const { heroImage: heroImageRaw, shareImage: shareImageRaw, ...rest } = remote;
-  const siteName = rest.siteName ?? siteSettingsFallback.siteName;
+// What Studio holds, with the code's value for each box left empty there: one
+// with no value, or with text that says nothing. An object is gone through box
+// by box, so one cleared call link leaves the rest as they are. A list is
+// Studio's whole, even with nothing in it.
+function filled<T>(code: T, studio: unknown): T {
+  if (studio == null || (typeof studio === "string" && !studio.trim())) return code;
+  if (typeof studio !== "object" || Array.isArray(studio)) return studio as T;
+  const codes = (code ?? {}) as Record<string, unknown>;
   return {
-    ...siteSettingsFallback,
-    ...rest,
-    heroImage: toSiteImage(heroImageRaw, siteName) ?? undefined,
-    shareImage: toSiteImage(shareImageRaw, siteName) ?? undefined,
-    social: {
-      ...siteSettingsFallback.social,
-      ...(remote.social ?? {}),
-    },
-    analytics: {
-      ...siteSettingsFallback.analytics,
-      ...(remote.analytics ?? {}),
-    },
-    calls: {
-      ...siteSettingsFallback.calls,
-      ...(remote.calls ?? {}),
-    },
-    // A line left blank in Studio keeps its starting text.
-    paymentInstructions: {
-      ...siteSettingsFallback.paymentInstructions,
-      ...Object.fromEntries(
-        Object.entries(remote.paymentInstructions ?? {}).filter(
-          ([, line]) => typeof line === "string" && line.trim(),
-        ),
-      ),
-    },
-    // An empty box comes back null; src/lib/bundles.ts reads it as empty.
-    bundles: remote.bundles ?? siteSettingsFallback.bundles,
-    // Testimonials are all-or-nothing — if the remote list is present
-    // (even empty), it wins; otherwise fall back. Mixing curated
-    // testimonials with editor-added ones would create provenance
-    // ambiguity.
-    testimonials: remote.testimonials ?? siteSettingsFallback.testimonials,
+    ...codes,
+    ...Object.fromEntries(Object.entries(studio).map(([box, value]) => [box, filled(codes[box], value)])),
+  } as T;
+}
+
+function mergeWithFallback({ heroImage, shareImage, social, ...rest }: SiteSettingsRemote): SiteSettings {
+  const settings = filled(siteSettingsFallback, rest);
+  return {
+    ...settings,
+    // The hero and share photos arrive as raw Sanity assets. One that's absent
+    // or can't be read is undefined, so the home page keeps its text hero, and
+    // a shared link falls to the next picture.
+    heroImage: toSiteImage(heroImage, settings.siteName) ?? undefined,
+    shareImage: toSiteImage(shareImage, settings.siteName) ?? undefined,
+    // The links are Studio's alone: one that's empty was taken off the site.
+    // With all three cleared Studio keeps no `social` at all.
+    social: social ?? {},
   };
 }
 

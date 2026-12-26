@@ -75,7 +75,7 @@ import {
 import { bookingOf, confirmBookingSessions, getBooking } from "@/lib/bookings-store";
 import { listSentEmails } from "@/lib/messages";
 import { questionnaireOutstanding, sentTemplates } from "@/lib/next-step";
-import { getQuestionnaire } from "@/lib/questionnaires";
+import { hasQuestionnaire } from "@/lib/questionnaire-rules";
 import { sessionName, sessionNames } from "@/lib/project-name";
 
 // What the send changed on the project, for the caller to confirm, and what
@@ -241,7 +241,7 @@ export async function applySendEffects(
       date,
       asksQuestionnaire: questionnaireOutstanding(record, {
         today,
-        hasQuestionnaire: !!getQuestionnaire(record.serviceType ?? ""),
+        hasQuestionnaire: hasQuestionnaire(record.serviceType ?? ""),
       }),
     });
     plan = plannedWith(prices.services.find((s) => s.slug === record.serviceType)?.holdDays);

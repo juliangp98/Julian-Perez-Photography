@@ -150,6 +150,7 @@ export const siteSettings = defineType({
       name: "paymentPreferences",
       type: "text",
       rows: 2,
+      description: "How you take payment, in a line or two on the Book page. A blank box keeps the site's own line.",
     }),
     defineField({
       name: "paymentInstructions",
@@ -215,14 +216,21 @@ export const siteSettings = defineType({
     defineField({
       name: "analytics",
       type: "object",
-      fields: [defineField({ name: "ga4Id", type: "string" })],
+      fields: [
+        defineField({
+          name: "ga4Id",
+          type: "string",
+          description:
+            "The Google Analytics ID. A blank box keeps the site's own, so clearing it doesn't turn Google Analytics off.",
+        }),
+      ],
     }),
     defineField({
       name: "googleProfileUrl",
       title: "Google Business Profile public link",
       type: "url",
       description:
-        "Used as the 'see all reviews' attribution link under the testimonials grid when the Places API isn't reachable.",
+        "Used as the 'see all reviews' attribution link under the testimonials grid when the Places API isn't reachable. A blank box keeps the site's own link.",
     }),
     defineField({
       name: "testimonials",

@@ -69,7 +69,7 @@ import { bundleOffer, canStartBundle, type BundleOffer } from "@/lib/bundle-star
 import { bundleFits, bundleNamed, givesAwaySurprise, isOwnPackage } from "@/lib/bundles";
 import { buildAnswerGroups } from "@/lib/questionnaire-digest";
 import { apartLines, detailsApart } from "@/lib/details-apart";
-import { getQuestionnaire } from "@/lib/questionnaires";
+import { hasQuestionnaire } from "@/lib/questionnaire-rules";
 import { emailTokens } from "@/lib/email/email-tokens";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { paperLinks } from "@/lib/email/money-tokens";
@@ -220,7 +220,7 @@ export default async function AdminProjectDetailPage({
   // date, and says which other session's it clears, and the booking welcome
   // says which sessions move with this one.
   const today = studioToday();
-  const hasQuestionnaire = !!record?.serviceType && !!getQuestionnaire(record.serviceType);
+  const hasForm = !!record?.serviceType && hasQuestionnaire(record.serviceType);
   // Studio couldn't be read, so any price below is the code's: said where one
   // is shown to be sent, and none is offered to copy.
   const oldPrices = !!(await getPrices()).unread;
@@ -229,7 +229,7 @@ export default async function AdminProjectDetailPage({
   const service = record && catalogService && pricesFor(catalogService, record.createdAt);
   const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
   const emailed = emailedDeliveries(ownSent);
-  const asksQuestionnaire = !!record && questionnaireOutstanding(record, { today, hasQuestionnaire });
+  const asksQuestionnaire = !!record && questionnaireOutstanding(record, { today, hasQuestionnaire: hasForm });
   const sendPlans: Record<string, SendEffectsPlan> = record
     ? Object.fromEntries(
         EMAIL_TEMPLATES.map((t) => [
@@ -403,7 +403,7 @@ export default async function AdminProjectDetailPage({
   // beside the reminder. With no service chosen, there may yet be one.
   const reminderNote = record?.questionnaireSnapshot?.trim()
     ? "Their answers are already in."
-    : record?.serviceType && !hasQuestionnaire
+    : record?.serviceType && !hasForm
       ? "This service has no questionnaire."
       : undefined;
   const currentSubject = thread ? threadSubject(thread.rows, thread.rowPeople) : undefined;
@@ -464,7 +464,7 @@ export default async function AdminProjectDetailPage({
         {
           today,
           sent,
-          questionnaire: hasQuestionnaire,
+          questionnaire: hasForm,
           turnaroundDays: service?.turnaroundDays,
           date,
           prep: prepEmailFor(standing, view),
@@ -783,7 +783,7 @@ export default async function AdminProjectDetailPage({
               record={record}
               ai={ai}
               sent={sent}
-              questionnaire={hasQuestionnaire}
+              questionnaire={hasForm}
               holdUntil={runningHold?.until}
               triage={{ saved: savedTriage, current: triageCurrent }}
               brief={{ saved: savedBrief, current: briefCurrent }}

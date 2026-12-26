@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import * as Sentry from "@sentry/nextjs";
 import { parseFiles, type Field } from "@/lib/questionnaire-rules";
 import { UPLOAD_KINDS, UPLOAD_ROUTE, questionnaireUploadPath, safeName } from "@/lib/uploads";
 import Button, { FILE_BUTTON } from "@/components/ui/Button";
@@ -91,6 +92,7 @@ export default function FileField({
       setMessage(parts.length > 0 ? parts.join(" ") : null);
     } catch (err) {
       console.error("[questionnaire] file upload failed:", err);
+      Sentry.captureException(err, { level: "warning", tags: { boundary: "uploader" } });
       setMessage(
         "The uploader couldn't load. Please refresh and try again, or attach files to the confirmation email once it arrives.",
       );

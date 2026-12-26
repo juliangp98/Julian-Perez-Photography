@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import * as Sentry from "@sentry/nextjs";
 import FormStatus from "@/components/ui/FormStatus";
 import { useOnDemand } from "@/components/ui/use-on-demand";
@@ -34,6 +34,9 @@ function calendarSize(value: string) {
   const weeks = Math.ceil((first.getDay() + last.getDate()) / 7);
   return { width: 7 * 44, height: `calc(5rem + ${weeks * 44}px)` };
 }
+
+// What's left between the open calendar and the screen's right edge, in pixels.
+const EDGE = 8;
 
 // Whether a date box holds text that isn't a date yet. A DateField reads as
 // empty until it is one, so without this a slip while typing would send no
@@ -114,19 +117,39 @@ export default function DateField({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  // Dismiss the popover on outside click or Escape.
+  // The calendar opens in line with its box, or further left where it would run
+  // past the screen's edge. A screen with no room to spare has it in the middle.
+  useLayoutEffect(() => {
+    if (!open) return;
+    function place() {
+      const [root, popover] = [rootRef.current, popoverRef.current];
+      if (!root || !popover) return;
+      const { left } = root.getBoundingClientRect();
+      const room = document.documentElement.clientWidth - popover.offsetWidth;
+      popover.style.left = `${Math.min(left, Math.max(room - EDGE, room / 2)) - left}px`;
+    }
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
+
+  // Dismiss the popover on Escape, and on a press or the focus landing outside
+  // it. Focus that goes nowhere shuts nothing: Safari gives a pressed button
+  // none.
   useEffect(() => {
     if (!open) return;
-    function onDown(e: MouseEvent) {
+    function onElsewhere(e: Event) {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) shut();
     }
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") shut();
     }
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("mousedown", onElsewhere);
+    document.addEventListener("focusin", onElsewhere);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("mousedown", onElsewhere);
+      document.removeEventListener("focusin", onElsewhere);
       document.removeEventListener("keydown", onKey);
     };
   }, [open, shut]);
@@ -208,7 +231,7 @@ export default function DateField({
           <div
             ref={popoverRef}
             id={calendarId}
-            className="fade-in absolute left-0 z-30 mt-2 rounded-lg border border-accent bg-white p-2 text-base shadow-xl sm:p-3"
+            className="fade-in absolute left-0 z-30 mt-2 w-max rounded-lg border border-accent bg-white p-1 text-base shadow-xl min-[22rem]:p-2 sm:p-3"
           >
             {Calendar ? <Calendar value={value} onPick={pick} /> : <div style={calendarSize(value)} />}
           </div>

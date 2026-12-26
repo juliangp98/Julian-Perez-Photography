@@ -1845,10 +1845,12 @@ export type FormOutcome = "applied" | "filled" | "held" | "already";
 // (`otherWaiting`), left as it came too. The plan PDF these came with, when no
 // project lists or holds it, because one is there already or it couldn't be
 // listed (`unlistedPdf`, for the caller to delete). On a booking's session,
-// the booking (`booking`); when the answers went to another of its sessions
-// than the one they landed on, the project is that session, `others` are
-// worked out again from it, and a hold there names it (`session`, by its name
-// in the booking). Answers that were there already always name their session.
+// the booking (`booking`), and that whoever sent them may be the person a
+// surprise is for, who isn't told of it (`mayTell`, from applyTrusted); when
+// the answers went to another of its sessions than the one they landed on, the
+// project is that session, `others` are worked out again from it, and a hold
+// there names it (`session`, by its name in the booking). Answers that were
+// there already always name their session.
 export type QuestionnaireCapture = {
   id: string;
   outcome: FormOutcome;
@@ -1868,6 +1870,7 @@ export type QuestionnaireCapture = {
   tellsSurprise?: true;
   unlistedPdf?: string;
   booking?: { id: string; label: string };
+  mayTell?: true;
   session?: { id: string; name: string };
 };
 
@@ -2200,7 +2203,10 @@ type Join = {
 // never written, nor is a date over its one day, booked or not, and the answers
 // it had are read by its own package, so none goes with the one they picked. A
 // session's package is told apart from what the session really is, since a
-// booking's own names the whole bundle.
+// booking's own names the whole bundle. Its short form opens with a guest count
+// only when another form's thank-you carried one there, and that one isn't among
+// the visitor's changes. Where the answers had none it's saved with them, so it
+// fills a blank one on the project too, and never replaces one.
 function joinAnswers(
   row: JoinRow,
   a: AnswersIn,
@@ -2225,15 +2231,18 @@ function joinAnswers(
   let merged = mergeAnswers(form, stored, sent, known);
   const asked = merged.read;
   const partnerSubmit = partnerSubmitOf(row, a.email);
+  const { keepsBooked, keepsSurprise } = opts;
+  const carried = keepsSurprise && isBlank(row.guest_count) && isBlankAnswer(stored.guestCount) ? ["guestCount"] : [];
   // One the merge left out, since another answer hides its question, says
   // nothing of the project.
-  const syncedFrom = ({ counted, saved }: Merged) =>
-    syncedAnswers(a.answersJson, row, partnerSubmit, {
+  const syncedFrom = ({ counted, saved }: Merged) => {
+    const says = [...counted, ...carried];
+    return syncedAnswers(a.answersJson, row, partnerSubmit, {
       booking: opts.booking,
-      counted: had ? counted.filter((id) => Object.hasOwn(saved, id)) : counted,
+      counted: had ? says.filter((id) => Object.hasOwn(saved, id)) : says,
     });
+  };
   let synced = syncedFrom(merged);
-  const { keepsBooked, keepsSurprise } = opts;
   const own = {
     eventDate: row.event_date,
     package: keepsSurprise && opts.booking ? opts.packageName : row.package,
@@ -2556,6 +2565,7 @@ async function applyTrusted(
       | "kept"
       | "dateSet"
       | "unlistedPdf"
+      | "mayTell"
     >
 > {
   const { sent, checks, answers: a } = coming;
@@ -2649,6 +2659,7 @@ async function applyTrusted(
       ...(kept.length ? { kept } : {}),
       ...(join.dateSet && !stale ? { dateSet: join.dateSet } : {}),
       ...(pdf && !listed ? { unlistedPdf: pdf.url } : {}),
+      ...(mayTell ? { mayTell } : {}),
     };
   }
   throw new Error("The project kept changing while the answers were saved.");

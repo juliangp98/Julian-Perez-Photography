@@ -31,10 +31,16 @@ import { useOnDemand, type Load } from "@/components/ui/use-on-demand";
 export type ViewerProps = {
   // What a screen reader calls it.
   name: string;
+  // Whether a press beside what it shows shuts it.
+  pressShuts: boolean;
   // As it begins to fade, and once it has.
   onLeaving: () => void;
   onShut: () => void;
 };
+
+// How long after the press that opens it a press on the ground does nothing: a
+// double click's second lands there, and would shut what the first opened.
+const DOUBLE_CLICK_MS = 600;
 
 const DIDNT_OPEN = "That didn't open. Reload the page and try again.";
 
@@ -44,6 +50,7 @@ export function useViewer<P extends object>(load: Load<P & ViewerProps>, { name,
   const { Part: Viewer, bring, ask: askAhead } = useOnDemand(load);
   const [opened, setOpened] = useState<{ props: P; tile: HTMLElement; press: number; leaving: boolean } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [pressShuts, setPressShuts] = useState(false);
   // Counts the presses and the shuts, so what was asked for by a press that's
   // over changes nothing.
   const presses = useRef(0);
@@ -68,6 +75,7 @@ export function useViewer<P extends object>(load: Load<P & ViewerProps>, { name,
   const open = (props: P, tile: HTMLElement) => {
     const press = ++presses.current;
     setFailed(false);
+    setPressShuts(false);
     setOpened({ props, tile, press, leaving: false });
     bring().catch((err) => {
       if (presses.current !== press) return;
@@ -83,6 +91,12 @@ export function useViewer<P extends object>(load: Load<P & ViewerProps>, { name,
   useLayoutEffect(() => {
     if (press !== undefined) (failed ? close.current : ground.current)?.focus({ preventScroll: true });
   }, [press, arrived, failed]);
+
+  useEffect(() => {
+    if (press === undefined) return;
+    const timer = setTimeout(() => setPressShuts(true), DOUBLE_CLICK_MS);
+    return () => clearTimeout(timer);
+  }, [press]);
 
   if (!opened) return { ask, open, viewer: null };
 
@@ -137,6 +151,7 @@ export function useViewer<P extends object>(load: Load<P & ViewerProps>, { name,
           // one's end doesn't shut it.
           key: opened.press,
           name,
+          pressShuts,
           onLeaving: () => {
             setOpened({ ...opened, leaving: true });
             giveBack();

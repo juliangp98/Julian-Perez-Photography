@@ -77,7 +77,7 @@ function Answer({
 }) {
   return (
     <div>
-      <label htmlFor={id} className="block text-sm">
+      <label htmlFor={id} className={labelClass}>
         {label}
       </label>
       <textarea
@@ -87,7 +87,7 @@ function Answer({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
-        className={`${inputClass} mt-1.5 text-sm`}
+        className={`${inputClass} text-sm`}
       />
     </div>
   );

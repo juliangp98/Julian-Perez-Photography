@@ -76,7 +76,7 @@ export default async function InquirePage({
             Reach me directly at{" "}
             <a
               href={`mailto:${settings.contactEmail}`}
-              className="underline underline-offset-4"
+              className="underline underline-offset-4 wrap-break-word"
             >
               {settings.contactEmail}
             </a>

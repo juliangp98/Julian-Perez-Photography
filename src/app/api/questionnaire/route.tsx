@@ -52,7 +52,8 @@
 // set's answer reads as one without the link, trusted or not
 // (attachQuestionnaire). A trusted submit there links the booking's other
 // services' sessions instead of the bundle siblings, and says so
-// (`booking`). A booking's session's keyed form leaves out the package and
+// (`booking`), but not to someone who may be a surprise's partner
+// (`mayTell`). A booking's session's keyed form leaves out the package and
 // "Related sessions", and its submit is checked without them, with the
 // session's real package deciding the sections (checkedAsBookingForm,
 // bookingFormAnswers).
@@ -347,9 +348,11 @@ export const POST = defineRoute({
     const datePromise = formDateLine(projectId, capture?.dateSet, replyPromise, "questionnaire");
     // The keyed links for the thank-you, read while the emails go: on a
     // booking's session, its booking's other services' sessions; elsewhere,
-    // the bundle siblings the trusting address has open. Never throws.
+    // the bundle siblings the trusting address has open. Whoever may be the
+    // person a surprise is for gets a one-off's, so nothing in the answer says
+    // it's in a booking, which their short form doesn't either. Never throws.
     const sentBy = { email: capture?.trusted?.email ?? "", sessionEmail: trust.sessionEmail };
-    const onBooking = capture?.trusted && capture.booking ? capture.booking : undefined;
+    const onBooking = capture?.trusted && !capture.mayTell ? capture.booking : undefined;
     const siblingsPromise: Promise<SiblingLinks> = !capture?.trusted
       ? Promise.resolve({})
       : onBooking

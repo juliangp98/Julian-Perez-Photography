@@ -56,6 +56,7 @@ import {
   type Answers,
   type KeptOpen,
 } from "@/lib/questionnaire-merge";
+import { hasQuestionnaire } from "@/lib/questionnaire-rules";
 import { getQuestionnaire, type Questionnaire } from "@/lib/questionnaires";
 import { secretMatches } from "@/lib/secret-match";
 
@@ -150,7 +151,7 @@ export async function keyedBookingSessions(
     const owned = same.filter((s) => [s.email, s.partnerEmail].some((a) => !!a && normalizeEmail(a) === email));
     const today = studioToday();
     const services = new Set(owned.map((s) => s.serviceType).filter((s): s is string => !!s && s !== input.service));
-    const found = [...services].filter((s) => !!getQuestionnaire(s)).flatMap((service) => {
+    const found = [...services].filter(hasQuestionnaire).flatMap((service) => {
       const target = answerTarget(owned, service, today);
       return target ? [{ service, project: target.id, client: target.email }] : [];
     });

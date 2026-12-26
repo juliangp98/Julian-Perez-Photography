@@ -217,7 +217,9 @@ export type Merged = {
   // first time isn't a change.
   changes: AnswerChange[];
   // The posted answers that count as the visitor's own word, which alone
-  // reach the project's date, package, partner's name and guest count.
+  // reach the project's date, package, partner's name and guest count, but for
+  // a guest count carried onto a surprise's short form (joinAnswers in
+  // clients.ts).
   counted: string[];
   // The questions these answers settled, whatever was there before: each one
   // answered anew, cleared or hidden. Not one whose files or ticks were only

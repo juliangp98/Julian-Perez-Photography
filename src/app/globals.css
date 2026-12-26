@@ -15,6 +15,10 @@
   /* The ground of a button that sends or pays. */
   --send: #3a342d;
   --danger: #b91c1c;
+  /* How tall the chat stands on a phone (ConciergeWidget): a little over half
+     the screen, and on a small one more, for its conversation, as far as leaves
+     room for a field between it and the header. */
+  --chat-panel: clamp(55dvh, 20rem, calc(100dvh - 14rem));
 }
 
 @theme inline {
@@ -95,10 +99,10 @@ p.is-editor-empty:first-child::before {
 
 /* With the chat open on a phone, a field scrolled to (a form's first error, the
    next box) stops between the header and the panel, never behind either. The
-   sizes are ConciergeWidget's. */
+   5.5rem is where ConciergeWidget stands the panel. */
 @media (max-width: 639px) {
   html:has([data-chat-panel]) {
-    scroll-padding: 4rem 0 calc(55dvh + 5.5rem);
+    scroll-padding: 4rem 0 calc(var(--chat-panel) + 5.5rem);
   }
 }
 

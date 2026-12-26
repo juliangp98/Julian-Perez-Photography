@@ -200,7 +200,8 @@ const SITE_SETTINGS_ID = "siteSettings";
 // `SiteSettings` TS type in src/lib/types.ts 1:1. If the two ever drift
 // the consumer code at `getSiteSettings()` (src/lib/content.ts) will
 // catch it via `mergeWithFallback` — remote fields overlay the fallback
-// object per-key, so missing fields collapse to the hard-coded defaults.
+// object per-key, so missing fields collapse to the hard-coded defaults, all
+// but `social`: a link that isn't here is one taken off the site.
 // `bundles` comes back whole, as Studio saves it (`BundleSettings` in
 // src/lib/bundles.ts), so the bundles aren't listed a second time here.
 const SITE_SETTINGS_FIELDS = `

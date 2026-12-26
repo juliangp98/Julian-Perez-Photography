@@ -10,8 +10,10 @@ import type { Package, PortfolioCategory, ServiceCategory, SiteImage } from "./t
 // ── Where a price starts ──
 
 // A note that says the price is one of several bought together, so nobody pays
-// it alone: "minimum 5 people", "at least 4", "5 or more", "10+ people".
-const MINIMUM = /\bminimum\b|\bat least\b|\bor more\b|\b\d+\+/i;
+// it alone: "minimum 5 people", "at least 4", "5 or more", "10+ people". A count
+// of the photos that come back ("20+ fully edited photos") isn't one, and one of
+// the people in them ("10+ people per photo") is.
+const MINIMUM = /\bminimum\b|(?:\bat least\b|\bor more\b|\b\d+\+)(?!(?:\s+(?!people\b|per\b)[\w-]+){0,3}\s+(?:photo|image|picture)s?\b)/i;
 
 // The one amount a package costs by itself, in cents. Undefined for a quote, a
 // price added to another package ("+$2,400 added to your photo package"), a
