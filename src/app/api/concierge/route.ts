@@ -45,7 +45,7 @@ const schema = z.object({
 const MAX_TURNS = 8;
 
 const FALLBACK_REPLY =
-  "I can't chat live just now, but I'm happy to point you in the right direction: browse common questions on the FAQ page, or send a note through the inquiry form and Julian will get back to you personally.";
+  "I can't chat live just now, but I'm happy to point you in the right direction: look through the Common questions page, or send a note through the inquiry form and Julian will get back to you personally.";
 
 function buildSystemPrompt(studioName: string, context: string): string {
   return [

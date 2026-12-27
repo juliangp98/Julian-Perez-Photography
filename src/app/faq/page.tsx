@@ -9,6 +9,7 @@ import { pageMetadata } from "@/lib/page-metadata";
 import ClosingBlock from "@/components/marketing/ClosingBlock";
 import FaqBrowser from "@/components/marketing/FaqBrowser";
 import ConciergeChat from "@/components/marketing/ConciergeChat";
+import { CHAT_ON_PAGE } from "@/components/marketing/chat-place";
 import PageHeader from "@/components/ui/PageHeader";
 import { pageBox, sectionGap } from "@/components/ui/page-spacing";
 
@@ -67,14 +68,16 @@ export default async function FaqPage() {
         </div>
 
         {ai && (
-          <aside className="mt-12 lg:mt-0 lg:sticky lg:top-24">
-            <h2 className="font-serif text-2xl">Still have a question?</h2>
-            <p className="mt-1 mb-4 text-sm text-muted">
-              Ask the studio assistant. It can help with services, pricing, and
-              booking.
-            </p>
-            <div className="rounded-2xl border border-border bg-background overflow-hidden">
-              <ConciergeChat variant="docked" inquireHref="/inquire" />
+          <aside className="mt-12 print:hidden lg:mt-0 lg:sticky lg:top-24">
+            <h2
+              id={CHAT_ON_PAGE}
+              tabIndex={-1}
+              className="scroll-mt-24 font-serif text-2xl"
+            >
+              Still have a question?
+            </h2>
+            <div className="mt-4 overflow-hidden rounded-[14px] border border-border bg-white">
+              <ConciergeChat variant="docked" />
             </div>
           </aside>
         )}

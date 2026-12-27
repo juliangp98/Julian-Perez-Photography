@@ -107,6 +107,7 @@ export default async function RootLayout({
     getServiceNames(),
     journalHasPost(),
   ]);
+  const assistant = aiEnabled();
   const ga4 = settings.analytics.ga4Id;
   const jsonLd = {
     "@context": "https://schema.org",
@@ -148,17 +149,12 @@ export default async function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <JsonLd data={jsonLd} />
-        <Nav siteName={settings.siteName} services={menu.services} portfolios={menu.portfolios} />
+        <Nav siteName={settings.siteName} services={menu.services} portfolios={menu.portfolios} assistant={assistant} />
         <main className="flex-1">{children}</main>
         <HideOnStudio>
           <Footer settings={settings} journal={journal} />
         </HideOnStudio>
-        {/* Public booking concierge — only when AI is configured. The widget
-            self-suppresses on /faq (chat is docked there) and on app chrome
-            (studio/admin/portal). */}
-        {aiEnabled() && (
-          <ConciergeWidget inquireHref="/inquire" faqHref="/faq" />
-        )}
+        <ConciergeWidget assistant={assistant} />
         {/* GA4, Vercel Analytics and Speed Insights, on the pages analytics
             may count (src/lib/recording.ts). GA4 loads only with an id. */}
         <SiteAnalytics ga4Id={ga4} />
