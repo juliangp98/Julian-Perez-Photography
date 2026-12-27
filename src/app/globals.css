@@ -287,6 +287,21 @@ p.is-editor-empty:first-child::before {
   }
 }
 
+/* A dropdown's arrow (ui/fields/Select), beside the box's own edge and ground.
+   Safari on a Mac draws a dropdown at a height of its own, whatever it's given,
+   for as long as the browser's look is on. That look comes back for a visitor
+   with forced colors, who would lose the arrow. */
+@utility select-look {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%235c5a55' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5l5 5 5-5'/%3E%3C/svg%3E");
+  background-position: right 0.875rem center;
+  background-repeat: no-repeat;
+  @media (forced-colors: active) {
+    appearance: auto;
+    background-image: none;
+  }
+}
+
 /* A menu, a list or a dialog fades in as it opens, and so does the dark behind
    a dialog. It says nothing about shutting: most are taken out of the page at
    once, and one that fades out adds `opacity-0` while it goes. A browser that

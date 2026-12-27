@@ -27,41 +27,38 @@ import {
   type PortableTextTypeComponentProps,
 } from "@portabletext/react";
 import SafeImage from "@/components/ui/SafeImage";
+import { croppedSize } from "@/lib/photo-crop";
 import { urlFor } from "@/sanity/image";
 import type { SanityImageAsset } from "@/sanity/types";
 
 // Sanity stores inline images as a block of `_type: "image"` and the
 // GROQ query projects them with `asset->{ url, metadata { lqip, dimensions } }`.
 // Type narrows what the serializer receives.
-type InlineImageValue = SanityImageAsset & { _type: "image" };
+type InlineImageValue = SanityImageAsset & { _type: "image"; caption?: string };
 
 function InlineImage({ value }: PortableTextTypeComponentProps<InlineImageValue>) {
   const asset = value.asset;
   if (!asset?.url) return null;
-  const dims = asset.metadata?.dimensions;
-  // Fallback square if Sanity ever returns an image without metadata (rare
-  // but possible for legacy assets). 1600×1600 is visually reasonable and
-  // Next/Image will scale down to the rendered size.
-  const width = dims?.width ?? 1600;
-  const height = dims?.height ?? 1600;
+  // The shape Studio's crop leaves, so the page doesn't move as the photo comes
+  // in. A square if Sanity ever returns one without its size (rare but possible
+  // for legacy assets).
+  const { width, height } = croppedSize(asset.metadata?.dimensions ?? { width: 1600, height: 1600 }, value.crop);
   const src = urlFor(value).width(1600).fit("max").auto("format").url();
+  // Its description (alt) is for a screen reader and never shown.
+  const caption = value.caption?.trim();
   return (
-    <figure className="my-8">
+    <figure className="my-8 sm:my-10">
       <SafeImage
         src={src}
         alt={value.alt ?? ""}
         width={width}
         height={height}
-        sizes="(min-width: 768px) 768px, 100vw"
+        sizes="(min-width: 728px) 680px, 100vw"
         placeholder={asset.metadata?.lqip ? "blur" : "empty"}
         blurDataURL={asset.metadata?.lqip}
-        className="w-full h-auto rounded-lg"
+        className="w-full h-auto rounded-md"
       />
-      {value.alt && (
-        <figcaption className="mt-3 text-sm text-muted text-center">
-          {value.alt}
-        </figcaption>
-      )}
+      {caption && <figcaption className="mt-3 text-[15px] text-muted">{caption}</figcaption>}
     </figure>
   );
 }
@@ -101,7 +98,7 @@ function ExternalLink({
 const ListItem: PortableTextListItemComponent = ({ children, value }) => {
   const held = value?.children ?? [];
   const onlyAList = held.length === 1 && (held[0]._type as string) === "@list";
-  return <li className={onlyAList ? "list-none" : "leading-relaxed"}>{children}</li>;
+  return <li className={onlyAList ? "list-none" : undefined}>{children}</li>;
 };
 
 const components: PortableTextComponents = {
@@ -111,18 +108,18 @@ const components: PortableTextComponents = {
   block: {
     // Body copy (h1 reserved for page title — never render h1 inside post body).
     h2: ({ children }) => (
-      <h2 className="font-serif text-3xl md:text-4xl mt-10 mb-4">{children}</h2>
+      <h2 className="font-serif text-[28px] leading-tight sm:text-[34px] mt-10 mb-4">{children}</h2>
     ),
     h3: ({ children }) => (
-      <h3 className="font-serif text-2xl mt-8 mb-3">{children}</h3>
+      <h3 className="font-serif text-2xl leading-tight mt-8 mb-3">{children}</h3>
     ),
     blockquote: ({ children }) => (
-      <blockquote className="my-6 pl-5 border-l-2 border-accent italic text-muted">
+      <blockquote className="my-8 pl-5 border-l-2 border-accent italic text-muted">
         {children}
       </blockquote>
     ),
     normal: ({ children }) => (
-      <p className="my-4 leading-relaxed text-base md:text-lg">{children}</p>
+      <p className="my-6">{children}</p>
     ),
   },
   marks: {
@@ -132,10 +129,10 @@ const components: PortableTextComponents = {
   },
   list: {
     bullet: ({ children }) => (
-      <ul className="my-4 pl-6 list-disc space-y-2">{children}</ul>
+      <ul className="my-6 pl-6 list-disc space-y-2">{children}</ul>
     ),
     number: ({ children }) => (
-      <ol className="my-4 pl-6 list-decimal space-y-2">{children}</ol>
+      <ol className="my-6 pl-6 list-decimal space-y-2">{children}</ol>
     ),
   },
   listItem: {

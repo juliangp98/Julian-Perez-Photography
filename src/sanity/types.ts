@@ -39,13 +39,15 @@ export type JournalPostCard = {
   excerpt: string;
   tags?: string[];
   featured?: boolean;
-  coverImage: SanityImageAsset;
+  // Studio asks for one before it publishes, but a post made any other way can
+  // be without.
+  coverImage?: SanityImageAsset | null;
 };
 
 // Full post — card fields + the portable-text body (which can itself contain
 // images, rendered via the custom serializer in src/components/PortableText.tsx).
 export type JournalPost = JournalPostCard & {
-  // Sanity's inline images get transformed to `{ _type: "image", asset: {...}, alt, ... }`
+  // Sanity's inline images get transformed to `{ _type: "image", asset: {...}, alt, caption, ... }`
   // alongside regular block content; PortableText's types call this union
   // PortableTextBlock when typed loosely.
   body: (PortableTextBlock | SanityImageAsset)[];

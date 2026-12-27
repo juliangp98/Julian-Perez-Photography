@@ -301,7 +301,7 @@ export default function InquiryForm({
 
   if (status === "success") {
     return (
-      <div className="p-10 border border-accent rounded-lg bg-white">
+      <div className="rounded-lg border border-accent bg-white p-6 sm:p-10">
         <ThankYouHeading />
         <p className="mt-3 text-muted">
           Your inquiry is in my inbox. I&rsquo;ll reply {REPLY_WITHIN}, often
@@ -343,7 +343,14 @@ export default function InquiryForm({
   }
 
   return (
-    <form ref={formRef} onSubmit={onSubmit} className="grid gap-5" noValidate>
+    <form
+      ref={formRef}
+      onSubmit={onSubmit}
+      // A white card where there's room for one. A phone's boxes take the page's
+      // whole width instead.
+      className="grid gap-5 sm:rounded-lg sm:border sm:border-border sm:bg-white sm:p-8 lg:p-10"
+      noValidate
+    >
       {/* Honeypot — read from the DOM on submit, never via React state. */}
       <input
         type="text"
@@ -494,16 +501,15 @@ export default function InquiryForm({
 
       <SendLines error={errorMsg} sending={status === "submitting"} failed={failed} />
 
-      <div>
-        <Button
-          type="submit"
-          variant="send"
-          loading={status === "submitting"}
-          loadingLabel="Sending…"
-        >
-          Send inquiry
-        </Button>
-      </div>
+      <Button
+        type="submit"
+        variant="send"
+        loading={status === "submitting"}
+        loadingLabel="Sending…"
+        className="sm:justify-self-start"
+      >
+        Send to Julian
+      </Button>
     </form>
   );
 }

@@ -71,8 +71,14 @@ export const journalPost = defineType({
               name: "alt",
               type: "string",
               title: "Alt text (optional)",
+              description: "Describes the photo for screen readers. It isn't shown.",
             },
-            { name: "caption", type: "string", title: "Caption (optional)" },
+            {
+              name: "caption",
+              type: "string",
+              title: "Caption (optional)",
+              description: "Shown under the photo.",
+            },
           ],
         },
       ],
@@ -84,13 +90,13 @@ export const journalPost = defineType({
       of: [{ type: "string" }],
       options: { layout: "tags" },
       description:
-        "Loose keywords (e.g. weddings, DMV, behind-the-scenes). Displayed on posts.",
+        "Loose keywords (e.g. weddings, DMV, behind-the-scenes), for search engines. They aren't shown on the site.",
     }),
     defineField({
       name: "featured",
       type: "boolean",
       initialValue: false,
-      description: "Reserved for home-page surfacing.",
+      description: "Shows this post on the home page, under Latest story. With several on, the newest shows.",
     }),
   ],
   orderings: [

@@ -82,7 +82,7 @@ After saving, publish any doc in Studio and check the "Attempts" tab on the webh
 - `categoryUmbrella.ts` — locked-set; 4 code-controlled umbrella groupings
 - `serviceCategory.ts` — services & pricing pages (includes `pkg`, `addOn` and `guide` inline object types)
 - `portfolioCategory.ts` — portfolios: metadata, photos, cover and films; Lightroom imports stay in `/public`
-- `aboutPage.ts` — singleton; heading + bio paragraphs + optional headshot path for `/about`
+- `aboutPage.ts` — singleton; heading, bio paragraphs and an optional portrait for `/about`
 - `wording.ts` — the writing warnings every document type above sets, and the boxes they leave alone
 
 See each file for exact field definitions and the design decisions behind field-shape choices.

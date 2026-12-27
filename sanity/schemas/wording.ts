@@ -35,7 +35,6 @@ export const LEFT_ALONE = new Set([
   "siteSettings.testimonials",
   // Paths of files in /public.
   "aboutPage.headshot",
-  "aboutPage.images",
   "serviceCategory.heroImage",
   "portfolioCategory.coverImage",
   "portfolioCategory.videos.thumbnail",

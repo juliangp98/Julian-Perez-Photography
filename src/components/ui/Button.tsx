@@ -13,6 +13,8 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 //   delete   a press that removes something for good: a red outline
 //   choice   one of several to pick or switch (a filter, a toggle, a starter
 //            question), and an icon on its own: filled while it's on
+//   filter   one of a row of words a list is narrowed by: a bronze line under
+//            the one that's on, as under an open tab
 //   dark     words on the dark ground of an open photo or film: its Close, and
 //            a link under a film
 //
@@ -28,12 +30,12 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 // With `href` it's a link (an anchor in a new tab when `external`) and takes
 // an anchor's props; without, a <button> that takes a button's, plus `loading`,
 // which disables it and swaps in `loadingLabel`, and `pressed`, which makes a
-// `choice` a toggle (`aria-pressed`). Left undefined, a button is no toggle and
+// `choice` or a `filter` a toggle (`aria-pressed`). Left undefined, a button is no toggle and
 // carries no `aria-pressed`. `ground` puts the page's color behind an outline
 // that floats over the page, and `ground="half"` half of it, for the menu's own
 // over Home's photo.
 
-export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "dark";
+export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "filter" | "dark";
 export type ButtonSize = "md" | "sm" | "icon" | "round" | "tool" | "inline";
 
 const SHARED = "transition duration-250 disabled:pointer-events-none disabled:opacity-50";
@@ -69,6 +71,8 @@ const LOOKS: Record<ButtonVariant, string> = {
   text: "text-muted underline decoration-rule underline-offset-4 hover:text-foreground",
   delete: "border border-danger text-center text-danger hover:bg-danger hover:text-white",
   choice: `border border-rule text-left text-foreground hover:border-accent ${ON}`,
+  filter:
+    "border-b-2 border-transparent text-muted hover:text-foreground aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-foreground",
   dark: "min-w-11 justify-center font-medium text-background hover:text-rule",
 };
 
@@ -79,7 +83,7 @@ const HALF_GROUND = "not-hover:bg-background/50";
 // The look alone, for a link that isn't a plain one (ComposeLink, the message
 // filters).
 export function buttonClass(variant: ButtonVariant, size: ButtonSize = "md") {
-  const words = variant === "second" || variant === "text" || (variant === "dark" && size !== "round");
+  const words = variant === "second" || variant === "text" || variant === "filter" || (variant === "dark" && size !== "round");
   const shape = words ? (size === "inline" ? INLINE : WORDS) : `${PILL} ${SIZES[size]}`;
   return `${shape} ${LOOKS[variant]}`;
 }

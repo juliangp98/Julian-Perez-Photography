@@ -93,7 +93,7 @@ const CSP_REPORT_ONLY = [
   // unlike the private store's files; without this directive,
   // default-src 'self' blocks the cross-origin URL.
   "media-src 'self' https://*.blob.vercel-storage.com",
-  "frame-src 'self' https://*.squareup.com https://www.youtube-nocookie.com https://www.youtube.com",
+  "frame-src 'self' https://www.youtube-nocookie.com https://www.youtube.com",
   // Web Workers may come only from the site itself or a `blob:` URL.
   "worker-src 'self' blob:",
   "frame-ancestors 'self'",

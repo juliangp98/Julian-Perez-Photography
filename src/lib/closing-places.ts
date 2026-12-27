@@ -1,6 +1,7 @@
-// The places a page offers next, beside its closing block or on a page that
-// isn't there (components/marketing/PlaceRows.tsx). Each is worded once here,
-// and a page takes the list that fits it. Read on the server only, since it brings every
+// The places a page offers next: beside its closing block, on a page that isn't
+// there, beside the inquiry form, and the calls on Book
+// (components/marketing/PlaceRows.tsx). Each is worded once here, and a page
+// takes the list that fits it. Read on the server only, since it brings every
 // questionnaire with it. Pure, and it imports by relative path only, so a spec
 // reads it without the site.
 
@@ -8,7 +9,7 @@ import type { ClosingPlace } from "../components/marketing/PlaceRows";
 import { getQuestionnaire } from "./questionnaires";
 import { galleryWords } from "./services-data";
 import { startingPrice } from "./session-cards";
-import type { PortfolioCategory, ServiceCategory } from "./types";
+import type { PortfolioCategory, ServiceCategory, SiteSettings } from "./types";
 
 const PORTFOLIO: ClosingPlace = {
   title: "Portfolio",
@@ -39,6 +40,43 @@ const JOURNAL: ClosingPlace = {
   line: "Notes and stories from recent sessions",
   href: "/journal",
 };
+
+// Beside the inquiry form, for a visitor a form doesn't suit or who's further on.
+export const otherWaysToStart = ({
+  calls,
+  contactEmail,
+}: Pick<SiteSettings, "calls" | "contactEmail">): ClosingPlace[] => [
+  {
+    title: "Schedule a discovery call",
+    line: "Rather talk it through? Pick a time",
+    href: calls.discoveryCall.url,
+    external: true,
+  },
+  { title: "Fill in your questionnaire", line: "Already booked, or close to it", href: "/questionnaire" },
+  { title: "Email me", line: "If a form isn't your thing", href: `mailto:${contactEmail}` },
+];
+
+// The calls on Book, each at its own page of the Square calendar, where the
+// times are.
+export const callPlaces = ({ calls }: Pick<SiteSettings, "calls">): ClosingPlace[] =>
+  [
+    {
+      title: "Discovery call",
+      line: "Thinking about booking? Start here. No commitment.",
+      href: calls.discoveryCall.url,
+    },
+    {
+      title: "Planning call",
+      line: "Already booked. We go over the plan for your session.",
+      href: calls.planningCall.url,
+    },
+    { title: "Wedding timeline call", line: "Your day, hour by hour.", href: calls.weddingTimelineCall.url },
+    {
+      title: "Venue walkthrough",
+      line: "We see the place together before the day.",
+      href: calls.venueWalkthrough.url,
+    },
+  ].map((call) => ({ ...call, external: true }));
 
 // For a page about every kind of session.
 export const GENERAL_PLACES: ClosingPlace[] = [SERVICES, PLAN, COMMON_QUESTIONS];
