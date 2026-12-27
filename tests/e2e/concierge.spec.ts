@@ -291,6 +291,30 @@ for (const [size, viewport] of [
   });
 }
 
+test("concierge: a reply's bold words and its links are drawn as such, one inside the other too, with no asterisk left", async ({ page }) => {
+  const { log, box } = chatOn(page);
+  const { answer } = await holdAnswers(page);
+  await page.goto("/portfolio");
+  await openChat(page);
+  await box.fill(Q);
+  await box.press("Enter");
+  await answer(
+    1,
+    "From **$900**. Send the form at **/inquire**, or **see /services/weddings first**.\n- **[Common questions](/faq)**\n- [**About me**](/about)\n- **https://example.com/a**",
+  );
+  await expect(log).toContainText("From $900. Send the form at /inquire, or see /services/weddings first.");
+  await expect(log).not.toContainText("*");
+  const links = await log.getByRole("link").evaluateAll((all) => all.map((a) => [a.textContent, a.getAttribute("href"), !!a.closest("strong")]));
+  expect(links).toEqual([
+    ["/inquire", "/inquire", true],
+    ["/services/weddings", "/services/weddings", true],
+    ["Common questions", "/faq", true],
+    ["About me", "/about", false],
+    ["https://example.com/a", "https://example.com/a", true],
+  ]);
+  await expect(log.locator("strong").first()).toHaveText("$900");
+});
+
 test("concierge: on a phone the chat is a little over half the screen, and its text is large enough that an iPhone doesn't zoom", async ({
   page,
 }) => {

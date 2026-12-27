@@ -5,7 +5,7 @@
 // concierge-store.ts, which also asks the questions; the greeting is only
 // drawn.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
 import { chat, QUESTION_MAX, useChat, type Turn } from "./concierge-store";
@@ -296,28 +296,28 @@ function InlineLink({ href, children }: { href: string; children: React.ReactNod
   );
 }
 
-// Split plain text on `**bold**`, returning text + <strong> nodes.
-function renderBold(text: string, keyBase: string): React.ReactNode[] {
-  return text
-    .split(/\*\*([^*]+)\*\*/g)
-    .map((part, i) =>
-      i % 2 === 1 ? <strong key={`${keyBase}-b${i}`}>{part}</strong> : part,
-    );
+// Parse one line: bold what's between `**` pairs, links inside it included.
+function renderInline(input: string, keyBase: string): React.ReactNode[] {
+  const text = input
+    // Unwrap inline-code backticks (models sometimes wrap paths like `/inquire`),
+    // and a link's own bold words, whose pair would cut the link in two.
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[\*\*([^\]*]+)\*\*\]/g, "[$1]");
+  return text.split(/\*\*([^*]+)\*\*/g).map((part, i) => {
+    const key = `${keyBase}-${i}`;
+    return i % 2 === 1 ? <strong key={key}>{renderLinks(part, key)}</strong> : <Fragment key={key}>{renderLinks(part, key)}</Fragment>;
+  });
 }
 
-// Parse one line: link markdown links, bare URLs, and internal paths; bold the
-// rest.
-function renderInline(input: string, keyBase: string): React.ReactNode[] {
-  // Unwrap inline-code backticks (models sometimes wrap paths like `/inquire`).
-  const text = input.replace(/`([^`]+)`/g, "$1");
+// Link markdown links, bare URLs, and internal paths.
+function renderLinks(text: string, keyBase: string): React.ReactNode[] {
   const re = new RegExp(INLINE_RE.source, "g");
   const out: React.ReactNode[] = [];
   let last = 0;
   let i = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    if (m.index > last)
-      out.push(...renderBold(text.slice(last, m.index), `${keyBase}-t${i}`));
+    if (m.index > last) out.push(text.slice(last, m.index));
     if (m[1] && m[2]) {
       out.push(
         <InlineLink key={`${keyBase}-l${i}`} href={m[2]}>
@@ -337,8 +337,7 @@ function renderInline(input: string, keyBase: string): React.ReactNode[] {
     last = re.lastIndex;
     i++;
   }
-  if (last < text.length)
-    out.push(...renderBold(text.slice(last), `${keyBase}-tE`));
+  if (last < text.length) out.push(text.slice(last));
   return out;
 }
 
