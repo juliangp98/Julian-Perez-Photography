@@ -1976,3 +1976,7 @@ export function serviceTitle(slug?: string): string | undefined {
 export function searchedName({ slug, title }: { slug: string; title: string }): string {
   return slug === FILM_SERVICE || /photo|headshot/i.test(title) ? title : `${title} Photography`;
 }
+
+// What an open film's link to its service's packages says.
+export const pricesWords = (slug: string): string =>
+  slug === FILM_SERVICE ? "Film packages and pricing" : "Packages and pricing";

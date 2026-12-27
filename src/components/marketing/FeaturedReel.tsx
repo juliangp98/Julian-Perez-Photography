@@ -6,16 +6,19 @@
 
 import Link from "next/link";
 import FilmTile from "@/components/marketing/FilmTile";
+import type { PricesLink } from "@/components/marketing/FilmViewer";
 import { useViewer } from "@/components/marketing/useViewer";
 import { goldLink } from "@/components/ui/tab-look";
-import { filmSlides, type ShownFilm } from "@/lib/film-view";
+import { playsHere, type ShownFilm } from "@/lib/film-view";
 
 type Props = {
   video: ShownFilm;
-  // The portfolio slug this video lives under, for the "View all"
-  // cross-link below the film. Optional: omitting it hides the link.
-  portfolioSlug?: string;
-  portfolioTitle?: string;
+  // The portfolio this video lives under, for the "View all" cross-link below
+  // the film and the name over it as it plays.
+  portfolioSlug: string;
+  portfolioTitle: string;
+  // To the packages on its page. Left out when it has none.
+  prices?: PricesLink;
   // How wide its picture is drawn. Left out, it's beside the service's intro.
   sizes?: string;
 };
@@ -26,26 +29,22 @@ export default function FeaturedReel({
   video,
   portfolioSlug,
   portfolioTitle,
+  prices,
   sizes = "(min-width: 1280px) 451px, (min-width: 768px) 40vw, 100vw",
 }: Props) {
-  const { ask, open, viewer } = useViewer(loadViewer, { name: "Film viewer", ready: filmSlides([video]).length > 0 });
+  const { ask, open, viewer } = useViewer(loadViewer, { name: "Film viewer", gallery: portfolioTitle, ready: playsHere(video) });
 
   return (
     <div>
       <div onPointerEnter={ask} onFocus={ask}>
-        <FilmTile film={video} onPlay={(tile) => open({ films: [video], film: video }, tile)} sizes={sizes} preload />
+        <FilmTile film={video} onPlay={(tile) => open({ film: video, prices }, tile)} sizes={sizes} preload />
       </div>
 
-      {portfolioSlug && (
-        <div className="flex justify-end">
-          <Link
-            href={`/portfolio/${portfolioSlug}`}
-            className={goldLink}
-          >
-            View all {portfolioTitle?.toLowerCase() ?? "films"} →
-          </Link>
-        </div>
-      )}
+      <div className="flex justify-end">
+        <Link href={`/portfolio/${portfolioSlug}`} className={goldLink}>
+          View all {portfolioTitle.toLowerCase()} →
+        </Link>
+      </div>
 
       {viewer}
     </div>

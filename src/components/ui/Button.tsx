@@ -13,12 +13,16 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 //   delete   a press that removes something for good: a red outline
 //   choice   one of several to pick or switch (a filter, a toggle, a starter
 //            question), and an icon on its own: filled while it's on
-//   photo    a white outline, for a dark ground: the second button over Home's
-//            photo, where bare words would be lost, and a viewer's Close
+//   photo    a white outline: the second button over Home's photo, where bare
+//            words would be lost
+//   dark     words on the dark ground of an open photo or film: its Close, and
+//            a link under a film
 //
 //   md       44px tall
 //   sm       as tall and narrower, for a row or a small form
 //   icon     a 44px circle for an icon, named by its aria-label
+//   round    a 52px circle with a faint edge, for an arrow beside an open
+//            photo: a `dark` button alone, named by its aria-label
 //   tool     a 32px circle, for the writing toolbar alone
 //   inline   no height or text size of its own: a `text` button inside a
 //            sentence
@@ -30,8 +34,8 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 // carries no `aria-pressed`. `ground` puts the page's color behind an outline
 // that stands on a photo or floats over the page.
 
-export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "photo";
-export type ButtonSize = "md" | "sm" | "icon" | "tool" | "inline";
+export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "photo" | "dark";
+export type ButtonSize = "md" | "sm" | "icon" | "round" | "tool" | "inline";
 
 const SHARED = "transition duration-250 disabled:pointer-events-none disabled:opacity-50";
 
@@ -43,6 +47,7 @@ const SIZES: Record<ButtonSize, string> = {
   md: "min-h-11 px-6 py-2 text-[15px]",
   sm: "min-h-11 px-4.5 py-2 text-[15px]",
   icon: "size-11 text-[15px]",
+  round: "size-13 border border-background/45 hover:bg-background/12",
   tool: "size-8 text-sm",
   inline: "",
 };
@@ -66,6 +71,7 @@ const LOOKS: Record<ButtonVariant, string> = {
   delete: "border border-danger text-center text-danger hover:bg-danger hover:text-white",
   choice: `border border-rule text-left text-foreground hover:border-accent ${ON}`,
   photo: "border border-white text-center text-white hover:bg-white hover:text-foreground hover:text-shadow-none",
+  dark: "min-w-11 justify-center font-medium text-background hover:text-rule",
 };
 
 const GROUND = "bg-background text-shadow-none";
@@ -73,8 +79,8 @@ const GROUND = "bg-background text-shadow-none";
 // The look alone, for a link that isn't a plain one (ComposeLink, the message
 // filters).
 export function buttonClass(variant: ButtonVariant, size: ButtonSize = "md") {
-  const shape =
-    variant === "second" || variant === "text" ? (size === "inline" ? INLINE : WORDS) : `${PILL} ${SIZES[size]}`;
+  const words = variant === "second" || variant === "text" || (variant === "dark" && size !== "round");
+  const shape = words ? (size === "inline" ? INLINE : WORDS) : `${PILL} ${SIZES[size]}`;
   return `${shape} ${LOOKS[variant]}`;
 }
 

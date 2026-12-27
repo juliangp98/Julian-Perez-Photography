@@ -6,14 +6,19 @@
 "use client";
 
 import FilmTile from "@/components/marketing/FilmTile";
+import type { PricesLink } from "@/components/marketing/FilmViewer";
 import { useViewer } from "@/components/marketing/useViewer";
-import { filmSlides, type ShownFilm } from "@/lib/film-view";
+import { playsHere, type ShownFilm } from "@/lib/film-view";
 
 type Props = {
   films: ShownFilm[];
   // Nothing stands over them, so the first one's picture is the page's largest
   // and in view as it opens.
   opens: boolean;
+  // The gallery's name.
+  title: string;
+  // Left out when its service isn't on the site.
+  prices?: PricesLink;
 };
 
 const loadViewer = () => import("./FilmViewer");
@@ -40,8 +45,8 @@ function placeOf(index: number, count: number, led: boolean): { className: strin
   };
 }
 
-export default function VideoGallery({ films, opens }: Props) {
-  const { ask, open, viewer } = useViewer(loadViewer, { name: "Film viewer", ready: filmSlides(films).length > 0 });
+export default function VideoGallery({ films, opens, title, prices }: Props) {
+  const { ask, open, viewer } = useViewer(loadViewer, { name: "Film viewer", gallery: title, ready: films.some(playsHere) });
 
   return (
     <>
@@ -54,7 +59,7 @@ export default function VideoGallery({ films, opens }: Props) {
           <FilmTile
             key={film.id}
             film={film}
-            onPlay={(tile) => open({ films, film }, tile)}
+            onPlay={(tile) => open({ film, prices }, tile)}
             lead={i === 0}
             preload={opens && i === 0}
             {...placeOf(i, films.length, !!films[0].featured)}

@@ -1,11 +1,26 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/test";
-import { expectShut, openAt, slide, viewerOn } from "./support/viewer";
+import {
+  belowMenu,
+  closeButton,
+  drawBackFirst,
+  expectBackLeaves,
+  expectShut,
+  expectStaysOpen,
+  goBack,
+  leftToBrowser,
+  openAt,
+  pastDoubleClick,
+  slide,
+  swipeBack,
+  viewerOn,
+} from "./support/viewer";
 import { expectFitsScreen } from "../support/page-width";
 
 // The films, on their gallery and on their service's page: what each tile says,
-// that its words and its play mark never meet, and that a film plays in the
-// viewer. film-view.spec.ts holds which films show and how a title is read.
+// that its words and its play mark never meet, and how a film plays in the
+// viewer: alone, with its words and the way to its prices under it, until Back
+// shuts it. film-view.spec.ts holds which films show and how a title is read.
 
 const GALLERY = "/portfolio/wedding-films";
 const SERVICE = "/services/wedding-films";
@@ -31,36 +46,76 @@ test("each tile says what its film is, whose, where and when", async ({ page }) 
   await expect(link).toHaveAttribute("target", "_blank");
 });
 
-test("the films play one at a time, and closing goes back to the one pressed", async ({ page }) => {
+// YouTube's player, wherever it is on the page.
+const youtube = (page: Page) => page.locator('iframe[src*="youtube"]');
+// From an open film to what one costs.
+const pricesLink = (page: Page, words = "Film packages and pricing") => viewerOn(page).getByRole("link", { name: words, exact: true });
+
+test("a film opens alone, with its words under it, and stops as it's closed", async ({ page }) => {
   await page.goto(GALLERY);
-  const frames = page.locator('iframe[src*="youtube"]');
   await openAt(page, tile(page, FIRST));
-  // The link film isn't counted.
-  await expect(slide(page, "1 of 2")).toBeInViewport();
-  await expect(frames).toHaveCount(1);
-  await expect(frames).toHaveAttribute("src", /^https:\/\/www\.youtube-nocookie\.com\/embed\/madeUpFilm1\?/);
+  const first = slide(page, FIRST);
+  await expect(first).toBeInViewport();
+  await expect(youtube(page)).toHaveCount(1);
+  await expect(youtube(page)).toHaveAttribute("src", /^https:\/\/www\.youtube-nocookie\.com\/embed\/madeUpFilm1\?(?=.*\bautoplay=1\b)(?=.*\bplaysinline=1\b)/);
+  await expect(youtube(page)).toHaveAttribute("title", FIRST);
+  await expect(first.getByRole("heading")).toHaveText([FIRST]);
+  await expect(first.getByRole("paragraph")).toHaveText([
+    "Wedding Films",
+    "Robin & Sage · Fernhill Barn · 2025 · 6:12",
+    "An outdoor ceremony and a long dinner.",
+  ]);
 
-  await viewerOn(page).getByRole("button", { name: "Next", exact: true }).click();
-  await expect(slide(page, "2 of 2")).toBeInViewport();
-  await expect(slide(page, "2 of 2").locator("video")).toBeVisible();
-  await expect(frames).toHaveCount(0);
+  // There's no way from it to another film, or to itself again.
+  await expect(viewerOn(page).getByRole("button")).toHaveText(["Close"]);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(600);
+  await expect(first).toBeInViewport({ ratio: 0.99 });
+  await expect(youtube(page)).toHaveCount(1);
+  // Two fingers across a Mac's trackpad, beside the film, stay its own Back.
+  await page.mouse.move(20, 120);
+  expect(await leftToBrowser(page, "wheel", () => page.mouse.wheel(-100, 0))).toBe(true);
 
+  await closeButton(page).click();
+  await expectShut(page, tile(page, FIRST));
+  await expect(youtube(page)).toHaveCount(0);
+});
+
+test("a film from a file plays by itself in the browser's own player, and with no description says only the rest", async ({ page }) => {
+  await page.goto(GALLERY);
+  const pressed = tile(page, "Quinn & Avery");
+  await openAt(page, pressed);
+  const film = slide(page, "Quinn & Avery");
+  const video = film.locator("video");
+  await expect(video).toBeVisible();
+  await expect(video).toHaveAccessibleName("Quinn & Avery");
+  await expect(video).toHaveAttribute("src", "https://abc123.public.blob.vercel-storage.com/wedding-films/quinn-and-avery.mp4");
+  await expect(video).toHaveJSProperty("autoplay", true);
+  await expect(video).toHaveJSProperty("playsInline", true);
+  await expect(video).toHaveJSProperty("controls", true);
+  await expect(video).toHaveAttribute("poster", /[?&]w=1200\b/);
+  await expect(film.getByRole("paragraph")).toHaveText(["Wedding Films", "The Old Mill · 2025 · 4:15"]);
   await page.keyboard.press("Escape");
-  await expectShut(page, tile(page, FIRST));
+  await expectShut(page, pressed);
+});
 
-  // Closed while YouTube's is the one in view, nothing is left playing.
-  await openAt(page, tile(page, FIRST));
-  await expect(frames).toHaveCount(1);
-  await viewerOn(page).getByRole("button", { name: "Close", exact: true }).click();
-  await expectShut(page, tile(page, FIRST));
-  await expect(frames).toHaveCount(0);
+test("a press on a film's title leaves it open, and one beside the film shuts it", async ({ page }) => {
+  await page.goto(GALLERY);
+  const pressed = tile(page, FIRST);
+  await openAt(page, pressed);
+  await expect(slide(page, FIRST)).toBeInViewport();
+  await pastDoubleClick(page);
+  await slide(page, FIRST).getByRole("heading").click();
+  await expectStaysOpen(page, FIRST);
+  await page.mouse.click(20, 120);
+  await expectShut(page, pressed);
 });
 
 test("the featured film plays on its service's page, with the rest a link away", async ({ page }) => {
   await page.goto(SERVICE);
   await expect(tiles(page)).toHaveCount(1);
   await openAt(page, tile(page, FIRST));
-  await expect(slide(page, "1 of 1")).toBeInViewport();
+  await expect(slide(page, FIRST)).toBeInViewport();
   await page.keyboard.press("Escape");
   await expectShut(page, tile(page, FIRST));
 
@@ -68,6 +123,151 @@ test("the featured film plays on its service's page, with the rest a link away",
   // A dev server may have the page to compile first.
   await expect(page).toHaveURL(GALLERY, { timeout: 60_000 });
   await expect(tiles(page)).toHaveCount(3);
+});
+
+test("the keyboard meets Close before the film, and goes back to it from inside YouTube's player, where Escape isn't heard", async ({ page }) => {
+  await page.goto(GALLERY);
+  await openAt(page, tile(page, FIRST));
+  await expect(youtube(page)).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  await expect(closeButton(page)).toBeFocused();
+  // Put there and not by Tab, which passes over the empty page the player is
+  // here.
+  await youtube(page).focus();
+  await expect(youtube(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+  await expect(slide(page, FIRST)).toBeInViewport();
+  await page.keyboard.press("Shift+Tab");
+  await expect(closeButton(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expectShut(page, tile(page, FIRST));
+});
+
+test("on a phone held sideways the whole film is in view under Close, and its words are a scroll away", async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto(GALLERY);
+  await openAt(page, tile(page, FIRST));
+  await expect(youtube(page)).toBeInViewport({ ratio: 0.99 });
+  const [close, film] = [(await closeButton(page).boundingBox())!, (await youtube(page).boundingBox())!];
+  expect(film.y).toBeGreaterThanOrEqual(close.y + close.height);
+
+  // Beside the film, since YouTube's player keeps what's over it.
+  await page.mouse.move(60, 200);
+  await page.mouse.wheel(0, 600);
+  await expect(pricesLink(page)).toBeInViewport({ ratio: 0.99 });
+  await expect(closeButton(page)).toBeInViewport({ ratio: 0.99 });
+});
+
+test("on a wide screen a film stands just under the bar with its title in view, and a very low window still shows all of it", async ({ page, isMobile }) => {
+  test.skip(isMobile, "it sets the sizes itself");
+  await page.goto(GALLERY);
+  await openAt(page, tile(page, FIRST));
+  const film = async () => (await youtube(page).boundingBox())!;
+  for (const [width, height] of [[1280, 720], [1920, 1080]]) {
+    await page.setViewportSize({ width, height });
+    // 8px under it, and it's 72px tall.
+    await expect.poll(async () => Math.abs((await film()).y - 80), `at ${width}x${height}`).toBeLessThanOrEqual(1);
+    await expect(slide(page, FIRST).getByRole("heading")).toBeInViewport({ ratio: 0.99 });
+  }
+  // A laptop's window, zoomed far in.
+  await page.setViewportSize({ width: 320, height: 180 });
+  await expect.poll(async () => (await film()).width).toBeLessThan(320);
+  expect((await film()).width).toBeGreaterThan(150);
+  await expect(youtube(page)).toBeInViewport({ ratio: 0.99 });
+});
+
+test("where a film's title and its prices link don't fit side by side, the link goes under it and the title keeps to its line", async ({ page }) => {
+  await page.setViewportSize({ width: 780, height: 280 });
+  await page.goto(GALLERY);
+  await openAt(page, tile(page, FIRST));
+  const title = slide(page, FIRST).getByRole("heading");
+  // Beside the link, its long word would be broken in two.
+  await title.evaluate((el) => {
+    el.textContent = "A Wholly Unexpected Day";
+  });
+  const line = await title.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+  await expect(async () => {
+    const [words, link] = [(await title.boundingBox())!, (await pricesLink(page).boundingBox())!];
+    expect(words.height).toBeLessThan(line * 1.5);
+    expect(link.y).toBeGreaterThanOrEqual(words.y + words.height);
+  }).toPass({ timeout: 10_000 });
+});
+
+for (const [path, before] of [[GALLERY, "/portfolio"], [SERVICE, "/services"]] as const) {
+  test(`on ${path} Back shuts the film and stays, and the next one leaves`, async ({ page }) => {
+    await page.goto(before);
+    await page.goto(path);
+    await openAt(page, tile(page, FIRST));
+    await expect(youtube(page)).toHaveCount(1);
+
+    await goBack(page);
+    await expectShut(page, tile(page, FIRST));
+    await expect(youtube(page)).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+    await expectBackLeaves(page, before);
+  });
+}
+
+test("a swipe back that has drawn the page already shuts a film at once and stops it, and the next Back leaves", async ({ page }) => {
+  await drawBackFirst(page);
+  await page.goto("/portfolio");
+  await page.goto(GALLERY);
+  await openAt(page, tile(page, FIRST));
+  await expect(youtube(page)).toHaveCount(1);
+  expect(await swipeBack(page)).toBe(true);
+  await expect(youtube(page)).toHaveCount(0);
+  await expect(page.locator("[inert]")).toHaveCount(0);
+  await expectShut(page, tile(page, FIRST));
+  await expect(page).toHaveURL(GALLERY);
+  await expectBackLeaves(page, "/portfolio");
+});
+
+test("from the films an open one's prices link goes to their page, and one Back is the films with nothing playing", async ({ page }) => {
+  await page.goto("/portfolio");
+  await page.goto(GALLERY);
+  await openAt(page, tile(page, FIRST));
+  await pricesLink(page).click();
+  await expect(page).toHaveURL(SERVICE, { timeout: 60_000 });
+  // At its top, with nothing over it or held from the visitor.
+  await expect(viewerOn(page)).toHaveCount(0);
+  await expect(page.locator("[inert]")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+
+  await goBack(page);
+  await expect(page).toHaveURL(GALLERY);
+  await expect(tiles(page)).toHaveCount(3);
+  await expect(viewerOn(page)).toHaveCount(0);
+  await expect(youtube(page)).toHaveCount(0);
+  await expectBackLeaves(page, "/portfolio");
+});
+
+test("on their own page it shuts the film and goes to the packages, at the same address, and in a new tab leaves it playing", async ({ page }) => {
+  await page.goto("/services");
+  await page.goto(SERVICE);
+  await openAt(page, tile(page, FIRST));
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), pricesLink(page).click({ modifiers: ["ControlOrMeta"] })]);
+  await tab.close();
+  await expect(youtube(page)).toHaveCount(1);
+
+  await pricesLink(page).click();
+  const packages = page.locator("#packages");
+  await expectShut(page, packages);
+  await expect(youtube(page)).toHaveCount(0);
+  await expect(page).toHaveURL(SERVICE);
+  // They start just under the menu, and stay there.
+  for (const wait of [0, 500]) {
+    await page.waitForTimeout(wait);
+    await expect.poll(() => belowMenu(page, packages)).toBeGreaterThanOrEqual(0);
+    await expect.poll(() => belowMenu(page, packages)).toBeLessThan(60);
+  }
+  await expectBackLeaves(page, "/services");
+});
+
+test("in a gallery of photos an open film's prices link is that gallery's own", async ({ page }) => {
+  await page.goto("/portfolio/concerts-performances");
+  await openAt(page, tile(page, "One Night in November"));
+  await expect(pricesLink(page, "Packages and pricing")).toHaveAttribute("href", "/services/concerts-performances");
 });
 
 // ── Where the words stand ──

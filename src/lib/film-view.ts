@@ -1,9 +1,9 @@
 // What a film on the site is, and which films show: where one plays (YouTube,
 // a video file, or a link that opens in a new tab), its picture and its words,
-// the order films show in, the viewer's slides, and what Studio says about an
-// entry that can't play. The tiles, the service page, showsWork
-// (services-data.ts) and the Studio's checks all read it here. Pure, and it
-// imports by relative path only, since the Studio loads it too.
+// the order films show in, and what Studio says about an entry that can't play.
+// The tiles, the viewer, the service page, showsWork (services-data.ts) and the
+// Studio's checks all read it here. Pure, and it imports by relative path only,
+// since the Studio loads it too.
 
 import type { SiteImage, VideoEntry, VideoSource } from "./types";
 import { isStoredFileLink } from "./uploads";
@@ -101,6 +101,9 @@ export function featuredFilm(videos: readonly VideoEntry[] | null | undefined): 
 
 // ── What its tile and the viewer read ──
 
+// Whether it plays in the page. A link opens its own page in a new tab.
+export const playsHere = ({ source }: ShownFilm): boolean => source.kind !== "link";
+
 // An entry as the site reads it. A poster uploaded in Studio takes the place
 // of the /public thumbnail path, and brings its blur.
 export function filmEntry(film: StudioFilm, poster: Pick<SiteImage, "src" | "blurDataURL"> | null): VideoEntry {
@@ -146,23 +149,18 @@ export function filmLine({ title, venue, date }: Pick<VideoEntry, "title" | "ven
   return [filmTitle(title).names, place, said ? undefined : year].filter(Boolean).join(DOT);
 }
 
-// A viewer slide, with the film it plays. The library's Video plugin plays
-// "video"; "youtube" is drawn by FilmViewer's own slide.
-export type FilmSlide = { film: ShownFilm; title: string } & (
-  | { type: "youtube"; videoId: string }
-  | { type: "video"; sources: { src: string; type: string }[] }
-);
+// A film's length: "4:43", and "72:10" past an hour.
+export function filmLength(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
 
-// The viewer's slides: only the films that play in it, so a link film is
-// neither opened nor counted there.
-export function filmSlides(films: readonly ShownFilm[]): FilmSlide[] {
-  return films.flatMap((film): FilmSlide[] => {
-    const { source, title } = film;
-    if (source.kind === "link") return [];
-    return source.kind === "youtube"
-      ? [{ film, title, type: "youtube", videoId: source.videoId }]
-      : [{ film, title, type: "video", sources: [{ src: source.url, type: "video/mp4" }] }];
-  });
+// The line under an open film: its tile's, and its length, which stands on the
+// picture there.
+export function filmDetails(film: Pick<VideoEntry, "title" | "venue" | "date" | "durationSeconds">): string {
+  const length = film.durationSeconds != null && filmLength(film.durationSeconds);
+  return [filmLine(film), length].filter(Boolean).join(DOT);
 }
 
 // ── What Studio says ──
