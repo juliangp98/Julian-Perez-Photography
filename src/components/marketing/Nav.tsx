@@ -97,9 +97,10 @@ export default function Nav({
       <div aria-hidden className="menu-glass" />
       <div aria-hidden className="menu-glass" />
       <div aria-hidden className="menu-glass" />
-      <div className="relative max-w-7xl mx-auto px-6 lg:px-10 min-h-[calc(var(--menu)-1px)] flex items-center justify-between gap-4">
+      <div className="relative max-w-7xl mx-auto px-6 lg:px-10 min-h-[calc(var(--menu)-1px)] flex items-center justify-between gap-2">
         {/* From 20rem, where the glass begins (globals.css), it keeps to one line
-            and a long one is cut short: a second would lie too low to read. */}
+            and a long one is cut short: a second would lie too low to read. The
+            small gap leaves today's name room there where letters run wider. */}
         <Link
           href="/"
           className="font-serif text-xl tracking-tight min-[20rem]:truncate"
