@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useEffect, useLayoutEffect, useRef, type MouseEvent } from "react";
 import Button from "@/components/ui/Button";
+import { opensBeside } from "@/components/ui/opens-beside";
 import { useStepShuts } from "@/components/ui/use-back-shuts";
 import { COMPUTER, PHONE_MENU, whereIn } from "./menu-data";
-import { opensBeside } from "./menus";
 
 // The menu on a phone, which fills the screen. A dialog of the browser's own, so
 // it stands over everything: the header, whose blur would hold it to the bar's

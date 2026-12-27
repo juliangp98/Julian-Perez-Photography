@@ -21,14 +21,18 @@ function priceParts(price: string): { before?: string; amount: string; after?: s
 
 // A package or a bundle on a service page, inside a PackageGrid. `action` is a
 // link at the card's foot, which the bundles have ("Ask about this bundle").
-export default function PackageCard({ pkg, action }: { pkg: Package; action?: ReactNode }) {
+// With an `id` (packageId in service-guides.ts) a link on the page can lead to
+// it, clear of the menu and with the focus.
+export default function PackageCard({ pkg, action, id }: { pkg: Package; action?: ReactNode; id?: string }) {
   const { before, amount, after } = priceParts(pkg.price);
   // Each part names its line, so a card without one leaves it empty rather than
   // moving up. The thicker edge takes its extra from the padding, so the words
   // stay level with the cards beside it.
   return (
     <div
-      className={`row-span-5 mb-5 grid grid-cols-1 grid-rows-subgrid rounded-lg bg-white wrap-break-word ${
+      id={id}
+      tabIndex={id ? -1 : undefined}
+      className={`row-span-5 mb-5 grid scroll-mt-24 grid-cols-1 grid-rows-subgrid rounded-lg bg-white wrap-break-word outline-offset-4 outline-accent focus-visible:outline-2 ${
         pkg.featured
           ? "border-2 border-accent p-[27px] shadow-md shadow-send/8"
           : "border border-border p-7"

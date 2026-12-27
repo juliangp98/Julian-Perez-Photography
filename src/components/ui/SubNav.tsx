@@ -2,35 +2,28 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import BackLink from "./BackLink";
 import { quietLink, tabLook } from "./tab-look";
 
 export type SubNavItem = { label: string; href: string };
 
-// Tab-style section navigation rendered above a page title, used across the
-// public page groups AND the authenticated admin + client portals. The active
+// Tab-style section navigation rendered above a page title, on the planning
+// questionnaires and in the authenticated admin + client portals. The active
 // tab (matched by pathname) stands dark over a gold line; the rest are muted
 // (tab-look.ts). A bottom rule ties the row to the page, and tabs that don't
 // fit wrap to another line.
 //
-// - Peer groups (Portfolio/Services, the booking funnel, the client surfaces)
-//   pass only `items`.
-// - A child page that scopes its tabs to one parent passes `back`, an inline
-//   "← up to the index" link set off from the tabs by a divider, which a phone
-//   leaves out, since the tabs may start a line of their own there.
+// - Peer groups (the booking funnel, the client surfaces) pass only `items`.
 // - Authenticated portal pages (admin + client) pass `logoutAction`, which adds
 //   a right-aligned Sign out form so the one bar is the whole portal chrome.
 // - Tabs within one page (a ?tab= address) pass `activeHref`, the tab that's
 //   showing, since they share a pathname.
 export default function SubNav({
   items,
-  back,
   logoutAction,
   activeHref,
   label = "Section",
 }: {
   items: SubNavItem[];
-  back?: SubNavItem;
   logoutAction?: string;
   activeHref?: string;
   label?: string;
@@ -40,15 +33,6 @@ export default function SubNav({
     <div className="border-b border-border">
       <div className="flex flex-wrap items-center justify-between gap-x-4">
         <div className="flex flex-wrap items-center gap-x-4">
-          {back && (
-            <>
-              <BackLink href={back.href}>{back.label}</BackLink>
-              <span
-                aria-hidden
-                className="hidden h-4 w-px shrink-0 bg-border sm:block"
-              />
-            </>
-          )}
           <nav aria-label={label} className="flex flex-wrap gap-x-5 sm:gap-x-6">
             {items.map((it) => {
               const active = activeHref
@@ -83,11 +67,6 @@ export default function SubNav({
 }
 
 // The page groups. Kept here so every page in a group renders the same set.
-export const MAIN_TABS: SubNavItem[] = [
-  { label: "Portfolio", href: "/portfolio" },
-  { label: "Services & Pricing", href: "/services" },
-];
-
 // The portal's own pages, and the way to the galleries. The menu's "Client
 // portal" is the page before both (/client), so neither takes that name. "Plan
 // your session" lives in FUNNEL_TABS (the booking funnel), not here, so no page

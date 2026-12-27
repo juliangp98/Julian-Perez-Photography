@@ -324,7 +324,9 @@ const SERVICE_FIELDS = `
   tagline,
   description,
   intro,
+  guides[] { question, line, "service": select(defined(service) => coalesce(service->slug.current, "")), package },
   comboNote,
+  packagesNote,
   heroImage,
   heroPhoto { ${IMAGE_FIELDS} },
   packages[] {

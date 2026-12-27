@@ -18,6 +18,7 @@ import { lastOpenStatus, statusRank } from "./client-status";
 import { eventDay, listOf, normalizeEmail, studioToday } from "./field-format";
 import { titleCaseSlug } from "./labels";
 import { AMOUNT_REFUSAL, CENTS_MAX, formatDollars, parseDollars } from "./money";
+import { olderNote } from "./service-guides";
 import type { Package, ServiceCategory, ServiceSlug } from "./types";
 
 // ── The definitions ──
@@ -929,11 +930,11 @@ export function bundleTextProblem(text: string | null | undefined, offered: read
 }
 
 // The same for everything a service's page says, each with where it's said:
-// "the note above the packages", `the FAQ "Can I bundle ...?"`.
+// "the note beside Packages", `the FAQ "Can I bundle ...?"`.
 export function serviceBundleProblems(
   service: Pick<
     ServiceCategory,
-    "tagline" | "description" | "intro" | "comboNote" | "pricingNote" | "packages" | "faqs"
+    "tagline" | "description" | "intro" | "guides" | "comboNote" | "packagesNote" | "pricingNote" | "packages" | "faqs"
   >,
   offered: readonly Bundle[],
 ): { where: string; problem: string }[] {
@@ -941,7 +942,10 @@ export function serviceBundleProblems(
     ["the tagline", service.tagline],
     ["the description", service.description],
     ...(service.intro ?? []).map((p): [string, string] => ["the intro", p]),
-    ["the note above the packages", service.comboNote],
+    ...(service.guides ?? []).map((g): [string, string] => [`the question "${g.question}"`, `${g.question} ${g.line}`]),
+    // Only while the page shows it.
+    ["the old guiding note", olderNote(service)],
+    ["the note beside Packages", service.packagesNote],
     ["the pricing note", service.pricingNote],
     ...(service.packages ?? []).flatMap((p) =>
       [p.tagline, p.priceNote, p.honestyNote, ...(p.inclusions ?? [])].map((line): [string, string | undefined] => [

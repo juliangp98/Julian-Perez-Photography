@@ -13,16 +13,17 @@
 //     public/ import workflow intact; editors uploading
 //     hero images in Studio would diverge from the Lightroom-exported
 //     source of truth.
-//   - `intro`, `comboNote`, and `faqs[].answer` allow markdown-flavored
-//     strings (used sparingly — e.g. one inline link in comboNote). The
-//     render layer (src/app/services/[category]/page.tsx) already parses
-//     a narrow markdown subset. Not promoted to Portable Text here
-//     because the existing content is 99% plain paragraphs and
-//     Portable Text is the wrong shape for "5–6 paragraphs + 1 link."
+//   - `intro`, `comboNote` and `pricingNote` take a link typed as
+//     [words](/services/weddings), which src/lib/inline.tsx draws. Not
+//     promoted to Portable Text here because the existing content is 99%
+//     plain paragraphs and Portable Text is the wrong shape for that.
+//   - `guides` took the place of `comboNote`, whose links were typed into
+//     its sentences. The old note shows only while `guides` is empty.
 //   - `hidden` mirrors the TS flag — hides the category from nav,
 //     listings, sitemap, and static-param generation without deleting.
 
 import { defineField, defineType } from "sanity";
+import { packageId } from "../../src/lib/service-guides";
 import { plainWords } from "./wording";
 
 // Re-usable validation callback — the param is typed narrowly by Sanity
@@ -84,9 +85,10 @@ export const pkg = defineType({
     }),
     defineField({
       name: "crewSize",
+      title: "Who films",
       type: "string",
       description:
-        "Crew configuration for service categories where shooter count is part of the offer. Used by wedding-films tiers (e.g. 'Julian + 1 partner videographer'). Rendered as a small caption under the package name. Leave blank for photo packages where it does not apply.",
+        "On a wedding film package, who comes to film, e.g. 'Julian + 1 partner videographer'. It shows under the price. Leave blank on photo packages.",
     }),
     defineField({
       name: "honestyNote",
@@ -98,6 +100,69 @@ export const pkg = defineType({
   ],
   preview: {
     select: { title: "name", subtitle: "price" },
+  },
+});
+
+// A question over the packages and where it sends a visitor. The site reads the
+// link's words from the page or the package picked here, and leaves out a row
+// that leads nowhere (src/lib/service-guides.ts), which the hub names.
+type GuideRow = { service?: unknown; package?: string } | undefined;
+type WithPackages = { packages?: { name?: string }[] } | undefined;
+
+export const guide = defineType({
+  name: "guide",
+  title: "Question",
+  type: "object",
+  fields: [
+    defineField({
+      name: "question",
+      type: "string",
+      description: "E.g. 'Renewing your vows?'",
+      validation: (r) => r.required(),
+    }),
+    defineField({
+      name: "line",
+      title: "Answer",
+      type: "text",
+      rows: 2,
+      description: "A sentence or two under it. No link here: the one below comes after it by itself.",
+      validation: (r) => r.required(),
+    }),
+    defineField({
+      name: "service",
+      title: "Goes to this service",
+      type: "reference",
+      to: [{ type: "serviceCategory" }],
+      // So a service another one leads to can still be unpublished or deleted.
+      weak: true,
+      description:
+        "The link says that service's name. While the service is hidden, this question is left off the page, and it comes back with it.",
+    }),
+    defineField({
+      name: "package",
+      title: "Or to this package, on the same page",
+      type: "string",
+      description: "The package's name as it's written below, e.g. 'Vow Renewal & Anniversary'.",
+      validation: (r) =>
+        r
+          .custom((name, { document }) => {
+            if (!name?.trim()) return true;
+            // As the page looks for it.
+            const names = ((document as WithPackages)?.packages ?? []).map((p) => packageId(p.name ?? ""));
+            return names.includes(packageId(name)) || "No package here has this name, so the question is left off the page.";
+          })
+          .warning(),
+    }),
+  ],
+  validation: (r) =>
+    r.custom((row) => {
+      const { service, package: name } = (row as GuideRow) ?? {};
+      if (!service && !name?.trim()) return "Pick where it goes: a service, or a package on this page.";
+      return service && name?.trim() ? "Pick one: a service or a package." : true;
+    }),
+  preview: {
+    select: { title: "question", service: "service.title", name: "package" },
+    prepare: ({ title, service, name }) => ({ title, subtitle: service ?? name }),
   },
 });
 
@@ -189,14 +254,31 @@ export const serviceCategory = defineType({
       type: "array",
       of: [{ type: "text", rows: 3 }],
       description:
-        "Long-form philosophy paragraphs shown above the packages grid. Each item is one paragraph.",
+        "A few paragraphs over the packages, one to an item. On a computer two or more stand in two columns, down the first and then the second. On Wedding Films they stand beside the film.",
+    }),
+    defineField({
+      name: "guides",
+      title: "Planning something more?",
+      type: "array",
+      of: [{ type: "guide" }],
+      description:
+        "Questions over the packages that send people to the right page, each with one link. In the order here.",
     }),
     defineField({
       name: "comboNote",
+      title: "Old guiding note",
       type: "text",
       rows: 3,
       description:
-        "Optional upsell / cross-link note rendered between the intro and the packages. Supports a narrow markdown subset (inline links only).",
+        "Shown only while the list above is empty, so clear it if you empty that list on purpose. A link is typed as [words](/services/weddings).",
+    }),
+    defineField({
+      name: "packagesNote",
+      title: "Note beside Packages",
+      type: "text",
+      rows: 2,
+      description:
+        "What every package comes with, in a sentence or two beside the Packages heading. On a page with groups it stands by the first one. No links here. Leave blank for none.",
     }),
     defineField({
       name: "heroImage",
@@ -238,7 +320,7 @@ export const serviceCategory = defineType({
       type: "text",
       rows: 2,
       description:
-        "Footnote under the packages grid — typically a travel/custom-quote mention.",
+        "A small line under the prices, usually about travel or a custom quote. A link is typed as [words](/services/weddings).",
     }),
     defineField({
       name: "faqs",

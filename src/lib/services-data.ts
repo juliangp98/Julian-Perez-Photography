@@ -32,10 +32,26 @@ export const services: ServiceCategory[] = [
       "I try to be easy company and a quiet observer. For most of the day I stay in the background and photograph what happens.",
       "Your job is to be present and celebrate. My job is to handle the rest and keep the day calm.",
       "I can photograph your engagement session too, so we know each other well before the wedding.",
-      "Every package below includes a private online gallery, full print release, and a 72-hour sneak peek so you can start sharing before the last dance.",
     ],
-    comboNote:
-      "Packages are below, and I can also put together a custom one. For wedding packages that include an engagement session, see the [Engagements & Couples page](/services/engagements-couples) for session details. Celebrating an anniversary or planning a vow renewal? See the dedicated package below. It's the same documentary approach, scaled to the day you're planning.",
+    guides: [
+      {
+        question: "Want an engagement session too?",
+        line: "Silver, Premium and Platinum include one. See what each session covers.",
+        service: "engagements-couples",
+      },
+      {
+        question: "Renewing your vows?",
+        line: "There's a package for vow renewals and anniversaries, with the same approach on a smaller scale.",
+        package: "Vow Renewal & Anniversary",
+      },
+      {
+        question: "Want a wedding film too?",
+        line: "Films can go with any photo package, under one contract.",
+        service: "wedding-films",
+      },
+    ],
+    packagesNote:
+      "Every package comes with a private online gallery, a full print release and a 72-hour sneak peek. I can also put together a custom one.",
     packages: [
       {
         name: "Platinum",
@@ -169,8 +185,18 @@ export const services: ServiceCategory[] = [
       "Just married? Just got engaged? Five years in and overdue for new wall art? Anniversaries, dating-app refreshes and save-the-dates all fit here. Come as yourselves and wear what you'd want to be remembered in. The session should feel like a long walk together, with a camera quietly tagging along.",
       "Warming up for the wedding, marking a milestone or planning a surprise proposal? Pick the session below that fits.",
     ],
-    comboNote:
-      "Booking a wedding? Engagement sessions are included with the Silver, Premium, and Platinum [wedding packages](/services/weddings). If I photographed your proposal, you get $100 off a wedding package of Essentials or higher booked within 12 months, or $350 off if you had the Proposal + Engagement bundle and your wedding package already includes an engagement session.",
+    guides: [
+      {
+        question: "Booking a wedding?",
+        line: "Silver, Premium and Platinum wedding packages include an engagement session.",
+        service: "weddings",
+      },
+      {
+        question: "Did I photograph your proposal?",
+        line: "You get $100 off a wedding package of Essentials or higher booked within 12 months, or $350 off if you had the Proposal + Engagement bundle and your wedding package already includes an engagement session.",
+        service: "weddings",
+      },
+    ],
     packages: [
       {
         name: "Premium",
@@ -261,8 +287,18 @@ export const services: ServiceCategory[] = [
       "I'll scout locations with shade and easy access. The goal is photos that look like a quiet love letter to the three, four, or five of you.",
       "The packages below range from a short portrait session to two hours across two locations. Choose the one that fits how much you want covered. If you'd like a studio, I can rent one as an add-on.",
     ],
-    comboNote:
-      "Planning ahead? The [Newborn & First Year page](/services/newborn) says what the baby's sessions include. Throwing a baby shower or gender reveal too? Those live on the [Family Celebrations](/services/family-celebrations) page.",
+    guides: [
+      {
+        question: "Planning ahead for the baby?",
+        line: "See what the newborn and first-year sessions include.",
+        service: "newborn",
+      },
+      {
+        question: "Throwing a baby shower or gender reveal?",
+        line: "Those have their own coverage and prices.",
+        service: "family-celebrations",
+      },
+    ],
     packages: [
       {
         name: "Premium",
@@ -359,8 +395,18 @@ export const services: ServiceCategory[] = [
       "If you want more than the first weeks, the First Year Bundle covers the newborn session, a 6-month sitter session and the 1-year cake-smash. All three are edited in the same style, so by the end of year one they look like a series, not three random shoots.",
       "Sibling and parent shots are always welcome. Pick the package that fits where you are.",
     ],
-    comboNote:
-      "Expecting? [Maternity photos](/services/maternity) have their own page. If you'd rather mark the 1st birthday with a full party instead of a cake smash, [Family Celebrations](/services/family-celebrations) has documentary event coverage built for it.",
+    guides: [
+      {
+        question: "Expecting?",
+        line: "Maternity photos have their own page.",
+        service: "maternity",
+      },
+      {
+        question: "Marking the 1st birthday with a full party?",
+        line: "There's event coverage built for it, instead of a cake smash.",
+        service: "family-celebrations",
+      },
+    ],
     packages: [
       {
         name: "First Year Bundle",
@@ -463,8 +509,13 @@ export const services: ServiceCategory[] = [
       "These work for annual family photos, holiday cards, extended-family shoots when everyone's finally in town, or just because the last set of photos has the wrong people in it. I'll help you pick a location and pace the session so even the smallest humans don't melt down.",
       "Pick the size and style of session below that fits how your family actually shows up.",
     ],
-    comboNote:
-      "Throwing a birthday, reunion, or milestone party instead? Check out [Family Celebrations](/services/family-celebrations) for documentary-style event coverage.",
+    guides: [
+      {
+        question: "Throwing a birthday, reunion or milestone party?",
+        line: "I cover those as they happen, documentary style.",
+        service: "family-celebrations",
+      },
+    ],
     packages: [
       {
         name: "Premium",
@@ -555,8 +606,13 @@ export const services: ServiceCategory[] = [
       "I'll arrive early enough to get the setup details (cake, decor, table settings) before guests show up, then shift into documentary mode as the party fills out. You get the stress-free version of the event: be present with your people, and I'll handle the rest.",
       "Pick the length of coverage below that fits the gathering, from a two-hour party to a four-hour milestone.",
     ],
-    comboNote:
-      "Just want a posed family session instead of full event coverage? Head over to [Family Portraits](/services/family-portraits).",
+    guides: [
+      {
+        question: "Just want a posed family session?",
+        line: "There's one without the full event coverage.",
+        service: "family-portraits",
+      },
+    ],
     packages: [
       {
         name: "Milestone",
@@ -1217,8 +1273,13 @@ export const services: ServiceCategory[] = [
       { name: "Same-day edited social selects", price: "$150" },
       { name: "Branded photo-booth corner (logo backdrop)", price: "$400" },
     ],
-    comboNote:
-      "Booking a live music show, a band's set, or a stage performance instead? That coverage lives on the [Concerts & Performances page](/services/concerts-performances).",
+    guides: [
+      {
+        question: "Booking a live music show, a band's set or a stage performance?",
+        line: "That has its own coverage and prices.",
+        service: "concerts-performances",
+      },
+    ],
     pricingNote:
       "Recurring schedules, like monthly community events or quarterly conferences, get a discounted rate. Need video alongside stills? I've started taking on select video projects, so ask about combined coverage.",
     faqs: [
@@ -1261,8 +1322,18 @@ export const services: ServiceCategory[] = [
       "You might be a touring artist passing through DC, a local band playing your album release, a venue building a year-end recap, or an organizer documenting a recital, showcase, or stage performance. Whichever it is, I'll work with your stage manager and lighting crew so I'm never in the way of the show. Same-day social selects are available so your team can post while people are still talking about the set.",
       "Pick the package below that fits the run of the show: a single set, a full bill, or a multi-night residency.",
     ],
-    comboNote:
-      "Coverage for the brand or venue side of the night (sponsor activations, lobby photo wall, VIP meet-and-greet posed shots) lives on the [Brand & Commercial Content](/services/brand-commercial) page. If your event is more reception or gala than concert, [Corporate & Community Events](/services/corporate-community-events) is the right fit.",
+    guides: [
+      {
+        question: "Need the brand or venue side of the night?",
+        line: "Sponsor activations, the lobby photo wall and posed VIP meet-and-greet shots have their own page.",
+        service: "brand-commercial",
+      },
+      {
+        question: "More reception or gala than concert?",
+        line: "Receptions and galas have their own coverage and prices.",
+        service: "corporate-community-events",
+      },
+    ],
     packages: [
       {
         name: "Multi-Night Residency",
@@ -1365,8 +1436,13 @@ export const services: ServiceCategory[] = [
       "Every shoot is built around how you'll actually use the photos: social posts, web hero images, flyers, leasing decks, instructor headshots, recap reels, or product listings. I'll plan a shot list with you ahead of time so we get the social-ready selects fast and the full gallery shortly after.",
       "Pick the package below that fits the scope of your campaign. If you're running an ongoing series, reach out: recurring schedules get a discounted rate.",
     ],
-    comboNote:
-      "Hosting a live event for the brand (class showcase, launch party, resident happy hour)? Those live on the [Corporate & Community Events page](/services/corporate-community-events).",
+    guides: [
+      {
+        question: "Hosting a live event for the brand?",
+        line: "Class showcases, launch parties and resident happy hours have their own coverage and prices.",
+        service: "corporate-community-events",
+      },
+    ],
     packages: [
       {
         name: "Brand Half-Day",
@@ -1671,11 +1747,63 @@ export const services: ServiceCategory[] = [
       "I plan each booking around your priorities. If photo is the centerpiece of your day, I lead the photo side and bring a partner videographer to cover the film work. If video matters more (say, for a culturally significant ceremony, an out-of-town family member who can't attend, or a couple who values motion over stills), I film and bring a partner photographer. Either way, you have one point of contact for both.",
       "Solo tiers are detailed first for couples who want only video coverage from me, or who want a single shooter who can switch into photography after the ceremony to keep the day-of cost down. Hybrid tiers are detailed below that.",
     ],
-    comboNote:
-      "Already have a photo package booked? Reach out and we'll talk through which video tier fits. See the [Weddings](/services/weddings) page for photo tier inclusions. Hybrid bookings get a single contract and a single point of contact.",
+    guides: [
+      {
+        question: "Already have a photo package booked?",
+        line: "Reach out and we'll talk through which video tier fits. Photo and film together get one contract and one point of contact. The Weddings page says what each photo package includes.",
+        service: "weddings",
+      },
+    ],
     packages: [
-      // Hybrid tiers — Julian + partner crew. Lead role decided on the
-      // consult call based on which craft is more central to the day.
+      // Solo tiers, first as the intro says: Julian alone, or with one partner
+      // for the full day. For couples who want no photo coverage, or a tighter
+      // budget.
+      {
+        name: "Solo Ceremony Film",
+        tagline: "Just the ceremony and a few key reception moments",
+        price: "Starting at $2,500",
+        duration: "Up to 4 hr",
+        group: "Solo",
+        crewSize: "Solo",
+        inclusions: [
+          "3–5 minute ceremony highlight",
+          "Multi-cam ceremony cut (2 cameras)",
+          "2 rounds of revisions",
+        ],
+      },
+      {
+        name: "Solo Hybrid",
+        tagline: "Ceremony video + rest-of-day photo, single shooter",
+        price: "Starting at $4,000",
+        duration: "Up to 4 hr video + up to 6 hr photo",
+        group: "Solo",
+        featured: true,
+        crewSize: "Solo",
+        honestyNote:
+          "The first 10–15 minutes after the recessional are gear-switch time. I break down audio recorders, lav mics, and camera tripods, then switch to photo bodies. Immediately-post-ceremony candids will be limited. From cocktail hour onward, full photo coverage. If you want zero coverage gap, the Documentary or Story Film hybrid tiers (with a partner videographer covering the transition) are the better fit.",
+        inclusions: [
+          "Photo gallery (matches Essentials photo package)",
+          "3–5 minute ceremony highlight",
+          "Multi-cam ceremony cut (2 cameras)",
+          "2 rounds of revisions",
+        ],
+      },
+      {
+        name: "Solo Story Film",
+        tagline: "Full-day video coverage with no photo from me",
+        price: "Starting at $4,500",
+        duration: "Full day",
+        group: "Solo",
+        crewSize: "Julian + 1 partner videographer",
+        inclusions: [
+          "6–9 minute highlight film",
+          "Full multi-cam ceremony cut",
+          "Key reception cuts (speeches + first dance)",
+          "2 rounds of revisions",
+        ],
+      },
+      // Hybrid tiers: Julian with partners. Who leads is decided on the consult
+      // call, by which craft is more central to the day.
       {
         name: "Documentary",
         tagline: "Story-led record of the day, with a short highlight film for easy sharing",
@@ -1696,7 +1824,6 @@ export const services: ServiceCategory[] = [
         price: "+$3,500 added to your photo package",
         duration: "Full day photo + full day video",
         group: "Hybrid Photo + Video",
-        featured: true,
         crewSize: "Julian + 1 partner",
         inclusions: [
           "Photo gallery (per chosen photo tier)",
@@ -1744,52 +1871,6 @@ export const services: ServiceCategory[] = [
           "Multi-event coverage (rehearsal dinner, day-after brunch) available",
           "Travel-heavy weddings, domestic and international",
           "Reach out for a quote",
-        ],
-      },
-      // Solo tiers — Julian alone, or Julian + 1 partner videographer for the
-      // full-day variant. Standalone offerings for couples who don't want
-      // photo coverage from me, or who need a tighter budget.
-      {
-        name: "Solo Ceremony Film",
-        tagline: "Just the ceremony and a few key reception moments",
-        price: "Starting at $2,500",
-        duration: "Up to 4 hr",
-        group: "Solo",
-        crewSize: "Solo",
-        inclusions: [
-          "3–5 minute ceremony highlight",
-          "Multi-cam ceremony cut (2 cameras)",
-          "2 rounds of revisions",
-        ],
-      },
-      {
-        name: "Solo Hybrid",
-        tagline: "Ceremony video + rest-of-day photo, single shooter",
-        price: "Starting at $4,000",
-        duration: "Up to 4 hr video + up to 6 hr photo",
-        group: "Solo",
-        crewSize: "Solo",
-        honestyNote:
-          "The first 10–15 minutes after the recessional are gear-switch time. I break down audio recorders, lav mics, and camera tripods, then switch to photo bodies. Immediately-post-ceremony candids will be limited. From cocktail hour onward, full photo coverage. If you want zero coverage gap, the Documentary or Story Film hybrid tiers (with a partner videographer covering the transition) are the better fit.",
-        inclusions: [
-          "Photo gallery (matches Essentials photo package)",
-          "3–5 minute ceremony highlight",
-          "Multi-cam ceremony cut (2 cameras)",
-          "2 rounds of revisions",
-        ],
-      },
-      {
-        name: "Solo Story Film",
-        tagline: "Full-day video coverage with no photo from me",
-        price: "Starting at $4,500",
-        duration: "Full day",
-        group: "Solo",
-        crewSize: "Julian + 1 partner videographer",
-        inclusions: [
-          "6–9 minute highlight film",
-          "Full multi-cam ceremony cut",
-          "Key reception cuts (speeches + first dance)",
-          "2 rounds of revisions",
         ],
       },
     ],
@@ -1980,3 +2061,6 @@ export function searchedName({ slug, title }: { slug: string; title: string }): 
 // What an open film's link to its service's packages says.
 export const pricesWords = (slug: string): string =>
   slug === FILM_SERVICE ? "Film packages and pricing" : "Packages and pricing";
+
+// What a link from a service to its gallery says.
+export const galleryWords = (slug: string): string => (slug === FILM_SERVICE ? "See the films" : "See the gallery");

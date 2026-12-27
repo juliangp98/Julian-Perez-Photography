@@ -76,10 +76,9 @@ export type Package = {
   inclusions: string[];
   featured?: boolean;
   group?: string; // Optional sub-section label (e.g. "Solo" vs "Group" for graduation).
-  // Crew configuration string for service categories where the shooter
-  // count is part of the offer — currently used by wedding-films tiers
-  // ("Julian + 1 partner videographer") and rendered as a small caption
-  // under the package name. Other service categories leave this unset.
+  // Who films, where that's part of the offer: the wedding film tiers
+  // ("Julian + 1 partner videographer"), under the price. Photo packages leave
+  // it unset.
   crewSize?: string;
   // A short disclosure paragraph rendered beneath the inclusions list,
   // visually distinct from the bullet list. Used to name a tradeoff that
@@ -98,6 +97,17 @@ export type AddOn = {
 
 export type FAQ = { question: string; answer: string };
 
+// A question on a service's page and where it sends a visitor: another service's
+// page, or a package on the same one by its name (src/lib/service-guides.ts).
+// Studio gives null for the one that isn't picked, and an empty name for a
+// service that was picked and is gone.
+export type Guide = {
+  question: string;
+  line: string;
+  service?: string | null;
+  package?: string | null;
+};
+
 export type ServiceCategory = {
   slug: ServiceSlug;
   umbrella: Umbrella;
@@ -106,11 +116,15 @@ export type ServiceCategory = {
   tagline: string;
   description: string;
   intro?: string[]; // Longer-form philosophy paragraphs shown above the packages.
-  comboNote?: string; // Upsell note (e.g. wedding + engagement combo language).
+  guides?: Guide[] | null; // "Planning something more?", over the packages.
+  // The older note in their place, shown only while a service has no guides. The
+  // code's own services have none.
+  comboNote?: string;
   heroImage?: string; // Deprecated legacy /public path — superseded by heroPhoto.
   // Resolved, render-ready hero photo uploaded in Studio (absent → card/detail
   // stay text-only). Populated by the service resolver in content.ts.
   heroPhoto?: SiteImage;
+  packagesNote?: string; // Beside the packages' heading: what every one comes with.
   packages: Package[];
   addOns?: AddOn[];
   pricingNote?: string;

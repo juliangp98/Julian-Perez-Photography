@@ -97,7 +97,19 @@ function serviceDocuments(): StudioDoc[] {
       // Primitives in an array (strings) don't need explicit _keys — the
       // Sanity client handles that. Objects do (packages, addOns, faqs).
       intro: s.intro,
-      comboNote: s.comboNote,
+      guides: s.guides?.map((g, idx) =>
+        omitUndefined({
+          _key: `guide-${idx}`,
+          _type: "guide",
+          question: g.question,
+          line: g.line,
+          // Weak, as the schema has it: services lead to each other, so some
+          // are uploaded before the one they name.
+          service: g.service ? { _type: "reference", _ref: `service-${g.service}`, _weak: true } : undefined,
+          package: g.package ?? undefined,
+        }),
+      ),
+      packagesNote: s.packagesNote,
       heroImage: s.heroImage,
       packages: s.packages.map((p, idx) =>
         omitUndefined({
@@ -191,7 +203,7 @@ function portfolioDocuments(): StudioDoc[] {
   );
 }
 
-// Every document, each one after the ones it refers to.
+// Every document, each one after the ones it can't be stored without.
 export function studioDocuments(): StudioDoc[] {
   return [
     siteSettingsDocument(),
