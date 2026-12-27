@@ -20,6 +20,8 @@ export type Getter =
   | "noPost"
   | "slugs"
   | "related"
+  // Whether it's linked from every page.
+  | "journalLinked"
   // The services and settings for a record that copies a price, and whether
   // what a page shows of them is the code's.
   | "pricesToKeep"
@@ -145,6 +147,10 @@ async function main() {
       return { value, names: value.map((p) => p.slug), code: [] };
     },
     related: list(() => queries.getRelatedPosts("another"), []),
+    journalLinked: async () => {
+      const value = await content.journalHasPost();
+      return { value, names: [value] };
+    },
     pricesToKeep: async () => {
       const value = await content.getPricesToKeep();
       return {

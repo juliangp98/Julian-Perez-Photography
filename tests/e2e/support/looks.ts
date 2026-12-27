@@ -52,3 +52,12 @@ export async function looksIn(box: Locator): Promise<[name: string, look: Look][
 export async function expectTall(button: Locator, message?: string) {
   expect(Math.round((await button.boundingBox())!.height), message).toBeGreaterThanOrEqual(44);
 }
+
+// Nothing lies over it, from one end to the other, so a press lands on it.
+export async function expectOnTop(button: Locator, message?: string) {
+  const covered = await button.evaluate((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return [0.04, 0.5, 0.96].filter((x) => !el.contains(document.elementFromPoint(left + width * x, top + height / 2)));
+  });
+  expect(covered, message).toEqual([]);
+}

@@ -85,11 +85,6 @@ function expectAsksAfresh(result: NoticeResult, at: string) {
 test("with Studio answering, a notice marks what shows that content, answers, and then opens the pages it's looked for on", async () => {
   const EXPECTED: Expected[] = [
     { body: published("aboutPage"), tags: ["aboutPage"], pages: ["/about"] },
-    {
-      body: published("journalPost"),
-      tags: ["journalPost", "journalPost:studio-post"],
-      pages: ["/", "/journal", "/sitemap.xml", "/journal/studio-post"],
-    },
   ];
   const results = await notify(EXPECTED.map(({ body }) => ({ body })));
   results.forEach((result, i) => {
@@ -151,6 +146,11 @@ test("what the menu and footer show opens every page, four at once: the ones it'
       tags: ["portfolioCategory"],
       pages: ["/", "/portfolio", "/sitemap.xml", "/portfolio/studio-portfolio"],
     },
+    {
+      body: published("journalPost"),
+      tags: ["journalPost", "journalPost:studio-post"],
+      pages: ["/", "/journal", "/sitemap.xml", "/journal/studio-post"],
+    },
   ];
   const results = await notify(EXPECTED.map(({ body }) => ({ body })));
   results.forEach((result, i) => {
@@ -209,15 +209,20 @@ test("a post dated ahead, or one that's gone, stops showing at once and is never
     { body: { _id: "an-id", _type: "journalPost", slug: null } },
   ]);
   const lists = ["/", "/journal", "/sitemap.xml"];
+  // The rest of the site after them, whose footer links the journal while it has
+  // a post that's out.
+  const then = (...first: string[]) => [...new Set([...lists, ...first, ...EVERY_PAGE])];
+  const withoutIt = then().filter((path) => path !== "/journal/studio-post");
   for (const result of [ahead, undated, gone]) {
-    expect(result).toMatchObject({ status: 200, opened: lists });
+    expect(result.status).toBe(200);
+    expect(result.opened).toEqual(withoutIt);
     expect(result.did).toEqual(
       expect.arrayContaining([`mark journalPost "max"`, `mark journalPost:studio-post {"expire":0}`]),
     );
   }
   expect(out.did).toContain(`mark journalPost:studio-post "max"`);
-  expect(out.opened).toEqual([...lists, "/journal/studio-post"]);
-  expect(noSlug).toMatchObject({ status: 200, tags: ["journalPost"], opened: lists });
+  expect(out.opened).toEqual(then("/journal/studio-post"));
+  expect(noSlug).toMatchObject({ status: 200, tags: ["journalPost"], opened: then() });
 });
 
 test("a page that fails to open, or answers from before the notice, is opened once more, and only one that fails again is reported", async () => {

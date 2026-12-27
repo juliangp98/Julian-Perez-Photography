@@ -185,18 +185,18 @@ test.describe("GA4", () => {
     ]);
   });
 
-  test("the footer's Project portal reloads the portal as a full load, without GA4", async ({ page }) => {
+  test("the footer's Client portal reloads that page as a full load, without GA4", async ({ page }) => {
     const requests = watchRequests(page);
     await loadCounted(page, "/");
     await expect.poll(() => toGoogle(requests).length).toBe(1);
     const googleBefore = toGoogle(requests).length;
 
     // The reload's load event; the soft navigation before it may wait on the
-    // portal page's compile under next dev.
+    // page's compile under next dev.
     const reloaded = page.waitForEvent("load", { timeout: 60_000 });
-    await footerLink(page, "/portal").click();
+    await footerLink(page, "/client").click();
     await reloaded;
-    await expect(page).toHaveURL("/portal");
+    await expect(page).toHaveURL("/client");
     await analyticsRan(page);
     expect(
       await page.evaluate(() => (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming).type),
@@ -424,15 +424,15 @@ test.describe("when gtag.js is asked for", () => {
     const { letGo } = await holdPage(page);
     await openHeld(page, "/");
     // Its reload is held, so the page the press was made on is still there.
-    const letPortalGo = await holdDocument(page, "/portal");
-    const found = await onReaching(page, "/portal");
+    const letPrivateGo = await holdDocument(page, "/client");
+    const found = await onReaching(page, "/client");
     // Else Playwright waits for the reload this press brings.
-    await footerLink(page, "/portal").click({ noWaitAfter: true });
+    await footerLink(page, "/client").click({ noWaitAfter: true });
     expect(await found()).toEqual({ tags: 0, waits: 1, after: 0 });
 
     // `load` is let go only once the new page is there, so the one waited for is its own.
     const arrived = page.waitForEvent("domcontentloaded", { timeout: 60_000 });
-    letPortalGo();
+    letPrivateGo();
     await arrived;
     const loaded = page.waitForEvent("load");
     letGo();

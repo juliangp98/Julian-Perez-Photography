@@ -10,7 +10,7 @@ test("faq page: renders the directory with questions and filters", async ({
 
   await expect(
     page.getByRole("heading", {
-      name: /frequently asked questions/i,
+      name: "Common questions",
       level: 1,
     }),
   ).toBeVisible();
@@ -66,7 +66,7 @@ test("faq page: loads at the top (no auto-scroll to the chat)", async ({
   await page.goto("/faq");
   await expect(
     page.getByRole("heading", {
-      name: /frequently asked questions/i,
+      name: "Common questions",
       level: 1,
     }),
   ).toBeVisible();

@@ -1,41 +1,35 @@
 import { test, expect } from "@playwright/test";
+import { siteSettingsFallback } from "../../src/lib/site-settings-data";
+import { lookOf } from "./support/looks";
 
-// Client galleries page (/client). Public render smoke: the page leads with the
-// Pic-Time embed and closes with the "Galleries & project portal" access
-// callout (moved below the reviews), so this asserts both render and that the
-// callout sits beneath the embed.
+// The page the menu calls "Client portal" (/client): a booked client's two
+// doors, the gallery on Pic-Time and the project here.
 
-test("client galleries: renders the heading, embed, and access callout below it", async ({
-  page,
-}) => {
+test("the client page has two doors, the gallery on Pic-Time and the project, and an email for a lost link", async ({ page }) => {
   await page.goto("/client");
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1 })).toHaveText("Your photos and your project");
+  await expect(main.getByText("Two places, one email address. Use the one you gave me.")).toBeVisible();
+  await expect(main.getByRole("heading", { level: 2 })).toHaveText(["Your gallery", "Your project", "What clients say"]);
 
-  await expect(
-    page.getByRole("heading", { name: "Your gallery", level: 1 }),
-  ).toBeVisible();
+  const gallery = main.getByRole("link", { name: "Open your gallery", exact: true });
+  await expect(gallery).toHaveAttribute("href", siteSettingsFallback.clientGalleryUrl);
+  await expect(gallery).toHaveAttribute("target", "_blank");
+  // Neither is the main one, so they look the same.
+  expect(await lookOf(gallery)).toBe("outlined");
+  const project = main.getByRole("link", { name: "Sign in to your project", exact: true });
+  expect(await lookOf(project)).toBe("outlined");
 
-  const embed = page.getByTitle("Pic-Time client galleries");
-  await expect(embed).toBeVisible();
+  await expect(main.getByText("Can’t find your gallery link? Email me and I’ll send it again.")).toBeVisible();
+  await expect(main.getByRole("link", { name: "Email me", exact: true })).toHaveAttribute(
+    "href",
+    `mailto:${siteSettingsFallback.contactEmail}`,
+  );
+  // Pic-Time opens in a tab of its own, never in a frame here.
+  await expect(page.locator("iframe")).toHaveCount(0);
 
-  const callout = page.getByRole("heading", {
-    name: "Galleries & project portal",
-  });
-  await expect(callout).toBeVisible();
-  await expect(
-    page.getByRole("link", { name: "Open Pic-Time →", exact: true }),
-  ).toBeVisible();
-
-  // The line under the embed opens the same gallery in its own tab.
-  const line = page.getByText("Gallery not showing here? Open Pic-Time in its own tab.", { exact: true });
-  await expect(line).toBeVisible();
-  const link = line.getByRole("link", { name: "Open Pic-Time", exact: true });
-  await expect(link).toHaveAttribute("href", (await embed.getAttribute("src"))!);
-  await expect(link).toHaveAttribute("target", "_blank");
-
-  // The access callout now sits below the embed (it used to lead the page).
-  const embedBox = await embed.boundingBox();
-  const calloutBox = await callout.boundingBox();
-  expect(embedBox).not.toBeNull();
-  expect(calloutBox).not.toBeNull();
-  expect(calloutBox!.y).toBeGreaterThan(embedBox!.y);
+  await project.click();
+  // A dev server may have the page to compile first.
+  await expect(page).toHaveURL("/portal", { timeout: 60_000 });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
 });

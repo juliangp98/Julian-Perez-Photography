@@ -1,6 +1,6 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Locator } from "@playwright/test";
 import { chatOn, openChat } from "./support/chat";
-import { expectLook, expectTall, looksIn } from "./support/looks";
+import { expectLook, expectOnTop, expectTall, looksIn } from "./support/looks";
 import { openPhoneMenu, phoneMenu } from "./support/menu";
 import { PHONE } from "./support/phone";
 
@@ -12,15 +12,15 @@ import { PHONE } from "./support/phone";
 
 test("Inquire is the one button in the menu, on a computer and on a phone, and Book is in neither", async ({ page }) => {
   await page.goto("/");
-  const { header, toggle, groups } = phoneMenu(page);
-  const drawn = async () => (await looksIn(header)).filter(([, look]) => look !== "words");
-  const inquire = header.getByRole("link", { name: "Inquire", exact: true });
-  const book = header.locator('a[href^="/book"]');
+  const { header, menu } = phoneMenu(page);
+  const drawn = async (where: Locator) => (await looksIn(where)).filter(([, look]) => look !== "words");
+  const inquireIn = (where: Locator) => where.getByRole("link", { name: "Inquire", exact: true });
+  const bookIn = (where: Locator) => where.locator('a[href^="/book"]');
 
-  await expect(inquire).toHaveAttribute("href", "/inquire");
-  expect(await drawn()).toEqual([["Inquire", "outlined"]]);
-  await expectTall(inquire);
-  await expect(book).toHaveCount(0);
+  await expect(inquireIn(header)).toHaveAttribute("href", "/inquire");
+  expect(await drawn(header)).toEqual([["Inquire", "outlined"]]);
+  await expectTall(inquireIn(header));
+  await expect(bookIn(header)).toHaveCount(0);
 
   // At the narrowest width that shows it all, no name takes a second line.
   const heights = () => header.locator("nav a:visible").evaluateAll((links) => links.map((a) => Math.round(a.getBoundingClientRect().height)));
@@ -30,18 +30,20 @@ test("Inquire is the one button in the menu, on a computer and on a phone, and B
   expect(await heights()).toEqual(wide);
 
   // The page stays, and the footer still leads to it.
-  await expect(page.getByRole("contentinfo").getByRole("link", { name: "Book", exact: true })).toHaveAttribute("href", "/book");
+  await expect(page.getByRole("contentinfo").getByRole("link", { name: "Book a call", exact: true })).toHaveAttribute("href", "/book");
 
   await page.setViewportSize(PHONE);
   await openPhoneMenu(page);
-  expect(await drawn()).toEqual([["Inquire", "outlined"]]);
+  const inquire = inquireIn(menu);
+  expect(await drawn(menu)).toEqual([["Inquire", "outlined"]]);
   await expectTall(inquire);
-  await expect(book).toHaveCount(0);
+  await expect(bookIn(menu)).toHaveCount(0);
+  // The chat's button stands in that corner of the page.
+  await expectOnTop(inquire);
   await inquire.click();
   // A dev server may have the page to compile first.
   await expect(page).toHaveURL("/inquire", { timeout: 60_000 });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(groups).toHaveCount(0);
+  await expect(menu).toHaveCount(0);
 });
 
 test("a page's last box asks for one thing: an inquiry is outlined, and the choices beside it are words", async ({ page }) => {
@@ -63,9 +65,9 @@ test("a page's last box asks for one thing: an inquiry is outlined, and the choi
   ]);
 
   await page.goto("/book");
-  expect(await looksIn(boxOf("Email me directly"))).toEqual([
-    ["Inquire", "outlined"],
-    ["Email me directly", "words"],
+  expect(await looksIn(boxOf("Start an inquiry"))).toEqual([
+    ["Start an inquiry", "outlined"],
+    ["Schedule a discovery call", "words"],
   ]);
 });
 

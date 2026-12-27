@@ -10,7 +10,7 @@ import type { StudioKind } from "../../src/lib/studio-unread";
 import { UMBRELLAS, type SiteSettings } from "../../src/lib/types";
 import type { Asker, Getter, ReadInput, ReadResult, ReadStep } from "./support/read-studio";
 import { runScript } from "./support/run-script";
-import type { StudioDoc } from "./support/studio-docs";
+import { STUDIO_DOCS, type StudioDoc } from "./support/studio-docs";
 import type { StudioAnswer } from "./support/studio-stand-in";
 
 // What the site does when Studio can't be read (src/lib/studio-read.ts): what
@@ -405,6 +405,31 @@ test("a service hidden since a link to it was sent still has its name, Studio's 
   expect(gone.names).toEqual([]);
 });
 
+// ── Whether the journal is linked ──
+
+// A post that's out, or one with another date.
+const postDated = (publishedAt?: string) =>
+  STUDIO_DOCS.map((doc) => (doc._type === "journalPost" ? { ...doc, publishedAt } : doc));
+
+test("the journal is linked while it has a post that's out, and only Studio's own answer takes the link away", async () => {
+  const answers = async (steps: ReadStep[], input?: Parameters<typeof read>[1]) => (await read(spaced(steps), input)).map(({ names }) => names?.[0]);
+  const get = "journalLinked" as const;
+  const rows = ASKERS.map((asker): ReadStep => ({ get, studio: "rows", asker }));
+  expect(await answers(rows)).toEqual([true, true, true]);
+  expect(await answers(ASKERS.map((asker) => ({ get, studio: "empty", asker })))).toEqual([false, false, false]);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString();
+  expect(await answers([postDated(tomorrow), postDated()].map((docs) => ({ get, studio: "rows", docs })))).toEqual([false, false]);
+  expect(await answers(rows, { configured: false })).toEqual([false, false, false]);
+
+  const failed = (["500", "dropped", "silent"] as const).flatMap((studio) => ASKERS.map((asker): ReadStep => ({ get, studio, asker })));
+  (await read(spaced(failed))).forEach((result, i) => {
+    const at = label(failed[i]);
+    if (failed[i].asker === "stored") expect(result, at).toMatchObject({ threw: unread("journalPost"), names: null });
+    else expect(result, at).toMatchObject({ threw: null, names: [true] });
+    expect(result.reports, at).toMatchObject([{ level: "warning", tags: { route: "studio-read", stage: "journalPost" } }]);
+  });
+});
+
 // ── The galleries with nothing on their page, for the hub and the sitemap ──
 
 const PHOTO: StudioDoc = {
@@ -484,8 +509,10 @@ test("the list of pages has every gallery on the site, and the sitemap leaves ou
   expect(galleriesIn(sitemap.names)).toEqual(
     shown.flatMap(({ title, named }) => (named ? [] : [`${SITE_URL}/portfolio/${slugFor(title)}`])),
   );
-  // Nothing else is left out, and home's address has no slash after it.
-  expect((pages.names as SitePage[]).filter(({ listed }) => !listed)).toHaveLength(GALLERIES.filter(({ named }) => named).length);
+  // Nothing else is left out but the journal, which has no post here, and home's
+  // address has no slash after it.
+  const others = (pages.names as SitePage[]).filter(({ path }) => !path.startsWith("/portfolio/"));
+  expect(others.filter(({ listed }) => !listed).map(({ path }) => path)).toEqual(["/journal"]);
   expect(sitemap.names?.[0]).toBe(SITE_URL);
 });
 
@@ -516,7 +543,9 @@ test("no failed read of Studio leaves a gallery out: a page or sitemap to be sto
     const [pages, sitemap] = results.slice(i, i + 2);
     const inOrder = (paths: string[]) => paths.toSorted();
     expect(inOrder(galleriesOf(pages.names).map(({ path }) => path)), at).toEqual(inOrder(codes));
-    expect((pages.names as SitePage[]).every(({ listed }) => listed), at).toBe(true);
+    // With no Studio there's no journal post either.
+    const left = (pages.names as SitePage[]).filter(({ listed }) => !listed).map(({ path }) => path);
+    expect(left, at).toEqual(drawn[i] ? [] : ["/journal"]);
     expect(inOrder(galleriesIn(sitemap.names)), at).toEqual(inOrder(codes.map((path) => SITE_URL + path)));
   }
 });

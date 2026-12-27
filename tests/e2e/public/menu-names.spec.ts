@@ -16,8 +16,9 @@ const GROUPS = ["Weddings & Couples", "Personal & Pro Portraits", "Family & Life
 const sorted = (groups: Group[]) => groups.map(({ title, names }) => ({ title, names: [...names].sort() }));
 
 test("the menu lists what Services and Portfolio do, under Studio's groups and names, in its order", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone's menu has no lists");
   await page.goto("/services");
-  const services = await menuGroups(page, "/services", isMobile);
+  const services = await menuGroups(page, "/services");
   expect(services.map((group) => group.title)).toEqual(GROUPS);
   expect(services).toEqual(await pageGroups(page, "/services"));
   // Renamed there, and hidden there.
@@ -25,7 +26,7 @@ test("the menu lists what Services and Portfolio do, under Studio's groups and n
   for (const gone of ["Graduation", "Pet Photography", "Modeling"]) expect(names(services)).not.toContain(gone);
 
   await page.goto("/portfolio");
-  const portfolios = await menuGroups(page, "/portfolio", isMobile);
+  const portfolios = await menuGroups(page, "/portfolio");
   expect(portfolios.map((group) => group.title)).toEqual(GROUPS);
   // The page puts the galleries that have a photo first in each group.
   expect(sorted(portfolios)).toEqual(sorted(await pageGroups(page, "/portfolio")));
@@ -35,11 +36,12 @@ test("the menu lists what Services and Portfolio do, under Studio's groups and n
 });
 
 test("every kind of page has the same menu", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone's menu has no lists");
   // Each page compiled the first time on a dev server.
   test.slow();
   const menuOn = async (path: string) => {
     await page.goto(path);
-    return [await menuGroups(page, "/services", isMobile), await menuGroups(page, "/portfolio", isMobile)];
+    return [await menuGroups(page, "/services"), await menuGroups(page, "/portfolio")];
   };
   const home = await menuOn("/");
   expect(names(home[0]).length).toBeGreaterThan(10);
@@ -78,10 +80,11 @@ test("a search engine is told of the services on the menu, by Studio's names, an
 });
 
 test("the inquiry form offers the menu's services, and a hidden one only by its own link", async ({ page, isMobile }) => {
+  test.skip(isMobile, "a phone's menu has no lists");
   const service = page.getByLabel("Service");
   const offered = () => service.locator("option").allTextContents();
   await page.goto("/inquire");
-  const menu = names(await menuGroups(page, "/services", isMobile));
+  const menu = names(await menuGroups(page, "/services"));
   expect(await offered()).toEqual(["Select a service…", ...menu]);
 
   await page.goto("/inquire?service=pet");
@@ -103,7 +106,7 @@ test("Studio has the window to itself, and an address like its own is a page of 
   const read = async (path: string) => {
     const res = await request.get(path, { timeout: 3 * 60_000 });
     const html = await res.text();
-    return { status: res.status(), footer: html.includes("<footer"), menu: html.includes("Toggle menu") };
+    return { status: res.status(), footer: html.includes("<footer"), menu: html.includes("<header data-menu") };
   };
   expect(await read("/studio")).toEqual({ status: 200, footer: false, menu: false });
   expect(await read("/studios")).toEqual({ status: 404, footer: true, menu: true });

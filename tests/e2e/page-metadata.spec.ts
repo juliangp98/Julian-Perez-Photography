@@ -30,9 +30,9 @@ async function listed(request: APIRequestContext): Promise<string[]> {
   return sitemapPaths(xml);
 }
 
-test("the sitemap lists the journal, and no page that asks not to be indexed", async ({ request }) => {
+test("the sitemap lists no page that asks not to be indexed, the journal among them while it has no post", async ({ request }) => {
   const paths = await listed(request);
-  expect(paths).toEqual(expect.arrayContaining(["/", "/journal", "/questionnaire", "/services/weddings", "/portfolio/weddings"]));
+  expect(paths).toEqual(expect.arrayContaining(["/", "/questionnaire", "/services/weddings", "/portfolio/weddings"]));
   expect(new Set(paths).size, "each page once").toBe(paths.length);
   // Every gallery is empty here and none is left out: they're the code's own,
   // and only Studio can say that one has nothing (public/galleries.spec.ts).
@@ -40,8 +40,15 @@ test("the sitemap lists the journal, and no page that asks not to be indexed", a
   expect(paths).toEqual(expect.arrayContaining(galleries));
   for (const service of Object.keys(QUESTIONNAIRES)) expect(paths).not.toContain(`/questionnaire/${service}`);
   expect(paths).not.toContain("/client");
-  // When a page changed is known only for a journal post, and there are none
-  // here (journal-body.spec.ts has some).
+  // With no Studio there's no post, and nothing links to the journal
+  // (public/publishing.spec.ts has it both ways). Its page is still there.
+  expect(paths).not.toContain("/journal");
+  const journal = await read(request, "/journal");
+  expect(journal.status).toBe(200);
+  expect(tag(journal.html, "robots")).toBe("noindex, follow");
+  expect(journal.html).not.toContain('href="/journal"');
+  // When a page changed is known only for a journal post (journal-body.spec.ts
+  // has some).
   expect(await (await request.get("/sitemap.xml")).text()).not.toContain("<lastmod>");
 });
 
