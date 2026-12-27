@@ -86,3 +86,13 @@ export function useBackShuts(shut: Shut) {
     };
   }, [shut]);
 }
+
+// For what goes away as the visitor steps through the history, and holds no
+// entry of its own: the phone's menu, where Back leaves the page. A step within
+// the page's own address counts too, which no change of path would tell.
+export function useStepShuts(shut: () => void) {
+  useEffect(() => {
+    window.addEventListener("popstate", shut);
+    return () => window.removeEventListener("popstate", shut);
+  }, [shut]);
+}

@@ -1,21 +1,20 @@
 "use client";
 
-// Route-segment error boundary for pages and layouts below the root layout;
-// `reset()` retries the segment render. Root layout failures are handled by
-// global-error.tsx.
+// Route-segment error boundary for pages and layouts below the root layout.
+// "Try again" asks the server for the page once more and draws what comes.
+// Root layout failures are handled by global-error.tsx.
 
 import { useEffect } from "react";
 import * as Sentry from "@sentry/nextjs";
+import ProblemPage from "@/components/marketing/ProblemPage";
 import Button from "@/components/ui/Button";
-import Label from "@/components/ui/Label";
-import { pageTitle } from "@/components/ui/PageHeader";
 
 export default function RouteError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     // `digest` correlates the client error with the server log entry.
@@ -26,22 +25,16 @@ export default function RouteError({
   }, [error]);
 
   return (
-    <section className="max-w-3xl mx-auto px-6 lg:px-10 py-24 text-center">
-      <Label tone="gold">Something went wrong</Label>
-      <h1 className={`mt-4 ${pageTitle}`}>This page hit an unexpected error.</h1>
-      <p className="mt-4 text-muted">
-        A retry will often resolve it. If the problem persists, the inquiry
-        form is the fastest way to reach me directly. I&apos;ll help sort
-        out whatever you were trying to do.
-      </p>
-      <div className="mt-10 flex flex-wrap justify-center gap-x-6 gap-y-2">
-        <Button variant="main" onClick={reset}>
-          Try again
-        </Button>
-        <Button href="/inquire" variant="second">
-          Send me a note instead
-        </Button>
-      </div>
-    </section>
+    <ProblemPage
+      title="Something went wrong here."
+      line="Trying again usually fixes it. If it doesn’t, send me a note and I’ll sort it out."
+    >
+      <Button variant="main" onClick={() => retry()}>
+        Try again
+      </Button>
+      <Button href="/inquire" variant="second">
+        Send me a note
+      </Button>
+    </ProblemPage>
   );
 }

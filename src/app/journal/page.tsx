@@ -1,29 +1,27 @@
 // Journal index — a reverse-chronological list of published posts.
 //
 // Server component: `getAllPosts()` reads Studio, and the answer is kept for an
-// hour or until a publish. No client-side state is needed.
-//
-// Three render paths:
-//   1. No Sanity env configured        → "Coming soon" placeholder.
-//   2. Env configured, zero posts yet  → "First story is in the works".
-//   3. Env configured, posts exist     → reverse-chronological card grid.
+// hour or until a publish. No client-side state is needed. With no post that's
+// out (or no Studio set up) it's a line of words, nothing links here, and search
+// engines are asked to skip it. A read that fails is never taken for that: it
+// throws, and the page stays as it was.
 //
 // A shared link shows the latest post's cover, once there is one.
 
 import Link from "next/link";
 import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import type { Metadata } from "next";
+import ClosingBlock from "@/components/marketing/ClosingBlock";
 import Badge from "@/components/ui/Badge";
 import Label from "@/components/ui/Label";
 import PageHeader from "@/components/ui/PageHeader";
 import SafeImage from "@/components/ui/SafeImage";
-import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
-import { pageBox } from "@/components/ui/page-spacing";
+import { pageBox, sectionGap } from "@/components/ui/page-spacing";
 import { photoGrow } from "@/components/ui/photo-look";
-import { toSiteImage } from "@/lib/content";
+import { GENERAL_PLACES } from "@/lib/closing-places";
+import { getSiteSettings, toSiteImage } from "@/lib/content";
 import { pageMetadata } from "@/lib/page-metadata";
 import { getAllPosts } from "@/sanity/queries";
-import { isSanityConfigured } from "@/sanity/client";
 import { urlFor } from "@/sanity/image";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -34,10 +32,13 @@ export async function generateMetadata(): Promise<Metadata> {
     description:
       "Notes and stories from weddings, portraits, and sessions across the DMV.",
     image: toSiteImage(latest?.coverImage, latest?.title),
+    // Only when it's skipped: any other value here, undefined too, would take
+    // the place of the layout's own.
+    ...(latest ? {} : { robots: { index: false, follow: true } }),
   });
 }
 
-function JournalShell({
+async function JournalShell({
   heading,
   line,
   children,
@@ -46,34 +47,25 @@ function JournalShell({
   line: string;
   children?: React.ReactNode;
 }) {
+  const settings = await getSiteSettings();
   return (
     <section className={pageBox}>
-      <SubNav items={ABOUT_TABS} />
       <PageHeader title={heading} line={line} />
       {children}
+      <div className={sectionGap}>
+        <ClosingBlock call={settings.calls.discoveryCall.url} places={GENERAL_PLACES} />
+      </div>
     </section>
   );
 }
 
 export default async function JournalIndex() {
-  // Fresh-clone path: no env = render the coming-soon block. This keeps
-  // CI green and the preview build meaningful before Julian wires the
-  // Sanity project. Same pattern as `/journal/[slug]` below.
-  if (!isSanityConfigured()) {
-    return (
-      <JournalShell
-        heading="Coming soon"
-        line="Journal entries are on the way: personal notes, client stories, and scenes from recent sessions. Subscribe on Instagram for updates until the feed goes live here."
-      />
-    );
-  }
-
   const posts = await getAllPosts();
   if (posts.length === 0) {
     return (
       <JournalShell
         heading="First story is in the works"
-        line="The first journal entries are being drafted. Check back soon for essays, client features, and behind-the-lens notes from weddings and portrait sessions across the DMV."
+        line="Check back soon for notes from weddings and portrait sessions across the DMV."
       />
     );
   }

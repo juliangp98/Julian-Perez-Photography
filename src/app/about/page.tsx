@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { getAboutPage, getSiteSettings } from "@/lib/content";
 import Image from "next/image";
-import SubNav, { ABOUT_TABS } from "@/components/ui/SubNav";
-import CalloutCard from "@/components/ui/CalloutCard";
+import ClosingBlock from "@/components/marketing/ClosingBlock";
 import PageHeader from "@/components/ui/PageHeader";
-import { pageBox } from "@/components/ui/page-spacing";
+import { pageBox, sectionGap } from "@/components/ui/page-spacing";
+import { ABOUT_PLACES } from "@/lib/closing-places";
 import { pageMetadata } from "@/lib/page-metadata";
 import { pressItems } from "@/lib/press-data";
 
@@ -35,7 +35,6 @@ export default async function AboutPage() {
   const hasAside = photos.length > 0 || !!headshot;
   return (
     <section className={pageBox}>
-      <SubNav items={ABOUT_TABS} />
       <PageHeader title={about.heading} />
 
       <div className="mt-8 lg:grid lg:grid-cols-3 lg:gap-12 lg:items-start">
@@ -116,16 +115,8 @@ export default async function AboutPage() {
         </div>
       </div>
 
-      <div className="mt-12 max-w-3xl">
-        <CalloutCard
-          eyebrow="Let's work together"
-          title="Ready when you are"
-          description="Tell me about your shoot and I'll be in touch. Or browse recent work first to get a feel for my style."
-          actions={[
-            { label: "Start an inquiry", href: "/inquire" },
-            { label: "See recent work", href: "/portfolio", variant: "second" },
-          ]}
-        />
+      <div className={sectionGap}>
+        <ClosingBlock call={settings.calls.discoveryCall.url} places={ABOUT_PLACES} />
       </div>
     </section>
   );

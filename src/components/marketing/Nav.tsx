@@ -2,56 +2,41 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { onStudio } from "@/components/marketing/HideOnStudio";
-import { ABOUT_LINKS, CLIENT_LINKS } from "@/components/marketing/nav/menu-data";
-import { MegaMenu, DropdownMenu } from "@/components/marketing/nav/menus";
-import MobileDrawer from "@/components/marketing/nav/MobileDrawer";
+import { DESKTOP_MENU, whereIn } from "@/components/marketing/nav/menu-data";
+import { MegaMenu, MenuList, MenuWord, type ListEvent, type OpenBy } from "@/components/marketing/nav/menus";
+import PhoneMenu from "@/components/marketing/nav/PhoneMenu";
 import Button from "@/components/ui/Button";
 import type { MenuGroup } from "@/lib/types";
 
-// Sticky site header: hover menus on desktop, a drawer on mobile. Nav owns the
-// open state and hides on /studio, so it runs in the browser, which can't read
-// Studio: the layout hands it the site's name and the two lists (`getMenu` in
-// src/lib/content.ts). The other links are in `nav/menu-data.ts`.
+// Sticky site header: words with two lists on a computer, a menu that fills the
+// screen on a phone. Nav owns the open state and hides on /studio, so it runs in
+// the browser, which can't read Studio: the layout hands it the site's name and
+// the two lists (`getMenu` in src/lib/content.ts). The other links are in
+// `nav/menu-data.ts`.
 //
 // The bar is as tall as `--menu` says on every page, its line included, and
 // taller only when much enlarged text gives the site's name a second line. Over
 // Home's photo it's glass until a menu opens: globals.css draws that, from
-// `data-menu`, `data-open` and the four layers.
+// `data-menu`, `data-open` and the four layers. With a list open it stands over
+// the chat's panel too, which would cover half of it.
 
-type Submenu = "portfolio" | "services" | "about" | "clients";
+type List = "portfolio" | "services";
+type Open = "phone" | { list: List; by: OpenBy } | null;
 
-// Hover wrapper for a desktop menu trigger: the link navigates, hovering opens
-// the panel rendered by `children`. Open-state lives in Nav and arrives via
-// props so the wrapper stays a static component.
-function HoverMenu({
-  menu,
-  href,
-  label,
-  openSubmenu,
-  setOpenSubmenu,
-  children,
-}: {
-  menu: Submenu;
-  href: string;
-  label: string;
-  openSubmenu: Submenu | null;
-  setOpenSubmenu: (m: Submenu | null) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className="relative"
-      onMouseEnter={() => setOpenSubmenu(menu)}
-      onMouseLeave={() => setOpenSubmenu(null)}
-    >
-      <Link href={href} className="nav-link">
-        {label} ▾
-      </Link>
-      {openSubmenu === menu && children}
-    </div>
-  );
+const byOf = (open: Open, list: List) => (open && open !== "phone" && open.list === list ? open.by : null);
+
+// What's open after something happened to a list. One kept open by a press stays
+// while the mouse crosses the other's word, and each shuts itself alone, since
+// the focus leaving one can be a press in the other.
+function after(open: Open, list: List, what: ListEvent): Open {
+  const by = byOf(open, list);
+  if (what === "over") return by || (open && open !== "phone" && open.by === "press") ? open : { list, by: "hover" };
+  if (what === "off") return by === "hover" ? null : open;
+  // A mouse resting on it had opened it, so its first press keeps it open.
+  if (what === "press") return by === "press" ? null : { list, by: "press" };
+  return by ? null : open;
 }
 
 export default function Nav({
@@ -63,100 +48,107 @@ export default function Nav({
   services: MenuGroup[];
   portfolios: MenuGroup[];
 }) {
-  const pathname = usePathname();
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [openSubmenu, setOpenSubmenu] = useState<Submenu | null>(null);
+  const path = usePathname();
+  const [open, setOpen] = useState<Open>(null);
+  const name = useRef<HTMLAnchorElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
 
-  // Lock background scroll while the mobile drawer is open so the page
-  // doesn't move behind the menu and the drawer's own internal scroll is
-  // the only thing that responds to touch. Restored on close + unmount.
-  useEffect(() => {
-    if (!mobileOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [mobileOpen]);
+  // Any other page shuts what's open, one reached by Back included.
+  const [shownOn, setShownOn] = useState(path);
+  if (shownOn !== path) {
+    setShownOn(path);
+    setOpen(null);
+  }
+
+  const shut = useCallback(() => setOpen(null), []);
+  const tell = useCallback((list: List, what: ListEvent) => setOpen((now) => after(now, list, what)), []);
 
   // Sanity Studio owns its own full-viewport UI; rendering the site
   // chrome on /studio routes both steals vertical space and clashes
   // with Studio's drag/drop + keyboard shortcuts. Must come AFTER hook
   // declarations so React's hook-order invariant holds across renders.
-  if (onStudio(pathname)) return null;
+  if (onStudio(path)) return null;
 
-  const menuProps = { openSubmenu, setOpenSubmenu };
+  const { portfolio, services: servicesPage, about, clients } = DESKTOP_MENU;
 
   return (
-    <header
-      data-menu
-      data-open={mobileOpen || openSubmenu !== null || undefined}
-      className="sticky top-0 z-40 bg-background/85 backdrop-blur-md border-b border-border"
-    >
-      <div aria-hidden className="menu-glass" />
-      <div aria-hidden className="menu-glass" />
-      <div aria-hidden className="menu-glass" />
-      <div aria-hidden className="menu-glass" />
-      <div className="relative max-w-7xl mx-auto px-6 lg:px-10 min-h-[calc(var(--menu)-1px)] flex items-center justify-between gap-2">
-        {/* From 20rem, where the glass begins (globals.css), it keeps to one line
-            and a long one is cut short: a second would lie too low to read. The
-            small gap leaves today's name room there where letters run wider. */}
-        <Link
-          href="/"
-          className="font-serif text-xl tracking-tight min-[20rem]:truncate"
-          onClick={() => setMobileOpen(false)}
-        >
-          {siteName}
-        </Link>
+    <>
+      <header
+        data-menu
+        data-open={open !== null || undefined}
+        className="sticky top-0 z-40 data-open:z-55 bg-background/85 backdrop-blur-md border-b border-border"
+      >
+        <div aria-hidden className="menu-glass" />
+        <div aria-hidden className="menu-glass" />
+        <div aria-hidden className="menu-glass" />
+        <div aria-hidden className="menu-glass" />
+        <div className="relative max-w-7xl mx-auto px-6 lg:px-10 min-h-[calc(var(--menu)-1px)] flex items-center justify-between gap-1 lg:gap-8">
+          {/* From 20rem, where the glass begins (globals.css), it keeps to one line
+              and a long one is cut short: a second would lie too low to read. The
+              small gap leaves today's name room there where letters run wider. */}
+          <Link ref={name} href="/" className="font-serif text-xl tracking-tight min-[20rem]:truncate">
+            {siteName}
+          </Link>
 
-        {/* Desktop nav */}
-        <nav className="hidden lg:flex items-center gap-8 text-sm">
-          <HoverMenu menu="portfolio" href="/portfolio" label="Portfolio" {...menuProps}>
-            <MegaMenu
-              groups={portfolios}
-              hrefBase="/portfolio"
-              viewAllHref="/portfolio"
-              viewAllLabel="View all portfolios →"
-            />
-          </HoverMenu>
-          <HoverMenu menu="services" href="/services" label="Services & Pricing" {...menuProps}>
-            <MegaMenu
-              groups={services}
-              hrefBase="/services"
-              viewAllHref="/services"
-              viewAllLabel="View all services & pricing →"
-            />
-          </HoverMenu>
-          {/* About groups the who-is-Julian content; Clients groups the
-              post-booking tools. Each trigger navigates like a plain link. */}
-          <HoverMenu menu="about" href="/about" label="About" {...menuProps}>
-            <DropdownMenu links={ABOUT_LINKS} />
-          </HoverMenu>
-          <HoverMenu menu="clients" href="/client" label="Clients" {...menuProps}>
-            <DropdownMenu links={CLIENT_LINKS} />
-          </HoverMenu>
+          <nav aria-label="Main" className="hidden shrink-0 lg:flex items-center gap-8">
+            <MenuList
+              place={portfolio}
+              here={whereIn(portfolio.href, path)}
+              listName="Every gallery"
+              list="portfolio"
+              open={byOf(open, "portfolio")}
+              tell={tell}
+            >
+              <MegaMenu groups={portfolios} hrefBase={portfolio.href} allWords="View all portfolios →" />
+            </MenuList>
+            <MenuList
+              place={servicesPage}
+              here={whereIn(servicesPage.href, path)}
+              listName="Every type of session"
+              list="services"
+              open={byOf(open, "services")}
+              tell={tell}
+            >
+              <MegaMenu groups={services} hrefBase={servicesPage.href} allWords="View all services & pricing →" />
+            </MenuList>
+            <MenuWord place={about} here={whereIn(about.href, path)} />
+            <MenuWord place={clients} here={whereIn(clients.href, path)} />
 
-          {/* The menu's one button. /book is reached from the footer and the
-              tabs. */}
-          <Button href="/inquire" variant="main" size="sm" ground="half" className="ml-2">
-            Inquire
-          </Button>
-        </nav>
+            {/* The menu's one button. */}
+            <Button href="/inquire" variant="main" size="sm" ground="half">
+              Inquire
+            </Button>
+          </nav>
 
-        {/* Mobile toggle */}
-        <button
-          className="lg:hidden text-sm"
-          onClick={() => setMobileOpen((v) => !v)}
-          aria-label="Toggle menu"
-          aria-expanded={mobileOpen}
-        >
-          {mobileOpen ? "Close" : "Menu"}
-        </button>
-      </div>
+          <button
+            ref={menuButton}
+            type="button"
+            className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-end text-base font-medium lg:hidden"
+            onClick={() => setOpen("phone")}
+            aria-haspopup="dialog"
+            aria-expanded={open === "phone"}
+          >
+            Menu
+          </button>
+        </div>
+      </header>
 
-      {mobileOpen && (
-        <MobileDrawer services={services} portfolios={portfolios} onNavigate={() => setMobileOpen(false)} />
+      {open === "phone" && (
+        <PhoneMenu
+          siteName={siteName}
+          path={path}
+          onLeave={shut}
+          onClose={() => {
+            shut();
+            // Safari never gave the button the focus, so there's none to go back
+            // to by itself. In a window grown wide it's hidden.
+            for (const back of [menuButton, name]) {
+              back.current?.focus({ preventScroll: true });
+              if (document.activeElement === back.current) break;
+            }
+          }}
+        />
       )}
-    </header>
+    </>
   );
 }

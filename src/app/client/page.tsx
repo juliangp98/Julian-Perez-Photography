@@ -1,11 +1,16 @@
+import type { ReactNode } from "react";
 import type { Metadata } from "next";
+import GoogleReviews from "@/components/marketing/GoogleReviews";
+import Button from "@/components/ui/Button";
+import { groupTitle } from "@/components/ui/GroupDivider";
+import PageHeader from "@/components/ui/PageHeader";
+import { pageBox, sectionGap, showGap } from "@/components/ui/page-spacing";
 import { getSiteSettings } from "@/lib/content";
 import { pageMetadata } from "@/lib/page-metadata";
-import GoogleReviews from "@/components/marketing/GoogleReviews";
-import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
-import CalloutCard from "@/components/ui/CalloutCard";
-import PageHeader from "@/components/ui/PageHeader";
-import { pageBox } from "@/components/ui/page-spacing";
+
+// Where the menu's "Client portal" leads: a booked client's two doors, their
+// gallery on Pic-Time and their project here. The gallery links Julian sends go
+// straight to each gallery, never through this page.
 
 export function generateMetadata(): Promise<Metadata> {
   return pageMetadata({
@@ -17,73 +22,55 @@ export function generateMetadata(): Promise<Metadata> {
   });
 }
 
-export default async function ClientGalleriesPage() {
+function Door({ title, line, children }: { title: string; line: ReactNode; children: ReactNode }) {
+  return (
+    <section className="flex flex-col items-start rounded-lg border border-border bg-white px-6 py-7 sm:p-11">
+      <h2 className={groupTitle}>{title}</h2>
+      <p className="mt-3 mb-6 max-w-[27em] text-[17px] text-foreground/80">{line}</p>
+      <div className="mt-auto">{children}</div>
+    </section>
+  );
+}
+
+export default async function ClientPage() {
   const settings = await getSiteSettings();
-  const url = settings.clientGalleryUrl;
   return (
     <section className={pageBox}>
-      <SubNav items={CLIENT_TABS} />
       <PageHeader
-        title="Your gallery"
-        line={
-          <>
-            I deliver all client galleries through Pic-Time. Sign in with the
-            link I sent you to view, favorite, download, and order prints. If
-            you can&rsquo;t find your invite,{" "}
-            <a
-              href={`mailto:${settings.contactEmail}`}
-              className="underline underline-offset-4"
-            >
-              email me
-            </a>{" "}
-            and I&rsquo;ll resend it.
-          </>
-        }
+        title="Your photos and your project"
+        line="Two places, one email address. Use the one you gave me."
       />
-
-      {/* Embedded Pic-Time portal. Pic-Time sets X-Frame-Options on some
-          pages, and some browsers block a frame from another site, so the
-          line under it links to the same address in its own tab. */}
-      <div className="mt-12 rounded-lg overflow-hidden border border-border bg-white">
-        <iframe
-          src={url}
-          title="Pic-Time client galleries"
-          className="w-full h-[80vh] min-h-[800px]"
-          loading="lazy"
-          referrerPolicy="no-referrer-when-downgrade"
-        />
+      <div className={`${showGap} grid gap-4 sm:gap-7 lg:grid-cols-2`}>
+        <Door
+          title="Your gallery"
+          line={
+            <>
+              View, favorite and download your photos, and order prints. It&rsquo;s on{" "}
+              <span className="whitespace-nowrap">Pic-Time</span>, from the link I sent you.
+            </>
+          }
+        >
+          <Button href={settings.clientGalleryUrl} external variant="main">
+            Open your gallery
+          </Button>
+        </Door>
+        <Door
+          title="Your project"
+          line="Your dates, documents, payments and messages with me. No password needed."
+        >
+          <Button href="/portal" variant="main">
+            Sign in to your project
+          </Button>
+        </Door>
       </div>
-
-      <p className="mt-6 text-sm text-muted">
-        Gallery not showing here?{" "}
-        <a href={url} target="_blank" rel="noreferrer" className="underline underline-offset-4">
-          Open Pic-Time
+      <p className="mt-7 text-[17px] text-foreground/80 sm:mt-9">
+        Can&rsquo;t find your gallery link?{" "}
+        <a href={`mailto:${settings.contactEmail}`} className="underline underline-offset-4 hover:text-accent-text">
+          Email me
         </a>{" "}
-        in its own tab.
+        and I&rsquo;ll send it again.
       </p>
-
-      <div className="mt-20 pt-12 border-t border-border">
-        <GoogleReviews
-          heading="What past clients have said"
-          variant="carousel"
-        />
-      </div>
-
-      <div className="mt-10 max-w-2xl">
-        <CalloutCard
-          eyebrow="Access your photos"
-          title="Galleries & project portal"
-          description="Open Pic-Time to view and download your gallery. Or sign in to your project portal to track your booking, review key dates and locations, and find your documents. Use the same email you used with me. No password needed."
-          actions={[
-            { label: "Open Pic-Time →", href: url, external: true },
-            {
-              label: "Sign in to your portal →",
-              href: "/portal",
-              variant: "second",
-            },
-          ]}
-        />
-      </div>
+      <GoogleReviews className={sectionGap} />
     </section>
   );
 }

@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
 import JsonLd from "@/components/JsonLd";
-import Button from "@/components/ui/Button";
+import { FAQ_PLACES } from "@/lib/closing-places";
+import { getSiteSettings } from "@/lib/content";
 import { getAllFaqs } from "@/lib/faq";
 import { UMBRELLAS } from "@/lib/types";
 import { aiEnabled } from "@/lib/ai/ai";
 import { pageMetadata } from "@/lib/page-metadata";
+import ClosingBlock from "@/components/marketing/ClosingBlock";
 import FaqBrowser from "@/components/marketing/FaqBrowser";
 import ConciergeChat from "@/components/marketing/ConciergeChat";
 import PageHeader from "@/components/ui/PageHeader";
-import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
-import { pageBox } from "@/components/ui/page-spacing";
+import { pageBox, sectionGap } from "@/components/ui/page-spacing";
 
 export function generateMetadata(): Promise<Metadata> {
   return pageMetadata({
@@ -23,7 +24,7 @@ export function generateMetadata(): Promise<Metadata> {
 // Consolidated, crawlable FAQ directory. The same FAQ set grounds the
 // concierge chat, so the page and the assistant always agree.
 export default async function FaqPage() {
-  const items = await getAllFaqs();
+  const [items, settings] = await Promise.all([getAllFaqs(), getSiteSettings()]);
   const ai = aiEnabled();
 
   // One FAQPage block covering every question on this URL. (Per-service pages
@@ -43,10 +44,8 @@ export default async function FaqPage() {
     <section className={pageBox}>
       <JsonLd data={faqJsonLd} />
 
-      <SubNav items={FUNNEL_TABS} />
-
       <PageHeader
-        title="Frequently asked questions"
+        title="Common questions"
         line={
           <>
             Everything about services, pricing, booking, travel, and delivery.
@@ -82,10 +81,8 @@ export default async function FaqPage() {
         )}
       </div>
 
-      <div className="mt-12">
-        <Button href="/inquire" variant="main">
-          Send an inquiry
-        </Button>
+      <div className={sectionGap}>
+        <ClosingBlock call={settings.calls.discoveryCall.url} places={FAQ_PLACES} />
       </div>
     </section>
   );

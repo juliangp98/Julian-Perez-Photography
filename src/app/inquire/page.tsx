@@ -8,7 +8,6 @@ import { aiEnabled } from "@/lib/ai/ai";
 import { knownDetails } from "@/lib/form-key";
 import CalloutCard from "@/components/ui/CalloutCard";
 import PageHeader from "@/components/ui/PageHeader";
-import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
 import { pageBox } from "@/components/ui/page-spacing";
 import { pageMetadata } from "@/lib/page-metadata";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
@@ -65,7 +64,6 @@ export default async function InquirePage({
     linked && !offered.some((s) => s.slug === linked.slug) ? [...offered, linked] : offered;
   return (
     <section className={pageBox}>
-      <SubNav items={FUNNEL_TABS} />
       <PageHeader
         title={<>Let&rsquo;s talk.</>}
         line={

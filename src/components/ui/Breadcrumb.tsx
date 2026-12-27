@@ -8,9 +8,10 @@ import { quietLink } from "./tab-look";
 export type Crumb = { label: string; href?: string };
 
 // The way to a page ("Portfolio / Weddings"), over its title. PageHeader draws
-// it. Search engines are told the same way from the same list. It stands closer
-// to the menu than a title does, so it takes back some of the space above a
-// page's first line (pageEnds in page-spacing.ts). Server-safe.
+// it, and so does a journal post. Search engines are told the same way from the
+// same list. It stands closer to the menu than a title does, so it takes back
+// some of the space above a page's first line (pageEnds in page-spacing.ts).
+// Server-safe.
 export default function Breadcrumb({ crumbs }: { crumbs: Crumb[] }) {
   return (
     <nav aria-label="Breadcrumb" className="-mt-5 mb-1 sm:-mt-7 sm:mb-3">

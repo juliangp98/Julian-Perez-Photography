@@ -144,8 +144,10 @@ export const siteSettings = defineType({
     }),
     defineField({
       name: "clientGalleryUrl",
-      title: "Pic-Time client portal URL",
+      title: "Pic-Time sign-in page",
       type: "url",
+      description:
+        "Where \"Open your gallery\" goes, on the page the menu calls Client portal, and \"Sign in to your galleries\" in a client's project when it has no gallery link of its own. The gallery links you send don't use it.",
       validation: (r) => r.required(),
     }),
     defineField({
@@ -232,7 +234,7 @@ export const siteSettings = defineType({
       title: "Google Business Profile public link",
       type: "url",
       description:
-        "Where the link to all your Google reviews goes: beside the reviews on Home, and under them on the inquiry and gallery pages. A blank box keeps the site's own link.",
+        "Where the link to all your Google reviews goes: beside the reviews on Home and on the Client portal page, and under them on the inquiry page. A blank box keeps the site's own link.",
     }),
     defineField({
       name: "testimonials",

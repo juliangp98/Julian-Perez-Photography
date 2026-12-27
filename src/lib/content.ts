@@ -33,6 +33,7 @@ import {
   getPortfoliosFromSanity,
   getAboutPageFromSanity,
   getFeaturedPostFromSanity,
+  getPostSlugs,
   type ListedRemote,
   type PortfolioMetadata,
   type SiteSettingsRemote,
@@ -535,10 +536,23 @@ export const getAboutPage = async (): Promise<AboutPage> => (await readAboutPage
 // ---------------------------------------------------------------------------
 // Featured journal post (home-page surfacing)
 //
-// The one Studio read here with nothing of the code's behind it: with no post
-// flagged `featured`, the home page leaves the section out.
+// Nothing of the code's stands behind it: with no post flagged `featured`, the
+// home page leaves the section out.
 // ---------------------------------------------------------------------------
 
 const readFeaturedPost = fromStudio<JournalPostCard | null>("journalPost", getFeaturedPostFromSanity, null);
 
 export const getFeaturedPost = async (): Promise<JournalPostCard | null> => (await readFeaturedPost()).value;
+
+// ---------------------------------------------------------------------------
+// Whether the journal is linked
+//
+// It is while it has a post that's out, which every page asks for its footer.
+// Read from the short list the sitemap is made from (src/lib/site-pages.ts), so
+// the two agree. Only Studio's answer takes the link away: when the read fails,
+// the journal is taken to have a post.
+// ---------------------------------------------------------------------------
+
+const readJournalHasPost = fromStudio<boolean>("journalPost", async () => (await getPostSlugs()).length > 0, true);
+
+export const journalHasPost = async (): Promise<boolean> => (await readJournalHasPost()).value;

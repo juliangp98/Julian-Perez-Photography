@@ -25,7 +25,7 @@ export default async function PortalLoginPage({
   const { error, from } = await searchParams;
   const next = portalReturnPath(from);
   // A signed-in visitor goes on to that page or file (an expired link's, say),
-  // else their dashboard rather than the sign-in form, so the "Client portal"
+  // else their dashboard rather than the sign-in form, so the "Your project"
   // tab resolves correctly from both states. The page itself checks access.
   const session = await getSession();
   if (session) redirect(next ?? "/portal/dashboard");
