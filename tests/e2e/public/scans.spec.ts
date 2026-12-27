@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { test, expect } from "./support/test";
 import { openUnfolded, publicPaths } from "./support/pages";
+import { openAt, slide, viewerOn } from "./support/viewer";
 import { chatOn, openChat } from "../support/chat";
 
 // Accessibility scans of every public page, at a desktop's size and a phone's:
@@ -14,8 +15,9 @@ import { chatOn, openChat } from "../support/chat";
 // film's still need looking at. That a film's stand in front of their shade is
 // checked in films.spec.ts.
 
-// Somebody else's pages in a frame: the booking calendar and the galleries.
-const FRAMED = ["/book", "/client"];
+// Somebody else's pages in a frame: the booking calendar, the galleries, and
+// YouTube's player once a film is open.
+const FRAMED = ["/book", "/client", "/portfolio/wedding-films"];
 
 // What a scan finds that is known and waits for its own fix, one page and one
 // rule to a line. Nothing is turned off for every page.
@@ -45,6 +47,20 @@ test("a gallery has none with Skip the photos over its first one", async ({ page
   await page.getByRole("link", { name: "Skip the photos", exact: true }).focus();
   expect(await problems(page, "/portfolio/weddings")).toEqual([]);
 });
+
+for (const [what, path, tile, shown] of [
+  ["photo", "/portfolio/weddings", "Open photo 1 of 5", "1 of 5"],
+  ["film", "/portfolio/wedding-films", "Play the film: A Day in June", "A Day in June"],
+]) {
+  test(`an open ${what} has none`, async ({ page }) => {
+    await openUnfolded(page, path);
+    await openAt(page, page.getByRole("main").getByRole("button", { name: tile }));
+    await expect(slide(page, shown)).toBeInViewport();
+    // Read once it has faded in, since a scan in between reads paler words.
+    await expect(viewerOn(page)).toHaveCSS("opacity", "1");
+    expect(await problems(page, path)).toEqual([]);
+  });
+}
 
 test("the open chat has none, empty, answered and unanswered, nor does /faq with the same conversation", async ({ page }) => {
   // The first question gets a reply long enough to scroll, the next none.

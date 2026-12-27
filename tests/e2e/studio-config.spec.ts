@@ -82,6 +82,12 @@ test("a gallery's photo has one box, its description, since the site shows no ca
   expect(gallery.of![0].fields!.map((f) => [f.name, f.title])).toEqual([["alt", "Alt text (optional)"]]);
 });
 
+test("a film's description says where visitors read it", () => {
+  type Entry = { name: string; description?: string; fields?: Entry[] };
+  const film = (schema?.types as Entry[]).find((t) => t.name === "videoEntry")!;
+  expect(film.fields!.find((f) => f.name === "description")!.description).toBe("A sentence or two, shown under the film while it plays.");
+});
+
 test("a review's date asks for a month and year, and only warns about one the site can't show", async () => {
   const said = async (relativeTime?: string) => {
     const found = await validated({

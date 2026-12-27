@@ -4,16 +4,18 @@ import { test, expect } from "@playwright/test";
 import {
   featuredFilm,
   fileProblem,
+  filmDetails,
   filmEntry,
+  filmLength,
   filmLine,
   filmPicture,
-  filmSlides,
   filmSource,
   filmTitle,
   filmView,
   filmYear,
   linkProblem,
   pictureWarning,
+  playsHere,
   shownFilms,
   youtubeProblem,
   type FilmDraft,
@@ -24,14 +26,12 @@ import type { VideoEntry, VideoSource } from "../../src/lib/types";
 
 // What a film on the site is, read without Studio, which this suite's site
 // doesn't have: where each entry plays, which films show and in what order,
-// their pictures and words, the viewer's slides, what Studio says about an
-// entry that can't play, and how one to four stand on a tablet, since the other
-// suite's gallery always has three. The tiles and the viewer are drawn
-// with films in them in public/films.spec.ts; wedding-films.spec.ts opens both
-// pages with none.
+// their pictures and words, what Studio says about an entry that can't play,
+// and how one to four stand on a tablet, since the other suite's gallery always
+// has three. The tiles and the viewer are drawn with films in them in
+// public/films.spec.ts; wedding-films.spec.ts opens both pages with none.
 
 const ID = "dQw4w9WgXcQ";
-const OTHER_ID = "aBcDeFgHiJ_";
 const FILE = "https://abc123.public.blob.vercel-storage.com/wedding-films/film.mp4";
 const LINK = "https://films.example.com/a-day-in-june";
 const PRIVATE_FILE = "https://abc123.private.blob.vercel-storage.com/portal/film.mp4";
@@ -279,22 +279,25 @@ test("a film's title is what comes before the bar, and the line under it says wh
   }
 });
 
-test("the viewer holds and counts only the films that play in it, so a link between two others is skipped", () => {
-  const films = shownFilms([
-    film("one", { order: 1, title: "A Day in June" }),
-    film("link", { order: 2, source: link() }),
-    film("two", { order: 3, source: youtube(`https://youtu.be/${OTHER_ID}`) }),
-    film("file", { order: 4, source: file() }),
-  ]);
-  const slides = filmSlides(films);
-  expect(slides).toMatchObject([
-    { type: "youtube", videoId: ID, title: "A Day in June" },
-    { type: "youtube", videoId: OTHER_ID },
-    { type: "video", sources: [{ src: FILE, type: "video/mp4" }] },
-  ]);
-  // Each slide names its film, which is how a tile opens its own.
-  expect(slides.map((s) => films.indexOf(s.film))).toEqual([0, 2, 3]);
-  expect(filmSlides(shownFilms([film("link", { source: link() })]))).toEqual([]);
+test("a film's length is its minutes and seconds, past an hour too", () => {
+  const lengths = { 0: "0:00", 5: "0:05", 283: "4:43", 4330: "72:10" };
+  for (const [seconds, words] of Object.entries(lengths)) expect(filmLength(Number(seconds))).toBe(words);
+  expect(filmLength(59.9)).toBe("0:59");
+});
+
+test("the line under an open film ends with its length, and is only what there is to say", () => {
+  const rows: [entry: Partial<VideoEntry>, line: string][] = [
+    [{ title: "A Day in June | Robin & Sage", venue: "Fernhill Barn", date: "2025-06-14", durationSeconds: 372 }, "Robin & Sage · Fernhill Barn · 2025 · 6:12"],
+    [{ title: "Robin & Sage", date: "2024-10-19" }, "2024"],
+    [{ title: "Robin & Sage", durationSeconds: 255 }, "4:15"],
+    [{ title: "Robin & Sage" }, ""],
+  ];
+  for (const [entry, line] of rows) expect(filmDetails(film("a", entry)), line).toBe(tied(line));
+});
+
+test("a film plays in the page unless it's a link", () => {
+  const films = shownFilms([film("one", { order: 1 }), film("file", { order: 2, source: file() }), film("link", { order: 3, source: link() })]);
+  expect(films.map(playsHere)).toEqual([true, true, false]);
 });
 
 test("on a tablet a featured film has a row to itself, and so has the last when no other is left to share one", async () => {

@@ -1,14 +1,15 @@
 import { test, expect } from "@playwright/test";
 import { GENERAL_PLACES, galleryPlaces } from "../../src/lib/closing-places";
 import { galleryPhotos, photoLayout, type PhotoLayout } from "../../src/lib/gallery-photos";
+import { PHOTO_WIDTH, photoAt, photoFiles } from "../../src/lib/photo-address";
 import { nextGallery, searchedName, services } from "../../src/lib/services-data";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { breadcrumbList, imageGallery } from "../../src/lib/structured-data";
 import type { PortfolioCategory, SiteImage, VideoEntry } from "../../src/lib/types";
 
 // What a gallery's page is made of, worked out without a page: the photos it
-// shows and where each one stands, the gallery and the places it offers next,
-// and what search engines are told of it.
+// shows, the files each can be asked for as and where each one stands, the
+// gallery and the places it offers next, and what search engines are told of it.
 
 const photo = (name: string, over: Partial<SiteImage> = {}): SiteImage => ({
   src: `https://cdn.example.com/${name}.jpg?w=2400&auto=format`,
@@ -53,6 +54,32 @@ test("a cover stays off a page that has films and no photos, and is the page whe
   for (const videos of [[], [film({ hidden: true })], [film({ source: null })]]) {
     expect(galleryPhotos({ images: [], coverPhoto: cover, videos })).toEqual([cover]);
   }
+});
+
+// ── Which file ──
+
+test("a photo is asked for at another width by that number alone, its crop as it was", () => {
+  const plain = "https://cdn.example.com/one.jpg?w=2400&auto=format";
+  const cropped = "https://cdn.example.com/one.jpg?rect=0,200,2400,1200&w=2400&auto=format";
+  expect(photoAt(plain, 800)).toBe("https://cdn.example.com/one.jpg?w=800&auto=format");
+  expect(photoAt(cropped, 1200)).toBe("https://cdn.example.com/one.jpg?rect=0,200,2400,1200&w=1200&auto=format");
+  for (const src of [plain, cropped]) expect(photoAt(src, PHOTO_WIDTH)).toBe(src);
+  // The site's own files come at one width, and a name with "w=" in it is a name.
+  for (const src of ["/portfolio/weddings/a.jpg", "/portfolio/w=2.jpg"]) expect(photoAt(src, 800)).toBe(src);
+});
+
+test("a photo's files go up to its own size and never past it, each at its shape", () => {
+  const sizes = (width: number, height: number) => photoFiles(photo("one", { width, height })).map((file) => [file.width, file.height]);
+  expect(sizes(6000, 4000)).toEqual([[800, 533], [1200, 800], [1600, 1067], [2400, 1600]]);
+  expect(sizes(1600, 2400)).toEqual([[800, 1200], [1200, 1800], [1600, 2400]]);
+  expect(sizes(1250, 1000)).toEqual([[800, 640], [1200, 960], [1250, 1000]]);
+  expect(sizes(700, 500)).toEqual([[700, 500]]);
+
+  const one = photo("one", { width: 6000, height: 4000 });
+  expect(photoFiles(one).map((file) => file.src)).toEqual([800, 1200, 1600, 2400].map((width) => photoAt(one.src, width)));
+  // The largest is the address the photo already has.
+  expect(photoFiles(one).at(-1)!.src).toBe(one.src);
+  expect(photoFiles(photo("own", { src: "/portfolio/weddings/a.jpg" }))).toEqual([]);
 });
 
 // ── Where each one stands ──

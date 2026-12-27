@@ -312,7 +312,7 @@ test("colors come from theme tokens, not hex or rgb in components", () => {
 
 test("theme colors are written as tokens (text-muted), not var() arbitrary values", () => {
   const names = [...readFileSync(join(ROOT, "src/app/globals.css"), "utf8").matchAll(/^  --color-([a-z-]+):/gm)].map((m) => m[1]);
-  expect(names).toEqual(["background", "foreground", "muted", "accent", "accent-text", "border", "rule", "field", "send", "danger"]);
+  expect(names).toEqual(["background", "foreground", "muted", "accent", "accent-text", "border", "rule", "field", "send", "danger", "dark"]);
   expect(offenders(new RegExp(`\\b[a-z-]+-\\[var\\(--(${names.join("|")})\\)\\]`))).toEqual([]);
 });
 
@@ -586,8 +586,8 @@ test("nothing a visitor or a client downloads brings every service's prices or e
 // open one. The only files that bring one in.
 const HEAVY = {
   "yet-another-react-lightbox": [
-    "src/components/marketing/FilmViewer.tsx",
     "src/components/marketing/PhotoViewer.tsx",
+    "src/components/marketing/ViewerFrame.tsx",
   ],
   "react-day-picker": ["src/components/ui/fields/DateCalendar.tsx"],
   "@tiptap": ["src/components/ui/fields/RichTextEditor.tsx"],
@@ -612,6 +612,10 @@ test("no more files load a viewer, the calendar or the editor, and none comes wi
     });
     expect(using.map((f) => f.path).sort(), name).toEqual(known);
   }
+  // The viewers' library comes with this one, whoever imports it.
+  expect(
+    files.filter((f) => loadedBy(f.path).files.includes("src/components/marketing/ViewerFrame.tsx")).map((f) => f.path).sort(),
+  ).toEqual(["src/components/marketing/FilmViewer.tsx", "src/components/marketing/PhotoViewer.tsx"]);
   for (const [heavy, by] of Object.entries(ON_DEMAND)) {
     expect(files.filter((f) => loadedBy(f.path).later.includes(heavy)).map((f) => f.path).sort(), heavy).toEqual(by);
     // From every file and not the browser's alone: a page drawn on the server

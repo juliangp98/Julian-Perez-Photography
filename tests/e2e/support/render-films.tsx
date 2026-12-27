@@ -10,5 +10,5 @@ import type { VideoEntry } from "../../../src/lib/types";
 
 const galleries: VideoEntry[][] = JSON.parse(process.argv[2]);
 process.stdout.write(
-  JSON.stringify(galleries.map((videos) => renderToStaticMarkup(<VideoGallery films={shownFilms(videos)} opens />))),
+  JSON.stringify(galleries.map((videos) => renderToStaticMarkup(<VideoGallery films={shownFilms(videos)} opens title="Wedding Films" />))),
 );
