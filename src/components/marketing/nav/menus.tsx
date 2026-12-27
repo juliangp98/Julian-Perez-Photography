@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import Label from "@/components/ui/Label";
+import { opensBeside } from "@/components/ui/opens-beside";
 import type { MenuGroup } from "@/lib/types";
 import { COMPUTER, type MenuPlace } from "./menu-data";
 
@@ -20,10 +21,6 @@ export function MenuWord({ place, here }: { place: MenuPlace; here: Here }) {
     </Link>
   );
 }
-
-// A press that opens a link beside this page and not in its place, which leaves
-// a menu as it is.
-export const opensBeside = (e: MouseEvent) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
 
 // How a list came to be open: a mouse resting on it, which shuts it by leaving,
 // or a press, which another press, Escape or a press elsewhere shuts.

@@ -299,6 +299,21 @@ test("with no gallery left in Studio, search engines are asked to skip none of t
   expect(pages["/portfolio/weddings"].html).toContain("Ask and I’ll send you photos from a session like yours.");
 });
 
+test("a question on a service's page follows the page it leads to: its new name, and off the page once that's hidden", async ({ request }) => {
+  const NAME = "Newborns at Home";
+  const pages = await publish(
+    request,
+    { "service-newborn": { title: NAME }, "service-family-celebrations": { hidden: true } },
+    [{ kind: "serviceCategory", slug: "newborn" }],
+    { also: ["/services/family-celebrations"] },
+  );
+  const { html } = pages["/services/maternity"];
+  const [, more] = /Planning something more\?<\/h2>([\s\S]*?)<\/section>/.exec(html)!;
+  expect(more).toContain(NAME);
+  expect(more).toContain("Planning ahead for the baby?");
+  expect(more).not.toContain("Throwing a baby shower");
+});
+
 // ── The journal ──
 
 test("a post published is at its address and first on the list, one taken down is gone at once, and with none the journal says so", async ({ request }) => {

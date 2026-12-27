@@ -26,6 +26,7 @@ test("every content type is one Sanity accepts, with no error or warning", () =>
     "aboutPage",
     "addOn",
     "categoryUmbrella",
+    "guide",
     "journalPost",
     "pkg",
     "portfolioCategory",
@@ -74,6 +75,33 @@ test("a film that can't play stops a publish, one with no picture only warns, an
   expect(await said({ ...old, sourceKind: "blob" })).toEqual(["error on blobUrl", "warning on poster"]);
   expect(await said({ ...old, sourceKind: "blob", blobUrl: "https://example.com/film.mp4", thumbnail: "/a.jpg" })).toEqual([]);
   expect(await said({ sourceKind: "youtube", youtubeId: "https://youtu.be/dQw4w9WgXcQ" })).toEqual([]);
+});
+
+test("a question has to lead somewhere, and only one place, and a package's name that isn't on the page only warns", async () => {
+  const said = async (guide: Record<string, unknown>) => {
+    const found = await validated({
+      _id: "service-real-estate",
+      _type: "serviceCategory",
+      packages: [{ _key: "p", _type: "pkg", name: "Listing + Twilight", price: "$500", inclusions: ["Photos"] }],
+      guides: [{ _key: "a", _type: "guide", question: "Selling at dusk?", line: "One package has both.", ...guide }],
+    });
+    return found.filter((m) => m.path[0] === "guides").map((m) => `${m.level} on ${m.path.length > 2 ? String(m.path.at(-1)) : "the question"}: ${m.message}`);
+  };
+  const service = { _type: "reference", _ref: "service-weddings", _weak: true };
+  expect(await said({ service })).toEqual([]);
+  expect(await said({ package: "Listing + Twilight" })).toEqual([]);
+  // As the page finds it, whatever stands between the words.
+  expect(await said({ package: " listing & twilight" })).toEqual([]);
+  expect(await said({})).toEqual(["error on the question: Pick where it goes: a service, or a package on this page."]);
+  expect(await said({ package: "  " })).toEqual(["error on the question: Pick where it goes: a service, or a package on this page."]);
+  expect(await said({ service, package: "Listing + Twilight" })).toEqual(["error on the question: Pick one: a service or a package."]);
+  expect(await said({ package: "Twilight" })).toEqual([
+    "warning on package: No package here has this name, so the question is left off the page.",
+  ]);
+  expect(await said({ service, question: undefined, line: undefined })).toEqual([
+    expect.stringMatching(/^error on question: /),
+    expect.stringMatching(/^error on line: /),
+  ]);
 });
 
 test("a gallery's photo has one box, its description, since the site shows no captions there", () => {

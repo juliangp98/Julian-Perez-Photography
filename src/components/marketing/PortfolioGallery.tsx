@@ -9,6 +9,7 @@
 import type { CSSProperties } from "react";
 import Image from "next/image";
 import { buttonClass } from "@/components/ui/Button";
+import InPageLink from "@/components/ui/InPageLink";
 import FadeUp from "@/components/ui/FadeUp";
 import { photoGrow } from "@/components/ui/photo-look";
 import { useViewer } from "@/components/marketing/useViewer";
@@ -73,9 +74,9 @@ export default function PortfolioGallery({ images, layout, title }: Props) {
             photo's corner, so nothing moves. It leads to what the page draws
             after the photos. */}
         <div className="sr-only rounded-full bg-background focus-within:not-sr-only focus-within:absolute focus-within:z-10 focus-within:m-2">
-          <a href="#after-photos" className={buttonClass("choice", "sm")}>
+          <InPageLink href="#after-photos" className={buttonClass("choice", "sm")}>
             Skip the photos
-          </a>
+          </InPageLink>
         </div>
         <FadeUp
           className={`relative -mx-3 flex flex-col gap-3 sm:mx-0 ${BLOCK[layout.kind]}`}

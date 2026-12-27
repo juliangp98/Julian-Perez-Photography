@@ -6,6 +6,7 @@
 
 import type { ClosingPlace } from "../components/marketing/PlaceRows";
 import { getQuestionnaire } from "./questionnaires";
+import { galleryWords } from "./services-data";
 import { startingPrice } from "./session-cards";
 import type { PortfolioCategory, ServiceCategory } from "./types";
 
@@ -64,6 +65,34 @@ export const lostPlaces = (journal: boolean, wanted: "page" | "post"): ClosingPl
   return wanted === "post" ? [JOURNAL, ...LOST] : [...LOST, JOURNAL];
 };
 
+// A service's own questionnaire, or undefined for a service that has none.
+const questionnairePlace = (slug: string): ClosingPlace | undefined => {
+  const questionnaire = getQuestionnaire(slug);
+  return (
+    questionnaire && {
+      title: questionnaire.title,
+      line: `Booked or seriously considering? About ${questionnaire.estimatedMinutes} minutes, saves as you go`,
+      href: `/questionnaire/${questionnaire.slug}`,
+    }
+  );
+};
+
+// For the page that lists the services.
+export const SERVICES_PLACES: ClosingPlace[] = [PORTFOLIO, PLAN, COMMON_QUESTIONS];
+
+// For a service: its questionnaire, or every service where it has none, then
+// its gallery (one with work to show, or none) and the common questions.
+export const servicePlaces = (
+  { slug }: Pick<ServiceCategory, "slug">,
+  gallery: Pick<PortfolioCategory, "slug" | "description"> | undefined,
+): ClosingPlace[] => [
+  questionnairePlace(slug) ?? SERVICES,
+  gallery
+    ? { title: galleryWords(slug), line: gallery.description, href: `/portfolio/${gallery.slug}` }
+    : PORTFOLIO,
+  COMMON_QUESTIONS,
+];
+
 // For a gallery: its prices, its questionnaire, and the next gallery with work
 // to show (nextGallery). A kind of session with no questionnaire has the common
 // questions there, and with no other gallery to see it's the whole portfolio.
@@ -82,15 +111,8 @@ export function galleryPlaces(
       href: `/services/${service.slug}`,
     });
   }
-  const questionnaire = service && getQuestionnaire(service.slug);
   places.push(
-    questionnaire
-      ? {
-          title: questionnaire.title,
-          line: `Booked or seriously considering? About ${questionnaire.estimatedMinutes} minutes, saves as you go`,
-          href: `/questionnaire/${questionnaire.slug}`,
-        }
-      : COMMON_QUESTIONS,
+    (service && questionnairePlace(service.slug)) ?? COMMON_QUESTIONS,
     next ? { title: `Next gallery: ${next.title}`, line: next.description, href: `/portfolio/${next.slug}` } : PORTFOLIO,
   );
   return places;

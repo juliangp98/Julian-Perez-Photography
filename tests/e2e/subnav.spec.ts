@@ -1,42 +1,30 @@
 import { test, expect } from "@playwright/test";
 import { expectTall } from "./support/looks";
-import { expectFitsScreen } from "./support/page-width";
 import { PHONE } from "./support/phone";
 
 // Tab-style section sub-nav above the page title across the public page groups,
 // with the active tab marked `aria-current="page"`: dark words over a bronze
 // line, so it doesn't differ by color alone.
 
-test("subnav: the Services index marks the active tab, with Portfolio beside it", async ({
+test("Services and a service's page have no tabs: its path leads back, and Inquire stands beside its name", async ({
   page,
 }) => {
+  const tabs = page.getByRole("navigation", { name: "Section" });
   await page.goto("/services");
-  const nav = page.getByRole("navigation", { name: "Section" });
-  await expect(
-    nav.getByRole("link", { name: "Services & Pricing" }),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(
-    nav.getByRole("link", { name: "Portfolio", exact: true }),
-  ).toBeVisible();
-});
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(tabs).toHaveCount(0);
 
-test("subnav: a service's page scopes its tabs to that service, with a way back", async ({
-  page,
-}) => {
-  // A service detail page's tabs are that category's own portfolio + pricing
-  // (not the top-level index tabs), with pricing active and a back link up to
-  // the full services index. This replaced the old top-right cross-link.
   await page.goto("/services/weddings");
-  const svcNav = page.getByRole("navigation", { name: "Section" });
-  await expect(
-    svcNav.getByRole("link", { name: "Weddings pricing" }),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(
-    svcNav.getByRole("link", { name: "Weddings portfolio" }),
-  ).toHaveAttribute("href", "/portfolio/weddings");
-  await expect(
-    page.getByRole("link", { name: "All services", exact: true }),
-  ).toHaveAttribute("href", "/services");
+  const path = page.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(path.getByRole("listitem")).toHaveText([/Services$/, /Weddings$/]);
+  await expect(path.getByText("Weddings", { exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(path.getByRole("link")).toHaveText(["Services"]);
+  await expect(path.getByRole("link")).toHaveAttribute("href", "/services");
+  await expect(page.getByRole("main").getByRole("link", { name: "Inquire", exact: true })).toHaveAttribute(
+    "href",
+    "/inquire?service=weddings",
+  );
+  await expect(tabs).toHaveCount(0);
 });
 
 test("Portfolio and its galleries have no tabs: a gallery's path leads back, and its prices are a link away", async ({
@@ -130,7 +118,7 @@ test("subnav: the portal's bar has the project and the gallery, and no name the 
   ).toHaveCount(0);
 });
 
-test("subnav: on a phone the tabs are tall enough to press, the open one stands over a line, and long ones wrap", async ({
+test("subnav: on a phone the tabs are tall enough to press, and the open one stands over a line", async ({
   page,
 }) => {
   await page.setViewportSize(PHONE);
@@ -155,17 +143,4 @@ test("subnav: on a phone the tabs are tall enough to press, the open one stands 
   );
   expect(lines).toEqual(["Plan your session"]);
 
-  // The longest names, at two phones' widths: both tabs are on the screen, and
-  // the page doesn't slide.
-  await page.goto("/services/corporate-community-events");
-  await expect(tabs).toHaveCount(2);
-  for (const width of [PHONE.width, 320]) {
-    await page.setViewportSize({ ...PHONE, width });
-    await expectFitsScreen(page);
-    for (const tab of await tabs.all()) {
-      const { x, width: wide } = (await tab.boundingBox())!;
-      expect(x, `${width}px`).toBeGreaterThanOrEqual(0);
-      expect(x + wide, `${width}px`).toBeLessThanOrEqual(width);
-    }
-  }
 });

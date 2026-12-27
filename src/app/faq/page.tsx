@@ -42,8 +42,6 @@ export default async function FaqPage() {
 
   return (
     <section className={pageBox}>
-      <JsonLd data={faqJsonLd} />
-
       <PageHeader
         title="Common questions"
         line={
@@ -54,6 +52,7 @@ export default async function FaqPage() {
           </>
         }
       />
+      <JsonLd data={faqJsonLd} />
 
       <div
         className={`mt-10 ${

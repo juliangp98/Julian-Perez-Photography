@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
-import { getServicesByUmbrella } from "@/lib/content";
+import { SERVICES_PLACES } from "@/lib/closing-places";
+import { getServicesByUmbrella, getSiteSettings } from "@/lib/content";
 import { pageMetadata } from "@/lib/page-metadata";
 import { startingPrice } from "@/lib/session-cards";
+import { REPLY_WITHIN } from "@/lib/site-settings-data";
 import SessionCards from "@/components/marketing/SessionCards";
-import SubNav, { MAIN_TABS } from "@/components/ui/SubNav";
-import CalloutCard from "@/components/ui/CalloutCard";
+import ClosingBlock from "@/components/marketing/ClosingBlock";
 import GroupDivider from "@/components/ui/GroupDivider";
 import PageHeader from "@/components/ui/PageHeader";
-import { firstGroupGap, groupGap, pageBox } from "@/components/ui/page-spacing";
+import { firstGroupGap, groupGap, pageBox, sectionGap } from "@/components/ui/page-spacing";
 
 export function generateMetadata(): Promise<Metadata> {
   return pageMetadata({
@@ -19,20 +20,13 @@ export function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function ServicesIndex() {
-  const groups = (await getServicesByUmbrella()).filter(
-    (g) => g.items.length > 0,
-  );
+  const [umbrellas, settings] = await Promise.all([getServicesByUmbrella(), getSiteSettings()]);
+  const groups = umbrellas.filter((g) => g.items.length > 0);
   return (
     <section className={pageBox}>
-      <SubNav items={MAIN_TABS} />
       <PageHeader
-        title="What I offer"
-        line={
-          <>
-            Every session starts with a conversation. Pick the service that fits
-            and I&rsquo;ll walk you through the details on a quick call or email.
-          </>
-        }
+        title="Services and pricing"
+        line="Every session starts with a conversation. Pick what fits, and I’ll walk you through the details on a quick call or by email."
       />
 
       {groups.map((group, i) => (
@@ -56,18 +50,13 @@ export default async function ServicesIndex() {
         </div>
       ))}
 
-      <div className={`${groupGap} max-w-3xl`}>
-        <CalloutCard
-          eyebrow="Need something custom?"
-          title="Don't see your service?"
-          description="Some sessions need more of a custom fit. For those, send an inquiry and tell me what you have in mind."
-          actions={[
-            { label: "Send an inquiry", href: "/inquire" },
-            { label: "Browse portfolio", href: "/portfolio", variant: "second" },
-          ]}
+      <div className={sectionGap}>
+        <ClosingBlock
+          call={settings.calls.discoveryCall.url}
+          places={SERVICES_PLACES}
+          line={`Don’t see your service? Tell me what you have in mind. I reply ${REPLY_WITHIN}.`}
         />
       </div>
-
     </section>
   );
 }

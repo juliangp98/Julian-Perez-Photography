@@ -28,6 +28,7 @@ import { discoveryGuide, guideFamilies, guideFamily, knownService } from "@/lib/
 import { GROUPED_TEMPLATES } from "@/lib/email/email-pipeline";
 import { templateEffectsLine } from "@/lib/email/send-effects";
 import { statusTitle } from "@/lib/labels";
+import { guidesToCheck } from "@/lib/service-guides";
 import { serviceTitle } from "@/lib/services-data";
 import type { ServiceCategory } from "@/lib/types";
 
@@ -206,6 +207,8 @@ async function Collections() {
   // What the site can't offer, and each text in Studio whose bundle prices
   // aren't the bundle's, which only Julian can put right.
   const wrong = bundlesToCheck(bundles, ordered);
+  // Questions on a service's page that lead nowhere now, so it leaves them out.
+  const leftOff = guidesToCheck(services);
   return (
     <div className="mt-8 space-y-3">
       <p className="text-sm text-muted">
@@ -222,6 +225,23 @@ async function Collections() {
               {line}
             </p>
           ))}
+        </section>
+      )}
+      {leftOff.length > 0 && (
+        <section aria-labelledby="questions-left-off" className="space-y-2 pb-3 text-sm">
+          <h2 id="questions-left-off" className="font-serif text-2xl">
+            Questions left off a page
+          </h2>
+          {leftOff.map((line) => (
+            <p key={line} className="text-danger">
+              {line}
+            </p>
+          ))}
+          <p className="text-muted">
+            Each is under &ldquo;Planning something more?&rdquo; on that service in Studio. One that leads to a hidden
+            service comes back by itself when the service does. Otherwise pick another place for it, or take it out. If
+            that leaves the list empty, clear the old guiding note under it too, or its words show again.
+          </p>
         </section>
       )}
       {ordered.map((s) => {

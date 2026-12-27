@@ -428,10 +428,10 @@ test("the lines for the form, the chat, the hub and the start form", () => {
 
 test("every sentence the pages start with that names a bundle has its right prices", () => {
   for (const s of services) expect(serviceBundleProblems(s, offeredWith()), s.slug).toEqual([]);
-  // The notes above the packages leave the prices to the cards.
+  // The questions above the packages leave the prices to the cards.
   for (const slug of ["maternity", "newborn", "engagements-couples", "family-portraits"]) {
-    const note = services.find((s) => s.slug === slug)!.comboNote!;
-    expect((note.match(/\$[\d,]+/g) ?? []).filter((a) => !["$100", "$350"].includes(a)), slug).toEqual([]);
+    const lines = services.find((s) => s.slug === slug)!.guides!.map((g) => g.line).join(" ");
+    expect((lines.match(/\$[\d,]+/g) ?? []).filter((a) => !["$100", "$350"].includes(a)), slug).toEqual([]);
   }
   const maternity = getQuestionnaire("maternity")!.sections.at(-1)!;
   expect(maternity).toMatchObject({
@@ -475,21 +475,26 @@ test("a price changed in Studio finds each text that still names the old one", (
   expect(found.find((p) => p.service === "family-portraits")!.problem).toBe(
     "It says $900. Family Twice a Year is $950, in 2 payments: $500 and $450.",
   );
-  const noted = { ...services.find((s) => s.slug === "newborn")!, comboNote: "Maternity + Newborn is $1,200." };
-  expect(serviceBundleProblems(noted, now)[0]).toEqual({
-    where: "the note above the packages",
-    problem: "It says $1,200. Maternity + Newborn is $1,250, in 2 payments: $650 and $600.",
-  });
+  // Each place a page's own words can stand, but for the old note once the
+  // questions have taken its place.
+  const newborn = services.find((s) => s.slug === "newborn")!;
+  const old = "Maternity + Newborn is $1,200.";
+  const problem = "It says $1,200. Maternity + Newborn is $1,250, in 2 payments: $650 and $600.";
+  const first = (over: object) => serviceBundleProblems({ ...newborn, ...over }, now)[0];
+  expect(first({ guides: [], comboNote: old })).toEqual({ where: "the old guiding note", problem });
+  expect(first({ comboNote: old })?.where).not.toBe("the old guiding note");
+  expect(first({ guides: [{ question: "Both?", line: old, service: "maternity" }] })).toEqual({ where: 'the question "Both?"', problem });
+  expect(first({ packagesNote: old })).toEqual({ where: "the note beside Packages", problem });
 });
 
 test("the Collections tab lists the bundles the site can't offer first, then each page's text to check, and nothing when all is well", () => {
   expect(bundlesToCheck(bundleCatalog(services), services)).toEqual([]);
   const renamed = bundleCatalog(withPackage("maternity", "Signature", { name: "Classic" }));
   expect(renamed.missing.map((b) => b.name)).toEqual(["Maternity + Newborn", "Maternity + First Year"]);
-  const noted = { ...services.find((s) => s.slug === "family-portraits")!, comboNote: "Family Twice a Year is $850." };
+  const noted = { ...services.find((s) => s.slug === "family-portraits")!, packagesNote: "Family Twice a Year is $850." };
   expect(bundlesToCheck(renamed, [noted])).toEqual([
     ...renamed.missing.map(missingBundleLine),
-    `On the ${noted.title} page, check the note above the packages. It says $850. Family Twice a Year is $900, in 2 payments of $450.`,
+    `On the ${noted.title} page, check the note beside Packages. It says $850. Family Twice a Year is $900, in 2 payments of $450.`,
   ]);
 });
 

@@ -3,7 +3,7 @@ import { aboutPage } from "../../sanity/schemas/aboutPage";
 import { categoryUmbrella } from "../../sanity/schemas/categoryUmbrella";
 import { journalPost } from "../../sanity/schemas/journalPost";
 import { portfolioCategory, videoEntry } from "../../sanity/schemas/portfolioCategory";
-import { addOn, pkg, serviceCategory } from "../../sanity/schemas/serviceCategory";
+import { addOn, guide, pkg, serviceCategory } from "../../sanity/schemas/serviceCategory";
 import { siteSettings } from "../../sanity/schemas/siteSettings";
 import { studioDocuments, type StudioDoc } from "../../scripts/studio-documents";
 import { aboutPageFallback } from "../../src/lib/about-data";
@@ -39,7 +39,7 @@ const ofKind = (docs: StudioDoc[], kind: string) => docs.filter((doc) => doc._ty
 
 // ── What the seed script uploads ──
 
-test("the code's content is a document of its own for each part, after the ones it refers to", () => {
+test("the code's content is a document of its own for each part, after the ones it can't be stored without", () => {
   const docs = studioDocuments();
   expect(docs.map((doc) => [doc._id, doc._type])).toEqual([
     ["siteSettings", "siteSettings"],
@@ -48,10 +48,20 @@ test("the code's content is a document of its own for each part, after the ones 
     ...services.map((s) => [`service-${s.slug}`, "serviceCategory"]),
     ...portfoliosFallback.map((p) => [`portfolio-${p.slug}`, "portfolioCategory"]),
   ]);
+  // Every document one refers to is among them. The umbrellas come first, since
+  // Studio's store refuses a document before the one it needs, and services,
+  // which lead to each other, say they can wait (`_weak`).
+  type Reference = { _type: "reference"; _ref: string; _weak?: boolean };
+  const refersTo = (value: unknown): Reference[] => {
+    if (!value || typeof value !== "object") return [];
+    if ((value as Reference)._type === "reference") return [value as Reference];
+    return Object.values(value).flatMap(refersTo);
+  };
+  const ids = docs.map((doc) => doc._id);
   docs.forEach((doc, i) => {
-    const refers = (doc.umbrella as { _ref: string } | undefined)?._ref;
-    if (refers) expect(docs.slice(0, i).map((d) => d._id), doc._id).toContain(refers);
+    for (const { _ref, _weak } of refersTo(doc)) expect(_weak ? ids : ids.slice(0, i), `${doc._id} to ${_ref}`).toContain(_ref);
   });
+  expect(docs.flatMap(refersTo).filter(({ _weak }) => _weak)).toHaveLength(services.flatMap((s) => s.guides ?? []).filter((g) => g.service).length);
 });
 
 test("each document holds what the code does, in the shape Studio keeps it", () => {
@@ -86,6 +96,12 @@ test("each document holds what the code does, in the shape Studio keeps it", () 
       ...place(s.slug, s.umbrella, order),
       _id,
       _type: "serviceCategory",
+      ...(s.guides && {
+        guides: list(s.guides, "guide", "guide")!.map((g) => ({
+          ...g,
+          ...("service" in g && { service: { _type: "reference", _ref: `service-${g.service}`, _weak: true } }),
+        })),
+      }),
       packages: list(s.packages, "pkg", "pkg"),
       addOns: list(s.addOns, "addon", "addOn"),
       faqs: list(s.faqs, "faq"),
@@ -109,7 +125,7 @@ test("each document holds what the code does, in the shape Studio keeps it", () 
 // ── What the public pages' Studio holds ──
 
 type SchemaField = { name?: string; type?: string; fields?: SchemaField[]; of?: SchemaField[] };
-const SCHEMAS = [siteSettings, aboutPage, categoryUmbrella, serviceCategory, portfolioCategory, journalPost, pkg, addOn, videoEntry] as SchemaField[];
+const SCHEMAS = [siteSettings, aboutPage, categoryUmbrella, serviceCategory, portfolioCategory, journalPost, pkg, addOn, guide, videoEntry] as SchemaField[];
 // What Studio itself keeps in an image or a piece of writing.
 const BUILT_IN: Record<string, string[]> = {
   image: ["asset", "crop", "hotspot"],
@@ -224,7 +240,10 @@ function asRead(value: unknown, docs: StudioDoc[]): unknown {
   const { _type } = value as Fields;
   const fields = without(value as Fields, "_id", "_key", "_type");
   if (_type === "slug") return fields.current;
-  if (_type === "reference") return docs.find((doc) => doc._id === fields._ref)!.id;
+  if (_type === "reference") {
+    const named = docs.find((doc) => doc._id === fields._ref)!;
+    return named.id ?? slugOf(named);
+  }
   if (_type === "image") {
     const { url, metadata } = docs.find((doc) => doc._id === (fields.asset as { _ref: string })._ref)!;
     return { ...fields, asset: { url, metadata } };

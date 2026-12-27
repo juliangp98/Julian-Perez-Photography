@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 // Smoke coverage for the wedding-films surfaces:
 //   - /services/wedding-films renders with grouped tier cards (Hybrid /
-//     Solo), the category facet tabs, and the FAQ accordion
+//     Solo) and the questions, which open
 //   - /portfolio/wedding-films renders without errors (empty-state OK
 //     when no videos seeded)
 //   - The `/services/wedding-video` legacy URL 301-redirects to the
@@ -32,6 +32,19 @@ test("wedding-films service: page renders with grouped tiers and FAQ", async ({
     page.getByRole("heading", { name: "Solo", level: 2, exact: true }),
   ).toBeVisible();
 
+  // The tiers in the order the intro gives them, as Studio has them, and the one
+  // marked there.
+  await expect(page.getByRole("heading", { level: 3 }).filter({ hasNotText: "?" })).toHaveText([
+    "Solo Ceremony Film",
+    "Solo Hybrid",
+    "Solo Story Film",
+    "Documentary",
+    "Story Film",
+    "Cinematic",
+    "Signature Film",
+  ]);
+  await expect(page.getByText("Most popular", { exact: true }).locator("xpath=..").getByRole("heading")).toHaveText("Solo Hybrid");
+
   // Sample tier cards from each group
   await expect(
     page.getByRole("heading", { name: "Documentary", level: 3 }),
@@ -43,7 +56,7 @@ test("wedding-films service: page renders with grouped tiers and FAQ", async ({
   // FAQ section is visible (and expandable). The accordion is native
   // <details>/<summary>, so the answer text exists in the DOM but is
   // not visible until expansion.
-  await expect(page.getByRole("heading", { name: "Frequently asked" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Common questions", level: 2 })).toBeVisible();
   const faqQuestion = page.getByText(
     "Why is there a coverage gap in the Solo Hybrid tier?",
   );
@@ -56,12 +69,10 @@ test("wedding-films service: page renders with grouped tiers and FAQ", async ({
     page.getByText(/Because I'm switching gear bags/i),
   ).toBeVisible();
 
-  // Once the wedding-films questionnaire is registered, the service
-  // page surfaces a "Start the questionnaire →" CTA. This guards the
-  // `getQuestionnaire(slug)` lookup against accidental regression.
+  // Its questionnaire is the first place to go next.
   await expect(
-    page.getByRole("link", { name: /Start the questionnaire/i }),
-  ).toBeVisible();
+    page.getByRole("navigation", { name: "Where to next" }).getByRole("link").first(),
+  ).toHaveAttribute("href", "/questionnaire/wedding-films");
 });
 
 test("wedding-films legacy slug redirects", async ({ page }) => {
