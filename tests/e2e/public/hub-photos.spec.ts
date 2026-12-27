@@ -5,10 +5,11 @@ import { publicStudio } from "./support/studio";
 import { test as nothingOutside, expect } from "./support/test";
 
 // The hub's line for the pages with no photos yet, and the galleries whose
-// photos it can describe, on the Content page's Website copy tab. It's the one
+// photos it can describe, on the Content page's Website copy tab, and the
+// questions its Collections tab says are left off a service's page. It's the one
 // hub page opened here: the line is only there with Studio on, and so are the
 // photos, and the main suite runs with it off. Signing in needs no database,
-// and neither does this tab. Which pages count is in
+// and neither do these tabs. Which pages count is in
 // ../studio-read.spec.ts, and the line's own words in
 // ../pages-without-photos.spec.ts.
 
@@ -74,4 +75,13 @@ test("no other tab has the line", async ({ adminPage: page }) => {
   await page.goto("/admin/content");
   await expect(page.getByRole("heading", { name: "Content", level: 1 })).toBeVisible();
   await expect(page.getByText(/no photos yet/)).toHaveCount(0);
+});
+
+test("the Collections tab names each question that leads nowhere, and why", async ({ adminPage: page }) => {
+  await page.goto("/admin/content?tab=collections");
+  const lines = page.locator("section", { has: page.getByRole("heading", { name: "Questions left off a page", exact: true }) }).locator("p.text-danger");
+  await expect(lines).toHaveText([
+    "On the Portraiture page, “Bringing the dog?” is left off: it leads to Pet Photography, which isn't on the site.",
+    "On the Real Estate & Airbnb page, “Bringing the dog?” is left off: it leads to Pet Photography, which isn't on the site.",
+  ]);
 });

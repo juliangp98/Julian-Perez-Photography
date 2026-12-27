@@ -96,18 +96,17 @@ test.describe("the cards on a service page", () => {
     await expect(page.getByRole("link", { name: /^Ask about this bundle/ })).toHaveCount(0);
   });
 
-  test("the note above the packages no longer names a bundle's price", async ({ page }) => {
-    // The note's box, by the words it opens with.
-    for (const [slug, opening, prices] of [
-      ["maternity", "Planning ahead?", ["$1,200", "$1,800"]],
-      ["newborn", "Expecting?", ["$1,200", "$1,800"]],
-      ["engagements-couples", "Booking a wedding?", ["$700", "$800"]],
-      ["family-portraits", "Throwing a birthday, reunion, or milestone party instead?", ["$900", "$1,000"]],
+  test("the questions above the packages name no bundle's price", async ({ page }) => {
+    for (const [slug, prices] of [
+      ["maternity", ["$1,200", "$1,800"]],
+      ["newborn", ["$1,200", "$1,800"]],
+      ["engagements-couples", ["$700", "$800"]],
+      ["family-portraits", ["$900", "$1,000"]],
     ] as const) {
       await page.goto(`/services/${slug}`);
-      const note = page.locator("main div.border-l-2").filter({ hasText: opening });
-      await expect(note, slug).toBeVisible();
-      for (const price of prices) await expect(note, slug).not.toContainText(price);
+      const more = page.locator("section").filter({ has: page.getByRole("heading", { name: "Planning something more?", exact: true }) }).last();
+      await expect(more, slug).toBeVisible();
+      for (const price of prices) await expect(more, slug).not.toContainText(price);
     }
   });
 

@@ -1,8 +1,7 @@
 import { test, expect } from "@playwright/test";
 
-// The top-level Portfolio and Services index pages connect to each other:
-// Portfolio by the places beside the block that closes it, and Services by the
-// section sub-nav (tab-style links above the page title).
+// The top-level Portfolio and Services index pages connect to each other by the
+// places beside the block that closes each.
 test("portfolio index links to services from its closing block", async ({
   page,
 }) => {
@@ -14,28 +13,19 @@ test("portfolio index links to services from its closing block", async ({
   await expect(link).toHaveAttribute("href", "/services");
 });
 
-test("services index links to portfolio via the section nav", async ({
-  page,
-}) => {
-  await page.goto("/services");
-  const link = page
-    .getByRole("navigation", { name: "Section" })
-    .getByRole("link", { name: "Portfolio", exact: true });
-  await expect(link).toBeVisible();
-  await expect(link).toHaveAttribute("href", "/portfolio");
-});
 
 // The block that closes a page (components/marketing/ClosingBlock) has the three
 // places a visitor may want after it. Where it leads itself has none: the
 // inquiry form, and the page before a client's gallery and project.
 const NEXT = {
+  "/services": ["/portfolio", "/questionnaire", "/faq"],
   "/about": ["/portfolio", "/services", "/questionnaire"],
   "/book": ["/services", "/questionnaire", "/faq"],
   "/faq": ["/services", "/portfolio", "/questionnaire"],
   "/journal": ["/services", "/questionnaire", "/faq"],
 };
 
-test("About, Book, Common questions and the journal end with one invitation and three places to go", async ({ page }) => {
+test("Services, About, Book, Common questions and the journal end with one invitation and three places to go", async ({ page }) => {
   const places = page.getByRole("navigation", { name: "Where to next" }).getByRole("link");
   const main = page.getByRole("main");
   for (const [path, next] of Object.entries(NEXT)) {

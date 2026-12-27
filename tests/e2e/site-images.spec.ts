@@ -38,7 +38,7 @@ test("services index: each card says where its price starts", async ({
 }) => {
   await page.goto("/services");
   await expect(
-    page.getByRole("heading", { name: "What I offer", level: 1 }),
+    page.getByRole("heading", { name: "Services and pricing", level: 1 }),
   ).toBeVisible();
   await expect(page.getByText("View pricing →").first()).toBeVisible();
   // The lowest price he sells by itself. Headshots and Real Estate have a lower

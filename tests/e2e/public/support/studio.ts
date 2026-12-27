@@ -44,14 +44,33 @@ const paragraph = (text: string, style = "normal"): Fields => ({
 
 const { instagram, facebook } = siteSettingsFallback.social;
 
+const toPet: Fields = {
+  _key: "guide-0",
+  _type: "guide",
+  question: "Bringing the dog?",
+  line: "Pets have sessions of their own.",
+  service: { _type: "reference", _ref: "service-pet", _weak: true },
+};
+
 // What's been changed in Studio since the seed: a service and a gallery hidden
 // that the code shows, a service and an umbrella renamed, two umbrellas in the
-// other order, another booking line and a YouTube link taken out. No page's own
-// words link to what's hidden.
+// other order, another booking line and a YouTube link taken out. One service
+// still has its older note in place of the questions over its packages, and two
+// have a question that leads to the hidden one, one of them with no common
+// questions and the other with no add-ons. No page's own words link there.
 export const EDITED: Record<string, Fields> = {
   "service-pet": { hidden: true },
   "portfolio-cultural-milestones": { hidden: true },
   "service-graduation": { title: "Caps & Gowns" },
+  "service-engagements-couples": {
+    guides: undefined,
+    comboNote: "Booking a wedding? Some [wedding packages](/services/weddings) include an engagement session.",
+  },
+  "service-portraiture": { guides: [toPet], comboNote: "Old words about portraits.", faqs: undefined },
+  "service-real-estate": {
+    addOns: undefined,
+    guides: [toPet, { _key: "guide-1", _type: "guide", question: "Selling at dusk?", line: "One package has both.", package: "listing + twilight" }],
+  },
   "umbrella-brand-events": { title: "Business & Shows" },
   "umbrella-portraits-pro": { order: 1 },
   "umbrella-family-life": { order: 2 },

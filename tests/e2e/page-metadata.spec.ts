@@ -85,8 +85,9 @@ test("every page in the sitemap names its own address and title", async ({ reque
     if (service) expect.soft(Service[0]?.name, `${path}: the service's name`).toBe(searchedName(service));
     expect.soft(FAQPage.length, `${path}: questions`).toBeLessThanOrEqual(1);
     if (path === "/faq" || path === "/services/weddings") expect.soft(FAQPage, `${path}: questions`).toHaveLength(1);
-    // A gallery tells of the way to it, and with no photo it has none to tell of.
-    expect.soft(BreadcrumbList, `${path}: the way to it`).toHaveLength(path.startsWith("/portfolio/") ? 1 : 0);
+    // A gallery and a service tell of the way to it. With no photo a gallery has
+    // none to tell of.
+    expect.soft(BreadcrumbList, `${path}: the way to it`).toHaveLength(service || path.startsWith("/portfolio/") ? 1 : 0);
     expect.soft(Object.keys(others), `${path}: nothing else`).toEqual([]);
     // Nothing is left to next/script, which queues a tag for the browser.
     expect.soft(html, `${path}: queued scripts`).not.toMatch(/__next_s[^<]*ld\+json/);

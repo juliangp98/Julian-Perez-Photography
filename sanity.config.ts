@@ -1,7 +1,7 @@
 // Embedded Sanity Studio config — surfaces the Studio at /studio.
 //
 // All schemas below are live in Studio: journalPost, siteSettings
-// (singleton), categoryUmbrella + serviceCategory (+ pkg/addOn inline
+// (singleton), categoryUmbrella + serviceCategory (+ pkg/addOn/guide inline
 // objects), portfolioCategory (metadata-only — binaries stay in
 // /public), and aboutPage (singleton). The full content graph is in
 // Studio; webhook revalidation wires publish → site propagation.
@@ -21,6 +21,7 @@ import {
   serviceCategory,
   pkg,
   addOn,
+  guide,
 } from "./sanity/schemas/serviceCategory";
 import {
   portfolioCategory,
@@ -130,6 +131,7 @@ export default defineConfig({
       serviceCategory,
       pkg,
       addOn,
+      guide,
       portfolioCategory,
       videoEntry,
       aboutPage,
