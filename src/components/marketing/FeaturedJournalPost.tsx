@@ -1,37 +1,23 @@
-// Featured journal post — a single editorially-flagged post surfaced on
-// the home page between "Recent work" (portfolio teaser) and "What clients
-// say" (Google Reviews). Editors toggle the `featured` boolean on a post
-// in Studio to swap which post shows here.
-//
-// Visual distinction vs. the /journal index cards:
-//   - Two-column layout on lg+ (image left, copy right) so it reads like a
-//     featured spotlight, not "another journal link."
-//   - Shared-border section styling matches the other home-page sections
-//     (services teaser, portfolio teaser) so it feels native — not a
-//     bolt-on.
-//   - The eyebrow label + heading mimic the other section headers
-//     ("Services / What I photograph", "Portfolio / Recent work") for
-//     consistency.
-//
-// Empty state is handled by the CALLER (src/app/page.tsx) — when
-// getFeaturedPost() returns null, the page simply doesn't render this
-// component. That keeps the empty-home layout clean (no gap, no
-// "coming soon" placeholder) and keeps the component itself total about
-// rendering a present post.
+// The journal post marked as featured in Studio, on Home: its cover beside its
+// words, all of it one link. The page leaves it out when none is marked.
 
 import Link from "next/link";
 import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import Badge from "@/components/ui/Badge";
 import Label from "@/components/ui/Label";
 import SafeImage from "@/components/ui/SafeImage";
+import SectionHeading from "@/components/ui/SectionHeading";
 import { photoGrow } from "@/components/ui/photo-look";
+import { goldLink } from "@/components/ui/tab-look";
 import { urlFor } from "@/sanity/image";
 import type { JournalPostCard } from "@/sanity/types";
 
 export default function FeaturedJournalPost({
   post,
+  className,
 }: {
   post: JournalPostCard;
+  className?: string;
 }) {
   const cover = post.coverImage;
   const dims = cover.asset?.metadata?.dimensions;
@@ -43,70 +29,63 @@ export default function FeaturedJournalPost({
     ? urlFor(cover).width(1200).height(1500).fit("crop").auto("format").url()
     : undefined;
   return (
-    <section className="border-t border-border">
-      <div className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-        <div className="flex items-end justify-between mb-10 gap-6 flex-wrap">
-          <div>
-            <Label>From the journal</Label>
-            <h2 className="mt-2 font-serif text-4xl">Latest story</h2>
-          </div>
-          <Link
-            href="/journal"
-            className="text-sm underline underline-offset-4"
-          >
-            Read more stories &rarr;
+    <section className={className}>
+      <SectionHeading
+        title="Latest story"
+        aside={
+          <Link href="/journal" className={goldLink}>
+            Read more stories <span aria-hidden>→</span>
           </Link>
-        </div>
+        }
+      />
 
-        <Link
-          href={`/journal/${post.slug}`}
-          className="group grid gap-8 lg:grid-cols-2 lg:gap-12 items-center"
-        >
-          <div className="aspect-[4/5] overflow-hidden rounded-lg border border-border group-hover:border-foreground transition bg-border/40">
-            {coverUrl && (
-              <SafeImage
-                src={coverUrl}
-                alt={cover.alt ?? post.title}
-                width={dims?.width ?? 1200}
-                height={dims?.height ?? 1500}
-                // Home page lays this out at ~50vw on desktop, full-width
-                // on mobile. Matching the actual layout lets Next serve
-                // the right srcset variant.
-                sizes="(min-width: 1024px) 50vw, 100vw"
-                placeholder={lqip ? "blur" : "empty"}
-                blurDataURL={lqip}
-                className={`w-full h-full object-cover ${photoGrow}`}
-                // Below the fold on most viewports (after hero + services
-                // + portfolio teasers) — keep it out of the LCP fight.
-                loading="lazy"
-              />
-            )}
-          </div>
-          <div>
-            <Label tone="gold">
-              {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
-            </Label>
-            <h3 className="mt-3 font-serif text-3xl lg:text-4xl leading-tight group-hover:text-accent transition">
-              {post.title}
-            </h3>
-            <p className="mt-4 text-muted text-lg leading-relaxed line-clamp-4">
-              {post.excerpt}
-            </p>
-            {post.tags && post.tags.length > 0 && (
-              <div className="mt-5 flex flex-wrap gap-2">
-                {post.tags.slice(0, 3).map((tag) => (
-                  <Badge key={tag} tone="muted">
-                    {tag}
-                  </Badge>
-                ))}
-              </div>
-            )}
-            <div className="mt-8 text-sm text-accent-text group-hover:text-foreground">
-              Read the story &rarr;
+      <Link
+        href={`/journal/${post.slug}`}
+        className="group grid gap-8 lg:grid-cols-2 lg:gap-12 items-center"
+      >
+        <div className="aspect-[4/5] overflow-hidden rounded-lg border border-border group-hover:border-foreground transition bg-border/40">
+          {coverUrl && (
+            <SafeImage
+              src={coverUrl}
+              alt={cover.alt ?? post.title}
+              width={dims?.width ?? 1200}
+              height={dims?.height ?? 1500}
+              // Home page lays this out at ~50vw on desktop, full-width
+              // on mobile. Matching the actual layout lets Next serve
+              // the right srcset variant.
+              sizes="(min-width: 1024px) 50vw, 100vw"
+              placeholder={lqip ? "blur" : "empty"}
+              blurDataURL={lqip}
+              className={`w-full h-full object-cover ${photoGrow}`}
+              // Far down the page, so it waits until it's near.
+              loading="lazy"
+            />
+          )}
+        </div>
+        <div>
+          <Label tone="gold">
+            {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
+          </Label>
+          <h3 className="mt-3 font-serif text-3xl lg:text-4xl leading-tight group-hover:text-accent transition">
+            {post.title}
+          </h3>
+          <p className="mt-4 text-muted text-lg leading-relaxed line-clamp-4">
+            {post.excerpt}
+          </p>
+          {post.tags && post.tags.length > 0 && (
+            <div className="mt-5 flex flex-wrap gap-2">
+              {post.tags.slice(0, 3).map((tag) => (
+                <Badge key={tag} tone="muted">
+                  {tag}
+                </Badge>
+              ))}
             </div>
+          )}
+          <div className="mt-8 text-sm text-accent-text group-hover:text-foreground">
+            Read the story &rarr;
           </div>
-        </Link>
-      </div>
+        </div>
+      </Link>
     </section>
   );
 }

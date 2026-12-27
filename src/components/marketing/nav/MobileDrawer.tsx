@@ -6,7 +6,7 @@ import Label from "@/components/ui/Label";
 import type { MenuGroup } from "@/lib/types";
 import { ABOUT_LINKS, CLIENT_LINKS, type NavLink } from "./menu-data";
 
-// The nav's mobile drawer. Height-capped to the viewport minus the 4rem header
+// The nav's mobile drawer. Height-capped to the viewport minus the menu's bar
 // (100dvh so iOS Safari URL-bar collapse doesn't break it) and scrolls
 // internally with overscroll-contain while the locked body underneath stays
 // put. Disclosure groups mirror the desktop menus; tapping any link calls
@@ -79,7 +79,7 @@ export default function MobileDrawer({
   onNavigate: () => void;
 }) {
   return (
-    <div className="fade-in lg:hidden border-t border-border bg-background max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
+    <div className="fade-in lg:hidden border-t border-border bg-background max-h-[calc(100dvh-var(--menu))] overflow-y-auto overscroll-contain">
       <div className="max-w-7xl mx-auto px-6 py-4 pb-10 flex flex-col gap-4 text-sm">
         <details>
           <summary className="cursor-pointer py-2">Portfolio</summary>

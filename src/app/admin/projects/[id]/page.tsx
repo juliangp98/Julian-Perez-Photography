@@ -1056,7 +1056,7 @@ export default async function AdminProjectDetailPage({
                 </RailCard>
 
                 {panel && (
-                  <div id="booking" className="scroll-mt-8">
+                  <div id="booking" className="scroll-mt-24">
                     <RailCard title="Booking">
                       <BookingPanel
                         projectId={record.id}

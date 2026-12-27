@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
+import { sectionTitle } from "@/components/ui/SectionHeading";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
 // The block that closes a public page: one invitation to write, and beside it
@@ -26,9 +27,7 @@ export default function ClosingBlock({
   return (
     <div className="flex flex-col rounded-lg border border-border bg-white wrap-break-word lg:flex-row">
       <div className="min-w-0 flex-1 px-6 py-8 lg:p-14">
-        <h2 className="font-serif text-[32px] leading-[1.18] text-balance sm:text-[42px]">
-          Tell me what you&rsquo;re planning.
-        </h2>
+        <h2 className={sectionTitle}>Tell me what you&rsquo;re planning.</h2>
         <p className="mt-3.5 max-w-[26em] text-muted">{line}</p>
         <Button href={inquireHref} variant="main" className="mt-6">
           Start an inquiry

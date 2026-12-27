@@ -249,7 +249,7 @@ export async function getSiteSettings(): Promise<SiteSettingsRemote | null> {
 }
 
 // Used by the home page to surface a single editor-flagged post in a
-// featured slot between the portfolio teaser and testimonials. Returns
+// featured slot between the session names and the reviews. Returns
 // the MOST RECENTLY published post that has `featured == true` — if
 // Julian flags several (e.g. he forgot to un-feature the last one),
 // the newest wins rather than requiring him to hunt down old flags.

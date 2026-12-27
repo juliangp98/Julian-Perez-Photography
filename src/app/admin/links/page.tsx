@@ -108,7 +108,7 @@ export default async function AdminLinksPage() {
           </summary>
           <div className="mt-6 space-y-10">
             {setup.length > 0 && (
-              <div id="setup">
+              <div id="setup" className="scroll-mt-24">
                 <Panel tone="danger">
                   <h3 className="font-serif text-xl text-danger">Setup isn&rsquo;t finished</h3>
                   <ul className="mt-3 space-y-1.5 text-sm">

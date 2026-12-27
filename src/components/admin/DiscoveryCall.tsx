@@ -169,7 +169,7 @@ export default function DiscoveryCall({
       {/* Below lg the notes sit at the bottom: the save status stays in view
           the whole way down, the notes included. */}
       {saveStatus && (
-        <div className="col-span-full sticky top-16 z-30 bg-background py-2 lg:hidden">{saveStatus}</div>
+        <div className="col-span-full sticky top-(--menu) z-30 bg-background py-2 lg:hidden">{saveStatus}</div>
       )}
       <div className="min-w-0 space-y-6">
 

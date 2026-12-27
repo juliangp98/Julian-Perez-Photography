@@ -25,6 +25,11 @@
   --danger: #b91c1c;
   /* The ground an open photo or film stands on. */
   --dark: #1f1b17;
+  /* How tall the menu's bar is, the line under it included, on every page. */
+  --menu: 3.75rem;
+  @variant sm {
+    --menu: 4.5rem;
+  }
   /* How tall the chat stands on a phone (ConciergeWidget): a little over half
      the screen, and on a small one more, for its conversation, as far as leaves
      room for a field between it and the header. */
@@ -98,6 +103,134 @@ body {
   width: 100%;
 }
 
+/* The foot of Home's photo, which dissolves into the page. The page's color cut
+   by a mask, here and in the menu below, so it's written once. */
+.home-fade {
+  background: var(--background);
+  mask-image: linear-gradient(
+    transparent,
+    rgb(0 0 0 / 0.12) 20%,
+    rgb(0 0 0 / 0.45) 45%,
+    rgb(0 0 0 / 0.84) 70%,
+    rgb(0 0 0 / 0.98) 88%,
+    #000
+  );
+}
+
+/* The menu over Home's photo (Nav): four empty layers in the bar, three blurs
+   and the page's color, that fade to nothing just under it. The page is asked
+   whether a photo is there, so the bar is right before any script runs, after
+   Back, and when the photo fails. Everywhere else the layers aren't drawn. */
+.menu-glass {
+  display: none;
+}
+
+/* With a menu open, and wherever the glass can't be drawn, the bar is solid. */
+@media screen {
+  body:has([data-home-photo]) {
+    [data-menu] {
+      background: var(--background);
+      /* The layers in a bar that blurs would see the bar behind them and not
+         the photo. */
+      backdrop-filter: none;
+      transition:
+        background-color 150ms,
+        border-color 150ms;
+    }
+    .nav-link::after {
+      background: var(--accent);
+    }
+  }
+}
+
+/* From 20rem, which grows with the visitor's text, and where the site's name
+   starts to keep to one line (Nav): narrower than that it can take a second,
+   too far down the fade to be read. */
+@supports (mask-image: linear-gradient(#000, #000)) {
+  @media screen and (min-width: 20rem) {
+    body:has([data-home-photo]) {
+      [data-menu]:not([data-open]) {
+        background: transparent;
+        border-color: transparent;
+        /* Between two names the pointer is on neither for a moment. */
+        transition-delay: 150ms;
+      }
+      .menu-glass {
+        display: block;
+        position: absolute;
+        /* To 38px under the bar, and 36 from 40rem, counted from inside its
+           line. In rem, as the bar is, so the words stand as high in the fade
+           whatever their size. */
+        inset: 0 0 -2.4375rem;
+        pointer-events: none;
+        mask-image: linear-gradient(
+          #000 var(--from),
+          rgb(0 0 0 / 0.962),
+          rgb(0 0 0 / 0.854),
+          rgb(0 0 0 / 0.691),
+          rgb(0 0 0 / 0.5),
+          rgb(0 0 0 / 0.309),
+          rgb(0 0 0 / 0.146),
+          rgb(0 0 0 / 0.038),
+          transparent var(--to)
+        );
+        transition: opacity 150ms 150ms;
+        @variant sm {
+          bottom: -2.3125rem;
+        }
+        &:nth-child(1) {
+          --from: 60%;
+          --to: 100%;
+          backdrop-filter: blur(2px);
+        }
+        &:nth-child(2) {
+          --from: 35%;
+          --to: 95%;
+          backdrop-filter: blur(6px);
+        }
+        &:nth-child(3) {
+          --from: 8%;
+          --to: 85%;
+          backdrop-filter: blur(16px) saturate(1.6);
+        }
+        &:nth-child(4) {
+          --from: 0%;
+          --to: 100%;
+          background: var(--background);
+          /* As strong as the site's name needs over an all-black photo, 4.6 to
+             1, and nothing is darker than black. The blurs add nothing to it. */
+          opacity: 0.88;
+          /* With no blur the shapes behind the words are sharp. */
+          @supports not (backdrop-filter: blur(1px)) {
+            opacity: 1;
+            mask-image: linear-gradient(rgb(0 0 0 / 0.95), rgb(0 0 0 / 0.86) 45%, transparent);
+          }
+        }
+      }
+      [data-open] .menu-glass {
+        opacity: 0;
+        transition-delay: 0s;
+      }
+    }
+  }
+}
+
+/* Solid too for a visitor who asks for less transparency, or for more contrast,
+   which is the one of the two Safari answers. Undone here and not left out
+   above: a browser that doesn't know a question answers no to it either way
+   it's asked, and would never draw the glass. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  body:has([data-home-photo]) {
+    [data-menu]:not([data-open]) {
+      background: var(--background);
+      border-color: var(--border);
+    }
+    .menu-glass {
+      display: none;
+    }
+  }
+}
+
 /* The viewers' library (yet-another-react-lightbox). Its own ground is clear:
    the dark behind a photo or a film is useViewer's, there from the press. */
 .yarl__root {
@@ -121,7 +254,7 @@ p.is-editor-empty:first-child::before {
    5.5rem is where ConciergeWidget stands the panel. */
 @media (max-width: 639px) {
   html:has([data-chat-panel]) {
-    scroll-padding: 4rem 0 calc(var(--chat-panel) + 5.5rem);
+    scroll-padding: var(--menu) 0 calc(var(--chat-panel) + 5.5rem);
   }
 }
 

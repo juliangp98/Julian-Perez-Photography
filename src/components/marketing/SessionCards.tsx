@@ -68,7 +68,9 @@ export default function SessionCards({
     ...placed(others, [...Array<number>(beside).fill(2), ...across(cardRows(others.length - beside, 4))]),
   ];
   return (
-    <div className="grid grid-cols-12 gap-4 sm:gap-5">
+    // No space between the columns on a phone, where a card takes them all:
+    // eleven of them would grow with the visitor's text past the screen.
+    <div className="grid grid-cols-12 gap-y-4 sm:gap-5">
       {places.map(({ card, share, alone, className }, i) => {
         const fills = i === 0 && beside > 0;
         return (

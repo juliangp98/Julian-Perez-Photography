@@ -65,14 +65,14 @@ export const siteSettings = defineType({
       type: "image",
       options: { hotspot: true },
       description:
-        "Optional full-bleed background photo for the home-page hero (the tagline + buttons sit over it on a dark gradient). Leave empty to keep the text-only hero.",
+        "The wide photo at the top of the home page. The menu lies over its top edge, so choose one with clear space above people's heads. A phone shows only about two fifths of a wide photo: the middle, or the part around the focus circle if you set one. Leave it empty and the page opens with the words alone.",
       fields: [
         {
           name: "alt",
           type: "string",
           title: "Alt text (optional)",
           description:
-            "Optional — describe the photo for screen readers and SEO. Falls back to the site name if left blank.",
+            "Optional. Describe the photo for screen readers. Falls back to the site name if left blank.",
         },
       ],
     }),
@@ -232,7 +232,7 @@ export const siteSettings = defineType({
       title: "Google Business Profile public link",
       type: "url",
       description:
-        "Used as the 'see all reviews' attribution link under the testimonials grid when the Places API isn't reachable. A blank box keeps the site's own link.",
+        "Where the link to all your Google reviews goes: beside the reviews on Home, and under them on the inquiry and gallery pages. A blank box keeps the site's own link.",
     }),
     defineField({
       name: "testimonials",
