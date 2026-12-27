@@ -109,7 +109,7 @@ test("the Book page offers calls, and sends a session to the inquiry page", asyn
   // No page still offers to book a session online.
   await expect(page.getByText(/book a session$/i)).toHaveCount(0);
   await page.goto("/");
-  await expect(page.getByRole("link", { name: "Book a call" })).toHaveAttribute("href", "/book");
+  await expect(page.getByRole("main").locator('a[href="/book"]')).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Book a session" })).toHaveCount(0);
   await page.goto("/services/weddings");
   await expect(page.getByRole("link", { name: "Schedule a discovery call" })).toBeVisible();

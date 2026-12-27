@@ -5,9 +5,10 @@
 // the flat-data convention covers it; promote to a Sanity type only if that
 // stops being true.
 //
-// `logo` points into /public/press/ (a transparent wordmark, displayed at
-// ~40px height). Omit it and the strip renders the publication name as a
-// styled text wordmark instead — useful while an asset is pending.
+// `logo` points into /public/press/: the publication's mark made into a round
+// badge (a square PNG with clear corners), so it can be read on the site's light
+// ground whatever its own colors. The strip shows it at 64px beside the name,
+// and the name alone without one.
 
 export type PressItem = {
   name: string;

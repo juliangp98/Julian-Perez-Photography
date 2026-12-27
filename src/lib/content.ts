@@ -78,8 +78,8 @@ function mergeWithFallback({ heroImage, shareImage, social, ...rest }: SiteSetti
   return {
     ...settings,
     // The hero and share photos arrive as raw Sanity assets. One that's absent
-    // or can't be read is undefined, so the home page keeps its text hero, and
-    // a shared link falls to the next picture.
+    // or can't be read is undefined, so the home page opens with its words
+    // alone, and a shared link falls to the next picture.
     heroImage: toSiteImage(heroImage, settings.siteName) ?? undefined,
     shareImage: toSiteImage(shareImage, settings.siteName) ?? undefined,
     // The links are Studio's alone: one that's empty was taken off the site.

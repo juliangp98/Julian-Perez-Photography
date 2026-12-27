@@ -10,8 +10,9 @@ import { test, expect } from "./support/test";
 // ../session-cards.spec.ts, and the pages with no photo at all in
 // ../portfolio-gallery.spec.ts and ../site-images.spec.ts.
 //
-// Portfolio's groups fade up as they're reached (galleries.spec.ts), so these
-// ask for less motion, and no card is measured on its way up.
+// Home's parts and Portfolio's groups fade up as they're reached
+// (galleries.spec.ts), so these ask for less motion, and no card is measured on
+// its way up.
 
 test.beforeEach(({ page }) => page.emulateMedia({ reducedMotion: "reduce" }));
 
@@ -149,7 +150,7 @@ test("Recent work on Home holds only the galleries with a picture, each with its
     await expect(each.locator("img")).toHaveCount(1);
     await expect(each.locator("p")).not.toBeEmpty();
   }
-  await expect(section.getByRole("link", { name: "View all portfolios →" })).toHaveAttribute("href", "/portfolio");
+  await expect(section.getByRole("link", { name: "All galleries", exact: true })).toHaveAttribute("href", "/portfolio");
 });
 
 test("Services: a card with a photo and the two without it have their feet on one line", async ({ page, isMobile }) => {

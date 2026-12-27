@@ -48,10 +48,9 @@ test("a page's last box asks for one thing: an inquiry is outlined, and the choi
   const boxOf = (name: string) => page.getByRole("main").getByRole("link", { name, exact: true }).locator("xpath=..");
 
   await page.goto("/");
-  expect(await looksIn(boxOf("Book a call"))).toEqual([
+  expect(await looksIn(boxOf("Start an inquiry"))).toEqual([
     ["Start an inquiry", "outlined"],
-    ["Plan your session", "words"],
-    ["Book a call", "words"],
+    ["Schedule a discovery call", "words"],
   ]);
 
   // The questionnaire's own link is in the box above the row.

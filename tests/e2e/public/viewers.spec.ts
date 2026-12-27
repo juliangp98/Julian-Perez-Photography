@@ -2,7 +2,6 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/test";
 import {
-  belowMenu,
   closeButton,
   drawBackFirst,
   expectBackLeaves,
@@ -22,6 +21,7 @@ import {
   swipeBack,
   viewerOn,
 } from "./support/viewer";
+import { belowMenu } from "../support/menu";
 
 // A gallery's photos in the viewer, and how it's fetched: ahead of a press where
 // there's something to open, never where there isn't, and with the screen dark

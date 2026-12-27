@@ -54,7 +54,8 @@ export default function ConciergeWidget({
     <>
       {/* On a phone the panel is a little over half the screen, so the page
           above it can still be read and scrolled. Its height is in globals.css,
-          which keeps a field scrolled to clear of it. */}
+          which keeps a field scrolled to clear of it. On a wider screen it
+          stops 1rem short of the menu. */}
       {open && (
         <div
           role="dialog"
@@ -63,7 +64,7 @@ export default function ConciergeWidget({
           onKeyDown={(e) => {
             if (e.key === "Escape") minimize();
           }}
-          className="fade-in fixed z-50 bottom-[5.5rem] right-4 sm:right-6 flex flex-col w-[min(24rem,calc(100vw-2rem))] h-(--chat-panel) sm:h-[32rem] sm:max-h-[calc(100vh-9rem)] rounded-2xl border border-border bg-background shadow-2xl overflow-hidden"
+          className="fade-in fixed z-50 bottom-[5.5rem] right-4 sm:right-6 flex flex-col w-[min(24rem,calc(100vw-2rem))] h-(--chat-panel) sm:h-[32rem] sm:max-h-[calc(100dvh-var(--menu)-6.5rem)] rounded-2xl border border-border bg-background shadow-2xl overflow-hidden"
         >
           <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
             <div>

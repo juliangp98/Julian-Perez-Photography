@@ -205,7 +205,8 @@ async function marksOf(page: Page) {
   return () => page.evaluate(() => Reflect.get(window, "marks") as number[]);
 }
 
-for (const path of ["/portfolio", FORTY]) {
+// Home's parts, Portfolio's groups and a gallery's photos.
+for (const path of ["/", "/portfolio", FORTY]) {
   test(`${path}: what's below the window waits, all of it comes up as it's reached, and nothing on the first screen ever goes`, async ({ page }) => {
     const marks = await marksOf(page);
     await page.goto(path);

@@ -1,20 +1,19 @@
 import type { Locator } from "@playwright/test";
 import { tag } from "../support/page-tags";
 import { slugOf } from "../support/studio-docs";
-import { publicStudio } from "./support/studio";
+import { fileOf, publicStudio, type Photo } from "./support/studio";
 import { test, expect } from "./support/test";
 
 // What the pages draw from Studio's own documents, as the site was built: the
 // photos in their places, the journal, and the picture a shared link shows.
 // What's expected is read from those documents (support/studio.ts), so a page
 // that fell back on the code's content has none of it. The cards, the galleries
-// and the films are in session-cards, viewers and films.spec.ts, what a photo's
-// crop does in ../site-photos.spec.ts, and what a publish changes in
-// publishing.spec.ts.
+// and the films are in session-cards, viewers and films.spec.ts, how Home's
+// photo stands in home.spec.ts, what a photo's crop does in
+// ../site-photos.spec.ts, and what a publish changes in publishing.spec.ts.
 
 test.skip(({ isMobile }) => isMobile, "the same at every size");
 
-type Photo = { asset: { _ref: string }; alt?: string };
 type Block = { _type: string; style?: string; children?: { text: string }[]; alt?: string };
 type Post = { path: string; title: string; excerpt: string; cover: Photo; body: (Block & Partial<Photo>)[] };
 
@@ -41,22 +40,16 @@ const POSTS: Post[] = docs
 const BARN = POSTS.find((post) => post.title === "A Barn in June")!;
 const SNOW = POSTS.find((post) => post.title === "First Snow")!;
 
-// A photo is known by its file's name, which is in every address made from it,
-// the site's own picture route's included.
-const fileOf = (photo: Photo) => photo.asset._ref.replace(/^image-|-jpg$/g, "");
-
 // The one picture there is this photo, read out by its description.
 async function expectPhoto(picture: Locator, photo: Photo, words = photo.alt!) {
   await expect(picture).toHaveAttribute("src", new RegExp(fileOf(photo)));
   await expect(picture).toHaveAttribute("alt", words);
 }
 
-test("Home opens on Studio's photo, kept on its focus, and has the post marked as featured", async ({ page }) => {
+test("Home opens on Studio's photo, and has the post marked as featured", async ({ page }) => {
   await page.goto("/");
   const main = page.getByRole("main");
-  const hero = main.locator("section").filter({ has: page.getByRole("heading", { level: 1 }) }).locator("img");
-  await expectPhoto(hero, HOME);
-  await expect(hero).toHaveCSS("object-position", "60% 40%");
+  await expectPhoto(main.locator("img").first(), HOME);
 
   const latest = main.locator("section").filter({ has: page.getByRole("heading", { name: "Latest story", exact: true }) });
   await expect(latest.getByRole("heading", { level: 3 })).toHaveText(BARN.title);

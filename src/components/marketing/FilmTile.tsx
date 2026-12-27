@@ -65,7 +65,7 @@ export default function FilmTile({ film, onPlay, sizes, lead = false, preload = 
       )}
       {/* The space over the words keeps them clear of what stands at the top. */}
       <span className="relative flex items-end justify-between gap-4 px-4.5 pb-4 pt-12 @xl:px-7 @xl:pb-6.5">
-        <ImageScrim edge="film" />
+        <ImageScrim />
         <span className="relative min-w-0 wrap-anywhere">
           <span className="sr-only">{link ? "Watch the film: " : "Play the film: "}</span>
           <span className="block font-serif text-[21px] leading-[1.2] text-balance @xl:text-[34px]">{title}</span>

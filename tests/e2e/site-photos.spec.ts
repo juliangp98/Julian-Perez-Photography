@@ -185,10 +185,6 @@ test("a service card's photo is asked for at the width it's drawn: the whole of 
     ["--import", "tsx", "tests/e2e/support/render-service-cards.tsx"],
     { timeout: 30_000, env: { ...process.env, NODE_ENV: "production" } },
   );
-  const pages: Record<string, string> = JSON.parse(stdout);
-  expect(Object.keys(pages)).toEqual(["home", "services"]);
-  for (const [page, html] of Object.entries(pages)) {
-    const sizes = [...html.matchAll(/<img[^>]*\bsizes="([^"]*)"/g)].map((m) => m[1]);
-    expect(sizes, page).toEqual(["(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"]);
-  }
+  const sizes = [...stdout.matchAll(/<img[^>]*\bsizes="([^"]*)"/g)].map((m) => m[1]);
+  expect(sizes).toEqual(["(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"]);
 });

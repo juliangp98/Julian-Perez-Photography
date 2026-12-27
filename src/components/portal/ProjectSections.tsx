@@ -601,7 +601,7 @@ export function MessagesSection({
 }) {
   const asPartner = box?.as === "partner";
   return (
-    <section id={about === "booking" ? "messages" : undefined} aria-labelledby="messages-heading">
+    <section id={about === "booking" ? "messages" : undefined} aria-labelledby="messages-heading" className="scroll-mt-24">
       <h2 id="messages-heading" className="font-serif text-2xl">
         Messages
       </h2>

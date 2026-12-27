@@ -4,6 +4,7 @@ import { AUTH_SECRET } from "./support/auth-secret";
 import { WEBHOOK_SECRET } from "./support/webhook-sign";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
 import { BLOB_TOKEN } from "./support/blob";
+import { expectLandsUnderMenu } from "./support/menu";
 import { SETTINGS } from "../../src/lib/config";
 import { PAYMENT_METHODS, paymentMethodLabel } from "../../src/lib/labels";
 import { services } from "../../src/lib/services-data";
@@ -152,7 +153,7 @@ test("the setup list sits on the Links page, and the board points to it, in prod
     await expect(pointer).toHaveAttribute("href", "/admin/links#setup");
     await pointer.click();
     await expect(page).toHaveURL(/\/admin\/links#setup$/);
-    await expect(page.locator("#setup")).toBeVisible();
+    await expectLandsUnderMenu(page, page.locator("#setup"));
   } else {
     await expect(fold).not.toHaveAttribute("open", "");
     await expect(page.locator("#setup")).toHaveCount(0);

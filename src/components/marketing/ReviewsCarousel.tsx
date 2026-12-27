@@ -18,12 +18,13 @@ export type CarouselReview = {
   text: string;
 };
 
-export function Stars({ rating }: { rating: number }) {
+export function Stars({ rating, large = false }: { rating: number; large?: boolean }) {
   const rounded = Math.round(rating);
   return (
     <div
+      role="img"
       aria-label={`${rating} out of 5 stars`}
-      className="text-accent tracking-widest text-sm"
+      className={`text-accent ${large ? "text-base tracking-[3px]" : "text-sm tracking-widest"}`}
     >
       {"★".repeat(rounded)}
       <span className="text-border">{"★".repeat(5 - rounded)}</span>

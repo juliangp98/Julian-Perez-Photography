@@ -13,8 +13,6 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 //   delete   a press that removes something for good: a red outline
 //   choice   one of several to pick or switch (a filter, a toggle, a starter
 //            question), and an icon on its own: filled while it's on
-//   photo    a white outline: the second button over Home's photo, where bare
-//            words would be lost
 //   dark     words on the dark ground of an open photo or film: its Close, and
 //            a link under a film
 //
@@ -32,9 +30,10 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 // which disables it and swaps in `loadingLabel`, and `pressed`, which makes a
 // `choice` a toggle (`aria-pressed`). Left undefined, a button is no toggle and
 // carries no `aria-pressed`. `ground` puts the page's color behind an outline
-// that stands on a photo or floats over the page.
+// that floats over the page, and `ground="half"` half of it, for the menu's own
+// over Home's photo.
 
-export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "photo" | "dark";
+export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "dark";
 export type ButtonSize = "md" | "sm" | "icon" | "round" | "tool" | "inline";
 
 const SHARED = "transition duration-250 disabled:pointer-events-none disabled:opacity-50";
@@ -70,11 +69,12 @@ const LOOKS: Record<ButtonVariant, string> = {
   text: "text-muted underline decoration-rule underline-offset-4 hover:text-foreground",
   delete: "border border-danger text-center text-danger hover:bg-danger hover:text-white",
   choice: `border border-rule text-left text-foreground hover:border-accent ${ON}`,
-  photo: "border border-white text-center text-white hover:bg-white hover:text-foreground hover:text-shadow-none",
   dark: "min-w-11 justify-center font-medium text-background hover:text-rule",
 };
 
-const GROUND = "bg-background text-shadow-none";
+const GROUND = "bg-background";
+// Gone while it's pointed at, when it would win over the fill.
+const HALF_GROUND = "not-hover:bg-background/50";
 
 // The look alone, for a link that isn't a plain one (ComposeLink, the message
 // filters).
@@ -91,7 +91,7 @@ export const FILE_BUTTON =
 type Common = {
   variant: ButtonVariant;
   size?: ButtonSize;
-  ground?: boolean;
+  ground?: boolean | "half";
   className?: string;
   children: ReactNode;
 };
@@ -117,7 +117,8 @@ export default function Button({
   children,
   ...props
 }: AsLink | AsButton) {
-  const cls = [buttonClass(variant, size), ground && GROUND, className].filter(Boolean).join(" ");
+  const behind = ground === "half" ? HALF_GROUND : ground && GROUND;
+  const cls = [buttonClass(variant, size), behind, className].filter(Boolean).join(" ");
 
   if (props.href !== undefined) {
     const { external, ...rest } = props;

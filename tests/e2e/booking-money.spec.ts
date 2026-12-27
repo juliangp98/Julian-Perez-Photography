@@ -12,6 +12,7 @@ import {
   type MoneyColumns,
 } from "./support/bookings";
 import { calendarButton, dateBox, openCalendar } from "./support/calendar";
+import { expectLandsUnderMenu } from "./support/menu";
 import { expectFitsPhone } from "./support/page-width";
 import { newProject, patchProject, readProject } from "./support/test-store";
 import {
@@ -1792,7 +1793,7 @@ test.describe("the panel's contract and payments", () => {
 
     await links.getByRole("link", { name: "Open contract and payments" }).click();
     await expect(page).toHaveURL(new RegExp(`/admin/projects/${b.wedding.id}\\?tab=details#booking-money$`));
-    await expect(panelOf(page)).toBeVisible();
+    await expectLandsUnderMenu(page, panelOf(page));
 
     const oneOff = await newProject(adminRequest, "Money links one-off");
     await page.goto(`/admin/projects/${oneOff.id}?tab=links`);

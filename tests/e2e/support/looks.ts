@@ -21,6 +21,7 @@ export const lookOf = (button: Locator): Promise<Look> =>
     };
     const send = color("bg-send", "backgroundColor");
     const page = color("bg-background", "backgroundColor");
+    const halfPage = color("not-hover:bg-background/50", "backgroundColor");
     const accent = color("border-accent", "borderTopColor");
     const rule = color("border-rule", "borderTopColor");
     swatch.remove();
@@ -28,9 +29,9 @@ export const lookOf = (button: Locator): Promise<Look> =>
     if (backgroundColor === send) return "filled";
     const bare = backgroundColor === "rgba(0, 0, 0, 0)";
     if (parseFloat(borderTopWidth) === 0) return bare ? "words" : "something else";
-    // Over a photo, or floating over the page, an outline has the page's color
-    // behind it.
-    if (!bare && backgroundColor !== page) return "something else";
+    // Floating over the page, an outline has the page's color behind it, and in
+    // the menu half of it.
+    if (!bare && backgroundColor !== page && backgroundColor !== halfPage) return "something else";
     return borderTopColor === accent ? "outlined" : borderTopColor === rule ? "faint" : "something else";
   });
 

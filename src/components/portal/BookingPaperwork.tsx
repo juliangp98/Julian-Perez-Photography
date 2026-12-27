@@ -20,7 +20,7 @@ export default function BookingPaperwork({ paperwork, preview }: { paperwork: Pa
   const { next, packageName, total, credit, payingBy, contractHref, payments, perSession, paymentLine } = paperwork;
   const terms = !!(packageName || total || credit || payingBy);
   return (
-    <section id="payments" aria-labelledby="payments-heading" className="scroll-mt-8 space-y-10 border-t border-border pt-10">
+    <section id="payments" aria-labelledby="payments-heading" className="scroll-mt-(--menu) space-y-10 border-t border-border pt-10">
       <h2 id="payments-heading" className="font-serif text-3xl">
         {PAPERWORK_TITLE}
       </h2>

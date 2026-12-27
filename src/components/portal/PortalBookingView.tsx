@@ -86,7 +86,7 @@ export default function PortalBookingView({
               key={id}
               id={`session-${id}`}
               aria-labelledby={`session-heading-${id}`}
-              className="scroll-mt-8 space-y-10 border-t border-border pt-10"
+              className="scroll-mt-(--menu) space-y-10 border-t border-border pt-10"
             >
               <div>
                 <h2 id={`session-heading-${id}`} className="font-serif text-3xl">

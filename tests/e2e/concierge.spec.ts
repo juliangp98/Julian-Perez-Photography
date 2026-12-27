@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect, type Fakes } from "./support/fixtures";
 import { chatOn, openChat } from "./support/chat";
+import { belowMenu } from "./support/menu";
 import { PHONE } from "./support/phone";
 import { getBundles } from "../../src/lib/bundle-catalog";
 import { BUNDLE_RETAINER_LINE, bundleFacts } from "../../src/lib/bundles";
@@ -327,8 +328,15 @@ test("concierge: on a small phone the chat takes more of the screen for its conv
   ]) {
     await page.setViewportSize({ width: 375, height });
     await expect.poll(async () => Math.abs((await panel.boundingBox())!.height - tall), { message: `${height}px tall` }).toBeLessThan(1);
-    expect((await panel.boundingBox())!.y, `${height}px tall`).toBeGreaterThan(64);
+    expect(await belowMenu(page, panel), `${height}px tall`).toBeGreaterThan(0);
   }
+});
+
+test("concierge: in a wide, low window the open chat stops short of the menu", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 640 });
+  await page.goto("/portfolio");
+  await openChat(page);
+  expect(await belowMenu(page, chatOn(page).panel)).toBeGreaterThan(0);
 });
 
 test("concierge: a reply that lands while it's minimized, on another page, shows on the corner button until the chat is opened", async ({
@@ -397,7 +405,7 @@ for (const [width, height] of [
     await expect(email).toBeFocused();
     await expect(async () => {
       const [field, over] = [(await email.boundingBox())!, (await panel.boundingBox())!];
-      expect(field.y).toBeGreaterThan(64);
+      expect(await belowMenu(page, email)).toBeGreaterThan(0);
       expect(field.y + field.height).toBeLessThan(over.y);
     }).toPass({ timeout: 5_000 });
   });

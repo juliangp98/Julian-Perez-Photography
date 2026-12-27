@@ -81,13 +81,6 @@ export async function expectShut(page: Page, tile: Locator) {
   await expect(tile).toBeFocused();
 }
 
-// How far down its own window something starts, under the menu that stays over
-// the page: less than nothing while the menu covers it.
-export async function belowMenu(page: Page, el: Locator) {
-  const [menu, box] = [(await page.getByRole("banner").boundingBox())!, (await el.boundingBox())!];
-  return Math.round(box.y - (menu.y + menu.height));
-}
-
 // Back, as the browser's own button goes. Done at once, whether or not it
 // leaves the page.
 export const goBack = (page: Page) => page.evaluate(() => history.back());

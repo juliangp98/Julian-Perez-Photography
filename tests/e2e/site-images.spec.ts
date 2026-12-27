@@ -1,29 +1,36 @@
 import { test, expect } from "@playwright/test";
+import { belowMenu } from "./support/menu";
 
-// Smoke coverage for the surfaces whose photos come from Studio: the home hero
-// (full-bleed when a photo is set, text otherwise), the session cards on Home,
-// Services and Plan your session, and the About sidebar. This suite has no
-// Studio, so each one shows what it does without a photo. The same surfaces with
-// photos, from a stand-in Studio, are in public/studio-pages.spec.ts, and the
-// cards in public/session-cards.spec.ts. How a photo's crop and focus circle
-// carry over is in site-photos.spec.ts, and public/scans.spec.ts scans these
-// pages for accessibility violations.
+// Smoke coverage for the surfaces whose photos come from Studio: Home's photo
+// and its recent work, the session cards on Services and Plan your session, and
+// the About sidebar. This suite has no Studio, so each one shows what it does
+// without a photo. The same surfaces with photos, from a stand-in Studio, are in
+// public/studio-pages.spec.ts, Home's in public/home.spec.ts, and the cards in
+// public/session-cards.spec.ts. How a photo's crop and focus circle carry over
+// is in site-photos.spec.ts, and public/scans.spec.ts scans these pages for
+// accessibility violations.
 
-test("home: the services show without photos, and recent work is left out with nothing to show", async ({
+test("home: with no photo the menu is the plain one, and the headline has the page's own space over it", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("[data-home-photo]")).toHaveCount(0);
+  await expect(page.locator(".menu-glass").first()).toBeHidden();
+  expect(await belowMenu(page, page.getByRole("heading", { level: 1 }))).toBe(64);
+});
+
+test("home: the services are named, and recent work is left out with nothing to show", async ({
   page,
 }) => {
   await page.goto("/");
-  // Hero tagline (H1) renders whether or not a hero photo is set.
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "What I photograph", level: 2 })).toBeVisible();
-  await expect(page.getByRole("main").getByRole("link", { name: /^Weddings .* Explore$/ })).toHaveAttribute(
+  await expect(page.getByRole("main").getByRole("link", { name: "Weddings", exact: true })).toHaveAttribute(
     "href",
     "/services/weddings",
   );
   // No gallery has a photo or a film here, so there's no section, and no link
   // to more of it.
   await expect(page.getByRole("heading", { name: "Recent work" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: /View all portfolios/i })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "All galleries", exact: true })).toHaveCount(0);
 });
 
 test("services index: each card says where its price starts", async ({

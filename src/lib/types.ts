@@ -247,11 +247,12 @@ export type AboutPage = {
 export type SiteSettings = {
   siteName: string;
   tagline: string;
-  // Optional full-bleed home-page hero photo (uploaded in Studio). Resolved
-  // from the Sanity asset by `getSiteSettings()`; absent → the text-only hero.
+  // Optional photo at the top of the home page (uploaded in Studio). Resolved
+  // from the Sanity asset by `getSiteSettings()`; absent → the page opens with
+  // its words alone.
   heroImage?: SiteImage;
   // Optional picture for a shared link to a page with no photo of its own
-  // (uploaded in Studio). Absent → the hero, then the Weddings cover.
+  // (uploaded in Studio). Absent → the home photo, then the Weddings cover.
   shareImage?: SiteImage;
   contactEmail: string;
   coverageArea: string;

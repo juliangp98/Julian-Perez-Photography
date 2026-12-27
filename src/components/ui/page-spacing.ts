@@ -21,5 +21,5 @@ export const groupGap = "mt-16 sm:mt-22";
 // the closing block of a gallery with nothing on it.
 export const firstGroupGap = "mt-12 sm:mt-16";
 
-// Above the block that closes a page.
+// Above each titled part of Home, and above the block that closes a page.
 export const sectionGap = "mt-18 sm:mt-28";

@@ -14,6 +14,11 @@ import type { MenuGroup } from "@/lib/types";
 // open state and hides on /studio, so it runs in the browser, which can't read
 // Studio: the layout hands it the site's name and the two lists (`getMenu` in
 // src/lib/content.ts). The other links are in `nav/menu-data.ts`.
+//
+// The bar is as tall as `--menu` says on every page, its line included, and
+// taller only when much enlarged text gives the site's name a second line. Over
+// Home's photo it's glass until a menu opens: globals.css draws that, from
+// `data-menu`, `data-open` and the four layers.
 
 type Submenu = "portfolio" | "services" | "about" | "clients";
 
@@ -83,11 +88,22 @@ export default function Nav({
   const menuProps = { openSubmenu, setOpenSubmenu };
 
   return (
-    <header className="sticky top-0 z-40 bg-background/85 backdrop-blur-md border-b border-border">
-      <div className="max-w-7xl mx-auto px-6 lg:px-10 h-16 flex items-center justify-between">
+    <header
+      data-menu
+      data-open={mobileOpen || openSubmenu !== null || undefined}
+      className="sticky top-0 z-40 bg-background/85 backdrop-blur-md border-b border-border"
+    >
+      <div aria-hidden className="menu-glass" />
+      <div aria-hidden className="menu-glass" />
+      <div aria-hidden className="menu-glass" />
+      <div aria-hidden className="menu-glass" />
+      <div className="relative max-w-7xl mx-auto px-6 lg:px-10 min-h-[calc(var(--menu)-1px)] flex items-center justify-between gap-2">
+        {/* From 20rem, where the glass begins (globals.css), it keeps to one line
+            and a long one is cut short: a second would lie too low to read. The
+            small gap leaves today's name room there where letters run wider. */}
         <Link
           href="/"
-          className="font-serif text-xl tracking-tight"
+          className="font-serif text-xl tracking-tight min-[20rem]:truncate"
           onClick={() => setMobileOpen(false)}
         >
           {siteName}
@@ -120,9 +136,9 @@ export default function Nav({
             <DropdownMenu links={CLIENT_LINKS} />
           </HoverMenu>
 
-          {/* The menu's one button. /book is reached from the footer, Home and
-              the tabs. */}
-          <Button href="/inquire" variant="main" size="sm" className="ml-2">
+          {/* The menu's one button. /book is reached from the footer and the
+              tabs. */}
+          <Button href="/inquire" variant="main" size="sm" ground="half" className="ml-2">
             Inquire
           </Button>
         </nav>
