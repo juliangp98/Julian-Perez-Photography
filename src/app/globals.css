@@ -84,7 +84,9 @@ body {
   opacity: 1;
 }
 
-/* Utility: nice underline-on-hover for nav links */
+/* The fine line under a word in either menu (src/components/marketing/nav): the
+   one pointed at, and the one for where the visitor is, so that one doesn't
+   differ by its color alone. */
 .nav-link {
   position: relative;
 }
@@ -98,8 +100,8 @@ body {
   background: currentColor;
   transition: width 220ms ease;
 }
-.nav-link:hover::after,
-.nav-link[data-active="true"]::after {
+a:hover > .nav-link::after,
+a[aria-current] > .nav-link::after {
   width: 100%;
 }
 

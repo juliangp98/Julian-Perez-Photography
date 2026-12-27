@@ -56,7 +56,9 @@
 //
 // A page carries the tags of every read it was made from, so a kind's own tag
 // reaches each page that shows any of it. The menu and footer show the settings,
-// the services, the portfolios and the umbrellas, so those four reach every page.
+// the services, the portfolios and the umbrellas, and the footer links to the
+// journal only while it has a post, so every kind but the About page reaches
+// every page.
 //
 // ---------------------------------------------------------------------------
 // Pages opened again
@@ -68,8 +70,7 @@
 // Then, for a kind every page shows (ON_EVERY_PAGE), all the rest: the site's
 // own list of them (src/lib/site-pages.ts), which has the galleries the sitemap
 // leaves out, and the two stored ones that aren't on it, the client galleries
-// page and the one for an address no route matches. A page that shows the other
-// kinds and isn't in the map is refreshed as it's visited. Each service's
+// page and the one for an address no route matches. Each service's
 // questionnaire is drawn on every visit, so it has no copy to refresh and is
 // never opened.
 //
@@ -102,12 +103,14 @@ const KNOWN_TYPES = new Set<string>([
   "journalPost",
 ] satisfies StudioKind[]);
 
-// The kinds the menu and footer show, so a change to one is on every page.
+// The kinds the menu and footer are made from, so a change to one is on every
+// page.
 const ON_EVERY_PAGE = new Set<string>([
   "siteSettings",
   "categoryUmbrella",
   "serviceCategory",
   "portfolioCategory",
+  "journalPost",
 ] satisfies StudioKind[]);
 
 // Stored, on no list of pages: the client galleries, and an address no route

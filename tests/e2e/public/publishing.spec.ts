@@ -119,8 +119,8 @@ test("a service renamed, a whole group hidden and another booking line are on ev
       siteSettings: { bookingStatus: LINE },
       ...Object.fromEntries(HIDDEN.map((slug) => [`service-${slug}`, { hidden: true }])),
     },
-    // The journal too, and first: the last test here leaves it with no post, and
-    // a list of posts is kept until something in the journal is published.
+    // The journal too, and first: the last test here leaves it with other posts,
+    // and a list of posts is kept until something in the journal is published.
     [{ kind: "journalPost" }, { kind: "serviceCategory", slug: "real-estate" }, { kind: "siteSettings" }],
     { also: [gone] },
   );
@@ -144,11 +144,11 @@ test("a service renamed, a whole group hidden and another booking line are on ev
   expect(listed.filter((path) => HIDDEN.some((slug) => path === `/services/${slug}`))).toEqual([]);
 
   await page.goto("/about");
-  const menu = await menuGroups(page, "/services", false);
+  const menu = await menuGroups(page, "/services");
   expect(names(menu)).toContain(NAME);
   expect(menu.map((group) => group.title)).toEqual(["Weddings & Couples", "Personal & Pro Portraits", "Family & Life Events"]);
   // A gallery has its own switch, so the group stays there.
-  expect((await menuGroups(page, "/portfolio", false)).map((group) => group.title)).toContain("Business & Shows");
+  expect((await menuGroups(page, "/portfolio")).map((group) => group.title)).toContain("Business & Shows");
   await expect(page.getByRole("contentinfo").getByText(LINE, { exact: true })).toBeVisible();
 
   // The cards say nothing of a group with none, so its line is looked for too.
@@ -226,7 +226,7 @@ test("with no service left in Studio, the code's own are listed, under Studio's 
   await page.goto("/services");
   const listed = await pageGroups(page, "/services");
   expect(listed).toEqual(expected);
-  expect(await menuGroups(page, "/services", false)).toEqual(expected);
+  expect(await menuGroups(page, "/services")).toEqual(expected);
   expect(names(listed)).toContain("Graduation");
   expect(names(listed)).not.toContain("Caps & Gowns");
 });
@@ -316,12 +316,16 @@ test("a post published is at its address and first on the list, one taken down i
     },
   };
   const posts = (html: string) => [...html.matchAll(/ href="(\/journal\/[^"]+)"/g)].map(([, path]) => path);
+  // What a page that isn't the journal's says of it, in its footer.
+  const linked = (pages: Record<string, SitePage>) =>
+    ["/about", "/client", "/services/weddings", NOT_A_PAGE].map((path) => pages[path].html.includes('href="/journal"'));
 
   // Looked for before there was a post, so its "not found" is what's kept.
   const asBuilt = await publish(request, {}, [about(taken)], options);
   expect(asBuilt[added].status).toBe(404);
   expect(asBuilt[taken].status).toBe(200);
   expect(asBuilt["/"].html).toContain("Latest story");
+  expect(linked(asBuilt)).toEqual([true, true, true, true]);
 
   const published = await publish(request, newPost, [about(added)], options);
   expect(published[added].status).toBe(200);
@@ -339,6 +343,15 @@ test("a post published is at its address and first on the list, one taken down i
   const empty = await publish(request, Object.fromEntries(none), [about(added)], options);
   expect(empty[added].status).toBe(404);
   expect(heading(empty["/journal"].html)).toBe("First story is in the works");
+  expect(tag(empty["/journal"].html, "robots")).toBe("noindex, follow");
+  expect(linked(empty), "nothing leads to it").toEqual([false, false, false, false]);
+  expect(sitemapPaths(empty["/sitemap.xml"].html)).not.toContain("/journal");
+
+  // The first post brings them all back.
+  const first = await publish(request, { ...Object.fromEntries(none), ...newPost }, [about(added)], options);
+  expect(linked(first)).toEqual([true, true, true, true]);
+  expect(tag(first["/journal"].html, "robots")).toBe("index, follow");
+  expect(sitemapPaths(first["/sitemap.xml"].html)).toEqual(expect.arrayContaining(["/journal", added]));
   expect(empty["/"].html).not.toContain("Latest story");
   expect(sitemapPaths(empty["/sitemap.xml"].html).filter((path) => path.startsWith("/journal/"))).toEqual([]);
 });

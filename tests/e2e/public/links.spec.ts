@@ -1,41 +1,34 @@
-import { test as plain, type Page } from "@playwright/test";
+import { test as plain, type Locator, type Page } from "@playwright/test";
 import { test, expect } from "./support/test";
 import { publicPaths } from "./support/pages";
 import { crawl } from "../support/links";
-import { openPhoneMenu, phoneMenu } from "../support/menu";
+import { LISTS, openPhoneMenu, phoneMenu, pointAtList } from "../support/menu";
 import { PHONE } from "../support/phone";
 
 // Every link, picture and page anchor on the public pages works. The crawler
 // (support/links.ts) reads the pages as they're sent, and the menus' links,
 // which aren't in a page until it's opened, are gathered here in the browser.
 
-// Every link in the header, with each of the desktop's menus opened in turn and
-// then the phone's.
+// Every link in the header, with each of the computer's lists opened in turn, and
+// then every one in the phone's menu.
 async function menuLinks(page: Page): Promise<string[]> {
-  const { header } = phoneMenu(page);
+  const { header, menu } = phoneMenu(page);
   const found = new Set<string>();
-  const gather = async () => {
-    for (const href of await header.locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""))) {
+  const gather = async (from: Locator) => {
+    for (const href of await from.locator("a").evaluateAll((links) => links.map((link) => link.getAttribute("href") ?? ""))) {
       found.add(href);
     }
   };
 
   await page.goto("/");
-  const triggers = header.getByRole("link", { name: /▾$/ });
-  await expect(triggers).toHaveCount(4);
-  for (const trigger of await triggers.all()) {
-    // Pointing at it before the page runs its scripts opens nothing.
-    await expect(async () => {
-      await page.mouse.move(0, 0);
-      await trigger.hover();
-      await expect(trigger.locator("xpath=..").locator("a").nth(1)).toBeVisible({ timeout: 1_000 });
-    }).toPass();
-    await gather();
+  for (const name of LISTS) {
+    await pointAtList(page, name);
+    await gather(header);
   }
 
   await page.setViewportSize(PHONE);
   await openPhoneMenu(page);
-  await gather();
+  await gather(menu);
   return [...found];
 }
 
@@ -44,7 +37,7 @@ test("every link and picture answers, with no redirect, and every page anchor ha
   // Every page of the site, each one compiled the first time on a dev server.
   test.setTimeout(10 * 60_000);
   const menu = await menuLinks(page);
-  expect(menu).toEqual(expect.arrayContaining(["/services/weddings", "/portfolio/weddings", "/journal", "/portal"]));
+  expect(menu).toEqual(expect.arrayContaining(["/services/weddings", "/portfolio/weddings", "/about", "/faq", "/client", "/inquire"]));
 
   const { asked, broken, outside } = await crawl(baseURL!, { also: { "the menu": menu } });
   console.log(`Links that leave the site, not checked:\n${outside.map((line) => `  ${line}`).join("\n")}`);

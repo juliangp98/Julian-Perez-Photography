@@ -88,17 +88,14 @@ export const MAIN_TABS: SubNavItem[] = [
   { label: "Services & Pricing", href: "/services" },
 ];
 
-export const ABOUT_TABS: SubNavItem[] = [
-  { label: "About Julian", href: "/about" },
-  { label: "Journal", href: "/journal" },
-];
-
-// Post-booking client surfaces. "Plan your session" lives in FUNNEL_TABS (the
-// booking funnel), not here, so no page belongs to two bars; the portal's
-// project pages link to the questionnaire contextually.
+// The portal's own pages, and the way to the galleries. The menu's "Client
+// portal" is the page before both (/client), so neither takes that name. "Plan
+// your session" lives in FUNNEL_TABS (the booking funnel), not here, so no page
+// belongs to two bars; the portal's project pages link to the questionnaire
+// contextually.
 export const CLIENT_TABS: SubNavItem[] = [
-  { label: "Client portal", href: "/portal" },
-  { label: "Client galleries", href: "/client" },
+  { label: "Your project", href: "/portal" },
+  { label: "Your gallery", href: "/client" },
 ];
 
 // The owner admin area. Pathname drives the active tab (so /admin/projects/[id]

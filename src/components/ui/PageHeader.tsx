@@ -8,7 +8,7 @@ import Breadcrumb, { type Crumb } from "./Breadcrumb";
 // no room. Server-safe.
 
 // The title's look alone, for a page that lays its top out another way (a
-// journal post, a missing page). 56px, and 42 on a phone. A screen under 375px
+// journal post). 56px, and 42 on a phone. A screen under 375px
 // wide gets a little less, so "questionnaires" fits on one.
 export const pageTitle =
   "font-serif text-[clamp(2.25rem,11.2vw,2.625rem)] leading-[1.1] text-balance wrap-break-word sm:text-[56px]";

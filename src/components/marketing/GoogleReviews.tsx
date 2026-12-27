@@ -16,10 +16,10 @@ import ReviewsCarousel, { Stars, type CarouselReview } from "./ReviewsCarousel";
 type Props = {
   heading?: string;
   className?: string;
-  // "grid" (default) is Home's: three side by side, two on a tablet, so no
-  // third stands alone, and one on a phone. "carousel" holds every review in
-  // cards that scroll sideways, for pages where visitors may browse them all
-  // (/inquire, /client).
+  // "grid" (default) is Home's and the client page's: three side by side, two
+  // on a tablet, so no third stands alone, and one on a phone. "carousel" holds
+  // every review in cards that scroll sideways, for a page where visitors may
+  // browse them all (/inquire).
   variant?: "grid" | "carousel";
 };
 
@@ -47,7 +47,7 @@ export default async function GoogleReviews({
   const display: CarouselReview[] = fromGoogle
     ? reviews.map(({ relativeTime, ...r }) => ({ ...r, when: relativeTime || null }))
     : settings.testimonials.map(testimonialToDisplay);
-  // Home shows three at most, each with words: on Google one can be stars alone.
+  // The grid shows three at most, each with words: on Google one can be stars alone.
   const shown = variant === "carousel" ? display : display.filter((r) => r.text.trim()).slice(0, 3);
   if (shown.length === 0) return null;
 
@@ -78,8 +78,8 @@ export default async function GoogleReviews({
     </div>
   );
   // Google asks for its credit under its own reviews. Under the typed-in list
-  // it's an invitation to follow a link, so it's nothing without one, and Home
-  // has that link over the list.
+  // it's an invitation to follow a link, so it's nothing without one, and the
+  // grid has that link over the list.
   let credit = "";
   if (fromGoogle) credit = `Powered by Google${businessName ? ` · See all reviews for ${businessName}` : ""}`;
   else if (allUrl && variant === "carousel") credit = "See all reviews on Google";

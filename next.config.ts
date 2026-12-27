@@ -64,11 +64,11 @@ const SECURITY_HEADERS = [
 // party origins actually in use: Sanity (CMS + CDN), Vercel (Analytics
 // + Speed Insights, the Blob upload API, and Blob-hosted wedding
 // films), Google (Analytics + Places review avatars), Square
-// Appointments (the `/book` iframe), Pic-Time (the `/client` gallery
-// iframe), YouTube (wedding-films portfolio embeds + thumbnails served
-// from i.ytimg.com), and Sentry (error reporting goes through the
-// same-origin `/monitoring` tunnel; the direct ingest hosts are allowed
-// as a fallback for when the tunnel is unavailable).
+// Appointments (the `/book` iframe), YouTube (wedding-films portfolio
+// embeds + thumbnails served from i.ytimg.com), and Sentry (error
+// reporting goes through the same-origin `/monitoring` tunnel; the
+// direct ingest hosts are allowed as a fallback for when the tunnel is
+// unavailable).
 //
 // The browser never fetches a stored file from Blob: the store is
 // private, and every file opens through the site's own
@@ -93,7 +93,7 @@ const CSP_REPORT_ONLY = [
   // unlike the private store's files; without this directive,
   // default-src 'self' blocks the cross-origin URL.
   "media-src 'self' https://*.blob.vercel-storage.com",
-  "frame-src 'self' https://*.squareup.com https://*.pic-time.com https://www.youtube-nocookie.com https://www.youtube.com",
+  "frame-src 'self' https://*.squareup.com https://www.youtube-nocookie.com https://www.youtube.com",
   // Web Workers may come only from the site itself or a `blob:` URL.
   "worker-src 'self' blob:",
   "frame-ancestors 'self'",

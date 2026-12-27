@@ -10,10 +10,10 @@ import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 
 export default function GlobalError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     console.error("[global-error]", error.digest ?? "(no digest)", error);
@@ -42,30 +42,25 @@ export default function GlobalError({
         }}
       >
         <main style={{ maxWidth: "520px", padding: "40px 24px", textAlign: "center" }}>
-          <div
-            style={{
-              fontSize: "14px",
-              color: "#7a6040",
-            }}
-          >
-            Unexpected error
-          </div>
           <h1
             style={{
               fontFamily: "Georgia, 'Times New Roman', serif",
               fontSize: "36px",
-              margin: "16px 0 0",
+              margin: 0,
               lineHeight: 1.2,
             }}
           >
-            The site itself hit a problem.
+            Something went wrong here.
           </h1>
           <p style={{ color: "#6b6b6b", marginTop: "16px", lineHeight: 1.6 }}>
-            A retry usually helps. If it keeps happening, please email{" "}
-            {CONTACT_EMAIL} directly.
+            Trying again usually fixes it. If it doesn&rsquo;t, send me a note at{" "}
+            <a href={`mailto:${CONTACT_EMAIL}`} style={{ color: "#0e0e0e" }}>
+              {CONTACT_EMAIL}
+            </a>{" "}
+            and I&rsquo;ll sort it out.
           </p>
           <button
-            onClick={reset}
+            onClick={() => retry()}
             style={{
               marginTop: "32px",
               minHeight: "44px",

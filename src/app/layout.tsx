@@ -7,7 +7,7 @@ import HideOnStudio from "@/components/marketing/HideOnStudio";
 import ConciergeWidget from "@/components/marketing/ConciergeWidget";
 import SiteAnalytics from "@/components/SiteAnalytics";
 import JsonLd from "@/components/JsonLd";
-import { getMenu, getServiceNames, getSiteSettings } from "@/lib/content";
+import { getMenu, getServiceNames, getSiteSettings, journalHasPost } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { getSharePicture, siteOpenGraph } from "@/lib/page-metadata";
 import { searchedName } from "@/lib/services-data";
@@ -100,11 +100,12 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const [settings, picture, menu, services] = await Promise.all([
+  const [settings, picture, menu, services, journal] = await Promise.all([
     getSiteSettings(),
     getSharePicture(),
     getMenu(),
     getServiceNames(),
+    journalHasPost(),
   ]);
   const ga4 = settings.analytics.ga4Id;
   const jsonLd = {
@@ -150,7 +151,7 @@ export default async function RootLayout({
         <Nav siteName={settings.siteName} services={menu.services} portfolios={menu.portfolios} />
         <main className="flex-1">{children}</main>
         <HideOnStudio>
-          <Footer settings={settings} />
+          <Footer settings={settings} journal={journal} />
         </HideOnStudio>
         {/* Public booking concierge — only when AI is configured. The widget
             self-suppresses on /faq (chat is docked there) and on app chrome

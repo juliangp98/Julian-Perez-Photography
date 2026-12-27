@@ -1,8 +1,8 @@
 import type { Page, Route } from "@playwright/test";
 import { expectTall } from "../support/looks";
-import { belowMenu, openPhoneMenu, phoneMenu } from "../support/menu";
+import { LISTS, belowMenu, openPhoneMenu, phoneMenu, pointAtList } from "../support/menu";
 import { painted, readContrast, tooFaint } from "./support/contrast";
-import { menuGroups } from "./support/menu-names";
+import { menuGroups, pageGroups } from "./support/menu-names";
 import { fileOf, publicStudio, type Photo } from "./support/studio";
 import { test, expect } from "./support/test";
 import { siteSettingsFallback } from "../../../src/lib/site-settings-data";
@@ -21,7 +21,8 @@ const isHomePhoto = (url: URL) => url.href.includes(fileOf(HOME));
 
 const photoOn = (page: Page) => page.locator("[data-home-photo]");
 const headline = (page: Page) => page.getByRole("heading", { level: 1 });
-const menuWords = (page: Page) => page.getByRole("banner").locator("a:visible, button:visible");
+// Its words, and not the arrows beside two of them.
+const menuWords = (page: Page) => page.getByRole("banner").locator("a:visible, button:visible").filter({ hasText: /\S/ });
 // The part of the page under this title.
 const partOf = (page: Page, title: string) =>
   page.getByRole("main").locator("section").filter({ has: page.getByRole("heading", { level: 2, name: title, exact: true }) });
@@ -190,7 +191,7 @@ test("on a phone the site's name is whole on one line, and a longer one from Stu
     const [now, longer] = await page.getByRole("banner").evaluate(async (bar) => {
       await document.fonts.ready;
       const name = bar.querySelector<HTMLElement>('a[href="/"]')!;
-      const menu = bar.querySelector('button[aria-label="Toggle menu"]')!;
+      const menu = bar.querySelector('button[aria-haspopup="dialog"]')!;
       const own = name.textContent;
       const read = (words: string | null) => {
         name.textContent = words;
@@ -216,25 +217,18 @@ test("on a phone the site's name is whole on one line, and a longer one from Stu
 
 test("a menu that opens makes the bar solid, and it's glass again once that shuts", async ({ page, isMobile }) => {
   await openHome(page);
-  const { header, toggle } = phoneMenu(page);
+  const { close } = phoneMenu(page);
   await expectBar(page, "glass");
   if (isMobile) {
     await openPhoneMenu(page);
     await expectBar(page, "solid");
-    await toggle.click();
+    await close.click();
     await expectBar(page, "glass");
     return;
   }
-  const triggers = header.getByRole("link", { name: /▾$/ });
-  await expect(triggers).toHaveCount(4);
-  for (const trigger of await triggers.all()) {
-    // Pointing at it before the page runs its scripts opens nothing.
-    await expect(async () => {
-      await page.mouse.move(0, 0);
-      await trigger.hover();
-      await expect(header).toHaveAttribute("data-open", { timeout: 1_000 });
-    }).toPass();
-    await expectBar(page, "solid", await trigger.innerText());
+  for (const name of LISTS) {
+    await pointAtList(page, name);
+    await expectBar(page, "solid", name);
     await page.mouse.move(0, 0);
     await expectBar(page, "glass");
   }
@@ -467,7 +461,9 @@ test("a white card for each group names every session on the menu, and those in 
   expect(new Set(lists).size).toBe(isMobile ? 4 : 1);
   if (isMobile) for (const link of await part.getByRole("listitem").getByRole("link").all()) await expectTall(link);
   // Studio's names in its order (menu-names.spec.ts), with nothing hidden there.
-  expect(groups).toEqual(await menuGroups(page, "/services", isMobile));
+  // A phone's menu has no list, and Services has the same one.
+  if (isMobile) await page.goto("/services");
+  expect(groups).toEqual(isMobile ? await pageGroups(page, "/services") : await menuGroups(page, "/services"));
 });
 
 test("reviews stand three in a row, two on a tablet and one on a phone", async ({ page, isMobile }) => {

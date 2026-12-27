@@ -136,6 +136,8 @@ const RAW_BUTTONS = {
   "src/components/marketing/Nav.tsx": 1, // the phone's Menu
   "src/components/marketing/PortfolioGallery.tsx": 1, // a photo
   "src/components/marketing/ReviewsCarousel.tsx": 1, // the dots under the reviews
+  "src/components/marketing/nav/PhoneMenu.tsx": 1, // its Close, where Menu was
+  "src/components/marketing/nav/menus.tsx": 1, // the arrow that opens a list
   "src/components/ui/Button.tsx": 1,
   "src/components/ui/SubNav.tsx": 1, // Sign out, drawn as the links beside it
   "src/components/ui/fields/DateField.tsx": 1, // the calendar's, inside its box
@@ -259,12 +261,7 @@ test("capitals are only on the gold words over a group and on Most popular", () 
 // the page with no stylesheet are laid out another way, and the rest take the
 // title's look by name (`pageTitle`).
 const OWN_TITLE = ["src/app/global-error.tsx", "src/app/page.tsx", "src/app/questionnaire/[service]/page.tsx"];
-const TITLE_BY_NAME = [
-  "src/app/error.tsx",
-  "src/app/journal/[slug]/not-found.tsx",
-  "src/app/journal/[slug]/page.tsx",
-  "src/app/not-found.tsx",
-];
+const TITLE_BY_NAME = ["src/app/journal/[slug]/page.tsx"];
 
 test("a public page's title is PageHeader's, or takes its look by name", () => {
   // The hub and the portal have titles of their own size.

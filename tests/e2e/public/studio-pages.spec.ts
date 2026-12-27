@@ -1,5 +1,7 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { NOT_A_PAGE } from "../support/links";
 import { tag } from "../support/page-tags";
+import { structured } from "../support/structured-data";
 import { slugOf } from "../support/studio-docs";
 import { fileOf, publicStudio, type Photo } from "./support/studio";
 import { test, expect } from "./support/test";
@@ -103,7 +105,14 @@ test("a cover that can't be loaded leaves words in its place, and the others sta
   await expect(cards.locator("img")).toHaveCount(POSTS.length - 1);
 });
 
-test("a post has its cover, then its body as it was written, then the other posts", async ({ page, request }) => {
+// Where a page offers to go next.
+const nextPlaces = (page: Page) =>
+  page
+    .getByRole("navigation", { name: "Where to next" })
+    .getByRole("link")
+    .evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+
+test("a post has the way back over its title, its cover, its body as it was written, the other posts, and where to go next", async ({ page, request }) => {
   await page.goto(BARN.path);
   const article = page.getByRole("article");
   await expect(article.getByRole("heading", { level: 1 })).toHaveText(BARN.title);
@@ -130,8 +139,26 @@ test("a post has its cover, then its body as it was written, then the other post
     await expect(link).toHaveAttribute("href", post.path);
   }
 
-  for (const path of ["/journal/not-out-yet", "/journal/not-a-story"]) {
-    expect((await request.get(path)).status(), path).toBe(404);
+  // The way back over its title, told to search engines too, and what comes after.
+  const way = article.getByRole("navigation", { name: "Breadcrumb" });
+  await expect(way.getByRole("listitem")).toHaveText([/^Journal$/, new RegExp(`${BARN.title}$`)]);
+  await expect(way.getByRole("link", { name: "Journal", exact: true })).toHaveAttribute("href", "/journal");
+  const [told] = structured(await (await request.get(BARN.path)).text()).BreadcrumbList;
+  expect((told.itemListElement as { name: string }[]).map(({ name }) => name)).toEqual(["Journal", BARN.title]);
+  await expect(page.getByRole("heading", { name: "Tell me what you’re planning." })).toBeVisible();
+  expect(await nextPlaces(page)).toEqual(["/portfolio", "/services", "/journal"]);
+});
+
+test("a post that isn't there or isn't out is a missing page that offers the journal first, and any other missing page offers it last", async ({ page }) => {
+  const others = ["/portfolio", "/services", "/faq", "/client"];
+  for (const [path, places] of [
+    ["/journal/not-out-yet", ["/journal", ...others]],
+    ["/journal/not-a-story", ["/journal", ...others]],
+    [NOT_A_PAGE, [...others, "/journal"]],
+  ] as const) {
+    expect((await page.goto(path))?.status(), path).toBe(404);
+    await expect(page.getByRole("heading", { level: 1 }), path).toHaveText("This page wandered off.");
+    expect(await nextPlaces(page), path).toEqual(places);
   }
 });
 

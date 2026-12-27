@@ -63,8 +63,8 @@ test("Portfolio and its galleries have no tabs: a gallery's path leads back, and
 test("subnav: the booking funnel runs Inquire → Plan → Book", async ({
   page,
 }) => {
-  // /inquire, the questionnaire, and /book share one funnel bar; the
-  // questionnaire is the middle "Plan your session" step.
+  // The questionnaires alone have the funnel's bar, with "Plan your session" the
+  // step they're on.
   await page.goto("/questionnaire");
   const nav = page.getByRole("navigation", { name: "Section" });
   await expect(
@@ -83,21 +83,12 @@ test("subnav: the booking funnel runs Inquire → Plan → Book", async ({
     "/faq",
   );
 
-  // /inquire flips the active tab to Inquire.
-  await page.goto("/inquire");
-  await expect(
-    page
-      .getByRole("navigation", { name: "Section" })
-      .getByRole("link", { name: "Inquire" }),
-  ).toHaveAttribute("aria-current", "page");
-
-  // /faq is the final tab in the funnel and marks itself active.
-  await page.goto("/faq");
-  await expect(
-    page
-      .getByRole("navigation", { name: "Section" })
-      .getByRole("link", { name: "FAQ" }),
-  ).toHaveAttribute("aria-current", "page");
+  // The pages it leads to have no tabs of their own.
+  for (const path of ["/inquire", "/book", "/faq", "/about", "/client", "/journal"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 }), path).toBeVisible();
+    await expect(nav, path).toHaveCount(0);
+  }
 });
 
 test("the Book page offers calls, and sends a session to the inquiry page", async ({ page }) => {
@@ -116,21 +107,24 @@ test("the Book page offers calls, and sends a session to the inquiry page", asyn
   await expect(page.getByRole("link", { name: "Book a session" })).toHaveCount(0);
 });
 
-test("subnav: the client surfaces share a Portal/Galleries bar (no Plan)", async ({
+test("subnav: the portal's bar has the project and the gallery, and no name the menu uses for another page", async ({
   page,
 }) => {
   // The portal sign-in page (unauthenticated in tests) carries the client bar:
-  // Client portal active, with a hop to the galleries. "Plan your session" is
+  // Your project active, with a hop to the galleries. "Plan your session" is
   // intentionally absent — it lives in the booking funnel, so no page sits in
   // two bars.
   await page.goto("/portal");
   const nav = page.getByRole("navigation", { name: "Section" });
   await expect(
-    nav.getByRole("link", { name: "Client portal" }),
+    nav.getByRole("link", { name: "Your project", exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(
-    nav.getByRole("link", { name: "Client galleries" }),
+    nav.getByRole("link", { name: "Your gallery", exact: true }),
   ).toHaveAttribute("href", "/client");
+  // The menu's word for the page before both.
+  const named = page.getByRole("link", { name: "Client portal", exact: true });
+  for (const link of await named.all()) await expect(link).toHaveAttribute("href", "/client");
   await expect(
     nav.getByRole("link", { name: "Plan your session" }),
   ).toHaveCount(0);
@@ -143,7 +137,7 @@ test("subnav: on a phone the tabs are tall enough to press, the open one stands 
   const tabs = page.getByRole("navigation", { name: "Section" }).getByRole("link");
 
   // The booking funnel's four fit one row.
-  await page.goto("/inquire");
+  await page.goto("/questionnaire");
   await expect(tabs).toHaveCount(4);
   const tops = new Set<number>();
   for (const tab of await tabs.all()) {
@@ -159,7 +153,7 @@ test("subnav: on a phone the tabs are tall enough to press, the open one stands 
       })
       .map((a) => a.textContent),
   );
-  expect(lines).toEqual(["Inquire"]);
+  expect(lines).toEqual(["Plan your session"]);
 
   // The longest names, at two phones' widths: both tabs are on the screen, and
   // the page doesn't slide.

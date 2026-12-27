@@ -1,40 +1,19 @@
-import { expect, type Locator, type Page } from "@playwright/test";
-import { openPhoneMenu, phoneMenu } from "../../support/menu";
+import type { Page } from "@playwright/test";
+import { menuList, pointAtList } from "../../support/menu";
 
-// What the menu lists under Services and Portfolio, and what those two pages
-// do, each read as a visitor sees it, for a spec to hold against the other.
+// What the computer's menu lists under Services and Portfolio, and what those two
+// pages do, each read as a visitor sees it, for a spec to hold against the
+// other. A phone's menu links the two pages and lists nothing.
 
 export type Section = "/services" | "/portfolio";
 export type Group = { title: string; names: string[] };
 
-const NAMED: Record<Section, string> = { "/services": "Services & Pricing", "/portfolio": "Portfolio" };
-
-// One part of the menu, opened: under the pointer on a desktop, unfolded on a
-// phone.
-async function openPart(page: Page, section: Section, isMobile: boolean): Promise<Locator> {
-  const { header, groups } = phoneMenu(page);
-  if (isMobile) {
-    await openPhoneMenu(page);
-    const part = groups.filter({ has: page.locator("summary", { hasText: new RegExp(`^${NAMED[section]}$`) }) });
-    await part.locator("summary").click();
-    await expect(part.locator("a").first()).toBeVisible();
-    return part;
-  }
-  const trigger = header.getByRole("link", { name: `${NAMED[section]} ▾`, exact: true });
-  const part = trigger.locator("xpath=..");
-  // Pointing at it before the page runs its scripts opens nothing.
-  await expect(async () => {
-    await page.mouse.move(0, 0);
-    await trigger.hover();
-    await expect(part.locator("a").nth(1)).toBeVisible({ timeout: 1_000 });
-  }).toPass();
-  return part;
-}
+const NAMED = { "/services": "Services", "/portfolio": "Portfolio" } as const;
 
 // The names in a part of the menu, under the group each stands in.
-export async function menuGroups(page: Page, section: Section, isMobile: boolean): Promise<Group[]> {
-  const part = await openPart(page, section, isMobile);
-  return part.evaluate((from, section) => {
+export async function menuGroups(page: Page, section: Section): Promise<Group[]> {
+  await pointAtList(page, NAMED[section]);
+  return menuList(page, NAMED[section]).part.evaluate((from, section) => {
     const groups: { title: string; names: string[] }[] = [];
     for (const link of from.querySelectorAll(`a[href^="${section}/"]`)) {
       // A group is its title, then its links.

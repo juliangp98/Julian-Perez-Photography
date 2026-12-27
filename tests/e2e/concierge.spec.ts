@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 import { test, expect, type Fakes } from "./support/fixtures";
 import { chatOn, openChat } from "./support/chat";
-import { belowMenu } from "./support/menu";
+import { expectOnTop } from "./support/looks";
+import { belowMenu, menuList, openPhoneMenu, phoneMenu, pointAtList } from "./support/menu";
 import { PHONE } from "./support/phone";
 import { getBundles } from "../../src/lib/bundle-catalog";
 import { BUNDLE_RETAINER_LINE, bundleFacts } from "../../src/lib/bundles";
@@ -468,6 +469,44 @@ test("concierge: /faq shows the same conversation and unsent text, and what's do
   expect(asked).toEqual([[Q]]);
 });
 
+test("concierge: on a computer a list in the menu opens over the chat's panel, and leaves it open", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { panel } = chatOn(page);
+  await page.goto("/about");
+  await openChat(page);
+  await pointAtList(page, "Services");
+  // Down the right side, where the panel is.
+  const links = menuList(page, "Services").part.getByRole("link");
+  const over = (await panel.boundingBox())!;
+  let across = 0;
+  for (const link of await links.all()) {
+    const box = (await link.boundingBox())!;
+    if (box.x + box.width < over.x || box.y < over.y) continue;
+    across++;
+    await expectOnTop(link);
+  }
+  expect(across).toBeGreaterThan(3);
+  await page.mouse.move(5, 600);
+  await expect(links).toHaveCount(1);
+  await expect(panel).toBeVisible();
+});
+
+test("concierge: on a phone the menu stands over the open chat, which is as it was once the menu shuts", async ({ page }) => {
+  await page.setViewportSize(PHONE);
+  const { panel, box } = chatOn(page);
+  await page.goto("/about");
+  await openChat(page);
+  await box.fill(Q);
+  await openPhoneMenu(page);
+  const { menu, close } = phoneMenu(page);
+  await expectOnTop(menu.getByRole("link", { name: "Inquire", exact: true }));
+  await expectOnTop(menu.getByRole("link", { name: /^Client portal/ }));
+  await close.click();
+  await expect(menu).toHaveCount(0);
+  await expect(panel).toBeVisible();
+  await expect(box).toHaveValue(Q);
+});
+
 test("concierge: on a phone, /faq clears a new reply once its chat is on screen", async ({ page }) => {
   await page.setViewportSize(PHONE);
   const { newReply, quiet, minimize, log, box } = chatOn(page);
@@ -480,15 +519,21 @@ test("concierge: on a phone, /faq clears a new reply once its chat is on screen"
   await answer(1, A);
   await expect(newReply).toBeVisible();
 
+  // By the menu, which stands over the page: a link further down would bring the
+  // chat into view on the way to it.
+  const go = async (name: string) => {
+    await openPhoneMenu(page);
+    await phoneMenu(page).menu.getByRole("link", { name, exact: true }).click();
+  };
   const toFaq = async () => {
-    await page.getByRole("main").locator('a[href="/faq"]').first().click();
+    await go("Common questions");
     await arrivesAt(page, "/faq");
     await expect(log).toContainText(A);
   };
   await toFaq();
   // Below the questions, so not seen yet.
   await expect(log).not.toBeInViewport();
-  await page.getByRole("main").locator('a[href="/inquire"]').first().click();
+  await go("Inquire");
   await arrivesAt(page, "/inquire");
   await expect(newReply).toBeVisible();
 

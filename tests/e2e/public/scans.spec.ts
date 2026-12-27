@@ -4,6 +4,7 @@ import { test, expect } from "./support/test";
 import { openUnfolded, publicPaths } from "./support/pages";
 import { openAt, slide, viewerOn } from "./support/viewer";
 import { chatOn, openChat } from "../support/chat";
+import { LISTS, openPhoneMenu, pointAtList } from "../support/menu";
 
 // Accessibility scans of every public page, at a desktop's size and a phone's:
 // the WCAG A and AA rules, color contrast among them, and `heading-order` (no
@@ -15,9 +16,9 @@ import { chatOn, openChat } from "../support/chat";
 // in home.spec.ts, and a film's words need looking at. That those stand in front
 // of their shade is checked in films.spec.ts.
 
-// Somebody else's pages in a frame: the booking calendar, the galleries, and
-// YouTube's player once a film is open.
-const FRAMED = ["/book", "/client", "/portfolio/wedding-films"];
+// Somebody else's pages in a frame: the booking calendar, and YouTube's player
+// once a film is open.
+const FRAMED = ["/book", "/portfolio/wedding-films"];
 
 // What a scan finds that is known and waits for its own fix, one page and one
 // rule to a line. Nothing is turned off for every page.
@@ -41,6 +42,18 @@ for (const path of [...publicPaths(), "/questionnaire/wedding-films"]) {
     expect(await problems(page, path)).toEqual([]);
   });
 }
+
+test("the menu has none while it's open: the phone's, and each of the computer's lists", async ({ page, isMobile }) => {
+  await openUnfolded(page, "/about");
+  if (isMobile) {
+    await openPhoneMenu(page);
+    return expect(await problems(page, "/about")).toEqual([]);
+  }
+  for (const name of LISTS) {
+    await pointAtList(page, name);
+    expect(await problems(page, "/about"), name).toEqual([]);
+  }
+});
 
 test("a gallery has none with Skip the photos over its first one", async ({ page }) => {
   await openUnfolded(page, "/portfolio/weddings");

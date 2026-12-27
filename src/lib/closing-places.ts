@@ -1,10 +1,10 @@
-// The places a page offers next, beside its closing block
-// (components/marketing/ClosingBlock.tsx). Each is worded once here, and a page
-// takes the list that fits it. Read on the server only, since it brings every
+// The places a page offers next, beside its closing block or on a page that
+// isn't there (components/marketing/PlaceRows.tsx). Each is worded once here,
+// and a page takes the list that fits it. Read on the server only, since it brings every
 // questionnaire with it. Pure, and it imports by relative path only, so a spec
 // reads it without the site.
 
-import type { ClosingPlace } from "../components/marketing/ClosingBlock";
+import type { ClosingPlace } from "../components/marketing/PlaceRows";
 import { getQuestionnaire } from "./questionnaires";
 import { startingPrice } from "./session-cards";
 import type { PortfolioCategory, ServiceCategory } from "./types";
@@ -21,12 +21,48 @@ const COMMON_QUESTIONS: ClosingPlace = {
   href: "/faq",
 };
 
+const SERVICES: ClosingPlace = {
+  title: "Services and pricing",
+  line: "Packages and prices for every kind of session",
+  href: "/services",
+};
+
+const PLAN: ClosingPlace = {
+  title: "Plan your session",
+  line: "Booked or seriously considering? Fill in your questionnaire",
+  href: "/questionnaire",
+};
+
+const JOURNAL: ClosingPlace = {
+  title: "All journal posts",
+  line: "Notes and stories from recent sessions",
+  href: "/journal",
+};
+
 // For a page about every kind of session.
-export const GENERAL_PLACES: ClosingPlace[] = [
-  { title: "Services and pricing", line: "Packages and prices for every kind of session", href: "/services" },
-  { title: "Plan your session", line: "Booked or seriously considering? Fill in your questionnaire", href: "/questionnaire" },
+export const GENERAL_PLACES: ClosingPlace[] = [SERVICES, PLAN, COMMON_QUESTIONS];
+
+export const ABOUT_PLACES: ClosingPlace[] = [PORTFOLIO, SERVICES, PLAN];
+
+export const FAQ_PLACES: ClosingPlace[] = [SERVICES, PORTFOLIO, PLAN];
+
+// A post says nothing of which kind of session it's about.
+export const POST_PLACES: ClosingPlace[] = [PORTFOLIO, SERVICES, JOURNAL];
+
+const LOST: ClosingPlace[] = [
+  PORTFOLIO,
+  SERVICES,
   COMMON_QUESTIONS,
+  // The menu's word for it too.
+  { title: "Client portal", line: "Your photos and your project", href: "/client" },
 ];
+
+// For an address with no page, or a post that isn't there, which has the journal
+// first. `journal` is whether it has a post at all.
+export const lostPlaces = (journal: boolean, wanted: "page" | "post"): ClosingPlace[] => {
+  if (!journal) return LOST;
+  return wanted === "post" ? [JOURNAL, ...LOST] : [...LOST, JOURNAL];
+};
 
 // For a gallery: its prices, its questionnaire, and the next gallery with work
 // to show (nextGallery). A kind of session with no questionnaire has the common

@@ -160,7 +160,8 @@ export async function getPostBySlug(slug: string): Promise<JournalPost | null> {
 }
 
 // Each published post's slug and date: `generateStaticParams` for
-// /journal/[slug] takes the slugs, and the sitemap both.
+// /journal/[slug] takes the slugs, the sitemap both, and every page's footer
+// whether there are any.
 export async function getPostSlugs(): Promise<{ slug: string; publishedAt: string }[]> {
   if (!isSanityConfigured()) return [];
   return read<{ slug: string; publishedAt: string }[]>(

@@ -124,8 +124,8 @@ export async function settled(
   if (kind !== "aboutPage") {
     // First, and alone: the list of the rest comes from these two.
     await untilMade(["/sitemap.xml", "/portfolio"]);
-    const all = everyPage(pages["/sitemap.xml"].html, pages["/portfolio"].html);
-    paths = kind === "journalPost" ? ["/", "/journal", ...all.filter((path) => path.startsWith("/journal/"))] : all;
+    // The journal is on neither while it has no post.
+    paths = [...everyPage(pages["/sitemap.xml"].html, pages["/portfolio"].html), "/journal"];
   }
   await untilMade([...new Set([...paths, ...also])]);
   // Drawn from answers the stored pages share, so only now are they new.

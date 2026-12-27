@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getSiteSettings } from "@/lib/content";
-import CalloutCard from "@/components/ui/CalloutCard";
+import ClosingBlock from "@/components/marketing/ClosingBlock";
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
 import PageHeader from "@/components/ui/PageHeader";
-import SubNav, { FUNNEL_TABS } from "@/components/ui/SubNav";
-import { pageBox } from "@/components/ui/page-spacing";
+import { pageBox, sectionGap } from "@/components/ui/page-spacing";
+import { GENERAL_PLACES } from "@/lib/closing-places";
 import { pageMetadata } from "@/lib/page-metadata";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
@@ -22,7 +22,6 @@ export default async function BookPage() {
   const settings = await getSiteSettings();
   return (
     <section className={pageBox}>
-      <SubNav items={FUNNEL_TABS} />
       <PageHeader
         title="Book a call"
         line="Pick a call and a time below. My Square calendar is live, so what you see is open."
@@ -102,29 +101,8 @@ export default async function BookPage() {
         </Button>
       </div>
 
-      <div className="mt-10 max-w-3xl">
-        <CalloutCard
-          eyebrow="Booked or seriously considering?"
-          title="Plan your session"
-          description="Start your service-specific planning questionnaire so I can show up with everything I need on the day. It autosaves in your browser, so you can fill it out in pieces."
-          actions={[{ label: "Plan your session →", href: "/questionnaire", variant: "second" }]}
-        >
-          <div className="mt-8 pt-8 border-t border-border">
-            <Label>Or, prefer to write?</Label>
-            <p className="mt-2 text-sm text-muted leading-relaxed">
-              No need to pick a time today. Send a note and I&rsquo;ll help you
-              figure out the right fit, or email me directly.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
-              <Button href="/inquire" variant="main">
-                Inquire
-              </Button>
-              <Button href={`mailto:${settings.contactEmail}`} external variant="second">
-                Email me directly
-              </Button>
-            </div>
-          </div>
-        </CalloutCard>
+      <div className={sectionGap}>
+        <ClosingBlock call={settings.calls.discoveryCall.url} places={GENERAL_PLACES} />
       </div>
     </section>
   );
