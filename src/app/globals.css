@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* The screens an open photo or film is laid out for, besides a phone held
+   upright: `wide`, with room at the sides, and `short`, a phone held sideways,
+   which has that and little height. A low window counts as that only when it's
+   a third wider than it's tall, so a narrow one keeps the upright layout. Where
+   both set the same thing `short` wins, and either wins over sm, md and lg. */
+@custom-variant wide (@media (width >= 40rem) or ((height < 30rem) and (min-aspect-ratio: 4/3)));
+@custom-variant short (@media (height < 30rem) and (min-aspect-ratio: 4/3));
+
 :root {
   --background: #fafaf7;
   --foreground: #0e0e0e;
@@ -15,10 +23,21 @@
   /* The ground of a button that sends or pays. */
   --send: #3a342d;
   --danger: #b91c1c;
+  /* The ground an open photo or film stands on. */
+  --dark: #1f1b17;
   /* How tall the chat stands on a phone (ConciergeWidget): a little over half
      the screen, and on a small one more, for its conversation, as far as leaves
      room for a field between it and the header. */
   --chat-panel: clamp(55dvh, 20rem, calc(100dvh - 14rem));
+  /* How tall the bar over an open photo or film is (ViewerBar), and so where
+     the room under it begins. */
+  --viewer-bar: 3.75rem;
+  @variant wide {
+    --viewer-bar: 4.5rem;
+  }
+  @variant short {
+    --viewer-bar: 3.25rem;
+  }
 }
 
 @theme inline {
@@ -32,6 +51,7 @@
   --color-field: var(--field);
   --color-send: var(--send);
   --color-danger: var(--danger);
+  --color-dark: var(--dark);
   --font-sans: var(--font-inter);
   --font-serif: var(--font-playfair);
 }
@@ -83,7 +103,6 @@ body {
 .yarl__root {
   --yarl__color_backdrop: transparent;
   --yarl__color_button: rgba(255, 255, 255, 0.8);
-  --yarl__color_button_active: #fff;
 }
 
 /* The writing field's placeholder (RichTextField). The editor marks an empty

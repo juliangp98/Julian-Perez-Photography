@@ -85,7 +85,7 @@ export const videoEntry = defineType({
       name: "description",
       type: "text",
       rows: 2,
-      description: "1–2 sentence note shown beneath the title.",
+      description: "A sentence or two, shown under the film while it plays.",
     }),
     defineField({
       name: "sourceKind",

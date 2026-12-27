@@ -26,7 +26,7 @@ import { featuredFilm } from "@/lib/film-view";
 import { renderInline } from "@/lib/inline";
 import { pageMetadata } from "@/lib/page-metadata";
 import { getQuestionnaire } from "@/lib/questionnaires";
-import { searchedName } from "@/lib/services-data";
+import { pricesWords, searchedName } from "@/lib/services-data";
 import { SITE_URL } from "@/lib/site-settings-data";
 
 import Button from "@/components/ui/Button";
@@ -236,11 +236,12 @@ export default async function ServiceCategoryPage({
           </div>
         ) : null;
 
-        const reelBlock = featured ? (
+        const reelBlock = portfolio && featured ? (
           <FeaturedReel
             video={featured}
-            portfolioSlug={portfolio?.slug}
-            portfolioTitle={portfolio?.title}
+            portfolioSlug={portfolio.slug}
+            portfolioTitle={portfolio.title}
+            prices={groups.length > 0 ? { href: "#packages", words: pricesWords(s.slug) } : undefined}
             // Alone it has the page's whole width.
             sizes={introBlock ? undefined : "(min-width: 1280px) 1200px, 100vw"}
           />
@@ -266,8 +267,13 @@ export default async function ServiceCategoryPage({
         </div>
       )}
 
-      {groups.map((name) => (
-        <div key={name} className={groupGap}>
+      {groups.map((name, i) => (
+        <div
+          key={name}
+          // Where an open film's prices link (FeaturedReel) leads, clear of the menu.
+          {...(i === 0 && { id: "packages", tabIndex: -1 })}
+          className={`${groupGap} scroll-mt-24 outline-none`}
+        >
           <GroupDivider label={s.title} title={name} />
           <PackageGrid>
             {packages.filter((p) => groupOf(p) === name).map(packageCard)}

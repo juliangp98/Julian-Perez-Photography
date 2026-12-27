@@ -13,7 +13,7 @@ import { useState } from "react";
 import Image from "next/image";
 import ImageScrim from "@/components/ui/ImageScrim";
 import { photoGrow } from "@/components/ui/photo-look";
-import { filmLine, filmPicture, filmTitle, type ShownFilm } from "@/lib/film-view";
+import { filmLength, filmLine, filmPicture, filmTitle, type ShownFilm } from "@/lib/film-view";
 
 type Props = {
   film: ShownFilm;
@@ -29,12 +29,6 @@ type Props = {
   // Its place in the grid.
   className?: string;
 };
-
-function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, "0")}`;
-}
 
 export default function FilmTile({ film, onPlay, sizes, lead = false, preload = false, className = "" }: Props) {
   // YouTube has no large picture for some films, which shows only on asking.
@@ -88,7 +82,7 @@ export default function FilmTile({ film, onPlay, sizes, lead = false, preload = 
       </span>
       {film.durationSeconds != null && (
         <span className="absolute right-3.5 top-3.5 rounded bg-foreground/65 px-2 py-1 text-sm font-medium tabular-nums @xl:right-6 @xl:top-6">
-          {formatDuration(film.durationSeconds)}
+          {filmLength(film.durationSeconds)}
         </span>
       )}
       {link && <span className="sr-only"> (opens in a new tab)</span>}

@@ -3,7 +3,8 @@
 // A gallery's photos, each at its own shape, one order for the eye, the
 // keyboard and the viewer. Where each stands is worked out on the server
 // (photoLayout in src/lib/gallery-photos.ts) and only drawn here: one column on
-// a phone, and a row or columns from 640px. A press opens one in the viewer.
+// a phone, and a row or columns from 640px. A press opens one in the viewer, and
+// closing it leads back to the one last seen there.
 
 import type { CSSProperties } from "react";
 import Image from "next/image";
@@ -18,6 +19,8 @@ type Props = {
   // At least one.
   images: PortfolioImage[];
   layout: PhotoLayout;
+  // The gallery's name.
+  title: string;
 };
 
 const loadViewer = () => import("./PhotoViewer");
@@ -60,8 +63,8 @@ function photoNumbers(layout: PhotoLayout, index: number) {
   } as CSSProperties;
 }
 
-export default function PortfolioGallery({ images, layout }: Props) {
-  const { ask, open, viewer } = useViewer(loadViewer, { name: "Photo viewer", ready: true });
+export default function PortfolioGallery({ images, layout, title }: Props) {
+  const { ask, open, viewer } = useViewer(loadViewer, { name: "Photo viewer", gallery: title, ready: true });
 
   return (
     <>
@@ -83,9 +86,11 @@ export default function PortfolioGallery({ images, layout }: Props) {
               // One photo can be in a gallery twice.
               key={index}
               type="button"
-              onClick={(event) => open({ images, index }, event.currentTarget)}
-              // The ground shows while a photo is on its way, and if it never comes.
-              className={`group relative w-full cursor-zoom-in overflow-hidden rounded-md bg-border/40 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 ${PHOTO[layout.kind]}`}
+              // FadeUp draws the photos as its own children, and nothing else.
+              onClick={({ currentTarget }) => open({ images, index, tiles: currentTarget.parentElement!.children }, currentTarget)}
+              // The ground shows while a photo is on its way, and if it never
+              // comes. The margins keep one that's scrolled to clear of the menu.
+              className={`group relative w-full scroll-mt-24 scroll-mb-4 cursor-zoom-in overflow-hidden rounded-md bg-border/40 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 ${PHOTO[layout.kind]}`}
               style={photoNumbers(layout, index)}
             >
               <span className="sr-only">{`Open photo ${index + 1} of ${images.length}: `}</span>

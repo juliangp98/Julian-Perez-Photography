@@ -15,7 +15,7 @@ import { shownFilms } from "@/lib/film-view";
 import { photoLayout } from "@/lib/gallery-photos";
 import { pageMetadata } from "@/lib/page-metadata";
 import { getPortfolioAltOverrides } from "@/lib/portfolio-alt";
-import { nextGallery, searchedName } from "@/lib/services-data";
+import { nextGallery, pricesWords, searchedName } from "@/lib/services-data";
 import { imageGallery } from "@/lib/structured-data";
 import JsonLd from "@/components/JsonLd";
 import ClosingBlock from "@/components/marketing/ClosingBlock";
@@ -121,6 +121,7 @@ export default async function PortfolioCategoryPage({
               blurDataURL: i < BLURRED ? blurDataURL : "",
             }))}
             layout={photoLayout(images)}
+            title={p.title}
           />
         </div>
       )}
@@ -129,7 +130,12 @@ export default async function PortfolioCategoryPage({
       <div id="after-photos" tabIndex={-1} className="scroll-mt-24 outline-none">
         {films.length > 0 && (
           <div className={images.length > 0 ? "mt-12" : showGap}>
-            <VideoGallery films={films} opens={images.length === 0} />
+            <VideoGallery
+              films={films}
+              opens={images.length === 0}
+              title={p.title}
+              prices={service && { href: `/services/${service.slug}`, words: pricesWords(service.slug) }}
+            />
           </div>
         )}
         {empty && (

@@ -18,6 +18,7 @@ import { shareUrlFor, urlFor } from "@/sanity/image";
 import type { SanityImageAsset } from "@/sanity/types";
 import { filmEntry } from "./film-view";
 import { galleryPhotos } from "./gallery-photos";
+import { PHOTO_WIDTH } from "./photo-address";
 import { croppedSize, focusInCrop } from "./photo-crop";
 import { aboutImages } from "./about-manifest";
 import { siteSettingsFallback } from "./site-settings-data";
@@ -262,7 +263,7 @@ export function toSiteImage(
   const dims = img?.asset?.metadata?.dimensions;
   if (!img?.asset?.url || !dims) return null;
   return {
-    src: urlFor(img).width(2400).auto("format").url(),
+    src: urlFor(img).width(PHOTO_WIDTH).auto("format").url(),
     // Alt is optional in Studio; when blank, fall back to a caller-supplied
     // label (e.g. the collection/page name) so a skipped photo still has a
     // meaningful alt rather than an empty string.
