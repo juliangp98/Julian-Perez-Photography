@@ -109,7 +109,6 @@ export function publicStudio(): StudioDoc[] {
     },
     aboutPage: {
       headshotImage: photo("headshot", TALL, { alt: "A photographer holding a camera" }),
-      gallery: keyed([photo("at work", TALL, { alt: "A photographer kneeling by a stage" })]),
     },
     "service-weddings": {
       heroPhoto: photo("wedding service", WIDE, { alt: "A couple under a tree, seen from far off" }),
@@ -229,7 +228,7 @@ export function publicStudio(): StudioDoc[] {
       body: keyed([
         paragraph("Robin and Sage planned the whole day around the light, so we did too."),
         paragraph("The hour before dinner", "h2"),
-        photo("field", WIDE, { alt: "Two people crossing a field at golden hour" }),
+        photo("field", WIDE, { alt: "Two people crossing a field at golden hour", caption: "Ten minutes before the light went" }),
         {
           _type: "block",
           style: "normal",

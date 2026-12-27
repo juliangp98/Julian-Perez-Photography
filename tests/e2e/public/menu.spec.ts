@@ -188,7 +188,7 @@ test.describe("on a phone", () => {
     await expect(all).toHaveCount(0);
     await arrow.tap();
     await expect(all).toBeVisible();
-    await page.getByRole("heading", { level: 1 }).tap();
+    await page.touchscreen.tap(5, 600);
     await expect(all).toHaveCount(0);
 
     // The list never shows, not even on the way.
@@ -273,8 +273,8 @@ test.describe("on a computer", () => {
     await page.mouse.move(5, 600);
     await page.waitForTimeout(200);
     await expect(arrow).toHaveAttribute("aria-expanded", "true");
-    // Until a press elsewhere.
-    await page.getByRole("heading", { level: 1 }).click();
+    // Until a press elsewhere, on the page's bare edge.
+    await page.mouse.click(5, 600);
     await expect(links).toHaveCount(1);
   });
 
@@ -301,14 +301,20 @@ test.describe("on a computer", () => {
     await expect(portfolio.arrow).toHaveAttribute("aria-expanded", "false");
   });
 
-  test("a press in the booking calendar's frame shuts a kept list, and so does a window grown too narrow for it", async ({ page }) => {
-    await page.goto("/book");
+  test("a press in somebody else's frame shuts a kept list, and so does a window grown too narrow for it", async ({ page }) => {
+    await page.goto("/about");
+    // No page has one of its own until a film is open.
+    await page.evaluate(() => {
+      const frame = document.createElement("iframe");
+      Object.assign(frame.style, { position: "fixed", inset: "500px 0 0 0", width: "300px", height: "300px" });
+      document.body.append(frame);
+    });
     const { arrow } = menuList(page, "Portfolio");
     await pointAtList(page, "Portfolio");
     await arrow.click();
     await page.mouse.move(5, 500);
     await expect(arrow).toHaveAttribute("aria-expanded", "true");
-    await page.locator("iframe").click({ position: { x: 40, y: 700 } });
+    await page.locator("iframe").click({ position: { x: 40, y: 200 } });
     await expect(arrow).toHaveAttribute("aria-expanded", "false");
 
     await page.evaluate(() => scrollTo(0, 0));

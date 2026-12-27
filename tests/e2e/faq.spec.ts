@@ -15,8 +15,9 @@ test("faq page: renders the directory with questions and filters", async ({
     }),
   ).toBeVisible();
 
-  // Search + collection filters are present.
-  await expect(page.getByPlaceholder(/search questions/i)).toBeVisible();
+  // The search, by the words over it, and the filters.
+  await expect(page.getByText("Search the questions", { exact: true })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Search the questions", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "All", exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "General", exact: true }),
@@ -28,7 +29,7 @@ test("faq page: renders the directory with questions and filters", async ({
 
 test("faq page: search narrows and clears", async ({ page }) => {
   await page.goto("/faq");
-  const search = page.getByPlaceholder(/search questions/i);
+  const search = page.getByRole("searchbox", { name: "Search the questions", exact: true });
 
   // A nonsense term yields the empty state.
   await search.fill("zzzzz-no-such-question");

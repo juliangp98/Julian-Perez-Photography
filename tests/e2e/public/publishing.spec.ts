@@ -362,9 +362,17 @@ test("a post published is at its address and first on the list, one taken down i
   expect(linked(empty), "nothing leads to it").toEqual([false, false, false, false]);
   expect(sitemapPaths(empty["/sitemap.xml"].html)).not.toContain("/journal");
 
-  // The first post brings them all back.
-  const first = await publish(request, { ...Object.fromEntries(none), ...newPost }, [about(added)], options);
+  // The first post brings them all back. It has no cover, which only a post made
+  // outside Studio can lack, and it's whole without one, and with no others.
+  const [only] = Object.entries(newPost);
+  const first = await publish(request, { ...Object.fromEntries(none), [only[0]]: { ...only[1], coverImage: undefined } }, [about(added)], options);
   expect(linked(first)).toEqual([true, true, true, true]);
+  expect(posts(first["/journal"].html)).toEqual([added]);
+  for (const path of ["/journal", added]) {
+    const [, main] = /<main[^>]*>([\s\S]*)<\/main>/.exec(first[path].html)!;
+    expect(main, path).toContain("A Walk After the Rain");
+    expect(main, path).not.toMatch(/<img|More stories/);
+  }
   expect(tag(first["/journal"].html, "robots")).toBe("index, follow");
   expect(sitemapPaths(first["/sitemap.xml"].html)).toEqual(expect.arrayContaining(["/journal", added]));
   expect(empty["/"].html).not.toContain("Latest story");

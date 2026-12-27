@@ -51,7 +51,7 @@ test("inquiry form: fill required fields and submit → success screen", async (
     .getByLabel("Tell me about your vision")
     .fill("Automated test submission — please ignore.");
 
-  await page.getByRole("button", { name: /Send inquiry/i }).click();
+  await page.getByRole("button", { name: "Send to Julian" }).click();
 
   // 30s (not 10s): the first POST to `/api/inquire` in a Playwright run
   // triggers Turbopack's cold JIT compile of the route, which regularly
@@ -79,7 +79,7 @@ test("inquiry form: at phone size the thank-you comes into view with the focus, 
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Service").selectOption({ index: 1 });
     await page.getByLabel("Tell me about your vision").fill("E2E: a session by the water.");
-    await page.getByRole("button", { name: /Send inquiry/i }).click();
+    await page.getByRole("button", { name: "Send to Julian" }).click();
   };
 
   // Every try of the alert fails.
@@ -135,7 +135,7 @@ test("inquiry form: a missing required field shows an inline error and blocks su
     .getByLabel("Tell me about your vision")
     .fill("Automated test submission — please ignore.");
 
-  await page.getByRole("button", { name: /Send inquiry/i }).click();
+  await page.getByRole("button", { name: "Send to Julian" }).click();
 
   // Field-level error surfaces and the email field is flagged for assistive tech.
   await expect(
@@ -236,7 +236,7 @@ test.describe("the inquiry form's sends", () => {
   const date = (page: Page) => dateBox(page, "Event date (if known)");
   const alertOf = (page: Page, words: string) => page.getByRole("alert").filter({ hasText: words });
   const thanks = (page: Page) => page.getByRole("heading", { name: "Thank you." });
-  const press = (page: Page) => page.getByRole("button", { name: /Send inquiry/i }).click();
+  const press = (page: Page) => page.getByRole("button", { name: "Send to Julian" }).click();
   const kept = (page: Page) => page.evaluate(() => JSON.stringify({ ...window.sessionStorage }));
 
   async function fillIn(page: Page, { email = "avery.lane@example.com" } = {}) {
@@ -291,7 +291,7 @@ test.describe("the inquiry form's sends", () => {
     // Sent, so the tab keeps none of it.
     expect(await kept(page)).not.toContain("Avery");
     await page.goto("/inquire");
-    await expect(page.getByRole("button", { name: /Send inquiry/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send to Julian" })).toBeVisible();
     await expect(vision(page)).toHaveValue("");
   });
 
@@ -495,7 +495,7 @@ test.describe("the inquiry form's sends", () => {
     await expect(vision(page)).toHaveValue(VISION);
     // It's kept for that project alone.
     await page.goto("/inquire");
-    await expect(page.getByRole("button", { name: /Send inquiry/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send to Julian" })).toBeVisible();
     await expect(vision(page)).toHaveValue("");
   });
 
@@ -503,7 +503,7 @@ test.describe("the inquiry form's sends", () => {
   // its top edge, it would be gone from under the pointer.
   test("what's wrong with a box shows once the press that left it ends, so the press isn't lost", async ({ page }) => {
     const route = await answering(page, "ok");
-    const button = page.getByRole("button", { name: /Send inquiry/i });
+    const button = page.getByRole("button", { name: "Send to Julian" });
     const top = async () => Math.round((await button.boundingBox())!.y);
     const wrong = [
       { box: date(page), typed: "06/07", line: HALF_DATE },

@@ -32,7 +32,7 @@ test("prices and years in the serif sit level, and an empty box's example is as 
   expect(await styleOf(page, box, "color", "::placeholder")).toBe(quiet);
 });
 
-test("for a visitor who asks for less motion, nothing slides or fades, and the reviews go straight to the next card", async ({ page }) => {
+test("for a visitor who asks for less motion, nothing slides or fades, and a form goes straight to what it needs", async ({ page }) => {
   await page.goto("/services");
   expect(seconds(await styleOf(page, ".nav-link", "transition-duration", "::after"))).toBeGreaterThan(0.1);
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -40,29 +40,38 @@ test("for a visitor who asks for less motion, nothing slides or fades, and the r
     expect(seconds(await styleOf(page, selector, "transition-duration", part)), selector).toBeLessThan(0.001);
   }
 
+  // Sending an empty form goes back up to its first question. Two frames after
+  // the press, and where it comes to rest: a smooth scroll has hardly set off by
+  // the first. A press before the page is listening moves nothing, so it's
+  // pressed again until one does.
   await page.goto("/inquire");
-  const rail = page.getByRole("region", { name: "Client reviews carousel" });
-  await rail.scrollIntoViewIfNeeded();
-  expect(await rail.evaluate((el) => getComputedStyle(el).scrollBehavior)).toBe("auto");
-  // Two frames after the press, and where it comes to rest. A smooth scroll has
-  // hardly set off by the first. A press before the page is listening moves
-  // nothing, so it's pressed again until one does.
   const press = () =>
-    rail.evaluate(async (el) => {
+    page.getByRole("button", { name: "Send to Julian", exact: true }).evaluate(async (send: HTMLButtonElement) => {
       const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const from = el.scrollLeft;
-      document.querySelector<HTMLButtonElement>('button[aria-label="Next review"]')!.click();
+      window.scrollTo(0, document.body.scrollHeight);
       await frames();
-      const soon = el.scrollLeft;
+      const from = window.scrollY;
+      send.click();
+      await frames();
+      const soon = window.scrollY;
       await new Promise((done) => setTimeout(done, 700));
-      return { from, soon, rest: el.scrollLeft };
+      return { from, soon, rest: window.scrollY };
     });
   let moved = { from: 0, soon: 0, rest: 0 };
   await expect(async () => {
     moved = await press();
-    expect(moved.rest).toBeGreaterThan(moved.from + 100);
+    expect(moved.rest).toBeLessThan(moved.from - 100);
   }).toPass();
   expect(moved.soon).toBe(moved.rest);
+});
+
+test("a dropdown is as tall as the box beside it, with the site's own arrow", async ({ page }) => {
+  await page.goto("/inquire");
+  // Safari on a Mac keeps the browser's own height for as long as its look is on.
+  expect(await styleOf(page, "#inq-service", "appearance")).toBe("none");
+  expect(await styleOf(page, "#inq-service", "background-image")).toContain("svg");
+  const tall = async (id: string) => Math.round((await page.locator(id).boundingBox())!.height);
+  expect(await tall("#inq-service")).toBe(await tall("#inq-phone"));
 });
 
 // The menus, the chat's panel, the place list and the link box share the fade

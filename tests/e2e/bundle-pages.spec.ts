@@ -148,7 +148,7 @@ test.describe("the inquiry form", () => {
     await page.getByLabel("Name").fill("Avery Lane");
     await page.getByLabel("Email").fill("avery.lane@example.com");
     await page.getByLabel("Tell me about your vision").fill("E2E: before and after the baby.");
-    await page.getByRole("button", { name: /Send inquiry/i }).click();
+    await page.getByRole("button", { name: "Send to Julian" }).click();
     await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible({ timeout: 30_000 });
   }
 
@@ -207,7 +207,7 @@ test.describe("the inquiry form", () => {
       "/inquire?service=weddings&bundle=maternity-newborn",
     ]) {
       await page.goto(address);
-      await expect(page.getByRole("button", { name: /Send inquiry/i }), address).toBeVisible();
+      await expect(page.getByRole("button", { name: "Send to Julian" }), address).toBeVisible();
       await expect(line(page), address).toHaveCount(0);
     }
   });

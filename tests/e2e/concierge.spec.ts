@@ -426,7 +426,7 @@ for (const [width, height] of [
     await openChat(page);
     await page.locator("#inq-name").fill("Avery Lane");
     const email = page.getByLabel(/^Email/);
-    await page.getByRole("button", { name: "Send inquiry" }).press("Enter");
+    await page.getByRole("button", { name: "Send to Julian" }).press("Enter");
     await expect(email).toBeFocused();
     await expect(async () => {
       const [field, over] = [(await email.boundingBox())!, (await panel.boundingBox())!];

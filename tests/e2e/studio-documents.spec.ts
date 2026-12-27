@@ -200,7 +200,7 @@ test("it holds the code's whole content but for a few edits, and what only Studi
   expect(films.filter((f) => f.hidden)).toHaveLength(1);
   expect(docs.find((doc) => doc._id === "siteSettings")!.heroImage).toBeDefined();
   expect(ofKind(docs, "serviceCategory").filter((s) => s.heroPhoto)).toHaveLength(1);
-  expect(docs.find((doc) => doc._id === "aboutPage")).toMatchObject({ headshotImage: { _type: "image" }, gallery: [{ _type: "image" }] });
+  expect(docs.find((doc) => doc._id === "aboutPage")).toMatchObject({ headshotImage: { _type: "image" } });
 
   const posts = ofKind(docs, "journalPost") as (StudioDoc & { publishedAt: string; body: Fields[] })[];
   const [out, ahead] = [true, false].map((past) => posts.filter((p) => Date.parse(p.publishedAt) < Date.now() === past));
