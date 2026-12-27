@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from "@playwright/test";
-import { chatOn, openChat } from "./support/chat";
+import { askInMenu, chatOn, openChat } from "./support/chat";
 import { expectLook, expectOnTop, expectTall, looksIn } from "./support/looks";
 import { openPhoneMenu, phoneMenu } from "./support/menu";
 import { PHONE } from "./support/phone";
@@ -36,9 +36,9 @@ test("Inquire is the one button in the menu, on a computer and on a phone, and B
   await openPhoneMenu(page);
   const inquire = inquireIn(menu);
   expect(await drawn(menu)).toEqual([["Inquire", "outlined"]]);
+  await expectLook(askInMenu(page), "words");
   await expectTall(inquire);
   await expect(bookIn(menu)).toHaveCount(0);
-  // The chat's button stands in that corner of the page.
   await expectOnTop(inquire);
   await inquire.click();
   // A dev server may have the page to compile first.
@@ -126,5 +126,5 @@ test("an icon on its own is a circle a finger can press, with a name, and Ask le
   const groundOf = (el: Element) => getComputedStyle(el).backgroundColor;
   expect(await corner.evaluate(groundOf)).toBe(await page.locator("body").evaluate(groundOf));
   await openChat(page);
-  expect(await round(minimize), "Minimize chat").toEqual([44, 44]);
+  await expectTall(minimize, "Minimize");
 });

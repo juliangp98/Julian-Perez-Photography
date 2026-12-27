@@ -123,8 +123,7 @@ test("concierge: the chat still answers a question after a reply over 800 charac
   const long = `${"Every wedding collection has an online gallery. ".repeat(50)}That's all of it.`;
   await fakes.script({ replies: [long, "Send an inquiry and I'll take it from there."] });
   await page.goto("/faq");
-  const chat = page.getByRole("log", { name: "Conversation with the booking assistant" });
-  const box = page.getByRole("textbox", { name: "Ask a question" });
+  const { log: chat, box } = chatOn(page);
   const send = page.getByRole("button", { name: "Send", exact: true });
   await expect(async () => {
     await box.fill("What's included in a wedding?");
@@ -213,32 +212,27 @@ const homeLink = (page: Page) => page.getByRole("banner").locator('a[href="/"]')
 const arrivesAt = (page: Page, path: string | RegExp) => expect(page).toHaveURL(path, { timeout: 30_000 });
 const scrolled = (page: Page) => page.evaluate(() => window.scrollY);
 
-test("concierge: minimized by its button, the corner button or Escape, the chat comes back as it was, with the focus where the visitor left it", async ({
+test("concierge: minimized by its button or Escape, the chat comes back as it was, with the focus in its box, and then on the corner's button", async ({
   page,
 }) => {
   const { corner, panel, minimize, box } = chatOn(page);
   await page.goto("/portfolio");
   await expect(panel).toHaveCount(0);
   await openChat(page);
-  await expect(minimize).toBeFocused();
-  await expect(corner).toHaveAttribute("aria-expanded", "true");
+  await expect(box).toBeFocused();
+  await expect(corner).toHaveCount(0);
+  await expect(panel).toContainText("An AI assistant, so it can be wrong. Ask me directly");
+  await expect(panel.getByRole("link", { name: "Ask me directly", exact: true })).toHaveAttribute("href", "/inquire");
   await box.fill("And do you tra");
 
   await box.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(corner).toBeFocused();
-  await expect(corner).toHaveAttribute("aria-expanded", "false");
 
   await corner.press("Enter");
-  await expect(minimize).toBeFocused();
+  await expect(box).toBeFocused();
   await expect(box).toHaveValue("And do you tra");
   await minimize.click();
-  await expect(panel).toHaveCount(0);
-  await expect(corner).toBeFocused();
-
-  await corner.click();
-  await expect(box).toHaveValue("And do you tra");
-  await corner.click();
   await expect(panel).toHaveCount(0);
   await expect(corner).toBeFocused();
 });
@@ -285,7 +279,8 @@ for (const [size, viewport] of [
     // Minimized, it stays that way too.
     await minimize.click();
     await page.goto("/portfolio");
-    await expect(corner).toHaveAttribute("aria-expanded", "false");
+    await expect(corner).toBeVisible();
+    await expect(panel).toHaveCount(0);
     await openChat(page);
     await minimize.click();
     await homeLink(page).click();
@@ -319,13 +314,13 @@ test("concierge: on a small phone the chat takes more of the screen for its conv
   const { panel } = chatOn(page);
   await page.goto("/portfolio");
   await openChat(page);
-  // Over half the screen is the taller from 582 tall on, and again under 498,
-  // where more would leave a field no room under the header.
+  // Over half the screen is the taller from 582 tall on. Under 466 more would
+  // leave a field no room under the header.
   for (const [height, tall] of [
     [664, 664 * 0.55],
     [553, 320],
-    [520, 296],
-    [420, 420 * 0.55],
+    [520, 320],
+    [420, 274],
   ]) {
     await page.setViewportSize({ width: 375, height });
     await expect.poll(async () => Math.abs((await panel.boundingBox())!.height - tall), { message: `${height}px tall` }).toBeLessThan(1);
@@ -340,10 +335,10 @@ test("concierge: in a wide, low window the open chat stops short of the menu", a
   expect(await belowMenu(page, chatOn(page).panel)).toBeGreaterThan(0);
 });
 
-test("concierge: a reply that lands while it's minimized, on another page, shows on the corner button until the chat is opened", async ({
+test("concierge: a reply that lands while it's minimized, on another page, shows on the corner's button until the chat is opened", async ({
   page,
 }) => {
-  const { quiet, newReply, minimize, log, box, told } = chatOn(page);
+  const { quiet, newReply, minimize, log, box, told, toldInCorner } = chatOn(page);
   const { answer } = await holdAnswers(page);
   await page.goto("/portfolio");
   await openChat(page);
@@ -358,21 +353,24 @@ test("concierge: a reply that lands while it's minimized, on another page, shows
   const focused = await page.evaluateHandle(() => document.activeElement);
   await answer(1, A);
   await expect(newReply).toBeVisible();
+  await expect(toldInCorner).toHaveText("A reply to your question is in.");
   expect(await page.evaluate((before) => before === document.activeElement, focused)).toBe(true);
   await expect(log).toHaveCount(0);
 
+  // Told as it landed, and not again by each page that loads with the dot.
   await page.reload();
   await expect(newReply).toBeVisible();
+  await expect(toldInCorner).toHaveText("");
   await openChat(page);
   await expect(log).toContainText(A);
   await minimize.click();
   await expect(quiet).toBeVisible();
 });
 
-test("concierge: a question that gets no answer while the chat is minimized says so on the corner button, and Try again clears it", async ({
+test("concierge: a question that gets no answer while the chat is minimized says so on the corner's button, and Try again clears it", async ({
   page,
 }) => {
-  const { noAnswer, quiet, minimize, box, log, tryAgain } = chatOn(page);
+  const { noAnswer, quiet, minimize, box, log, tryAgain, toldInCorner } = chatOn(page);
   const { answer } = await holdAnswers(page);
   await page.goto("/portfolio");
   await openChat(page);
@@ -382,12 +380,14 @@ test("concierge: a question that gets no answer while the chat is minimized says
   await expect(quiet).toBeVisible();
   await answer(1, null);
   await expect(noAnswer).toBeVisible();
+  await expect(toldInCorner).toHaveText("Your question didn't get an answer.");
   await openChat(page);
   await tryAgain.click();
   await answer(2, A);
   await expect(log).toContainText(A);
   await minimize.click();
   await expect(quiet).toBeVisible();
+  await expect(toldInCorner).toHaveText("");
 });
 
 for (const [width, height] of [
@@ -449,8 +449,8 @@ test("concierge: /faq shows the same conversation and unsent text, and what's do
   await box.press("Enter");
   await box.fill("And do you tra");
 
-  // Its own link to the FAQ, with the reply still on its way.
-  await panel.getByRole("link", { name: "FAQ" }).click();
+  // By the footer's link, with the reply still on its way.
+  await page.getByRole("contentinfo").getByRole("link", { name: "Common questions", exact: true }).click();
   await arrivesAt(page, "/faq");
   await expect(corner).toHaveCount(0);
   await expect(panel).toHaveCount(0);
@@ -690,8 +690,8 @@ test("concierge: the server renders the chat closed, and a page that opens with 
   request,
 }) => {
   const html = await (await request.get("/")).text();
-  expect(html).toContain('aria-label="Open chat"');
-  expect(html).not.toContain('aria-label="Booking assistant"');
+  expect(html).toContain('data-chat-corner="new"');
+  expect(html).not.toContain("data-chat-panel");
 
   const { panel, box } = chatOn(page);
   await page.goto("/");
