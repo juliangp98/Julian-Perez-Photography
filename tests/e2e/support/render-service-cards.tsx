@@ -1,14 +1,10 @@
-// Draws the home and services pages with a group of three services from Studio,
-// the first with a photo, and prints their HTML as JSON: the test site has no
-// Studio, so its cards have no photos. Run with node --import tsx and NODE_ENV=production, since in
+// Draws the services page with a group of three services from Studio, the first
+// with a photo, and prints its HTML: the test site has no Studio, so its cards
+// have no photos. Run with node --import tsx and NODE_ENV=production, since in
 // development next/image asks for the host to be in the config it can't see.
 
 import { text } from "node:stream/consumers";
-import type { ReactNode } from "react";
 import { prerenderToNodeStream } from "react-dom/static";
-
-// Waits for the parts of a page that read for themselves.
-const drawn = async (page: ReactNode) => text((await prerenderToNodeStream(page)).prelude);
 
 async function main() {
   // Before the client is imported, so the reads take the site as configured.
@@ -28,11 +24,8 @@ async function main() {
     query.includes('_type == "serviceCategory"')
       ? group.map((s, i) => (i === 0 ? { ...s, heroPhoto } : s))
       : null) as typeof sanityClient.fetch;
-  const { default: HomePage } = await import("../../../src/app/page");
   const { default: ServicesIndex } = await import("../../../src/app/services/page");
-  process.stdout.write(
-    JSON.stringify({ home: await drawn(await HomePage()), services: await drawn(await ServicesIndex()) }),
-  );
+  process.stdout.write(await text((await prerenderToNodeStream(await ServicesIndex())).prelude));
 }
 
 void main();

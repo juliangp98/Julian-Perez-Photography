@@ -246,7 +246,7 @@ test("no text is under 14px but the lines still listed", () => {
   expect(tally((f) => (outside.test(f.path) ? 0 : (f.code.match(small)?.length ?? 0)))).toEqual(SMALL_TEXT);
 });
 
-test("capitals are only on the lines between groups and on Most popular", () => {
+test("capitals are only on the gold words over a group and on Most popular", () => {
   // A small name over something is `Label`, in plain words.
   expect(tally((f) => f.code.match(/\buppercase\b/g)?.length ?? 0)).toEqual({
     "src/components/marketing/PackageCard.tsx": 1,
@@ -286,12 +286,9 @@ test("the edge of a box being typed in is written where a box is drawn", () => {
   ]);
 });
 
-test("a photo grows one way under the pointer, and words stand on one in two places", () => {
+test("a photo grows one way under the pointer, and words stand on one only on a film's tile", () => {
   expect(files.filter((f) => /\bscale-/.test(f.code)).map((f) => f.path)).toEqual(["src/components/ui/photo-look.ts"]);
-  expect(files.filter((f) => /<ImageScrim\b/.test(f.code)).map((f) => f.path).sort()).toEqual([
-    "src/app/page.tsx",
-    "src/components/marketing/FilmTile.tsx",
-  ]);
+  expect(files.filter((f) => /<ImageScrim\b/.test(f.code)).map((f) => f.path)).toEqual(["src/components/marketing/FilmTile.tsx"]);
 });
 
 test("colors come from theme tokens, not hex or rgb in components", () => {

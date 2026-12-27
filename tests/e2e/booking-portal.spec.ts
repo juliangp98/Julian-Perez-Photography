@@ -21,6 +21,7 @@ import {
 } from "./support/bookings";
 import { OWNER, sentTo } from "./support/inbound";
 import { looksIn } from "./support/looks";
+import { belowMenu, expectLandsUnderMenu } from "./support/menu";
 import { openRow, rowOn, textOf, thread } from "./support/thread";
 import { editor, noRichBox, richLinks, writeRich } from "./support/rich-text";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
@@ -859,7 +860,18 @@ test.describe("a booking's own contract and payments on its page", () => {
     }
     await stepOf(page, c.wedding).getByRole("link").click();
     await expect(page).toHaveURL(/#payments$/);
+    // Its heading, with the part's own space between it and the menu.
+    await expect.poll(() => belowMenu(page, panel.getByRole("heading", { level: 2 }))).toBeGreaterThanOrEqual(40);
     await expect(panel.getByRole("heading", { level: 2 })).toBeInViewport();
+    // Every link at the top lands with its heading clear of the menu too. In a
+    // low window even the last part has page enough under it to come all the way
+    // up.
+    await page.setViewportSize({ width: 1280, height: 400 });
+    for (const link of await jump.all()) {
+      const name = await link.innerText();
+      await link.click();
+      await expectLandsUnderMenu(page, region(page, name).getByRole("heading", { level: 2, name, exact: true }), name);
+    }
     const names = await regionNames(page);
     expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
 

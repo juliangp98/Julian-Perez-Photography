@@ -15,6 +15,7 @@ import {
   type MoneyColumns,
 } from "./support/bookings";
 import { newProject, patchProject, readProject, seedPeople, stampedAddress, testStore } from "./support/test-store";
+import { expectLandsUnderMenu } from "./support/menu";
 import { PHONE } from "./support/phone";
 import { openComposeBar } from "./support/thread";
 import {
@@ -2691,10 +2692,10 @@ test.describe("the project page and the board", () => {
     await newBooking(adminRequest, [wedding, engagement], label);
     await page.goto(details(wedding.id));
     const header = page.locator("h1").locator("xpath=..");
-    await expect(header.getByRole("link", { name: `Booking: ${label}` })).toHaveAttribute(
-      "href",
-      `/admin/projects/${wedding.id}?tab=details#booking`,
-    );
+    const toPanel = header.getByRole("link", { name: `Booking: ${label}` });
+    await expect(toPanel).toHaveAttribute("href", `/admin/projects/${wedding.id}?tab=details#booking`);
+    await toPanel.click();
+    await expectLandsUnderMenu(page, panelOf(page));
     const nav = page.getByRole("navigation", { name: `Sessions in ${label}` });
     const links = nav.getByRole("link");
     await expect(links).toHaveCount(2);

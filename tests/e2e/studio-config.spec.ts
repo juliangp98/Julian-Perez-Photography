@@ -113,6 +113,13 @@ test("a review's date asks for a month and year, and only warns about one the si
 
 type StudioFieldOf = { name: string; title?: string; type: string; description?: string; placeholder?: string; fields?: StudioFieldOf[] };
 
+test("the home photo's help asks for room under the menu, and says nothing of words on the photo", () => {
+  const settings = (schema?.types as StudioFieldOf[]).find((t) => t.name === "siteSettings")!;
+  const { description } = settings.fields!.find((f) => f.name === "heroImage")!;
+  expect(description).toContain("choose one with clear space above people's heads");
+  expect(description).not.toMatch(/tagline|button|gradient/i);
+});
+
 test("each bundle but First Year has its price and description in Site settings, with the code's in gray", () => {
   const settings = (schema?.types as StudioFieldOf[]).find((t) => t.name === "siteSettings")!;
   const names = settings.fields!.map((f) => f.name);

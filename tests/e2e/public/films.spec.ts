@@ -1,7 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/test";
 import {
-  belowMenu,
   closeButton,
   drawBackFirst,
   expectBackLeaves,
@@ -15,6 +14,7 @@ import {
   swipeBack,
   viewerOn,
 } from "./support/viewer";
+import { belowMenu } from "../support/menu";
 import { expectFitsScreen } from "../support/page-width";
 
 // The films, on their gallery and on their service's page: what each tile says,

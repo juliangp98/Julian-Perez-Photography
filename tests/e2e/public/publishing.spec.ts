@@ -94,6 +94,17 @@ test("with Studio slow, a visitor gets the old page at once, and the new one aft
   expect(heading((await settled(request, "aboutPage"))["/about"].html)).toBe(edited);
 });
 
+test("with the home photo taken out, Home opens with its words under the plain menu, and its recent work doesn't wait to be near", async ({ page, request }) => {
+  await publish(request, { siteSettings: { heroImage: null } }, [{ kind: "siteSettings" }]);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.locator("[data-home-photo]")).toHaveCount(0);
+  await expect(page.locator(".menu-glass").first()).toBeHidden();
+  const recent = page.getByRole("main").locator("section").filter({ has: page.getByRole("heading", { name: "Recent work", level: 2, exact: true }) });
+  const waits = await recent.locator("img").evaluateAll((all) => all.map((picture) => (picture as HTMLImageElement).loading));
+  expect(waits).toEqual(["eager", "eager", "eager", "lazy", "lazy", "lazy"]);
+});
+
 // ── Every page ──
 
 test("a service renamed, a whole group hidden and another booking line are on every page", async ({ page, request }) => {
@@ -143,6 +154,11 @@ test("a service renamed, a whole group hidden and another booking line are on ev
   // The cards say nothing of a group with none, so its line is looked for too.
   await page.goto("/services");
   expect(await pageGroups(page, "/services")).toEqual(menu);
+  await expect(page.getByRole("main").getByText("Family & Life Events", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("Business & Shows")).toHaveCount(0);
+
+  // Nor has Home a card of names for it.
+  await page.goto("/");
   await expect(page.getByRole("main").getByText("Family & Life Events", { exact: true })).toBeVisible();
   await expect(page.getByRole("main").getByText("Business & Shows")).toHaveCount(0);
 });

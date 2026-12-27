@@ -11,9 +11,9 @@ import { chatOn, openChat } from "../support/chat";
 // scanned in tests/e2e/a11y.spec.ts.
 //
 // axe can't judge words over a photo or a gradient. It reports them as "can't
-// tell", which passes here, so the words on the home page's hero and on a
-// film's still need looking at. That a film's stand in front of their shade is
-// checked in films.spec.ts.
+// tell", which passes here. The menu and the headline over Home's photo are read
+// in home.spec.ts, and a film's words need looking at. That those stand in front
+// of their shade is checked in films.spec.ts.
 
 // Somebody else's pages in a frame: the booking calendar, the galleries, and
 // YouTube's player once a film is open.

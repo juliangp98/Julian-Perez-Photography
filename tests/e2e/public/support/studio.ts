@@ -22,6 +22,13 @@ const LQIP =
 const WIDE = { width: 1600, height: 1067 };
 const TALL = { width: 1067, height: 1600 };
 
+// A photo as a document holds it.
+export type Photo = { asset: { _ref: string }; alt?: string; hotspot?: { x: number; y: number } };
+
+// Its file's name, which is in every address made from it, the site's own
+// picture route's included.
+export const fileOf = (photo: Photo) => photo.asset._ref.replace(/^image-|-jpg$/g, "");
+
 // Studio gives every object in a list a key.
 const keyed = (list: Fields[]) => list.map((item, i) => ({ _key: `item-${i}`, ...item }));
 
@@ -77,7 +84,8 @@ export function publicStudio(): StudioDoc[] {
     siteSettings: {
       heroImage: photo("home", WIDE, {
         alt: "Two people walking through tall grass at sunset",
-        hotspot: { _type: "sanity.imageHotspot", x: 0.6, y: 0.4, width: 0.3, height: 0.3 },
+        // Near the top, where the menu would cover it.
+        hotspot: { _type: "sanity.imageHotspot", x: 0.6, y: 0.12, width: 0.3, height: 0.2 },
       }),
     },
     aboutPage: {
