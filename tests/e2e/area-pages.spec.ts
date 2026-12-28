@@ -119,14 +119,16 @@ test("on paper a project's details and a booking's payments keep their boxes, wh
   const booking = await engagementAndWedding(adminRequest, "hub paper", {
     wedding: { status: "booked", locations: [{ label: "Stone Barn", address: "1 Farm Rd" }] },
   });
-  await bookingMoney(booking.id, { total_cents: 450_000, package_name: "Silver" });
+  await bookingMoney(booking.id, { plan: "total", total_cents: 450_000, package_name: "Silver" });
   await page.goto(`/admin/projects/${booking.wedding.id}?tab=details`);
   await expect(marked(page)).toHaveText("Projects");
   await page.emulateMedia({ media: "print" });
   await expect(page.locator("main button").filter({ visible: true })).toHaveCount(0);
   await expect(page.locator("header")).toBeHidden();
+  // The tabs lead to other pages. The sessions beside them say where each stands.
+  await expect(page.locator('nav[aria-label="Project"]')).toBeHidden();
   await expect(page.locator("#a-name")).toBeVisible();
-  await expect(page.getByText(/^Balance:/)).toBeVisible();
+  await expect(page.getByText("Balance: $4,500.", { exact: true })).toBeVisible();
   for (const adds of ["Danger zone", "Add a second photographer"]) await expect(page.getByText(adds, { exact: true }), adds).toBeHidden();
 });
 

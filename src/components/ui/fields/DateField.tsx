@@ -211,7 +211,7 @@ export default function DateField({
           aria-labelledby={label ? `${buttonId} ${labelId(id)}` : undefined}
           aria-expanded={open}
           aria-controls={open ? calendarId : undefined}
-          className="absolute right-0.5 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded text-muted transition hover:text-accent"
+          className="absolute right-0.5 top-1/2 inline-flex size-11 -translate-y-1/2 items-center justify-center rounded text-muted transition hover:text-accent area-print:hidden"
         >
           <svg
             viewBox="0 0 24 24"

@@ -27,7 +27,7 @@ export default function SubNav({
 }) {
   const pathname = usePathname();
   return (
-    <nav aria-label={label} className="flex flex-wrap gap-x-5 border-b border-border sm:gap-x-6">
+    <nav aria-label={label} className="flex flex-wrap gap-x-5 border-b border-border sm:gap-x-6 area-print:hidden">
       {items.map((it) => {
         const active = activeHref ? it.href === activeHref : isUnder(pathname, it.href);
         return (

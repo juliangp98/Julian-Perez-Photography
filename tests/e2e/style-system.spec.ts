@@ -263,7 +263,7 @@ const TITLE_BY_NAME = ["src/app/journal/[slug]/page.tsx"];
 
 test("a public page's title is PageHeader's, or takes its look by name", () => {
   // The hub and the portal have titles of their own size.
-  const outside = /^src\/(?:app|components)\/(?:admin|portal)\//;
+  const outside = /^src\/(?:app|components)\/(?:admin|portal|area)\//;
   const titles = tally((f) => (outside.test(f.path) ? 0 : (f.code.match(/<h1\b/g)?.length ?? 0)));
   expect(titles).toEqual(
     Object.fromEntries([...OWN_TITLE, ...TITLE_BY_NAME, "src/components/ui/PageHeader.tsx"].map((path) => [path, 1])),
