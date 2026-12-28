@@ -141,7 +141,7 @@ const WITHOUT_GPT_OSS = ["qwen/qwen3-32b", "llama-3.1-8b-instant", "qwen/qwen3.6
 const modelNotices = (calls: FakeCall[]) => ownerNotices(calls, /^AI models: now qwen\/qwen3-32b$/);
 
 test.describe("the daily run against the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("pings the store and picks the preferred served model", async ({ request }) => {
     const json = await runCron(request);
@@ -304,8 +304,7 @@ test.describe("the daily run against the test store", () => {
   // here rather than with the drafter (draft-email.spec.ts) because it needs
   // the daily run's choice of models, and the daily run moves state every
   // project shares (the morning email's day, the Gmail check's marker, the
-  // models' notice) that this file's other tests assert on. Kept to this
-  // file, no run of it in another CI shard lands in the middle of theirs.
+  // models' notice) that this file's other tests assert on.
   test("the email drafter's worst-case project, the link-N cap full, fits the provider's per-minute limit on both models, with no address raw and no message HTML in its prompt", async ({
     adminRequest,
     request,
@@ -560,7 +559,7 @@ test.describe("the daily run against the test store", () => {
 // on the message an alert from the last 30 days was about. An id the list
 // doesn't name yet waits for the next day.
 test.describe("the Message-IDs no event brought", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("an alert's and a site send's Message-ID are filled in from Resend's list, once, and Resend's get is never asked for them", async ({
     adminRequest,
@@ -637,7 +636,7 @@ test.describe("the Message-IDs no event brought", () => {
 // so it is among the newest the check reads in the shared store, and each is
 // asserted on, never the run's `settled` count.
 test.describe("the daily delivery check", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const pastTheLine = () => new Date(Date.now() - (48 * 60 + 5) * 60_000).toISOString();
 
@@ -685,7 +684,7 @@ test.describe("the daily delivery check", () => {
   // When the owner last wrote on a project, as the board reads it.
   async function lastOutAt(projectId: string): Promise<string | null> {
     const db = testStore();
-    if (!db) throw new Error("The test store isn't configured (.env.test).");
+    if (!db) throw new Error("This run has no store (support/own-store.ts).");
     const { data, error } = await db
       .from("client_last_contact")
       .select("last_out_at")
@@ -891,7 +890,7 @@ test.describe("the daily delivery check", () => {
 // backdated with script.createdAt. The run's JSON counts the rows filed
 // (`gmail`).
 test.describe("the daily Gmail check", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const MARKER = "gmail-filing";
   const MINUTE = 60_000;
@@ -1301,7 +1300,7 @@ test.describe("the daily Gmail check", () => {
 // The shared store holds other specs' projects too, so each test checks its
 // own projects' rows, and the email's own consistency, rather than totals.
 test.describe("the morning email", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const claim = () => `morning-email:${studioToday()}`;
   const mornings = (calls: FakeCall[]) => ownerNotices(calls, /^Today, [A-Z][a-z]+ \d+: (1 thing needs|\d+ things need) you$/);
@@ -1407,7 +1406,7 @@ test.describe("the morning email", () => {
 // A run with a file stored reads every project and booking in the test store,
 // so these take longer than the job does with nothing stored.
 test.describe("the cleanup of stored files no project uses", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   let today = studioToday();
   const daysAgo = (days: number) => shiftDay(today, { days: -days });

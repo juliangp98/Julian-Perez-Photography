@@ -57,7 +57,7 @@ test("the owner email links to Compose on the filed project, with no client deta
   fakes,
   adminPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   await fakes.script({ replies: [assessment()] });
   // A forged Origin header must not change where the link points.
   const res = await request.post("/api/inquire", {
@@ -98,7 +98,7 @@ test("a repeat inquiry keeps the project's first message and its assessment", as
   fakes,
   adminPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const email = `e2e-triage-repeat-${Date.now()}@example.com`;
   await fakes.script({ replies: [assessment()] });
   await request.post("/api/inquire", { data: inquiry(email) });
@@ -152,7 +152,7 @@ test("run again from the project, the assessment is told the bundle on the proje
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   await fakes.script({ replies: [assessment()] });
   await request.post("/api/inquire", {
     data: {
@@ -226,7 +226,7 @@ test("the alert lists the details its rows, summary and reasons don't show, and 
 });
 
 test.describe("an assessment that comes after the alert went", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const LATE = "A fall wedding at a Leesburg vineyard for about 120 guests.";
   const summaryOn = async (id: string) =>
@@ -286,7 +286,7 @@ test.describe("an assessment that comes after the alert went", () => {
 });
 
 test("a sign-in link ignores a forged Origin header", async ({ adminRequest, request }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const email = `e2e-origin-${Date.now()}@example.com`;
   await adminRequest.post("/api/admin/create-project", {
     data: { email, clientName: "E2E Origin", serviceType: "weddings", force: true },

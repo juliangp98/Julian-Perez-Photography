@@ -131,7 +131,7 @@ test("admin update: accepts the declined status and a locations array", async ({
 });
 
 test.describe("the client's email and the people on the project", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("admin update: a new client email that is someone else's on the project, or the studio's, is refused and nothing in that save is written", async ({
     adminRequest,

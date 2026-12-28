@@ -1,36 +1,37 @@
-import { existsSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 import { WEBHOOK_SECRET } from "./tests/e2e/support/webhook-sign";
 import { AUTH_SECRET } from "./tests/e2e/support/auth-secret";
 import { MAIL_FILING_SECRET } from "./tests/e2e/support/mail-filing-secret";
 import { BLOB_TOKEN } from "./tests/e2e/support/blob";
 import { SETTINGS_PREFIX } from "./tests/e2e/support/settings-prefix";
-import { storeKeysRefusal } from "./tests/e2e/support/store-keys";
+import { STORE_KEY, STORE_PORT, STORE_SECRET, STORE_URL, storeBin, storeRefusal } from "./tests/e2e/support/own-store";
 
 // The suite only ever talks to stand-ins. Provider calls (Resend, the AI
 // provider, Twilio, the Vercel Blob API and the site's file reads) go to
-// tests/e2e/support/fake-providers.mjs, and the client store is a separate test
-// Supabase project whose keys live in .env.test as TEST_SUPABASE_URL /
-// TEST_SUPABASE_SERVICE_ROLE_KEY. Shell values for the real keys are overridden
-// below, so a Blob token in .env.local can't reach the real store, and the app
-// runs on its own port so an ordinary `npm run dev` on :3000 (with real keys) is
-// never reused by mistake. The browser's own uploads go to Vercel's address,
-// which a spec answers with page.route, putting the file in the stand-in so it
-// opens afterwards. Nothing reaches the live monitoring and analytics either:
+// tests/e2e/support/fake-providers.mjs, and the client store is a database made
+// for the run on this computer and thrown away after
+// (tests/e2e/support/store-server.mjs), so no run uses Supabase. Shell values
+// for the real keys are overridden below, so a key in .env.local can't reach
+// the real stores, and the app runs on its own port so an ordinary
+// `npm run dev` on :3000 (with real keys) is never reused by mistake. The
+// browser's own uploads go to Vercel's address, which a spec answers with
+// page.route, putting the file in the stand-in so it opens afterwards. Nothing reaches the live monitoring and analytics either:
 // Sentry is off in the app (NEXT_PUBLIC_SENTRY_OFF), and Chromium resolves no
 // host but this computer, whatever a spec imports. A server reused from an
 // earlier run keeps that run's env, so restart it after changing the env here.
-if (existsSync(".env.test")) process.loadEnvFile(".env.test");
 
 const APP_PORT = 3100;
 const FAKE_PORT = Number(process.env.FAKE_PROVIDERS_PORT ?? 4010);
 const FAKE_URL = `http://localhost:${FAKE_PORT}`;
 const CI = !!process.env.CI;
 
-// A run without the test store's keys skips about half the suite and passes,
-// so CI doesn't start one unless it was asked for by name.
-const refusal = storeKeysRefusal(process.env);
+// How this computer runs the store, if it can. Without one, about half the
+// suite skips and the run still passes, so CI doesn't start. The public pages'
+// run says it wants none. The specs and their helpers read E2E_STORE.
+const bin = process.env.E2E_WITHOUT_STORE === "1" ? null : storeBin(process.env);
+const refusal = storeRefusal(process.env, bin);
 if (refusal) throw new Error(refusal);
+process.env.E2E_STORE = bin === null ? "" : "1";
 
 // One CI shard's spec files, by name; set but empty is a mistake, never the
 // whole suite.
@@ -50,14 +51,13 @@ export default defineConfig({
   testIgnore: "public/**",
   // One test.only left in would run that test alone and pass.
   forbidOnly: CI,
-  globalSetup: "./tests/e2e/support/reset-test-store.ts",
+  globalSetup: "./tests/e2e/support/settle-store.ts",
   // Headroom for the dev server's cold compile of a page (30-60s with the
   // Sentry client bundle); warm requests are sub-second.
   timeout: 120_000,
   // The same headroom for what a page shows after an action, which can wait on
   // a compile in dev. The production build in CI is quick but for the projects
-  // board, which draws every project: with the last half hour's test projects
-  // on it (2,400 after two runs), CI's runners take over 5 seconds.
+  // board, which draws every project the run has made so far.
   // A press retried with toPass() has no limit of its own, so a broken page
   // would take the whole test's time to say so. It gets longer on a computer,
   // where a page may still be compiling.
@@ -66,15 +66,11 @@ export default defineConfig({
   // assert on it. CI splits the suite across runners instead, each with its
   // own app and fakes, and hands each the spec files it runs in E2E_FILES
   // (scripts/e2e-shards.mjs splits them by measured time). A spec file always
-  // runs whole, in order, in one shard: tests that move state every project
-  // shares in the test store live in the same file as the tests that depend
-  // on it.
+  // runs whole, in order, in one shard. Each shard has a store of its own.
   workers: 1,
-  // One second try in CI, where every group shares the small test store: it
-  // stalls for a few minutes when they all peak at once, and a test the stall
-  // lands on fails though nothing is wrong. A fault fails both times, and a
-  // test that needed the second is named on the run's page
-  // (scripts/second-tries.mjs).
+  // One second try in CI, whose runners are small and now and then slow. A
+  // fault fails both times, and a test that needed the second is named on the
+  // run's page (scripts/second-tries.mjs).
   retries: CI ? 1 : 0,
   ...(E2E_FILES && { testMatch: E2E_FILES }),
   // In CI each shard also keeps a JSON report, which the shard split's
@@ -91,7 +87,23 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], launchOptions: { args: [ONLY_THIS_COMPUTER] } },
     },
   ],
+  // In order, each once the one before it answers.
   webServer: [
+    // The store: new and empty for every run, never one left from another. It
+    // stops by SIGTERM, to take its database with it. The first run with
+    // Docker fetches two images.
+    ...(bin === null
+      ? []
+      : [
+          {
+            command: "node tests/e2e/support/store-server.mjs",
+            url: `${STORE_URL}/__health`,
+            reuseExistingServer: false,
+            timeout: 180_000,
+            gracefulShutdown: { signal: "SIGTERM" as const, timeout: 5_000 },
+            env: { STORE_PORT: String(STORE_PORT), STORE_KEY, STORE_SECRET, STORE_BIN: bin },
+          },
+        ]),
     {
       command: "node tests/e2e/support/fake-providers.mjs",
       url: `${FAKE_URL}/__health`,
@@ -141,8 +153,8 @@ export default defineConfig({
         BLOB_READ_WRITE_TOKEN: BLOB_TOKEN,
         VERCEL_BLOB_API_URL: `${FAKE_URL}/blob`,
         VERCEL_BLOB_RETRIES: "0",
-        SUPABASE_URL: process.env.TEST_SUPABASE_URL ?? "",
-        SUPABASE_SERVICE_ROLE_KEY: process.env.TEST_SUPABASE_SERVICE_ROLE_KEY ?? "",
+        SUPABASE_URL: bin === null ? "" : STORE_URL,
+        SUPABASE_SERVICE_ROLE_KEY: bin === null ? "" : STORE_KEY,
         // Empty so the autocomplete route returns its deterministic empty list.
         GOOGLE_PLACES_API_KEY: "",
         // Empty so content (site settings, services) comes from the built-in
@@ -158,7 +170,7 @@ export default defineConfig({
         // trace or CSP report from a run reaches the live project. In CI it
         // reaches `npm run build` too, which inlines it in the browser bundle.
         NEXT_PUBLIC_SENTRY_OFF: "1",
-        // This run's own keys in the test store's app_settings
+        // The run's own names for what the site keeps in app_settings
         // (tests/e2e/support/settings-prefix.ts).
         APP_SETTINGS_PREFIX: SETTINGS_PREFIX,
       },

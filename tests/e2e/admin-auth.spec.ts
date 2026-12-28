@@ -234,7 +234,7 @@ test("signed out, a studio page sends the visitor to sign in with that page and 
 });
 
 test("signing in from a project's Links tab lands back on it", async ({ adminRequest, page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, `Admin return ${Date.now()}`);
   const path = `/admin/projects/${p.id}?tab=links`;
   await page.goto(path);

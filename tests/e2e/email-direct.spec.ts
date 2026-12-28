@@ -49,11 +49,9 @@ const person = (tag: string) => {
 const ASKING = "Are you available for a family photo session in May? We'd love to see pricing.";
 
 // Hands the email over as the Email Worker does. The day's email-inquiry cap
-// counts every project in the shared test store, and another run against it
-// at the same time (another branch's CI, or CI and a local run) fills the cap
-// for the few seconds its cap test takes. An email the cap turned away is
-// handed over again for up to 30 seconds, so only a cap that stays full fails
-// a test here; none expects the cap's answer.
+// counts every project in the store. An email the cap turned away is handed
+// over again for up to 30 seconds, so only a cap that stays full fails a test
+// here; none expects the cap's answer.
 async function deliver(
   request: APIRequestContext,
   raw: string,
@@ -170,7 +168,7 @@ test("refuses a missing or wrong secret, an empty body and one too large", async
 });
 
 test.describe("with the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // Email-born projects count toward the day's cap in the shared store: this
   // run's own are cleared, never another's.
@@ -1116,9 +1114,8 @@ test.describe("with the test store", () => {
   // New project from a message is Julian's own start, so the day's cap never
   // holds it back. It's tested here rather than with the rest of New project
   // (message-move.spec.ts) because filling the cap turns away every new
-  // inquiry in the shared store until the test clears it: in this file, the
-  // tests that expect one run before or after it, never at the same time in
-  // another CI shard, and another run's are handed over again (deliver).
+  // inquiry in the store until the test clears it, and in this file the
+  // tests that expect one run before or after it.
   test("with five email inquiries made today, New project still makes one", async ({ adminRequest }) => {
     for (let i = 0; i < 5; i++) {
       const lead = await newProject(adminRequest, `Direct cap ${i}`, { email: stranger(`cap-${i}`) });

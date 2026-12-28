@@ -190,7 +190,7 @@ async function landing(
 }
 
 test.describe("a booking's page in the portal", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the client reads the booking's name, its sessions in order, a section for each with every piece named for it, then Messages", async ({
     adminRequest,
@@ -658,7 +658,7 @@ test.describe("a booking's page in the portal", () => {
 });
 
 test.describe("the booking's message box", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // The engagement is delivered and the wedding in planning, so the wedding,
   // second in order, is the current session.
@@ -767,7 +767,7 @@ const paperworkStep = (page: Page) => region(page, "Next step for contract and p
 const stepOf = (page: Page, session: { name: string }) => region(page, `Next step for ${session.name}`);
 
 test.describe("a booking's own contract and payments on its page", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("they come first, on the page and in the list to jump to, and ask once: a session's section points up to them", async ({
     adminRequest,
@@ -1276,7 +1276,7 @@ test.describe("a booking's own contract and payments on its page", () => {
 });
 
 test.describe("a session's project address, sign-in and the dashboard", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("an owner opening a session's project address lands on its section of the booking page, by a click and by the address", async ({
     adminRequest,
@@ -1493,7 +1493,7 @@ test.describe("a session's project address, sign-in and the dashboard", () => {
 });
 
 test.describe("grouping in the portal", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the client groups two of their open leads into a new booking: each is noted, and Julian is emailed", async ({
     adminRequest,

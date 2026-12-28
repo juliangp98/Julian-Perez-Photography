@@ -181,7 +181,7 @@ test.describe("the people route: signed out and bad bodies", () => {
 });
 
 test.describe("the people route: saving the partner and the Cc list", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a project that isn't there answers 404", async ({ adminRequest }) => {
     expect(await post(adminRequest, randomUUID(), "set-partner", stampedAddress("partner"))).toEqual({
@@ -517,7 +517,7 @@ test.describe("the people route: saving the partner and the Cc list", () => {
 });
 
 test.describe("the people route: two changes at once", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("three Cc adds at once on a list of three: two are saved and the third is told the list is full", async ({
     adminRequest,
@@ -578,7 +578,7 @@ test.describe("the people route: two changes at once", () => {
 });
 
 test.describe("the people route: the partner's invite", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the invite goes to the saved partner alone, from the alerts address with the thread's reply address, says where to get a fresh link (\"sign in here\" linked to /portal in the HTML, the address in the text), and its link opens the couple's project signed in", async ({
     adminRequest,
@@ -730,7 +730,7 @@ function peoplePosts(page: Page): string[] {
 }
 
 test.describe("the people card", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the partner: the field is described by its help, a dismissed confirm saves nothing, an accepted one saves and says the client was emailed, and taking them off asks first", async ({
     adminPage: page,
@@ -1021,7 +1021,7 @@ async function bookedPair(request: APIRequestContext, tag: string, opts: { partn
 }
 
 test.describe("the people route on a booking's sessions", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a partner address on another session's Cc list, or a second photographer there, is refused naming that session, and nothing is written or sent", async ({
     adminRequest,
@@ -1112,7 +1112,7 @@ test.describe("the people route on a booking's sessions", () => {
 });
 
 test.describe("the people card on a booking's session", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the partner's confirms name the booking, and the partner is set and taken off on every session, with one notice filed on the session it was set on", async ({
     adminPage: page,

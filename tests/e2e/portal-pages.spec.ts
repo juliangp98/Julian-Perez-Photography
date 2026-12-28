@@ -126,7 +126,7 @@ test("a booking's payments lead its page only while they ask for something", () 
 // ── The pages ──
 
 test.describe("the portal's pages", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const DAY = shiftDay(studioToday(), { months: 8 });
   const link = (type: string, label: string, over: Record<string, unknown> = {}) => ({

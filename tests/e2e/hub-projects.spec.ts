@@ -129,7 +129,7 @@ test("a search finds every word, in any order, in the people, the names, the kin
 // ── The pages ──
 
 test.describe("with the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const lineOf = (page: Page, id: string) => page.locator(`li > a[href="/admin/projects/${id}"]`);
   const listed = (page: Page, title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: new RegExp(`^${title} \\d+$`) }) });

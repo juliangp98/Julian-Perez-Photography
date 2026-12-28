@@ -141,7 +141,7 @@ test("admin update: an add-on needs the owner's session, a name and a project th
 test("add-ons: a project holds up to 20, two added at once included, and one already off can be taken off again", async ({
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "add-on limit");
   const held = Array.from({ length: 19 }, (_, i) => ({ id: `a${i}`, name: `Add-on ${i}`, price: "$25 each" }));
   await patchProject(p.id, { add_ons: held });
@@ -182,7 +182,7 @@ test("links: highlights move the project to Editing and the gallery to Delivered
   adminPage,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "advance");
 
   await p.update({ addDocument: { type: "highlights", label: "Highlights", url: link("highlights") } });
@@ -242,7 +242,7 @@ test("links: a highlight film moves a project to Editing, and a full film moves 
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "film", FILMS);
   await p.update({ fields: { package: "Story Film" } });
   const add = (type: string, url = link(type)) => p.update({ addDocument: { type, label: type, url } });
@@ -280,7 +280,7 @@ test("links: a highlight film moves a project to Editing, and a full film moves 
 test("links: a Solo Hybrid is Delivered once the gallery and the full film are both on it, whichever came first", async ({
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   for (const [first, second] of [
     ["gallery", "film"],
     ["film", "gallery"],
@@ -309,7 +309,7 @@ test("links: a Solo Hybrid is Delivered once the gallery and the full film are b
 });
 
 test("links: a full film on a photo project waits for its gallery", async ({ adminRequest }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "photo film");
   await p.update({ addDocument: { type: "film", label: "Full film", url: link("film") } });
   expect(await statusOf(p.id)).toBe("editing");
@@ -320,7 +320,7 @@ test("links: a full film on a photo project waits for its gallery", async ({ adm
 test("links: a private file refused as a film leaves the project as it was, and so does the rest of that change", async ({
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "private film", FILMS);
   const before = await readProject(p.id, "status, documents, partner_name");
   for (const type of ["highlight-film", "film"]) {
@@ -340,7 +340,7 @@ test("links: the form takes a film as a link alone, says where each kind moves t
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "film form", FILMS);
   await page.goto(`/admin/projects/${p.id}?tab=links`);
   const links = page.locator("#links");
@@ -411,7 +411,7 @@ test("links: the status in the header follows a link that moved it, and saving d
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "form");
   await page.goto(`/admin/projects/${p.id}?tab=links`);
   await expect(page.locator("#project-status")).toHaveValue("new-inquiry");
@@ -436,7 +436,7 @@ test("links: the status in the header follows a link that moved it, and saving d
 });
 
 test("links: two added at the same moment are both kept", async ({ adminRequest, adminPage }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "pair");
   await Promise.all([
     p.update({ addDocument: { type: "proposal", label: "Proposal", url: link("proposal") } }),
@@ -452,7 +452,7 @@ test("links: the owner adds an invoice, marks it paid and removes it from the pr
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "page");
   await page.goto(`/admin/projects/${p.id}?tab=links`);
   const links = page.locator("#links");
@@ -495,7 +495,7 @@ test("links: a stored proposal, file and questionnaire upload open through the f
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "stored");
   const proposal = uniqueFile("portal/", "proposal.pdf");
   const floorPlan = uniqueFile("portal/", "floor-plan.pdf");
@@ -531,7 +531,7 @@ test("portal: a client can upload a timeline, never a contract", async ({
   adminPage,
   portalRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "upload");
   const portal = await portalRequest(p.email);
   // An upload of its own in the project's folder: entries are shared across the test store.
@@ -568,7 +568,7 @@ test("portal: the client sees their links, the invoice's due date and how they'r
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await bookedProject(adminRequest, "client");
   const page = await portalPage(p.email);
   await page.goto(`/portal/projects/${p.id}`);
@@ -612,7 +612,7 @@ test("portal: the client reads what's ready, watches the newest film from the ca
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "films portal", FILMS);
   await p.update({ fields: { package: "Solo Hybrid" } });
   const add = (type: string, label: string, url: string) => p.update({ addDocument: { type, label, url } });
@@ -649,7 +649,7 @@ test("portal: a second photographer sees the timeline, not the money or the pape
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await bookedProject(adminRequest, "second");
   await p.update({ addDocument: { type: "highlight-film", label: "The short one", url: link("short-film") } });
   await p.update({ addDocument: { type: "film", label: "The long one", url: link("long-film") } });

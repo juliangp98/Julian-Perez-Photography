@@ -108,7 +108,7 @@ test("portal: a client's sign-in link comes from the site's alerts address and l
   request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "sign-in sender");
   const res = await request.post("/api/portal/request-link", {
     data: { email: p.email, hp_company: "" },
@@ -127,7 +127,7 @@ test("portal: the partner's sign-in link goes to them alone and lands on the cou
   request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("auth partner");
   const p = await newProject(adminRequest, "partner sign-in", { partner: { email: partner, name: "Sam Lane" } });
   const res = await request.post("/api/portal/request-link", {
@@ -169,7 +169,7 @@ test("portal: an address on a project's Cc list gets the same answer as an unkno
   request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("auth planner");
   const p = await newProject(adminRequest, "cc sign-in", { cc: [planner] });
   expect(p.cc).toEqual([planner]);
@@ -193,7 +193,7 @@ test("portal: the owner's invite signs the partner straight in to the couple's p
   adminRequest,
   page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("auth invite partner");
   const p = await newProject(adminRequest, "partner invite", { partner: { email: partner, name: "Sam Lane" } });
   const res = await adminRequest.post("/api/admin/people", {

@@ -1070,14 +1070,10 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] Repo Settings → **Branches** → branch protection on `main`: require
       PR reviews (1), require the **CI / check** status to pass, restrict who
       can push.
-- [ ] Repo Settings → **Secrets and variables** → Actions: only
-      `TEST_SUPABASE_URL` and `TEST_SUPABASE_SERVICE_ROLE_KEY`, for the
-      separate test Supabase project, never production. These keys live
-      nowhere else: not in the repo, not in Vercel. CI points every other
-      provider at the fake server, so nothing production-critical lives
-      here. A pull request from a fork or Dependabot never gets them, even
-      once someone else updates its branch: its run skips the tests that need
-      the store and says so.
+- [ ] Repo Settings → **Secrets and variables** → Actions: none. CI runs the
+      tests on a database it starts on the runner and points every provider
+      at the fake server, so it needs no key, and a pull request from a fork
+      or Dependabot has none to reach.
 
 ## Ongoing hygiene
 

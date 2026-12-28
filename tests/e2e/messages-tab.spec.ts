@@ -57,7 +57,7 @@ import { shouldAutoRun, type SavedThreadSummary, type ThreadSummaryResult } from
 // is rich text: it is read as the text the server stores (richText) or its
 // canonical HTML (richHtml), and written by typing (writeRich, appendRich).
 
-// The models aren't named here: another shard's cron spec moves the run's
+// The models aren't named here: the cron spec moves the run's
 // choice for a while, so a 413 is scripted for every model ("*"), and the
 // summary's largest request on both models is checked in
 // cron-keepalive.spec.ts, after its own daily run.
@@ -348,7 +348,7 @@ async function axe(page: Page, include?: string) {
 }
 
 test.describe("with the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // ── Rows ──
 

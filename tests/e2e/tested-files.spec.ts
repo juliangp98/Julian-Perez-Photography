@@ -83,8 +83,5 @@ test("in CI the question leaves out the two test jobs and nothing else, and only
   expect(passed).toContain("needs: [check, e2e, public]\n");
   for (const name of ["check", "e2e", "public"]) expect(passed).toContain(`needs.${name}.result == 'success'`);
   expect(passed).toContain("github.event_name == 'pull_request'");
-  // The very condition a run goes without the test store under.
-  const without = /E2E_WITHOUT_STORE: \$\{\{ \((.*)\) && '1' \|\| '' \}\}/.exec(ci)![1];
-  expect(passed).toContain(`&& !(${without}) }}`);
   expect(passed).toContain("name: tested-${{ steps.files.outputs.tree }}\n");
 });

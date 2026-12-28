@@ -1,8 +1,7 @@
 // Lists the tests that failed once and passed on their second try, on the CI
-// run's page (.github/workflows/ci.yml). A second try is there for the test
-// database, which stalls for a few minutes when every group is at its busiest.
-// It could also hide a fault that only shows now and then, so each one is
-// named with what went wrong the first time.
+// run's page (.github/workflows/ci.yml). A second try is there for a runner
+// that is slow for a moment. It could also hide a fault that only shows now and
+// then, so each one is named with what went wrong the first time.
 //
 //   node scripts/second-tries.mjs playwright-report/report.json
 

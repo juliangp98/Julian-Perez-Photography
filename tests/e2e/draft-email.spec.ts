@@ -103,8 +103,7 @@ const sentSince = async (fakes: { calls: (p: "ai") => Promise<FakeCall[]> }, sin
   JSON.stringify((await fakes.calls("ai")).slice(since).map((c) => c.body));
 
 // The drafter's voice samples are the newest of Julian's sent mail on any
-// project, and specs running at the same time in other CI shards send mail
-// of their own. A test about which rows become samples dates its own an hour
+// project, and other specs send mail of their own. A test about which rows become samples dates its own an hour
 // ahead while the draft is asked for, so nothing sent meanwhile comes first,
 // and puts their times back after. It drafts a reply, with no template, since
 // mail sent from the same template would come before it.
@@ -264,7 +263,7 @@ test("draft-email: a column the store doesn't have yet is recognised by name", (
 });
 
 test.describe("with the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the model gets the questionnaire as its marker, never the client's email, phone or a link's address, and the draft links the keyed address, its key once, as it does that address written out", async ({
     adminRequest: request,

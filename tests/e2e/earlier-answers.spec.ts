@@ -22,7 +22,7 @@ import { fileHref } from "../../src/lib/uploads";
 // alone, without a browser: saved-answers.spec.ts and
 // questionnaire-merge.spec.ts.
 
-test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
 type Answers = Record<string, string | string[]>;
 

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 
-// A test that fails in CI gets one second try, since the shared test store can
-// stall. Each one that needed it is named on the run's page
+// A test that fails in CI gets one second try, since its runners are small and
+// now and then slow. Each one that needed it is named on the run's page
 // (scripts/second-tries.mjs), so a fault that only shows now and then isn't
 // passed over in silence.
 
@@ -75,7 +75,7 @@ test("nothing is said when none did, or the run was stopped before its report", 
   }
 });
 
-test("only CI gives a second try, once, and only where the test store is shared", () => {
+test("only CI gives a second try, once, and only in the suite's long groups", () => {
   const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
   expect(read("playwright.config.ts")).toMatch(/\n {2}retries: CI \? 1 : 0,\n/);
   expect(read("playwright.public.config.ts")).toMatch(/\n {2}retries: 0,\n/);

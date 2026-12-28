@@ -161,7 +161,7 @@ test("upload: a project's client and partner get a token for it, and nobody else
   portalPage,
   baseURL,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const origin = siteOrigin(baseURL);
   const partner = stampedAddress("upload partner");
@@ -214,7 +214,7 @@ test("upload: the owner, signed in to the portal too as someone's client, still 
   portalRequest,
   baseURL,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "Upload both");
   const theirs = await newProject(adminRequest, "Upload both client");
   // The two share a jar, so each request carries both sessions.
@@ -418,7 +418,7 @@ test("upload: the admin Links tab uploads a file to the project, which opens thr
   adminRequest,
   adminPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "Upload button");
   const uploads = await answerBlobUploads(adminPage);
   await adminPage.goto(`/admin/projects/${p.id}?tab=links`);
@@ -506,7 +506,7 @@ test("upload: in the portal, a file that can't go up says why, and one with no t
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const p = await newProject(adminRequest, "Upload words portal");
   const page = await portalPage(p.email);
@@ -518,7 +518,7 @@ test("upload: on the admin Links tab, a file that can't go up says why, and one 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const p = await newProject(adminRequest, "Upload words admin");
   await page.goto(`/admin/projects/${p.id}?tab=links`);
@@ -530,7 +530,7 @@ test("upload: a partner removed while the page is open is told where to look, ne
   portalPage,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("upload open page");
   const p = await newProject(adminRequest, "Upload open page", { partner: { email: partner, name: "Sam Lane" } });
   const page = await portalPage(partner);
@@ -548,7 +548,7 @@ test("upload: the admin says the same when the session has ended, and names a pr
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const p = await newProject(adminRequest, "Upload gone");
   await answerBlobUploads(page);
@@ -580,7 +580,7 @@ test("upload: a file that's stored but couldn't be linked says why beside its bu
   adminPage: page,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const p = await newProject(adminRequest, "Upload not linked");
   await portalPage(p.email);

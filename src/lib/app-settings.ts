@@ -13,8 +13,7 @@ import { ownerAddress } from "@/lib/email/notify";
 import { TransientError, withRetry } from "@/lib/retry";
 
 // Every key is stored under APP_SETTINGS_PREFIX, which only the e2e suite
-// sets: each run against the shared test store keeps its own values, so one
-// run's daily job never moves another's. Unset, a key is stored as given.
+// sets, to name a run's own values. Unset, a key is stored as given.
 const keyOf = (key: string) => `${process.env.APP_SETTINGS_PREFIX ?? ""}${key}`;
 
 export async function getSetting<T>(key: string): Promise<T | null> {

@@ -88,7 +88,7 @@ test("ai: the assessment and the shoot brief are saved and shown without asking 
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "saved");
   await patchProject(id, {
     inquiry_message: "We're planning a spring garden wedding for about 90 guests.",
@@ -125,7 +125,7 @@ test("ai: the shoot brief is told the uploaded files by name, never their addres
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "files");
   const upload = (name: string) => ({ url: uniqueFile("questionnaires/weddings/", name), name, size: 1 });
   await patchProject(id, {
@@ -153,7 +153,7 @@ test("ai: the plan summary is a draft for the form, built without private detail
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "plan");
   await patchProject(id, {
     budget: "$4,500",
@@ -233,7 +233,7 @@ test("ai: a prompt with answers that give another date or package says the proje
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "apart");
   const answered = (more: Record<string, string>) =>
     patchProject(id, {
@@ -267,7 +267,7 @@ test("ai: an address the model invents in the plan summary draft reads [link], i
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "plan link");
   await fakes.script({
     replies: ['"A relaxed spring day. The venue map is at https://made-up.example/map, and parking is behind the barn."'],
@@ -285,7 +285,7 @@ test("ai: an address the model invents in the plan summary draft reads [link], i
 // are held for the owner's review, in their own columns. Until accepted
 // they're not the project's answers, so no AI tool is told them.
 test("ai: answers held for review never reach a prompt", async ({ adminRequest: request, fakes }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "held");
   const heldPhoto = uniqueFile("questionnaires/weddings/", "held-sentinel.png");
   const heldPdf = uniqueFile("client-plans/", "wedding-day-plan.pdf");
@@ -322,7 +322,7 @@ test("ai: an inquiry assessed again names the bundle on the project, and none wh
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const { id } = await createProject(request, "AI bundle", { serviceType: "maternity" });
   const promptWith = async (pkg: string) => {
     await patchProject(id, { inquiry_message: "We'd love photos before and after the baby.", package: pkg });
@@ -341,7 +341,7 @@ test("ai: an answer the model garbled says so, and saves nothing", async ({
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "garbled");
   await patchProject(id, { inquiry_message: "Are you free next June?" });
   // The fake's default reply isn't assessment JSON.
@@ -359,7 +359,7 @@ test("ai: a saved brief says when the client's answers have changed since", asyn
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "stale");
   await patchProject(id, { questionnaire_snapshot: JSON.stringify({ gettingReady: "Yes" }) });
   await fakes.script({ replies: [brief] });
@@ -384,7 +384,7 @@ test("ai: a brief that comes back empty, or not at all, says so beside its butto
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "nothing back");
   await patchProject(id, { questionnaire_snapshot: JSON.stringify({ gettingReady: "Yes" }) });
   await fakes.script({ replies: [brief, ""] });
@@ -421,7 +421,7 @@ test("ai: a plan summary that comes back empty, not at all or too late says so u
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const id = await newProject(request, "no plan");
   await page.goto(`/admin/projects/${id}?tab=details`);
   const plan = await editor(page, "Plan summary");
