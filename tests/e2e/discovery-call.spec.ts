@@ -136,9 +136,10 @@ test("the Call tab shows the guide for each kind of shoot, without the AI", asyn
   // Opening the tab asked the AI nothing.
   expect(await fakes.calls("ai")).toEqual([]);
 
-  // A question reads at the size of any form's label, as the notes' does.
+  // A question reads at the size of any form's label. The notes' is a title of
+  // the page's, across from the guide.
   const sizes = await page
-    .locator('label[for^="call-"]')
+    .locator('label[for^="call-"]:not([for="call-notes"])')
     .evaluateAll((labels) => labels.map((label) => getComputedStyle(label).fontSize));
   expect(sizes.length).toBeGreaterThan(1);
   expect([...new Set(sizes)]).toEqual(["16px"]);
@@ -472,7 +473,7 @@ test("the summary is drafted from the notes, updates apply when accepted, and sa
   await expect(page.locator("#project-status")).toHaveValue("in-conversation");
   await expect(page.locator("#a-guests")).toHaveValue("150");
   // A follow-up to send the recap, tomorrow.
-  await expect(page.getByText(/: Send the recap, or the contract and invoice$/)).toBeVisible();
+  await expect(page.getByText(/^Status: .*: Send the recap, or the contract and invoice\.$/)).toBeVisible();
 });
 
 test("a different venue from the call goes on top of the inquiry's place, each keeping its own words", async ({

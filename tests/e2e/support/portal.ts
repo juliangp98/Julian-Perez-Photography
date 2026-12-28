@@ -36,7 +36,7 @@ export const goldEdged = (page: Page): Promise<string[]> =>
     return [...main.querySelectorAll<HTMLElement>("*")]
       .filter((el) => {
         const { borderTopColor, borderTopWidth, borderTopLeftRadius } = getComputedStyle(el);
-        return borderTopColor === gold && parseFloat(borderTopWidth) > 0 && parseFloat(borderTopLeftRadius) < 20 && el.offsetWidth > 100;
+        return borderTopColor === gold && parseFloat(borderTopWidth) > 0 && parseFloat(borderTopLeftRadius) < 20 && el.offsetWidth > 100 && el.checkVisibility();
       })
       .map((el) => el.innerText.replace(/\s+/g, " ").slice(0, 60));
   });

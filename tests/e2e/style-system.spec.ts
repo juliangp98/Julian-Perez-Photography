@@ -6,7 +6,7 @@ import ts from "typescript";
 
 // Keeps the UI kit the only source of its pieces, and other things written
 // once. A file scan, no browser: one dropdown control, buttons and chips drawn
-// only by the kit, small text and capitals only where they're listed, one look
+// only by the kit, no text under 14px, capitals only where they're listed, one look
 // for a page's title, a box's edge and a photo under the pointer, colors only
 // from the theme tokens, the retired patterns, routes and columns stay gone,
 // the site's address and its reply-time promise live in one place, a stored
@@ -194,7 +194,7 @@ test("a page places a kit piece and never redraws it", () => {
         if (given) report(given, node.tagName.getText() === "Label" ? words : words.replace(/\bfont-/g, "text-"));
       }
       // The kit's looks as class strings, for a link that isn't a kit piece.
-      if (ts.isTemplateExpression(node) && node.templateSpans.some((s) => /^(?:quietLink|goldLink|tabLook|buttonClass|FILE_BUTTON)\b/.test(s.expression.getText()))) {
+      if (ts.isTemplateExpression(node) && node.templateSpans.some((s) => /^(?:quietLink|goldLink|textLink|tabLook|buttonClass|FILE_BUTTON)\b/.test(s.expression.getText()))) {
         report(node, [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(" "));
       }
       ts.forEachChild(node, visit);
@@ -205,35 +205,11 @@ test("a page places a kit piece and never redraws it", () => {
   expect(redrawn).toEqual([]);
 });
 
-// Hub lines still under 14px, by file and how many. The
-// count only goes down, and a file leaves the list at none.
-const SMALL_TEXT = {
-  "src/app/admin/content/page.tsx": 1,
-  "src/app/admin/links/page.tsx": 1,
-  "src/app/admin/projects/[id]/page.tsx": 1,
-  "src/components/admin/ActivityLog.tsx": 1,
-  "src/components/admin/AdminAddOns.tsx": 2,
-  "src/components/admin/AdminCollaborators.tsx": 2,
-  "src/components/admin/AdminPeople.tsx": 2,
-  "src/components/admin/AdminProjectEditForm.tsx": 1,
-  "src/components/admin/AdminProjectLinks.tsx": 3,
-  "src/components/admin/BookingPanel.tsx": 1,
-  "src/components/admin/ComposeEmail.tsx": 12,
-  "src/components/admin/DiscoveryCall.tsx": 2,
-  "src/components/admin/FollowUpEditor.tsx": 1,
-  "src/components/admin/GuideSectionFold.tsx": 1,
-  "src/components/admin/VoiceExamples.tsx": 3,
-  "src/components/admin/ai/CopyDrafter.tsx": 1,
-  "src/components/admin/ai/InquiryTriage.tsx": 1,
-  "src/components/admin/ai/PrepBrief.tsx": 1,
-  "src/components/admin/ai/ThreadSummary.tsx": 2,
-};
-
-test("no text is under 14px but the lines still listed", () => {
-  const small = /\btext-xs\b|\btext-\[(?:(?:\d|1[0-3])(?:\.\d+)?px|0?\.\d+r?em)\]|\bfontSize:\s*["']?(?:\d|1[0-3])(?:\.\d+)?(?:px)?["']?\s*[,}]/g;
+test("no text is under 14px", () => {
+  const small = /\btext-xs\b|\btext-\[(?:(?:\d|1[0-3])(?:\.\d+)?px|0?\.\d+r?em)\]|\bfontSize:\s*["']?(?:\d|1[0-3])(?:\.\d+)?(?:px)?["']?\s*[,}]/;
+  expect(["text-xs", "text-[13px]", "text-[0.8rem]", "fontSize: 12,"].filter((c) => !small.test(c))).toEqual([]);
   // Emails and PDFs have sizes of their own.
-  const outside = /^src\/lib\/(?:email|pdf)\//;
-  expect(tally((f) => (outside.test(f.path) ? 0 : (f.code.match(small)?.length ?? 0)))).toEqual(SMALL_TEXT);
+  expect(offenders(small).filter((path) => !/^src\/lib\/(?:email|pdf)\//.test(path))).toEqual([]);
 });
 
 test("capitals are only on the gold words over a group and on Most popular", () => {
@@ -298,7 +274,7 @@ test("theme colors are written as tokens (text-muted), not var() arbitrary value
 });
 
 test("retired pieces stay gone", () => {
-  expect(offenders(/\bAiButton\b|\bsubmitButtonClass\b/)).toEqual([]);
+  expect(offenders(/\bAiButton\b|\bsubmitButtonClass\b|\bRailCard\b/)).toEqual([]);
   expect(offenders(/\b(text|border|bg)-red-(300|400|500|700|800)\b/, ["src/components/ui/Badge.tsx"])).toEqual([]);
   expect(offenders(/✨/)).toEqual([]);
   // The website copy drafter took over journal drafting; the meta drafter went.

@@ -1,6 +1,7 @@
 import { test as plain, type APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { addMessage, newProject, patchProject, seedPlan, stampedAddress } from "./support/test-store";
+import { fillTheTabs } from "./support/hub";
 import { bookingMoney, engagementAndWedding, newBooking } from "./support/bookings";
 import { openComposeBar } from "./support/thread";
 import {
@@ -26,7 +27,7 @@ plain("every page is pictured, or listed with the reason it isn't", () => {
   expect(appRoutes().sort(), "tests/e2e/support/pictures.ts lists each page once").toEqual(listed.sort());
 });
 
-type Shot = { route: string; area: "portal" | "hub"; name: string; path: string; ready?: "compose"; from?: RegExp; tallest?: number };
+type Shot = { route: string; area: "portal" | "hub"; name: string; path: string; ready?: "compose" | "fold"; from?: RegExp; tallest?: number };
 
 // One client's projects at each point a project can be at, with what each is
 // likely to hold by then, and a booking of three sessions, one done and one
@@ -79,9 +80,26 @@ async function everyState(request: APIRequestContext, email: string, on: (days: 
   });
   await addMessage(planning.id, { direction: "in", body: "Could we fit in a few pictures with the whole family?" });
   await addMessage(planning.id, { direction: "out", body: "Of course. I'll keep time for it after the ceremony." });
+  await fillTheTabs(planning.id);
+  const triage = {
+    at: "2026-12-20T15:00:00.000Z",
+    result: {
+      summary: "A fall wedding for about 120 at a farm in Leesburg. They found you through a friend.",
+      fit: "good",
+      fitReason: "They want the day as it happens, which is how you shoot.",
+      urgency: "medium",
+      urgencyReason: "The season is a year out, and they're writing to a few people.",
+      keyDetails: ["Fall 2027, no day yet", "Around 120 guests", "Ceremony and dinner in one place"],
+    },
+  };
 
   const projects = [
-    await make("lead", "weddings", { status: "responded", event_date: "Fall 2027" }),
+    await make("lead", "weddings", {
+      status: "responded",
+      event_date: "Fall 2027",
+      inquiry_message: "Hi Julian,\n\nWe're getting married next fall and love how your pictures feel. Are you open?",
+      ai_results: { triage },
+    }),
     await make("no-kind", null, { status: "new-inquiry" }),
     await make("reserving", "maternity", {
       status: "booked",
@@ -223,6 +241,7 @@ test.describe("signed in", () => {
         name: `content-${t.key || "call-guides"}`,
         path: t.key ? `/admin/content?tab=${t.key}` : "/admin/content",
       })),
+      { route: "/admin/content", area: "hub", name: "content-collection-open", path: "/admin/content?tab=collections", ready: "fold" },
       { route: "/admin/links", area: "hub", name: "links", path: "/admin/links" },
       { route: "/admin/projects/[id]/client", area: "hub", name: "view-as-client", path: `${project}/client` },
       ...states.projects.map((p): Shot => ({
@@ -231,6 +250,19 @@ test.describe("signed in", () => {
         name: `project-${p.name}`,
         path: `/admin/projects/${p.id}`,
       })),
+      ...PROJECT_TABS.filter((t) => t.key).map((t): Shot => ({
+        route: "/admin/projects/[id]",
+        area: "hub",
+        name: `full-${t.key}`,
+        path: `/admin/projects/${states.planning}?tab=${t.key}`,
+      })),
+      {
+        route: "/admin/projects/[id]",
+        area: "hub",
+        name: "full-compose",
+        path: `/admin/projects/${states.projects[0].id}?compose=inquiry-reply`,
+        ready: "compose",
+      },
     ];
     const client: Shot[] = [
       { route: "/portal/dashboard", area: "portal", name: "dashboard", path: "/portal/dashboard" },
@@ -263,6 +295,7 @@ test.describe("signed in", () => {
             // A redirect would file another page under this one's name.
             expect(onRoute(shot.route, new URL(page.url()).pathname), `${shot.path} went to ${page.url()}`).toBe(true);
             if (shot.ready === "compose") await openComposeBar(page);
+            if (shot.ready === "fold") await page.locator("main summary").first().click();
             const from = shot.from && page.getByRole("heading", { level: 2, name: shot.from }).first();
             await takePicture(page, shot.area, shot.name, size, { from, tallest: shot.tallest });
             taken.add(shot.route);
