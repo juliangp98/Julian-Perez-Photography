@@ -122,19 +122,21 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid sm:grid-cols-[1fr_auto] gap-3 items-end">
-        <SelectField
-          id="al-gallery"
-          label="Gallery"
-          value={slug}
-          onChange={selectGallery}
-          placeholder="Choose a gallery…"
-          clearable
-          options={galleries.map((g) => ({
-            value: g.slug,
-            label: `${g.title} (${g.images.length})`,
-          }))}
-        />
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-[1_1_16rem]">
+          <SelectField
+            id="al-gallery"
+            label="Gallery"
+            value={slug}
+            onChange={selectGallery}
+            placeholder="Choose a gallery…"
+            clearable
+            options={galleries.map((g) => ({
+              value: g.slug,
+              label: `${g.title} (${g.images.length})`,
+            }))}
+          />
+        </div>
         {gallery && gallery.images.length > 0 && (
           <Button
             variant="main"
@@ -155,19 +157,19 @@ export default function AltDrafter({ galleries }: { galleries: AltGallery[] }) {
       )}
 
       {gallery && gallery.images.length === 0 && (
-        <p className="text-sm text-muted">
+        <p className="text-muted">
           No images imported into this gallery yet.
         </p>
       )}
 
       {gallery && gallery.images.length > 0 && (
-        <ul className="space-y-3">
+        <ul className="divide-y divide-border border-t border-border">
           {gallery.images.map((img) => {
             const row = rows[img.src] ?? { alt: img.alt, status: "idle" };
             return (
               <li
                 key={img.src}
-                className="flex flex-wrap items-start gap-3 rounded-lg border border-border bg-white p-3"
+                className="flex flex-wrap items-start gap-4 py-4 last:pb-0"
               >
                 <Image
                   src={img.src}

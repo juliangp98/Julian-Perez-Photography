@@ -7,7 +7,7 @@ function Line({ said }: { said: string }) {
   return (
     <>
       <span className="font-medium">{said}</span>{" "}
-      <span className="mt-1 block text-sm text-muted">Add some in Studio, or hide the page until you have them.</span>
+      <span className="mt-0.5 block text-[15px] text-muted">Add some in Studio, or hide the page until you have them.</span>
     </>
   );
 }
@@ -19,7 +19,7 @@ function Line({ said }: { said: string }) {
 export default function PagesWithoutPhotos({ pages }: { pages: PageWithoutPhotos[] }) {
   if (!pages.length) return null;
   return (
-    <Panel className="mt-8">
+    <Panel>
       {pages.length === 1 ? (
         <p>
           <Line said={`1 page has no photos yet: ${nameOf(pages[0])}.`} />
@@ -29,7 +29,7 @@ export default function PagesWithoutPhotos({ pages }: { pages: PageWithoutPhotos
           <summary className="cursor-pointer">
             <Line said={`${pages.length} pages have no photos yet.`} />
           </summary>
-          <ul className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+          <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1">
             {pages.map((page) => (
               <li key={page.slug}>{nameOf(page)}</li>
             ))}
