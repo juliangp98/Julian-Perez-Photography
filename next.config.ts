@@ -63,9 +63,9 @@ const SECURITY_HEADERS = [
 // Content-Security-Policy directives. The allowlists mirror the third-
 // party origins actually in use: Sanity (CMS + CDN), Vercel (Analytics
 // + Speed Insights, the Blob upload API, and Blob-hosted wedding
-// films), Google (Analytics + Places review avatars), Square
-// Appointments (the `/book` iframe), YouTube (wedding-films portfolio
-// embeds + thumbnails served from i.ytimg.com), and Sentry (error
+// films), Google (Analytics + Places review avatars), YouTube
+// (wedding-films portfolio embeds + thumbnails served from
+// i.ytimg.com), and Sentry (error
 // reporting goes through the same-origin `/monitoring` tunnel; the
 // direct ingest hosts are allowed as a fallback for when the tunnel is
 // unavailable).

@@ -113,7 +113,7 @@ export default async function JournalPostPage({
 
   return (
     <div className={pageBox}>
-      <article>
+      <article className="wrap-break-word">
         <JsonLd data={jsonLd} />
 
         <header className="max-w-215">
@@ -134,8 +134,9 @@ export default async function JournalPostPage({
           </div>
         )}
 
-        {/* One column of a width that reads well, in the middle on a wide screen. */}
-        <div className="prose-journal mx-auto mt-8 max-w-170 text-lg leading-[1.75] sm:mt-14 sm:text-[19px]">
+        {/* One column of a width that reads well, in the middle on a wide screen
+            and in line with the title on a tablet. */}
+        <div className="prose-journal mt-8 max-w-170 text-lg leading-[1.75] sm:mt-14 sm:text-[1.1875rem] lg:mx-auto">
           <PortableText value={post.body} />
         </div>
       </article>

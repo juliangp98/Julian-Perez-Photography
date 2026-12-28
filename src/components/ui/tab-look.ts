@@ -16,10 +16,11 @@ export const quietLink = `${LINK} text-muted`;
 export const goldLink = `${LINK} text-accent-text`;
 
 // A tab. The open one differs by its weight and the line under it, not by
-// color alone.
+// color alone. With forced colors a clear line shows as well, so the others'
+// is the page's own color.
 export const tabLook = (current: boolean) =>
   `${WORD} border-b-2 ${
     current
       ? "border-accent font-medium text-foreground"
-      : "border-transparent text-muted hover:text-foreground active:text-foreground"
+      : "border-transparent text-muted hover:text-foreground active:text-foreground forced-colors:border-[Canvas]"
   }`;

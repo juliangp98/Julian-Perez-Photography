@@ -75,8 +75,9 @@ export function MenuList<List extends string>({
       },
       { signal },
     );
-    // A press in a frame (the booking calendar) is the frame's own, and all the
-    // page hears is that the focus went there.
+    // A press in a frame (somebody else's page, such as Vercel's toolbar on a
+    // preview) is the frame's own, and all the page hears is that the focus went
+    // there.
     window.addEventListener("blur", () => document.activeElement?.tagName === "IFRAME" && shut(), { signal });
     // As a tablet turned upright hides it.
     window.matchMedia(COMPUTER).addEventListener("change", shut, { signal });

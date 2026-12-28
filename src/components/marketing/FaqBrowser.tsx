@@ -2,8 +2,8 @@
 
 // The questions on /faq: a search over their words and their answers, a filter by
 // kind of session with one by service under it, and what's found, in groups by
-// service. The filter is a row of words, or a list to pick from on a phone, where
-// the words would fill the screen.
+// service. The filter is a row of words, or a list to pick from on a screen too
+// narrow for the words to keep to one row.
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
@@ -91,14 +91,14 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
         className={inputClass}
       />
 
-      <div role="group" aria-label="Show" className="mt-3.5 flex flex-wrap gap-x-6.5 max-sm:hidden">
+      <div role="group" aria-label="Show" className="mt-3.5 flex flex-wrap gap-x-4.5 max-xl:hidden">
         {kinds.map(({ id, title }) => (
           <Button key={id} variant="filter" pressed={umbrella === id} onClick={() => pickUmbrella(id)}>
             {title}
           </Button>
         ))}
       </div>
-      <div className="mt-4.5 sm:hidden">
+      <div className="mt-4.5 sm:max-w-sm xl:hidden">
         <SelectField
           id="faq-show"
           label="Show"

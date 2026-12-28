@@ -66,12 +66,12 @@ export function LeadPost({ post, level: Name = "h2", preload }: Card & { preload
       className={`group grid items-center gap-x-16 gap-y-4.5 ${photo ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" : ""}`}
     >
       {photo && (
-        <PostCover photo={photo} shape="aspect-3/2" sizes="(min-width: 1024px) 57vw, 100vw" preload={preload} grows />
+        <PostCover photo={photo} shape="aspect-3/2" sizes="(min-width: 1280px) 700px, (min-width: 1024px) 57vw, 100vw" preload={preload} grows />
       )}
       <div className={photo ? "min-w-0" : "min-w-0 max-w-170"}>
         <PostDate post={post} />
         <Name className={`mt-1.5 text-[30px] leading-tight sm:text-[40px] ${NAME}`}>{post.title}</Name>
-        <p className="mt-3 line-clamp-4 text-[17px] text-foreground/80">{post.excerpt}</p>
+        <p className="mt-3 line-clamp-4 text-[1.0625rem] text-foreground/80">{post.excerpt}</p>
       </div>
     </Link>
   );
@@ -85,7 +85,7 @@ export function PostTile({ post, level: Name = "h2", className = "" }: Card & { 
         <PostCover
           photo={photo}
           shape="aspect-4/3"
-          sizes="(min-width: 1024px) 31vw, (min-width: 640px) 47vw, 100vw"
+          sizes="(min-width: 1280px) 382px, (min-width: 1024px) 31vw, (min-width: 640px) 47vw, 100vw"
           grows
         />
       )}

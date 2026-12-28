@@ -32,7 +32,7 @@ export default async function BookPage() {
           title="Book a call"
           line={
             <>
-              Pick a call and my calendar opens in a new tab. It&rsquo;s live, so what you see is open. To book a
+              Pick a call and it opens on my Square page in a new tab. Add it there, then choose a time. To book a
               session,{" "}
               <Link href="/inquire" className="underline underline-offset-4 hover:text-accent-text">
                 send me your date

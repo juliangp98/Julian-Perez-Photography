@@ -56,8 +56,8 @@ export const otherWaysToStart = ({
   { title: "Email me", line: "If a form isn't your thing", href: `mailto:${contactEmail}` },
 ];
 
-// The calls on Book, each at its own page of the Square calendar, where the
-// times are.
+// The calls on Book, each at its own page at Square, where it's added and then
+// a time is picked.
 export const callPlaces = ({ calls }: Pick<SiteSettings, "calls">): ClosingPlace[] =>
   [
     {
@@ -67,7 +67,7 @@ export const callPlaces = ({ calls }: Pick<SiteSettings, "calls">): ClosingPlace
     },
     {
       title: "Planning call",
-      line: "Already booked. We go over the plan for your session.",
+      line: "Already booked? We go over the plan for your session.",
       href: calls.planningCall.url,
     },
     { title: "Wedding timeline call", line: "Your day, hour by hour.", href: calls.weddingTimelineCall.url },

@@ -204,7 +204,7 @@ test("it holds the code's whole content but for a few edits, and what only Studi
 
   const posts = ofKind(docs, "journalPost") as (StudioDoc & { publishedAt: string; body: Fields[] })[];
   const [out, ahead] = [true, false].map((past) => posts.filter((p) => Date.parse(p.publishedAt) < Date.now() === past));
-  expect([out.length, ahead.length]).toEqual([3, 1]);
+  expect([out.length, ahead.length]).toEqual([4, 1]);
   expect(posts.every((p) => p.coverImage)).toBe(true);
   expect(out.filter((p) => p.featured)).toHaveLength(1);
   expect(out.filter((p) => p.body.some((part) => part._type === "image"))).toHaveLength(1);
@@ -279,11 +279,11 @@ test("every query runs over it, and gives back what was put in", async () => {
     const doc = ofKind(docs, "journalPost").find((d) => slugOf(d) === slug)!;
     return { _id: doc._id, ...without(asRead(doc, docs) as Fields, "body") };
   };
-  const [first, second, third] = ["a-barn-in-june", "what-to-bring", "first-snow"].map(card);
-  expect(filled(answers.getAllPosts), "newest first, without the one not out yet").toEqual([first, second, third]);
-  expect(answers.getPostSlugs).toHaveLength(3);
+  const [first, ...others] = ["a-barn-in-june", "what-to-bring", "first-snow", "open-house"].map(card);
+  expect(filled(answers.getAllPosts), "newest first, without the one not out yet").toEqual([first, ...others]);
+  expect(answers.getPostSlugs).toHaveLength(4);
   expect(filled(answers.getFeaturedPostFromSanity)).toEqual(first);
-  expect(filled(answers.getRelatedPosts)).toEqual([second, third]);
+  expect(filled(answers.getRelatedPosts)).toEqual(others);
 
   // The body keeps Studio's keys and types, with each photo's file read in.
   const { body } = ofKind(docs, "journalPost").find((d) => slugOf(d) === "a-barn-in-june") as unknown as { body: Fields[] };

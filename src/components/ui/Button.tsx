@@ -63,6 +63,8 @@ const INLINE = `inline text-left ${SHARED}`;
 const ON =
   "aria-pressed:border-send aria-pressed:bg-send aria-pressed:text-background aria-[current=page]:border-send aria-[current=page]:bg-send aria-[current=page]:text-background data-[on=true]:border-send";
 
+// With forced colors every line shows, a clear one too, so a `filter` that's off
+// has its in the page's own color.
 const LOOKS: Record<ButtonVariant, string> = {
   main: "border border-accent text-center text-foreground hover:bg-accent hover:text-white",
   send: "border border-send bg-send text-center text-background hover:border-accent hover:bg-accent hover:text-white",
@@ -72,7 +74,7 @@ const LOOKS: Record<ButtonVariant, string> = {
   delete: "border border-danger text-center text-danger hover:bg-danger hover:text-white",
   choice: `border border-rule text-left text-foreground hover:border-accent ${ON}`,
   filter:
-    "border-b-2 border-transparent text-muted hover:text-foreground aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-foreground",
+    "border-b-2 border-transparent text-muted hover:text-foreground aria-pressed:border-accent aria-pressed:font-medium aria-pressed:text-foreground forced-colors:not-aria-pressed:border-[Canvas]",
   dark: "min-w-11 justify-center font-medium text-background hover:text-rule",
 };
 

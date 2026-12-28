@@ -129,7 +129,7 @@ test("what the menu and footer show opens every page, four at once: the ones it'
     {
       body: published("categoryUmbrella"),
       tags: ["categoryUmbrella"],
-      pages: ["/", "/services", "/portfolio", "/questionnaire", "/sitemap.xml"],
+      pages: ["/", "/services", "/portfolio", "/questionnaire", "/faq", "/sitemap.xml"],
     },
     {
       body: published("serviceCategory"),

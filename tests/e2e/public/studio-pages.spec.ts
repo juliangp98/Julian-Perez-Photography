@@ -81,7 +81,7 @@ test("About has the portrait", async ({ page }) => {
 test("the journal lists the posts that are out, newest first, each with its cover and its page", async ({ page }) => {
   await page.goto("/journal");
   const cards = page.getByRole("main").getByRole("link").filter({ has: page.getByRole("heading", { level: 2 }) });
-  expect(POSTS).toHaveLength(3);
+  expect(POSTS).toHaveLength(4);
   await expect(cards.getByRole("heading")).toHaveText(POSTS.map((post) => post.title));
   for (const [i, post] of POSTS.entries()) {
     await expect(cards.nth(i)).toHaveAttribute("href", post.path);

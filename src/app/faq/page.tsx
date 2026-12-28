@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import JsonLd from "@/components/JsonLd";
 import { FAQ_PLACES } from "@/lib/closing-places";
-import { getSiteSettings } from "@/lib/content";
+import { getSiteSettings, getUmbrellas } from "@/lib/content";
 import { getAllFaqs } from "@/lib/faq";
-import { UMBRELLAS } from "@/lib/types";
 import { aiEnabled } from "@/lib/ai/ai";
 import { pageMetadata } from "@/lib/page-metadata";
 import ClosingBlock from "@/components/marketing/ClosingBlock";
@@ -25,7 +24,9 @@ export function generateMetadata(): Promise<Metadata> {
 // Consolidated, crawlable FAQ directory. The same FAQ set grounds the
 // concierge chat, so the page and the assistant always agree.
 export default async function FaqPage() {
-  const [items, settings] = await Promise.all([getAllFaqs(), getSiteSettings()]);
+  const [items, settings, groups] = await Promise.all([getAllFaqs(), getSiteSettings(), getUmbrellas()]);
+  // Studio's names, in its order, for the groups with a question to show.
+  const umbrellas = groups.filter(({ id }) => items.some((item) => item.umbrella === id)).map(({ id, title }) => ({ id, title }));
   const ai = aiEnabled();
 
   // One FAQPage block covering every question on this URL. (Per-service pages
@@ -50,19 +51,16 @@ export default async function FaqPage() {
       <JsonLd data={faqJsonLd} />
 
       <div
-        className={`${showGap} ${ai ? "grid gap-12 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start lg:gap-18" : "max-w-3xl"}`}
+        className={`${showGap} ${ai ? "grid gap-12 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start lg:gap-18 xl:grid-cols-[minmax(0,1fr)_370px]" : "max-w-3xl"}`}
       >
         <div className="min-w-0">
-          <FaqBrowser
-            items={items}
-            umbrellas={UMBRELLAS.map(({ id, title }) => ({ id, title }))}
-          />
+          <FaqBrowser items={items} umbrellas={umbrellas} />
         </div>
 
         {ai && (
           <aside className="min-w-0 overflow-hidden rounded-[14px] border border-border bg-white print:hidden lg:sticky lg:top-24">
             {/* The phone's menu leads here, so it takes the focus. */}
-            <h2 id={CHAT_ON_PAGE} tabIndex={-1} className="scroll-mt-24 px-5 pt-5 font-serif text-[26px] leading-tight">
+            <h2 id={CHAT_ON_PAGE} tabIndex={-1} className="scroll-mt-24 px-5 pt-5 font-serif text-[26px] leading-tight -outline-offset-2">
               Still wondering?
             </h2>
             <ConciergeChat variant="docked" />

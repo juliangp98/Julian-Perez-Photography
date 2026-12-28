@@ -27,7 +27,7 @@ export default async function AboutPage() {
   const portrait = about.headshotPhoto;
   // One column of a width that reads well, on its own or beside the portrait.
   const words = (
-    <div className="max-w-[34em] min-w-0 text-[17px] sm:text-lg">
+    <div className="max-w-[34em] min-w-0 text-[1.0625rem] sm:text-lg">
       <PageHeader title={about.heading} />
       <div className="mt-5 space-y-5 leading-[1.7] text-foreground/90 sm:mt-6">
         {about.bio.map((paragraph, i) => (

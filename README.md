@@ -297,7 +297,7 @@ Three sources:
 
 ## Embedded third-party tools
 
-- `**/book**` — links each of the four calls in `siteSettings.calls` to its own page of the Square calendar, in a new tab. Square's page is never put in a frame: there it shows no times, and any press on it opens a new tab where the visitor begins again.
+- `**/book**` — links each of the four calls in `siteSettings.calls` to its own page at Square, in a new tab. Square's page is never put in a frame: there it shows no times, and any press on it opens a new tab where the visitor begins again.
 - `**/client`** links to `siteSettings.clientGalleryUrl` (Pic-Time) in a tab of its own, beside the portal's sign-in. Nothing is embedded there.
 - **Google Reviews** — `src/components/marketing/GoogleReviews.tsx` tries the Places API first. If the call fails or env vars are unset, it renders the reviews typed into `siteSettings.testimonials`, with the month and year each was left where that's known, no count and no average, and a link to `siteSettings.googleProfileUrl` ("All reviews on Google →"). Home, `/inquire` and `/client` show the first three with words. A typed date without a month and a year ("3 days ago") shows no date. A failed call is reported to Sentry at most once a day from each server. If both are empty, the component renders `null` so the page degrades cleanly.
 
@@ -392,7 +392,7 @@ The site runs on Vercel. The domain's DNS is on Cloudflare.
    - `/robots.txt` is reachable
    - The LocalBusiness JSON-LD on `/` validates in [Google's Rich Results Test](https://search.google.com/test/rich-results)
    - The `/inquire` form delivers an email to the owner
-   - Each call on `/book` opens its own page at Square, with times to pick, and both doors on `/client` open
+   - Each call on `/book` opens its own page at Square, and Add there leads to the times, and both doors on `/client` open
    - Publishing in `/studio` reaches the site in under a second (webhook wired)
    - `npm run email:check` passes
 

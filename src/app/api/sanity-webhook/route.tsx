@@ -131,6 +131,7 @@ function pathsForType(type: string, slug?: string): string[] {
         "/services",
         "/portfolio",
         "/questionnaire",
+        "/faq",
         "/sitemap.xml",
       ];
     case "serviceCategory":

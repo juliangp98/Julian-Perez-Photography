@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
-import { siteSettingsFallback } from "../../../src/lib/site-settings-data";
+import type { SiteSettings } from "../../../src/lib/types";
 import { expectTall } from "../support/looks";
+import { publicStudio } from "./support/studio";
 import { test, expect } from "./support/test";
 
 // How About, Inquire, Book, Common questions and the journal stand on a
@@ -8,7 +9,8 @@ import { test, expect } from "./support/test";
 // studio-pages.spec.ts, and what the inquiry form does with its answers in
 // ../inquire.spec.ts.
 
-const { calls, contactEmail } = siteSettingsFallback;
+// As Studio has them. One call's address there isn't the code's.
+const { calls, contactEmail } = publicStudio().find((doc) => doc._id === "siteSettings") as unknown as SiteSettings;
 
 const box = async (part: Locator) => (await part.boundingBox())!;
 const main = (page: Page) => page.getByRole("main");
@@ -84,7 +86,7 @@ test("each call on Book is a link of its own to Square, in a new tab, and the pa
   expect(asked).toEqual([]);
 });
 
-test("Common questions is filtered by a row of words, and on a phone by a list, with one by service under either", async ({ page, isMobile }) => {
+test("Common questions is filtered by Studio's groups, in one row of words or on a phone from a list, with one by service under either", async ({ page, isMobile }) => {
   await page.goto("/faq");
   const words = page.getByRole("group", { name: "Show", exact: true });
   const list = page.getByRole("combobox", { name: "Show", exact: true });
@@ -96,6 +98,16 @@ test("Common questions is filtered by a row of words, and on a phone by a list, 
   await expect(service).toHaveCount(0);
   await expect(groups.first()).toHaveText("General");
   const all = parseInt(await count.innerText());
+
+  // By Studio's names and in its order, the one it renamed among them.
+  const groupNames = ["General", "Weddings & Couples", "Personal & Pro Portraits", "Family & Life Events", "Business & Shows"];
+  if (isMobile) await expect(list.getByRole("option")).toHaveText(["All questions", ...groupNames]);
+  else {
+    const buttons = words.getByRole("button");
+    await expect(buttons).toHaveText(["All", ...groupNames]);
+    const tops = await buttons.evaluateAll((all) => all.map((button) => Math.round(button.getBoundingClientRect().top)));
+    expect(new Set(tops).size, "one row").toBe(1);
+  }
 
   const pick = async () => {
     if (isMobile) await list.selectOption({ label: "Weddings & Couples" });
@@ -115,7 +127,7 @@ test("Common questions is filtered by a row of words, and on a phone by a list, 
   expect(parseInt(await count.innerText())).toBeLessThan(some);
 
   // The two filters are one: what's picked in either shows in the other.
-  await page.setViewportSize(isMobile ? { width: 1000, height: 800 } : { width: 390, height: 800 });
+  await page.setViewportSize(isMobile ? { width: 1300, height: 800 } : { width: 390, height: 800 });
   if (isMobile) await expect(words.getByRole("button", { name: "Weddings & Couples", exact: true })).toHaveAttribute("aria-pressed", "true");
   else await expect(list).toHaveValue("weddings-couples");
 });
@@ -134,7 +146,7 @@ test("a question opens to its answer and the way to its service's prices", async
 test("the journal has its newest post large and the rest as tiles, and a post reads in one column", async ({ page, isMobile }) => {
   await page.goto("/journal");
   const covers = main(page).locator("a img");
-  await expect(covers).toHaveCount(3);
+  await expect(covers).toHaveCount(4);
   const [newest, ...rest] = await Promise.all((await covers.all()).map((cover) => box(cover.locator("xpath=.."))));
   expect(newest.width / newest.height).toBeCloseTo(3 / 2, 1);
   for (const tile of rest) {
@@ -148,10 +160,18 @@ test("the journal has its newest post large and the rest as tiles, and a post re
   const text = await box(page.getByText("Robin and Sage planned the whole day"));
   expect(text.width).toBeLessThanOrEqual(680);
   expect(text.width).toBeGreaterThan(isMobile ? 330 : 670);
-  // In the middle of the page.
+  // In the middle of the page, on a screen with room to spare.
   expect(Math.abs(text.x + text.width / 2 - page.viewportSize()!.width / 2)).toBeLessThanOrEqual(8);
-  // On a phone the other posts are one, since the way to all of them is beside it.
+  // Three others, two on a tablet so no third stands alone, and one on a phone.
   const more = page.locator("section").filter({ has: page.getByRole("heading", { name: "More stories", exact: true }) });
-  await expect(more.getByRole("heading", { level: 3 }).filter({ visible: true })).toHaveCount(isMobile ? 1 : 2);
+  const others = more.getByRole("heading", { level: 3 }).filter({ visible: true });
+  await expect(others).toHaveCount(isMobile ? 1 : 3);
+  if (!isMobile) {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await expect(others).toHaveCount(2);
+    // There the words line up with the title.
+    const title = await box(page.getByRole("heading", { level: 1 }));
+    expect((await box(page.getByText("Robin and Sage planned the whole day"))).x).toBe(title.x);
+  }
   await expect(more.getByRole("link", { name: "All posts", exact: true })).toHaveAttribute("href", "/journal");
 });

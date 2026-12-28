@@ -253,7 +253,8 @@ export default function InquiryForm({
     const first = (["name", "email", "service", "message"] as const).find((k) => next[k]);
     if (first) {
       const el = document.getElementById(BOX[first]);
-      el?.focus();
+      // The focus would take the page there at once, ahead of the scroll.
+      el?.focus({ preventScroll: true });
       el?.scrollIntoView({ block: "center", behavior: scrollBehavior() });
       return;
     }
