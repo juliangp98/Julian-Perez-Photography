@@ -41,6 +41,8 @@ import { triageVerdict, type InquiryTriage } from "@/lib/triage";
 // ---------------------------------------------------------------------------
 
 const ACCENT = "#8a6e4b";
+// Gold words, darker than the accent so small ones read.
+const ACCENT_TEXT = "#7a6040";
 const FOREGROUND = "#0e0e0e";
 const MUTED = "#6b6b6b";
 const BG = "#fafaf7";
@@ -50,6 +52,90 @@ const BORDER = "#e7e4dd";
 const SERIF = "Georgia, 'Times New Roman', serif";
 const SANS =
   "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif";
+
+// ---------------------------------------------------------------------------
+// The few looks an email's words have
+//
+// An alert's lines are read back: Julian's reply from Gmail quotes them, and
+// quotesAlert (src/lib/email/inbound.ts) finds their words as they were
+// written, to keep an alert from reaching a client. A tag inside a line, or
+// capitals set by a style, breaks that match in some mail apps, so a look here
+// is a whole line's and every line of an alert is one piece of text.
+// ---------------------------------------------------------------------------
+
+const READING = { fontSize: "16px", lineHeight: "26px", color: FOREGROUND };
+// What stands beside the reading text: a label, an expiry, where a reply goes.
+const SMALL = { fontSize: "14px", lineHeight: "22px", color: MUTED };
+const LINK = { color: ACCENT_TEXT, textDecoration: "underline" };
+
+function Heading({ children, gap = 12 }: { children: ReactNode; gap?: number }) {
+  return (
+    <Text
+      style={{
+        fontFamily: SERIF,
+        fontSize: "22px",
+        lineHeight: "30px",
+        color: FOREGROUND,
+        margin: `0 0 ${gap}px 0`,
+      }}
+    >
+      {children}
+    </Text>
+  );
+}
+
+// The name of what's under it, in plain words.
+function Label({ children }: { children: ReactNode }) {
+  return <Text style={{ ...SMALL, fontWeight: 500, margin: "0 0 4px 0" }}>{children}</Text>;
+}
+
+// Words typed by someone, their line breaks kept.
+function Typed({ children }: { children: string }) {
+  return <Text style={{ ...READING, margin: 0, whiteSpace: "pre-wrap" }}>{children}</Text>;
+}
+
+// A white box with a thin edge. Its words set their own color, as all of an
+// email's do, so they read on whatever ground a mail app puts under them.
+function Box({ children }: { children: ReactNode }) {
+  return (
+    <Section
+      style={{
+        backgroundColor: "#ffffff",
+        border: `1px solid ${BORDER}`,
+        borderRadius: "8px",
+        padding: "14px 18px",
+        margin: "0 0 24px 0",
+      }}
+    >
+      {children}
+    </Section>
+  );
+}
+
+// The one thing an email asks for, outlined as the site's main button is.
+function OutlinedButton({ href, label }: { href: string; label: string }) {
+  return (
+    <Section style={{ margin: "22px 0" }}>
+      <Link
+        href={href}
+        style={{
+          display: "inline-block",
+          // The hub's longest label stays on one line on the smallest phone.
+          padding: "11px 24px",
+          textAlign: "center",
+          border: `1px solid ${ACCENT}`,
+          borderRadius: "9999px",
+          color: FOREGROUND,
+          textDecoration: "none",
+          fontSize: "16px",
+          lineHeight: "24px",
+        }}
+      >
+        {label}
+      </Link>
+    </Section>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Shared layout wrapper
@@ -64,7 +150,14 @@ export function BrandedEmailLayout({
 }) {
   return (
     <Html lang="en">
-      <Head />
+      {/* The colors below are one set, for a light ground. Apple's Mail keeps
+          to that; an app that darkens an email anyway changes the ground and
+          the words together. */}
+      <Head>
+        <meta name="color-scheme" content="light only" />
+        <meta name="supported-color-schemes" content="light only" />
+        <style>{":root { color-scheme: light only; supported-color-schemes: light only; }"}</style>
+      </Head>
       {preview && <Preview>{preview}</Preview>}
       <Body
         style={{
@@ -80,6 +173,8 @@ export function BrandedEmailLayout({
             maxWidth: "600px",
             margin: "0 auto",
             padding: "40px 24px",
+            // A long address or link breaks rather than widen a phone's page.
+            wordBreak: "break-word",
           }}
         >
           {/* Header */}
@@ -114,52 +209,27 @@ export function BrandedEmailLayout({
               margin: "40px 0 24px 0",
             }}
           />
-          <Text
-            style={{
-              fontSize: "12px",
-              color: MUTED,
-              lineHeight: "20px",
-              margin: 0,
-            }}
-          >
+          <Text style={{ ...SMALL, margin: 0 }}>
             Based in NOVA · Serving the DMV
             <br />
-            <Link
-              href={SITE_URL}
-              style={{ color: ACCENT }}
-            >
+            <Link href={SITE_URL} style={LINK}>
               julianperezphotography.com
             </Link>
             {" · "}
-            <Link href={`mailto:${CONTACT_EMAIL}`} style={{ color: ACCENT }}>
+            <Link href={`mailto:${CONTACT_EMAIL}`} style={LINK}>
               {CONTACT_EMAIL}
             </Link>
           </Text>
-          <Text
-            style={{
-              fontSize: "12px",
-              color: MUTED,
-              margin: "8px 0 0 0",
-            }}
-          >
-            <Link
-              href="https://instagram.com/julianperezphotography"
-              style={{ color: ACCENT }}
-            >
+          <Text style={{ ...SMALL, margin: "4px 0 0 0" }}>
+            <Link href="https://instagram.com/julianperezphotography" style={LINK}>
               Instagram
             </Link>
             {" · "}
-            <Link
-              href="https://facebook.com/julianperezphotographyllc"
-              style={{ color: ACCENT }}
-            >
+            <Link href="https://facebook.com/julianperezphotographyllc" style={LINK}>
               Facebook
             </Link>
             {" · "}
-            <Link
-              href="https://youtube.com/@julianperezphotography"
-              style={{ color: ACCENT }}
-            >
+            <Link href="https://youtube.com/@julianperezphotography" style={LINK}>
               YouTube
             </Link>
           </Text>
@@ -172,14 +242,6 @@ export function BrandedEmailLayout({
 // ---------------------------------------------------------------------------
 // Inquiry email (sent to Julian)
 // ---------------------------------------------------------------------------
-
-const SECTION_LABEL = {
-  fontSize: "12px",
-  textTransform: "uppercase" as const,
-  letterSpacing: "0.1em",
-  color: MUTED,
-  margin: "0 0 8px 0",
-};
 
 type InquiryData = {
   name: string;
@@ -206,7 +268,7 @@ function AlertFooter({ lines }: { lines: string[] }) {
   return (
     <Section style={{ margin: "16px 0 0 0" }}>
       {lines.map((line, i) => (
-        <Text key={i} style={{ fontSize: "12px", color: MUTED, lineHeight: "18px", margin: "0 0 4px 0" }}>
+        <Text key={i} style={{ ...SMALL, margin: "0 0 4px 0" }}>
           {line}
         </Text>
       ))}
@@ -259,99 +321,62 @@ export function InquiryEmailTemplate({
 
   return (
     <>
-      <Text
-        style={{
-          fontFamily: SERIF,
-          fontSize: "20px",
-          color: FOREGROUND,
-          margin: "0 0 24px 0",
-        }}
-      >
-        New inquiry
-      </Text>
+      <Heading>New inquiry</Heading>
       {notes.map((note, i) => (
-        <Text key={i} style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>
+        <Text key={i} style={{ ...READING, margin: "0 0 12px 0" }}>
           {note}
         </Text>
       ))}
 
       {triage ? (
-        <Section style={{ border: `1px solid ${BORDER}`, padding: "12px 16px", margin: "0 0 24px 0" }}>
-          <Text style={SECTION_LABEL}>AI assessment</Text>
-          <Text style={{ fontSize: "14px", fontWeight: 600, color: FOREGROUND, margin: "0 0 6px 0" }}>
-            {triageVerdict(triage)}
-          </Text>
-          <Text style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "20px", margin: "0 0 6px 0" }}>
-            {triage.summary}
-          </Text>
+        <Box>
+          <Label>AI assessment</Label>
+          <Text style={{ ...READING, fontWeight: 600, margin: "0 0 4px 0" }}>{triageVerdict(triage)}</Text>
+          <Text style={{ ...READING, margin: "0 0 4px 0" }}>{triage.summary}</Text>
           {triage.fitReason || triage.urgencyReason ? (
-            <Text style={{ fontSize: "12px", color: MUTED, lineHeight: "18px", margin: 0 }}>
+            <Text style={{ ...SMALL, margin: 0 }}>
               {[triage.fitReason, triage.urgencyReason].filter(Boolean).join(" ")}
             </Text>
           ) : null}
           {details.length ? (
             <>
-              <Text style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "20px", margin: "10px 0 0 0" }}>
-                {ALSO_MENTIONED}
-              </Text>
+              <Text style={{ ...READING, margin: "10px 0 0 0" }}>{ALSO_MENTIONED}</Text>
               {details.map((detail, i) => (
-                <Text key={i} style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "20px", margin: 0 }}>
-                  - {detail}
+                <Text key={i} style={{ ...READING, margin: 0 }}>
+                  {`- ${detail}`}
                 </Text>
               ))}
             </>
           ) : null}
-        </Section>
+        </Box>
       ) : null}
 
-      {fields.map(([label, value]) =>
-        value ? (
-          <Text
-            key={label}
-            style={{
-              fontSize: "14px",
-              color: FOREGROUND,
-              margin: "0 0 6px 0",
-              lineHeight: "20px",
-            }}
-          >
-            <span style={{ color: MUTED }}>{label}:</span> {value}
-          </Text>
-        ) : null,
-      )}
-
-      <Section
-        style={{
-          borderLeft: `3px solid ${ACCENT}`,
-          paddingLeft: "16px",
-          margin: "20px 0",
-        }}
-      >
-        <Text style={SECTION_LABEL}>Message</Text>
-        <Text
-          style={{
-            fontSize: "14px",
-            color: FOREGROUND,
-            lineHeight: "22px",
-            margin: 0,
-            whiteSpace: "pre-wrap",
-          }}
-        >
-          {data.message}
-        </Text>
+      <Section style={{ margin: "0 0 24px 0" }}>
+        {fields.map(([label, value]) =>
+          value ? (
+            <Text key={label} style={{ ...READING, margin: "0 0 2px 0" }}>
+              {`${label}: ${value}`}
+            </Text>
+          ) : null,
+        )}
       </Section>
 
-      {draftReplyUrl ? <PillButton href={draftReplyUrl} label="Draft a reply" /> : null}
+      <Box>
+        <Label>Message</Label>
+        <Typed>{data.message}</Typed>
+      </Box>
+
+      {draftReplyUrl ? <OutlinedButton href={draftReplyUrl} label="Draft a reply" /> : null}
       {projectUrl ? (
-        <Text style={{ fontSize: "14px", margin: "0 0 8px 0" }}>
-          <Link href={projectUrl} style={{ color: ACCENT }}>
+        <Text style={{ ...READING, margin: "0 0 8px 0" }}>
+          <Link href={projectUrl} style={LINK}>
             Open the project
           </Link>
         </Text>
       ) : null}
       {callPrepUrl ? (
-        <Text style={{ fontSize: "14px", margin: "0 0 8px 0" }}>
-          <Link href={callPrepUrl} style={{ color: ACCENT }}>
+        <Text style={{ ...READING, margin: "0 0 8px 0" }}>
+          <Link href={callPrepUrl} style={LINK}>
             Prep for the call
           </Link>
         </Text>
@@ -417,133 +442,67 @@ export function QuestionnaireEmailTemplate({
 }) {
   return (
     <>
-      <Text
-        style={{
-          fontFamily: SERIF,
-          fontSize: "20px",
-          color: FOREGROUND,
-          margin: "0 0 4px 0",
-        }}
-      >
-        {questionnaireTitle}
-      </Text>
-      <Text style={{ fontSize: "13px", color: MUTED, margin: "0 0 24px 0" }}>
-        {serviceTitle} · {submittedAt}
-      </Text>
+      <Heading gap={4}>{questionnaireTitle}</Heading>
+      <Text style={{ ...SMALL, margin: "0 0 24px 0" }}>{`${serviceTitle} · ${submittedAt}`}</Text>
       {changes ? (
-        <Section style={{ borderLeft: `3px solid ${ACCENT}`, paddingLeft: "16px", margin: "0 0 20px 0" }}>
-          <Text style={{ fontSize: "14px", fontWeight: 600, color: FOREGROUND, margin: "0 0 8px 0" }}>
-            {changes.title}
-          </Text>
+        <Section style={{ margin: "0 0 20px 0" }}>
+          <Label>{changes.title}</Label>
           {changes.rows.map((row, i) => (
             <div key={i} style={{ margin: "0 0 10px 0" }}>
-              <Text style={{ fontSize: "12px", color: MUTED, margin: "0 0 2px 0" }}>{row.label}</Text>
-              <Text
-                style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "22px", margin: 0, whiteSpace: "pre-wrap" }}
-              >
-                {`Was: ${row.was}`}
-              </Text>
-              <Text
-                style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "22px", margin: 0, whiteSpace: "pre-wrap" }}
-              >
-                {`Now: ${row.now}`}
-              </Text>
+              <Text style={{ ...READING, fontWeight: 600, margin: 0 }}>{row.label}</Text>
+              <Typed>{`Was: ${row.was}`}</Typed>
+              <Typed>{`Now: ${row.now}`}</Typed>
             </div>
           ))}
         </Section>
       ) : null}
       {notes.map((note, i) => (
-        <Text key={i} style={{ fontSize: "14px", color: FOREGROUND, margin: "0 0 12px 0" }}>
+        <Text key={i} style={{ ...READING, margin: "0 0 12px 0" }}>
           {note}
         </Text>
       ))}
-      {projectUrl ? <PillButton href={projectUrl} label="Open the project" /> : null}
+      {projectUrl ? <OutlinedButton href={projectUrl} label="Open the project" /> : null}
 
       {planLabel && (
-        <Section
-          style={{
-            backgroundColor: "#ffffff",
-            border: `1px solid ${ACCENT}`,
-            borderRadius: "8px",
-            padding: "16px 20px",
-            margin: "0 0 24px 0",
-          }}
-        >
-          <Text
-            style={{
-              fontSize: "13px",
-              color: FOREGROUND,
-              margin: "0",
-            }}
-          >
-            {`${planLabel} PDF is attached to this email.`}
-          </Text>
-        </Section>
+        <Box>
+          <Text style={{ ...READING, margin: 0 }}>{`${planLabel} PDF is attached to this email.`}</Text>
+        </Box>
       )}
 
       {sections.map((section, si) => (
-        <Section key={si} style={{ margin: "0 0 24px 0" }}>
+        <Section key={si} style={{ margin: "0 0 28px 0" }}>
           <Text
             style={{
-              fontSize: "11px",
-              textTransform: "uppercase" as const,
-              letterSpacing: "0.15em",
-              color: ACCENT,
-              fontWeight: "bold",
-              margin: "0 0 12px 0",
-              borderBottom: `1px solid ${BORDER}`,
-              paddingBottom: "6px",
+              fontFamily: SERIF,
+              fontSize: "18px",
+              lineHeight: "26px",
+              color: FOREGROUND,
+              borderTop: `1px solid ${BORDER}`,
+              paddingTop: "18px",
+              margin: "0 0 10px 0",
             }}
           >
             {section.title}
           </Text>
           {section.fields.map((field, fi) => (
-            <div key={fi} style={{ margin: "0 0 10px 0" }}>
-              <Text
-                style={{
-                  fontSize: "12px",
-                  color: MUTED,
-                  margin: "0 0 2px 0",
-                }}
-              >
-                {field.label}
-              </Text>
+            <div key={fi} style={{ margin: "0 0 12px 0" }}>
+              <Text style={{ ...SMALL, margin: 0 }}>{field.label}</Text>
               {"files" in field ? (
                 // File-attachment fields render as real React links so the
                 // filename (which is user-supplied) is escaped by React
                 // rather than concatenated into an HTML string.
-                <div
-                  style={{
-                    fontSize: "14px",
-                    color: FOREGROUND,
-                    lineHeight: "22px",
-                    margin: 0,
-                  }}
-                >
+                <div style={{ ...READING, margin: 0 }}>
                   {field.files.map(({ name, url }, i) => (
                     <div key={i}>
                       •{" "}
-                      <Link
-                        href={url}
-                        style={{ color: ACCENT, textDecoration: "underline" }}
-                      >
+                      <Link href={url} style={LINK}>
                         {name}
                       </Link>
                     </div>
                   ))}
                 </div>
               ) : (
-                <Text
-                  style={{
-                    fontSize: "14px",
-                    color: FOREGROUND,
-                    lineHeight: "22px",
-                    margin: 0,
-                    whiteSpace: "pre-wrap",
-                  }}
-                >
-                  {field.value}
-                </Text>
+                <Typed>{field.value}</Typed>
               )}
             </div>
           ))}
@@ -572,98 +531,43 @@ export function ClientConfirmationTemplate({
 
   return (
     <>
-      <Text
-        style={{
-          fontSize: "15px",
-          color: FOREGROUND,
-          lineHeight: "24px",
-          margin: "0 0 16px 0",
-        }}
-      >
-        Hi {clientName.split(" ")[0]},
-      </Text>
+      <Text style={{ ...READING, margin: "0 0 16px 0" }}>Hi {clientName.split(" ")[0]},</Text>
 
-      <Text
-        style={{
-          fontSize: "15px",
-          color: FOREGROUND,
-          lineHeight: "24px",
-          margin: "0 0 24px 0",
-        }}
-      >
+      <Text style={{ ...READING, margin: "0 0 24px 0" }}>
         {isQuestionnaire
           ? `Thanks so much for filling out your ${questionnaireTitle?.toLowerCase().replace(" questionnaire", "")} questionnaire! It's in my inbox. I'll review everything and reach out with next steps ${REPLY_WITHIN}.`
           : `Thanks so much for reaching out! Your inquiry is in my inbox. I'll review it and get back to you ${REPLY_WITHIN}.`}
       </Text>
 
       {planLabel && (
-        <Section
-          style={{
-            backgroundColor: "#ffffff",
-            border: `1px solid ${ACCENT}`,
-            borderRadius: "8px",
-            padding: "20px 24px",
-            margin: "0 0 24px 0",
-          }}
-        >
+        <Box>
           <Text
             style={{
               fontFamily: SERIF,
-              fontSize: "16px",
+              fontSize: "18px",
+              lineHeight: "26px",
               color: FOREGROUND,
-              margin: "0 0 12px 0",
+              margin: "0 0 6px 0",
             }}
           >
             {`Your ${planLabel}`}
           </Text>
-          <Text
-            style={{
-              fontSize: "13px",
-              color: MUTED,
-              margin: "0",
-              lineHeight: "20px",
-            }}
-          >
+          <Text style={{ ...SMALL, margin: 0 }}>
             {`A PDF copy of your ${planLabel} is attached to this email. Save or print it if you like.`}
           </Text>
-        </Section>
+        </Box>
       )}
 
-      <Text style={{ fontSize: "14px", color: MUTED, lineHeight: "22px" }}>
+      <Text style={{ ...READING, margin: "0 0 16px 0" }}>
         In the meantime, feel free to reply anytime with questions.
       </Text>
 
-      <Text style={{ fontSize: "15px", color: FOREGROUND, lineHeight: "24px", margin: "16px 0 0 0" }}>
+      <Text style={{ ...READING, margin: 0 }}>
         Talk soon,
         <br />
         Julian
       </Text>
     </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Shared pill button
-// ---------------------------------------------------------------------------
-
-function PillButton({ href, label }: { href: string; label: string }) {
-  return (
-    <Section style={{ margin: "24px 0" }}>
-      <Link
-        href={href}
-        style={{
-          backgroundColor: FOREGROUND,
-          color: "#ffffff",
-          padding: "12px 24px",
-          borderRadius: "9999px",
-          textDecoration: "none",
-          fontSize: "14px",
-          display: "inline-block",
-        }}
-      >
-        {label}
-      </Link>
-    </Section>
   );
 }
 
@@ -681,35 +585,17 @@ export function MagicLinkEmailTemplate({
   const isAdmin = kind === "admin";
   return (
     <>
-      <Text
-        style={{
-          fontFamily: SERIF,
-          fontSize: "20px",
-          color: FOREGROUND,
-          margin: "0 0 16px 0",
-        }}
-      >
-        {isAdmin ? "Your admin sign-in link" : "Your sign-in link"}
-      </Text>
-      <Text
-        style={{
-          fontSize: "15px",
-          color: FOREGROUND,
-          lineHeight: "24px",
-          margin: "0 0 8px 0",
-        }}
-      >
+      <Heading>{isAdmin ? "Your admin sign-in link" : "Your sign-in link"}</Heading>
+      <Text style={{ ...READING, margin: 0 }}>
         {isAdmin
           ? "Here's your secure link to the admin dashboard."
           : "Here's your secure link to your client portal. No password needed."}
       </Text>
-      <PillButton
+      <OutlinedButton
         href={link}
         label={isAdmin ? "Open the admin dashboard →" : "Open your portal →"}
       />
-      <Text
-        style={{ fontSize: "13px", color: MUTED, lineHeight: "20px", margin: 0 }}
-      >
+      <Text style={{ ...SMALL, margin: 0 }}>
         This link expires in 20 minutes. If you didn&rsquo;t ask for it, you
         can ignore this email.
       </Text>
@@ -737,12 +623,7 @@ export type NotificationLine =
   | readonly EmailLinePart[]
   | { rich: readonly RichNode[]; hosts?: boolean; words?: SiteWords };
 
-const LINE_STYLE = {
-  fontSize: "15px",
-  color: FOREGROUND,
-  lineHeight: "24px",
-  margin: "0 0 12px 0",
-};
+const LINE_STYLE = { ...READING, margin: "0 0 12px 0" };
 
 export function NotificationEmailTemplate({
   heading,
@@ -761,16 +642,7 @@ export function NotificationEmailTemplate({
 }) {
   return (
     <>
-      <Text
-        style={{
-          fontFamily: SERIF,
-          fontSize: "20px",
-          color: FOREGROUND,
-          margin: "0 0 16px 0",
-        }}
-      >
-        {heading}
-      </Text>
+      <Heading>{heading}</Heading>
       {lines.map((line, i) =>
         typeof line === "string" ? (
           <Text key={i} style={LINE_STYLE}>
@@ -786,7 +658,7 @@ export function NotificationEmailTemplate({
               typeof part === "string" ? (
                 <Fragment key={j}>{part}</Fragment>
               ) : (
-                <Link key={j} href={part.href} style={{ color: ACCENT, textDecoration: "underline" }}>
+                <Link key={j} href={part.href} style={LINK}>
                   {part.text}
                 </Link>
               ),
@@ -798,20 +670,16 @@ export function NotificationEmailTemplate({
         <Section style={{ margin: "4px 0 20px 0" }}>
           {items.map((item, i) => (
             <Section key={i} style={{ borderTop: `1px solid ${BORDER}`, padding: "12px 0" }}>
-              <Text style={{ fontSize: "15px", fontWeight: 600, color: FOREGROUND, margin: "0 0 4px 0" }}>
-                {item.title}
-              </Text>
-              <Text style={{ fontSize: "14px", color: FOREGROUND, lineHeight: "20px", margin: "0 0 6px 0" }}>
-                {item.text}
-              </Text>
-              <Link href={item.link.href} style={{ fontSize: "14px", color: ACCENT, textDecoration: "underline" }}>
+              <Text style={{ ...READING, fontWeight: 600, margin: 0 }}>{item.title}</Text>
+              <Text style={{ ...READING, margin: "0 0 4px 0" }}>{item.text}</Text>
+              <Link href={item.link.href} style={{ ...READING, ...LINK }}>
                 {item.link.label}
               </Link>
             </Section>
           ))}
         </Section>
       ) : null}
-      {cta && <PillButton href={cta.href} label={cta.label} />}
+      {cta && <OutlinedButton href={cta.href} label={cta.label} />}
       {footer ? <AlertFooter lines={footer} /> : null}
     </>
   );
@@ -866,7 +734,7 @@ function emailNode(node: RichNode, key: number, how: EmailDrawing): ReactNode {
     }
     case "p":
       return (
-        <Text key={key} style={{ fontSize: "15px", color, lineHeight: "24px", margin: how.nested ? "0" : how.gap }}>
+        <Text key={key} style={{ ...READING, color, margin: how.nested ? "0" : how.gap }}>
           {emailEach(node.children, how)}
         </Text>
       );
@@ -879,8 +747,7 @@ function emailNode(node: RichNode, key: number, how: EmailDrawing): ReactNode {
           style={{
             margin: how.nested ? "4px 0 0 0" : how.gap,
             padding: "0 0 0 24px",
-            fontSize: "15px",
-            lineHeight: "24px",
+            ...READING,
             color,
           }}
         >
@@ -958,13 +825,7 @@ export function PipelineEmailTemplate(props: { body: string } | { nodes: readonl
       {props.body.split(/\n{2,}/).map((p, i) => (
         <Text
           key={i}
-          style={{
-            fontSize: "15px",
-            color: FOREGROUND,
-            lineHeight: "24px",
-            margin: "0 0 16px 0",
-            whiteSpace: "pre-line",
-          }}
+          style={{ ...READING, margin: "0 0 16px 0", whiteSpace: "pre-line" }}
         >
           {linkify(p)}
         </Text>

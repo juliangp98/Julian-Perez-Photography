@@ -181,6 +181,7 @@ cp .env.example .env.local
 | `npm run test:public` | The public pages' layout, accessibility, links, menus and footer, what they draw from Studio, and the cards, packages, films and viewers, with made-up Studio content, and what each page's scripts weigh, on :3101. With `CI=1`, also what a publish and an outage do to them |
 | `npm run check:links -- <address>` | Follow a site's own links from its sitemap and list the links, pictures and page anchors that don't work. It only reads. Links that leave the site are listed and pictures kept on another site, as Studio's photos are, are counted, not checked |
 | `npm run pictures -- before` | Take a picture of every page at a desktop's size and a phone's; `-- after` takes a second set, and `.pictures/index.html` shows the pairs side by side |
+| `npm run emails` | Draw every email the site sends and both planning PDFs with made-up people, as `origin/main` has them and as this copy does, side by side in `.pictures/emails/index.html`. It sends nothing. `-- <commit>` compares with another commit, and `-- words <commit>` rewrites the words the emails' spec checks |
 | `npm run env:docs` | Regenerate `.env.example` and `docs/configuration.md` from `src/lib/config.ts` |
 | `npm run email:check` | Check SPF, DMARC, the Resend domain and DKIM, the receiving MX and the webhook, with a fix for each failure. `-- --send you@example.com` also sends a test email |
 | `npm run import-photos -- --source <dir>` | Copy Lightroom exports into `public/portfolio/<slug>/` and regenerate `src/lib/portfolio-manifest.ts` |
