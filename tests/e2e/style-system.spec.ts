@@ -251,7 +251,6 @@ test("capitals are only on the gold words over a group and on Most popular", () 
   expect(tally((f) => f.code.match(/\buppercase\b/g)?.length ?? 0)).toEqual({
     "src/components/marketing/PackageCard.tsx": 1,
     "src/components/ui/GroupDivider.tsx": 1,
-    "src/lib/email/email-templates.tsx": 2,
   });
 });
 
