@@ -29,16 +29,11 @@ test("the chat is in the corner of every page but Common questions, which has it
 });
 
 test.describe("on a phone", () => {
-  test.skip(({ isMobile }) => !isMobile, "a computer has the button from the start");
+  test.skip(({ isMobile }) => !isMobile, "a computer has no such menu, and no keyboard over the page");
 
-  test("there's no button until the chat has been opened from the menu, and then a small one stays", async ({ page }) => {
+  test("the menu opens the chat too, and comes back to it while it's open", async ({ page }) => {
     const { corner, panel, title, minimize, box } = chatOn(page);
     await page.goto("/about");
-    await openPhoneMenu(page);
-    await phoneMenu(page).close.click();
-    await expect(corner).toBeHidden();
-    await expect(panel).toHaveCount(0);
-
     await openPhoneMenu(page);
     await askInMenu(page).click();
     await expect(phoneMenu(page).menu).toHaveCount(0);
@@ -56,16 +51,9 @@ test.describe("on a phone", () => {
 
     await minimize.click();
     await expect(corner).toBeFocused();
-    expect((await corner.boundingBox())!.width, "only the word Ask").toBeLessThan(90);
-    await page.reload();
-    await expect(corner).toBeVisible();
-    await page.goto("/services");
-    await expect(corner).toBeVisible();
   });
 
-  test("on Common questions the menu's button goes to the chat on the page, and a question asked there leaves the button on the next", async ({
-    page,
-  }) => {
+  test("on Common questions the menu's button goes to the chat on the page, which has no button of its own", async ({ page }) => {
     await answers(page);
     const { corner, panel, log, box } = chatOn(page);
     await page.goto("/faq");
@@ -223,14 +211,26 @@ test.describe("on a phone", () => {
   });
 });
 
-test("on a computer the button is there from the start, and is gone while the chat is open", async ({ page, isMobile }) => {
-  test.skip(isMobile, "a phone has it once the chat has been used");
-  const { corner, panel, box } = chatOn(page);
-  await page.goto("/about");
-  await expect(corner).toBeVisible();
+test("the button is there from the start at every size, its speech bubble beside one word on a phone, and is gone while the chat is open", async ({ page, isMobile }) => {
+  const { corner, panel, title, box } = chatOn(page);
+  const start = page.viewportSize()!;
+  for (const width of isMobile ? [320, 390, 768] : [700, 1000, 1024, 1920]) {
+    await page.setViewportSize({ width, height: start.height });
+    await page.goto("/about");
+    await expect(corner, `${width} wide`).toBeInViewport({ ratio: 1 });
+    await expectOnTop(corner, `${width} wide`);
+    const { width: wide, height } = (await corner.boundingBox())!;
+    expect(height, `${width} wide`).toBeGreaterThanOrEqual(44);
+    if (width < 1024) expect(wide, "only the bubble and the word Ask").toBeLessThan(100);
+    const bubble = (await corner.locator("svg").boundingBox())!;
+    expect([bubble.width, bubble.height], `${width} wide`).toEqual([20, 20]);
+  }
+  await page.setViewportSize(start);
   await openChat(page);
   await expect(corner).toHaveCount(0);
-  await expect(box).toBeFocused();
+  // In the box a phone's focus would bring the keyboard up over the page.
+  await expect(isMobile ? title : box).toBeFocused();
+  if (isMobile) return;
   const { width, height } = page.viewportSize()!;
   expect(await panel.boundingBox()).toEqual({ x: width - 32 - 392, y: height - 32 - 560, width: 392, height: 560 });
 });
@@ -303,18 +303,10 @@ test("what a form's box opens stands over the open chat: the calendar, and the p
 });
 
 test("at the foot of the page the button stands clear of the footer's words", async ({ page, isMobile }) => {
-  const { corner, minimize } = chatOn(page);
+  const { corner } = chatOn(page);
   await page.goto("/about");
-  // A phone has no room set aside until it has the button.
-  const tall = () => page.getByRole("contentinfo").evaluate((el) => el.getBoundingClientRect().height);
-  const fresh = await tall();
-  if (isMobile) {
-    await openChat(page);
-    await minimize.click();
-  }
   await expect(corner).toBeVisible();
-  if (isMobile) expect(await tall()).toBeGreaterThan(fresh);
-  for (const width of isMobile ? [320, 390, 768] : [1024, 1280, 1536, 1600, 1920]) {
+  for (const width of isMobile ? [320, 390, 768] : [1024, 1280, 1536, 1600, 1663, 1664, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
     const button = await edges(corner);

@@ -6,10 +6,10 @@
 // (concierge-store.ts), so a page change or a reload leaves it as it was, and
 // chat-place.ts says which pages have it.
 //
-// On a computer the button is always there. A phone has it once the chat has
-// been used, and until then the way in is the menu's "Ask a quick question".
-// The focus moves only when the visitor presses one of them, Minimize, or
-// Escape inside.
+// The button is there from the start, a speech bubble and "Ask a question", or
+// the one word "Ask" on a phone, and the phone's menu opens the chat too, with
+// "Ask a quick question". The focus moves only when the visitor presses one of
+// them, Minimize, or Escape inside.
 
 import { usePathname } from "next/navigation";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -22,7 +22,7 @@ import { useAboveKeyboard } from "./use-above-keyboard";
 
 export default function ConciergeWidget({ assistant }: { assistant: boolean }) {
   const here = chatPlace(usePathname(), assistant) === "corner";
-  const { open, used, unread, sending, turns } = useChat();
+  const { open, unread, sending, turns } = useChat();
   // A question whose wait ended with no reply, which only the open panel says
   // in words.
   const unanswered = !sending && turns.at(-1)?.role === "user";
@@ -69,7 +69,7 @@ export default function ConciergeWidget({ assistant }: { assistant: boolean }) {
   if (!here) return null;
 
   return (
-    <div data-chat-corner={used ? "used" : "new"} className="print:hidden">
+    <div data-chat-corner="" className="print:hidden">
       {open ? (
         // How tall a phone's is, its distance from the edges and the most it may
         // take are in globals.css, which keeps a field scrolled to clear of it.
@@ -117,8 +117,20 @@ export default function ConciergeWidget({ assistant }: { assistant: boolean }) {
             onClick={chat.open}
             aria-haspopup="dialog"
             aria-label={unread ? "Ask a question, new reply" : unanswered ? "Ask a question, no answer yet" : undefined}
-            className={`fixed right-4 bottom-4 z-20 shadow-lg shadow-dark/15 lg:right-8 lg:bottom-8 noscript:hidden ${used ? "" : "max-lg:hidden"}`}
+            className="fixed right-4 bottom-4 z-20 shadow-lg shadow-dark/15 lg:right-8 lg:bottom-8 noscript:hidden"
           >
+            <svg
+              aria-hidden
+              viewBox="0 0 24 24"
+              className="size-5 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 0 1-.9-3.8A8.38 8.38 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z" />
+            </svg>
             <span>
               Ask<span className="max-lg:sr-only"> a question</span>
             </span>

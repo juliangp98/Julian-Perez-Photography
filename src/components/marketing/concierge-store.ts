@@ -20,8 +20,6 @@ export type Chat = {
   // Typed and not sent.
   draft: string;
   open: boolean;
-  // The visitor has opened it or asked something, so a phone keeps its button.
-  used: boolean;
   // A reply landed while the chat was out of sight.
   unread: boolean;
   // A question is out.
@@ -29,7 +27,7 @@ export type Chat = {
   // The line a question without an answer shows.
   problem: string;
 };
-type Kept = Pick<Chat, "turns" | "draft" | "open" | "used" | "unread">;
+type Kept = Pick<Chat, "turns" | "draft" | "open" | "unread">;
 
 // The longest question the route takes.
 export const QUESTION_MAX = 800;
@@ -53,13 +51,12 @@ export const EMPTY: Chat = {
   turns: [],
   draft: "",
   open: false,
-  used: false,
   unread: false,
   sending: false,
   problem: NO_REPLY,
 };
 
-function toKeep({ turns, draft, open, used, unread }: Chat): Kept & { shape: number } {
+function toKeep({ turns, draft, open, unread }: Chat): Kept & { shape: number } {
   let room = KEPT_CHARS;
   const latest: Turn[] = [];
   for (const turn of turns.slice(-KEPT_TURNS).reverse()) {
@@ -67,7 +64,7 @@ function toKeep({ turns, draft, open, used, unread }: Chat): Kept & { shape: num
     if (room < 0) break;
     latest.unshift(turn);
   }
-  return { shape: SHAPE, turns: latest, draft, open, used, unread };
+  return { shape: SHAPE, turns: latest, draft, open, unread };
 }
 
 function isTurn(turn: Partial<Turn> | null): turn is Turn {
@@ -78,17 +75,16 @@ function isTurn(turn: Partial<Turn> | null): turn is Turn {
 // The chat as it was kept. Anything that isn't one, whole and in this shape,
 // is an empty chat.
 function fromKept(kept: unknown): Chat {
-  const { shape, turns, draft, open, used, unread } = (kept ?? {}) as Partial<ReturnType<typeof toKeep>>;
+  const { shape, turns, draft, open, unread } = (kept ?? {}) as Partial<ReturnType<typeof toKeep>>;
   const whole =
     shape === SHAPE &&
     Array.isArray(turns) &&
     turns.every(isTurn) &&
     typeof draft === "string" &&
     typeof open === "boolean" &&
-    typeof used === "boolean" &&
     typeof unread === "boolean";
   return whole
-    ? { ...EMPTY, turns: turns.map(({ role, content }) => ({ role, content })), draft, open, used, unread }
+    ? { ...EMPTY, turns: turns.map(({ role, content }) => ({ role, content })), draft, open, unread }
     : EMPTY;
 }
 
@@ -140,7 +136,7 @@ export function createChat() {
   function ask(question: string, trap = "", draft = snapshot().draft) {
     const content = question.trim();
     if (!content || snapshot().sending) return;
-    set({ turns: [...snapshot().turns, { role: "user", content }], draft, used: true });
+    set({ turns: [...snapshot().turns, { role: "user", content }], draft });
     void request(trap);
   }
 
@@ -178,7 +174,7 @@ export function createChat() {
     },
     type: (draft: string) => set({ draft }),
     open() {
-      set({ open: true, used: true, unread: false });
+      set({ open: true, unread: false });
       for (const watch of watchers) watch();
     },
     minimize: () => set({ open: false }),
@@ -190,7 +186,7 @@ export function createChat() {
     // Clears the conversation, what's typed and any reply still on its way.
     startOver() {
       asking = null;
-      set({ ...EMPTY, open: snapshot().open, used: true });
+      set({ ...EMPTY, open: snapshot().open });
     },
     // Takes the conversation as the tab last kept it.
     reread() {

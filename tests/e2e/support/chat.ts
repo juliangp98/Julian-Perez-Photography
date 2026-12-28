@@ -26,21 +26,13 @@ export const chatOn = (page: Page) => {
 
 export const askInMenu = (page: Page) => phoneMenu(page).menu.getByRole("button", { name: "Ask a quick question", exact: true });
 
-// Opens the chat as a visitor would, from the corner or, on a phone that hasn't
-// had it open, from the menu. It's faded all the way in: a scan that caught it
-// half way would read its words as too faint. A press before the page runs
-// scripts does nothing.
+// Opens the chat as a visitor would, from the corner. It's faded all the way in:
+// a scan that caught it half way would read its words as too faint. A press
+// before the page runs scripts does nothing.
 export async function openChat(page: Page) {
   const { corner, panel } = chatOn(page);
-  const { toggle, menu } = phoneMenu(page);
   await expect(async () => {
-    if (!(await panel.isVisible())) {
-      if (await corner.isVisible()) await corner.click({ timeout: 1_000 });
-      else {
-        if (!(await menu.isVisible())) await toggle.click({ timeout: 1_000 });
-        await askInMenu(page).click({ timeout: 1_000 });
-      }
-    }
+    if (!(await panel.isVisible())) await corner.click({ timeout: 1_000 });
     await expect(panel).toBeVisible({ timeout: 1_000 });
   }).toPass();
   await expect(panel).toHaveCSS("opacity", "1");

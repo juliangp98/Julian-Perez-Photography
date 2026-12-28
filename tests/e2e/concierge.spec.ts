@@ -714,7 +714,7 @@ test("concierge: the server renders the chat closed, and a page that opens with 
   request,
 }) => {
   const html = await (await request.get("/")).text();
-  expect(html).toContain('data-chat-corner="new"');
+  expect(html).toContain("data-chat-corner");
   expect(html).not.toContain("data-chat-panel");
 
   const { panel, box } = chatOn(page);
