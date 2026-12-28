@@ -2,7 +2,8 @@
 // questionnaire answers. Parallel to `wedding-day-plan.tsx`, scoped to
 // the questions a videographer actually needs at production time
 // (lead-role, ceremony audio setup, multi-cam ceremony length,
-// interview prep, music selections, drone permissions). Attached to
+// interview prep, drone permissions), after a page of what the couple
+// want it to feel like. Attached to
 // the questionnaire confirmation email and downloadable from the
 // success screen.
 
@@ -16,27 +17,13 @@ import {
   Cover,
   Field,
   PageFooter,
-  Room,
-  ROOM,
+  Paragraph,
   RUNS_ON,
   Section,
   styles,
+  WhatYouToldMe,
   type Answers,
 } from "./parts";
-
-// An answer with room to run on, under its label.
-function Paragraph({ label, value }: { label: string; value: string }) {
-  if (!value) return null;
-  return (
-    <>
-      <Room points={ROOM.label} />
-      <Text style={[styles.label, { marginTop: 4 }]}>{label}</Text>
-      <Text style={[styles.value, { paddingBottom: 14 }]} {...RUNS_ON}>
-        {value}
-      </Text>
-    </>
-  );
-}
 
 const AUDIO_OPTIONS = [
   "Officiant available for a lapel mic",
@@ -74,6 +61,15 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
           note="Wedding Films planning summary, generated from your questionnaire answers. Bring this to the consult call so we can lock the lead-role decision, audio plan, and ceremony coverage strategy."
         />
       </Page>
+
+      <WhatYouToldMe
+        feel={[
+          ["Mood", a(answers, "vibe")],
+          ["Songs you love", a(answers, "musicLove")],
+          ["Songs to avoid", a(answers, "musicAvoid")],
+        ]}
+        matters={[["What the film should say", showInterviews ? a(answers, "filmMessage") : ""]]}
+      />
 
       {/* Body */}
       <Page size="LETTER" style={styles.page}>
@@ -149,10 +145,6 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
               value={a(answers, "proposalStory")}
             />
             <Paragraph
-              label="What you want said in the film"
-              value={a(answers, "filmMessage")}
-            />
-            <Paragraph
               label="Bridal-party interview wishlist"
               value={a(answers, "bridalPartyInterview")}
             />
@@ -162,15 +154,6 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
             />
           </Section>
         )}
-
-        <Section title="Music and tone">
-          <Paragraph
-            label="Songs you'd love to hear"
-            value={a(answers, "musicLove")}
-          />
-          <Paragraph label="Songs to avoid" value={a(answers, "musicAvoid")} />
-          <Field label="Mood keywords" value={a(answers, "vibe")} />
-        </Section>
 
         <Section title="Sharing and delivery">
           <Field label="Sharing intent" value={a(answers, "sharingIntent")} />
