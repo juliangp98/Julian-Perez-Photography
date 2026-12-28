@@ -235,27 +235,18 @@ export type Testimonial = {
 };
 
 // /about page content — singleton doc in Sanity.
-// Fields track the editable surface of src/app/about/page.tsx:
 //   - `heading`: top headline, e.g. "Hi, I'm Julian."
-//   - `bio`: array of plain-text paragraphs (not Portable Text — the
-//     copy is 3 plain paragraphs).
-//   - `headshot`: optional path to a /public image (Lightroom workflow).
-//     Not rendered yet; reserved for the feature landing.
-// Cross-page info (coverage area, booking status, contact email) lives
-// on `SiteSettings` below — not duplicated here.
+//   - `bio`: plain-text paragraphs (not Portable Text).
+//   - `headshot`: an optional path to a portrait in /public, used while Studio
+//     has none.
+//   - `headshotPhoto`: the portrait the page draws, worked out by
+//     `getAboutPage()`.
+// Coverage area, booking status and contact email are on `SiteSettings`.
 export type AboutPage = {
   heading: string;
   bio: string[];
-  // Raw fallback/seed fields (Lightroom `/public` paths). `headshot` and
-  // `images` feed the seed script and the string fallback; the resolved
-  // `headshotPhoto` / `photos` below are what the page renders.
   headshot?: string;
-  images?: string[];
-  // Resolved, render-ready images: a Studio-uploaded headshot + sidebar
-  // gallery when set, else the manifest/string paths. Populated by
-  // `getAboutPage()`.
   headshotPhoto?: SiteImage;
-  photos?: SiteImage[];
 };
 
 export type SiteSettings = {
@@ -271,7 +262,6 @@ export type SiteSettings = {
   contactEmail: string;
   coverageArea: string;
   bookingStatus: string;
-  bookingUrl: string;
   calls: {
     discoveryCall: { label: string; url: string };
     planningCall: { label: string; url: string };

@@ -8,20 +8,19 @@
 // article metadata (author, published date, cover image). This complements
 // the LocalBusiness JSON-LD in the root layout — the two don't conflict.
 //
-// A shared link shows the post's cover, cut to size by `toSiteImage`.
+// A shared link shows the post's cover, cut to size by `toSiteImage`. A post with
+// no cover, and one with no others to show after it, are whole without them.
 
 import Link from "next/link";
-import { formatHumanDate as formatDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { notFound } from "next/navigation";
 import type { Metadata } from "next";
 import JsonLd from "@/components/JsonLd";
 import ClosingBlock from "@/components/marketing/ClosingBlock";
 import { PortableText } from "@/components/marketing/PortableText";
-import Badge from "@/components/ui/Badge";
+import { PostCover, PostDate, PostTile } from "@/components/marketing/PostCards";
 import Breadcrumb from "@/components/ui/Breadcrumb";
-import Label from "@/components/ui/Label";
 import { pageTitle } from "@/components/ui/PageHeader";
-import SafeImage from "@/components/ui/SafeImage";
+import SectionHeading from "@/components/ui/SectionHeading";
 import { isSanityConfigured } from "@/sanity/client";
 import { urlFor } from "@/sanity/image";
 import {
@@ -29,9 +28,8 @@ import {
   getPostSlugs,
   getRelatedPosts,
 } from "@/sanity/queries";
-import { pageBox, sectionGap } from "@/components/ui/page-spacing";
-import { photoGrow } from "@/components/ui/photo-look";
-import { quietLink } from "@/components/ui/tab-look";
+import { pageBox, sectionGap, showGap } from "@/components/ui/page-spacing";
+import { goldLink } from "@/components/ui/tab-look";
 import { POST_PLACES } from "@/lib/closing-places";
 import { getSiteSettings, toSiteImage } from "@/lib/content";
 import { getSharePicture, pageMetadata } from "@/lib/page-metadata";
@@ -86,8 +84,7 @@ export default async function JournalPostPage({
   if (!post) notFound();
 
   const cover = post.coverImage;
-  const coverDims = cover.asset?.metadata?.dimensions;
-  const coverLqip = cover.asset?.metadata?.lqip;
+  const photo = toSiteImage(cover, post.title);
   const url = `${SITE_URL}/journal/${post.slug}`;
   const [related, logo, settings] = await Promise.all([
     getRelatedPosts(post.slug),
@@ -108,9 +105,7 @@ export default async function JournalPostPage({
       name: "Julian Perez Photography",
       logo: logo && { "@type": "ImageObject", url: logo.url },
     },
-    image: cover.asset?.url
-      ? [urlFor(cover).width(1600).fit("max").url()]
-      : undefined,
+    image: cover?.asset?.url ? [urlFor(cover).width(1600).fit("max").url()] : undefined,
     url,
     mainEntityOfPage: { "@type": "WebPage", "@id": url },
     keywords: post.tags?.join(", "),
@@ -118,109 +113,57 @@ export default async function JournalPostPage({
 
   return (
     <div className={pageBox}>
-      <article className="max-w-3xl mx-auto lg:px-10">
+      <article className="wrap-break-word">
         <JsonLd data={jsonLd} />
 
-        <header>
+        <header className="max-w-215">
           <Breadcrumb crumbs={[{ label: "Journal", href: "/journal" }, { label: post.title }]} />
-          <Label tone="gold">
-            {formatDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
-          </Label>
-          <h1 className={`mt-3 ${pageTitle}`}>{post.title}</h1>
-          <p className="mt-4 text-lg text-muted leading-relaxed">
-            {post.excerpt}
-          </p>
+          <PostDate post={post} />
+          <h1 className={`mt-2 ${pageTitle}`}>{post.title}</h1>
+          <p className="mt-3.5 text-lg text-foreground/80 sm:text-xl">{post.excerpt}</p>
         </header>
 
-        {cover.asset?.url && (
-          <figure className="mt-10 -mx-6 lg:mx-0">
-            <SafeImage
-              src={urlFor(cover).width(1600).fit("max").auto("format").url()}
-              alt={cover.alt ?? post.title}
-              width={coverDims?.width ?? 1600}
-              height={coverDims?.height ?? 1000}
-              sizes="(min-width: 1024px) 768px, 100vw"
-              priority
-              placeholder={coverLqip ? "blur" : "empty"}
-              blurDataURL={coverLqip}
-              className="w-full h-auto lg:rounded-lg"
+        {photo && (
+          <div className={showGap}>
+            <PostCover
+              photo={photo}
+              shape="aspect-3/2 sm:aspect-video"
+              sizes="(min-width: 1280px) 1200px, 100vw"
+              preload
             />
-            {cover.alt && (
-              <figcaption className="mt-3 text-sm text-muted text-center px-6">
-                {cover.alt}
-              </figcaption>
-            )}
-          </figure>
-        )}
-
-        <div className="mt-10 prose-journal">
-          <PortableText value={post.body} />
-        </div>
-
-        {post.tags && post.tags.length > 0 && (
-          <div className="mt-12 pt-6 border-t border-border">
-            <Label className="mb-3">Tagged</Label>
-            <div className="flex flex-wrap gap-2">
-              {post.tags.map((tag) => (
-                <Badge key={tag} tone="muted">
-                  {tag}
-                </Badge>
-              ))}
-            </div>
           </div>
         )}
 
-        {related.length > 0 && (
-          <section className="mt-16 pt-10 border-t border-border">
-            <div className="flex items-baseline justify-between gap-x-4 flex-wrap mb-4">
-              <h2 className="font-serif text-2xl">More stories</h2>
-              <Link href="/journal" className={quietLink}>
-                All posts →
-              </Link>
-            </div>
-            <div className="grid gap-6 sm:grid-cols-3">
-              {related.map((r) => {
-                const rCover = r.coverImage;
-                const rLqip = rCover.asset?.metadata?.lqip;
-                const rDims = rCover.asset?.metadata?.dimensions;
-                return (
-                  <Link
-                    key={r._id}
-                    href={`/journal/${r.slug}`}
-                    className="group block"
-                  >
-                    <div className="aspect-[4/5] overflow-hidden rounded-lg border border-border group-hover:border-foreground transition bg-border/40">
-                      {rCover.asset?.url && (
-                        <SafeImage
-                          src={urlFor(rCover)
-                            .width(600)
-                            .height(750)
-                            .fit("crop")
-                            .auto("format")
-                            .url()}
-                          alt={rCover.alt ?? r.title}
-                          width={rDims?.width ?? 600}
-                          height={rDims?.height ?? 750}
-                          sizes="(min-width: 640px) 33vw, 100vw"
-                          placeholder={rLqip ? "blur" : "empty"}
-                          blurDataURL={rLqip}
-                          className={`w-full h-full object-cover ${photoGrow}`}
-                        />
-                      )}
-                    </div>
-                    <Label tone="gold" className="mt-3">
-                      {formatDate(r.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
-                    </Label>
-                    <h3 className="mt-1 font-serif text-lg leading-tight group-hover:text-accent transition">
-                      {r.title}
-                    </h3>
-                  </Link>
-                );
-              })}
-            </div>
-          </section>
-        )}
+        {/* One column of a width that reads well, in the middle on a wide screen
+            and in line with the title on a tablet. */}
+        <div className="prose-journal mt-8 max-w-170 text-lg leading-[1.75] sm:mt-14 sm:text-[1.1875rem] lg:mx-auto">
+          <PortableText value={post.body} />
+        </div>
       </article>
+
+      {related.length > 0 && (
+        <section className={sectionGap}>
+          <SectionHeading
+            title="More stories"
+            aside={
+              <Link href="/journal" className={goldLink}>
+                All posts <span aria-hidden>→</span>
+              </Link>
+            }
+          />
+          {/* Two on a tablet, so no third stands alone, and one on a phone. */}
+          <div className="grid gap-x-7 gap-y-9 sm:grid-cols-2 lg:grid-cols-3">
+            {related.map((other) => (
+              <PostTile
+                key={other._id}
+                post={other}
+                level="h3"
+                className="max-sm:not-first:hidden max-lg:nth-3:hidden"
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className={sectionGap}>
         <ClosingBlock call={settings.calls.discoveryCall.url} places={POST_PLACES} />

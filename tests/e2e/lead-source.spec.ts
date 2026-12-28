@@ -39,7 +39,7 @@ test("inquiry form: a venue named as the source reaches the owner email", async 
   await page.getByLabel("How did you hear about me?").selectOption({ label: "Venue" });
   await page.getByLabel("Which venue? (optional)").fill("Foxchase Manor");
   await page.getByLabel("Tell me about your vision").fill("An automated test submission. Please ignore.");
-  await page.getByRole("button", { name: /Send inquiry/i }).click();
+  await page.getByRole("button", { name: "Send to Julian" }).click();
   await expect(page.getByRole("heading", { name: "Thank you." })).toBeVisible();
 
   const [email] = ownerEmails(await fakes.calls("resend"));

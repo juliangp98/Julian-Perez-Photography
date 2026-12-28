@@ -26,6 +26,8 @@ export type Getter =
   // what a page shows of them is the code's.
   | "pricesToKeep"
   | "pricesUnread"
+  // About's portrait: the file it's drawn from and how it's read out.
+  | "portrait"
   // Every one of the settings, in `names`.
   | "settings"
   // What the menu lists, the services a visitor's form offers, and the name of
@@ -162,6 +164,10 @@ async function main() {
     pricesUnread: async () => {
       const value = !!(await content.getPrices()).unread;
       return { value, names: [value] };
+    },
+    portrait: async () => {
+      const value = (await content.getAboutPage()).headshotPhoto ?? null;
+      return { value, names: value ? [value.src.split("?")[0], value.alt] : [] };
     },
     settings: async () => {
       const value = await content.getSiteSettings();

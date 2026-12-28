@@ -71,7 +71,7 @@ test.describe("on a phone", () => {
     await page.goto("/faq");
     await openPhoneMenu(page);
     await askInMenu(page).click();
-    const heading = page.getByRole("heading", { name: "Still have a question?", exact: true });
+    const heading = page.getByRole("heading", { name: "Still wondering?", exact: true });
     await expect(heading).toBeFocused();
     expect(await belowMenu(page, heading)).toBeGreaterThan(0);
     expect(await belowMenu(page, heading)).toBeLessThan(60);

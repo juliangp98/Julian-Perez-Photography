@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import InquiryForm, { type AskedBundle } from "@/components/forms/InquiryForm";
 import GoogleReviews from "@/components/marketing/GoogleReviews";
+import PlaceRows from "@/components/marketing/PlaceRows";
 import { askingLine, bundleById, bundleHasService, bundleServices } from "@/lib/bundles";
 import { getBundles } from "@/lib/bundle-catalog";
+import { otherWaysToStart } from "@/lib/closing-places";
 import { getServiceName, getServiceNames, getSiteSettings } from "@/lib/content";
 import { aiEnabled } from "@/lib/ai/ai";
 import { knownDetails } from "@/lib/form-key";
-import CalloutCard from "@/components/ui/CalloutCard";
 import PageHeader from "@/components/ui/PageHeader";
-import { pageBox } from "@/components/ui/page-spacing";
+import { pageBox, sectionGap } from "@/components/ui/page-spacing";
 import { pageMetadata } from "@/lib/page-metadata";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
@@ -64,42 +65,15 @@ export default async function InquirePage({
     linked && !offered.some((s) => s.slug === linked.slug) ? [...offered, linked] : offered;
   return (
     <section className={pageBox}>
-      <PageHeader
-        title={<>Let&rsquo;s talk.</>}
-        line={
-          <>
-            This form is for general inquiries: questions about availability,
-            pricing, custom packages, or anything you want to chat through
-            before booking. I&rsquo;ll reply {REPLY_WITHIN}. Prefer email?
-            Reach me directly at{" "}
-            <a
-              href={`mailto:${settings.contactEmail}`}
-              className="underline underline-offset-4 wrap-break-word"
-            >
-              {settings.contactEmail}
-            </a>
-            .
-          </>
-        }
-      />
-      <div className="mt-12 lg:grid lg:grid-cols-3 lg:gap-12 lg:items-start">
-        {/* The callout sits in a sticky right column on desktop; on mobile it
-            stays on top (above the form), as it was. */}
-        <aside className="lg:order-2 lg:sticky lg:top-24">
-          <CalloutCard
-            eyebrow="Already booked or seriously considering?"
-            title="Skip the back-and-forth"
-            description="Start your service-specific planning questionnaire instead. It autosaves in your browser and gives me everything I need to show up prepared."
-            actions={[
-              {
-                label: "Browse planning questionnaires →",
-                href: "/questionnaire",
-                variant: "second",
-              },
-            ]}
-          />
-        </aside>
-        <div className="mt-8 lg:mt-0 lg:order-1 lg:col-span-2">
+      {/* The form comes right after the words, so on a phone its first question is
+          on the first screen. On a wide one the form has the right side, and the
+          other ways to start stand under the words. */}
+      <div className="grid gap-x-22 gap-y-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)] lg:grid-rows-[auto_1fr] lg:gap-y-9">
+        <PageHeader
+          title={<>Let&rsquo;s talk.</>}
+          line={`Tell me what you have in mind. I reply ${REPLY_WITHIN}.`}
+        />
+        <div className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           {/* One form per link: another one opens afresh, with what the tab
               kept and what that link fills in. */}
           <InquiryForm
@@ -116,10 +90,13 @@ export default async function InquirePage({
             aiEnabled={aiEnabled()}
           />
         </div>
+        <PlaceRows
+          label="Other ways to start"
+          places={otherWaysToStart(settings)}
+          className="self-start border-t border-border"
+        />
       </div>
-      <div className="mt-20 pt-12 border-t border-border">
-        <GoogleReviews heading="What clients say" variant="carousel" />
-      </div>
+      <GoogleReviews className={sectionGap} />
     </section>
   );
 }

@@ -3,7 +3,7 @@ import { belowMenu } from "./support/menu";
 
 // Smoke coverage for the surfaces whose photos come from Studio: Home's photo
 // and its recent work, the session cards on Services and Plan your session, and
-// the About sidebar. This suite has no Studio, so each one shows what it does
+// About's portrait. This suite has no Studio, so each one shows what it does
 // without a photo. The same surfaces with photos, from a stand-in Studio, are in
 // public/studio-pages.spec.ts, Home's in public/home.spec.ts, and the cards in
 // public/session-cards.spec.ts. How a photo's crop and focus circle carry over
@@ -68,7 +68,19 @@ test("plan your session: a card has its service's own line, the minutes and the 
   await expect(page.getByText("Booked and prospective")).toHaveCount(0);
 });
 
-test("about: renders bio; sidebar absent without photos", async ({ page }) => {
+test("about: with no portrait the words have one column that reads well, and nothing stands in for the photo", async ({ page }) => {
   await page.goto("/about");
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(main.locator("img")).toHaveCount(0);
+  const { left, width, size } = await main.getByText("the missing piece: storytelling").evaluate((el) => ({
+    left: Math.round(el.getBoundingClientRect().left),
+    width: el.getBoundingClientRect().width,
+    size: parseFloat(getComputedStyle(el).fontSize),
+  }));
+  // Once squeezed into the first of three columns.
+  expect(Math.round(width / size)).toBe(34);
+  expect(left, "level with the title").toBe(Math.round((await main.getByRole("heading", { level: 1 }).boundingBox())!.x));
+  // The footer has his email, his area and the years he's booking.
+  await expect(main.locator('a[href^="mailto:"]')).toHaveCount(0);
 });

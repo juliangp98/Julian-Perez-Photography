@@ -25,7 +25,7 @@ export default function ProblemPage({
             <div className="mt-6.5 flex flex-wrap gap-x-6 gap-y-2">{children}</div>
           </PageHeader>
         </div>
-        {places.length > 0 && <PlaceRows places={places} className="" />}
+        {places.length > 0 && <PlaceRows places={places} />}
       </div>
     </section>
   );

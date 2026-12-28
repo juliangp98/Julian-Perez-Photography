@@ -143,6 +143,10 @@ test("a service renamed, a whole group hidden and another booking line are on ev
   expect(listed).toContain("/services/portraiture");
   expect(listed.filter((path) => HIDDEN.some((slug) => path === `/services/${slug}`))).toEqual([]);
 
+  // A group with none of its services on the site has no questions to filter to.
+  expect(pages["/faq"].html).toContain("Family &amp; Life Events");
+  expect(pages["/faq"].html).not.toContain("Business &amp; Shows");
+
   await page.goto("/about");
   const menu = await menuGroups(page, "/services");
   expect(names(menu)).toContain(NAME);
@@ -345,14 +349,14 @@ test("a post published is at its address and first on the list, one taken down i
   const published = await publish(request, newPost, [about(added)], options);
   expect(published[added].status).toBe(200);
   expect(heading(published[added].html)).toBe("A Walk After the Rain");
-  expect(posts(published["/journal"].html)).toEqual([added, "/journal/a-barn-in-june", taken, "/journal/first-snow"]);
+  expect(posts(published["/journal"].html)).toEqual([added, "/journal/a-barn-in-june", taken, "/journal/first-snow", "/journal/open-house"]);
   expect(sitemapPaths(published["/sitemap.xml"].html)).toContain(added);
 
   studioHolds({ ...newPost, "post-what-to-bring": null });
   expect(await notify(request, "journalPost", about(taken).slug)).toBe(200);
   expect((await request.get(taken, { maxRetries: 2 })).status(), "the very next visit").toBe(404);
   const without = await settled(request, "journalPost", options);
-  expect(posts(without["/journal"].html)).toEqual([added, "/journal/a-barn-in-june", "/journal/first-snow"]);
+  expect(posts(without["/journal"].html)).toEqual([added, "/journal/a-barn-in-june", "/journal/first-snow", "/journal/open-house"]);
 
   const none = publicStudio().filter((doc) => doc._type === "journalPost").map((doc) => [doc._id, null]);
   const empty = await publish(request, Object.fromEntries(none), [about(added)], options);
@@ -362,9 +366,17 @@ test("a post published is at its address and first on the list, one taken down i
   expect(linked(empty), "nothing leads to it").toEqual([false, false, false, false]);
   expect(sitemapPaths(empty["/sitemap.xml"].html)).not.toContain("/journal");
 
-  // The first post brings them all back.
-  const first = await publish(request, { ...Object.fromEntries(none), ...newPost }, [about(added)], options);
+  // The first post brings them all back. It has no cover, which only a post made
+  // outside Studio can lack, and it's whole without one, and with no others.
+  const [only] = Object.entries(newPost);
+  const first = await publish(request, { ...Object.fromEntries(none), [only[0]]: { ...only[1], coverImage: undefined } }, [about(added)], options);
   expect(linked(first)).toEqual([true, true, true, true]);
+  expect(posts(first["/journal"].html)).toEqual([added]);
+  for (const path of ["/journal", added]) {
+    const [, main] = /<main[^>]*>([\s\S]*)<\/main>/.exec(first[path].html)!;
+    expect(main, path).toContain("A Walk After the Rain");
+    expect(main, path).not.toMatch(/<img|More stories/);
+  }
   expect(tag(first["/journal"].html, "robots")).toBe("index, follow");
   expect(sitemapPaths(first["/sitemap.xml"].html)).toEqual(expect.arrayContaining(["/journal", added]));
   expect(empty["/"].html).not.toContain("Latest story");

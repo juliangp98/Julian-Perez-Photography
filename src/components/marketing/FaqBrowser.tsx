@@ -1,14 +1,17 @@
 "use client";
 
-// Searchable FAQ directory for /faq: free-text search over question and answer,
-// a collection filter with an optional service sub-filter, and results grouped
-// by service as native <details> accordions.
+// The questions on /faq: a search over their words and their answers, a filter by
+// kind of session with one by service under it, and what's found, in groups by
+// service. The filter is a row of words, or a list to pick from on a screen too
+// narrow for the words to keep to one row.
 
 import { useMemo, useState } from "react";
-import Button from "@/components/ui/Button";
-import { inputClass } from "@/components/ui/fields/Field";
-import Select from "@/components/ui/fields/Select";
 import Link from "next/link";
+import QuestionRow from "@/components/marketing/QuestionRow";
+import Button from "@/components/ui/Button";
+import { inputClass, labelClass } from "@/components/ui/fields/Field";
+import SelectField from "@/components/ui/fields/SelectField";
+import { groupTitle } from "@/components/ui/GroupDivider";
 import type { FaqItem } from "@/lib/faq";
 import type { Umbrella } from "@/lib/types";
 
@@ -69,82 +72,58 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
     return [...map.entries()];
   }, [filtered]);
 
+  const kinds: { id: UmbrellaFilter; title: string }[] = [
+    { id: "all", title: "All" },
+    { id: "general", title: "General" },
+    ...umbrellas,
+  ];
+
   return (
     <div>
-      {/* Controls */}
-      <div className="space-y-4">
-        <div>
-          <label htmlFor="faq-search" className="sr-only">
-            Search frequently asked questions
-          </label>
-          <input
-            id="faq-search"
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search questions…"
-            className={inputClass}
-          />
-        </div>
+      <label htmlFor="faq-search" className={labelClass}>
+        Search the questions
+      </label>
+      <input
+        id="faq-search"
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        className={inputClass}
+      />
 
-        <div
-          role="group"
-          aria-label="Filter by collection"
-          className="flex flex-wrap gap-2"
-        >
-          <Button
-            variant="choice"
-            size="sm"
-            pressed={umbrella === "all"}
-            onClick={() => pickUmbrella("all")}
-          >
-            All
+      <div role="group" aria-label="Show" className="mt-3.5 flex flex-wrap gap-x-4.5 max-xl:hidden">
+        {kinds.map(({ id, title }) => (
+          <Button key={id} variant="filter" pressed={umbrella === id} onClick={() => pickUmbrella(id)}>
+            {title}
           </Button>
-          <Button
-            variant="choice"
-            size="sm"
-            pressed={umbrella === "general"}
-            onClick={() => pickUmbrella("general")}
-          >
-            General
-          </Button>
-          {umbrellas.map((u) => (
-            <Button
-              key={u.id}
-              variant="choice"
-              size="sm"
-              pressed={umbrella === u.id}
-              onClick={() => pickUmbrella(u.id)}
-            >
-              {u.title}
-            </Button>
-          ))}
-        </div>
-
-        {serviceOptions.length > 0 && (
-          <div>
-            <label htmlFor="faq-service" className="sr-only">
-              Filter by service
-            </label>
-            <Select
-              density="compact"
-              id="faq-service"
-              value={service}
-              onChange={(e) => setService(e.target.value)}
-            >
-              <option value="all">All services in this collection</option>
-              {serviceOptions.map((s) => (
-                <option key={s.slug} value={s.slug}>
-                  {s.title}
-                </option>
-              ))}
-            </Select>
-          </div>
-        )}
+        ))}
+      </div>
+      <div className="mt-4.5 sm:max-w-sm xl:hidden">
+        <SelectField
+          id="faq-show"
+          label="Show"
+          value={umbrella}
+          onChange={(id) => pickUmbrella(id as UmbrellaFilter)}
+          options={kinds.map(({ id, title }) => ({ value: id, label: id === "all" ? "All questions" : title }))}
+        />
       </div>
 
-      {/* Results */}
-      <p className="mt-6 text-sm text-muted" aria-live="polite">
+      {serviceOptions.length > 0 && (
+        <div className="mt-4.5 sm:max-w-sm">
+          <SelectField
+            id="faq-service"
+            label="Service"
+            value={service}
+            onChange={setService}
+            options={[
+              { value: "all", label: "All of them" },
+              ...serviceOptions.map(({ slug, title }) => ({ value: slug, label: title })),
+            ]}
+          />
+        </div>
+      )}
+
+      <p className="mt-6 text-[15px] text-muted" aria-live="polite">
         {filtered.length} {filtered.length === 1 ? "question" : "questions"}
       </p>
 
@@ -157,37 +136,25 @@ export default function FaqBrowser({ items, umbrellas }: FaqBrowserProps) {
           .
         </p>
       ) : (
-        <div className="mt-4 space-y-10">
+        <div className="mt-6 space-y-9 sm:space-y-12">
           {groups.map(([label, faqs]) => (
-            <div key={label}>
-              <h2 className="font-serif text-2xl">{label}</h2>
-              <div className="mt-3 border-y border-border divide-y divide-border">
+            <section key={label}>
+              <h2 className={groupTitle}>{label}</h2>
+              <div className="mt-3.5 divide-y divide-border border-y border-border">
                 {faqs.map((faq) => (
-                  <details key={faq.id} className="group py-5">
-                    <summary className="flex justify-between items-baseline gap-6 cursor-pointer list-none font-medium text-base md:text-lg [&::-webkit-details-marker]:hidden">
-                      <span>{faq.question}</span>
-                      <span
-                        aria-hidden
-                        className="text-accent text-2xl leading-none transition-transform duration-200 group-open:rotate-45 shrink-0"
-                      >
-                        +
-                      </span>
-                    </summary>
-                    <div className="mt-3 text-muted leading-relaxed whitespace-pre-line">
-                      {faq.answer}
-                    </div>
+                  <QuestionRow key={faq.id} question={faq.question} answer={faq.answer}>
                     {faq.serviceSlug && (
                       <Link
                         href={`/services/${faq.serviceSlug}`}
-                        className="mt-3 inline-block text-sm text-accent-text hover:text-foreground underline underline-offset-4"
+                        className="mt-3 inline-block text-[15px] text-accent-text underline underline-offset-4 hover:text-foreground"
                       >
                         View {faq.serviceTitle}{" "}details &amp; pricing →
                       </Link>
                     )}
-                  </details>
+                  </QuestionRow>
                 ))}
               </div>
-            </div>
+            </section>
           ))}
         </div>
       )}

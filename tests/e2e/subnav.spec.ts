@@ -82,9 +82,8 @@ test("subnav: the booking funnel runs Inquire → Plan → Book", async ({
 test("the Book page offers calls, and sends a session to the inquiry page", async ({ page }) => {
   await page.goto("/book");
   await expect(page.getByRole("heading", { level: 1, name: "Book a call" })).toBeVisible();
-  await expect(page.locator("iframe[title='Square Appointments: book a call']")).toBeAttached();
-  await expect(page.getByRole("link", { name: "Send me your date" })).toHaveAttribute("href", "/inquire");
-  await expect(page.getByText(/48 hours with what’s open and a price\.$/)).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Calls to book" }).getByRole("link")).toHaveCount(4);
+  await expect(page.getByRole("link", { name: "send me your date", exact: true })).toHaveAttribute("href", "/inquire");
   // No page still offers to book a session online.
   await expect(page.getByText(/book a session$/i)).toHaveCount(0);
   await page.goto("/");

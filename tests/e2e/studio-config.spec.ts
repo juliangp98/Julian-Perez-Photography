@@ -261,7 +261,6 @@ const QUIET = [
   "siteSettings.testimonials.text",
   "siteSettings.testimonials.source",
   "aboutPage.headshot",
-  "aboutPage.images",
   "categoryUmbrella.id",
   "serviceCategory.heroImage",
   "serviceCategory.packages.price",

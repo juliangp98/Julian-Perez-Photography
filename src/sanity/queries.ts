@@ -210,7 +210,6 @@ const SITE_SETTINGS_FIELDS = `
   contactEmail,
   coverageArea,
   bookingStatus,
-  bookingUrl,
   calls {
     discoveryCall       { label, url },
     planningCall        { label, url },
@@ -484,16 +483,14 @@ const ABOUT_PAGE_FIELDS = `
   heading,
   bio,
   headshot,
-  headshotImage { ${IMAGE_FIELDS} },
-  gallery[] { ${IMAGE_FIELDS} }
+  headshotImage { ${IMAGE_FIELDS} }
 `;
 
 // Remote shape: the About doc's editable fields plus the raw Studio-uploaded
-// headshot + gallery assets, which `getAboutPage()` (content.ts) resolves into
-// the render-ready `headshotPhoto` / `photos` on `AboutPage`.
+// portrait, which `getAboutPage()` (content.ts) resolves into the render-ready
+// `headshotPhoto` on `AboutPage`.
 export type AboutPageRemote = Partial<AboutPage> & {
   headshotImage?: SanityImageAsset;
-  gallery?: SanityImageAsset[];
 };
 
 export async function getAboutPageFromSanity(): Promise<AboutPageRemote | null> {

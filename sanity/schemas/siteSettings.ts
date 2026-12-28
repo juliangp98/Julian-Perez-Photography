@@ -109,11 +109,6 @@ export const siteSettings = defineType({
       validation: (r) => r.required(),
     }),
     defineField({
-      name: "bookingUrl",
-      type: "url",
-      validation: (r) => r.required(),
-    }),
-    defineField({
       name: "calls",
       title: "Square call-booking URLs",
       description:
@@ -154,7 +149,7 @@ export const siteSettings = defineType({
       name: "paymentPreferences",
       type: "text",
       rows: 2,
-      description: "How you take payment, in a line or two on the Book page. A blank box keeps the site's own line.",
+      description: "How you take payment, in a line or two. The Ask chat answers from it. A blank box keeps the site's own line.",
     }),
     defineField({
       name: "paymentInstructions",
@@ -234,7 +229,7 @@ export const siteSettings = defineType({
       title: "Google Business Profile public link",
       type: "url",
       description:
-        "Where the link to all your Google reviews goes: beside the reviews on Home and on the Client portal page, and under them on the inquiry page. A blank box keeps the site's own link.",
+        "Where the link to all your Google reviews goes: beside the reviews on Home, the inquiry page and the Client portal page. A blank box keeps the site's own link.",
     }),
     defineField({
       name: "testimonials",

@@ -1,9 +1,9 @@
-// Draws the reviews section, both as cards and as the carousel, and prints
-// their HTML with what was reported to Sentry on the way. The first argument
+// Draws the reviews section and prints its HTML with what was reported to
+// Sentry on the way. The first argument
 // says, as JSON, what Google answers ("google": a status and a body, or no
 // status for a call that never gets an answer; left out, no key is set) and
-// the reviews typed into Studio ("typed"; left out, the code's own list). Each
-// is drawn `times` times, as pages are made again. Nothing leaves this
+// the reviews typed into Studio ("typed"; left out, the code's own list). It's
+// drawn `times` times, as pages are made again. Nothing leaves this
 // computer: fetch and Sentry's client are stand-ins. Run with node --import
 // tsx.
 
@@ -47,13 +47,9 @@ async function main() {
     query.includes('_type == "siteSettings"') ? { testimonials: typed } : null) as typeof sanityClient.fetch;
   const { default: GoogleReviews } = await import("../../../src/components/marketing/GoogleReviews");
 
-  let grid = "";
-  let carousel = "";
-  for (let i = 0; i < times; i++) {
-    grid = await drawn(<GoogleReviews />);
-    carousel = await drawn(<GoogleReviews variant="carousel" />);
-  }
-  process.stdout.write(JSON.stringify({ grid, carousel, asked, reports }));
+  let html = "";
+  for (let i = 0; i < times; i++) html = await drawn(<GoogleReviews />);
+  process.stdout.write(JSON.stringify({ html, asked, reports }));
 }
 
 void main();

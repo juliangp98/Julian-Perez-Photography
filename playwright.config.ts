@@ -38,8 +38,7 @@ const E2E_FILES = process.env.E2E_FILES?.split(/\s+/).filter(Boolean);
 if (process.env.E2E_FILES !== undefined && !E2E_FILES?.length) throw new Error("E2E_FILES is set but names no spec files.");
 
 // No host but this computer resolves in the suite's Chromium, so a page never
-// reaches a live service: the booking calendar and the client galleries in
-// their frames, a film's player, Google's tag. A request to one fails with
+// reaches a live service: a film's player, Google's tag. A request to one fails with
 // net::ERR_NAME_NOT_RESOLVED, unless the spec answers it itself (page.route),
 // and window.dataLayer still records what Google would have been sent.
 const ONLY_THIS_COMPUTER = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1";

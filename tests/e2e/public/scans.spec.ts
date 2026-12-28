@@ -16,9 +16,8 @@ import { LISTS, openPhoneMenu, pointAtList } from "../support/menu";
 // in home.spec.ts, and a film's words need looking at. That those stand in front
 // of their shade is checked in films.spec.ts.
 
-// Somebody else's pages in a frame: the booking calendar, and YouTube's player
-// once a film is open.
-const FRAMED = ["/book", "/portfolio/wedding-films"];
+// Somebody else's page in a frame: YouTube's player, once a film is open.
+const FRAMED = ["/portfolio/wedding-films"];
 
 // What a scan finds that is known and waits for its own fix, one page and one
 // rule to a line. Nothing is turned off for every page.

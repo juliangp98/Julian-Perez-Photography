@@ -20,7 +20,6 @@ import { filmEntry } from "./film-view";
 import { galleryPhotos } from "./gallery-photos";
 import { PHOTO_WIDTH } from "./photo-address";
 import { croppedSize, focusInCrop } from "./photo-crop";
-import { aboutImages } from "./about-manifest";
 import { siteSettingsFallback } from "./site-settings-data";
 import { services, showsWork } from "./services-data";
 import { aboutPageFallback } from "./about-data";
@@ -460,75 +459,30 @@ export async function getServiceName(slug: string): Promise<CatalogName | undefi
 // ---------------------------------------------------------------------------
 // About page
 //
-// Sanity is the runtime source of truth for the editable /about surface:
-// `heading` + `bio` paragraphs + optional `headshot` path. Cross-page
-// info (coverageArea, bookingStatus, contactEmail) continues to live on
-// siteSettings so the About, Inquire, and Footer pages all read a single
-// authoritative source.
-//
-// Same dual role + singleton pattern as siteSettings:
-//   1. **Fallback** — `/about/page.tsx` calls `getAboutPage()` below,
-//      which fetches from Sanity when configured and returns the hard-
-//      coded `aboutPageFallback` otherwise. Per-field merge so a
-//      partially-filled Studio doc (editor cleared `headshot` but not
-//      `bio`) still renders.
-//   2. **Seed source** — `scripts/seed-sanity.ts` reads `aboutPageFallback`
-//      directly and upserts at `_id: "aboutPage"`.
-//
-// The literal lives in `./about-data.ts` (pure-data module, no runtime
-// imports) so the seed script can import it under `tsx` without dragging
-// React, Next, or the Sanity client into scope. Everyday call sites keep
-// importing it from here via the re-export below.
-//
-// Headshot is a string path (Lightroom → `/public`), not a Sanity image
-// asset — parallel to `heroImage` on services and `coverImage` on
-// portfolios. Image binaries never round-trip through Sanity.
+// One document in Studio: a heading, the paragraphs and a portrait. What's
+// blank there is the code's own (about-data.ts, which the seed script reads
+// too), and with no portrait the page is its words alone.
 // ---------------------------------------------------------------------------
 
-// Per-field merge: remote Sanity values overlay the fallback, but a
-// missing or null remote `bio` collapses to the hard-coded paragraphs
-// rather than rendering an empty block. The raw Studio image fields
-// (`gallery`, `headshotImage`) are stripped here — they're resolved
-// separately by `resolveAboutImages` — so they never leak onto `AboutPage`.
-function mergeAboutWithFallback(remote: AboutPageRemote): AboutPage {
-  const { gallery, headshotImage, ...rest } = remote;
-  void gallery; // resolved separately in resolveAboutImages
-  void headshotImage;
+// What a screen reader says of a portrait nobody has described.
+const WHO = "Julian Perez";
+
+function aboutPageOf({ headshotImage, ...typed }: AboutPageRemote): AboutPage {
+  const about = filled(aboutPageFallback, typed);
   return {
-    ...aboutPageFallback,
-    ...rest,
-    bio: rest.bio ?? aboutPageFallback.bio,
+    ...about,
+    headshotPhoto:
+      toSiteImage(headshotImage, WHO) ?? (about.headshot ? pathToSiteImage(about.headshot, WHO) : undefined),
   };
-}
-
-// Resolve the About page's render-ready images from the first available
-// source, mirroring the portfolio resolver:
-//   1. Studio uploads — Sanity `gallery` / `headshotImage` (with LQIP).
-//   2. The Lightroom `about/` manifest + string `headshot`/`images` paths.
-//   3. Nothing (the sidebar simply doesn't render).
-// The two sources are never merged — a Studio gallery supersedes the manifest.
-function resolveAboutImages(base: AboutPage, remote?: AboutPageRemote): AboutPage {
-  const sanityPhotos = galleryToImages(remote?.gallery, base.heading);
-  const fallbackPaths = aboutImages.length ? aboutImages : base.images ?? [];
-  const photos =
-    sanityPhotos.length > 0
-      ? sanityPhotos
-      : fallbackPaths.map((src) => pathToSiteImage(src));
-
-  const headshotPhoto =
-    toSiteImage(remote?.headshotImage, base.heading) ??
-    (base.headshot ? pathToSiteImage(base.headshot) : undefined);
-
-  return { ...base, photos, headshotPhoto };
 }
 
 const readAboutPage = fromStudio<AboutPage>(
   "aboutPage",
   async () => {
     const remote = await getAboutPageFromSanity();
-    return remote && resolveAboutImages(mergeAboutWithFallback(remote), remote);
+    return remote && aboutPageOf(remote);
   },
-  resolveAboutImages(aboutPageFallback),
+  aboutPageOf({}),
 );
 
 export const getAboutPage = async (): Promise<AboutPage> => (await readAboutPage()).value;

@@ -21,7 +21,9 @@ async function drawn(body: unknown[]): Promise<string> {
   const { stdout } = await promisify(execFile)(
     process.execPath,
     ["--import", "tsx", "tests/e2e/support/render-portable-text.tsx", JSON.stringify(body)],
-    { timeout: 30_000 },
+    // In development next/image asks for a photo's host to be in the config,
+    // which it can't see here.
+    { timeout: 30_000, env: { ...process.env, NODE_ENV: "production" } },
   );
   return stdout;
 }
@@ -31,14 +33,37 @@ test("a list that starts indented has no bullet or number beside an empty line",
     const html = await drawn([item("Indented", 2, kind), item("Plain", 1, kind)]);
     expect(html, kind).toMatch(/^<(ul|ol)[^>]*><li class="list-none"><(ul|ol)/);
     expect(html.match(/list-none/g), kind).toHaveLength(1);
-    for (const text of ["Indented", "Plain"]) expect(html, kind).toContain(`<li class="leading-relaxed">${text}`);
+    for (const text of ["Indented", "Plain"]) expect(html, kind).toContain(`<li>${text}`);
   }
 });
 
 test("an item with a list under it keeps its own marker", async () => {
   const html = await drawn([item("Outer", 1), item("Inner", 2)]);
   expect(html).not.toContain("list-none");
-  expect(html).toMatch(/<li class="leading-relaxed">Outer<ul/);
+  expect(html).toMatch(/<li>Outer<ul/);
+});
+
+test("a photo in a post shows the caption typed in Studio, and never its description", async () => {
+  const photo = (fields: object) => ({
+    _type: "image",
+    _key: "photo",
+    // The photo's own address, which the ones drawn are made from.
+    asset: { url: "https://cdn.sanity.io/images/e2eproject/made-up/0123456789abcdef0123456789abcdef01234567-1600x1000.jpg" },
+    alt: "Two people crossing a field",
+    ...fields,
+  });
+  const [captioned, blank, plain] = await Promise.all([{ caption: "The hour before dinner" }, { caption: "  " }, {}].map((fields) => drawn([photo(fields)])));
+  expect(captioned).toMatch(/<figcaption[^>]*>The hour before dinner<\/figcaption>/);
+  for (const html of [captioned, blank, plain]) expect(html).toContain('alt="Two people crossing a field"');
+  for (const html of [blank, plain]) expect(html).not.toContain("figcaption");
+
+  // The room it's given is the shape Studio's crop leaves of it.
+  const metadata = { dimensions: { width: 1600, height: 1000 } };
+  const [whole, cut] = await Promise.all(
+    [{}, { crop: { left: 0.5, right: 0, top: 0, bottom: 0 } }].map((fields) => drawn([photo({ asset: { ...photo({}).asset, metadata }, ...fields })])),
+  );
+  expect(whole).toContain('width="1600" height="1000"');
+  expect(cut).toContain('width="800" height="1000"');
 });
 
 test("a post dated ahead, or with no date, is at no address and on no list, and opens once its time comes", async () => {

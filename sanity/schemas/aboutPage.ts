@@ -11,18 +11,13 @@
 // still renders the page.
 //
 // Scope decisions:
-//   - `heading`, `bio` cover the editable surface shown on /about today.
-//     Everything else on that page (coverage area, booking status,
-//     contact email) lives on `siteSettings` and stays there — it's
-//     cross-page info, not about-specific.
+//   - Coverage area, booking status and contact email live on `siteSettings`,
+//     since the footer shows them on every page.
 //   - `headshot` is a plain string path (same pattern as `heroImage` on
-//     services and `coverImage` on portfolios). The
-//     /about page doesn't render a headshot yet; the field is here so
-//     editors can stage the path ahead of the feature landing.
-//   - Bio is `string[]` (plain paragraphs) rather than Portable Text.
-//     The existing copy is 3 plain paragraphs; Portable Text is the
-//     wrong shape for that and would force a serializer layer for a
-//     field that doesn't need rich formatting.
+//     services and `coverImage` on portfolios), used while no portrait is
+//     uploaded.
+//   - Bio is `string[]` (plain paragraphs) rather than Portable Text, which
+//     would need a serializer layer for a field with no formatting.
 
 import { defineField, defineType } from "sanity";
 import { plainWords } from "./wording";
@@ -54,48 +49,20 @@ export const aboutPage = defineType({
         "Optional path to a headshot in /public (e.g. '/about/julian.jpg'). Follows the Lightroom export workflow — this field is just a path, not a Sanity-hosted image.",
     }),
     defineField({
-      name: "images",
-      type: "array",
-      of: [{ type: "string" }],
-      description:
-        "Fallback sidebar photo paths in /public/about/ (Lightroom `about/` manifest). Used only when the Studio `gallery` below is empty.",
-    }),
-    defineField({
       name: "headshotImage",
-      title: "Headshot",
+      title: "Portrait",
       type: "image",
       options: { hotspot: true },
       description:
-        "Upload your headshot here (shown at the top of the /about sidebar). Supersedes the legacy `headshot` path when set.",
+        "A photo of you, beside the words on the About page. It's cut to a tall 4 by 5 shape around the focus circle, so a tall one at least 1600 pixels wide works best. Leave it empty and the page is the words alone.",
       fields: [
         {
           name: "alt",
           type: "string",
           title: "Alt text (optional)",
+          description: "Describe the photo for screen readers. Left blank, it's read out as Julian Perez.",
         },
       ],
-    }),
-    defineField({
-      name: "gallery",
-      title: "Sidebar photos",
-      type: "array",
-      // Grid layout renders the multi-image asset input: drop/select several at once.
-      options: { layout: "grid" },
-      of: [
-        {
-          type: "image",
-          options: { hotspot: true },
-          fields: [
-            {
-              name: "alt",
-              type: "string",
-              title: "Alt text (optional)",
-            },
-          ],
-        },
-      ],
-      description:
-        "Upload photos for the sticky column beside the bio (the first three render) — drop several at once, reorder and add alt later. When this has any images it supersedes the Lightroom `images` paths above.",
     }),
   ],
   preview: {

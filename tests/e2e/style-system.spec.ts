@@ -136,7 +136,6 @@ const RAW_BUTTONS = {
   "src/components/marketing/FilmTile.tsx": 1, // a film's whole tile
   "src/components/marketing/Nav.tsx": 1, // the phone's Menu
   "src/components/marketing/PortfolioGallery.tsx": 1, // a photo
-  "src/components/marketing/ReviewsCarousel.tsx": 1, // the dots under the reviews
   "src/components/marketing/nav/PhoneMenu.tsx": 1, // its Close, where Menu was
   "src/components/marketing/nav/menus.tsx": 1, // the arrow that opens a list
   "src/components/ui/Button.tsx": 1,
@@ -155,7 +154,6 @@ test("a button is the kit's Button, and only the kit says a button is on", () =>
 // has neither.
 const PILLS = {
   "src/components/admin/SessionSwitcher.tsx": 1, // the sessions, each with its chip
-  "src/components/marketing/ReviewsCarousel.tsx": 1, // the dots
   "src/components/ui/Button.tsx": 1, // the browser's own button in a file box
 };
 
@@ -628,7 +626,7 @@ test("no more files load a viewer, the calendar or the editor, and none comes wi
 test("a script that moves the page asks how the visitor likes it moved", () => {
   // globals.css can't stop a scroll that's asked for as smooth.
   expect(offenders(/behavior:\s*["']smooth["']/)).toEqual([]);
-  expect(offenders(/scrollBehavior\(\)/).length).toBeGreaterThan(2);
+  expect(offenders(/scrollBehavior\(\)/).length).toBeGreaterThan(1);
 });
 
 // ── Writing ──

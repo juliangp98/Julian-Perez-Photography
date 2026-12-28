@@ -42,7 +42,8 @@ const paragraph = (text: string, style = "normal"): Fields => ({
   children: [{ _type: "span", _key: "text", text, marks: [] }],
 });
 
-const { instagram, facebook } = siteSettingsFallback.social;
+const { calls, social } = siteSettingsFallback;
+const { instagram, facebook } = social;
 
 const toPet: Fields = {
   _key: "guide-0",
@@ -74,7 +75,11 @@ export const EDITED: Record<string, Fields> = {
   "umbrella-brand-events": { title: "Business & Shows" },
   "umbrella-portraits-pro": { order: 1 },
   "umbrella-family-life": { order: 2 },
-  siteSettings: { bookingStatus: "Booking well ahead", social: { instagram, facebook } },
+  siteSettings: {
+    bookingStatus: "Booking well ahead",
+    social: { instagram, facebook },
+    calls: { ...calls, planningCall: { ...calls.planningCall, url: "https://book.squareup.com/appointments/made-up/planning" } },
+  },
 };
 
 export function publicStudio(): StudioDoc[] {
@@ -109,7 +114,6 @@ export function publicStudio(): StudioDoc[] {
     },
     aboutPage: {
       headshotImage: photo("headshot", TALL, { alt: "A photographer holding a camera" }),
-      gallery: keyed([photo("at work", TALL, { alt: "A photographer kneeling by a stage" })]),
     },
     "service-weddings": {
       heroPhoto: photo("wedding service", WIDE, { alt: "A couple under a tree, seen from far off" }),
@@ -229,7 +233,7 @@ export function publicStudio(): StudioDoc[] {
       body: keyed([
         paragraph("Robin and Sage planned the whole day around the light, so we did too."),
         paragraph("The hour before dinner", "h2"),
-        photo("field", WIDE, { alt: "Two people crossing a field at golden hour" }),
+        photo("field", WIDE, { alt: "Two people crossing a field at golden hour", caption: "Ten minutes before the light went" }),
         {
           _type: "block",
           style: "normal",
@@ -255,6 +259,12 @@ export function publicStudio(): StudioDoc[] {
       // Its description is left blank, as Studio allows.
       coverImage: photo("snow"),
       body: keyed([paragraph("It started while we were parking.")]),
+    }),
+    // The fourth that's out, so a post has three others to show after it.
+    post("open-house", "An Open House in the Rain", "2025-11-08T15:00:00.000Z", {
+      excerpt: "Forty people, one porch, and nobody left early.",
+      coverImage: photo("open house", WIDE, { alt: "Umbrellas left by a front door" }),
+      body: keyed([paragraph("The porch was the best room in the house.")]),
     }),
     // Dated so far ahead that it's never out while a run goes on.
     post("not-out-yet", "Not Out Yet", "2099-01-01T12:00:00.000Z", {

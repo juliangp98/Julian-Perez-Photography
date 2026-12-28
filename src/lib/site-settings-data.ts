@@ -29,8 +29,6 @@ export const siteSettingsFallback: SiteSettings = {
   contactEmail: CONTACT_EMAIL,
   coverageArea: "Based in NOVA · Serving the DMV",
   bookingStatus: "Booking 2026\u20132027",
-  bookingUrl:
-    "https://book.squareup.com/appointments/av2zblbi8bxb7j/location/LM2BPYJFHR5QV/services",
   calls: {
     discoveryCall: {
       label: "Book a discovery call",

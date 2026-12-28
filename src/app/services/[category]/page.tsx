@@ -23,6 +23,7 @@ import ClosingBlock from "@/components/marketing/ClosingBlock";
 import FeaturedReel from "@/components/marketing/FeaturedReel";
 import PackageCard, { PackageGrid } from "@/components/marketing/PackageCard";
 import PlanningMore from "@/components/marketing/PlanningMore";
+import QuestionRow from "@/components/marketing/QuestionRow";
 import { servicePlaces } from "@/lib/closing-places";
 import { featuredFilm } from "@/lib/film-view";
 import { renderInline } from "@/lib/inline";
@@ -329,25 +330,13 @@ export default async function ServiceCategoryPage({
             </section>
           )}
           {/* The same questions feed the FAQPage data above, which Google takes
-              only for what the page shows. The browser's own <details> works by
-              keyboard and with no script. */}
+              only for what the page shows. */}
           {faqs.length > 0 && (
             <section className="min-w-0">
               <h2 className={groupTitle}>Common questions</h2>
               <div className="mt-5 divide-y divide-border border-y border-border">
                 {faqs.map((faq) => (
-                  <details key={faq.question} className="group">
-                    <summary className="flex min-h-15 cursor-pointer list-none items-center justify-between gap-6 py-3 text-[17px] font-medium [&::-webkit-details-marker]:hidden">
-                      <span>{faq.question}</span>
-                      <span
-                        aria-hidden
-                        className="shrink-0 text-2xl leading-none text-accent transition-transform duration-200 group-open:rotate-45"
-                      >
-                        +
-                      </span>
-                    </summary>
-                    <div className="max-w-[44em] pb-5 leading-relaxed whitespace-pre-line text-muted">{faq.answer}</div>
-                  </details>
+                  <QuestionRow key={faq.question} question={faq.question} answer={faq.answer} />
                 ))}
               </div>
             </section>

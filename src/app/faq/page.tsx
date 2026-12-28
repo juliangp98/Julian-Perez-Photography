@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import JsonLd from "@/components/JsonLd";
 import { FAQ_PLACES } from "@/lib/closing-places";
-import { getSiteSettings } from "@/lib/content";
+import { getSiteSettings, getUmbrellas } from "@/lib/content";
 import { getAllFaqs } from "@/lib/faq";
-import { UMBRELLAS } from "@/lib/types";
 import { aiEnabled } from "@/lib/ai/ai";
 import { pageMetadata } from "@/lib/page-metadata";
 import ClosingBlock from "@/components/marketing/ClosingBlock";
@@ -11,7 +10,7 @@ import FaqBrowser from "@/components/marketing/FaqBrowser";
 import ConciergeChat from "@/components/marketing/ConciergeChat";
 import { CHAT_ON_PAGE } from "@/components/marketing/chat-place";
 import PageHeader from "@/components/ui/PageHeader";
-import { pageBox, sectionGap } from "@/components/ui/page-spacing";
+import { pageBox, sectionGap, showGap } from "@/components/ui/page-spacing";
 
 export function generateMetadata(): Promise<Metadata> {
   return pageMetadata({
@@ -25,7 +24,9 @@ export function generateMetadata(): Promise<Metadata> {
 // Consolidated, crawlable FAQ directory. The same FAQ set grounds the
 // concierge chat, so the page and the assistant always agree.
 export default async function FaqPage() {
-  const [items, settings] = await Promise.all([getAllFaqs(), getSiteSettings()]);
+  const [items, settings, groups] = await Promise.all([getAllFaqs(), getSiteSettings(), getUmbrellas()]);
+  // Studio's names, in its order, for the groups with a question to show.
+  const umbrellas = groups.filter(({ id }) => items.some((item) => item.umbrella === id)).map(({ id, title }) => ({ id, title }));
   const ai = aiEnabled();
 
   // One FAQPage block covering every question on this URL. (Per-service pages
@@ -45,40 +46,24 @@ export default async function FaqPage() {
     <section className={pageBox}>
       <PageHeader
         title="Common questions"
-        line={
-          <>
-            Everything about services, pricing, booking, travel, and delivery.
-            Search or filter to find your answer. If it&rsquo;s not here, ask
-            below or send an inquiry.
-          </>
-        }
+        line="Services, pricing, booking, travel and delivery."
       />
       <JsonLd data={faqJsonLd} />
 
       <div
-        className={`mt-10 ${
-          ai ? "lg:grid lg:grid-cols-3 lg:gap-12 lg:items-start" : ""
-        }`}
+        className={`${showGap} ${ai ? "grid gap-12 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start lg:gap-18 xl:grid-cols-[minmax(0,1fr)_370px]" : "max-w-3xl"}`}
       >
-        <div className={ai ? "lg:col-span-2" : undefined}>
-          <FaqBrowser
-            items={items}
-            umbrellas={UMBRELLAS.map(({ id, title }) => ({ id, title }))}
-          />
+        <div className="min-w-0">
+          <FaqBrowser items={items} umbrellas={umbrellas} />
         </div>
 
         {ai && (
-          <aside className="mt-12 print:hidden lg:mt-0 lg:sticky lg:top-24">
-            <h2
-              id={CHAT_ON_PAGE}
-              tabIndex={-1}
-              className="scroll-mt-24 font-serif text-2xl"
-            >
-              Still have a question?
+          <aside className="min-w-0 overflow-hidden rounded-[14px] border border-border bg-white print:hidden lg:sticky lg:top-24">
+            {/* The phone's menu leads here, so it takes the focus. */}
+            <h2 id={CHAT_ON_PAGE} tabIndex={-1} className="scroll-mt-24 px-5 pt-5 font-serif text-[26px] leading-tight -outline-offset-2">
+              Still wondering?
             </h2>
-            <div className="mt-4 overflow-hidden rounded-[14px] border border-border bg-white">
-              <ConciergeChat variant="docked" />
-            </div>
+            <ConciergeChat variant="docked" />
           </aside>
         )}
       </div>

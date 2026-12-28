@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
+import { aboutPageFallback } from "../../src/lib/about-data";
 import { portfoliosFallback } from "../../src/lib/portfolios-data";
 import { services } from "../../src/lib/services-data";
 import { SITE_URL, siteSettingsFallback } from "../../src/lib/site-settings-data";
@@ -598,4 +599,22 @@ test("Next still answers whether a page will be stored, where studio-read.ts ask
     expect(/type: ?["']prerender-legacy["']/.test(code), look(`${path} no longer makes a "prerender-legacy" store.`)).toBe(true);
     expect(/work-unit-async-storage\.external/.test(code), look(`${path} no longer keeps its store in ${from}.`)).toBe(true);
   }
+});
+
+// ── About ──
+
+test("About's portrait is the one uploaded, or else the path typed for it, read out by its description or as him, and a box left blank is the code's own", async () => {
+  const about = (fields: object): StudioDoc[] => [PHOTO, { _id: "aboutPage", _type: "aboutPage", heading: "Studio's heading", ...fields }];
+  const uploaded = { headshotImage: photo };
+  const cases: [fields: object, names: string[]][] = [
+    [{ headshotImage: { ...photo, alt: "A photographer on a hill" }, headshot: "/about/me.jpg" }, [PHOTO.url as string, "A photographer on a hill"]],
+    [uploaded, [PHOTO.url as string, "Julian Perez"]],
+    [{ headshotImage: null, headshot: "/about/me.jpg" }, ["/about/me.jpg", "Julian Perez"]],
+    [{ headshotImage: null, headshot: " " }, []],
+  ];
+  const results = await read(cases.map(([fields]) => ({ get: "portrait", studio: "rows", docs: about(fields), hoursLater: 2 })));
+  results.forEach((result, i) => expect(result.names, JSON.stringify(cases[i][0])).toEqual(cases[i][1]));
+
+  const [blank] = await read([{ get: "aboutPage", studio: "rows", docs: about({ heading: "  " }) }]);
+  expect(blank.names).toEqual([aboutPageFallback.heading]);
 });

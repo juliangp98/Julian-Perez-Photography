@@ -16,7 +16,7 @@ import { test, expect } from "./support/test";
 
 test.skip(({ isMobile }) => isMobile, "the same at every size");
 
-type Block = { _type: string; style?: string; children?: { text: string }[]; alt?: string };
+type Block = { _type: string; style?: string; children?: { text: string }[]; alt?: string; caption?: string };
 type Post = { path: string; title: string; excerpt: string; cover: Photo; body: (Block & Partial<Photo>)[] };
 
 const docs = publicStudio();
@@ -73,18 +73,15 @@ test("a service has its own photo and Studio's name for it, and no picture witho
   await expect(main.getByRole("heading", { level: 1 })).toHaveText(String(held("service-graduation").title));
 });
 
-test("About has the headshot, then the other photo", async ({ page }) => {
+test("About has the portrait", async ({ page }) => {
   await page.goto("/about");
-  const pictures = page.getByRole("main").locator("img");
-  await expect(pictures).toHaveCount(2);
-  await expectPhoto(pictures.nth(0), HEADSHOT);
-  await expectPhoto(pictures.nth(1), galleryIn("aboutPage")[0]);
+  await expectPhoto(page.getByRole("main").locator("img"), HEADSHOT);
 });
 
 test("the journal lists the posts that are out, newest first, each with its cover and its page", async ({ page }) => {
   await page.goto("/journal");
   const cards = page.getByRole("main").getByRole("link").filter({ has: page.getByRole("heading", { level: 2 }) });
-  expect(POSTS).toHaveLength(3);
+  expect(POSTS).toHaveLength(4);
   await expect(cards.getByRole("heading")).toHaveText(POSTS.map((post) => post.title));
   for (const [i, post] of POSTS.entries()) {
     await expect(cards.nth(i)).toHaveAttribute("href", post.path);
@@ -116,22 +113,23 @@ test("a post has the way back over its title, its cover, its body as it was writ
   await page.goto(BARN.path);
   const article = page.getByRole("article");
   await expect(article.getByRole("heading", { level: 1 })).toHaveText(BARN.title);
-  const cover = article.locator("> figure");
-  await expectPhoto(cover.locator("img"), BARN.cover);
-  await expect(cover.locator("figcaption")).toHaveText(BARN.cover.alt!);
+  await expectPhoto(article.locator("img").first(), BARN.cover);
 
   const DRAWN_AS: Record<string, string> = { normal: "P", h2: "H2", blockquote: "BLOCKQUOTE" };
   const body = article.locator("> .prose-journal");
-  // A photo's own words are its caption.
+  // Under a photo is the caption typed for it.
   expect(await body.locator("> *").evaluateAll((parts) => parts.map((part) => [part.tagName, part.textContent]))).toEqual(
-    BARN.body.map(({ _type, style, children, alt }) =>
-      _type === "image" ? ["FIGURE", alt] : [DRAWN_AS[style!], children!.map((part) => part.text).join("")],
+    BARN.body.map(({ _type, style, children, caption }) =>
+      _type === "image" ? ["FIGURE", caption] : [DRAWN_AS[style!], children!.map((part) => part.text).join("")],
     ),
   );
   await expectPhoto(body.locator("img"), BARN.body.find((part) => part._type === "image") as Photo);
+  // What a screen reader is told of a photo, and what a post is filed under in
+  // Studio, are never printed.
+  for (const words of [BARN.cover.alt!, "Tagged", "summer"]) await expect(page.getByRole("main").getByText(words, { exact: true })).toHaveCount(0);
   await expect(body.getByRole("link", { name: "weddings page", exact: true })).toHaveAttribute("href", "/services/weddings");
 
-  const more = article.locator("section").filter({ has: page.getByRole("heading", { name: "More stories", exact: true }) });
+  const more = page.locator("section").filter({ has: page.getByRole("heading", { name: "More stories", exact: true }) });
   const others = POSTS.filter((post) => post !== BARN);
   await expect(more.getByRole("heading", { level: 3 })).toHaveText(others.map((post) => post.title));
   for (const [i, post] of others.entries()) {

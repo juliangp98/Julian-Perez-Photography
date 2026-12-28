@@ -12,7 +12,7 @@ The custom marketing site for [julianperezphotography.com](https://julianperezph
 - **[Twilio](https://twilio.com)** for optional SMS confirmations, to US and Canadian numbers (skipped when its settings are unset)
 - **[Groq](https://groq.com)** (or any OpenAI-compatible provider) for the optional AI features
 - **[Sentry](https://sentry.io)** for error reporting and traces, scrubbed of client details, with no Session Replay (see `SECURITY.md`)
-- **[Square Appointments](https://squareup.com/us/en/appointments)** embedded at `/book`
+- **[Square Appointments](https://squareup.com/us/en/appointments)** for the calls on `/book`, each opened in a new tab
 - **[Pic-Time](https://pic-time.com)** for client galleries, opened from `/client`
 - **Google Places API (New)** for live Google reviews, with a manual-testimonial fallback chain
 - **[Sanity](https://sanity.io)** — embedded Studio at `/studio` is the runtime source of truth for journal posts, site settings, services, umbrellas, portfolios (metadata), and the About page
@@ -36,7 +36,7 @@ src/
 │   │   ├── sanity-webhook/    # HMAC-verified revalidation endpoint
 │   │   ├── plan-pdf/          # A wedding or wedding films questionnaire's answers as its plan PDF
 │   │   └── upload/            # Upload tokens for Vercel Blob (project files and questionnaire files)
-│   ├── book/                  # Square Appointments embed
+│   ├── book/                  # The four calls, each at Square Appointments
 │   ├── client/                # The way in for clients: their gallery and their project
 │   ├── files/                 # /files/<projectId>/<key>: a project's stored file, for whoever may see it
 │   ├── inquire/               # Inquiry form page
@@ -231,13 +231,13 @@ The same upload pattern (native Sanity `image` field → `toSiteImage()` in `src
 | Shared-link picture | `Site Settings → Share photo` | home hero photo, then the Weddings cover |
 | Portfolio gallery | `Portfolio Category → Photo gallery` | Lightroom manifest |
 | Portfolio card, and Home's Recent work | `Portfolio Category → Cover photo` | first gallery photo, then the first film's picture, else a card of words (left out of Recent work). A picked one also shows first on the gallery's page, unless that page has films and no photos |
-| About headshot + sidebar | `About Page → Headshot` / `Sidebar photos` | `/public/about` manifest paths |
+| About portrait | `About Page → Portrait` | the words alone |
 | Service hero + card thumbnail | `Service Category → Hero photo` | text-only |
 | Journal cover + inline | `Journal Post → Cover image` / body images | — (Sanity-only) |
 
 Uploading in Studio supersedes the fallback for that surface — the two are never merged, so there's nothing to keep in sync. Everything publishes live via the webhook with no redeploy.
 
-**Batch upload + optional details.** The gallery fields render as a grid: drop or select **several files at once** and each becomes its own item, then drag to reorder. The per-photo `alt` is **optional** everywhere, and only a journal post's inline photos have a caption box — upload a batch and publish immediately, then come back to add alt whenever. When `alt` is blank the site falls back to a sensible label (the collection/page name) so the image still has meaningful alt text.
+**Batch upload + optional details.** The gallery fields render as a grid: drop or select **several files at once** and each becomes its own item, then drag to reorder. The per-photo `alt` is **optional** everywhere, and only a journal post's inline photos have a caption box, whose words show under the photo — upload a batch and publish immediately, then come back to add alt whenever. When `alt` is blank the site falls back to a sensible label (the collection/page name) so the image still has meaningful alt text.
 
 **Generate alt with AI.** To fill alt for a batch without typing it per photo, use the **Portfolio image alt text** panel on the admin Content page's Website copy tab (`/admin/content?tab=copy`): pick a gallery, "Generate all" (or per-photo), review/edit, and Save. "Generate all" stops at the first photo it's refused on (signed out, too many requests, the provider down), says how far it got, and goes on from there on the next press. It works for both Studio-uploaded and Lightroom galleries; the saved text is stored as a Supabase override (`portfolio_image_alt`) that **wins at render** over the image's own alt and survives re-imports — no Sanity write token needed. A saved text shows on its gallery's page within seconds. Requires `GROQ_API_KEY` (vision) + Supabase configured.
 
@@ -297,9 +297,9 @@ Three sources:
 
 ## Embedded third-party tools
 
-- `**/book**` — embeds `siteSettings.bookingUrl` (Square Appointments) in an iframe. The iframe **cannot** use the `sandbox` attribute — Square detects sandboxed contexts and silently no-ops on click. A fallback "Open in new tab" button is rendered for browsers that block the embed.
+- `**/book**` — links each of the four calls in `siteSettings.calls` to its own page at Square, in a new tab. Square's page is never put in a frame: there it shows no times, and any press on it opens a new tab where the visitor begins again.
 - `**/client`** links to `siteSettings.clientGalleryUrl` (Pic-Time) in a tab of its own, beside the portal's sign-in. Nothing is embedded there.
-- **Google Reviews** — `src/components/marketing/GoogleReviews.tsx` tries the Places API first. If the call fails or env vars are unset, it renders the reviews typed into `siteSettings.testimonials`, with the month and year each was left where that's known, no count and no average, and a link to `siteSettings.googleProfileUrl` ("All reviews on Google →" on Home and `/client`, which show the first three with words, "See all reviews on Google" under the carousel on `/inquire`). A typed date without a month and a year ("3 days ago") shows no date. A failed call is reported to Sentry at most once a day from each server. If both are empty, the component renders `null` so the page degrades cleanly.
+- **Google Reviews** — `src/components/marketing/GoogleReviews.tsx` tries the Places API first. If the call fails or env vars are unset, it renders the reviews typed into `siteSettings.testimonials`, with the month and year each was left where that's known, no count and no average, and a link to `siteSettings.googleProfileUrl` ("All reviews on Google →"). Home, `/inquire` and `/client` show the first three with words. A typed date without a month and a year ("3 days ago") shows no date. A failed call is reported to Sentry at most once a day from each server. If both are empty, the component renders `null` so the page degrades cleanly.
 
 ## Journal (Sanity CMS)
 
@@ -392,7 +392,7 @@ The site runs on Vercel. The domain's DNS is on Cloudflare.
    - `/robots.txt` is reachable
    - The LocalBusiness JSON-LD on `/` validates in [Google's Rich Results Test](https://search.google.com/test/rich-results)
    - The `/inquire` form delivers an email to the owner
-   - `/book`'s calendar renders and accepts clicks, and both doors on `/client` open
+   - Each call on `/book` opens its own page at Square, and Add there leads to the times, and both doors on `/client` open
    - Publishing in `/studio` reaches the site in under a second (webhook wired)
    - `npm run email:check` passes
 

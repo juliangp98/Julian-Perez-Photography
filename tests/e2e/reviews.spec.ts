@@ -10,7 +10,7 @@ import { siteSettingsFallback } from "../../src/lib/site-settings-data";
 // in a process of its own, with Google and Studio played by the script.
 
 type Report = { message: string; cause: string; tags?: object; extra?: object; level?: string };
-type Drawn = { grid: string; carousel: string; asked: number; reports: Report[] };
+type Drawn = { html: string; asked: number; reports: Report[] };
 
 async function drawn(input: object = {}): Promise<Drawn> {
   const { stdout } = await promisify(execFile)(
@@ -42,38 +42,35 @@ test("every typed-in review in the code says the month and year it was left, or 
 });
 
 test("the typed-in list shows the months that are known, no count and no average, and a link to all of them on Google", async () => {
-  const { grid, carousel, asked, reports } = await drawn();
-  for (const [name, html] of Object.entries({ grid, carousel })) {
-    const text = words(html);
-    const links = html.match(/<a .*?<\/a>/g)!;
-    expect(links, `${name}: the only link`).toHaveLength(1);
-    expect(links[0], name).toContain(`href="${googleProfileUrl}"`);
-    expect(words(links[0]).trim()).toBe(name === "grid" ? "All reviews on Google →" : "See all reviews on Google");
-    expect(text, name).not.toMatch(/\d+ reviews?\b/);
-    expect(text, name).not.toMatch(/★ \d/);
-    expect(text, name).not.toMatch(/\bago\b|Powered by Google/);
-    // Read out as a rating and not as five stars, one by one.
-    expect(html, name).toContain('role="img" aria-label="5 out of 5 stars"');
-  }
-  for (const t of testimonials.slice(0, 3)) expectDated(grid, t, "grid");
-  for (const t of testimonials) expectDated(carousel, t, "carousel");
+  const { html, asked, reports } = await drawn();
+  const text = words(html);
+  const links = html.match(/<a .*?<\/a>/g)!;
+  expect(links, "the only link").toHaveLength(1);
+  expect(links[0]).toContain(`href="${googleProfileUrl}"`);
+  expect(words(links[0]).trim()).toBe("All reviews on Google →");
+  expect(text).not.toMatch(/\d+ reviews?\b/);
+  expect(text).not.toMatch(/★ \d/);
+  expect(text).not.toMatch(/\bago\b|Powered by Google/);
+  // Read out as a rating and not as five stars, one by one.
+  expect(html).toContain('role="img" aria-label="5 out of 5 stars"');
+  // Three of the list, so every page that has them shows the same ones.
+  expect(html.match(/<blockquote/g)).toHaveLength(3);
+  for (const t of testimonials.slice(0, 3)) expectDated(html, t, "typed in");
   // No key is no failure.
   expect({ asked, reports }).toEqual({ asked: 0, reports: [] });
 });
 
 test("a day typed in Studio shows its month and year, and a date that was only true once, or an empty one, shows nothing", async () => {
   const typed = [review("Casey Vale", "Sep 24, 2023"), review("Rowan Pike", "3 days ago"), review("Ash Lane", "")];
-  const { grid, carousel } = await drawn({ typed });
-  for (const [name, html] of Object.entries({ grid, carousel })) {
-    const text = words(html);
-    expect(text, name).toContain("Casey Vale September 2023");
-    expect(text, name).not.toMatch(/Sep 24|\bago\b/);
-    for (const t of typed) expectDated(html, t, name);
-  }
+  const { html } = await drawn({ typed });
+  const text = words(html);
+  expect(text).toContain("Casey Vale September 2023");
+  expect(text).not.toMatch(/Sep 24|\bago\b/);
+  for (const t of typed) expectDated(html, t, "typed in");
 });
 
 test("Google's own reviews keep its words, its reviewers' photos, its average, its count and its credit", async () => {
-  const { grid, reports } = await drawn({
+  const { html, reports } = await drawn({
     google: {
       status: 200,
       body: {
@@ -88,9 +85,9 @@ test("Google's own reviews keep its words, its reviewers' photos, its average, i
       },
     },
   });
-  const text = words(grid);
+  const text = words(html);
   expect(text).toContain("Sam Reed a month ago");
-  expect(grid.match(/<img [^>]*>/g)).toEqual([expect.stringContaining('src="https://photos.example.com/sam.jpg" alt="Sam Reed profile photo"')]);
+  expect(html.match(/<img [^>]*>/g)).toEqual([expect.stringContaining('src="https://photos.example.com/sam.jpg" alt="Sam Reed profile photo"')]);
   expect(text).toMatch(/★ 4\.9 · 31 reviews on Google/);
   expect(text).toContain("Powered by Google · See all reviews for Example Studio");
   // The average stands where the typed-in list has its link.
@@ -99,7 +96,7 @@ test("Google's own reviews keep its words, its reviewers' photos, its average, i
   expect(reports).toEqual([]);
 });
 
-test("Home passes over a review that's stars alone for the next with words, and with none it has no reviews, while the average stays Google's", async () => {
+test("a review that's stars alone is passed over for the next with words, and with none there's no section, while the average stays Google's", async () => {
   const from = (reviews: [author: string, text?: string][]) => ({
     google: {
       status: 200,
@@ -111,26 +108,23 @@ test("Home passes over a review that's stars alone for the next with words, and 
     },
   });
   const some = await drawn(from([["Stars Alone"], ["Sam Reed", "Lovely."], ["Blank Page", " "], ["Kit Moss", "Great."], ["Ash Lane", "Kind."], ["Rowan Pike", "Quick."]]));
-  expect([...some.grid.matchAll(/<blockquote[^>]*>([^<]*)/g)].map(([, text]) => text)).toEqual(["Lovely.", "Great.", "Kind."]);
-  expect(words(some.grid)).toMatch(/★ 4\.8 · 12 reviews on Google/);
-  // The carousel holds every one of them.
-  expect(words(some.carousel)).toContain("Stars Alone");
+  expect([...some.html.matchAll(/<blockquote[^>]*>([^<]*)/g)].map(([, text]) => text)).toEqual(["Lovely.", "Great.", "Kind."]);
+  expect(words(some.html)).toMatch(/★ 4\.8 · 12 reviews on Google/);
 
   const none = await drawn(from([["Stars Alone"], ["Blank Page", " "]]));
-  expect(none.grid).toBe("");
-  expect(words(none.carousel)).toContain("Stars Alone");
+  expect(none.html).toBe("");
 });
 
 test("a call Google refuses, or never answers, shows the typed-in list and is reported once a day, without the key", async () => {
   const message = "Google's reviews couldn't be read";
   const report = { message, tags: { route: "google-reviews", stage: "fetch" }, level: "warning", fingerprint: [message] };
   const refused = await drawn({ google: { status: 403, body: { error: { message: "a-secret-key is blocked" } } }, times: 3 });
-  expect(refused.asked, "every page asks again").toBe(6);
+  expect(refused.asked, "every page asks again").toBe(3);
   expect(refused.reports).toEqual([{ ...report, cause: "", extra: { status: 403 } }]);
   const silent = await drawn({ google: {}, times: 2 });
   expect(silent.reports).toEqual([{ ...report, cause: "TypeError: fetch failed" }]);
-  for (const { grid, reports } of [refused, silent]) {
-    expect(words(grid)).toContain("All reviews on Google →");
+  for (const { html, reports } of [refused, silent]) {
+    expect(words(html)).toContain("All reviews on Google →");
     expect(JSON.stringify(reports)).not.toContain("a-secret-key");
   }
 });
@@ -140,7 +134,7 @@ test("on the site: home, the inquiry page and the client page show the typed-in 
   for (const path of ["/", "/inquire", "/client"]) {
     const res = await request.get(path);
     expect(res.status(), path).toBe(200);
-    const section = (await res.text()).match(/<section[^>]*>(?:(?!<section)[\s\S])*?[Aa]ll reviews on Google[\s\S]*?<\/section>/)?.[0] ?? "";
+    const section = (await res.text()).match(/<section[^>]*>(?:(?!<section)[\s\S])*?All reviews on Google[\s\S]*?<\/section>/)?.[0] ?? "";
     expect(section, path).toContain(`href="${googleProfileUrl}"`);
     expectDated(section, testimonials[0], path);
     expect(words(section), path).not.toMatch(/\bago\b|\d+ reviews?\b|★ \d/);
