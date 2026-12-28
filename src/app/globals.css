@@ -274,14 +274,8 @@ p.is-editor-empty:first-child::before {
 }
 
 /* Room under the footer for the chat's button, so it never stands on the last
-   words there: on a phone once it has the button, and on a computer until the
-   window is so wide that they end before it. */
+   words there, until the window is so wide that they end before it. */
 @media (width < 100rem) {
-  body:has([data-chat-corner="used"]) > footer {
-    padding-bottom: 4.5rem;
-  }
-}
-@media (64rem <= width < 100rem) {
   body:has([data-chat-corner]) > footer {
     padding-bottom: 4.5rem;
   }
