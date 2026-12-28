@@ -40,7 +40,7 @@ The site checks itself: missing settings that production needs are logged once w
 
 | Setting | Production | What it's for | Without it |
 |---|---|---|---|
-| `GROQ_API_KEY` | optional | Every AI feature: drafting, triage, the concierge, alt text. | AI buttons don't appear and the concierge shows a static pointer to the FAQ. |
+| `GROQ_API_KEY` | optional | Every AI feature: drafting, triage, the concierge, alt text. | AI buttons don't appear and no page shows the chat or a way into it. |
 | `AI_BASE_URL` | optional | A different OpenAI-compatible provider. | Uses Groq. |
 | `AI_MODEL` | optional | Pins the main model while the provider still serves it. | The site picks one from the live catalogue. |
 | `AI_FALLBACK_MODEL` | optional | Pins the fallback model. | The site picks one from another model family. |

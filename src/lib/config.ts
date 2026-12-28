@@ -37,7 +37,7 @@ export const SETTINGS: Setting[] = [
   { area: "Content", name: "NEXT_PUBLIC_SANITY_DATASET", purpose: "The Sanity dataset.", without: "Uses production." },
   { area: "Content", name: "SANITY_WEBHOOK_SECRET", purpose: "Verifies Sanity's publish webhook so pages refresh at once.", without: "Edits show up on the next scheduled revalidation instead of immediately." },
   // AI
-  { area: "AI", name: "GROQ_API_KEY", purpose: "Every AI feature: drafting, triage, the concierge, alt text.", without: "AI buttons don't appear and the concierge shows a static pointer to the FAQ." },
+  { area: "AI", name: "GROQ_API_KEY", purpose: "Every AI feature: drafting, triage, the concierge, alt text.", without: "AI buttons don't appear and no page shows the chat or a way into it." },
   { area: "AI", name: "AI_BASE_URL", purpose: "A different OpenAI-compatible provider.", without: "Uses Groq." },
   { area: "AI", name: "AI_MODEL", purpose: "Pins the main model while the provider still serves it.", without: "The site picks one from the live catalogue." },
   { area: "AI", name: "AI_FALLBACK_MODEL", purpose: "Pins the fallback model.", without: "The site picks one from another model family." },

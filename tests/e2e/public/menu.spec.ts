@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./support/test";
+import { askInMenu } from "../support/chat";
 import { expectOnTop, expectTall } from "../support/looks";
 import { menuList, openPhoneMenu, phoneMenu, pointAtList } from "../support/menu";
 
@@ -46,7 +47,7 @@ test.describe("on a phone", () => {
     await expect.poll(() => scrollPage(page), { message: "the page scrolls again" }).toBeGreaterThan(0);
   }
 
-  test("it fills the screen with five places, and Inquire under them with nothing over it", async ({ page }) => {
+  test("it fills the screen with five places, and Inquire and a quick question under them with nothing over either", async ({ page }) => {
     await page.goto("/about");
     const { menu, close } = phoneMenu(page);
     for (const size of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { width: 844, height: 390 }]) {
@@ -71,6 +72,10 @@ test.describe("on a phone", () => {
       const inquire = menu.getByRole("link", { name: "Inquire", exact: true });
       await inquire.scrollIntoViewIfNeeded();
       await expectOnTop(inquire, at);
+      const ask = askInMenu(page);
+      await ask.scrollIntoViewIfNeeded();
+      await expectOnTop(ask, at);
+      await expectTall(ask, at);
       await expectTall(close, at);
       await close.click();
       await expect(menu).toHaveCount(0);
@@ -104,7 +109,7 @@ test.describe("on a phone", () => {
       if (inside) reached.push(await focused(page));
     }
     expect(new Set(reached)).toEqual(
-      new Set(["Julian Perez Photography", "Close", "Inquire", ...PLACES.map(([name]) => (name === "Client portal" ? "Client portalFor booked clients" : name))]),
+      new Set(["Julian Perez Photography", "Close", "Inquire", "Ask a quick question", ...PLACES.map(([name]) => (name === "Client portal" ? "Client portalFor booked clients" : name))]),
     );
   });
 

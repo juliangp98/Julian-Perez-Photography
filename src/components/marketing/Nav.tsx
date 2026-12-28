@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 import { onStudio } from "@/components/marketing/HideOnStudio";
+import { CHAT_ON_PAGE, chatPlace } from "@/components/marketing/chat-place";
+import { chat } from "@/components/marketing/concierge-store";
 import { DESKTOP_MENU, whereIn } from "@/components/marketing/nav/menu-data";
 import { MegaMenu, MenuList, MenuWord, type ListEvent, type OpenBy } from "@/components/marketing/nav/menus";
 import PhoneMenu from "@/components/marketing/nav/PhoneMenu";
@@ -43,15 +45,20 @@ export default function Nav({
   siteName,
   services,
   portfolios,
+  assistant,
 }: {
   siteName: string;
   services: MenuGroup[];
   portfolios: MenuGroup[];
+  // Whether there's an assistant to ask, which only the server knows.
+  assistant: boolean;
 }) {
   const path = usePathname();
   const [open, setOpen] = useState<Open>(null);
   const name = useRef<HTMLAnchorElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
+  // The phone's menu is shutting for the chat.
+  const asking = useRef(false);
 
   // Any other page shuts what's open, one reached by Back included.
   const [shownOn, setShownOn] = useState(path);
@@ -70,6 +77,7 @@ export default function Nav({
   if (onStudio(path)) return null;
 
   const { portfolio, services: servicesPage, about, clients } = DESKTOP_MENU;
+  const chatIs = chatPlace(path, assistant);
 
   return (
     <>
@@ -138,8 +146,22 @@ export default function Nav({
           siteName={siteName}
           path={path}
           onLeave={shut}
+          onAsk={
+            chatIs
+              ? () => {
+                  asking.current = true;
+                }
+              : undefined
+          }
           onClose={() => {
             shut();
+            if (asking.current) {
+              asking.current = false;
+              if (chatIs === "corner") return chat.open();
+              const onPage = document.getElementById(CHAT_ON_PAGE);
+              onPage?.scrollIntoView();
+              return onPage?.focus({ preventScroll: true });
+            }
             // Safari never gave the button the focus, so there's none to go back
             // to by itself. In a window grown wide it's hidden.
             for (const back of [menuButton, name]) {

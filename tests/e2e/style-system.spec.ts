@@ -132,6 +132,7 @@ test("one dropdown: <select> only inside ui/fields/Select", () => {
 // A <button> of its own, and why it isn't `Button`.
 const RAW_BUTTONS = {
   "src/app/global-error.tsx": 1, // drawn with no stylesheet
+  "src/components/marketing/ConciergeWidget.tsx": 1, // the chat's Minimize, as the menu's Close
   "src/components/marketing/FilmTile.tsx": 1, // a film's whole tile
   "src/components/marketing/Nav.tsx": 1, // the phone's Menu
   "src/components/marketing/PortfolioGallery.tsx": 1, // a photo

@@ -82,6 +82,7 @@ test("a reload keeps the conversation, the unsent text, open or minimized and an
     turns: [{ role: "user", content: Q }],
     draft: "And do you tra",
     open: true,
+    used: true,
   });
   expect(answers).toHaveLength(1);
 
@@ -95,11 +96,41 @@ test("a reload keeps the conversation, the unsent text, open or minimized and an
       { role: "assistant", content: A },
     ],
     draft: "And do you tra",
+    used: true,
     unread: true,
   };
   expect(chat.snapshot()).toEqual(after);
   expect(createChat().snapshot()).toEqual(after);
   expect(values.get(KEY)).not.toContain("sending");
+});
+
+test("opening it or asking something is what counts as having used it, and only a press opens it", async () => {
+  const { answers } = holding();
+  const chat = createChat();
+  let presses = 0;
+  const stop = chat.onOpen(() => presses++);
+  chat.type("And");
+  chat.minimize();
+  expect(chat.snapshot().used).toBe(false);
+
+  // Pressed again while it's open, as from the phone's menu, it says so again.
+  chat.open();
+  chat.open();
+  expect(presses).toBe(2);
+  expect(chat.snapshot().used).toBe(true);
+  // One that's kept open, and is read again, was opened by nobody.
+  chat.reread();
+  expect(chat.snapshot().open).toBe(true);
+  stop();
+  chat.open();
+  expect(presses).toBe(2);
+
+  values.clear();
+  const onFaq = createChat();
+  onFaq.ask(Q);
+  expect(onFaq.snapshot()).toMatchObject({ open: false, used: true });
+  answers[0](saying(A));
+  await settled(onFaq);
 });
 
 test("what's kept is the latest turns, up to a count and a length, while the page keeps them all", () => {
@@ -111,7 +142,7 @@ test("what's kept is the latest turns, up to a count and a length, while the pag
       content: `${i}:`.padEnd(length, "a"),
     }));
   const keepAfterAsking = (before: Turn[]) => {
-    values.set(KEY, JSON.stringify({ shape: 1, turns: before, draft: "", open: false, unread: false }));
+    values.set(KEY, JSON.stringify({ shape: 2, turns: before, draft: "", open: false, used: true, unread: false }));
     chat.reread();
     chat.ask(Q);
     expect(chat.snapshot().turns).toHaveLength(before.length + 1);
@@ -134,12 +165,12 @@ test("what's kept is the latest turns, up to a count and a length, while the pag
 });
 
 test("anything kept that isn't a conversation in this shape starts empty", () => {
-  const whole = { shape: 1, turns: [{ role: "user", content: Q }], draft: "And", open: true, unread: false };
+  const whole = { shape: 2, turns: [{ role: "user", content: Q }], draft: "And", open: true, used: true, unread: false };
   const opened = (text: string) => {
     values.set(KEY, text);
     return createChat().snapshot();
   };
-  expect(opened(JSON.stringify(whole))).toEqual({ ...EMPTY, turns: whole.turns, draft: "And", open: true });
+  expect(opened(JSON.stringify(whole))).toEqual({ ...EMPTY, turns: whole.turns, draft: "And", open: true, used: true });
   for (const odd of [
     "{not json",
     "null",
@@ -148,7 +179,7 @@ test("anything kept that isn't a conversation in this shape starts empty", () =>
     "[]",
     "{}",
     ...[
-      { ...whole, shape: 0 },
+      { ...whole, shape: 1 },
       { ...whole, shape: undefined },
       { ...whole, turns: undefined },
       { ...whole, turns: "How do I book?" },
@@ -161,6 +192,7 @@ test("anything kept that isn't a conversation in this shape starts empty", () =>
       { ...whole, turns: [{ role: "user", content: "a".repeat(QUESTION_MAX + 1) }] },
       { ...whole, draft: 5 },
       { ...whole, open: "yes" },
+      { ...whole, used: undefined },
       { ...whole, unread: undefined },
     ].map((value) => JSON.stringify(value)),
   ]) {
@@ -335,8 +367,8 @@ test("Start over clears the conversation, what's typed and a reply still on its 
   chat.ask(Q);
   chat.type("And");
   chat.startOver();
-  expect(chat.snapshot()).toEqual({ ...EMPTY, open: true });
-  expect(createChat().snapshot()).toEqual({ ...EMPTY, open: true });
+  expect(chat.snapshot()).toEqual({ ...EMPTY, open: true, used: true });
+  expect(createChat().snapshot()).toEqual({ ...EMPTY, open: true, used: true });
 
   // A new question doesn't wait for the old one, and gets only its own reply.
   chat.ask("How much is a wedding?");
@@ -354,7 +386,7 @@ test("Start over clears the conversation, what's typed and a reply still on its 
   chat.startOver();
   answers[2](new TypeError("Failed to fetch"));
   await new Promise((done) => realSetTimeout(done, 20));
-  expect(chat.snapshot()).toEqual({ ...EMPTY, open: true });
+  expect(chat.snapshot()).toEqual({ ...EMPTY, open: true, used: true });
   expect(said).toHaveLength(1);
 });
 

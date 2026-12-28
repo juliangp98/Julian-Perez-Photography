@@ -17,12 +17,16 @@ export default function PhoneMenu({
   siteName,
   path,
   onLeave,
+  onAsk,
   onClose,
 }: {
   siteName: string;
   path: string | null;
   // The visitor is on the way to another page.
   onLeave: () => void;
+  // The visitor would rather ask the assistant, which opens once the menu has
+  // shut. Not given where there's none to ask.
+  onAsk?: () => void;
   // It shut with the visitor still on this one, and the focus has to go back.
   onClose: () => void;
 }) {
@@ -95,10 +99,22 @@ export default function PhoneMenu({
           </Link>
         ))}
       </nav>
-      <div className="mx-auto mt-auto flex w-full max-w-7xl flex-col px-6 pb-7">
+      <div className="mx-auto mt-auto flex w-full max-w-7xl flex-col gap-3 px-6 pb-7">
         <Button href="/inquire" onClick={follow} variant="main">
           Inquire
         </Button>
+        {onAsk && (
+          <Button
+            variant="second"
+            onClick={() => {
+              onAsk();
+              dialog.current?.close();
+            }}
+            className="self-center"
+          >
+            Ask a quick question
+          </Button>
+        )}
       </div>
     </dialog>
   );

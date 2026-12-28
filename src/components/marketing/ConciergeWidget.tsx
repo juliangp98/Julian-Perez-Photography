@@ -1,132 +1,136 @@
 "use client";
 
-// Floating "Ask" launcher and the non-modal popover hosting ConciergeChat,
-// which it opens and minimizes. Hidden on /faq (where the chat is docked) and
-// in the Studio, admin and portal chrome. Whether it's open belongs to the
-// conversation (concierge-store.ts), so a page change or a reload leaves it as
-// it was. It takes the focus only when the visitor opens it here, and Escape
-// inside it minimizes it.
+// The chat in the corner of the page: a button, or the panel it opens, never
+// both. The page behind is never dimmed or held, and stays the visitor's to
+// scroll, select from and leave. Whether it's open belongs to the conversation
+// (concierge-store.ts), so a page change or a reload leaves it as it was, and
+// chat-place.ts says which pages have it.
+//
+// On a computer the button is always there. A phone has it once the chat has
+// been used, and until then the way in is the menu's "Ask a quick question".
+// The focus moves only when the visitor presses one of them, Minimize, or
+// Escape inside.
 
-import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
+import { useEffect, useReducer, useRef, useState } from "react";
 import Button from "@/components/ui/Button";
 import ConciergeChat from "./ConciergeChat";
+import { chatPlace } from "./chat-place";
 import { chat, useChat } from "./concierge-store";
+import { COMPUTER } from "./nav/menu-data";
+import { useAboveKeyboard } from "./use-above-keyboard";
 
-const HIDDEN_PREFIXES = ["/faq", "/studio", "/admin", "/portal"];
-
-export type ConciergeWidgetProps = {
-  inquireHref?: string;
-  faqHref?: string;
-};
-
-export default function ConciergeWidget({
-  inquireHref = "/inquire",
-  faqHref = "/faq",
-}: ConciergeWidgetProps) {
-  const pathname = usePathname();
-  const { open, unread, sending, turns } = useChat();
+export default function ConciergeWidget({ assistant }: { assistant: boolean }) {
+  const here = chatPlace(usePathname(), assistant) === "corner";
+  const { open, used, unread, sending, turns } = useChat();
   // A question whose wait ended with no reply, which only the open panel says
   // in words.
-  const unanswered = !open && !sending && turns.at(-1)?.role === "user";
-  const toggleRef = useRef<HTMLButtonElement>(null);
-  const minimizeRef = useRef<HTMLButtonElement>(null);
-  // Set by the press that opens the panel, never by a page that loads or
-  // changes with it open.
-  const opening = useRef(false);
+  const unanswered = !sending && turns.at(-1)?.role === "user";
+  const panel = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  const corner = useRef<HTMLButtonElement>(null);
 
+  // Opened by a press, here or in the menu, and never by a page that loads or
+  // changes with it open. Without a mouse the focus goes to the heading: in the
+  // box it would bring the keyboard up over the page.
+  const [opened, press] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => chat.onOpen(press), []);
   useEffect(() => {
-    if (open && opening.current) minimizeRef.current?.focus();
-    opening.current = false;
+    if (!opened) return;
+    const types = window.matchMedia(`${COMPUTER} and (pointer: fine)`).matches;
+    (types ? panel.current?.querySelector("textarea") : title.current)?.focus({ preventScroll: true });
+  }, [opened]);
+
+  // The button is drawn again once the panel has gone.
+  const minimized = useRef(false);
+  useEffect(() => {
+    if (!open && minimized.current) corner.current?.focus({ preventScroll: true });
+    minimized.current = false;
   }, [open]);
-
-  const hidden = HIDDEN_PREFIXES.some(
-    (p) => pathname === p || pathname?.startsWith(`${p}/`),
-  );
-  if (hidden) return null;
-
   function minimize() {
+    minimized.current = true;
     chat.minimize();
-    toggleRef.current?.focus();
   }
 
+  // What the dot says, to whoever can't see it land: told as it lands, and not
+  // again by a page that loads with it.
+  const [told, tell] = useState("");
+  useEffect(
+    () =>
+      chat.onAnswer(() => {
+        const now = chat.snapshot();
+        tell(now.open ? "" : now.unread ? "A reply to your question is in." : "Your question didn't get an answer.");
+      }),
+    [],
+  );
+
+  useAboveKeyboard(panel, here && open);
+
+  if (!here) return null;
+
   return (
-    <>
-      {/* On a phone the panel is a little over half the screen, so the page
-          above it can still be read and scrolled. Its height is in globals.css,
-          which keeps a field scrolled to clear of it. On a wider screen it
-          stops 1rem short of the menu. */}
-      {open && (
+    <div data-chat-corner={used ? "used" : "new"} className="print:hidden">
+      {open ? (
+        // How tall a phone's is, its distance from the edges and the most it may
+        // take are in globals.css, which keeps a field scrolled to clear of it.
+        // It stands under the menu and what a form's box opens (z-30), and over
+        // both only while a keyboard leaves it little room. It can hold the focus
+        // so that a press in it, which in Safari leaves a button without any,
+        // never takes the focus out of the chat.
         <div
+          ref={panel}
           role="dialog"
-          aria-label="Booking assistant"
+          tabIndex={-1}
+          aria-labelledby="chat-title"
           data-chat-panel=""
           onKeyDown={(e) => {
             if (e.key === "Escape") minimize();
           }}
-          className="fade-in fixed z-50 bottom-[5.5rem] right-4 sm:right-6 flex flex-col w-[min(24rem,calc(100vw-2rem))] h-(--chat-panel) sm:h-[32rem] sm:max-h-[calc(100dvh-var(--menu)-6.5rem)] rounded-2xl border border-border bg-background shadow-2xl overflow-hidden"
+          className="fade-in fixed z-20 inset-x-(--chat-gap) bottom-(--chat-gap) flex h-(--chat-panel) max-h-(--chat-cap) flex-col overflow-hidden rounded-[14px] border border-rule bg-white shadow-[0_12px_40px] shadow-dark/20 [container-type:size] outline-none sm:left-auto sm:h-140 sm:w-98 data-above:z-50 data-above:top-[calc(var(--seen-end)-var(--chat-gap))] data-above:bottom-auto data-above:max-h-[min(var(--chat-cap),calc(var(--seen-tall)-2*var(--chat-gap)))] data-above:-translate-y-full"
         >
-          <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-2">
-            <div>
-              <div className="font-medium text-sm">Ask the studio</div>
-              <div className="text-sm text-muted">
-                Services · pricing · booking
-              </div>
-            </div>
-            <Button
-              ref={minimizeRef}
-              variant="choice"
-              size="icon"
+          <div className="flex min-h-13 shrink-0 items-center justify-between gap-4 border-b border-border px-4 sm:min-h-14.5 sm:px-5 tight:min-h-11 [@container(height<7rem)]:hidden">
+            <h2 ref={title} id="chat-title" tabIndex={-1} className="font-serif text-[21px] leading-tight sm:text-[22px]">
+              Ask a question
+            </h2>
+            <button
+              type="button"
               onClick={minimize}
-              aria-label="Minimize chat"
+              className="inline-flex min-h-11 cursor-pointer items-center text-[15px] font-medium"
             >
-              <span aria-hidden>−</span>
-            </Button>
+              Minimize
+            </button>
           </div>
-          <div className="flex-1 min-h-0">
-            <ConciergeChat
-              inquireHref={inquireHref}
-              faqHref={faqHref}
-              variant="panel"
-            />
+          <div className="min-h-0 flex-1">
+            <ConciergeChat variant="panel" />
           </div>
         </div>
+      ) : (
+        <>
+          <p role="status" className="sr-only">
+            {unread || unanswered ? told : ""}
+          </p>
+          <Button
+            ref={corner}
+            variant="choice"
+            size="sm"
+            ground
+            onClick={chat.open}
+            aria-haspopup="dialog"
+            aria-label={unread ? "Ask a question, new reply" : unanswered ? "Ask a question, no answer yet" : undefined}
+            className={`fixed right-4 bottom-4 z-20 shadow-lg shadow-dark/15 lg:right-8 lg:bottom-8 noscript:hidden ${used ? "" : "max-lg:hidden"}`}
+          >
+            <span>
+              Ask<span className="max-lg:sr-only"> a question</span>
+            </span>
+            {(unread || unanswered) && (
+              <span
+                aria-hidden
+                className="absolute -top-0.5 -right-0.5 h-3.5 w-3.5 rounded-full border-2 border-background bg-accent"
+              />
+            )}
+          </Button>
+        </>
       )}
-
-      <Button
-        ref={toggleRef}
-        variant="choice"
-        size="sm"
-        ground
-        onClick={() => {
-          if (open) return minimize();
-          opening.current = true;
-          chat.open();
-        }}
-        aria-expanded={open}
-        aria-label={unread ? "Open chat, new reply" : unanswered ? "Open chat, no answer yet" : "Open chat"}
-        className="fixed z-50 bottom-5 right-4 sm:right-6 shadow-md"
-      >
-        <svg
-          aria-hidden
-          viewBox="0 0 24 24"
-          className="h-5 w-5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 0 1-.9-3.8A8.38 8.38 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z" />
-        </svg>
-        Ask
-        {(unread || unanswered) && (
-          <span
-            aria-hidden
-            className="absolute -right-0.5 -top-0.5 h-3.5 w-3.5 rounded-full border-2 border-background bg-accent"
-          />
-        )}
-      </Button>
-    </>
+    </div>
   );
 }

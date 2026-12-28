@@ -1,11 +1,11 @@
 "use client";
 
-// Multi-turn concierge chat against /api/concierge, shown in the ConciergeWidget
-// popover ("panel") or docked on /faq ("docked"). Both show the one
-// conversation in concierge-store.ts, which also asks the questions; the
-// greeting is presentational.
+// The conversation with the assistant and the box under it, in the corner's panel
+// (ConciergeWidget) or docked on /faq. Both show the one conversation in
+// concierge-store.ts, which also asks the questions; the greeting is only
+// drawn.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
 import { chat, QUESTION_MAX, useChat, type Turn } from "./concierge-store";
@@ -22,17 +22,7 @@ const GREETING =
 // How much of the docked chat is on screen before a new reply counts as seen.
 const SEEN = 0.5;
 
-export type ConciergeChatProps = {
-  inquireHref?: string;
-  faqHref?: string;
-  variant?: "panel" | "docked";
-};
-
-export default function ConciergeChat({
-  inquireHref = "/inquire",
-  faqHref,
-  variant = "panel",
-}: ConciergeChatProps) {
+export default function ConciergeChat({ variant }: { variant: "panel" | "docked" }) {
   const { turns, draft, sending, problem } = useChat();
   const unanswered = !sending && turns.at(-1)?.role === "user";
   const logRef = useRef<HTMLDivElement>(null);
@@ -83,39 +73,67 @@ export default function ConciergeChat({
     logRef.current?.focus({ preventScroll: true });
   }
 
-  const rootHeight = variant === "docked" ? "h-[28rem]" : "h-full";
+  const docked = variant === "docked";
+  const pad = docked ? "px-5" : "px-4 sm:px-5";
+
+  const send = (
+    <Button type="submit" variant="send" size="sm" disabled={!draft.trim() || sending}>
+      Send
+    </Button>
+  );
+  const note = (
+    <p className="text-sm leading-snug text-muted">
+      An AI assistant, so it can be wrong.{" "}
+      <Link href="/inquire" className="underline underline-offset-2">
+        Ask me directly
+      </Link>
+      {turns.length > 0 && (
+        <>
+          {" or "}
+          <Button
+            variant="text"
+            size="inline"
+            onClick={() => {
+              chat.startOver();
+              setSaid("");
+              toLog();
+            }}
+          >
+            start over
+          </Button>
+        </>
+      )}
+    </p>
+  );
 
   return (
-    <div className={`flex flex-col ${rootHeight} min-h-0`}>
+    <div className={`flex min-h-0 flex-col ${docked ? "h-130 lg:max-h-[max(20rem,calc(100dvh-10.5rem))]" : "h-full"}`}>
       {/* Conversation */}
       <div
         ref={logRef}
         role="log"
         aria-live="off"
-        aria-label="Conversation with the booking assistant"
+        aria-label="Your conversation"
         tabIndex={0}
-        className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-3 -outline-offset-2"
+        className={`min-h-0 flex-1 space-y-2.5 overflow-y-auto py-4 -outline-offset-2 tight:py-2 cramped:py-0 ${docked ? "" : "overscroll-contain"} ${pad}`}
       >
         <Bubble role="assistant">{GREETING}</Bubble>
 
         {turns.length === 0 && (
-          <div className="pt-1">
-            <p className="text-sm text-muted mb-2">Try asking:</p>
-            <div className="flex flex-wrap gap-2">
-              {STARTERS.map((s) => (
-                <Button
-                  key={s}
-                  variant="choice"
-                  size="sm"
-                  onClick={() => {
-                    chat.ask(s, trap());
-                    toLog();
-                  }}
-                >
-                  {s}
-                </Button>
-              ))}
-            </div>
+          <div className="flex flex-col items-start gap-2 pt-1">
+            {STARTERS.map((s) => (
+              <Button
+                key={s}
+                variant="choice"
+                size="sm"
+                onClick={() => {
+                  chat.ask(s, trap());
+                  toLog();
+                }}
+              >
+                {s}
+              </Button>
+            ))}
           </div>
         )}
 
@@ -167,7 +185,7 @@ export default function ConciergeChat({
           // Send is disabled while a question is out, so it can't hold the focus.
           if (document.activeElement !== boxRef.current) toLog();
         }}
-        className="border-t border-border p-3"
+        className={`shrink-0 border-t border-border pt-3 pb-3 sm:pb-4 tight:py-2 ${pad}`}
       >
         {/* Honeypot — visually hidden; real visitors never fill it. */}
         <input
@@ -179,72 +197,40 @@ export default function ConciergeChat({
           aria-hidden="true"
           className="absolute -left-[9999px] h-0 w-0 opacity-0"
         />
-        <div className="flex items-end gap-2">
-          <label htmlFor={`cc-input-${variant}`} className="sr-only">
-            Ask a question
-          </label>
-          {/* An iPhone zooms the page in on a box whose text is under 16px, so
-              the smaller size is only for a wide screen with a mouse. */}
-          <textarea
-            ref={boxRef}
-            id={`cc-input-${variant}`}
-            value={draft}
-            onChange={(e) => chat.type(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                chat.send(trap());
-              }
-            }}
-            rows={2}
-            maxLength={QUESTION_MAX}
-            placeholder="Ask about services, pricing, or booking…"
-            className="flex-1 resize-none rounded-lg border border-field bg-white px-3 py-2 text-base sm:pointer-fine:text-sm focus:outline-none focus:border-foreground transition"
-          />
-          <Button
-            type="submit"
-            variant="send"
-            size="sm"
-            disabled={!draft.trim() || sending}
-          >
-            Send
-          </Button>
+        <div className="flex items-end gap-2.5">
+          <div className="min-w-0 flex-1">
+            <label htmlFor={`cc-input-${variant}`} className="mb-1 block text-[15px] font-medium tight:sr-only">
+              Your question
+            </label>
+            {/* An iPhone zooms the page in on a box whose text is under 16px, so
+                the smaller size is only for a wide screen with a mouse. */}
+            <textarea
+              ref={boxRef}
+              id={`cc-input-${variant}`}
+              value={draft}
+              onChange={(e) => chat.type(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  chat.send(trap());
+                }
+              }}
+              rows={2}
+              maxLength={QUESTION_MAX}
+              className="block w-full resize-none rounded-md border border-field bg-white px-3 py-2 text-base leading-snug transition focus:border-foreground focus:outline-none sm:pointer-fine:text-[15px] tight:h-11"
+            />
+          </div>
+          {!docked && send}
         </div>
-        {/* One run of words, Start over included: beside the note it would take a
-            fifth of the row, and on a small phone the lines that adds come out
-            of the conversation. */}
-        <p className="mt-2 text-sm leading-snug text-muted">
-          AI assistant. Answers may be wrong, so confirm details by{" "}
-          <Link href={inquireHref} className="underline underline-offset-2">
-            sending an inquiry
-          </Link>
-          {faqHref ? (
-            <>
-              {" "}
-              or browsing the{" "}
-              <Link href={faqHref} className="underline underline-offset-2">
-                FAQ
-              </Link>
-            </>
-          ) : null}
-          .
-          {turns.length > 0 && (
-            <>
-              {" "}
-              <Button
-                variant="text"
-                size="inline"
-                onClick={() => {
-                  chat.startOver();
-                  setSaid("");
-                  toLog();
-                }}
-              >
-                Start over
-              </Button>
-            </>
-          )}
-        </p>
+        {docked ? (
+          // Send follows the box for the keyboard too, ahead of the note.
+          <div className="mt-3 flex flex-row-reverse items-center justify-between gap-4">
+            {send}
+            {note}
+          </div>
+        ) : (
+          <div className="mt-2 cramped:hidden">{note}</div>
+        )}
       </form>
     </div>
   );
@@ -263,9 +249,9 @@ function Bubble({
   children: React.ReactNode;
 }) {
   const isUser = role === "user";
-  const base = isUser
-    ? "max-w-[85%] rounded-2xl rounded-br-sm bg-foreground text-background px-3.5 py-2 text-sm"
-    : "max-w-[85%] rounded-2xl rounded-bl-sm border border-border bg-background px-3.5 py-2 text-sm";
+  const base = `max-w-[88%] rounded-[14px] px-4 py-3 text-base leading-normal wrap-anywhere ${
+    isUser ? "bg-send text-background" : "bg-rule/25"
+  }`;
   return (
     <div className={isUser ? "flex justify-end" : "flex justify-start"}>
       <div className={plain ? `${base} whitespace-pre-line` : base}>
@@ -310,28 +296,28 @@ function InlineLink({ href, children }: { href: string; children: React.ReactNod
   );
 }
 
-// Split plain text on `**bold**`, returning text + <strong> nodes.
-function renderBold(text: string, keyBase: string): React.ReactNode[] {
-  return text
-    .split(/\*\*([^*]+)\*\*/g)
-    .map((part, i) =>
-      i % 2 === 1 ? <strong key={`${keyBase}-b${i}`}>{part}</strong> : part,
-    );
+// Parse one line: bold what's between `**` pairs, links inside it included.
+function renderInline(input: string, keyBase: string): React.ReactNode[] {
+  const text = input
+    // Unwrap inline-code backticks (models sometimes wrap paths like `/inquire`),
+    // and a link's own bold words, whose pair would cut the link in two.
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[\*\*([^\]*]+)\*\*\]/g, "[$1]");
+  return text.split(/\*\*([^*]+)\*\*/g).map((part, i) => {
+    const key = `${keyBase}-${i}`;
+    return i % 2 === 1 ? <strong key={key}>{renderLinks(part, key)}</strong> : <Fragment key={key}>{renderLinks(part, key)}</Fragment>;
+  });
 }
 
-// Parse one line: link markdown links, bare URLs, and internal paths; bold the
-// rest.
-function renderInline(input: string, keyBase: string): React.ReactNode[] {
-  // Unwrap inline-code backticks (models sometimes wrap paths like `/inquire`).
-  const text = input.replace(/`([^`]+)`/g, "$1");
+// Link markdown links, bare URLs, and internal paths.
+function renderLinks(text: string, keyBase: string): React.ReactNode[] {
   const re = new RegExp(INLINE_RE.source, "g");
   const out: React.ReactNode[] = [];
   let last = 0;
   let i = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    if (m.index > last)
-      out.push(...renderBold(text.slice(last, m.index), `${keyBase}-t${i}`));
+    if (m.index > last) out.push(text.slice(last, m.index));
     if (m[1] && m[2]) {
       out.push(
         <InlineLink key={`${keyBase}-l${i}`} href={m[2]}>
@@ -351,8 +337,7 @@ function renderInline(input: string, keyBase: string): React.ReactNode[] {
     last = re.lastIndex;
     i++;
   }
-  if (last < text.length)
-    out.push(...renderBold(text.slice(last), `${keyBase}-tE`));
+  if (last < text.length) out.push(text.slice(last));
   return out;
 }
 
