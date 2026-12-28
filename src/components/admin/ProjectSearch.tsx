@@ -99,7 +99,7 @@ export default function ProjectSearch({
               : "Search a name, email or service"
           }
           aria-label="Search projects"
-          className={`flex-1 min-w-[16rem] ${compactInputClass}`}
+          className={`min-w-[min(16rem,100%)] flex-1 ${compactInputClass}`}
         />
         {services.length > 0 && (
           <Select

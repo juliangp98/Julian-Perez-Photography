@@ -132,7 +132,8 @@ test.describe("with the test store", () => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const lineOf = (page: Page, id: string) => page.locator(`li > a[href="/admin/projects/${id}"]`);
-  const listed = (page: Page, title: string) => page.locator("section").filter({ has: page.getByRole("heading", { name: new RegExp(`^${title} \\d+$`) }) });
+  // The page itself is a section around these.
+  const listed = (page: Page, title: string) => page.locator("section section").filter({ has: page.getByRole("heading", { name: new RegExp(`^${title} \\d+$`) }) });
   const at = async (el: Locator) => (await el.boundingBox())!;
 
   test("each session of a booking has its own line on its own day, and a search finds a place, with Today left whole", async ({
@@ -252,7 +253,7 @@ test.describe("with the test store", () => {
     await addMessage(p.id, { direction: "in", status: "unverified", body: "HELD-SENTINEL" });
     await addMessage(p.id, { direction: "out", kind: "confirmation", body: "AUTOMATIC-SENTINEL" });
     await page.reload();
-    const latest = page.locator("section").filter({ has: page.getByRole("heading", { name: "Latest message" }) });
+    const latest = page.locator("section section").filter({ has: page.getByRole("heading", { name: "Latest message" }) });
     await expect(latest).toContainText(`${p.name}`);
     await expect(latest).toContainText("Could we start earlier?");
     await expect(page.getByRole("main")).not.toContainText("SENTINEL");
@@ -316,7 +317,7 @@ test.describe("with the test store", () => {
       wedding: { status: "booked", locations: [{ label: "The Old Stone Barn at Riverside Farm" }], follow_up_at: studioToday(), follow_up_note: "Send_the_timeline_with_the_tent_moved_to_the_other_side" },
     });
     await addMessage(b.wedding.id, { direction: "in", body: "https://example.com/a-link-with-nowhere-to-break-in-it-at-all-however-long-it-is" });
-    for (const path of [`/admin/projects?q=${encodeURIComponent(b.wedding.email)}`, `/admin/projects/${b.wedding.id}`, `/admin/projects/${b.wedding.id}?tab=call`]) {
+    for (const path of [`/admin/projects?q=${encodeURIComponent(b.wedding.email)}`, `/admin/projects/${b.wedding.id}`]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();

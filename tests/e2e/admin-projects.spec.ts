@@ -1,6 +1,7 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { ADMIN, ALERTS, INBOUND_DOMAIN, JULIAN, OWNER } from "./support/inbound";
+import { YOUR_DETAILS, openPart } from "./support/portal";
 import { newProject, patchProject, readProject, seedPeople, stampedAddress } from "./support/test-store";
 
 // Admin projects overview: the board's search/filter params, the project
@@ -266,6 +267,7 @@ test.describe("the client's email and the people on the project", () => {
 
       const client = await portalPage(p.email);
       await client.goto(`/portal/projects/${p.id}`);
+      await openPart(client, YOUR_DETAILS);
       const box = client.getByLabel("Phone");
       await expect(box).toHaveValue(phone);
       await box.focus();

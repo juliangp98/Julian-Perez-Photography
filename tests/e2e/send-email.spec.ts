@@ -241,7 +241,7 @@ test("send-email: the contract and retainer tell the client their date is being 
 
   const client = await portalPage(p.email);
   await client.goto(`/portal/projects/${p.id}`);
-  await expect(client.getByText("Reserving your date", { exact: true })).toBeVisible();
+  await expect(client.getByText(/^Step \d+ of \d+: Reserving your date$/)).toBeVisible();
   const next = client.getByRole("region", { name: "Your next step" });
   // Before the Square links are on the project, the client is told they're coming.
   await expect(next).toContainText("Your contract is on its way");

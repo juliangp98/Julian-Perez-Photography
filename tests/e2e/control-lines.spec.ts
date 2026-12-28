@@ -233,7 +233,8 @@ test("a row on Today: the line is beside the row's own buttons, and the row stay
     [null, NO_ANSWER],
   ] as const) {
     answer(given);
-    await fails(() => handled.click(), beside(handled), words);
+    // Handled and Snooze stand together, the line after the two.
+    await fails(() => handled.click(), handled.locator("xpath=../..").getByRole("alert"), words);
     await expect(today.getByRole("alert")).toHaveCount(1);
   }
   await page.unroute("**/api/admin/update");
