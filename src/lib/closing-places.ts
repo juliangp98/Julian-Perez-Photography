@@ -57,7 +57,8 @@ export const otherWaysToStart = ({
 ];
 
 // The calls on Book, each at its own page at Square, where it's added and then
-// a time is picked.
+// a time is picked. The walkthrough is the one that isn't free, and Square
+// charges the price set there, so a change there is made in this line too.
 export const callPlaces = ({ calls }: Pick<SiteSettings, "calls">): ClosingPlace[] =>
   [
     {
@@ -73,7 +74,7 @@ export const callPlaces = ({ calls }: Pick<SiteSettings, "calls">): ClosingPlace
     { title: "Wedding timeline call", line: "Your day, hour by hour.", href: calls.weddingTimelineCall.url },
     {
       title: "Venue walkthrough",
-      line: "We see the place together before the day.",
+      line: "We see the place together before the day. Optional, $100.",
       href: calls.venueWalkthrough.url,
     },
   ].map((call) => ({ ...call, external: true }));

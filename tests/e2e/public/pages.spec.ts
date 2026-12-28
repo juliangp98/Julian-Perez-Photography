@@ -74,6 +74,8 @@ test("each call on Book is a link of its own to Square, in a new tab, and the pa
   await page.goto("/book");
   const links = page.getByRole("navigation", { name: "Calls to book" }).getByRole("link");
   await expect(links).toHaveText([/^Discovery call/, /^Planning call/, /^Wedding timeline call/, /^Venue walkthrough/]);
+  // The one that costs something says so before Square does, and only it.
+  await expect(links.filter({ hasText: "$" })).toHaveText([/^Venue walkthrough.*Optional, \$100\./]);
   const to = [calls.discoveryCall, calls.planningCall, calls.weddingTimelineCall, calls.venueWalkthrough].map(({ url }) => url);
   expect(new Set(to).size).toBe(4);
   for (const [i, url] of to.entries()) {
