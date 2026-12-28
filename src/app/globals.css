@@ -275,7 +275,7 @@ p.is-editor-empty:first-child::before {
 
 /* Room under the footer for the chat's button, so it never stands on the last
    words there, until the window is so wide that they end before it. */
-@media (width < 100rem) {
+@media (width < 104rem) {
   body:has([data-chat-corner]) > footer {
     padding-bottom: 4.5rem;
   }

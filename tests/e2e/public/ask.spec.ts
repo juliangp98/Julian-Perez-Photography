@@ -211,7 +211,7 @@ test.describe("on a phone", () => {
   });
 });
 
-test("the button is there from the start at every size, one word on a phone, and is gone while the chat is open", async ({ page, isMobile }) => {
+test("the button is there from the start at every size, its speech bubble beside one word on a phone, and is gone while the chat is open", async ({ page, isMobile }) => {
   const { corner, panel, title, box } = chatOn(page);
   const start = page.viewportSize()!;
   for (const width of isMobile ? [320, 390, 768] : [700, 1000, 1024, 1920]) {
@@ -221,7 +221,9 @@ test("the button is there from the start at every size, one word on a phone, and
     await expectOnTop(corner, `${width} wide`);
     const { width: wide, height } = (await corner.boundingBox())!;
     expect(height, `${width} wide`).toBeGreaterThanOrEqual(44);
-    if (width < 1024) expect(wide, "only the word Ask").toBeLessThan(90);
+    if (width < 1024) expect(wide, "only the bubble and the word Ask").toBeLessThan(100);
+    const bubble = (await corner.locator("svg").boundingBox())!;
+    expect([bubble.width, bubble.height], `${width} wide`).toEqual([20, 20]);
   }
   await page.setViewportSize(start);
   await openChat(page);
@@ -304,7 +306,7 @@ test("at the foot of the page the button stands clear of the footer's words", as
   const { corner } = chatOn(page);
   await page.goto("/about");
   await expect(corner).toBeVisible();
-  for (const width of isMobile ? [320, 390, 768] : [1024, 1280, 1536, 1600, 1920]) {
+  for (const width of isMobile ? [320, 390, 768] : [1024, 1280, 1536, 1600, 1663, 1664, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
     const button = await edges(corner);

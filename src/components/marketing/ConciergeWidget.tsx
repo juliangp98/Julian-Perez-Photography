@@ -6,9 +6,10 @@
 // (concierge-store.ts), so a page change or a reload leaves it as it was, and
 // chat-place.ts says which pages have it.
 //
-// The button is there from the start, on a phone as the one word "Ask", and the
-// phone's menu opens the chat too, with "Ask a quick question". The focus moves
-// only when the visitor presses one of them, Minimize, or Escape inside.
+// The button is there from the start, a speech bubble and "Ask a question", or
+// the one word "Ask" on a phone, and the phone's menu opens the chat too, with
+// "Ask a quick question". The focus moves only when the visitor presses one of
+// them, Minimize, or Escape inside.
 
 import { usePathname } from "next/navigation";
 import { useEffect, useReducer, useRef, useState } from "react";
@@ -118,6 +119,18 @@ export default function ConciergeWidget({ assistant }: { assistant: boolean }) {
             aria-label={unread ? "Ask a question, new reply" : unanswered ? "Ask a question, no answer yet" : undefined}
             className="fixed right-4 bottom-4 z-20 shadow-lg shadow-dark/15 lg:right-8 lg:bottom-8 noscript:hidden"
           >
+            <svg
+              aria-hidden
+              viewBox="0 0 24 24"
+              className="size-5 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 0 1-.9-3.8A8.38 8.38 0 0 1 12.5 3 8.5 8.5 0 0 1 21 11.5z" />
+            </svg>
             <span>
               Ask<span className="max-lg:sr-only"> a question</span>
             </span>
