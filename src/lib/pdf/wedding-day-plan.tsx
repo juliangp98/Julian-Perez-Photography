@@ -10,17 +10,27 @@ import {
   a,
   ACCENT,
   aList,
+  CheckItem,
   coupleNames,
+  Cover,
   Field,
-  FOREGROUND,
-  MUTED,
+  fitsAPage,
+  ListLabel,
   PageFooter,
+  Room,
+  ROOM,
+  RUNS_ON,
+  Section,
   SectionHeader,
   styles,
   type Answers,
 } from "./parts";
 
 const BORDER = "#e7e4dd";
+
+// The timeline's two columns, in points.
+const EVENT_WIDTH = 310;
+const TIME_WIDTH = 206;
 
 const s = StyleSheet.create({
   // Timeline table
@@ -37,84 +47,42 @@ const s = StyleSheet.create({
     paddingBottom: 4,
     marginBottom: 2,
   },
-  tableColEvent: {
-    width: "60%",
-    fontSize: 9,
-    color: MUTED,
-  },
-  tableColTime: {
-    width: "40%",
-    fontSize: 9,
-    color: MUTED,
-  },
-  tableEventVal: {
-    width: "60%",
-    fontSize: 10,
-    color: FOREGROUND,
-  },
-  tableTimeVal: {
-    width: "40%",
-    fontSize: 10,
-    color: FOREGROUND,
-    fontWeight: 500,
-  },
-  // Checklist
-  checkItem: {
-    flexDirection: "row",
-    marginBottom: 4,
-  },
-  checkbox: {
-    width: 10,
-    height: 10,
-    borderWidth: 1,
-    borderColor: BORDER,
-    borderRadius: 1,
-    marginRight: 8,
-    marginTop: 1,
-  },
-  checkboxChecked: {
-    width: 10,
-    height: 10,
-    borderWidth: 1,
-    borderColor: ACCENT,
-    backgroundColor: ACCENT,
-    borderRadius: 1,
-    marginRight: 8,
-    marginTop: 1,
-  },
-  checkLabel: {
-    fontSize: 10,
-    color: FOREGROUND,
-    flex: 1,
-    lineHeight: 1.5,
-  },
   // Notes
   noteBlock: {
     backgroundColor: "#f8f7f4",
-    padding: 12,
+    paddingTop: 12,
+    paddingHorizontal: 12,
     borderRadius: 4,
     marginTop: 8,
-    marginBottom: 12,
-  },
-  noteText: {
-    fontSize: 10,
-    color: FOREGROUND,
-    lineHeight: 1.6,
   },
 });
 
-function CheckItem({
-  label,
-  checked = false,
-}: {
-  label: string;
-  checked?: boolean;
-}) {
+// A note on the list above it, in a box that runs on with it.
+function NoteBlock({ label, value }: { label: string; value: string }) {
+  if (!value) return null;
   return (
-    <View style={s.checkItem}>
-      <View style={checked ? s.checkboxChecked : s.checkbox} />
-      <Text style={s.checkLabel}>{label}</Text>
-    </View>
+    <>
+      <Room points={ROOM.label + 12} />
+      <View style={s.noteBlock}>
+        <Text style={styles.label}>{label}</Text>
+        <Text style={[styles.value, { paddingBottom: 12 }]} {...RUNS_ON}>
+          {value}
+        </Text>
+      </View>
+    </>
+  );
+}
+
+// The picks from one of the form's lists, each ticked, under the list's name.
+function Picks({ label, items }: { label: string; items: string[] }) {
+  if (!items.length) return null;
+  return (
+    <>
+      <ListLabel>{label}</ListLabel>
+      {items.map((item, i) => (
+        <CheckItem key={i} label={item} checked gap={i === items.length - 1 ? 16 : 4} />
+      ))}
+    </>
   );
 }
 
@@ -221,12 +189,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
     <Document>
       {/* ── Page 1: Cover ── */}
       <Page size="LETTER" style={styles.coverPage}>
-        <Text style={styles.coverBrand}>Julian Perez Photography</Text>
-        <View style={styles.coverRule} />
-        <Text style={styles.coverTitle}>Wedding Day Plan</Text>
-        {coupleName && <Text style={styles.coverMeta}>{coupleName}</Text>}
-        {eventDate && <Text style={styles.coverMeta}>{eventDate}</Text>}
-        {ceremonyVenue && <Text style={styles.coverMeta}>{ceremonyVenue}</Text>}
+        <Cover title="Wedding Day Plan" lines={[coupleName, eventDate, ceremonyVenue]} />
       </Page>
 
       {/* ── Couple, Style & Engagement ── */}
@@ -238,14 +201,14 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         <Field label="Phone" value={a(answers, "phone")} />
         <Field label="Instagram" value={a(answers, "instagram")} />
 
-        <SectionHeader title="Photography Style" />
-        <Field label="Preferred style" value={a(answers, "stylePreference")} />
-        <Field label="Style notes" value={a(answers, "stylePreferenceOther")} />
-        <Field label="Mood / vibe" value={a(answers, "vibe")} />
+        <Section title="Photography Style">
+          <Field label="Preferred style" value={a(answers, "stylePreference")} />
+          <Field label="Style notes" value={a(answers, "stylePreferenceOther")} />
+          <Field label="Mood / vibe" value={a(answers, "vibe")} />
+        </Section>
 
         {a(answers, "engagementWanted") && (
-          <>
-            <SectionHeader title="Engagement Session" />
+          <Section title="Engagement Session">
             <Field
               label="Using the session?"
               value={a(answers, "engagementWanted")}
@@ -259,9 +222,9 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
               value={a(answers, "engagementTimeframe")}
             />
             <Field label="Notes" value={a(answers, "engagementNotes")} />
-          </>
+          </Section>
         )}
-        <PageFooter pageLabel="Couple & Style" />
+        <PageFooter part="Couple & Style" />
       </Page>
 
       {/* ── Page 2: Timeline ── */}
@@ -269,26 +232,17 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Timeline" />
           <View style={s.tableHeader}>
-            <Text style={s.tableColEvent}>Event</Text>
-            <Text style={s.tableColTime}>Time</Text>
+            <Text style={[styles.label, { width: EVENT_WIDTH }]}>Event</Text>
+            <Text style={[styles.label, { width: TIME_WIDTH }]}>Time</Text>
           </View>
           {timeline.map(([event, time]) => (
-            <View key={event} style={s.tableRow}>
-              <Text style={s.tableEventVal}>{event}</Text>
-              <Text style={s.tableTimeVal}>{time}</Text>
+            <View key={event} style={s.tableRow} wrap={!fitsAPage(time, TIME_WIDTH)}>
+              <Text style={[styles.value, { width: EVENT_WIDTH }]}>{event}</Text>
+              <Text style={[styles.value, { width: TIME_WIDTH }]}>{time}</Text>
             </View>
           ))}
-          {a(answers, "timelineNotes") && (
-            <View style={s.noteBlock}>
-              <Text style={{ fontSize: 9, color: MUTED, marginBottom: 4 }}>
-                Timeline notes
-              </Text>
-              <Text style={s.noteText}>
-                {a(answers, "timelineNotes")}
-              </Text>
-            </View>
-          )}
-          <PageFooter pageLabel="Timeline" />
+          <NoteBlock label="Timeline notes" value={a(answers, "timelineNotes")} />
+          <PageFooter part="Timeline" />
         </Page>
       )}
 
@@ -347,25 +301,14 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
             />
           </>
         )}
-        <PageFooter pageLabel="Venues & Logistics" />
+        <PageFooter part="Venues & Logistics" />
       </Page>
 
       {/* ── Page 4: Shot Preferences — Details & Getting Ready ── */}
       <Page size="LETTER" style={styles.page}>
         <SectionHeader title="Shot Preferences: Details & Getting Ready" />
 
-        {detailPhotos.length > 0 && (
-          <View style={{ marginBottom: 16 }}>
-            <Text
-              style={{ fontSize: 9, color: MUTED, marginBottom: 8 }}
-            >
-              Detail photos to prioritize
-            </Text>
-            {detailPhotos.map((item) => (
-              <CheckItem key={item} label={item} checked />
-            ))}
-          </View>
-        )}
+        <Picks label="Detail photos to prioritize" items={detailPhotos} />
 
         <Field
           label="Getting-ready coverage"
@@ -394,38 +337,15 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
           value={a(answers, "uniqueElements")}
         />
 
-        <PageFooter pageLabel="Details & Getting Ready" />
+        <PageFooter part="Details & Getting Ready" />
       </Page>
 
       {/* ── Page 5: Shot Preferences — Ceremony & Reception ── */}
       <Page size="LETTER" style={styles.page}>
         <SectionHeader title="Shot Preferences: Ceremony & Reception" />
 
-        {ceremonyMoments.length > 0 && (
-          <View style={{ marginBottom: 16 }}>
-            <Text
-              style={{ fontSize: 9, color: MUTED, marginBottom: 8 }}
-            >
-              Ceremony moments to prioritize
-            </Text>
-            {ceremonyMoments.map((item) => (
-              <CheckItem key={item} label={item} checked />
-            ))}
-          </View>
-        )}
-
-        {receptionMoments.length > 0 && !isMini && (
-          <View style={{ marginBottom: 16 }}>
-            <Text
-              style={{ fontSize: 9, color: MUTED, marginBottom: 8 }}
-            >
-              Reception moments to prioritize
-            </Text>
-            {receptionMoments.map((item) => (
-              <CheckItem key={item} label={item} checked />
-            ))}
-          </View>
-        )}
+        <Picks label="Ceremony moments to prioritize" items={ceremonyMoments} />
+        {!isMini && <Picks label="Reception moments to prioritize" items={receptionMoments} />}
 
         {!isMini && (
           <>
@@ -451,30 +371,19 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
           </>
         )}
 
-        <PageFooter pageLabel="Ceremony & Reception" />
+        <PageFooter part="Ceremony & Reception" />
       </Page>
 
       {/* ── Page 6: Family Portraits (skip if no formal portraits) ── */}
       {!isMini && !noFamilyPortraits && familyGroupings.length > 0 && (
         <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Family Portraits" />
-          <Text style={{ fontSize: 9, color: MUTED, marginBottom: 12 }}>
-            {familyPlanned}
-          </Text>
-          {familyGroupings.map((grouping) => (
-            <CheckItem key={grouping} label={grouping} />
+          {familyPlanned ? <ListLabel>{familyPlanned}</ListLabel> : null}
+          {familyGroupings.map((grouping, i) => (
+            <CheckItem key={i} label={grouping} />
           ))}
-          {a(answers, "familyPortraitNotes") && (
-            <View style={s.noteBlock}>
-              <Text style={{ fontSize: 9, color: MUTED, marginBottom: 4 }}>
-                Notes
-              </Text>
-              <Text style={s.noteText}>
-                {a(answers, "familyPortraitNotes")}
-              </Text>
-            </View>
-          )}
-          <PageFooter pageLabel="Family Portraits" />
+          <NoteBlock label="Notes" value={a(answers, "familyPortraitNotes")} />
+          <PageFooter part="Family Portraits" />
         </Page>
       )}
 
@@ -483,14 +392,12 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Vendors & Coordination" />
           {a(answers, "bookedVendors") && (
-            <Text style={{ fontSize: 9, color: MUTED, marginBottom: 12 }}>
-              Booked so far: {aList(answers, "bookedVendors").join(", ")}
-            </Text>
+            <ListLabel>{`Booked so far: ${aList(answers, "bookedVendors").join(", ")}`}</ListLabel>
           )}
           {vendorEntries.map(([label, value]) => (
             <Field key={label} label={label} value={value} />
           ))}
-          <PageFooter pageLabel="Vendors & Coordination" />
+          <PageFooter part="Vendors & Coordination" />
         </Page>
       )}
 
@@ -537,7 +444,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
           </>
         )}
 
-        <PageFooter pageLabel="Notes" />
+        <PageFooter part="Notes" />
       </Page>
     </Document>
   );
