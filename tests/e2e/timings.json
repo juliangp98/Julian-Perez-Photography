@@ -235,6 +235,10 @@
     "seconds": 64,
     "tests": 11
   },
+  "own-store.spec.ts": {
+    "seconds": 0,
+    "tests": 5
+  },
   "page-metadata.spec.ts": {
     "seconds": 1,
     "tests": 5
@@ -378,10 +382,6 @@
   "site-photos.spec.ts": {
     "seconds": 1,
     "tests": 10
-  },
-  "store-keys.spec.ts": {
-    "seconds": 0,
-    "tests": 5
   },
   "studio-config.spec.ts": {
     "seconds": 0,

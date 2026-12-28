@@ -9,7 +9,7 @@ import { PHONE } from "./support/phone";
 // page ends with, and what's left of a page on paper. The header itself, the
 // sign-in pages and the missing pages are in public/area-frame.spec.ts.
 
-test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
 const WRITE = "Questions? Write here, or reply to any of my emails. Both reach me.";
 const REPLY = /^Questions\? Reply to any of my emails, or write to \S+@\S+\.$/;

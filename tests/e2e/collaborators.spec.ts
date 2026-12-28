@@ -81,7 +81,7 @@ test("admin collaborators: granting access on a project confirms and lists them"
   adminRequest,
   adminPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const created = await adminRequest.post("/api/admin/create-project", {
     data: { email: `e2e-collab-${stamp}@example.com`, clientName: "E2E Collab", serviceType: "weddings", force: true },
@@ -102,7 +102,7 @@ test("admin collaborators: the invite is in Julian's voice, comes from the site 
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const created = await adminRequest.post("/api/admin/create-project", {
     data: { email: `e2e-invite-${stamp}@example.com`, clientName: "E2E Invite", serviceType: "newborn", force: true },
@@ -134,7 +134,7 @@ test("admin collaborators: the invite is in Julian's voice, comes from the site 
 });
 
 test.describe("one address, one role", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("admin collaborators: the client's, the partner's or a Cc address is refused with its reason, and nothing is granted or sent", async ({
     adminRequest,

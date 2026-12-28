@@ -235,7 +235,7 @@ test("questionnaire: sent with the project's key, a prospect keeps their status 
   adminPage,
   keyless,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const make = (tag: string) => newProject(adminRequest, `Questionnaire ${tag}`, { serviceType: "portraiture" });
   const prospect = await make("prospect");
   await patchProject(prospect.id, { status: "proposal-sent" });
@@ -275,7 +275,7 @@ test("questionnaire: a project whose package is a bundle keeps it and saves the 
   request,
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const shared = { siblings: "No", pets: "No", wardrobeHelp: "No" };
   const maternity = { ...shared, dueDate: "2027-06-20", sessionType: "Open to suggestions", partner: "Yes" };
   const newborn = {
@@ -310,7 +310,7 @@ test("questionnaire: answers that replace the project's date, partner's name, gu
   keyless,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const make = async (tag: string, columns: Record<string, unknown>) => {
     const p = await newProject(adminRequest, `Questionnaire ${tag}`, { serviceType: "portraiture" });
@@ -372,7 +372,7 @@ test("questionnaire: a booked project keeps its date and package; the alert and 
   keyless,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const lines = [
     "They wrote June 14, 2027 for the date. The project still says June 12, 2027.",
@@ -427,7 +427,7 @@ test("questionnaire: answers that give the project its date say in the alert who
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const day = freeDay();
   const label = `E2E Taken day ${Date.now()}`;
@@ -463,7 +463,7 @@ test("questionnaire: the alert links to the project the answers were saved on, a
   keyless,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const email = `e2e-q-alert-${Date.now()}@example.com`;
   const res = await adminRequest.post("/api/admin/create-project", {
     data: { email, clientName: "E2E Questionnaire", serviceType: "portraiture", force: true },
@@ -516,7 +516,7 @@ test("questionnaire: the owner's email links each uploaded file through the file
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "Questionnaire files", { serviceType: "portraiture" });
   const url = uniqueFile("questionnaires/portraiture/", "mood board.png").replace(" ", "%20");
   await fakes.seedBlob({ url, body: Buffer.from("e2e mood board").toString("base64"), contentType: "image/png" });
@@ -599,7 +599,7 @@ async function projectsOf(email: string) {
 }
 
 test.describe("the partner's answers", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("questionnaire: the partner's answers on the project's link attach there; the client's name and email and the partner's saved name stay, and the confirmation goes to the partner alone", async ({
     request,
@@ -736,7 +736,7 @@ test.describe("the partner's answers", () => {
 });
 
 test.describe("trust", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("questionnaire: a wrong, empty, truncated or another project's key submits keyless, never a 400: held on a project with answers", async ({
     adminRequest,
@@ -856,7 +856,7 @@ test.describe("trust", () => {
 });
 
 test.describe("answers held for review", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("questionnaire: keyless answers onto a project with answers are held, a newer keyless set replaces them, Discard clears them, and Accept adds them to the project's", async ({
     adminRequest,
@@ -1120,7 +1120,7 @@ test.describe("answers held for review", () => {
 });
 
 test.describe("answers without the link onto a project with none", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("questionnaire: they fill a Booked project: empty synced fields filled, set ones kept, the status stays, the PDF listed, and the alert says so", async ({
     adminRequest,
@@ -1246,7 +1246,7 @@ function signedIn(p: SentBefore, edits: Answers, emptied: string[] = []) {
 }
 
 test.describe("answers onto a project that has some", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // What the project holds of its answers, and when they came.
   const row = (id: string) => readProject(id, `${ANSWERS}, questionnaire_at`);
@@ -1558,7 +1558,7 @@ test.describe("a questionnaire sent twice", () => {
     keyless,
     fakes,
   }) => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
     // Onto a project with none they're saved, onto one with others they're
     // held, and the second alert says which.
     for (const { tag, had, line } of [
@@ -1590,7 +1590,7 @@ test.describe("a questionnaire sent twice", () => {
     portalPage,
     fakes,
   }) => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
     const p = await sentBefore(adminRequest, "Twice signed in", { answers: { locationIdeas: KEPT } });
     const client = (await portalPage(p.email)).request;
     const form = { ...signedIn(p, { anythingElse: "E2E sent once" }), sendId: crypto.randomUUID() };
@@ -1619,7 +1619,7 @@ test.describe("a questionnaire sent twice", () => {
     keyless,
     fakes,
   }) => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
     test.slow();
     const p = await newProject(adminRequest, "Twice on the project");
     const sent = (partnerFullName: string) => weddings(p.id, { fullName: p.name, email: p.email, partnerFullName });
@@ -1659,7 +1659,7 @@ test.describe("a questionnaire sent twice", () => {
     keyless,
     fakes,
   }) => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
     test.slow();
     const p = await newProject(adminRequest, "Twice waiting");
     await patchProject(p.id, { questionnaire_snapshot: EARLIER });
@@ -1682,7 +1682,7 @@ test.describe("a questionnaire sent twice", () => {
     keyless,
     fakes,
   }) => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
     test.slow();
     const p = await newProject(adminRequest, "Twice link later");
     await patchProject(p.id, { questionnaire_snapshot: EARLIER, status: "booked" });
@@ -1706,7 +1706,7 @@ test.describe("a questionnaire sent twice", () => {
 });
 
 test.describe("where answers without the link land", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("questionnaire: of two open projects for the address and service, the Booked one takes them, older as it is, and the alert names the other", async ({
     adminRequest,
@@ -1850,7 +1850,7 @@ test.describe("where answers without the link land", () => {
 // in the order given: a form whose link names no session lands on the newest
 // of its service, since none is Booked.
 test.describe("a booking's sessions", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // What the owner's alert opens with for a set held on a booking's session,
   // word for word.

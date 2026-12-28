@@ -840,7 +840,7 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "page");
   await patchProject(p.id, {
     plan_summary: "Getting ready at the inn, then the garden ceremony.",
@@ -922,7 +922,7 @@ test("a gallery that went by email with no link on the project isn't said to com
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "emailed gallery", { serviceType: "wedding-films" });
   await patchProject(p.id, { status: "editing", package: "Solo Hybrid" });
   const page = await portalPage(p.email);
@@ -952,7 +952,7 @@ test("a gallery that went by email with no link on the project isn't said to com
 });
 
 test("prompts to prepare stop once the shoot is past", async ({ adminRequest, portalPage }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   // A lead whose date went by: no questionnaire prompt.
   const p = await newProject(adminRequest, "prompts");
   const page = await portalPage(p.email);
@@ -980,7 +980,7 @@ test("sign-in returns to the page the client was sent from, and one project open
   page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   // Two projects, so a sign-in that lost the page would land on their list.
   const p = await newProject(adminRequest, "return");
   await createProject(adminRequest, "Path other", { email: p.email, serviceType: "engagements-couples" });
@@ -1061,7 +1061,7 @@ test("a second photographer's invite opens the project, with a call sheet, not t
   adminRequest,
   page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "sheet");
   await patchProject(p.id, {
     status: "scheduled",
@@ -1163,7 +1163,7 @@ test("a booking the questionnaire moved past stays at Reserving your date until 
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "reserving");
   await patchProject(p.id, {
     status: "planning",
@@ -1203,7 +1203,7 @@ test("View as client shows the client's page read-only, to the owner alone: the 
   portalPage,
   page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "preview");
   const map = "https://maps.example.com/preview-barn";
   // The couple's own page has the box: its toolbar and Send are there, which
@@ -1282,7 +1282,7 @@ test("stored files open through the file route for the client and a second photo
   adminRequest,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await projectWithFiles(adminRequest, "files");
   const page = await portalPage(p.email);
   await page.goto(`/portal/projects/${p.id}`);
@@ -1320,7 +1320,7 @@ test("View as client links stored files through the file route, and names the cl
   adminRequest,
   adminPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await projectWithFiles(adminRequest, "preview files");
   await adminPage.goto(`/admin/projects/${p.id}/client`);
   await expect(adminPage.getByText("Viewing as the client")).toBeVisible();
@@ -1338,7 +1338,7 @@ test("the owner is emailed when a client starts a project or uploads a file", as
   portalRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "alerts");
   const client = await portalRequest(p.email);
 
@@ -1422,7 +1422,7 @@ test("the questionnaire's thank-you page leads back to the project the answers w
 // owner. Mail from someone on the Cc list shows in the couple's portal only
 // when the couple was on it. Every partner and Cc address is stamped per run.
 test.describe("the partner and the Cc list in the portal", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the partner signed in reads the couple's project as the client does, never as shared with them", async ({
     adminRequest,
@@ -1897,7 +1897,7 @@ test.describe("the partner and the Cc list in the portal", () => {
 // address of its own, so the route's limit of ten in ten minutes never
 // refuses one of the many a test sends.
 test.describe("the portal's message box", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   let ipSeq = 0;
   const post = (client: APIRequestContext, data: Record<string, unknown>) =>
@@ -2156,7 +2156,7 @@ test.describe("the portal's message box", () => {
 // plan's text, else the text with each address a named link (a site address
 // by its words, another by its host), which the editor starts from too.
 test.describe("the plan summary", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("an old text plan holding the portal's address and an outside one shows them as the named links the editor starts from, and a one-word edit saves those links as HTML the portal draws the same way", async ({
     adminRequest,
@@ -2319,7 +2319,7 @@ test.describe("the plan summary", () => {
 // are held for the owner's review: the client's portal and the owner's "View
 // as client" show the project's own answers and never the held ones.
 test.describe("answers held for review stay the studio's", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("neither the client's portal nor View as client shows held answers", async ({
     adminRequest,

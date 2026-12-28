@@ -54,7 +54,7 @@ test("delete-project: the plan PDF of answers held for review goes with the proj
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "Delete held");
   const other = await newProject(adminRequest, "Delete held other");
   const held = uniqueFile("client-plans/", "wedding-day-plan.pdf");
@@ -87,7 +87,7 @@ test("delete-project: the plan PDF of answers held for review goes with the proj
 // holds it. Anyone can send answers, so nothing about them keeps a project.
 
 test.describe("deleting a project whose answers list uploads", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const photo = () => suffixedFile("questionnaires/weddings/1700000000000-", "mood.png");
   const answers = (...urls: string[]) =>
@@ -190,7 +190,7 @@ async function saveNotes(request: APIRequestContext, bookingId: string, notes: s
 const membership = async (id: string) => readProject(id, "bundle_id, bundle_label, included_in");
 
 test.describe("deleting a session of a booking", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("one of two sessions with no notes: the other becomes a one-off and the booking ends", async ({
     adminRequest,

@@ -95,7 +95,7 @@ async function expectNoneOf(page: Page, words: string[]) {
 }
 
 test.describe("a surprise's partner in the portal", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("every page, file, message and change is refused, the client has them all, and the partner is back once the day has passed", async ({
     adminRequest,
@@ -234,7 +234,7 @@ test.describe("a surprise's partner in the portal", () => {
 });
 
 test.describe("adding and inviting a partner on a surprise", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("both are refused until the day has passed, with no date, a date in words and on the day itself", async ({
     adminRequest,
@@ -295,7 +295,7 @@ test.describe("adding and inviting a partner on a surprise", () => {
 });
 
 test.describe("a booking that would show a surprise to the person being proposed to", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const BUNDLE = bundleById("proposal-engagement")!.name;
   const REFUSED = [422, { error: BOOKING_REFUSAL.surprise }];
@@ -505,7 +505,7 @@ test.describe("a booking that would show a surprise to the person being proposed
 });
 
 test.describe("what is sent about a surprise", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("Compose names the client alone, offers the surprise plan, and sends to the client and the Cc list", async ({
     adminRequest,
@@ -613,7 +613,7 @@ test.describe("what is sent about a surprise", () => {
 });
 
 test.describe("the forms and a surprise", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const PHONE = "(703) 555-0177";
   const texted = async (fakes: Fakes) => (await fakes.calls("twilio")).filter((c) => c.body?.To === "+17035550177");

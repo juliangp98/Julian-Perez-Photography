@@ -4,7 +4,6 @@ import {
   type APIRequestContext,
   type Page,
 } from "@playwright/test";
-import { storeKeys } from "./store-keys";
 
 // Shared fixtures for the e2e suite:
 // - every request from a test carries its own x-forwarded-for, so the
@@ -24,8 +23,8 @@ export const ADMIN_EMAIL = "admin@example.com";
 // pages show production-only notices (the setup list).
 export const productionBuild = !!process.env.CI;
 export const FAKE_PROVIDERS_URL = `http://localhost:${process.env.FAKE_PROVIDERS_PORT ?? 4010}`;
-// Store-backed specs need the separate test Supabase project (.env.test).
-export const hasTestStore = storeKeys(process.env) === "ready";
+// Whether this run has a store of its own, which playwright.config.ts says.
+export const hasTestStore = process.env.E2E_STORE === "1";
 
 type Provider = "resend" | "ai" | "twilio" | "blob";
 export type FakeCall = {

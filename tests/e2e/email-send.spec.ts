@@ -211,7 +211,7 @@ test("send-email: an unknown project is a 404, not a silent success", async ({
 });
 
 test.describe("send-email against the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("sends to the record's email and returns Resend's id", async ({
     adminRequest,
@@ -419,7 +419,7 @@ test("questionnaire: with no project holding the answers, the alert replies to t
 });
 
 test.describe("who a send names", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("one recipient goes as a string with no Cc; the couple go To as a list with the Cc list, and the rows record them", async ({
     adminRequest,

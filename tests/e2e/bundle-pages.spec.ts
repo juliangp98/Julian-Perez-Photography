@@ -288,7 +288,7 @@ test.describe("/api/inquire with a bundle", () => {
   });
 
   test.describe("in the store", () => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
     test("a new project's package is the bundle's name", async ({ keyless }) => {
       const email = stampedAddress("bundle stored");

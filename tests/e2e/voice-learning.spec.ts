@@ -83,7 +83,7 @@ test("a preview shows the email with its names and details out", async ({ adminR
 });
 
 test.describe("with the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("an email is added from the page as the draft will see it, listed under its kind, and removed for good", async ({
     adminPage: page,
@@ -141,7 +141,7 @@ test.describe("with the test store", () => {
     const p = await newProject(request, "Voice sent");
     const marker = marked();
     const id = await addMessage(p.id, { direction: "out", toAddr: p.email, body: pasted(marker) });
-    // Ahead of whatever other runs send meanwhile: the list holds the newest.
+    // Ahead of whatever other specs have sent: the list holds the newest.
     await patchMessage(id, { sent_at: new Date(Date.now() + 3_600_000).toISOString() });
     try {
       await page.goto("/admin/content?tab=emails");

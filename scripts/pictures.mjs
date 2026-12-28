@@ -6,7 +6,8 @@
 //   npm run pictures -- compare   only writes .pictures/index.html again
 //
 // The public pages come from the public tests' config (made-up Studio
-// content), the portal's and hub's from the suite's, which needs .env.test.
+// content), the portal's and hub's from the suite's, which needs its own store
+// (tests/e2e/support/own-store.ts).
 // Run one test run at a time: these use the same servers and ports.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";

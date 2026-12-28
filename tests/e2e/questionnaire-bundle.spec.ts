@@ -215,7 +215,7 @@ test("questionnaire: after a trusted submit, the sibling the address has open li
   page,
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const email = stampedAddress("bundle keyed");
   const maternity = await newProject(adminRequest, "Bundle maternity", { serviceType: "maternity", email });
@@ -268,7 +268,7 @@ test("questionnaire: after a trusted submit on a booking's session, the thank-yo
   page,
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const email = stampedAddress("bundle booking");
   // Days a few years ahead, so every session stays upcoming whenever the

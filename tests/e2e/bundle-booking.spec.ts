@@ -122,7 +122,7 @@ const notesOf = async (id: string) =>
 const inMonths = (months: number) => shiftDay(studioToday(), { months });
 
 test.describe("starting a bundle through the route", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // Each bundle from a new inquiry of its first session's service, with a day
   // for every session: the others it adds, then its payments.
@@ -415,7 +415,7 @@ const dateFor = (form: ReturnType<typeof formOf>, session: string) =>
 const typedDay = (iso: string) => iso.replace(/(\d{4})-(\d{2})-(\d{2})/, "$2$3$1");
 
 test.describe("picking and starting a bundle on the project page", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("picked as the package in Details, the Overview names it and the form has it picked; another service clears it, and in a booking it isn't offered", async ({
     adminRequest,
@@ -662,7 +662,7 @@ function formatTyped(iso: string): string {
 }
 
 test.describe("a bundle's booking afterwards", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const copyButton = (page: Page) => panelOf(page).getByRole("button", { name: /^(Copy contract details|Copied)$/ });
   // Presses Copy and answers what is on the clipboard.

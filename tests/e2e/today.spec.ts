@@ -607,7 +607,7 @@ test("the board shows each rule's row, and a reply can be marked handled", async
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const today = studioToday();
   const stamp = Date.now();
   const replied = await newProject(adminRequest, `reply-${stamp}`);
@@ -706,7 +706,7 @@ test("the board asks for the thank-you after a shoot, opens Compose on it, and a
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const today = studioToday();
   const stamp = Date.now();
   const ago = (days: number) => shiftDay(today, { days: -days });
@@ -751,7 +751,7 @@ test("the board asks for the thank-you after a shoot, opens Compose on it, and a
 });
 
 test("the board groups projects by phase, with Closed folded", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const lost = await newProject(adminRequest, `lost-${stamp}`);
   await patchProject(lost, { status: "lost" });
@@ -764,7 +764,7 @@ test("the board groups projects by phase, with Closed folded", async ({ adminReq
 });
 
 test("one search box narrows the board to projects with every word", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   await newProject(adminRequest, `search-${stamp}`);
   await page.goto("/admin/projects");
@@ -787,7 +787,7 @@ test("one search box narrows the board to projects with every word", async ({ ad
 });
 
 test("an Ask answered after the search changed is dropped", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   await newProject(adminRequest, `ask-${stamp}`);
   let release!: () => void;
@@ -834,7 +834,7 @@ test("Today's actions need the owner's session", async ({ request }) => {
 test("Today's actions: a follow-up changed since the page loaded is left alone, and bad input is refused", async ({
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   for (const bad of [
     { dismiss: { key: "" } },
     { dismiss: { key: "x".repeat(201) } },
@@ -872,7 +872,7 @@ test("a follow-up counted again shows its new day on the board, and is still cle
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const today = studioToday();
   const stamp = Date.now();
   const note = "Follow up on the quote";
@@ -906,7 +906,7 @@ test("a follow-up counted again shows its new day on the board, and is still cle
 // page as they were. Julian's own mail filed from Gmail counts as him writing
 // only when it named the client or the partner in To or Cc.
 test("a vendor's or a second photographer's mail isn't the client writing", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const today = studioToday();
   const stamp = Date.now();
   const partner = stampedAddress("partner");
@@ -978,7 +978,7 @@ test("filed mail counts as Julian writing only when a whole address in it is the
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const today = studioToday();
   const stamp = Date.now();
   const p = await newTodayProject(adminRequest, `filed-${stamp}`);
@@ -1029,7 +1029,7 @@ test("Julian's mail from Gmail counts as him writing only when it reached the cl
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const today = studioToday();
   const stamp = Date.now();
   const tag = `gmail-${stamp}`;
@@ -1101,7 +1101,7 @@ test("the partner's writing counts as the client's, under the client's first nam
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const tag = `partner-${stamp}`;
   const partner = stampedAddress("partner");
@@ -1198,7 +1198,7 @@ test("a held reply from the client is on the board until it's checked, confirmed
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const tag = `held-${stamp}`;
   const id = await newProject(adminRequest, tag);
@@ -1302,7 +1302,7 @@ test("answers held for review are on the board for an open and an archived proje
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const open = await newProject(adminRequest, `review-${stamp}`);
   const closed = await newProject(adminRequest, `review-shut-${stamp}`);
@@ -1633,7 +1633,7 @@ test("an answer on one session settles the booking, and the next message is one 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `booking-answer-${Date.now()}`;
   const { first, second } = await bookedPair(adminRequest, tag);
   const board = boardOf(page);
@@ -1662,7 +1662,7 @@ test("messages at the same moment put the booking's row on the earlier session",
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `booking-tie-${Date.now()}`;
   const { first, second } = await bookedPair(adminRequest, tag);
   const sentAt = new Date().toISOString();
@@ -1680,7 +1680,7 @@ test("a Complete session the client wrote on keeps the row, and a handled one st
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `booking-handled-${Date.now()}`;
   const { first } = await bookedPair(adminRequest, tag);
   await patchProject(first, { status: "complete" });
@@ -1710,7 +1710,7 @@ test("an archived session's unanswered message shows on the booking's current se
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `booking-closed-${Date.now()}`;
   const { first, second } = await bookedPair(adminRequest, tag);
   await addMessage(first, { direction: "in" });
@@ -1729,7 +1729,7 @@ test("a session whose partner was changed by hand counts alone, on the board and
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `booking-pair-${Date.now()}`;
   const { first, second } = await bookedPair(adminRequest, tag);
   await patchProject(second, { partner_email: stampedAddress("today broken pair") });
@@ -1752,7 +1752,7 @@ test("a session whose partner was changed by hand counts alone, on the board and
 
 // Edge row: a held email on the engagement, then Julian writes on the wedding.
 test("a held email stays on its session after an answer on another", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `booking-held-${Date.now()}`;
   const { first, second } = await bookedPair(adminRequest, tag);
   await addMessage(first, {
@@ -1773,7 +1773,7 @@ test("a booking's payments due are on the board once, each with its one thing to
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `booking-payments-${Date.now()}`;
   const label = `E2E Today booking ${tag}`;
   const { first, second } = await bookedPair(adminRequest, tag);
@@ -1816,7 +1816,7 @@ test("a booking's contract keeps its leads' hold and inquiry rows off the board 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const today = studioToday();
   const tags = { held: `paper-held-${stamp}`, other: `paper-other-${stamp}`, fresh: `paper-fresh-${stamp}` };

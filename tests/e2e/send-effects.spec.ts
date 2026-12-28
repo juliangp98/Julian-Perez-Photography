@@ -2011,7 +2011,7 @@ test("a delivery's email asks for the review on a one-off with that one delivery
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const review = siteSettingsFallback.googleProfileUrl!;
   const panel = page.locator("#compose");
   const compose = async (id: string, templateId: string, line: string) => {
@@ -2069,7 +2069,7 @@ test("a Solo Hybrid's emails, sent or noted as sent, move it to Delivered only o
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await createProject(adminRequest, "Solo hybrid", { serviceType: "wedding-films", eventDate: "2026-06-12" });
   await patchProject(p.id, {
     status: "shot",
