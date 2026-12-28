@@ -73,12 +73,12 @@ export default function StartBundleForm({
 
   return (
     <form onSubmit={start} noValidate aria-labelledby="start-bundle-heading" className="space-y-4">
-      <h3 id="start-bundle-heading" className="font-serif text-lg">
+      <h3 id="start-bundle-heading" className="font-serif text-xl leading-snug">
         Start a bundle
       </h3>
-      {offer.refusal && <p className="text-sm">{offer.refusal}</p>}
+      {offer.refusal && <p>{offer.refusal}</p>}
       {offer.missing.map((line) => (
-        <p key={line} className="text-sm text-muted">
+        <p key={line} className="text-[15px] text-muted">
           {line}
         </p>
       ))}
@@ -112,13 +112,13 @@ export default function StartBundleForm({
             </h4>
             <ul className="divide-y divide-border">
               {choice.rows.map((row, i) => (
-                <li key={`${choice.id} ${i}`} className="space-y-2 py-3 text-sm">
+                <li key={`${choice.id} ${i}`} className="space-y-2 py-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-base font-medium">{row.name}</span>
+                    <span className="font-medium">{row.name}</span>
                     {row.mine && <Badge tone="muted">This project</Badge>}
                   </div>
                   {row.day ? (
-                    <p className="text-muted">{`${row.day}. To change it, use Event date on this page.`}</p>
+                    <p className="text-[15px] text-muted">{`${row.day}. To change it, use Event date on this page.`}</p>
                   ) : (
                     <DateField
                       id={dayId(i)}
@@ -136,10 +136,10 @@ export default function StartBundleForm({
               ))}
             </ul>
           </section>
-          <div className="space-y-2 text-sm">
+          <div className="space-y-2">
             <p>{choice.money}</p>
             {choice.notes.map((note) => (
-              <p key={note} className="text-muted">
+              <p key={note} className="text-[15px] text-muted">
                 {note}
               </p>
             ))}

@@ -166,7 +166,7 @@ export default function FollowUpEditor({
     <div className="space-y-1">
       <Label>Next follow-up</Label>
       {followUp ? (
-        <p className={`text-sm ${followUp.quiet ? "text-muted" : ""}`}>
+        <p className={`text-sm wrap-anywhere ${followUp.quiet ? "text-muted" : ""}`}>
           <span>{`${formatHumanDate(followUp.at)}${followUp.note ? `: ${followUp.note}` : ""}`}</span>
           {!followUp.quiet && followUp.at <= today && (
             <Badge tone={followUp.at < today ? "bad" : "warn"} className="ml-2 align-middle">
@@ -177,7 +177,7 @@ export default function FollowUpEditor({
       ) : (
         <p className="text-sm text-muted">None set.</p>
       )}
-      {followUp?.quiet && <p className="text-xs text-muted">{FOLLOW_UP_QUIET[followUp.quiet]}</p>}
+      {followUp?.quiet && <p className="text-sm text-muted">{FOLLOW_UP_QUIET[followUp.quiet]}</p>}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
         <Button variant="text" onClick={open}>
           {followUp ? "Change" : "Set a follow-up"}

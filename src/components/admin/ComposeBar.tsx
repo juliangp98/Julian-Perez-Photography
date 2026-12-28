@@ -2,10 +2,12 @@
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import Button from "@/components/ui/Button";
+import Panel from "@/components/ui/Panel";
 import { composeDraft } from "@/components/admin/compose-draft";
 
-// The Messages tab's Compose, first on the tab: a "Write email" bar that opens
-// to the panel (the "Compose email" heading, then what the page puts in it).
+// The Messages tab's Compose, over the thread: a "Write email" bar that opens to
+// the panel, one white card (the "Compose email" heading, then what the page
+// puts in it).
 // It's `#compose`, which every hand-off and "Write email" link points at.
 //
 // On load it opens when the page came with a hand-off (`initiallyOpen`), when
@@ -66,12 +68,15 @@ export default function ComposeBar({
   const [replies, setReplies] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  // What the server can't know: the address's #compose and a kept email.
+  // What the server can't know: the address's #compose and a kept email. The
+  // address asks for the bar too, once the panel is open under it: until then the
+  // page may be too short for the bar to come up to the header.
   useEffect(() => {
-    if (window.location.hash === "#compose" || composeDraft.peek(projectId)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setOpen(true);
-    }
+    const asked = window.location.hash === "#compose";
+    if (!asked && !composeDraft.peek(projectId)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setOpen(true);
+    if (asked) setAsks((n) => n + 1);
   }, [projectId]);
 
   useEffect(() => {
@@ -112,9 +117,11 @@ export default function ComposeBar({
           {open ? "–" : "+"}
         </span>
       </Button>
-      <div id="compose-panel" hidden={!open} className="mt-6">
-        <h3 className="font-serif text-2xl">Compose email</h3>
-        <ReplyAsk.Provider value={replies}>{children}</ReplyAsk.Provider>
+      <div id="compose-panel" hidden={!open} className="mt-4">
+        <Panel size="roomy">
+          <h3 className="font-serif text-xl">Compose email</h3>
+          <ReplyAsk.Provider value={replies}>{children}</ReplyAsk.Provider>
+        </Panel>
       </div>
     </div>
   );

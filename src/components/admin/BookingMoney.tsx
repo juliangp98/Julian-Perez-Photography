@@ -26,6 +26,7 @@ import { useSavedFields } from "@/components/admin/use-saved-fields";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
 import FormStatus from "@/components/ui/FormStatus";
+import { textLink } from "@/components/ui/tab-look";
 import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import Field, { helpId, inputClass, labelClass } from "@/components/ui/fields/Field";
 import SelectField from "@/components/ui/fields/SelectField";
@@ -80,7 +81,6 @@ export type PanelMoney = {
 
 type Named = { id: string; label: string };
 
-const linkClass = "underline underline-offset-4 hover:text-accent";
 const headingClass = "text-base font-medium";
 const dollars = (cents?: number) => (cents === undefined ? "" : formatDollars(cents));
 // A cleared field is posted as null, which clears the saved value.
@@ -167,8 +167,8 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
         placeholder="https://…"
       />
       {money.contractUrl && (
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
-          <p className="text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-x-5">
+          <p className="text-[15px] text-muted">
             {money.contractAddedAt &&
               `Added ${formatHumanDate(money.contractAddedAt, { timeZone: STUDIO_TIME_ZONE })}`}
           </p>
@@ -191,9 +191,9 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
         {line()}
       </div>
       {contract && (
-        <div className="space-y-1 text-sm">
+        <div className="space-y-1">
           {contract.text && <CopyButton text={contract.text} label="Copy contract details" />}
-          <p className="text-muted">{contract.line}</p>
+          <p className="text-[15px] text-muted">{contract.line}</p>
         </div>
       )}
     </form>
@@ -217,33 +217,37 @@ function PaymentFields({
   amountError?: string;
 }) {
   return (
-    <>
-      <SelectField id={`${id}-kind`} label="Kind" value={values.kind} onChange={onKind} options={kinds} />
-      <TextField
-        id={`${id}-label`}
-        label="Shown as (optional)"
-        value={values.label}
-        onChange={(label) => onChange({ label })}
-        placeholder={`e.g. ${paymentKindLabel(values.kind as BookingPayment["kind"])}`}
-        maxLength={PAYMENT_LABEL_MAX}
-      />
-      <TextField
-        id={`${id}-amount`}
-        label="Amount (optional)"
-        value={values.amount}
-        onChange={(amount) => onChange({ amount })}
-        error={amountError}
-      />
-      <DateField id={`${id}-due`} label="Due (optional)" value={values.due} onChange={(due) => onChange({ due })} />
-      <TextField
-        id={`${id}-link`}
-        label="Link (optional)"
-        type="url"
-        value={values.link}
-        onChange={(link) => onChange({ link })}
-        placeholder="https://…"
-      />
-    </>
+    <div className="@container">
+      <div className="grid items-start gap-4 @md:grid-cols-2">
+        <SelectField id={`${id}-kind`} label="Kind" value={values.kind} onChange={onKind} options={kinds} />
+        <TextField
+          id={`${id}-label`}
+          label="Shown as (optional)"
+          value={values.label}
+          onChange={(label) => onChange({ label })}
+          placeholder={`e.g. ${paymentKindLabel(values.kind as BookingPayment["kind"])}`}
+          maxLength={PAYMENT_LABEL_MAX}
+        />
+        <TextField
+          id={`${id}-amount`}
+          label="Amount (optional)"
+          value={values.amount}
+          onChange={(amount) => onChange({ amount })}
+          error={amountError}
+        />
+        <DateField id={`${id}-due`} label="Due (optional)" value={values.due} onChange={(due) => onChange({ due })} />
+        <div className="@md:col-span-2">
+          <TextField
+            id={`${id}-link`}
+            label="Link (optional)"
+            type="url"
+            value={values.link}
+            onChange={(link) => onChange({ link })}
+            placeholder="https://…"
+          />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -283,7 +287,7 @@ function AddPayment({ booking, hasRetainer }: { booking: Named; hasRetainer: boo
   }
 
   return (
-    <form onSubmit={add} noValidate aria-labelledby="booking-payment-heading" className="space-y-3">
+    <form onSubmit={add} noValidate aria-labelledby="booking-payment-heading" className="space-y-4">
       <h5 id="booking-payment-heading" className={headingClass}>
         Add a payment
       </h5>
@@ -372,7 +376,7 @@ function EditPayment({
       onSubmit={submit}
       noValidate
       aria-label={`Edit ${name}`}
-      className="mt-3 space-y-3 rounded-lg border border-border p-3"
+      className="mt-2 mb-1 space-y-4 rounded-lg border border-border p-4"
     >
       <PaymentFields
         id={id}
@@ -459,25 +463,25 @@ function Payments({ booking, money, welcomeNext }: { booking: Named; money: Mone
       {payments.length > 0 && (
         <ul className="divide-y divide-border">
           {payments.map((p, i) => (
-            <li key={p.id} className="py-3 text-sm">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                <span className="min-w-0 break-words font-medium">{p.label}</span>
+            <li key={p.id} className="py-3 wrap-anywhere">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-5">
+                <span className="min-w-0 font-medium">{p.label}</span>
                 <span className={p.amountCents === undefined ? "text-muted" : ""}>
                   {dollars(p.amountCents) || "No amount yet"}
                 </span>
               </div>
-              <div className="mt-1 text-muted">
+              <div className="text-sm text-muted">
                 {invoiceState(p)}
                 {" · "}
                 {p.url ? (
-                  <a href={p.url} target="_blank" rel="noreferrer" className={linkClass}>
+                  <a href={p.url} target="_blank" rel="noreferrer" className={textLink}>
                     Open the invoice<span className="sr-only"> {names[i]}</span>
                   </a>
                 ) : (
                   "No link yet"
                 )}
               </div>
-              <div className="flex flex-wrap gap-x-5 gap-y-1">
+              <div className="flex flex-wrap gap-x-5">
                 <Button variant="text" disabled={!!busy} onClick={() => togglePaid(p)}>
                   {p.paidAt ? "Mark unpaid" : "Mark paid"}
                   <span className="sr-only"> {names[i]}</span>
@@ -560,57 +564,63 @@ function Plan({ booking, money, packages }: { booking: Named; money: Money; pack
 
   const lines = totalLines(money);
   return (
-    <form onSubmit={save} noValidate aria-labelledby="booking-plan-heading" data-prints="" className="space-y-3">
+    <form onSubmit={save} noValidate aria-labelledby="booking-plan-heading" data-prints="" className="space-y-4">
       <h4 id="booking-plan-heading" className={headingClass}>
         Plan
       </h4>
-      <SelectField
-        id="booking-plan"
-        label="How it's paid"
-        value={fields.plan}
-        onChange={(plan) => form.set({ plan })}
-        placeholder="Not set yet"
-        clearable
-        options={BOOKING_PLANS}
-      />
-      <div>
-        <TextField
-          id="booking-package"
-          label="Package (optional)"
-          value={fields.package}
-          onChange={(value) => form.set({ package: value })}
-          maxLength={BOOKING_PACKAGE_MAX}
-          help={
-            fields.package.trim() === SOLO_HYBRID && !packages.includes(SOLO_HYBRID)
-              ? "Set Solo Hybrid on the film session too, so the hub waits for both the gallery and the film."
-              : undefined
-          }
-        />
-        {packages.length > 0 && (
-          <div className="flex flex-wrap gap-x-5 gap-y-1">
-            {packages.map((name) => (
-              <Button key={name} variant="text" onClick={() => form.set({ package: name })}>
-                Use {name}
-              </Button>
-            ))}
+      <div className="@container">
+        <div className="grid items-start gap-4 @md:grid-cols-2">
+          <div className="@md:col-span-2">
+            <SelectField
+              id="booking-plan"
+              label="How it's paid"
+              value={fields.plan}
+              onChange={(plan) => form.set({ plan })}
+              placeholder="Not set yet"
+              clearable
+              options={BOOKING_PLANS}
+            />
           </div>
-        )}
+          <div className="@md:col-span-2">
+            <TextField
+              id="booking-package"
+              label="Package (optional)"
+              value={fields.package}
+              onChange={(value) => form.set({ package: value })}
+              maxLength={BOOKING_PACKAGE_MAX}
+              help={
+                fields.package.trim() === SOLO_HYBRID && !packages.includes(SOLO_HYBRID)
+                  ? "Set Solo Hybrid on the film session too, so the hub waits for both the gallery and the film."
+                  : undefined
+              }
+            />
+            {packages.length > 0 && (
+              <div className="flex flex-wrap gap-x-5">
+                {packages.map((name) => (
+                  <Button key={name} variant="text" onClick={() => form.set({ package: name })}>
+                    Use {name}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+          <TextField
+            id="booking-total"
+            label="Total (optional)"
+            value={fields.total}
+            onChange={(value) => form.set({ total: value })}
+            error={tried ? total.error : undefined}
+          />
+          <TextField
+            id="booking-credit"
+            label="Credit (optional)"
+            value={fields.credit}
+            onChange={(value) => form.set({ credit: value })}
+            help="Taken off the total. Leave out anything listed as a payment above."
+            error={tried ? credit.error : undefined}
+          />
+        </div>
       </div>
-      <TextField
-        id="booking-total"
-        label="Total (optional)"
-        value={fields.total}
-        onChange={(value) => form.set({ total: value })}
-        error={tried ? total.error : undefined}
-      />
-      <TextField
-        id="booking-credit"
-        label="Credit (optional)"
-        value={fields.credit}
-        onChange={(value) => form.set({ credit: value })}
-        help="Taken off the total. Leave out anything listed as a payment above."
-        error={tried ? credit.error : undefined}
-      />
       <Field id="booking-credit-note" label="What the credit is for (optional)" help="Only you see this.">
         <textarea
           id="booking-credit-note"
@@ -636,7 +646,7 @@ function Plan({ booking, money, packages }: { booking: Named; money: Money; pack
         {line()}
       </div>
       {lines.length > 0 && (
-        <div className="space-y-1 text-sm">
+        <div className="space-y-1">
           {lines.map((text) => (
             <p key={text}>{text}</p>
           ))}
@@ -726,18 +736,18 @@ function OnTheSessions({ booking, papers, hasRetainer }: { booking: Named; paper
         {papers.map((p, i) => {
           const named = <span className="sr-only"> {names[i]}</span>;
           return (
-            <li key={`${p.projectId} ${p.id ?? i}`} className="py-3 text-sm">
-              <a href={p.href} target="_blank" rel="noreferrer" className={`break-words font-medium ${linkClass}`}>
+            <li key={`${p.projectId} ${p.id ?? i}`} className="py-3 wrap-anywhere">
+              <a href={p.href} target="_blank" rel="noreferrer" className={`font-medium ${textLink}`}>
                 {p.label}
               </a>
-              <div className="mt-1 text-muted">
+              <div className="text-sm text-muted">
                 {[p.session, p.type === "invoice" ? invoiceState(p) : ""].filter(Boolean).join(" · ")}
               </div>
               {p.stored ? (
-                <p className="mt-1 text-muted">A stored PDF stays on its session.</p>
+                <p className="mt-1 text-[15px] text-muted">A stored PDF stays on its session.</p>
               ) : (
                 p.id && (
-                  <div className="flex flex-wrap gap-x-5 gap-y-1">
+                  <div className="flex flex-wrap gap-x-5">
                     {p.type === "contract" ? (
                       <Button variant="text" disabled={!!busy} onClick={() => move(p, "contract")}>
                         Move to the booking{named}
@@ -777,12 +787,16 @@ export default function BookingMoney({
   papers,
 }: PanelMoney & { booking: Named }) {
   return (
-    <section id="booking-money" aria-labelledby="booking-money-heading" className="lands space-y-6">
-      <div className="space-y-2">
-        <h3 id="booking-money-heading" className="font-serif text-lg">
+    <section
+      id="booking-money"
+      aria-labelledby="booking-money-heading"
+      className="lands space-y-6 *:not-first:border-t *:not-first:border-border *:not-first:pt-5"
+    >
+      <div className="space-y-1">
+        <h3 id="booking-money-heading" className="font-serif text-xl leading-snug">
           Contract and payments
         </h3>
-        <p className="text-sm text-muted">
+        <p className="text-[15px] text-muted">
           The client sees these at the top of their booking page as soon as you save. Nothing is emailed.
         </p>
       </div>

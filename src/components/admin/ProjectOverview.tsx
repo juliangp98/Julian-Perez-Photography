@@ -25,12 +25,13 @@
 // (src/lib/deliveries.ts) or has one on it.
 
 import type { ReactNode } from "react";
-import { partTitle } from "@/components/area/AreaPage";
+import AreaPart from "@/components/area/AreaPart";
 import ComposeLink from "@/components/admin/ComposeLink";
 import Button, { buttonClass } from "@/components/ui/Button";
 import { Fact, Facts } from "@/components/ui/Facts";
 import Panel from "@/components/ui/Panel";
 import RichText from "@/components/ui/RichText";
+import { textLink } from "@/components/ui/tab-look";
 import HeldAnswers, { type HeldSet } from "@/components/admin/HeldAnswers";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
 import PrepBrief from "@/components/admin/ai/PrepBrief";
@@ -54,19 +55,6 @@ import type { AiResults } from "@/lib/ai-results";
 // Held answers keep a place for their line even with none held, so what's around
 // them takes no room until there are words in it.
 const SAYS_SOMETHING = "not-has-[h2,p,[role=status]]:hidden";
-
-// One part of the tab: its title, with a way on across from it, and what's in it.
-function Part({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
-  return (
-    <section>
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-6">
-        <h2 className={`min-w-0 ${partTitle}`}>{title}</h2>
-        {aside}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 // What's done toward the next milestone, as a list of ticks.
 function Checklist({ items }: { items: ChecklistItem[] }) {
@@ -103,7 +91,7 @@ export type LatestMessage = { who: string; when: string; text: string; reply: st
 
 function Latest({ message }: { message: LatestMessage }) {
   return (
-    <Part title="Latest message">
+    <AreaPart title="Latest message">
       <div className="border-t border-border pt-3.5">
         <p className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
           <span className="min-w-0 font-medium wrap-anywhere">{message.who}</span>
@@ -119,7 +107,7 @@ function Latest({ message }: { message: LatestMessage }) {
           </Button>
         </div>
       </div>
-    </Part>
+    </AreaPart>
   );
 }
 
@@ -182,7 +170,7 @@ export default function ProjectOverview({
   const bundleLine = bundle && <p>{`Bundle: ${bundle.name}`}</p>;
 
   const inquiry = record.inquiryMessage?.trim() ? (
-    <Part title="Inquiry">
+    <AreaPart title="Inquiry">
       <div className="space-y-4">
         {bundleLine}
         <p className="max-w-[40em] whitespace-pre-line leading-relaxed wrap-anywhere">{record.inquiryMessage}</p>
@@ -201,11 +189,11 @@ export default function ProjectOverview({
           </Panel>
         )}
       </div>
-    </Part>
+    </AreaPart>
   ) : null;
 
   const call = (
-    <Part
+    <AreaPart
       title="Discovery call"
       aside={
         <Button href={`${page}?tab=call`} variant="text" className="-my-1.5">
@@ -226,7 +214,7 @@ export default function ProjectOverview({
       ) : (
         <p className="text-muted">No summary yet.</p>
       )}
-    </Part>
+    </AreaPart>
   );
 
   // Held answers and what the answers say otherwise, over everything else. Held
@@ -248,7 +236,7 @@ export default function ProjectOverview({
   // The newest plan PDF made from the answers. Earlier ones are on the Files tab.
   const planPdf = newestPlan(docs);
   const answers = record.questionnaireSnapshot ? (
-    <Part title="Questionnaire">
+    <AreaPart title="Questionnaire">
       <div className="space-y-4">
         {planPdf && (
           <p>
@@ -256,7 +244,7 @@ export default function ProjectOverview({
               href={fileHref(record.id, planPdf.url)}
               target="_blank"
               rel="noreferrer"
-              className="underline decoration-rule underline-offset-4 hover:text-accent-text hover:decoration-accent"
+              className={textLink}
             >
               {planPdf.label}
             </a>
@@ -278,13 +266,13 @@ export default function ProjectOverview({
           </Panel>
         )}
       </div>
-    </Part>
+    </AreaPart>
   ) : null;
 
   const where = (
-    <Part title="Status and follow-up">
+    <AreaPart title="Status and follow-up">
       <Panel>{standing}</Panel>
-    </Part>
+    </AreaPart>
   );
 
   // The tab's grid: the left column's first part, the right column, then the
@@ -312,7 +300,7 @@ export default function ProjectOverview({
       </>,
       <>
         {where}
-        <Part title="Quote">
+        <AreaPart title="Quote">
           <Panel>
             <Facts>
               {proposal && (
@@ -321,7 +309,7 @@ export default function ProjectOverview({
                     href={fileHref(record.id, proposal.url)}
                     target="_blank"
                     rel="noreferrer"
-                    className="underline decoration-rule underline-offset-4 hover:text-accent-text hover:decoration-accent"
+                    className={textLink}
                   >
                     {proposal.label}
                   </a>
@@ -332,7 +320,7 @@ export default function ProjectOverview({
               </Fact>
             </Facts>
           </Panel>
-        </Part>
+        </AreaPart>
         {call}
       </>,
       answers,
@@ -361,37 +349,37 @@ export default function ProjectOverview({
   const items: ChecklistItem[] =
     phase === "booked"
       ? [
-          paperwork.contract,
-          paperwork.retainer,
-          {
-            label: "How they'll pay",
-            done: !!record.paymentMethod,
-            detail: paymentMethodLabel(record.paymentMethod) || "Not chosen yet",
-          },
-          ...(questionnaire ? [{ label: "Questionnaire back", done: !!record.questionnaireSnapshot?.trim() }] : []),
-          {
-            label: "Shoot date set",
-            done: !!eventDay(record.eventDate),
-            detail: formatEventDate(record.eventDate) || undefined,
-          },
-          { label: "Timeline details sent", done: sent.has("timeline-details") },
-        ]
+        paperwork.contract,
+        paperwork.retainer,
+        {
+          label: "How they'll pay",
+          done: !!record.paymentMethod,
+          detail: paymentMethodLabel(record.paymentMethod) || "Not chosen yet",
+        },
+        ...(questionnaire ? [{ label: "Questionnaire back", done: !!record.questionnaireSnapshot?.trim() }] : []),
+        {
+          label: "Shoot date set",
+          done: !!eventDay(record.eventDate),
+          detail: formatEventDate(record.eventDate) || undefined,
+        },
+        { label: "Timeline details sent", done: sent.has("timeline-details") },
+      ]
       : [
-          ...(owed.includes("gallery") || own("gallery") ? [{ label: "Highlights added", done: own("highlights") }] : []),
-          ...(owed.includes("film") || own("film") || own("highlight-film")
-            ? [{ label: "Highlight film added", done: own("highlight-film") }]
-            : []),
-          ...DELIVERIES.filter((kind) => owed.includes(kind) || own(kind)).flatMap((kind) => [
-            { label: `${documentTypeLabel(kind)} added`, done: own(kind) },
-            { label: `${documentTypeLabel(kind)} email sent`, done: emailed.includes(kind) },
-          ]),
-          paperwork.invoices,
-          {
-            label: "Review asked for",
-            done: reviewAsked,
-            detail: !reviewAsked && reviewAfter ? `After ${reviewAfter}` : undefined,
-          },
-        ];
+        ...(owed.includes("gallery") || own("gallery") ? [{ label: "Highlights added", done: own("highlights") }] : []),
+        ...(owed.includes("film") || own("film") || own("highlight-film")
+          ? [{ label: "Highlight film added", done: own("highlight-film") }]
+          : []),
+        ...DELIVERIES.filter((kind) => owed.includes(kind) || own(kind)).flatMap((kind) => [
+          { label: `${documentTypeLabel(kind)} added`, done: own(kind) },
+          { label: `${documentTypeLabel(kind)} email sent`, done: emailed.includes(kind) },
+        ]),
+        paperwork.invoices,
+        {
+          label: "Review asked for",
+          done: reviewAsked,
+          detail: !reviewAsked && reviewAfter ? `After ${reviewAfter}` : undefined,
+        },
+      ];
 
   return columns(
     <>
@@ -400,12 +388,12 @@ export default function ProjectOverview({
     </>,
     <>
       {where}
-      <Part title={phase === "booked" ? "Toward the shoot" : "Toward delivery"}>
+      <AreaPart title={phase === "booked" ? "Toward the shoot" : "Toward delivery"}>
         <Checklist items={items} />
-      </Part>
+      </AreaPart>
     </>,
     <>
-      <Part
+      <AreaPart
         title="The plan"
         aside={
           <Button href={`${page}?tab=details#plan-summary`} variant="text" className="-my-1.5">
@@ -418,13 +406,13 @@ export default function ProjectOverview({
         ) : (
           <p className="text-muted">No plan yet.</p>
         )}
-      </Part>
+      </AreaPart>
       {/* Answers held for review have come back, so nothing says they haven't. */}
       {answers ??
         (questionnaire && phase === "booked" && !held ? (
-          <Part title="Questionnaire">
+          <AreaPart title="Questionnaire">
             <p className="text-muted">The questionnaire hasn&rsquo;t come back yet.</p>
-          </Part>
+          </AreaPart>
         ) : null)}
       {earlier}
     </>,

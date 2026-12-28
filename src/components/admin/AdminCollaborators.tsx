@@ -83,24 +83,24 @@ export default function AdminCollaborators({
   return (
     <div>
       {collaborators.length === 0 ? (
-        <p className="text-sm text-muted">
+        <p className="text-[15px] text-muted">
           No one else has access yet. Add a second photographer below to give
           them read-only access to this project&rsquo;s details and documents.
         </p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border">
           {collaborators.map((c) => (
-            <li key={c.email} className="rounded-lg border border-border p-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="truncate text-sm">{c.name || c.email}</div>
+            <li key={c.email} className="py-3 first:pt-0">
+              <div className="flex items-center justify-between gap-5">
+                <div className="min-w-0 wrap-anywhere">
+                  <div>{c.name || c.email}</div>
                   {c.name && (
-                    <div className="truncate text-xs text-muted">
+                    <div className="text-sm text-muted">
                       {c.email}
                     </div>
                   )}
                   {c.addedAt && (
-                    <div className="text-xs text-muted">
+                    <div className="text-sm text-muted">
                       Added{" "}
                       {formatHumanDate(c.addedAt, { timeZone: STUDIO_TIME_ZONE })}
                     </div>
@@ -108,7 +108,6 @@ export default function AdminCollaborators({
                 </div>
                 <Button
                   variant="text"
-                  className="-my-2.5"
                   loading={busy === c.email}
                   loadingLabel="Removing…"
                   onClick={() =>
@@ -122,13 +121,13 @@ export default function AdminCollaborators({
                   Remove
                 </Button>
               </div>
-              {error?.at === c.email && <FormStatus state="error" error={error.text} className="mt-2 block" />}
+              {error?.at === c.email && <FormStatus state="error" error={error.text} className="mt-1 block" />}
             </li>
           ))}
         </ul>
       )}
 
-      <div className="mt-4 space-y-3 border-t border-border pt-4 print:hidden">
+      <div className="mt-4 space-y-4 border-t border-border pt-4 print:hidden">
         <EmailField
           id="collab-email"
           label="Add a second photographer"
@@ -142,7 +141,7 @@ export default function AdminCollaborators({
           value={name}
           onChange={setName}
         />
-        <label className="flex items-center gap-2 text-sm text-muted">
+        <label className="flex items-center gap-2 text-[15px]">
           <input
             type="checkbox"
             checked={sendInvite}

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Fold from "@/components/ui/Fold";
 import type { GuideSection } from "@/lib/discovery-guides";
 
 // The family sections open by default; the shared framework starts folded.
@@ -19,18 +20,11 @@ export default function GuideSectionFold({
   children?: ReactNode;
 }) {
   return (
-    <details
-      open={OPEN_SECTIONS.has(section.id) || undefined}
-      className="group rounded-lg border border-border bg-white p-4"
-    >
-      <summary className="cursor-pointer">
-        <span className="font-serif text-lg">{section.title}</span>
-        {section.minutes && <span className="ml-2 text-xs text-muted">{section.minutes}</span>}
-      </summary>
-      <div className="mt-3 space-y-3">
-        {lead && <p className="text-sm text-accent">{lead}</p>}
+    <Fold title={section.title} note={section.minutes} open={OPEN_SECTIONS.has(section.id)}>
+      <div className="space-y-4">
+        {lead && <p className="text-accent-text">{lead}</p>}
         {section.say && section.say.length > 0 && (
-          <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+          <ul className="list-disc space-y-1 pl-5 text-muted">
             {section.say.map((line, i) => (
               <li key={i}>{line}</li>
             ))}
@@ -38,6 +32,6 @@ export default function GuideSectionFold({
         )}
         {children}
       </div>
-    </details>
+    </Fold>
   );
 }

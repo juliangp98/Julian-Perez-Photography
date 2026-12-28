@@ -4,7 +4,6 @@
 // and sections of bullets, copyable as text. Shows the one saved on the
 // project, and builds it (again) through /api/admin/ai, kind "shoot-brief".
 
-import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
 import FormStatus from "@/components/ui/FormStatus";
@@ -62,9 +61,9 @@ export default function PrepBrief({
       </div>
 
       {brief && (
-        <Panel className="space-y-4">
+        <div className="space-y-4">
           {outOfDate && (
-            <p className="text-sm text-danger">
+            <p className="text-danger">
               The client has changed their answers since this brief was made.
               Re-generate it before the shoot.
             </p>
@@ -75,19 +74,19 @@ export default function PrepBrief({
           {brief.sections.map((s, i) => (
             <div key={i}>
               <Label>{s.heading}</Label>
-              <ul className="mt-1.5 list-disc pl-5 text-sm space-y-1">
+              <ul className="mt-1 list-disc space-y-1 pl-5">
                 {s.bullets.map((b, j) => (
                   <li key={j}>{b}</li>
                 ))}
               </ul>
             </div>
           ))}
-          <p className="text-xs text-muted">
+          <p className="text-sm text-muted">
             AI-generated from the questionnaire
             {result ? ` on ${formatHumanDate(result.at, { timeZone: STUDIO_TIME_ZONE })}` : ""}.
             Skim it before the shoot and confirm anything marked to check.
           </p>
-        </Panel>
+        </div>
       )}
     </div>
   );

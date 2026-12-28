@@ -20,7 +20,7 @@ import dynamic from "next/dynamic";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as Sentry from "@sentry/nextjs";
 import RichText from "@/components/ui/RichText";
-import Field, { controlClass, describedBy, labelId, smallBoxText } from "./Field";
+import Field, { controlClass, describedBy, labelId } from "./Field";
 import RichTextToolbar from "./RichTextToolbar";
 import { isEmptyRich, parseRich, sameRich, textOf, textToHtml } from "@/lib/rich-text";
 
@@ -42,10 +42,9 @@ export type RichTextFieldProps = Naming & {
   focusRequest?: number;
 };
 
-// The writing area: small text at a relaxed line height, padded like an
-// input. Its minimum height is `rows` lines of that text, whatever its size
-// there, plus the padding.
-const TEXT = `${smallBoxText} leading-relaxed`;
+// The writing area: an input's own size of text at a relaxed line height, padded
+// like one. Its minimum height is `rows` lines of that text plus the padding.
+const TEXT = "text-base leading-relaxed";
 const PAD = `px-3.5 py-2.75 ${TEXT}`;
 const LINE_EM = 1.625;
 const PAD_REM = 1.375;

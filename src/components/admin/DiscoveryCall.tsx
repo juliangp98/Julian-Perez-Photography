@@ -10,14 +10,22 @@
 // "Summarize the call" drafts the five-part summary from the notes (kind
 // "call-summary") with suggested updates to the project, each applied only
 // when accepted; "Save summary" marks the call held.
+//
+// What the tab knows without the guide (`children`, CallTab) stands at the top of
+// the guide's column, with the notes across from it on a computer, following down
+// the page. On a phone the notes come last, and how they're saving stays in view
+// under the header the whole way down.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { partTitle } from "@/components/area/AreaPage";
+import AreaPart from "@/components/area/AreaPart";
+import Fold, { Folds } from "@/components/ui/Fold";
 import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
-import { inputClass, labelClass, smallBoxText } from "@/components/ui/fields/Field";
+import { inputClass, labelClass } from "@/components/ui/fields/Field";
 import {
   answerKey,
   guideQuestions,
@@ -87,7 +95,7 @@ function Answer({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
-        className={`${inputClass} ${smallBoxText}`}
+        className={inputClass}
       />
     </div>
   );
@@ -101,6 +109,7 @@ export default function DiscoveryCall({
   call,
   canRun,
   locations,
+  children,
 }: {
   projectId: string;
   guide: DiscoveryGuide;
@@ -112,6 +121,8 @@ export default function DiscoveryCall({
   canRun: boolean;
   // The project's locations, for an accepted venue update.
   locations?: Place[];
+  // The project's facts, the date check and the service's collections.
+  children?: ReactNode;
 }) {
   const router = useRouter();
   const { draft, answers, asked, notes, listed, state, lastSaved } = useCallDraft(projectId, call);
@@ -165,87 +176,92 @@ export default function DiscoveryCall({
     );
 
   return (
-    <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[1.6fr_1fr] items-start">
-      {/* Below lg the notes sit at the bottom: the save status stays in view
-          the whole way down, the notes included. */}
+    <div className="mt-7 grid items-start gap-x-14 gap-y-9 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+      {/* Under the large breakpoint the notes sit at the bottom: the save status
+          stays in view the whole way down, the notes included. */}
       {saveStatus && (
-        <div className="col-span-full sticky top-(--menu) z-30 bg-background py-2 lg:hidden">{saveStatus}</div>
+        <div className="sticky top-(--menu) z-30 col-span-full -mx-6 border-b border-border bg-background px-6 py-2 lg:hidden">
+          {saveStatus}
+        </div>
       )}
-      <div className="min-w-0 space-y-6">
+      <div className="min-w-0 space-y-9">
+        {children}
 
         {/* Fitted to this client by AI, when run. */}
-        <Panel className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-serif text-xl">For this client</h2>
-            {canRun && (
+        <AreaPart
+          title="For this client"
+          aside={
+            canRun && (
               <Button
-                variant="main"
+                variant={fitted ? "text" : "main"}
                 size="sm"
+                className={fitted ? "-my-1.5" : undefined}
                 onClick={() => tailor.run({ projectId, kind: "call-guide" })}
                 loading={tailor.status === "loading"}
                 loadingLabel="Reading everything…"
               >
                 {fitted ? "Tailor again" : "Tailor to this client"}
               </Button>
-            )}
-          </div>
-          <FormStatus {...tailor.line} ok="Tailored." className="block" />
-          {!fitted ? (
-            <p className="text-sm text-muted">
-              {canRun
-                ? "Reads the inquiry, the messages and any questionnaire, and adds what to know going in, how to position yourself, and questions of their own."
-                : "AI isn't set up, so the general guide below is the whole guide."}
-            </p>
-          ) : (
-            <>
-              {outOfDate && (
-                <p className="text-sm text-danger">
-                  New messages or answers have come in since this was made. Tailor it again to include them.
-                </p>
-              )}
-              <p className="text-xs text-muted">
-                Made {formatHumanDate(tailor.result!.at, { timeZone: STUDIO_TIME_ZONE, withTime: true })}
+            )
+          }
+        >
+          <Panel size="roomy" className="space-y-4">
+            <FormStatus {...tailor.line} ok="Tailored." className="block" />
+            {!fitted ? (
+              <p className="text-muted">
+                {canRun
+                  ? "Reads the inquiry, the messages and any questionnaire, and adds what to know going in, how to position yourself, and questions of their own."
+                  : "AI isn't set up, so the general guide below is the whole guide."}
               </p>
-              <div>
-                <Label>At a glance</Label>
-                <p className="mt-1 text-sm leading-relaxed">{fitted.glance}</p>
+            ) : (
+              <>
+                {outOfDate && (
+                  <p className="text-danger">
+                    New messages or answers have come in since this was made. Tailor it again to include them.
+                  </p>
+                )}
+                <div>
+                  <Label>At a glance</Label>
+                  <p className="mt-0.5 leading-relaxed">{fitted.glance}</p>
+                </div>
+                <div>
+                  <Label>Your angle</Label>
+                  <p className="mt-0.5 leading-relaxed">{fitted.angle}</p>
+                </div>
+                {fitted.internal && (
+                  <Panel tone="danger" surface="background">
+                    <Label tone="danger" className="font-medium">
+                      Internal, don&rsquo;t read aloud
+                    </Label>
+                    <p className="mt-0.5 leading-relaxed">{fitted.internal}</p>
+                  </Panel>
+                )}
+                <div className="space-y-4">
+                  <Label>Their questions</Label>
+                  {fittedQuestions.map(([key, q]) => answerBox(key, q))}
+                </div>
+                <p className="text-sm text-muted">
+                  Made {formatHumanDate(tailor.result!.at, { timeZone: STUDIO_TIME_ZONE, withTime: true })}
+                </p>
+              </>
+            )}
+          </Panel>
+        </AreaPart>
+
+        <Folds>
+          {guide.sections.map(renderSection)}
+          {earlier.length > 0 && (
+            <Fold key="earlier" title="Answered under another guide" open>
+              <p className="text-[15px] text-muted">
+                From an earlier tailoring, or the guide for another service. They&rsquo;re kept, and the
+                summary reads them.
+              </p>
+              <div className="mt-4 space-y-4">
+                {earlier.map((key) => answerBox(key, asked[key] ?? "An earlier question", asked[key]))}
               </div>
-              <div>
-                <Label>Your angle</Label>
-                <p className="mt-1 text-sm leading-relaxed">{fitted.angle}</p>
-              </div>
-              {fitted.internal && (
-                <Panel tone="danger" surface="background">
-                  <Label tone="danger" className="font-medium">
-                    Internal, don&rsquo;t read aloud
-                  </Label>
-                  <p className="mt-1 text-sm leading-relaxed">{fitted.internal}</p>
-                </Panel>
-              )}
-              <div className="space-y-3">
-                <Label>Their questions</Label>
-                {fittedQuestions.map(([key, q]) => answerBox(key, q))}
-              </div>
-            </>
+            </Fold>
           )}
-        </Panel>
-
-        {guide.sections.map(renderSection)}
-
-        {earlier.length > 0 && (
-          <details open className="rounded-lg border border-border bg-white p-4">
-            <summary className="cursor-pointer">
-              <span className="font-serif text-lg">Answered under another guide</span>
-            </summary>
-            <p className="mt-2 text-sm text-muted">
-              From an earlier tailoring, or the guide for another service. They&rsquo;re kept, and the
-              summary reads them.
-            </p>
-            <div className="mt-3 space-y-3">
-              {earlier.map((key) => answerBox(key, asked[key] ?? "An earlier question", asked[key]))}
-            </div>
-          </details>
-        )}
+        </Folds>
 
         <CallSummaryPanel
           projectId={projectId}
@@ -261,10 +277,10 @@ export default function DiscoveryCall({
       </div>
 
       {/* Free notes, in reach the whole call. */}
-      <div className="min-w-0 lg:sticky lg:top-[calc(var(--menu)+1.5rem)] space-y-3">
-        <label htmlFor="call-notes" className={labelClass}>
-          My notes
-        </label>
+      <div className="min-w-0 lg:sticky lg:top-[calc(var(--menu)+1.5rem)]">
+        <h2 className={`mb-2 ${partTitle}`}>
+          <label htmlFor="call-notes">My notes</label>
+        </h2>
         <textarea
           id="call-notes"
           rows={14}
@@ -273,9 +289,9 @@ export default function DiscoveryCall({
           onChange={(e) => draft.setNotes(e.target.value)}
           onBlur={() => void draft.flush()}
           placeholder="Anything that doesn't fit a question."
-          className={`${inputClass} ${smallBoxText}`}
+          className={inputClass}
         />
-        {saveStatus && <div className="hidden lg:block">{saveStatus}</div>}
+        {saveStatus && <div className="mt-2 hidden lg:block">{saveStatus}</div>}
       </div>
     </div>
   );
@@ -370,11 +386,11 @@ function CallSummaryPanel({
     const fields =
       field === "venue"
         ? {
-            locations:
-              first && !first.label?.trim()
-                ? [{ ...first, label: String(value) }, ...locations.slice(1)]
-                : [{ label: String(value) }, ...locations],
-          }
+          locations:
+            first && !first.label?.trim()
+              ? [{ ...first, label: String(value) }, ...locations.slice(1)]
+              : [{ label: String(value) }, ...locations],
+        }
         : { [field]: value };
     setAccepted((prev) => ({ ...prev, [field]: undefined }));
     const sent = await postJson(
@@ -432,10 +448,10 @@ function CallSummaryPanel({
   );
 
   return (
-    <Panel className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-serif text-xl">After the call</h2>
-        {canRun && (
+    <AreaPart
+      title="After the call"
+      aside={
+        canRun && (
           <Button
             variant="main"
             size="sm"
@@ -445,102 +461,105 @@ function CallSummaryPanel({
           >
             Summarize the call
           </Button>
-        )}
-      </div>
-      {/* This click's outcome first: a skipped run leaves the last one's status.
+        )
+      }
+    >
+      <Panel size="roomy" className="space-y-4">
+        {/* This click's outcome first: a skipped run leaves the last one's status.
           Notes that hadn't saved and since have leave nothing to say. */}
-      <FormStatus
-        state={summarizeNote === "unsaved" && allSaved ? "idle" : summarizeNote ? "error" : draft.line.state}
-        ok="Drafted from your notes. Edit, then save."
-        error={
-          summarizeNote === "unsaved"
-            ? unsaved
-            : summarizeNote === "empty" && draft.status === "empty"
-              ? "Nothing to summarize yet. Add answers or notes first."
-              : draft.line.error
-        }
-        className="block"
-      />
-      {call?.heldAt && (
-        <p className="text-xs text-muted">
-          Call held {formatHumanDate(call.heldAt, { timeZone: STUDIO_TIME_ZONE })}.
-        </p>
-      )}
+        <FormStatus
+          state={summarizeNote === "unsaved" && allSaved ? "idle" : summarizeNote ? "error" : draft.line.state}
+          ok="Drafted from your notes. Edit, then save."
+          error={
+            summarizeNote === "unsaved"
+              ? unsaved
+              : summarizeNote === "empty" && draft.status === "empty"
+                ? "Nothing to summarize yet. Add answers or notes first."
+                : draft.line.error
+          }
+          className="block"
+        />
+        {call?.heldAt && (
+          <p className="text-[15px] text-muted">
+            Call held {formatHumanDate(call.heldAt, { timeZone: STUDIO_TIME_ZONE })}.
+          </p>
+        )}
 
-      {SUMMARY_PARTS.map((part) => (
-        <div key={part.key}>
-          <label htmlFor={`summary-${part.key}`} className={labelClass}>
-            {part.label}{" "}
-            <span className="font-normal text-muted">
-              {SUMMARY_USE_NOTE[part.use]}
-            </span>
-          </label>
-          <textarea
-            id={`summary-${part.key}`}
-            rows={3}
-            maxLength={SUMMARY_PART_MAX}
-            value={summary[part.key]}
-            onChange={(e) => setSummary((prev) => ({ ...prev, [part.key]: e.target.value }))}
-            className={`${inputClass} ${smallBoxText}`}
-          />
-        </div>
-      ))}
+        {SUMMARY_PARTS.map((part) => (
+          <div key={part.key}>
+            <label htmlFor={`summary-${part.key}`} className={labelClass}>
+              {part.label}{" "}
+              <span className="font-normal text-muted">
+                {SUMMARY_USE_NOTE[part.use]}
+              </span>
+            </label>
+            <textarea
+              id={`summary-${part.key}`}
+              rows={3}
+              maxLength={SUMMARY_PART_MAX}
+              value={summary[part.key]}
+              onChange={(e) => setSummary((prev) => ({ ...prev, [part.key]: e.target.value }))}
+              className={inputClass}
+            />
+          </div>
+        ))}
 
-      {suggested.length > 0 && (
-        <div className="space-y-2">
-          <Label>Suggested updates</Label>
-          <ul className="space-y-2">
-            {suggested.map((field) => (
-              <li key={field} className="flex flex-wrap items-center gap-3 text-sm">
-                <span>
-                  {UPDATE_LABEL[field]}:{" "}
-                  <strong>
-                    {field === "eventDate" ? formatHumanDate(String(updates[field])) : String(updates[field])}
-                  </strong>
-                  {field === "venue" && venueNow && accepted.venue?.state !== "ok" && (
-                    <span className="text-muted"> (now {venueNow})</span>
+        {suggested.length > 0 && (
+          <div>
+            <Label>Suggested updates</Label>
+            <ul>
+              {suggested.map((field) => (
+                <li key={field} className="flex flex-wrap items-center gap-x-4">
+                  <span>
+                    {UPDATE_LABEL[field]}:{" "}
+                    <strong>
+                      {field === "eventDate" ? formatHumanDate(String(updates[field])) : String(updates[field])}
+                    </strong>
+                    {field === "venue" && venueNow && accepted.venue?.state !== "ok" && (
+                      <span className="text-muted"> (now {venueNow})</span>
+                    )}
+                  </span>
+                  {accepted[field]?.state !== "ok" && (
+                    <Button variant="text" onClick={() => accept(field)}>
+                      Accept
+                    </Button>
                   )}
-                </span>
-                {accepted[field]?.state !== "ok" && (
-                  <Button variant="text" onClick={() => accept(field)}>
-                    Accept
-                  </Button>
-                )}
-                <FormStatus state={accepted[field]?.state ?? "idle"} error={accepted[field]?.error} />
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+                  <FormStatus state={accepted[field]?.state ?? "idle"} error={accepted[field]?.error} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-        <Button
-          variant="main"
-          onClick={async () => {
-            if (await save()) onSaved();
-          }}
-          disabled={!hasText}
-          loading={saveState === "saving"}
-          loadingLabel="Saving…"
-        >
-          Save summary
-        </Button>
-        <Button variant="text" onClick={writeRecap} disabled={saveState === "saving"}>
-          Write the recap
-        </Button>
-      </div>
-      <FormStatus
-        state={saveState === "saving" ? "idle" : saveState}
-        ok={
-          saved.held
-            ? saved.followUp
-              ? "Saved. The call is marked held, and a follow-up is set to send the recap, or the contract and invoice."
-              : "Saved. The call is marked held."
-            : "Saved."
-        }
-        error={saveError}
-        className="block"
-      />
-    </Panel>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <Button
+            variant="main"
+            onClick={async () => {
+              if (await save()) onSaved();
+            }}
+            disabled={!hasText}
+            loading={saveState === "saving"}
+            loadingLabel="Saving…"
+          >
+            Save summary
+          </Button>
+          <Button variant="text" onClick={writeRecap} disabled={saveState === "saving"}>
+            Write the recap
+          </Button>
+        </div>
+        <FormStatus
+          state={saveState === "saving" ? "idle" : saveState}
+          ok={
+            saved.held
+              ? saved.followUp
+                ? "Saved. The call is marked held, and a follow-up is set to send the recap, or the contract and invoice."
+                : "Saved. The call is marked held."
+              : "Saved."
+          }
+          error={saveError}
+          className="block"
+        />
+      </Panel>
+    </AreaPart>
   );
 }

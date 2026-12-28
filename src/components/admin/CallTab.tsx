@@ -1,10 +1,12 @@
 // The project's Call tab (server-rendered): what Julian needs in front of him
-// for a discovery call that takes no AI (the facts in one line, how warm the
-// lead is, that nothing else is on the date, the service's collections), then
-// the guide itself (DiscoveryCall). A date someone else has is named in the
-// project's header, above every tab (ThisDate).
+// for a discovery call that takes no AI (the facts, how warm the lead is, that
+// nothing else is on the date, the service's collections), over the guide itself
+// (DiscoveryCall), which draws them at the top of its own column. A date someone
+// else has is named in the project's header, above every tab (ThisDate).
 
 import Badge, { type BadgeTone } from "@/components/ui/Badge";
+import { Fact, Facts } from "@/components/ui/Facts";
+import Fold, { Folds } from "@/components/ui/Fold";
 import Label from "@/components/ui/Label";
 import Panel from "@/components/ui/Panel";
 import DiscoveryCall from "@/components/admin/DiscoveryCall";
@@ -18,7 +20,7 @@ import { getAnyService } from "@/lib/content";
 import { discoveryGuide } from "@/lib/discovery-guides";
 import { placeName } from "@/lib/place-name";
 import { pricesFor } from "@/lib/price-history";
-import { formatEventDate, guestCountLabel } from "@/lib/field-format";
+import { formatEventDate } from "@/lib/field-format";
 import { formatReferral } from "@/lib/referral";
 import { triageVerdict, type TriageFit } from "@/lib/triage";
 import { aiBasis, callGuideBasisText, isCurrent } from "@/lib/ai/project-context";
@@ -47,14 +49,6 @@ export default async function CallTab({
     getBundles(pricedFrom),
   ]);
   const guide = discoveryGuide(record.serviceType);
-  const venue = placeName(record.locations?.[0]);
-  const facts = [
-    formatEventDate(record.eventDate) || "No date yet",
-    venue,
-    guestCountLabel(record.guestCount),
-    record.budget ? `Budget ${record.budget}` : undefined,
-    record.referral ? `Found you: ${formatReferral(record.referral, undefined)}` : undefined,
-  ].filter(Boolean);
   const contact = [record.email, record.phone].filter(Boolean).join(" · ");
 
   const triage = record.aiResults?.triage;
@@ -64,46 +58,49 @@ export default async function CallTab({
     !tailoring || !tailoring.basis || tailoring.basis === aiBasis(callGuideBasisText(record, messages));
 
   return (
-    <div className="mt-8 space-y-8">
-      <Panel className="space-y-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <Label as="span">{guide.family.label} call</Label>
-          {triage && triageCurrent && (
-            <Badge tone={FIT_TONE[triage.result.fit]}>{triageVerdict(triage.result)}</Badge>
+    <DiscoveryCall
+      projectId={record.id}
+      guide={guide}
+      tailoring={tailoring}
+      tailoringStale={!tailoringCurrent}
+      call={record.calls?.discovery}
+      canRun={ai}
+      locations={record.locations}
+    >
+      <div className="space-y-4">
+        <Panel size="roomy">
+          <div className="mb-3.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <Label as="h2">{guide.family.label} call</Label>
+            {triage && triageCurrent && (
+              <Badge tone={FIT_TONE[triage.result.fit]}>{triageVerdict(triage.result)}</Badge>
+            )}
+          </div>
+          <Facts columns>
+            <Fact label="Event date">{formatEventDate(record.eventDate) || "No date yet"}</Fact>
+            <Fact label="Venue">{placeName(record.locations?.[0])}</Fact>
+            <Fact label="Guest count">{record.guestCount == null ? undefined : String(record.guestCount)}</Fact>
+            <Fact label="Budget">{record.budget}</Fact>
+            <Fact label="Found you">{record.referral && formatReferral(record.referral, undefined)}</Fact>
+          </Facts>
+          {(contact || date.state === "free" || date.theirs.length > 0) && (
+            <div className="mt-4.5 space-y-1 border-t border-border pt-4 text-[15px] text-muted wrap-anywhere">
+              {contact && <p>{contact}</p>}
+              {date.state === "free" && <p>Nothing else is booked or held on this date.</p>}
+              {date.theirs.length > 0 && <p>Also theirs on this date: {date.theirs.map((p) => p.name).join("; ")}.</p>}
+            </div>
           )}
-        </div>
-        <p className="text-sm">{facts.join(" · ")}</p>
-        {contact && <p className="text-sm text-muted">{contact}</p>}
-        {date.state === "free" && (
-          <p className="text-sm text-muted">Nothing else is booked or held on this date.</p>
-        )}
-        {date.theirs.length > 0 && (
-          <p className="text-sm text-muted">Also theirs on this date: {date.theirs.map((p) => p.name).join("; ")}.</p>
-        )}
+        </Panel>
         {service && (
-          <details>
-            <summary className="cursor-pointer text-sm underline underline-offset-4">
-              {service.title} collections
-            </summary>
-            <div className="mt-3">
+          <Folds>
+            <Fold title={`${service.title} collections`}>
               <ServiceCollections
                 service={pricesFor(service, record.createdAt)}
                 bundles={bundles.offered.filter((b) => b.services.includes(service.slug)).map(bundleHubLine)}
               />
-            </div>
-          </details>
+            </Fold>
+          </Folds>
         )}
-      </Panel>
-
-      <DiscoveryCall
-        projectId={record.id}
-        guide={guide}
-        tailoring={tailoring}
-        tailoringStale={!tailoringCurrent}
-        call={record.calls?.discovery}
-        canRun={ai}
-        locations={record.locations}
-      />
-    </div>
+      </div>
+    </DiscoveryCall>
   );
 }

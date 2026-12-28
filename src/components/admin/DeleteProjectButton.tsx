@@ -1,7 +1,8 @@
 "use client";
 
-// Permanently delete a project, and the files stored with it, from the admin
-// detail page. Two-step with a type-to-confirm gate so it can't fire by
+// Permanently delete a project, and the files stored with it, from the red box
+// at the end of the Details tab. The button stands at the box's right, and what
+// it opens takes the box's width under its words. Two-step with a type-to-confirm gate so it can't fire by
 // accident. On success it returns to the projects list; on a failure it stays
 // on the project and shows why (a file that couldn't be deleted keeps the
 // project, so deleting again retries), and deleting one that's gone already
@@ -13,7 +14,6 @@
 
 import { useState } from "react";
 import Button from "@/components/ui/Button";
-import Panel from "@/components/ui/Panel";
 import FormStatus from "@/components/ui/FormStatus";
 import { compactInputClass } from "@/components/ui/fields/Field";
 import { bookingEndsLine, holdsMoney } from "@/lib/booking-money";
@@ -74,8 +74,8 @@ export default function DeleteProjectButton({
       : ` It leaves ${booking.label}.`;
 
   return (
-    <Panel tone="danger">
-      <p className="text-sm">
+    <div className="basis-full border-t border-border pt-4">
+      <p>
         This permanently deletes <strong>{projectName}</strong>
         {` and the files stored with it. It can’t be undone.${leaves} Type `}
         <code className="font-mono">DELETE</code>
@@ -113,6 +113,6 @@ export default function DeleteProjectButton({
         </Button>
       </div>
       {error && <FormStatus state="error" error={error} className="mt-3 block" />}
-    </Panel>
+    </div>
   );
 }

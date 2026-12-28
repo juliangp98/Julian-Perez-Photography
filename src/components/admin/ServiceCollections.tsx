@@ -1,25 +1,21 @@
+import PackageCard, { PackageGrid } from "@/components/marketing/PackageCard";
 import Badge from "@/components/ui/Badge";
+import { Fact, Facts } from "@/components/ui/Facts";
 import Label from "@/components/ui/Label";
-import { Detail } from "@/components/ui/RailCard";
+import { textLink } from "@/components/ui/tab-look";
 import { webAddress } from "@/lib/admin-links";
 import { bookingTerms } from "@/lib/services-data";
 import type { ServiceCategory } from "@/lib/types";
 
-function EarlierPrice({ year }: { year?: string }) {
-  return year ? (
-    <Badge tone="muted" className="ml-2">
-      {`${year} price`}
-    </Badge>
-  ) : null;
-}
+const earlierPrice = (year?: string) => (year ? <Badge tone="muted">{`${year} price`}</Badge> : undefined);
 
-// A service's collections and booking terms: each package with its price and
-// what it includes, the bundles it's part of (a line each, bundleHubLine), the
-// add-ons and pricing note, the retainer, date hold and turnaround set in
-// Studio, and the sample gallery. A project's Call
-// tab and the Content page's Collections tab show the same, the Call tab at the
-// prices the project began under (pricesFor in src/lib/price-history.ts), each
-// marked where it isn't today's.
+// A service's collections and booking terms: each package on the site's own
+// card, under its group's name where the service has groups, then the bundles
+// it's part of (a line each, bundleHubLine), the add-ons and pricing note, the
+// retainer, date hold and turnaround set in Studio, and the sample gallery. A
+// project's Call tab and the Content page's Collections tab show the same, the
+// Call tab at the prices the project began under (pricesFor in
+// src/lib/price-history.ts), each marked where it isn't today's.
 export default function ServiceCollections({
   service,
   bundles = [],
@@ -40,37 +36,29 @@ export default function ServiceCollections({
   const packages = service.packages ?? [];
   const addOns = service.addOns ?? [];
   const gallery = webAddress(service.sampleGalleryUrl);
+  const groups = [...new Set(packages.map((p) => p.group ?? ""))];
   return (
-    <div className="space-y-4 text-sm">
+    <div className="space-y-6">
       {packages.length > 0 ? (
-        <ul className="space-y-3">
-          {packages.map((p, i) => (
-            <li key={`${i}-${p.name}`}>
-              <div>
-                <span className="font-medium">
-                  {p.group ? `${p.group}: ` : ""}
-                  {p.name}
-                </span>
-                {`: ${p.price}${p.priceNote ? ` (${p.priceNote})` : ""}${p.duration ? `, ${p.duration}` : ""}`}
-                <EarlierPrice year={p.priceYear} />
-              </div>
-              {p.inclusions && p.inclusions.length > 0 && (
-                <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted">
-                  {p.inclusions.map((item, j) => (
-                    <li key={j}>{item}</li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
+        groups.map((group) => (
+          <div key={group}>
+            {group && <h3 className="mb-3 font-serif text-lg">{group}</h3>}
+            <PackageGrid pairs>
+              {packages
+                .filter((p) => (p.group ?? "") === group)
+                .map((p, i) => (
+                  <PackageCard key={`${i}-${p.name}`} pkg={p} mark={earlierPrice(p.priceYear)} />
+                ))}
+            </PackageGrid>
+          </div>
+        ))
       ) : (
         <p className="text-muted">No collections in Studio yet.</p>
       )}
       {bundles.length > 0 && (
         <div>
           <Label>Bundles</Label>
-          <ul className="mt-1.5 space-y-1.5">
+          <ul className="mt-1 space-y-1.5">
             {bundles.map((line) => (
               <li key={line}>{line}</li>
             ))}
@@ -80,33 +68,41 @@ export default function ServiceCollections({
       {addOns.length > 0 && (
         <div>
           <Label>Add-ons</Label>
-          <ul className="mt-1.5 space-y-1.5">
+          <ul className="mt-1 space-y-2.5">
             {addOns.map((a, i) => (
               <li key={`${i}-${a.name}`}>
-                <span className="font-medium">{a.name}</span>
-                {`: ${a.price}`}
-                <EarlierPrice year={a.priceYear} />
-                {a.description && <div className="text-muted">{a.description}</div>}
+                <span className="flex flex-wrap items-center gap-x-3">
+                  <span className="min-w-0">
+                    <span className="font-medium">{a.name}</span>
+                    {`: ${a.price}`}
+                  </span>
+                  {earlierPrice(a.priceYear)}
+                </span>
+                {a.description && <span className="block text-[15px] text-muted">{a.description}</span>}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {service.pricingNote && <p className="text-muted">{service.pricingNote}</p>}
-      <div className="grid gap-3 sm:grid-cols-3">
+      {service.pricingNote && <p className="max-w-[44em] text-[15px] text-muted">{service.pricingNote}</p>}
+      <Facts columns>
         {bookingTerms(service).map((t) => (
-          <Detail key={t.label} label={t.label} value={t.value} />
+          <Fact key={t.label} label={t.label}>
+            {t.value}
+          </Fact>
         ))}
-      </div>
+      </Facts>
       {gallery ? (
-        <a
-          href={gallery}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-block underline underline-offset-4 hover:text-accent"
-        >
-          Sample gallery
-        </a>
+        <p>
+          <a
+            href={gallery}
+            target="_blank"
+            rel="noreferrer"
+            className={textLink}
+          >
+            Sample gallery
+          </a>
+        </p>
       ) : (
         <p className="text-muted">No sample gallery in Studio yet.</p>
       )}

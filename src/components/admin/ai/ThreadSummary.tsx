@@ -1,6 +1,6 @@
 "use client";
 
-// The AI summary of the project's thread, in the Messages tab's rail: where
+// The AI summary of the project's thread, beside it on the Messages tab: where
 // things stand, what's decided, the open questions, what waits on Julian and
 // the key facts, with what it covers ("Through Dec 3, 4:12 PM, 12
 // messages.") and whether the thread has moved on since (`newer` and
@@ -22,7 +22,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { RailCard } from "@/components/ui/RailCard";
+import AreaPart from "@/components/area/AreaPart";
+import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
@@ -67,7 +68,7 @@ function Section({ title, items }: { title: string; items: ReactNode[] }) {
   return (
     <div>
       <Label as="h3">{title}</Label>
-      <ul className="mt-1.5 list-disc pl-5 text-sm space-y-1">
+      <ul className="mt-1 list-disc space-y-1 pl-5">
         {items.map((item, i) => (
           <li key={i}>{item}</li>
         ))}
@@ -105,7 +106,7 @@ export default function ThreadSummary({
     (json) => (json.generated ? (json.saved as SavedThreadSummary) : null),
     { initial: saved ?? null },
   );
-  // How the last run ended, for the line under the button.
+  // How the last run ended, for the line by the button.
   const [outcome, setOutcome] = useState<"" | "made" | "updated" | "empty">("");
   const started = useRef(false);
 
@@ -146,11 +147,27 @@ export default function ThreadSummary({
         : "Summary updated.";
 
   return (
-    <RailCard title="Thread summary">
-      <div className="space-y-4">
+    <AreaPart
+      title="Thread summary"
+      aside={
+        aiEnabled && (
+          <Button
+            variant="text"
+            className="-my-1.5"
+            onClick={() => summarize(!!shown)}
+            loading={status === "loading"}
+            loadingLabel="Reading the thread…"
+          >
+            Update
+          </Button>
+        )
+      }
+    >
+      <Panel className="space-y-4">
+        <FormStatus state={statusState} ok={okText} error={error} className="block" />
         {r ? (
           <>
-            <p className="text-sm leading-relaxed">{r.standing}</p>
+            <p className="leading-relaxed">{r.standing}</p>
             <Section title="Decided" items={r.decided ?? []} />
             <Section title="Open questions" items={r.openQuestions ?? []} />
             <Section title="Waiting on Julian" items={r.waitingOnJulian ?? []} />
@@ -165,37 +182,21 @@ export default function ThreadSummary({
             />
           </>
         ) : !aiEnabled ? (
-          <p className="text-sm text-muted">The summary needs AI set up.</p>
+          <p className="text-muted">The summary needs AI set up.</p>
         ) : (
-          status !== "loading" && <p className="text-sm text-muted">No summary yet.</p>
+          status !== "loading" && <p className="text-muted">No summary yet.</p>
         )}
 
         {covered && (
-          <p role="status" className="text-xs text-muted">
+          <p role="status" className="text-sm text-muted">
             {covered.through}
             {covered.newer && ` ${covered.newer}`}
             {covered.changed && <span className="text-danger"> Changed since this summary.</span>}
             {covered.left && ` ${covered.left}`}
           </p>
         )}
-
-        {aiEnabled ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="main"
-              size="sm"
-              onClick={() => summarize(!!shown)}
-              loading={status === "loading"}
-              loadingLabel="Reading the thread…"
-            >
-              Update
-            </Button>
-            <FormStatus state={statusState} ok={okText} error={error} />
-          </div>
-        ) : (
-          r && <p className="text-xs text-muted">Updating it needs AI set up.</p>
-        )}
-      </div>
-    </RailCard>
+        {!aiEnabled && r && <p className="text-sm text-muted">Updating it needs AI set up.</p>}
+      </Panel>
+    </AreaPart>
   );
 }
