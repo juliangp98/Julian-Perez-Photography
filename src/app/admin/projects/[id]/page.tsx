@@ -1,4 +1,4 @@
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import {
   contactLine,
   eventDay,
@@ -11,7 +11,6 @@ import {
   studioToday,
 } from "@/lib/field-format";
 import { owes } from "@/lib/deliveries";
-import { UNREAD } from "@/lib/date-check";
 import { readDateCheck } from "@/lib/date-check-store";
 import { followUpState } from "@/lib/follow-up";
 import { isBooked, isClosed } from "@/lib/project-state";
@@ -47,7 +46,8 @@ import { endsOneFewer } from "@/lib/booking-money";
 import { attachBookings, bookingOf, mailPeople } from "@/lib/bookings-store";
 import { listBookingMessages, readMoveTargets, readThreadRows } from "@/lib/booking-thread";
 import { blobStoreHost } from "@/lib/blob";
-import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
+import AreaPage from "@/components/area/AreaPage";
+import SubNav from "@/components/ui/SubNav";
 import { PROJECT_TABS } from "@/lib/admin-tabs";
 import AdminProjectEditForm from "@/components/admin/AdminProjectEditForm";
 import type { AddService } from "@/components/admin/AddSessionForm";
@@ -103,7 +103,6 @@ import StatusControl from "@/components/admin/StatusControl";
 import ThisDate from "@/components/admin/ThisDate";
 import StageTracker from "@/components/ui/StageTracker";
 import CopyField from "@/components/ui/CopyField";
-import BackLink from "@/components/ui/BackLink";
 import Button, { buttonClass } from "@/components/ui/Button";
 import { RailCard, Detail } from "@/components/ui/RailCard";
 import Panel from "@/components/ui/Panel";
@@ -117,7 +116,6 @@ import {
   inShow,
   isConversation,
   MOVABLE_POST_KINDS,
-  peopleBySession,
   summaryRow,
 } from "@/lib/message-visibility";
 import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "@/lib/admin-tabs";
@@ -168,12 +166,13 @@ export default async function AdminProjectDetailPage({
   const tab: TabKey =
     PROJECT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? (compose ? "messages" : "");
   const record = await getClientFull(id);
+  if (!record) notFound();
   // The booking it's a session of, read whole: its row, every session in
   // session order and what each has been sent. None for a one-off.
-  const view = record?.bundleId ? await bookingOf(record, ROUTE) : null;
+  const view = record.bundleId ? await bookingOf(record, ROUTE) : null;
   // On a booking, what the next step and the checklist read of it, and the
   // sessions' names as the switcher and the panel give them.
-  const step = record && view ? bookingStepContext(record, view) : undefined;
+  const step = view ? bookingStepContext(record, view) : undefined;
   const names = view ? sessionNames(view.sessions) : new Map<string, string>();
   const nameOf = (s: ClientRecordFull) => names.get(s.id) ?? sessionName(s);
 
@@ -188,30 +187,26 @@ export default async function AdminProjectDetailPage({
   // addresses, which the thread's To and Cc lines name as "You", and who else
   // is on the project's date (readDateCheck, which never throws): one check
   // for the header, the Call tab, the emails and the next step.
-  const [read, replyToken, thread, settings, date] = record
-    ? await Promise.all([
-        listBookingMessages(record, { html: true, route: ROUTE }),
-        ensureReplyToken(record.id),
-        readThreadRows(record.id, { route: ROUTE }),
-        getSiteSettings(),
-        readDateCheck(record, ROUTE),
-      ])
-    : [null, null, null, null, UNREAD];
-  const messages = read?.messages ?? [];
+  const [read, replyToken, thread, settings, date] = await Promise.all([
+    listBookingMessages(record, { html: true, route: ROUTE }),
+    ensureReplyToken(record.id),
+    readThreadRows(record.id, { route: ROUTE }),
+    getSiteSettings(),
+    readDateCheck(record, ROUTE),
+  ]);
+  const { messages } = read;
   // This session's own rows, and the templates that have gone out on it (one
   // whose email bounced or failed doesn't count), which the templates below
   // are filled by and the next step reads.
-  const own = messages.filter((m) => m.projectId === record?.id);
-  const ownSent = sentTemplates(own.map(sentEmail), record?.statusHistory);
+  const own = messages.filter((m) => m.projectId === record.id);
+  const ownSent = sentTemplates(own.map(sentEmail), record.statusHistory);
   // Two token sets: the keyed one for an email to the couple alone, and the
   // unkeyed one Compose fills from while anyone is in Cc. On a booking, both
   // read its own contract, payments and terms.
-  const [emailContext, unkeyedContext] = record
-    ? await Promise.all([
-        emailTokens(record, origin, { sent: ownSent, booking: view, pay, date }),
-        emailTokens(record, origin, { keyed: false, sent: ownSent, booking: view, pay, date }),
-      ])
-    : [{}, {}];
+  const [emailContext, unkeyedContext] = await Promise.all([
+    emailTokens(record, origin, { sent: ownSent, booking: view, pay, date }),
+    emailTokens(record, origin, { keyed: false, sent: ownSent, booking: view, pay, date }),
+  ]);
   // What sending each template would do to this project today, for Compose to
   // say before sending and to name the hold a quote starts, which none does on
   // a date someone else has. A delivery's email counts the deliveries emailed
@@ -220,68 +215,62 @@ export default async function AdminProjectDetailPage({
   // date, and says which other session's it clears, and the booking welcome
   // says which sessions move with this one.
   const today = studioToday();
-  const hasForm = !!record?.serviceType && hasQuestionnaire(record.serviceType);
+  const hasForm = !!record.serviceType && hasQuestionnaire(record.serviceType);
   // Studio couldn't be read, so any price below is the code's: said where one
   // is shown to be sent, and none is offered to copy.
   const oldPrices = !!(await getPrices()).unread;
   // The project's service, at the prices the project began under.
-  const catalogService = record?.serviceType ? await getAnyService(record.serviceType) : undefined;
-  const service = record && catalogService && pricesFor(catalogService, record.createdAt);
-  const sendBooking = record && view ? { booking: sendEffectsBooking(record, view) } : {};
+  const catalogService = record.serviceType ? await getAnyService(record.serviceType) : undefined;
+  const service = catalogService && pricesFor(catalogService, record.createdAt);
+  const sendBooking = view ? { booking: sendEffectsBooking(record, view) } : {};
   const emailed = emailedDeliveries(ownSent);
-  const asksQuestionnaire = !!record && questionnaireOutstanding(record, { today, hasQuestionnaire: hasForm });
-  const sendPlans: Record<string, SendEffectsPlan> = record
-    ? Object.fromEntries(
-        EMAIL_TEMPLATES.map((t) => [
-          t.id,
-          planSendEffects(t, record, {
-            today,
-            holdDays: service?.holdDays,
-            emailed,
-            date,
-            asksQuestionnaire,
-            ...sendBooking,
-          }),
-        ]),
-      )
-    : {};
-  const runningHold = record ? heldUntil(record, undefined, today) : undefined;
+  const asksQuestionnaire = questionnaireOutstanding(record, { today, hasQuestionnaire: hasForm });
+  const sendPlans: Record<string, SendEffectsPlan> = Object.fromEntries(
+    EMAIL_TEMPLATES.map((t) => [
+      t.id,
+      planSendEffects(t, record, {
+        today,
+        holdDays: service?.holdDays,
+        emailed,
+        date,
+        asksQuestionnaire,
+        ...sendBooking,
+      }),
+    ]),
+  );
+  const runningHold = heldUntil(record, undefined, today);
   // The saved AI results, and whether each was made from what the project
   // holds now (the inquiry it assessed, the answers it briefed).
-  const savedTriage = record?.aiResults?.triage;
-  const triageCurrent = isCurrent(savedTriage, record?.inquiryMessage);
-  const savedBrief = record?.aiResults?.["shoot-brief"];
-  const briefCurrent = isCurrent(savedBrief, record?.questionnaireSnapshot);
+  const savedTriage = record.aiResults?.triage;
+  const triageCurrent = isCurrent(savedTriage, record.inquiryMessage);
+  const savedBrief = record.aiResults?.["shoot-brief"];
+  const briefCurrent = isCurrent(savedBrief, record.questionnaireSnapshot);
   const ai = aiEnabled();
   // The sessions the thread holds: this one, then, on a booking, the others
   // it read, in session order.
-  const threadIds = record
-    ? [
-        record.id,
-        ...(view?.sessions.map((s) => s.id) ?? []).filter((id) => id !== record.id && read?.sessions.includes(id)),
-        ...(read?.sessions ?? []).filter((id) => id !== record.id && !view?.sessions.some((s) => s.id === id)),
-      ]
-    : [];
+  const threadIds = [
+    record.id,
+    ...(view?.sessions.map((s) => s.id) ?? []).filter((id) => id !== record.id && read.sessions.includes(id)),
+    ...read.sessions.filter((id) => id !== record.id && !view?.sessions.some((s) => s.id === id)),
+  ];
   const sessionOf = new Map<string, ClientRecordFull>(view?.sessions.map((s) => [s.id, s]) ?? []);
-  if (record) sessionOf.set(record.id, record);
-  const studio = settings ? studioAddresses(settings) : [];
+  sessionOf.set(record.id, record);
+  const studio = studioAddresses(settings);
   // Which links on the thread and in the plan are the site's own, named by
   // their words with no host beside them, as the portal names them: this
   // project's links (and its booking's page, contract and invoices), on
   // SITE_URL's host or this request's, and the Studio's links Compose fills in.
   const bookingWords = view ? { booking: view.booking.id, bookingLinks: paperLinks(view) } : {};
-  const siteWords = record
-    ? siteLinkWords(
-        record,
-        origin ? [origin] : [],
-        settings ? studioLinks(settings, record.serviceType, emailContext.sampleGalleryUrl) : [],
-        bookingWords,
-      )
-    : undefined;
+  const siteWords = siteLinkWords(
+    record,
+    origin ? [origin] : [],
+    studioLinks(settings, record.serviceType, emailContext.sampleGalleryUrl),
+    bookingWords,
+  );
   // On a booking's thread, each session's own links read by their words, as
   // its own page names them (with its service's sample gallery).
-  const sessionWords = new Map<string, SiteWords>(record && siteWords ? [[record.id, siteWords]] : []);
-  if (record && view && settings && tab === "messages" && threadIds.length > 1) {
+  const sessionWords = new Map<string, SiteWords>([[record.id, siteWords]]);
+  if (view && tab === "messages" && threadIds.length > 1) {
     const others = threadIds.slice(1).flatMap((id) => sessionOf.get(id) ?? []);
     const [portfolios, services] = await Promise.all([
       getVisiblePortfolios(),
@@ -302,10 +291,9 @@ export default async function AdminProjectDetailPage({
   // The plan summary's editor starts from the plan the portal draws: its
   // HTML while that still matches its text, else the text with each address
   // a named link, the same call the portal makes.
-  const planSummaryHtml = record
-    ? (planHtmlOf(record.planSummaryHtml, record.planSummary) ??
-      serializeRich(textNodes(record.planSummary, { words: siteWords })))
-    : "";
+  const planSummaryHtml =
+    planHtmlOf(record.planSummaryHtml, record.planSummary) ??
+    serializeRich(textNodes(record.planSummary, { words: siteWords }));
   const filingAddress = replyToken ? logAddress(replyToken) : undefined;
   // On the Messages tab, the projects a message can move to, read only when
   // the thread has a row that can move: first those of this project's client
@@ -314,7 +302,7 @@ export default async function AdminProjectDetailPage({
   // among them: each row leaves out its own session (MessageThread). Move
   // stays hidden when the read fails.
   let moveTargets: MoveTarget[] | undefined;
-  if (record && tab === "messages" && messages.some(canMove)) {
+  if (tab === "messages" && messages.some(canMove)) {
     const writers = messages
       .filter((m) => m.direction === "in" && MOVABLE_POST_KINDS.includes(m.kind))
       .map((m) => addressOf(m.fromAddr ?? ""));
@@ -335,15 +323,15 @@ export default async function AdminProjectDetailPage({
   // wrote. This session's own rows alone give when the couple's newest held
   // email came (as client_last_contact reads it), since held mail stays on
   // its session.
-  const people = projectPeople(record ?? {});
+  const people = projectPeople(record);
   // Who an email can reach: the same, without the partner of a surprise,
   // whom Compose, Release and the people card then say is left out.
-  const reach = record ? await mailPeople(record, ROUTE) : people;
+  const reach = await mailPeople(record, ROUTE);
   const partnerLeftOut = !!people.partner && !reach.partner;
   // On a booking whose sessions name the couple both ways round, the person
   // left out of one session is the client on another and can see it there.
   const surpriseSeen = !!view && givesAwaySurprise(view.sessions, view.booking.money?.packageName, today);
-  const rowPeople = read?.rowPeople ?? peopleBySession(record?.id ?? "", people);
+  const { rowPeople } = read;
   const first = clientFirst(people.client);
   const lastContact = (sessionId: string) => {
     const conversation = messages.filter((m) => m.projectId === sessionId && isConversation(m, rowPeople));
@@ -352,7 +340,7 @@ export default async function AdminProjectDetailPage({
       lastOutAt: conversation.filter((m) => m.direction === "out").at(-1)?.sentAt,
     };
   };
-  const { lastInAt, lastOutAt } = lastContact(record?.id ?? "");
+  const { lastInAt, lastOutAt } = lastContact(record.id);
   const held = own.filter((m) => heldFromClient(m, people)).at(-1);
   const lastHeldAt = held?.sentAt;
   // On a booking, its last contact across the sessions the thread reads, as
@@ -363,7 +351,7 @@ export default async function AdminProjectDetailPage({
   // whether the booking's contract stands in for this session's own
   // (bookingTodayOn).
   let contact: NextStepProject["booking"];
-  if (record && view) {
+  if (view) {
     const members = view.sessions.filter((s) => threadIds.includes(s.id)).map((s) => sessionOf.get(s.id) ?? s);
     const across = members.some((s) => s.id === record.id)
       ? bookingContact(
@@ -386,27 +374,27 @@ export default async function AdminProjectDetailPage({
   }
   const last = contact ?? { lastInAt, lastOutAt };
   // The project as its rules read it, with when each side last wrote.
-  const standing = record && { ...record, lastInAt, lastOutAt, ...(contact ? { booking: contact } : {}) };
+  const standing = { ...record, lastInAt, lastOutAt, ...(contact ? { booking: contact } : {}) };
   // Whether the header may say who else is on the date: on an open project
   // whose day hasn't passed. This project's own running hold is named beside
   // them, since its portal shows it, but not once the date is theirs.
-  const showsDate = !!record && !isClosed(record.status) && eventDay(record.eventDate) >= today;
-  const theirHold = standing && !isBooked(standing) ? runningHold?.until : undefined;
+  const showsDate = !isClosed(record.status) && eventDay(record.eventDate) >= today;
+  const theirHold = !isBooked(standing) ? runningHold?.until : undefined;
   // Who of the couple sent it, when it was the partner, named as the drafter
   // names a held reply: the next step's detail says so.
   const heldFrom = held && people.partner && fromPartner(held, people) ? partnerFirst(people.partner) : undefined;
   const heldLeftOut = heldForLeftOut(held?.statusDetail);
   // On a booking the review and referral asks are the booking's (bookingAsks);
   // every other template is this session's own.
-  const sent = record && view ? bookingAsks(record, view) : ownSent;
+  const sent = view ? bookingAsks(record, view) : ownSent;
   // Why there's nobody to remind of the questionnaire, for Compose to say
   // beside the reminder. With no service chosen, there may yet be one.
-  const reminderNote = record?.questionnaireSnapshot?.trim()
+  const reminderNote = record.questionnaireSnapshot?.trim()
     ? "Their answers are already in."
-    : record?.serviceType && !hasForm
+    : record.serviceType && !hasForm
       ? "This service has no questionnaire."
       : undefined;
-  const currentSubject = thread ? threadSubject(thread.rows, thread.rowPeople) : undefined;
+  const currentSubject = threadSubject(thread.rows, thread.rowPeople);
   // When the page was drawn, for the Release button's 30 days. A server
   // component renders once per request, so this is stable for the page.
   // eslint-disable-next-line react-hooks/purity
@@ -428,15 +416,14 @@ export default async function AdminProjectDetailPage({
     const session = sessionOf.get(id);
     return {
       messages: shown.filter((m) => m.projectId === id),
-      events: show || !session || !record ? [] : threadEvents(asCoupleOf(session, record), "owner"),
+      events: show || !session ? [] : threadEvents(asCoupleOf(session, record), "owner"),
       projectId: id,
       ...(session ? { session: nameOf(session) } : {}),
     };
   });
   const ofBooking = show ? [] : bookingEvents(view?.booking.money, "owner");
-  const items = !record
-    ? []
-    : parts.length > 1
+  const items =
+    parts.length > 1
       ? mergedThreadItems([...parts, { messages: [], events: ofBooking }])
       : threadItems(shown, show ? [] : [...threadEvents(record, "owner"), ...ofBooking]);
   const counts = Object.fromEntries(
@@ -450,7 +437,7 @@ export default async function AdminProjectDetailPage({
   // reads alone (summaryBooking). It makes itself after the page draws when
   // there's none and AI is set up.
   const summaryView = summaryBooking(view, threadIds);
-  const savedSummary = record ? savedThreadSummary(record, summaryView?.booking) : undefined;
+  const savedSummary = savedThreadSummary(record, summaryView?.booking);
   const readable = messages.filter((m) => summaryRow(m, rowPeople));
   const summary = summaryStatus(
     savedSummary,
@@ -458,25 +445,23 @@ export default async function AdminProjectDetailPage({
     summaryView ? threadIds : undefined,
   );
   const autoRun = shouldAutoRun({ aiEnabled: ai, saved: savedSummary, readable: readable.length });
-  const next = standing
-    ? ownerNextStep(
-        { ...standing, lastHeldAt, heldFrom, heldLeftOut },
-        {
-          today,
-          sent,
-          questionnaire: hasForm,
-          turnaroundDays: service?.turnaroundDays,
-          date,
-          prep: prepEmailFor(standing, view),
-          ...(step ? { booking: step } : {}),
-        },
-      )
-    : undefined;
+  const next = ownerNextStep(
+    { ...standing, lastHeldAt, heldFrom, heldLeftOut },
+    {
+      today,
+      sent,
+      questionnaire: hasForm,
+      turnaroundDays: service?.turnaroundDays,
+      date,
+      prep: prepEmailFor(standing, view),
+      ...(step ? { booking: step } : {}),
+    },
+  );
   // Whether they're OK with a journal post, on the Details tab alone, beside
   // what they wrote about it here, on the booking's other sessions and on
   // another project of theirs the same day.
   const sharing =
-    record && tab === "details"
+    tab === "details"
       ? sharingView(
           record,
           await listSharingNear(record, view?.booking.id),
@@ -506,8 +491,8 @@ export default async function AdminProjectDetailPage({
   // What the Package list offers after a service's own packages, outside a
   // booking.
   let bundlePackages: { name: string; services: string[] }[] = [];
-  const pricedFrom = view ? earliestMade(view.sessions) : record?.createdAt;
-  if (record && tab === "details") {
+  const pricedFrom = view ? earliestMade(view.sessions) : record.createdAt;
+  if (tab === "details") {
     const [catalog, bundles] = await Promise.all([getServices(), getBundles(pricedFrom)]);
     const services = catalog.map((s) => ({
       slug: s.slug,
@@ -634,13 +619,13 @@ export default async function AdminProjectDetailPage({
   // Render the stored questionnaire JSON as readable grouped answers (falls
   // back to the raw snapshot only when it can't be parsed), each uploaded file
   // linked through the file route.
-  const answerGroups = record?.questionnaireSnapshot
+  const answerGroups = record.questionnaireSnapshot
     ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot, { projectId: record.id })
     : null;
   // The date and the package, where those answers and the project name
   // different ones, until the two agree or the project closes.
   const differs =
-    record?.questionnaireSnapshot && !isClosed(record.status)
+    record.questionnaireSnapshot && !isClosed(record.status)
       ? apartLines(detailsApart(snapshotAnswers(record.questionnaireSnapshot), { ...record, session: !!view }))
       : undefined;
   // Answers held for review, read the same way with the questionnaire they
@@ -649,12 +634,12 @@ export default async function AdminProjectDetailPage({
   // Discard to claim the set by. On a booking's session, Accept may put them
   // on another of its open sessions of their service ("Answers for"). Each
   // project they may go to says which of its details an Accept changes.
-  const heldService = record?.questionnairePendingService || undefined;
-  const heldPdf = record?.questionnairePendingPdf;
-  const changesOn = record?.questionnairePendingAt ? heldChangesOn(record, view) : undefined;
+  const heldService = record.questionnairePendingService || undefined;
+  const heldPdf = record.questionnairePendingPdf;
+  const changesOn = record.questionnairePendingAt ? heldChangesOn(record, view) : undefined;
   const heldChoices =
-    record && view && changesOn ? heldAnswerChoices(record, view.sessions, heldService, changesOn) : null;
-  const heldAnswers: HeldSet | undefined = record?.questionnairePendingAt
+    view && changesOn ? heldAnswerChoices(record, view.sessions, heldService, changesOn) : null;
+  const heldAnswers: HeldSet | undefined = record.questionnairePendingAt
     ? {
         at: record.questionnairePendingAt,
         when: formatHumanDate(record.questionnairePendingAt, { timeZone: STUDIO_TIME_ZONE }),
@@ -671,17 +656,15 @@ export default async function AdminProjectDetailPage({
   // project, prefilled with what's known. Service known → its questionnaire;
   // undecided → the inquiry (which sets the service on submit). A service with
   // no questionnaire has neither.
-  const links = record ? projectLinks(record, origin, { formKey: formKey(record.id) }) : null;
-  const completionUrl = links?.questionnaireUrl ?? links?.inquireUrl;
+  const links = projectLinks(record, origin, { formKey: formKey(record.id) });
+  const completionUrl = links.questionnaireUrl ?? links.inquireUrl;
   // The link a Compose template would carry for each kind that has a template:
   // the entries that offer "Tell the client".
-  const announceIds = record
-    ? DOCUMENT_TYPES.filter((t) => t.template)
-        .map((t) => projectLink(record, t.value)?.id)
-        .filter((id): id is string => !!id)
-    : [];
+  const announceIds = DOCUMENT_TYPES.filter((t) => t.template)
+    .map((t) => projectLink(record, t.value)?.id)
+    .filter((id): id is string => !!id);
 
-  const page = record ? `/admin/projects/${record.id}` : "";
+  const page = `/admin/projects/${record.id}`;
   // Each hand-off opens Compose afresh; the same address opens the same one.
   // With none ("|", NO_HANDOFF), it shows the email being written, as does a
   // hand-off to the template that email was started on (compose-draft.ts).
@@ -689,441 +672,428 @@ export default async function AdminProjectDetailPage({
   // What the thread's filter links keep of the address: the tab (when the
   // address names it) and the hand-off, so Compose stays as it is.
   const showKeep: ShowQuery = { tab: tabParam ? tab : undefined, compose, doc, pay };
-  const venue = placeName(record?.locations?.[0]);
-  const facts = record
-    ? [
-        service?.title ?? serviceTitle(record.serviceType),
-        record.includedIn ? `Included in ${record.includedIn}` : undefined,
-        formatEventDate(record.eventDate),
-        venue,
-        guestCountLabel(record.guestCount),
-        record.paymentMethod ? `Pays by ${paymentMethodLabel(record.paymentMethod)}` : undefined,
-        contactLine(last.lastInAt, last.lastOutAt, today) ?? undefined,
-      ].filter(Boolean)
-    : [];
+  const venue = placeName(record.locations?.[0]);
+  const facts = [
+    service?.title ?? serviceTitle(record.serviceType),
+    record.includedIn ? `Included in ${record.includedIn}` : undefined,
+    formatEventDate(record.eventDate),
+    venue,
+    guestCountLabel(record.guestCount),
+    record.paymentMethod ? `Pays by ${paymentMethodLabel(record.paymentMethod)}` : undefined,
+    contactLine(last.lastInAt, last.lastOutAt, today) ?? undefined,
+  ].filter(Boolean);
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
-      <BackLink href="/admin/projects" className="mt-2">
-        All projects
-      </BackLink>
+    <AreaPage back={{ href: "/admin/projects", label: "All projects" }}>
+      {/* ---- Header: who, the facts, where it stands, what's next ---- */}
+      <div className="mt-4">
+        <h1 className="font-serif text-4xl">{projectDisplayName(record)}</h1>
+        {view && (
+          <>
+            <p className="mt-2 text-sm">
+              <Link href={`${page}?tab=details#booking`} className="underline underline-offset-4 hover:text-accent">
+                Booking: {view.booking.label}
+              </Link>
+            </p>
+            <SessionSwitcher
+              label={view.booking.label}
+              sessions={view.sessions.map((s) => ({ id: s.id, name: nameOf(s), status: statusTitle(s.status) }))}
+              currentId={record.id}
+              tab={tab || undefined}
+            />
+          </>
+        )}
+        {(record.clientName || record.email || record.phone) && (
+          <p className="mt-1 text-sm text-muted">
+            {[record.clientName, record.email, record.phone].filter(Boolean).join(" · ")}
+          </p>
+        )}
+        {facts.length > 0 && <p className="mt-2 text-sm">{facts.join(" · ")}</p>}
+        {showsDate && <ThisDate check={date} heldUntil={theirHold} />}
+      </div>
 
-      {!record || !next ? (
-        <div className="mt-8 p-8 border border-dashed border-border rounded-lg text-muted">
-          That project couldn&rsquo;t be found.
-        </div>
-      ) : (
-        <>
-          {/* ---- Header: who, the facts, where it stands, what's next ---- */}
-          <div className="mt-4">
-            <h1 className="font-serif text-4xl">{projectDisplayName(record)}</h1>
-            {view && (
-              <>
-                <p className="mt-2 text-sm">
-                  <Link href={`${page}?tab=details#booking`} className="underline underline-offset-4 hover:text-accent">
-                    Booking: {view.booking.label}
-                  </Link>
-                </p>
-                <SessionSwitcher
-                  label={view.booking.label}
-                  sessions={view.sessions.map((s) => ({ id: s.id, name: nameOf(s), status: statusTitle(s.status) }))}
-                  currentId={record.id}
-                  tab={tab || undefined}
-                />
-              </>
-            )}
-            {(record.clientName || record.email || record.phone) && (
-              <p className="mt-1 text-sm text-muted">
-                {[record.clientName, record.email, record.phone].filter(Boolean).join(" · ")}
-              </p>
-            )}
-            {facts.length > 0 && <p className="mt-2 text-sm">{facts.join(" · ")}</p>}
-            {showsDate && <ThisDate check={date} heldUntil={theirHold} />}
+      <div className="mt-6">
+        <StageTracker project={record} />
+      </div>
+
+      <div className="mt-6 grid lg:grid-cols-[1.7fr_1fr] gap-6 items-start">
+        <NextStepStrip projectId={record.id} step={next} />
+        <Panel className="space-y-4">
+          <StatusControl
+            projectId={record.id}
+            status={record.status}
+            clears={!!record.followUpAt || !!record.holdUntil}
+          />
+          <FollowUpEditor
+            projectId={record.id}
+            state={standing ? followUpState(standing, today) : undefined}
+            today={today}
+          />
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
+            <ComposeLink href={`${page}?tab=messages#compose`} className={buttonClass("main", "sm")}>
+              Write email
+            </ComposeLink>
+            <Button href={view ? `${page}/client#session-${record.id}` : `${page}/client`} variant="text">
+              View as client
+            </Button>
           </div>
+        </Panel>
+      </div>
 
-          <div className="mt-6">
-            <StageTracker project={record} />
-          </div>
+      <div className="mt-8">
+        <SubNav
+          label="Project"
+          items={PROJECT_TABS.map((t) => ({ label: t.label, href: t.key ? `${page}?tab=${t.key}` : page }))}
+          activeHref={tab ? `${page}?tab=${tab}` : page}
+        />
+      </div>
 
-          <div className="mt-6 grid lg:grid-cols-[1.7fr_1fr] gap-6 items-start">
-            <NextStepStrip projectId={record.id} step={next} />
-            <Panel className="space-y-4">
-              <StatusControl
-                projectId={record.id}
-                status={record.status}
-                clears={!!record.followUpAt || !!record.holdUntil}
-              />
-              <FollowUpEditor
-                projectId={record.id}
-                state={standing ? followUpState(standing, today) : undefined}
-                today={today}
-              />
-              <div className="flex flex-wrap gap-x-5 gap-y-1">
-                <ComposeLink href={`${page}?tab=messages#compose`} className={buttonClass("main", "sm")}>
-                  Write email
-                </ComposeLink>
-                <Button href={view ? `${page}/client#session-${record.id}` : `${page}/client`} variant="text">
-                  View as client
-                </Button>
-              </div>
-            </Panel>
-          </div>
+      {tab === "" && (
+        <ProjectOverview
+          record={record}
+          ai={ai}
+          sent={sent}
+          questionnaire={hasForm}
+          holdUntil={runningHold?.until}
+          triage={{ saved: savedTriage, current: triageCurrent }}
+          brief={{ saved: savedBrief, current: briefCurrent }}
+          answerGroups={answerGroups}
+          held={heldAnswers}
+          differs={differs}
+          booking={step}
+        />
+      )}
 
-          <div className="mt-8">
-            <SubNav
-              label="Project"
-              items={PROJECT_TABS.map((t) => ({ label: t.label, href: t.key ? `${page}?tab=${t.key}` : page }))}
-              activeHref={tab ? `${page}?tab=${tab}` : page}
+      {tab === "call" && <CallTab record={record} date={date} messages={own} ai={ai} pricedFrom={pricedFrom} />}
+
+      {/* The rail's cards come before and after the thread's column, and
+          nothing reorders them, so a narrow screen reads the summary,
+          Compose, the thread, then the filing address, and the tab order
+          is what's seen. */}
+      {tab === "messages" && (
+        <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] lg:grid-rows-[auto_1fr] gap-x-12 gap-y-10 items-start">
+          <div className="min-w-0 lg:col-start-2 lg:row-start-1">
+            <ThreadSummary
+              projectId={record.id}
+              {...(view ? { bookingId: view.booking.id } : {})}
+              saved={savedSummary}
+              newer={summary.newer}
+              changed={summary.changed}
+              autoRun={autoRun}
+              aiEnabled={ai}
             />
           </div>
 
-          {tab === "" && (
-            <ProjectOverview
-              record={record}
-              ai={ai}
-              sent={sent}
-              questionnaire={hasForm}
-              holdUntil={runningHold?.until}
-              triage={{ saved: savedTriage, current: triageCurrent }}
-              brief={{ saved: savedBrief, current: briefCurrent }}
-              answerGroups={answerGroups}
-              held={heldAnswers}
-              differs={differs}
-              booking={step}
-            />
-          )}
+          <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-2">
+            <h2 className="font-serif text-2xl">Messages</h2>
+            <p className="mt-2 text-sm text-muted">
+              Every email to and from this client, with delivery status.
+              Replies, this client&rsquo;s mail to julian@ and your emails
+              from Gmail as julian@ land here. Only you see the ones from
+              Gmail.
+            </p>
 
-          {tab === "call" && <CallTab record={record} date={date} messages={own} ai={ai} pricedFrom={pricedFrom} />}
-
-          {/* The rail's cards come before and after the thread's column, and
-              nothing reorders them, so a narrow screen reads the summary,
-              Compose, the thread, then the filing address, and the tab order
-              is what's seen. */}
-          {tab === "messages" && (
-            <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] lg:grid-rows-[auto_1fr] gap-x-12 gap-y-10 items-start">
-              <div className="min-w-0 lg:col-start-2 lg:row-start-1">
-                <ThreadSummary
-                  projectId={record.id}
-                  {...(view ? { bookingId: view.booking.id } : {})}
-                  saved={savedSummary}
-                  newer={summary.newer}
-                  changed={summary.changed}
-                  autoRun={autoRun}
-                  aiEnabled={ai}
-                />
-              </div>
-
-              <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:row-span-2">
-                <h2 className="font-serif text-2xl">Messages</h2>
-                <p className="mt-2 text-sm text-muted">
-                  Every email to and from this client, with delivery status.
-                  Replies, this client&rsquo;s mail to julian@ and your emails
-                  from Gmail as julian@ land here. Only you see the ones from
-                  Gmail.
+            {/* Compose a pipeline email; it prefills from this project. */}
+            <div className="mt-6">
+              <ComposeBar key={composeKey} projectId={record.id} initiallyOpen={!!compose}>
+                <p className="mt-2 mb-4 text-sm text-muted">
+                  Pick a template for where this client is in the pipeline.
+                  It prefills from the project. Edit, then send or copy.
                 </p>
-
-                {/* Compose a pipeline email; it prefills from this project. */}
-                <div className="mt-6">
-                  <ComposeBar key={composeKey} projectId={record.id} initiallyOpen={!!compose}>
-                    <p className="mt-2 mb-4 text-sm text-muted">
-                      Pick a template for where this client is in the pipeline.
-                      It prefills from the project. Edit, then send or copy.
-                    </p>
-                    {/* Replying to the inquiry: what they wrote, and how it was assessed. */}
-                    {compose === "inquiry-reply" && record.inquiryMessage?.trim() && (
-                      <Panel className="mb-6 space-y-4">
-                        <h4 className="font-serif text-lg">Their inquiry</h4>
-                        <p className="text-sm whitespace-pre-line leading-relaxed">{record.inquiryMessage}</p>
-                        {savedTriage && (
-                          <InquiryTriage
-                            projectId={record.id}
-                            saved={savedTriage}
-                            stale={!triageCurrent}
-                            canRun={false}
-                            draftLink={false}
-                          />
-                        )}
-                      </Panel>
+                {/* Replying to the inquiry: what they wrote, and how it was assessed. */}
+                {compose === "inquiry-reply" && record.inquiryMessage?.trim() && (
+                  <Panel className="mb-6 space-y-4">
+                    <h4 className="font-serif text-lg">Their inquiry</h4>
+                    <p className="text-sm whitespace-pre-line leading-relaxed">{record.inquiryMessage}</p>
+                    {savedTriage && (
+                      <InquiryTriage
+                        projectId={record.id}
+                        saved={savedTriage}
+                        stale={!triageCurrent}
+                        canRun={false}
+                        draftLink={false}
+                      />
                     )}
-                    <ComposeEmail
-                      key={composeKey}
-                      handoff={composeKey}
-                      initialTemplateId={compose}
-                      initialSteer={
-                        compose === "inquiry-reply" && savedTriage && triageCurrent
-                          ? triageSteer(savedTriage.result)
-                          : undefined
-                      }
-                      projectId={record.id}
-                      booking={!!view}
-                      hasEmail={!!record.email}
-                      context={emailContext}
-                      unkeyedContext={unkeyedContext}
-                      planningCall={
-                        settings ? planningCallFor(record.serviceType, settings.calls).kind : undefined
-                      }
-                      toNames={
-                        record.email ? [first, ...(reach.partner ? [partnerFirst(reach.partner)] : [])] : []
-                      }
-                      partnerLeftOut={partnerLeftOut}
-                      surpriseSeen={surpriseSeen}
-                      savedCc={people.cc}
-                      photographers={people.photographers.map((p) => p.email)}
-                      sendPlans={sendPlans}
-                      date={date}
-                      reminderNote={reminderNote}
-                      oldPrices={oldPrices}
-                      aiEnabled={ai}
-                      threadSubject={currentSubject}
-                      clientFirst={first}
-                    />
-                  </ComposeBar>
-                </div>
-
-                {messages.length > 0 && (
-                  <div className="mt-10">
-                    <ThreadFilters page={page} keep={showKeep} show={show} counts={counts} />
-                  </div>
+                  </Panel>
                 )}
-                <div className="mt-6">
-                  <MessageThread
-                    items={items}
-                    replyId={replyId}
-                    empty={
-                      show ? (
-                        <p className="text-sm text-muted">
-                          Nothing under {SHOW_LABELS[show]}.{" "}
-                          <Link
-                            href={showHref(page, showKeep)}
-                            scroll={false}
-                            className="underline underline-offset-4 hover:text-foreground"
-                          >
-                            Show all
-                          </Link>
-                        </p>
-                      ) : undefined
-                    }
-                    viewer="owner"
-                    clientLabel={record.clientName || record.email || "Client"}
-                    clientEmail={record.email}
-                    studio={studio}
-                    words={siteWords}
-                    {...(parts.length > 1 ? { wordsOf: (id: string) => sessionWords.get(id) } : {})}
-                    owner={{
-                      projectId: record.id,
-                      people: rowPeople,
-                      partnerLeftOut,
-                      now: drawnAt,
-                      targets: moveTargets,
-                      ...(view ? { bookingId: view.booking.id } : {}),
-                      // Reply opens Compose on the session that holds the
-                      // answer, when it's another session of the booking.
-                      ...(contact && !contact.holder
-                        ? { replyHref: `/admin/projects/${contact.holderId}?tab=messages#compose` }
-                        : {}),
-                    }}
-                  />
-                </div>
-              </div>
+                <ComposeEmail
+                  key={composeKey}
+                  handoff={composeKey}
+                  initialTemplateId={compose}
+                  initialSteer={
+                    compose === "inquiry-reply" && savedTriage && triageCurrent
+                      ? triageSteer(savedTriage.result)
+                      : undefined
+                  }
+                  projectId={record.id}
+                  booking={!!view}
+                  hasEmail={!!record.email}
+                  context={emailContext}
+                  unkeyedContext={unkeyedContext}
+                  planningCall={
+                    settings ? planningCallFor(record.serviceType, settings.calls).kind : undefined
+                  }
+                  toNames={
+                    record.email ? [first, ...(reach.partner ? [partnerFirst(reach.partner)] : [])] : []
+                  }
+                  partnerLeftOut={partnerLeftOut}
+                  surpriseSeen={surpriseSeen}
+                  savedCc={people.cc}
+                  photographers={people.photographers.map((p) => p.email)}
+                  sendPlans={sendPlans}
+                  date={date}
+                  reminderNote={reminderNote}
+                  oldPrices={oldPrices}
+                  aiEnabled={ai}
+                  threadSubject={currentSubject}
+                  clientFirst={first}
+                />
+              </ComposeBar>
+            </div>
 
-              {filingAddress && (
-                <div className="min-w-0 lg:col-start-2 lg:row-start-2">
-                  <RailCard title="Filing address">
-                    <CopyField
-                      label="To file an email from your personal Gmail here, forward it or CC it to"
-                      value={filingAddress}
-                      what="filing address"
-                    />
-                  </RailCard>
-                </div>
-              )}
+            {messages.length > 0 && (
+              <div className="mt-10">
+                <ThreadFilters page={page} keep={showKeep} show={show} counts={counts} />
+              </div>
+            )}
+            <div className="mt-6">
+              <MessageThread
+                items={items}
+                replyId={replyId}
+                empty={
+                  show ? (
+                    <p className="text-sm text-muted">
+                      Nothing under {SHOW_LABELS[show]}.{" "}
+                      <Link
+                        href={showHref(page, showKeep)}
+                        scroll={false}
+                        className="underline underline-offset-4 hover:text-foreground"
+                      >
+                        Show all
+                      </Link>
+                    </p>
+                  ) : undefined
+                }
+                viewer="owner"
+                clientLabel={record.clientName || record.email || "Client"}
+                clientEmail={record.email}
+                studio={studio}
+                words={siteWords}
+                {...(parts.length > 1 ? { wordsOf: (id: string) => sessionWords.get(id) } : {})}
+                owner={{
+                  projectId: record.id,
+                  people: rowPeople,
+                  partnerLeftOut,
+                  now: drawnAt,
+                  targets: moveTargets,
+                  ...(view ? { bookingId: view.booking.id } : {}),
+                  // Reply opens Compose on the session that holds the
+                  // answer, when it's another session of the booking.
+                  ...(contact && !contact.holder
+                    ? { replyHref: `/admin/projects/${contact.holderId}?tab=messages#compose` }
+                    : {}),
+                }}
+              />
+            </div>
+          </div>
+
+          {filingAddress && (
+            <div className="min-w-0 lg:col-start-2 lg:row-start-2">
+              <RailCard title="Filing address">
+                <CopyField
+                  label="To file an email from your personal Gmail here, forward it or CC it to"
+                  value={filingAddress}
+                  what="filing address"
+                />
+              </RailCard>
             </div>
           )}
+        </div>
+      )}
 
-          {tab === "links" && (
-            <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
-              <div id="links" className="min-w-0">
-                <h2 className="font-serif text-2xl">Links &amp; files</h2>
-                <p className="mt-2 mb-4 text-sm text-muted">
-                  What you and the client share on this project. The client
-                  sees every entry in their portal. Adding one emails no one.
-                </p>
-                <AdminProjectLinks
-                  projectId={record.id}
-                  documents={record.documents ?? []}
-                  announceIds={announceIds}
-                  owes={owes(record)}
-                  storeHost={blobStoreHost()}
-                  {...(view ? { booking: { label: view.booking.label } } : {})}
+      {tab === "links" && (
+        <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
+          <div id="links" className="min-w-0">
+            <h2 className="font-serif text-2xl">Links &amp; files</h2>
+            <p className="mt-2 mb-4 text-sm text-muted">
+              What you and the client share on this project. The client
+              sees every entry in their portal. Adding one emails no one.
+            </p>
+            <AdminProjectLinks
+              projectId={record.id}
+              documents={record.documents ?? []}
+              announceIds={announceIds}
+              owes={owes(record)}
+              storeHost={blobStoreHost()}
+              {...(view ? { booking: { label: view.booking.label } } : {})}
+            />
+          </div>
+          {completionUrl && (
+            <RailCard title="Client completion link">
+              <p className="mb-3 text-sm text-muted">
+                Send this so the client{" "}
+                {record.serviceType
+                  ? "fills the planning questionnaire"
+                  : "sends an inquiry that sets the service"}.
+                It attaches to this project, so there is no duplicate.
+              </p>
+              <CopyField
+                label={record.serviceType ? "Open the questionnaire link" : "Open the inquiry link"}
+                value={completionUrl}
+                href={completionUrl}
+                what={record.serviceType ? "questionnaire link" : "inquiry link"}
+              />
+            </RailCard>
+          )}
+        </div>
+      )}
+
+      {tab === "details" && sharing && (
+        <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
+          <div className="min-w-0">
+            <AdminProjectEditForm
+              id={record.id}
+              aiEnabled={ai}
+              namePlaceholder={autoProjectName(record)}
+              initial={{
+                projectName: record.projectName,
+                clientName: record.clientName,
+                email: record.email,
+                phone: record.phone,
+                partnerName: record.partnerName,
+                serviceType: record.serviceType,
+                package: record.package,
+                includedIn: record.includedIn,
+                eventDate: record.eventDate,
+                guestCount: record.guestCount,
+                budget: record.budget,
+                paymentMethod: record.paymentMethod,
+                locations: record.locations,
+              }}
+              planSummaryHtml={planSummaryHtml}
+              sharing={sharing}
+              hasPartner={!!record.partnerEmail}
+              {...(view
+                ? {
+                    booking: {
+                      label: view.booking.label,
+                      included: packagesOf(view.sessions.filter((s) => s.id !== record.id)),
+                    },
+                  }
+                : { bundles: bundlePackages })}
+            />
+          </div>
+
+          <aside className="min-w-0 space-y-8">
+            <RailCard title="Activity">
+              <ActivityLog projectId={record.id} history={record.statusHistory ?? []} />
+            </RailCard>
+
+            <RailCard title="About this project">
+              <div className="divide-y divide-border">
+                <Detail label="Source" value={sourceLabel(record.source)} className="py-2" />
+                <Detail
+                  label="Referral"
+                  value={record.referral ? formatReferral(record.referral, undefined) : undefined}
+                  className="py-2"
                 />
+                {record.secondaryDates && record.secondaryDates.length > 0 && (
+                  <Detail
+                    label="Other dates"
+                    value={formatOtherDates(record.secondaryDates)}
+                    className="py-2"
+                    preLine
+                  />
+                )}
+                <Detail label="Created" value={formatStamp(record.createdAt)} className="py-2" />
+                <Detail label="Last updated" value={formatStamp(record.updatedAt)} className="py-2" />
               </div>
-              {completionUrl && (
-                <RailCard title="Client completion link">
-                  <p className="mb-3 text-sm text-muted">
-                    Send this so the client{" "}
-                    {record.serviceType
-                      ? "fills the planning questionnaire"
-                      : "sends an inquiry that sets the service"}.
-                    It attaches to this project, so there is no duplicate.
-                  </p>
-                  <CopyField
-                    label={record.serviceType ? "Open the questionnaire link" : "Open the inquiry link"}
-                    value={completionUrl}
-                    href={completionUrl}
-                    what={record.serviceType ? "questionnaire link" : "inquiry link"}
+            </RailCard>
+
+            <RailCard title="Add-ons">
+              {/* One picked from the list is copied with its price, so
+                  only Studio's own are offered. */}
+              {oldPrices && <p className="mb-3 text-xs text-muted">{STUDIO_UNREAD.noAddOns}</p>}
+              <AdminAddOns
+                projectId={record.id}
+                addOns={record.addOns ?? []}
+                offered={(oldPrices ? [] : (service?.addOns ?? [])).map((a) => ({
+                  name: a.name,
+                  price: a.price,
+                  priceYear: a.priceYear,
+                }))}
+              />
+            </RailCard>
+
+            {panel && (
+              <div id="booking" className="lands">
+                <RailCard title="Booking">
+                  <BookingPanel
+                    projectId={record.id}
+                    projectName={projectDisplayName(record)}
+                    services={panel.services}
+                    addCovered={panel.addCovered}
+                    included={panel.included}
+                    {...(panel.booking ? { booking: panel.booking } : {})}
+                    {...(panel.grouped ? { grouped: panel.grouped } : {})}
+                    {...(panel.bundles ? { bundles: panel.bundles } : {})}
                   />
                 </RailCard>
-              )}
-            </div>
-          )}
+              </div>
+            )}
 
-          {tab === "details" && sharing && (
-            <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
-              <div className="min-w-0">
-                <AdminProjectEditForm
-                  id={record.id}
-                  aiEnabled={ai}
-                  namePlaceholder={autoProjectName(record)}
-                  initial={{
-                    projectName: record.projectName,
-                    clientName: record.clientName,
-                    email: record.email,
-                    phone: record.phone,
-                    partnerName: record.partnerName,
-                    serviceType: record.serviceType,
-                    package: record.package,
-                    includedIn: record.includedIn,
-                    eventDate: record.eventDate,
-                    guestCount: record.guestCount,
-                    budget: record.budget,
-                    paymentMethod: record.paymentMethod,
-                    locations: record.locations,
-                  }}
-                  planSummaryHtml={planSummaryHtml}
-                  sharing={sharing}
-                  hasPartner={!!record.partnerEmail}
+            <RailCard title="Who gets the emails">
+              <AdminPeople
+                projectId={record.id}
+                clientFirst={first}
+                partnerEmail={record.partnerEmail}
+                partnerName={record.partnerName}
+                ccEmails={record.ccEmails ?? []}
+                partnerLeftOut={partnerLeftOut}
+                surpriseSeen={surpriseSeen}
+                {...(view ? { booking: { label: view.booking.label } } : {})}
+              />
+            </RailCard>
+
+            <RailCard title="Second photographer access">
+              <p className="mb-4 text-sm text-muted">
+                Grant a second photographer read-only portal access to this
+                project: details, dates, the timeline and shared files, and
+                the planning answers about the shoot. Never the budget, the
+                package and add-ons they chose, how they&rsquo;re paying, or the quote,
+                contract and invoices. Per project; remove anytime.
+              </p>
+              <AdminCollaborators
+                projectId={record.id}
+                collaborators={record.collaborators ?? []}
+              />
+            </RailCard>
+
+            <div className="print:hidden">
+              <RailCard title="Danger zone" tone="danger">
+                <p className="mb-4 text-sm text-muted">
+                  Permanently remove this project, its record and the files
+                  stored with it. This can&rsquo;t be undone.
+                </p>
+                <DeleteProjectButton
+                  projectId={record.id}
+                  projectName={projectDisplayName(record)}
                   {...(view
                     ? {
                         booking: {
                           label: view.booking.label,
-                          included: packagesOf(view.sessions.filter((s) => s.id !== record.id)),
+                          ends: endsOneFewer(view.sessions.length, view.booking),
+                          notes: !!view.booking.notes.trim(),
+                          money: view.booking.money,
                         },
                       }
-                    : { bundles: bundlePackages })}
+                    : {})}
                 />
-              </div>
-
-              <aside className="min-w-0 space-y-8">
-                <RailCard title="Activity">
-                  <ActivityLog projectId={record.id} history={record.statusHistory ?? []} />
-                </RailCard>
-
-                <RailCard title="About this project">
-                  <div className="divide-y divide-border">
-                    <Detail label="Source" value={sourceLabel(record.source)} className="py-2" />
-                    <Detail
-                      label="Referral"
-                      value={record.referral ? formatReferral(record.referral, undefined) : undefined}
-                      className="py-2"
-                    />
-                    {record.secondaryDates && record.secondaryDates.length > 0 && (
-                      <Detail
-                        label="Other dates"
-                        value={formatOtherDates(record.secondaryDates)}
-                        className="py-2"
-                        preLine
-                      />
-                    )}
-                    <Detail label="Created" value={formatStamp(record.createdAt)} className="py-2" />
-                    <Detail label="Last updated" value={formatStamp(record.updatedAt)} className="py-2" />
-                  </div>
-                </RailCard>
-
-                <RailCard title="Add-ons">
-                  {/* One picked from the list is copied with its price, so
-                      only Studio's own are offered. */}
-                  {oldPrices && <p className="mb-3 text-xs text-muted">{STUDIO_UNREAD.noAddOns}</p>}
-                  <AdminAddOns
-                    projectId={record.id}
-                    addOns={record.addOns ?? []}
-                    offered={(oldPrices ? [] : (service?.addOns ?? [])).map((a) => ({
-                      name: a.name,
-                      price: a.price,
-                      priceYear: a.priceYear,
-                    }))}
-                  />
-                </RailCard>
-
-                {panel && (
-                  <div id="booking" className="scroll-mt-24">
-                    <RailCard title="Booking">
-                      <BookingPanel
-                        projectId={record.id}
-                        projectName={projectDisplayName(record)}
-                        services={panel.services}
-                        addCovered={panel.addCovered}
-                        included={panel.included}
-                        {...(panel.booking ? { booking: panel.booking } : {})}
-                        {...(panel.grouped ? { grouped: panel.grouped } : {})}
-                        {...(panel.bundles ? { bundles: panel.bundles } : {})}
-                      />
-                    </RailCard>
-                  </div>
-                )}
-
-                <RailCard title="Who gets the emails">
-                  <AdminPeople
-                    projectId={record.id}
-                    clientFirst={first}
-                    partnerEmail={record.partnerEmail}
-                    partnerName={record.partnerName}
-                    ccEmails={record.ccEmails ?? []}
-                    partnerLeftOut={partnerLeftOut}
-                    surpriseSeen={surpriseSeen}
-                    {...(view ? { booking: { label: view.booking.label } } : {})}
-                  />
-                </RailCard>
-
-                <RailCard title="Second photographer access">
-                  <p className="mb-4 text-sm text-muted">
-                    Grant a second photographer read-only portal access to this
-                    project: details, dates, the timeline and shared files, and
-                    the planning answers about the shoot. Never the budget, the
-                    package and add-ons they chose, how they&rsquo;re paying, or the quote,
-                    contract and invoices. Per project; remove anytime.
-                  </p>
-                  <AdminCollaborators
-                    projectId={record.id}
-                    collaborators={record.collaborators ?? []}
-                  />
-                </RailCard>
-
-                <RailCard title="Danger zone" tone="danger">
-                  <p className="mb-4 text-sm text-muted">
-                    Permanently remove this project, its record and the files
-                    stored with it. This can&rsquo;t be undone.
-                  </p>
-                  <DeleteProjectButton
-                    projectId={record.id}
-                    projectName={projectDisplayName(record)}
-                    {...(view
-                      ? {
-                          booking: {
-                            label: view.booking.label,
-                            ends: endsOneFewer(view.sessions.length, view.booking),
-                            notes: !!view.booking.notes.trim(),
-                            money: view.booking.money,
-                          },
-                        }
-                      : {})}
-                  />
-                </RailCard>
-              </aside>
+              </RailCard>
             </div>
-          )}
-        </>
+          </aside>
+        </div>
       )}
-    </section>
+    </AreaPage>
   );
 }

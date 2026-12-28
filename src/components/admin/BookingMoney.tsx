@@ -153,7 +153,7 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
   }
 
   return (
-    <form onSubmit={save} noValidate aria-labelledby="booking-contract-heading" className="space-y-3">
+    <form onSubmit={save} noValidate aria-labelledby="booking-contract-heading" data-prints="" className="space-y-3">
       <h4 id="booking-contract-heading" className={headingClass}>
         Contract
       </h4>
@@ -560,7 +560,7 @@ function Plan({ booking, money, packages }: { booking: Named; money: Money; pack
 
   const lines = totalLines(money);
   return (
-    <form onSubmit={save} noValidate aria-labelledby="booking-plan-heading" className="space-y-3">
+    <form onSubmit={save} noValidate aria-labelledby="booking-plan-heading" data-prints="" className="space-y-3">
       <h4 id="booking-plan-heading" className={headingClass}>
         Plan
       </h4>
@@ -662,7 +662,7 @@ function Method({ booking, method, methods }: { booking: Named; method: string; 
   }
 
   return (
-    <form onSubmit={save} className="space-y-3">
+    <form onSubmit={save} data-prints="" className="space-y-3">
       <div>
         <h4>
           <label htmlFor="booking-method" className={labelClass}>
@@ -777,7 +777,7 @@ export default function BookingMoney({
   papers,
 }: PanelMoney & { booking: Named }) {
   return (
-    <section id="booking-money" aria-labelledby="booking-money-heading" className="scroll-mt-24 space-y-6">
+    <section id="booking-money" aria-labelledby="booking-money-heading" className="lands space-y-6">
       <div className="space-y-2">
         <h3 id="booking-money-heading" className="font-serif text-lg">
           Contract and payments

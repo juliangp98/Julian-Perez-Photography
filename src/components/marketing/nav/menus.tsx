@@ -16,7 +16,7 @@ export type Here = "page" | true | undefined;
 
 export function MenuWord({ place, here }: { place: MenuPlace; here: Here }) {
   return (
-    <Link href={place.href} aria-current={here} className={WORD}>
+    <Link href={place.href} {...(place.external && { target: "_blank", rel: "noreferrer" })} aria-current={here} className={WORD}>
       <span className="nav-link">{place.label}</span>
     </Link>
   );

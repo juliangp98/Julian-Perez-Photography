@@ -15,6 +15,15 @@
 @custom-variant tight (@container (height < max(15rem, 288px)));
 @custom-variant cramped (@container (height < 15rem));
 
+/* A page of the portal's or the hub's on paper. */
+@custom-variant area-print {
+  @media print {
+    :root:has([data-area-menu]) & {
+      @slot;
+    }
+  }
+}
+
 :root {
   --background: #fafaf7;
   --foreground: #0e0e0e;
@@ -32,10 +41,15 @@
   --danger: #b91c1c;
   /* The ground an open photo or film stands on. */
   --dark: #1f1b17;
-  /* How tall the menu's bar is, the line under it included, on every page. */
+  /* How tall the menu's bar is, the line under it included, on every page.
+     Whatever sticks under it, or stops there, reads it from here. */
   --menu: 3.75rem;
   @variant sm {
     --menu: 4.5rem;
+    /* The portal's and the hub's (AreaMenu). */
+    &:has([data-area-menu]) {
+      --menu: 4rem;
+    }
   }
   /* The chat's panel (ConciergeWidget): its distance from the window's edges,
      how tall it stands on a phone, and the most it may take of any window. On a
@@ -117,6 +131,12 @@ body {
 a:hover > .nav-link::after,
 a[aria-current] > .nav-link::after {
   width: 100%;
+}
+/* Forced colors take a ground's color away, and with it this line. */
+@media (forced-colors: active) {
+  .nav-link::after {
+    background: LinkText;
+  }
 }
 
 /* The foot of Home's photo, which dissolves into the page. The page's color cut
@@ -296,6 +316,12 @@ p.is-editor-empty:first-child::before {
   }
 }
 
+/* Where a link leads to on a page, or a script scrolls to: it stops a little
+   under the menu, and never behind it. */
+@utility lands {
+  scroll-margin-top: calc(var(--menu) + 1.5rem);
+}
+
 /* A menu, a list or a dialog fades in as it opens, and so does the dark behind
    a dialog. It says nothing about shutting: most are taken out of the page at
    once, and one that fades out adds `opacity-0` while it goes. A browser that
@@ -311,6 +337,17 @@ p.is-editor-empty:first-child::before {
     &::backdrop {
       opacity: 0;
     }
+  }
+}
+
+/* A printed page of the portal's or the hub's leaves out the forms, but for one
+   whose boxes hold what's known (`data-prints`: a project's details, a booking's
+   payments). Its header (AreaMenu), its buttons (ui/Button), the ways to other
+   pages and the boxes in no form leave themselves out, and a fold that's shut
+   stays shut. */
+@media print {
+  [data-area-menu] ~ main form:not([data-prints]) {
+    display: none;
   }
 }
 

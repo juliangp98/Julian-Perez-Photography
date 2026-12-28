@@ -91,7 +91,7 @@ export default function PortfolioGallery({ images, layout, title }: Props) {
               onClick={({ currentTarget }) => open({ images, index, tiles: currentTarget.parentElement!.children }, currentTarget)}
               // The ground shows while a photo is on its way, and if it never
               // comes. The margins keep one that's scrolled to clear of the menu.
-              className={`group relative w-full scroll-mt-24 scroll-mb-4 cursor-zoom-in overflow-hidden rounded-md bg-border/40 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 ${PHOTO[layout.kind]}`}
+              className={`group relative w-full lands scroll-mb-4 cursor-zoom-in overflow-hidden rounded-md bg-border/40 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 ${PHOTO[layout.kind]}`}
               style={photoNumbers(layout, index)}
             >
               <span className="sr-only">{`Open photo ${index + 1} of ${images.length}: `}</span>

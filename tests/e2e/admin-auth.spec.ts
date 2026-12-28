@@ -82,19 +82,14 @@ test("admin: full sign-in loop reaches the projects dashboard", async ({
     page.getByRole("heading", { name: "Projects", level: 1 }),
   ).toBeVisible();
 
-  // The admin area now uses the same unified portal nav as the client side: one
-  // Section bar with the admin tabs (Projects active) + an integrated Sign out.
-  await expect(
-    page
-      .getByRole("navigation", { name: "Section" })
-      .getByRole("link", { name: "Projects" }),
-  ).toHaveAttribute("aria-current", "page");
+  // The hub's own header, with the page it's on marked.
+  const nav = page.getByRole("banner").getByRole("navigation", { name: "Main" });
+  await expect(nav.getByRole("link", { name: "Projects", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
 
   // 4. The Links page is reachable once signed in. 30s timeout: under the
   //    dev server the first navigation to this route triggers a cold compile
   //    that can outlast the configured assertion window on a fresh suite run.
-  const nav = page.getByRole("navigation", { name: "Section" });
   await expect(nav.getByRole("link")).toHaveText(["Projects", "Content", "Links"]);
   await nav.getByRole("link", { name: "Links", exact: true }).click();
   await expect(

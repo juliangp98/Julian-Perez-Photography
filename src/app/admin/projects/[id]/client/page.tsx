@@ -1,11 +1,10 @@
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { getAdminSession } from "@/lib/auth-cookies";
 import { getClientFull, getProjectForEmail } from "@/lib/clients";
 import { getBooking, getBookingSessionsForEmail, surprisesAmong } from "@/lib/bookings-store";
 import { bookingViewProps, clientViewProps } from "@/lib/portal-view";
-import BackLink from "@/components/ui/BackLink";
-import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
+import AreaPage from "@/components/area/AreaPage";
 import PortalProjectView from "@/components/portal/PortalProjectView";
 import PortalBookingView from "@/components/portal/PortalBookingView";
 
@@ -28,28 +27,25 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
   if (!(await getAdminSession())) redirect("/admin");
   const { id } = await params;
   const full = await getClientFull(id);
+  if (!full) notFound();
   // The client's own read of the project, as the portal makes it, read as
   // the client.
-  const viewer = full?.email ? { email: full.email, as: "client" as const } : undefined;
-  const booking = viewer ? await getBooking(full?.bundleId, ROUTE) : null;
+  const viewer = full.email ? { email: full.email, as: "client" as const } : undefined;
+  const booking = viewer ? await getBooking(full.bundleId, ROUTE) : null;
   const owned = booking && viewer ? await getBookingSessionsForEmail(booking, viewer.email) : undefined;
   const record = viewer && !owned?.sessions.length ? await getProjectForEmail(id, viewer.email, surprisesAmong) : null;
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
-      <BackLink href={`/admin/projects/${id}`} className="mt-2">
-        Back to the project
-      </BackLink>
+    <AreaPage back={{ href: `/admin/projects/${id}`, label: "Back to the project" }}>
       {booking && owned?.sessions.length ? (
         <PortalBookingView {...await bookingViewProps(booking, owned, ROUTE)} preview />
       ) : record ? (
         <PortalProjectView {...await clientViewProps(record, "owner", viewer)} preview />
       ) : (
         <p className="mt-8 rounded-lg border border-dashed border-border p-8 text-muted">
-          {full ? "This project has no client email, so there is no client page to show." : "That project couldn’t be found."}
+          This project has no client email, so there is no client page to show.
         </p>
       )}
-    </section>
+    </AreaPage>
   );
 }

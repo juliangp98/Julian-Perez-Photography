@@ -128,7 +128,7 @@ export default function AdminCollaborators({
         </ul>
       )}
 
-      <div className="mt-4 space-y-3 border-t border-border pt-4">
+      <div className="mt-4 space-y-3 border-t border-border pt-4 print:hidden">
         <EmailField
           id="collab-email"
           label="Add a second photographer"

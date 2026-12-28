@@ -20,7 +20,7 @@ import dynamic from "next/dynamic";
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import * as Sentry from "@sentry/nextjs";
 import RichText from "@/components/ui/RichText";
-import Field, { controlClass, describedBy, labelId } from "./Field";
+import Field, { controlClass, describedBy, labelId, smallBoxText } from "./Field";
 import RichTextToolbar from "./RichTextToolbar";
 import { isEmptyRich, parseRich, sameRich, textOf, textToHtml } from "@/lib/rich-text";
 
@@ -43,9 +43,11 @@ export type RichTextFieldProps = Naming & {
 };
 
 // The writing area: small text at a relaxed line height, padded like an
-// input. Its minimum height is `rows` lines of that text plus the padding.
-const PAD = "px-3.5 py-2.75 text-sm leading-relaxed";
-const LINE_REM = 0.875 * 1.625;
+// input. Its minimum height is `rows` lines of that text, whatever its size
+// there, plus the padding.
+const TEXT = `${smallBoxText} leading-relaxed`;
+const PAD = `px-3.5 py-2.75 ${TEXT}`;
+const LINE_EM = 1.625;
 const PAD_REM = 1.375;
 const AREA = `${PAD} break-words outline-none space-y-3 [&_a]:underline [&_a]:underline-offset-4 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li+li]:mt-1 [&_li>*+*]:mt-1 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted [&_blockquote>*+*]:mt-3`;
 
@@ -136,7 +138,7 @@ function PlainBox({
       aria-label={ariaLabel}
       aria-describedby={described}
       aria-invalid={error ? true : undefined}
-      className={controlClass(!!error, "text-sm leading-relaxed")}
+      className={controlClass(!!error, TEXT)}
     />
   );
 }
@@ -164,7 +166,7 @@ export default function RichTextField(props: RichTextFieldProps) {
     focusRequest: asked,
     focusFrom,
   };
-  const minHeight = `${(rows * LINE_REM + PAD_REM).toFixed(3)}rem`;
+  const minHeight = `calc(${rows * LINE_EM}em + ${PAD_REM}rem)`;
 
   return (
     <Field id={id} label={props.label} help={help} error={error} onLabelClick={() => setLabelClicks((n) => n + 1)}>

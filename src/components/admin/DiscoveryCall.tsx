@@ -17,7 +17,7 @@ import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
-import { inputClass, labelClass } from "@/components/ui/fields/Field";
+import { inputClass, labelClass, smallBoxText } from "@/components/ui/fields/Field";
 import {
   answerKey,
   guideQuestions,
@@ -87,7 +87,7 @@ function Answer({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
-        className={`${inputClass} text-sm`}
+        className={`${inputClass} ${smallBoxText}`}
       />
     </div>
   );
@@ -261,7 +261,7 @@ export default function DiscoveryCall({
       </div>
 
       {/* Free notes, in reach the whole call. */}
-      <div className="min-w-0 lg:sticky lg:top-24 space-y-3">
+      <div className="min-w-0 lg:sticky lg:top-[calc(var(--menu)+1.5rem)] space-y-3">
         <label htmlFor="call-notes" className={labelClass}>
           My notes
         </label>
@@ -273,7 +273,7 @@ export default function DiscoveryCall({
           onChange={(e) => draft.setNotes(e.target.value)}
           onBlur={() => void draft.flush()}
           placeholder="Anything that doesn't fit a question."
-          className={`${inputClass} text-sm`}
+          className={`${inputClass} ${smallBoxText}`}
         />
         {saveStatus && <div className="hidden lg:block">{saveStatus}</div>}
       </div>
@@ -481,7 +481,7 @@ function CallSummaryPanel({
             maxLength={SUMMARY_PART_MAX}
             value={summary[part.key]}
             onChange={(e) => setSummary((prev) => ({ ...prev, [part.key]: e.target.value }))}
-            className={`${inputClass} text-sm`}
+            className={`${inputClass} ${smallBoxText}`}
           />
         </div>
       ))}

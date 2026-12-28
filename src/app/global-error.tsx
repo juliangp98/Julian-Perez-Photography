@@ -4,8 +4,7 @@
 // own <html> and <body>, and styles inline because the site stylesheet may not
 // have loaded. The hex values mirror the theme tokens in globals.css.
 
-import { useEffect } from "react";
-import * as Sentry from "@sentry/nextjs";
+import { useReportedError } from "@/components/use-reported-error";
 import { CONTACT_EMAIL } from "@/lib/site-settings-data";
 
 export default function GlobalError({
@@ -15,16 +14,7 @@ export default function GlobalError({
   error: Error & { digest?: string };
   retry: () => void;
 }) {
-  useEffect(() => {
-    console.error("[global-error]", error.digest ?? "(no digest)", error);
-    // Capture root-layout failures with a higher-priority tag — these
-    // are catastrophic (the whole tree is unmountable) so they should
-    // be visible in Sentry separately from segment-level errors.
-    Sentry.captureException(error, {
-      tags: { boundary: "global", digest: error.digest ?? "unknown" },
-      level: "fatal",
-    });
-  }, [error]);
+  useReportedError(error, "global");
 
   return (
     <html lang="en">

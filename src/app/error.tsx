@@ -2,12 +2,12 @@
 
 // Route-segment error boundary for pages and layouts below the root layout.
 // "Try again" asks the server for the page once more and draws what comes.
-// Root layout failures are handled by global-error.tsx.
+// Root layout failures are handled by global-error.tsx, and the portal's and the
+// hub's by their own.
 
-import { useEffect } from "react";
-import * as Sentry from "@sentry/nextjs";
 import ProblemPage from "@/components/marketing/ProblemPage";
 import Button from "@/components/ui/Button";
+import { useReportedError } from "@/components/use-reported-error";
 
 export default function RouteError({
   error,
@@ -16,13 +16,7 @@ export default function RouteError({
   error: Error & { digest?: string };
   retry: () => void;
 }) {
-  useEffect(() => {
-    // `digest` correlates the client error with the server log entry.
-    console.error("[route-error]", error.digest ?? "(no digest)", error);
-    Sentry.captureException(error, {
-      tags: { boundary: "route", digest: error.digest ?? "unknown" },
-    });
-  }, [error]);
+  useReportedError(error, "route");
 
   return (
     <ProblemPage

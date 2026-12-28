@@ -16,15 +16,28 @@ type Status = "idle" | "sending" | "sent" | "error";
 
 const FAILED = "Something went wrong. Try again.";
 
+// What was wrong with the link someone came by, as its address says.
+const LINK_ERRORS: Record<string, string> = {
+  "invalid-link": "That sign-in link is invalid or has expired. Request a fresh one below.",
+  "missing-link": "That link was incomplete. Request a fresh one below.",
+};
+
+// The message takes the form's place, and the focus the pressed button had,
+// which also reads it out.
+const takeFocus = (message: HTMLElement | null) => message?.focus({ preventScroll: true });
+
 export default function PortalLoginForm({
   endpoint = "/api/portal/request-link",
   sentMessage = "Check your email. If that address matches a record, a secure sign-in link is on its way. It expires in 20 minutes.",
   next,
+  linkError,
 }: {
   endpoint?: string;
   sentMessage?: string;
   // The page to open after signing in (the portal's and the studio's links carry it).
   next?: string;
+  // The address's word for what was wrong with the last link.
+  linkError?: string;
 } = {}) {
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<Status>("idle");
@@ -51,10 +64,10 @@ export default function PortalLoginForm({
 
   if (status === "sent") {
     return (
-      <div className="p-6 border border-border rounded-lg bg-white">
-        <p className="text-sm leading-relaxed">{sentMessage}</p>
+      <div ref={takeFocus} tabIndex={-1} className="rounded-lg border border-border bg-white p-6 outline-none">
+        <p>{sentMessage}</p>
         {devLink && (
-          <p className="mt-4 text-xs text-muted break-all">
+          <p className="mt-4 text-sm text-muted break-all">
             Dev link:{" "}
             <a className="underline" href={devLink}>
               {devLink}
@@ -65,8 +78,14 @@ export default function PortalLoginForm({
     );
   }
 
+  const wrong = linkError && Object.hasOwn(LINK_ERRORS, linkError) && LINK_ERRORS[linkError];
   return (
     <form onSubmit={submit} className="space-y-4">
+      {wrong && (
+        <p role="alert" className="text-danger">
+          {wrong}
+        </p>
+      )}
       <div>
         <label htmlFor="portal-email" className={labelClass}>
           Email
@@ -97,6 +116,7 @@ export default function PortalLoginForm({
         variant="send"
         loading={status === "sending"}
         loadingLabel="Sending…"
+        className="max-sm:w-full"
       >
         Send my sign-in link
       </Button>

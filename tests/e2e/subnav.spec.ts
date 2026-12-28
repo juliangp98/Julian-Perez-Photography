@@ -94,29 +94,6 @@ test("the Book page offers calls, and sends a session to the inquiry page", asyn
   await expect(page.getByRole("link", { name: "Book a session" })).toHaveCount(0);
 });
 
-test("subnav: the portal's bar has the project and the gallery, and no name the menu uses for another page", async ({
-  page,
-}) => {
-  // The portal sign-in page (unauthenticated in tests) carries the client bar:
-  // Your project active, with a hop to the galleries. "Plan your session" is
-  // intentionally absent — it lives in the booking funnel, so no page sits in
-  // two bars.
-  await page.goto("/portal");
-  const nav = page.getByRole("navigation", { name: "Section" });
-  await expect(
-    nav.getByRole("link", { name: "Your project", exact: true }),
-  ).toHaveAttribute("aria-current", "page");
-  await expect(
-    nav.getByRole("link", { name: "Your gallery", exact: true }),
-  ).toHaveAttribute("href", "/client");
-  // The menu's word for the page before both.
-  const named = page.getByRole("link", { name: "Client portal", exact: true });
-  for (const link of await named.all()) await expect(link).toHaveAttribute("href", "/client");
-  await expect(
-    nav.getByRole("link", { name: "Plan your session" }),
-  ).toHaveCount(0);
-});
-
 test("subnav: on a phone the tabs are tall enough to press, and the open one stands over a line", async ({
   page,
 }) => {

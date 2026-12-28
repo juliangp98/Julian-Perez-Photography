@@ -169,7 +169,7 @@ test("links to share copy in one click, and each site service shows whether it's
   await page.goto("/admin/links");
   await expect(page.getByRole("heading", { name: "Links", level: 1, exact: true })).toBeVisible();
   await expect(
-    page.getByRole("navigation", { name: "Section" }).getByRole("link", { name: "Links", exact: true }),
+    page.getByRole("banner").getByRole("link", { name: "Links", exact: true }),
   ).toHaveAttribute("aria-current", "page");
 
   const discovery = siteSettingsFallback.calls.discoveryCall;

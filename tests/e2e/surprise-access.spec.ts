@@ -130,7 +130,7 @@ test.describe("a surprise's partner in the portal", () => {
 
     // The page, which holds the thread, and the file.
     await sam.goto(`/portal/projects/${p.id}`);
-    await expect(sam.getByRole("heading", { name: "Project not found" })).toBeVisible();
+    await expect(sam.getByRole("heading", { name: "That page isn’t on your account.", exact: true })).toBeVisible();
     await expectNoneOf(sam, secrets);
     expect((await sam.request.get(file, { maxRedirects: 0 })).status()).toBe(404);
 
@@ -201,7 +201,7 @@ test.describe("a surprise's partner in the portal", () => {
     expect((await sam.goto(`/portal/bookings/${booking}`))?.status()).toBe(404);
     for (const session of [proposal, engagement]) {
       await sam.goto(`/portal/projects/${session.id}`);
-      await expect(sam.getByRole("heading", { name: "Project not found" })).toBeVisible();
+      await expect(sam.getByRole("heading", { name: "That page isn’t on your account.", exact: true })).toBeVisible();
       await expectNoneOf(sam, [label]);
     }
 

@@ -3,7 +3,8 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import * as Sentry from "@sentry/nextjs";
 import { getAdminSession } from "@/lib/auth-cookies";
-import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
+import AreaPage from "@/components/area/AreaPage";
+import SubNav from "@/components/ui/SubNav";
 import { CONTENT_TABS } from "@/lib/admin-tabs";
 import Panel from "@/components/ui/Panel";
 import Badge from "@/components/ui/Badge";
@@ -61,9 +62,8 @@ export default async function AdminContentPage({
   const tab: TabKey = CONTENT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? "";
 
   return (
-    <section className="max-w-3xl mx-auto px-6 lg:px-10 py-20">
-      <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
-      <h1 className="mt-8 font-serif text-4xl">Content</h1>
+    <AreaPage narrow>
+      <h1 className="font-serif text-4xl">Content</h1>
       <p className="mt-2 text-muted">
         What you say to clients: the call guides, the emails and the collections. The guides and templates live in the
         site&rsquo;s code, so they&rsquo;re read-only here.
@@ -86,7 +86,7 @@ export default async function AdminContentPage({
           <WebsiteCopy />
         </>
       )}
-    </section>
+    </AreaPage>
   );
 }
 

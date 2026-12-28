@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
 import "./globals.css";
+import AreaMenu from "@/components/area/AreaMenu";
 import Nav from "@/components/marketing/Nav";
 import Footer from "@/components/marketing/Footer";
-import HideOnStudio from "@/components/marketing/HideOnStudio";
+import SiteOnly from "@/components/area/SiteOnly";
 import ConciergeWidget from "@/components/marketing/ConciergeWidget";
 import SiteAnalytics from "@/components/SiteAnalytics";
 import JsonLd from "@/components/JsonLd";
@@ -150,10 +151,13 @@ export default async function RootLayout({
       <body className="min-h-full flex flex-col">
         <JsonLd data={jsonLd} />
         <Nav siteName={settings.siteName} services={menu.services} portfolios={menu.portfolios} assistant={assistant} />
-        <main className="flex-1">{children}</main>
-        <HideOnStudio>
+        <AreaMenu siteName={settings.siteName} galleries={settings.clientGalleryUrl} />
+        <main id="page" className="flex-1 scroll-mt-(--menu) outline-none">
+          {children}
+        </main>
+        <SiteOnly>
           <Footer settings={settings} journal={journal} />
-        </HideOnStudio>
+        </SiteOnly>
         <ConciergeWidget assistant={assistant} />
         {/* GA4, Vercel Analytics and Speed Insights, on the pages analytics
             may count (src/lib/recording.ts). GA4 loads only with an id. */}

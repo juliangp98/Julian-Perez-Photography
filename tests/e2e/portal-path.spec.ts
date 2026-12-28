@@ -852,7 +852,7 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   // A project in no booking keeps its own page.
   await expect(page).toHaveURL(new RegExp(`/portal/projects/${p.id}$`));
   // The arrow on the way back isn't read out.
-  await expect(page.getByRole("link", { name: "Your projects", exact: true })).toHaveAttribute("href", "/portal/dashboard");
+  await expect(page.getByRole("main").getByRole("link", { name: "Your projects", exact: true })).toHaveAttribute("href", "/portal/dashboard");
   const next = page.getByRole("region", { name: "Your next step" });
   await expect(next.getByRole("heading", { name: "Book a discovery call" })).toBeVisible();
   await expect(page.getByText(/^Step 1 of 10: Inquiry$/)).toBeVisible();
@@ -1819,7 +1819,9 @@ test.describe("the partner and the Cc list in the portal", () => {
 
     // The same session, at its next request: no project to open, post on or
     // edit, and no new project to start.
-    expect(await (await sam.get(`/portal/projects/${p.id}`)).text()).toContain("Project not found");
+    const gone = await sam.get(`/portal/projects/${p.id}`);
+    expect(gone.status()).toBe(404);
+    expect(await gone.text()).toContain("That page isn’t on your account.");
     const late = await sam.post("/api/portal/messages", { data: { projectId: p.id, body: "Still here?" } });
     expect(late.status()).toBe(404);
     const edit = await sam.post("/api/portal/update", { data: { projectId: p.id, guestCount: 9 } });

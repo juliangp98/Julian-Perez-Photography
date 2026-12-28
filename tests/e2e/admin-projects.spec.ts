@@ -63,12 +63,12 @@ test("admin projects: filter params render without error", async ({ adminPage: p
   ).toBeVisible();
 });
 
-test("admin project page: a missing project renders the not-found state, not a 500", async ({ adminPage: page }) => {
-  // The detail page server-renders its full tree — including the collapsible
-  // questionnaire callout path. An id that isn't a project's must show the
-  // not-found copy rather than 500.
-  await page.goto("/admin/projects/no-such-project");
-  await expect(page.getByText(/couldn.t be found/i)).toBeVisible();
+test("admin project page: a missing project is the hub's missing page, not a 500", async ({ adminPage: page }) => {
+  for (const path of ["/admin/projects/no-such-project", "/admin/projects/no-such-project/client"]) {
+    expect((await page.goto(path))?.status(), path).toBe(404);
+    await expect(page.getByRole("heading", { level: 1 }), path).toHaveText("That page doesn’t exist.");
+    await expect(page.getByRole("banner").getByRole("link", { name: "Projects", exact: true }), path).toBeVisible();
+  }
 });
 
 test("admin update: accepts a project name when authenticated", async ({ adminRequest: request }) => {

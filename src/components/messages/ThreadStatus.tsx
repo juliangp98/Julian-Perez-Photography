@@ -51,7 +51,7 @@ export default function ThreadStatus({ children }: { children: React.ReactNode }
         id="thread-status"
         role="status"
         tabIndex={-1}
-        className={`scroll-mt-24 text-sm text-muted focus:outline-none ${last ? "mb-4 flex flex-wrap items-center gap-3" : ""}`.trim()}
+        className={`lands text-sm text-muted focus:outline-none ${last ? "mb-4 flex flex-wrap items-center gap-3" : ""}`.trim()}
       >
         {last && (
           <>

@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { getAdminSession } from "@/lib/auth-cookies";
-import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
+import AreaPage from "@/components/area/AreaPage";
 import Panel from "@/components/ui/Panel";
 import Badge from "@/components/ui/Badge";
 import CopyField from "@/components/ui/CopyField";
@@ -53,9 +53,8 @@ export default async function AdminLinksPage() {
   const setup = unfinishedSetup();
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
-      <h1 className="mt-8 font-serif text-4xl">Links</h1>
+    <AreaPage>
+      <h1 className="font-serif text-4xl">Links</h1>
       <p className="mt-2 text-muted">
         What you share with clients, the tools you work in, and the services the site runs on.
       </p>
@@ -108,7 +107,7 @@ export default async function AdminLinksPage() {
           </summary>
           <div className="mt-6 space-y-10">
             {setup.length > 0 && (
-              <div id="setup" className="scroll-mt-24">
+              <div id="setup" className="lands">
                 <Panel tone="danger">
                   <h3 className="font-serif text-xl text-danger">Setup isn&rsquo;t finished</h3>
                   <ul className="mt-3 space-y-1.5 text-sm">
@@ -160,6 +159,6 @@ export default async function AdminLinksPage() {
           </div>
         </details>
       </div>
-    </section>
+    </AreaPage>
   );
 }

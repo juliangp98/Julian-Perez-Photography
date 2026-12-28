@@ -45,6 +45,8 @@ export const SIGNED_IN_ROUTES = [
   "/portal/projects/[id]",
 ];
 export const NOT_PICTURED: Record<string, string> = {
+  "/admin/[...missing]": "The hub's missing page, the same at every address (public/area-frame.spec.ts).",
+  "/portal/[...missing]": "The portal's, likewise.",
   "/studio/[[...tool]]": "Sanity's own editor, which needs a Sanity sign-in.",
 };
 

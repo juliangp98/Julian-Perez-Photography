@@ -45,14 +45,14 @@ test("every kind of page has the same menu", async ({ page, isMobile }) => {
   };
   const home = await menuOn("/");
   expect(names(home[0]).length).toBeGreaterThan(10);
-  // Kept and drawn per visit, signed in or not, and a wrong address.
-  for (const path of ["/about", "/inquire", "/portal", "/admin", NOT_A_PAGE]) expect(await menuOn(path), path).toEqual(home);
+  // Kept and drawn per visit, and a wrong address.
+  for (const path of ["/about", "/inquire", "/inquire?service=weddings", NOT_A_PAGE]) expect(await menuOn(path), path).toEqual(home);
 });
 
 test("the footer has Studio's booking line, and no link to a page taken out there", async ({ page }) => {
   const line = EDITED.siteSettings.bookingStatus as string;
   // One page that's kept, and one drawn per visit.
-  for (const path of ["/about", "/portal"]) {
+  for (const path of ["/about", "/inquire?service=weddings"]) {
     await page.goto(path);
     const footer = page.getByRole("contentinfo");
     await expect(footer.getByText(line, { exact: true }), path).toBeVisible();

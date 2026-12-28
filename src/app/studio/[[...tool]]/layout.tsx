@@ -1,5 +1,5 @@
 // Studio owns the full viewport: the site's menu and footer are left out on
-// its pages (src/components/marketing/HideOnStudio.tsx). This layout is just a
+// its pages (src/components/area/SiteOnly.tsx). This layout is just a
 // passthrough so children render bare, plus a spot to re-export Studio's metadata +
 // viewport so the browser tab gets Studio's title + viewport scaling
 // rather than the marketing site defaults.

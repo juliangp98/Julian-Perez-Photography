@@ -19,7 +19,14 @@ const BOX = `${SHAPE} bg-white`;
 const PLAIN_EDGE = "border-field focus:border-foreground focus:ring-foreground";
 const ERROR_EDGE = "border-danger focus:border-danger focus:ring-danger";
 
-const FULL = "w-full min-h-12 px-3.5 py-2.75";
+// The size of words in a box that isn't at a field's full size. 16px wherever
+// there's no mouse, or little width: under that an iPhone zooms the page in as
+// the box takes the focus.
+export const smallBoxText = "text-base sm:pointer-fine:text-sm";
+
+// Its size is said here, since a box takes its words' size from the text around
+// it.
+const FULL = "w-full min-h-12 px-3.5 py-2.75 text-base";
 const FULL_BOX = `${BOX} ${FULL}`;
 
 export const inputClass = `${FULL_BOX} ${PLAIN_EDGE}`;
@@ -32,7 +39,7 @@ export const labelClass = "block text-base font-medium mb-1.5";
 // filters, upload rows) where the full field padding would overwhelm the row.
 // As tall as the buttons beside it. No width: callers add `w-full`/`flex-1` as
 // the layout needs.
-export const compactInputClass = `${BOX} min-h-11 px-3 py-2 text-sm ${PLAIN_EDGE}`;
+export const compactInputClass = `${BOX} min-h-11 px-3 py-2 ${smallBoxText} ${PLAIN_EDGE}`;
 
 // The control class, with the error's edge when `error` is set.
 export function controlClass(error?: boolean, extra = ""): string {

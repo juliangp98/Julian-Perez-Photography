@@ -4,9 +4,9 @@ import * as Sentry from "@sentry/nextjs";
 import { getSession } from "@/lib/auth-cookies";
 import { getBooking, getBookingSessionsForEmail } from "@/lib/bookings-store";
 import { bookingViewProps, ownsEverySession } from "@/lib/portal-view";
-import BackLink from "@/components/ui/BackLink";
-import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
+import AreaPage from "@/components/area/AreaPage";
 import PortalBookingView from "@/components/portal/PortalBookingView";
+import PortalClosing from "@/components/portal/PortalClosing";
 
 // One booking's page: the sessions of it that the signed-in person owns, as
 // its client or its partner (getBookingSessionsForEmail), each read in that
@@ -40,12 +40,11 @@ export default async function PortalBookingPage({ params }: { params: Promise<{ 
   }
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <SubNav items={CLIENT_TABS} logoutAction="/portal/logout" />
-      <BackLink href="/portal/dashboard" className="mt-2">
-        Your projects
-      </BackLink>
-      <PortalBookingView {...await bookingViewProps(booking, owned, ROUTE)} />
-    </section>
+    <>
+      <AreaPage back={{ href: "/portal/dashboard", label: "Your projects" }}>
+        <PortalBookingView {...await bookingViewProps(booking, owned, ROUTE)} />
+      </AreaPage>
+      <PortalClosing writes />
+    </>
   );
 }

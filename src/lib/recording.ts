@@ -15,6 +15,7 @@
 
 import type { BeforeSendEvent } from "@vercel/analytics";
 import type { BeforeSendMiddleware } from "@vercel/speed-insights";
+import { isUnder } from "./path-under";
 import { canonicalFileUrl } from "./uploads";
 
 // Top-level routes that are never counted. A path is under one when it equals
@@ -44,10 +45,6 @@ export const FORM_SAFE_KEYS: readonly string[] = [...INQUIRY_KEYS, ...CAMPAIGN_K
 
 const SAFE_KEYS = new Set(FORM_SAFE_KEYS);
 
-function under(path: string, prefix: string): boolean {
-  return path === prefix || path.startsWith(`${prefix}/`);
-}
-
 // An absolute address, or null for anything that doesn't parse as one (a
 // relative string among them).
 function parse(url: string | URL | null | undefined): URL | null {
@@ -73,8 +70,8 @@ export function recordable(url: string | URL | null | undefined): boolean {
   } catch {
     return false;
   }
-  if (PRIVATE_PREFIXES.some((prefix) => under(path, prefix))) return false;
-  const form = FORM_PREFIXES.find((prefix) => under(path, prefix));
+  if (PRIVATE_PREFIXES.some((prefix) => isUnder(path, prefix))) return false;
+  const form = FORM_PREFIXES.find((prefix) => isUnder(path, prefix));
   if (!form) return true;
   for (const [key, value] of u.searchParams) {
     if (!SAFE_KEYS.has(key)) return false;

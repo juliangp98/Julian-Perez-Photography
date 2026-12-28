@@ -288,7 +288,7 @@ export default function AdminProjectLinks({
         </ul>
       )}
 
-      <div className="mt-4 space-y-3 border-t border-border pt-4">
+      <div className="mt-4 space-y-3 border-t border-border pt-4 print:hidden">
         {booking && (
           <p className="text-sm text-muted">
             {`A contract or payments for all of ${booking.label} go on the Details tab. `}
