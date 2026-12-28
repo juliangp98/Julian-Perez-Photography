@@ -15,6 +15,7 @@ export default function Select({
   density?: "regular" | "compact";
   invalid?: boolean;
 }) {
-  const base = density === "compact" ? compactInputClass : controlClass(invalid, "disabled:opacity-50");
+  // Its longest option never makes it wider than what it stands in.
+  const base = density === "compact" ? `${compactInputClass} max-w-full` : controlClass(invalid, "disabled:opacity-50");
   return <select {...rest} className={`${base} select-look pr-10 ${className}`.trim()} />;
 }

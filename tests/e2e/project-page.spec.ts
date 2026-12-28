@@ -974,9 +974,8 @@ test("the header shows the facts, the stage and the next step, which opens Compo
 
   await page.goto(p.page);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  await expect(
-    page.getByText("Weddings · June 12, 2027 · Stone Barn · 120 guests · Pays by Zelle", { exact: true }),
-  ).toBeVisible();
+  const facts = page.locator("p").filter({ hasText: "Pays by Zelle" }).locator("span");
+  await expect(facts).toHaveText(["Weddings", "Saturday, June 12, 2027", "Stone Barn", "120 guests", "Pays by Zelle"]);
   await expect(page.getByText("Step 1 of 10: Inquiry", { exact: true })).toBeVisible();
   const stages = page.getByRole("list", { name: "Stages" }).getByRole("listitem");
   await expect(stages).toHaveCount(10);
@@ -1530,7 +1529,7 @@ test("overview: toward delivery, the gallery and the full film are each ticked w
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "overview films", { serviceType: "wedding-films" });
   const ticks = page
-    .locator("section")
+    .locator("section section")
     .filter({ has: page.getByRole("heading", { name: "Toward delivery" }) })
     .getByRole("listitem");
   // The ticks above the invoices and the review, with these links on.

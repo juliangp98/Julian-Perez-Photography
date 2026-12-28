@@ -37,7 +37,6 @@ export type RichTextFieldProps = Naming & {
   onChange: (html: string) => void;
   help?: ReactNode;
   error?: string;
-  placeholder?: string;
   rows?: number;
   focusRequest?: number;
 };
@@ -86,7 +85,6 @@ type Wiring = {
   ariaLabel?: string;
   describedBy?: string;
   error?: string;
-  placeholder?: string;
   rows: number;
   focusRequest: number;
   focusFrom: number;
@@ -103,7 +101,6 @@ function PlainBox({
   ariaLabel,
   describedBy: described,
   error,
-  placeholder,
   rows,
   focusRequest,
   focusFrom,
@@ -133,7 +130,6 @@ function PlainBox({
         onChange(textToHtml(e.target.value));
       }}
       rows={rows}
-      placeholder={placeholder}
       aria-labelledby={labelledBy}
       aria-label={ariaLabel}
       aria-describedby={described}
@@ -144,7 +140,7 @@ function PlainBox({
 }
 
 export default function RichTextField(props: RichTextFieldProps) {
-  const { id, value, onChange, help, error, placeholder, rows = 6, focusRequest = 0 } = props;
+  const { id, value, onChange, help, error, rows = 6, focusRequest = 0 } = props;
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   // Asks made before the field mounted belong to something else.
@@ -161,7 +157,6 @@ export default function RichTextField(props: RichTextFieldProps) {
     ariaLabel: props.ariaLabel,
     describedBy: describedBy(id, { error, help }),
     error,
-    placeholder,
     rows,
     focusRequest: asked,
     focusFrom,
@@ -180,10 +175,6 @@ export default function RichTextField(props: RichTextFieldProps) {
               <div className={PAD} style={{ minHeight }}>
                 {!isEmptyRich(value) ? (
                   <RichText nodes={parseRich(value)} wordsOnly />
-                ) : placeholder ? (
-                  <p aria-hidden className="text-muted">
-                    {placeholder}
-                  </p>
                 ) : null}
               </div>
             </div>
@@ -195,7 +186,6 @@ export default function RichTextField(props: RichTextFieldProps) {
               ariaLabel={wiring.ariaLabel}
               describedBy={wiring.describedBy}
               invalid={!!error}
-              placeholder={placeholder}
               focusRequest={asked}
               focusFrom={focusFrom}
               value={value}

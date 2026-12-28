@@ -472,7 +472,7 @@ test("the summary is drafted from the notes, updates apply when accepted, and sa
   await expect(page.locator("#project-status")).toHaveValue("in-conversation");
   await expect(page.locator("#a-guests")).toHaveValue("150");
   // A follow-up to send the recap, tomorrow.
-  await expect(page.getByText(/: Send the recap, or the contract and invoice$/)).toBeVisible();
+  await expect(page.getByText(/^Status: .*: Send the recap, or the contract and invoice\.$/)).toBeVisible();
 });
 
 test("a different venue from the call goes on top of the inquiry's place, each keeping its own words", async ({

@@ -39,7 +39,6 @@ import {
 } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { ListItem, ListKeymap } from "@tiptap/extension-list";
-import { Placeholder } from "@tiptap/extensions";
 import { keydownHandler } from "@tiptap/pm/keymap";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import type { Node as PmNode, Slice } from "@tiptap/pm/model";
@@ -60,7 +59,6 @@ export type RichTextEditorProps = {
   ariaLabel?: string;
   describedBy?: string;
   invalid: boolean;
-  placeholder?: string;
   // A count: each new one focuses the text. focusFrom is the count when the
   // field mounted, so only asks made since then are answered.
   focusRequest: number;
@@ -152,32 +150,29 @@ const LinkEdges = Extension.create({
 // dialog lives in the component.
 const LINK_KEY = new PluginKey("linkDialogKey");
 
-function extensionsFor(placeholder: string | undefined) {
-  return [
-    StarterKit.configure({
-      heading: false,
-      code: false,
-      codeBlock: false,
-      horizontalRule: false,
-      strike: false,
-      listItem: false,
-      listKeymap: false,
-      link: {
-        openOnClick: false,
-        autolink: true,
-        linkOnPaste: true,
-        defaultProtocol: "https",
-        HTMLAttributes: { target: null, rel: null, class: null },
-        isAllowedUri: (url) => isSafeHref(url),
-        shouldAutoLink: (url) => TYPED_WEB.test(url),
-      },
-    }),
-    ListItemWithoutTab,
-    ListKeymapWithoutTab,
-    LinkEdges,
-    ...(placeholder ? [Placeholder.configure({ placeholder })] : []),
-  ];
-}
+const EXTENSIONS = [
+  StarterKit.configure({
+    heading: false,
+    code: false,
+    codeBlock: false,
+    horizontalRule: false,
+    strike: false,
+    listItem: false,
+    listKeymap: false,
+    link: {
+      openOnClick: false,
+      autolink: true,
+      linkOnPaste: true,
+      defaultProtocol: "https",
+      HTMLAttributes: { target: null, rel: null, class: null },
+      isAllowedUri: (url) => isSafeHref(url),
+      shouldAutoLink: (url) => TYPED_WEB.test(url),
+    },
+  }),
+  ListItemWithoutTab,
+  ListKeymapWithoutTab,
+  LinkEdges,
+];
 
 const TOGGLES: Partial<Record<FormatCommand, (chain: ChainedCommands) => ChainedCommands>> = {
   bold: (chain) => chain.toggleBold(),
@@ -273,7 +268,6 @@ export default function RichTextEditor({
   ariaLabel,
   describedBy,
   invalid,
-  placeholder,
   focusRequest,
   focusFrom,
   areaClass,
@@ -287,7 +281,6 @@ export default function RichTextEditor({
   const openLinkRef = useRef<() => void>(() => {});
   const [content] = useState(value);
 
-  const extensions = useMemo(() => extensionsFor(placeholder), [placeholder]);
   const editorProps = useMemo(() => {
     const attributes: Record<string, string> = {
       id,
@@ -300,14 +293,13 @@ export default function RichTextEditor({
     if (ariaLabel) attributes["aria-label"] = ariaLabel;
     if (describedBy) attributes["aria-describedby"] = describedBy;
     if (invalid) attributes["aria-invalid"] = "true";
-    if (placeholder) attributes["aria-placeholder"] = placeholder;
     return { attributes, transformPastedHTML: withoutLinkAttributes, handlePaste: pasteOverBlank };
-  }, [id, areaClass, minHeight, labelledBy, ariaLabel, describedBy, invalid, placeholder]);
+  }, [id, areaClass, minHeight, labelledBy, ariaLabel, describedBy, invalid]);
 
   const editor = useEditor({
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
-    extensions,
+    extensions: EXTENSIONS,
     content,
     editorProps,
     onUpdate: ({ editor: changed }) => {

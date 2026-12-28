@@ -896,7 +896,7 @@ test("a follow-up counted again shows its new day on the board, and is still cle
   await expect(task(`again-${stamp}`)).toContainText(`${note} (due today)`);
   await expect(task(`settled-${stamp}`)).toHaveCount(0);
   // Their lines read the same rule.
-  const line = (id: string) => page.locator(`li > a[href="/admin/projects/${id}"]`);
+  const line = (id: string) => page.locator(`li > a[href="/admin/projects/${id}"]`).filter({ hasText: /Wedding, / });
   await expect(line(again)).toContainText(`${note} (due today)`);
   await expect(line(settled)).toBeVisible();
   await expect(line(settled)).not.toContainText("Follow up");
