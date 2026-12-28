@@ -268,7 +268,7 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const p = await newProject(adminRequest, "Plan PDF");
   // The conversation so far: Julian's first email, then one under a new subject.
@@ -364,7 +364,7 @@ test("weddings: on a project that has answers the route draws only what it's sen
   keyless,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "Plan earlier answers");
   const who = { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" };
   const { answers } = completeQuestionnaire("weddings", p.id, { ...who, weddingParty: "The Millpond cousins" });
@@ -383,7 +383,7 @@ test("weddings: a booking's session's keyed form previews and downloads its plan
   page,
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const email = stampedAddress("plan booking");
   const wedding = await newProject(adminRequest, "Plan booking wedding", { eventDate: "2030-06-01", email });

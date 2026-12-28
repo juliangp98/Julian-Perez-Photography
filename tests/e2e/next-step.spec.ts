@@ -178,7 +178,7 @@ test("the page and the board find the same held email, and marking it handled on
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const p = await newProject(adminRequest, `Next held-${stamp}`);
   await patchProject(p.id, { status: "proposal-sent" });
@@ -293,7 +293,7 @@ test("the partner's held email is the couple's: the step's title and the board n
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const partner = stampedAddress("partner");
   const planner = stampedAddress("planner");
@@ -522,7 +522,7 @@ test("the page and the board read one conversation on both sessions of a booking
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const tag = `Next booking-${Date.now()}`;
   const wedding = await newProject(adminRequest, tag, { eventDate: "2027-06-12" });
   await patchProject(wedding.id, { status: "responded" });

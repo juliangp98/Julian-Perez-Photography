@@ -59,7 +59,7 @@ async function opens(button: Locator, shown: Locator) {
 }
 
 test.beforeEach(() => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
 });
 

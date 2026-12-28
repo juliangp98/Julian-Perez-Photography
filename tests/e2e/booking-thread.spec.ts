@@ -243,7 +243,7 @@ const sessionLine = (p: Session) => `Session: ${p.session}, in ${LABEL}.`;
 const linesOf = (call: FakeCall | undefined) => textOf(call).trimEnd().split("\n");
 
 test.describe("one conversation across a booking", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // Edge row: Compose on the wedding after the client wrote on the engagement.
   test("Compose on the wedding answers what the client wrote on the engagement, under the booking's subject, from the wedding's address and with its own Cc list", async ({

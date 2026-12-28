@@ -83,7 +83,7 @@ import {
 // `to`). The rest of the thread is in email-webhook.spec.ts, kept apart so
 // CI's shards, which split the suite by file, run the two side by side; the
 // helpers both use are in tests/e2e/support/thread.ts. Provider calls go to
-// the fakes; the store is the test project. Partners and Cc addresses are
+// the fakes; the store is the run's own. Partners and Cc addresses are
 // stamped per run (stampedAddress) and written onto a project with
 // seedPeople, so no notice goes to the client while a test sets up.
 
@@ -165,7 +165,7 @@ const notToLine = (address: string) =>
   new RegExp(`Not to ${escaped(address)}: it isn.t on the project now\\. Write to them in Compose\\.`);
 
 test.describe("the partner's and the Cc list's mail on reply+", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the partner's verified reply is theirs: received, shown to the couple, counted, and alerted in the couple's conversation with its files", async ({
     adminRequest,
@@ -789,7 +789,7 @@ test.describe("the partner's and the Cc list's mail on reply+", () => {
 });
 
 test.describe("Julian's answers by the people rule", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("an answer goes to the people it didn't reach: the client and the partner in To, the Cc list in Cc; one that reached both is filed", async ({
     adminRequest,
@@ -1098,7 +1098,7 @@ test.describe("Julian's answers by the people rule", () => {
 });
 
 test.describe("Release, to who is on the project now", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const NOBODY_LEFT = "Nobody it was held for is on the project at that address now. Write it in Compose.";
   // Every send the fake took that went to someone other than Julian (his
@@ -1341,7 +1341,7 @@ test.describe("Release, to who is on the project now", () => {
 });
 
 test.describe("delivery events on a send with several recipients", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // A project whose sends go To the client and the partner, Cc the planner.
   const couple = async (request: APIRequestContext, fakes: Pick<Fakes, "calls">) => {

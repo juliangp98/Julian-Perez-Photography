@@ -11,7 +11,7 @@ export const VENUE = "events@venue.test";
 export const PDF = { filename: "a.pdf", text: "%PDF-1.4 e2e a", contentType: "application/pdf" };
 
 // How long a check waits on Compose's "Sent to the client." line: the send
-// waits on the provider and on several writes to the shared test store,
+// waits on the provider and on several writes to the test store,
 // which on CI can take longer than expect's own 5 seconds.
 export const SEND_WAIT = { timeout: 30_000 };
 

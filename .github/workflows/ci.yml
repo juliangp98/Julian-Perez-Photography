@@ -12,11 +12,10 @@ concurrency:
 jobs:
   tested:
     # A merge gives main files a pull request's run has usually just passed.
-    # Testing the very same files again proves nothing, and it slows the small
-    # test store for the run after it. So a push first asks whether these exact
-    # files have passed (scripts/tested-files.mjs), and the two test jobs below
-    # are left out if they have. They run in full whenever main differs by a
-    # single byte, and whenever this job can't tell.
+    # Testing the very same files again proves nothing. So a push first asks
+    # whether these exact files have passed (scripts/tested-files.mjs), and the
+    # two test jobs below are left out if they have. They run in full whenever
+    # main differs by a single byte, and whenever this job can't tell.
     name: already tested
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
@@ -51,10 +50,11 @@ jobs:
 
   e2e:
     # The suite split five ways by spec file, each shard on its own runner with
-    # its own build, app and fake providers, and one worker inside it (see
-    # playwright.config.ts). The shards share the test Supabase project, so a
-    # spec that moves state every project shares keeps the tests that depend
-    # on that state in its own file (README, "Testing").
+    # its own build, app, fake providers and client store, and one worker inside
+    # it (see playwright.config.ts). The store is a database started on the
+    # runner in Docker (tests/e2e/support/store-server.mjs), so a run needs no
+    # secret, a fork's or Dependabot's pull request runs everything, and no run
+    # waits for another.
     name: e2e (${{ matrix.shard }}/5)
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}
@@ -62,51 +62,14 @@ jobs:
     # Five shards because runners cost nothing on this public repository. The
     # files are split by measured time (scripts/e2e-shards.mjs), 15 to 22
     # minutes of tests each after a 2- to 3-minute build; the margin covers a
-    # slow runner and a stalled store.
+    # slow runner.
     timeout-minutes: 35
-    # One run's five shards at a time on the test store. The store is a small
-    # Supabase project: most requests take under a tenth of a second, but when
-    # one run's five shards peak together some wait 5 to 20 seconds, for a few
-    # minutes. Two branches' runs at once (ten shards) kept it there. So each
-    # shard waits for the same shard of any other run, while a run's own five
-    # still run side by side, with a second try for a test the store's stall
-    # lands on (`retries` in playwright.config.ts). queue:
-    # max keeps every waiting run (up to 100) rather than cancelling all but
-    # the newest; the workflow's own group above still cancels a branch's
-    # superseded run, its waiting shards included.
-    concurrency:
-      group: e2e-test-store-shard-${{ matrix.shard }}
-      queue: max
     strategy:
       # Every shard runs to the end, so one failing still reports the others.
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5]
-    env:
-      # The test Supabase project's keys, set as repository secrets. A missing
-      # one stops the job where it picks its spec files, before the build
-      # (tests/e2e/support/store-keys.ts).
-      #
-      # A fork's or Dependabot's pull request never gets them, and those two
-      # alone run without the store: they run code nobody has read yet, and the
-      # service key can do anything in the store. GitHub itself withholds
-      # secrets only from a run the fork or Dependabot caused, and one started
-      # by updating Dependabot's branch by hand is the updater's. So who opened
-      # the pull request counts as much as who caused the run, and the keys are
-      # blanked under the same condition that sets the switch. A job's env can't
-      # read its own values, so the condition is written on each line.
-      TEST_SUPABASE_URL: ${{ !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') && secrets.TEST_SUPABASE_URL || '' }}
-      TEST_SUPABASE_SERVICE_ROLE_KEY: ${{ !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') && secrets.TEST_SUPABASE_SERVICE_ROLE_KEY || '' }}
-      E2E_WITHOUT_STORE: ${{ (github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') && '1' || '' }}
     steps:
-      # Said once, by the first shard: a warning on the run and a line on its
-      # summary page.
-      - name: Say what this run leaves out
-        if: env.E2E_WITHOUT_STORE == '1' && matrix.shard == 1
-        run: |
-          words="A pull request from a fork or Dependabot never gets the test store's keys, so this run skips every test that needs the store. The whole suite runs on main after the merge."
-          echo "::warning title=Run without the test store::$words"
-          echo "$words" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -138,9 +101,8 @@ jobs:
           path: test-results/
           retention-days: 7
       # A green shard's JSON report, which the timings are refreshed from
-      # (scripts/e2e-shards.mjs --update). A run without the store says nothing
-      # about how long the files take.
-      - if: success() && env.E2E_WITHOUT_STORE != '1'
+      # (scripts/e2e-shards.mjs --update).
+      - if: success()
         uses: actions/upload-artifact@v4
         with:
           name: e2e-timings-${{ matrix.shard }}
@@ -155,8 +117,7 @@ jobs:
     # weighs every page's scripts, the hub's and the portal's too, on the build it
     # makes (page-weight.spec.ts). Then, last and alone, what a publish and an
     # outage do to the pages. Studio is on or off for a whole build, so they have
-    # a build of their own. They use no database: the job is given no store keys,
-    # and waits for no other run.
+    # a build of their own. They use no database.
     name: public pages
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.passed != '1' }}
@@ -180,15 +141,14 @@ jobs:
 
   passed:
     # Leaves the name of the files that passed, for the push to main that
-    # follows the merge (`tested`, above). Only a run of the whole suite counts,
-    # so never one that went without the test store. Each result is named,
-    # since a job with a skipped one behind it counts as not successful.
+    # follows the merge (`tested`, above). Each result is named, since a job with
+    # a skipped one behind it counts as not successful. A fork's run leaves one
+    # too, which scripts/tested-files.mjs passes over.
     name: remember what passed
     needs: [check, e2e, public]
     if: >-
       ${{ !cancelled() && github.event_name == 'pull_request'
-      && needs.check.result == 'success' && needs.e2e.result == 'success' && needs.public.result == 'success'
-      && !(github.event.pull_request.head.repo.fork || github.event.pull_request.user.login == 'dependabot[bot]' || github.actor == 'dependabot[bot]') }}
+      && needs.check.result == 'success' && needs.e2e.result == 'success' && needs.public.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

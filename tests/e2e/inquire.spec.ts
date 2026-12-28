@@ -752,7 +752,7 @@ test.describe("the inquiry route's sends", () => {
     keyless,
     fakes,
   }) => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
     const p = await newProject(adminRequest, "Inquire link later", { serviceType: "newborn" });
     await patchProject(p.id, { inquiry_message: "Our first note to you." });
     const form = { email: p.email, message: "Could we move to May?", sendId: crypto.randomUUID(), project: p.id };
@@ -779,7 +779,7 @@ test.describe("the inquiry route's sends", () => {
 // archived or completed it starts a new one; a lost lead's project still
 // takes it, held until the owner confirms it when it came without the link.
 test.describe("a repeat inquiry", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // Each from its own address, so a rerun on a server still up stays under
   // the inquiry limit.
@@ -874,7 +874,7 @@ test.describe("a repeat inquiry", () => {
 // whoever sent it, and the client's confirmation goes off the thread. The same text sent again with the link, or while the
 // client is signed in, is received, and a held row with that text is promoted.
 test.describe("a repeat inquiry without the project's link", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const HELD =
     "This inquiry came without the project's link, so it's held for you only. If it's theirs, confirm it on the project's thread.";
@@ -1141,7 +1141,7 @@ test.describe("a repeat inquiry without the project's link", () => {
 // the link, or signed in, it fills what's empty as on any project. A service
 // the booking has no session of starts a project of its own, outside it.
 test.describe("an inquiry on a booking's session", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const HELD =
     "This inquiry came without the project's link, so it's held for you only. If it's theirs, confirm it on the project's thread.";
@@ -1301,7 +1301,7 @@ test.describe("an inquiry on a booking's session", () => {
 // What a new project and a bundle's id that isn't one get is in
 // bundle-pages.spec.ts.
 test.describe("an inquiry about a bundle, on a project the client has", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const ABOUT = "About the Maternity + Newborn bundle.";
   const FIRST = "Our first note to you.";
@@ -1461,7 +1461,7 @@ test.describe("an inquiry about a bundle, on a project the client has", () => {
 // that email and service, never on a completed one, and fills it, since it
 // has no answers yet.
 test("a questionnaire without a project link goes to the open project, not last year's", async ({ keyless }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const email = `e2e-repeat-q-${Date.now()}@example.com`;
   const ip = () => ({ "x-forwarded-for": `10.254.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}` });
   await keyless.post("/api/inquire", {
@@ -1510,7 +1510,7 @@ test("a questionnaire without a project link goes to the open project, not last 
 // the sender is the client or the partner on, so the partner's inquiry lands
 // on the couple's project, read from their side the same way.
 test.describe("the partner's inquiry", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // Each from its own address, so a rerun on a server still up stays under
   // the inquiry limit.

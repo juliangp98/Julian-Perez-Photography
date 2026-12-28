@@ -2,20 +2,19 @@ import { createHash } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { SETTINGS_PREFIX } from "./settings-prefix";
-import { storeKeys } from "./store-keys";
+import { STORE_KEY, STORE_URL } from "./own-store";
 import type { SavedThreadSummary, ThreadSummaryResult } from "../../../src/lib/ai/thread-summary";
 import { shiftDay, studioToday } from "../../../src/lib/field-format";
 import { parseRich, textOf } from "../../../src/lib/rich-text";
 
-// Direct access to the test store (the separate Supabase project in .env.test),
-// for the suite's reset, for putting a project or its thread into a state the
+// Direct access to the test store (the run's own database, store-server.mjs),
+// for the suite's setup, for putting a project or its thread into a state the
 // site's own routes can't reach in a line or two (a saved questionnaire, an
 // alert whose saved id was lost), and for reading back the rows the site
-// wrote. Returns null when the test store isn't configured.
+// wrote. Returns null when the run has no store.
 export function testStore(): SupabaseClient | null {
-  if (storeKeys(process.env) !== "ready") return null;
-  const { TEST_SUPABASE_URL: url = "", TEST_SUPABASE_SERVICE_ROLE_KEY: key = "" } = process.env;
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  if (process.env.E2E_STORE !== "1") return null;
+  return createClient(STORE_URL, STORE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
 // Set columns on one project row directly, any column by its name
@@ -24,7 +23,7 @@ export function testStore(): SupabaseClient | null {
 // own rows and its sessions' membership go through support/bookings.ts.
 export async function patchProject(id: string, columns: Record<string, unknown>) {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db.from("client_records").update(columns).eq("id", id);
   if (error) throw new Error(`Patching the test project failed: ${error.message}`);
 }
@@ -43,7 +42,7 @@ export async function seedPlan(id: string, plan: { html: string | null; text?: s
 // Read columns of one project row directly.
 export async function readProject(id: string, columns: string): Promise<Record<string, unknown>> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db.from("client_records").select(columns).eq("id", id).single();
   if (error) throw new Error(`Reading the test project failed: ${error.message}`);
   return data as unknown as Record<string, unknown>;
@@ -146,7 +145,7 @@ export async function newProject(request: APIRequestContext, tag: string, opts: 
 // under this run's prefix, as the site stores them.
 export async function readSetting(key: string): Promise<unknown> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db.from("app_settings").select("value").eq("key", SETTINGS_PREFIX + key).maybeSingle();
   if (error) throw new Error(`Reading the test setting failed: ${error.message}`);
   return data?.value ?? null;
@@ -154,7 +153,7 @@ export async function readSetting(key: string): Promise<unknown> {
 
 export async function putSetting(key: string, value: unknown) {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db
     .from("app_settings")
     .upsert({ key: SETTINGS_PREFIX + key, value, updated_at: new Date().toISOString() });
@@ -163,7 +162,7 @@ export async function putSetting(key: string, value: unknown) {
 
 export async function clearSetting(key: string) {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db.from("app_settings").delete().eq("key", SETTINGS_PREFIX + key);
   if (error) throw new Error(`Clearing the test setting failed: ${error.message}`);
 }
@@ -209,7 +208,7 @@ export async function addMessage(
   },
 ): Promise<string> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   let fromAddr = message.fromAddr;
   if (!fromAddr && message.direction === "in") {
     const { data } = await db.from("client_records").select("email").eq("id", projectId).single();
@@ -267,7 +266,7 @@ export async function seededSummary(
   opts: SummarySeed = {},
 ): Promise<SavedThreadSummary> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const rows: { id: string; sent_at: string }[] = [];
   if (!opts.ids || opts.ids.length) {
     const read = db.from("client_messages").select("id, sent_at");
@@ -307,7 +306,7 @@ export async function seededSummary(
 // every test unless it turns `summaryAutoRun` on (fixtures.ts).
 export async function seedSummary(projectId: string, opts: SummarySeed = {}): Promise<void> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db.rpc("save_ai_result", {
     p_id: projectId,
     p_kind: "thread-summary",
@@ -319,7 +318,7 @@ export async function seedSummary(projectId: string, opts: SummarySeed = {}): Pr
 // Read columns of one message row directly, by its id.
 export async function readMessage(id: string, columns = "*"): Promise<Record<string, unknown> | null> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db.from("client_messages").select(columns).eq("id", id).maybeSingle();
   if (error) throw new Error(`Reading the test message failed: ${error.message}`);
   return (data as unknown as Record<string, unknown> | null) ?? null;
@@ -329,7 +328,7 @@ export async function readMessage(id: string, columns = "*"): Promise<Record<str
 // relay-, release-, a Compose key), or null when no row holds it.
 export async function readMessageByKey(key: string, columns = "*"): Promise<Record<string, unknown> | null> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db.from("client_messages").select(columns).eq("idempotency_key", key).maybeSingle();
   if (error) throw new Error(`Reading the test message by key failed: ${error.message}`);
   return (data as unknown as Record<string, unknown> | null) ?? null;
@@ -338,7 +337,7 @@ export async function readMessageByKey(key: string, columns = "*"): Promise<Reco
 // Read columns of every message on a project's thread, oldest first.
 export async function readMessages(projectId: string, columns = "*"): Promise<Record<string, unknown>[]> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db
     .from("client_messages")
     .select(columns)
@@ -352,7 +351,7 @@ export async function readMessages(projectId: string, columns = "*"): Promise<Re
 // saved id (owner_resend_id) to stand for a save that failed.
 export async function patchMessage(id: string, columns: Record<string, unknown>) {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db.from("client_messages").update(columns).eq("id", id);
   if (error) throw new Error(`Patching the test message failed: ${error.message}`);
 }
@@ -367,7 +366,7 @@ export async function clearOwnerResendId(id: string) {
 // had never been recorded.
 export async function deleteMessageByKey(key: string) {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db.from("client_messages").delete().eq("idempotency_key", key);
   if (error) throw new Error(`Deleting the test message failed: ${error.message}`);
 }

@@ -152,7 +152,7 @@ const LINKED_PLAN = '<p>Getting ready at <a href="https://inn.example.com/">the 
 const LINKED_PLAN_WORDS = "Getting ready at the inn, then the garden.";
 
 test.describe("with the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // ── The helpers ──
 

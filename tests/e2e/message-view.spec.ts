@@ -236,7 +236,7 @@ test("the owner's view marks his filed mail that missed the client, names who it
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "Filed view");
   const at = (n: number) => new Date(Date.now() - (10 - n) * 60_000).toISOString();
   await addMessage(p.id, { direction: "out", subject: "Your wedding inquiry", body: "OPENING-NOTE from the site.", sentAt: at(1) });
@@ -325,7 +325,7 @@ test("each row's To and Cc line: the studio reads You to the owner and Julian to
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const p = await newProject(request, "Recipient line", { partner: { email: partner, name: "Sam Lane" } });
   const impostor = stampedAddress("impostor", "evil.test");
@@ -386,7 +386,7 @@ test("the couple's own rows read You for whoever of them is reading, and the oth
   adminPage,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const p = await newProject(request, "Couple names", { partner: { email: partner, name: "Sam Lane" } });
   await addMessage(p.id, { direction: "in", body: "FROM-CLIENT Can we start at four?", sentAt: minute(1) });
@@ -431,7 +431,7 @@ test("a Cc person's mail shows to the couple only when one of them was on it, is
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const p = await newProject(request, "Cc mail", { cc: [planner] });
   await addMessage(p.id, {
@@ -471,7 +471,7 @@ test("an emailed inquiry's own email reads as the client's on the thread, in Vie
   adminPage,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const x = await seedEmailInquiry(request, "Founding view", {
     text: "FOUNDING-ROW Are you free June 6, 2027 for our wedding? We'd love to see pricing.",
   });
@@ -506,7 +506,7 @@ test("a held message's confirm button names who sent it, and of the held mail on
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const planner = stampedAddress("planner");
   const p = await newProject(request, "Held names", { partner: { email: partner, name: "Sam Lane" }, cc: [planner] });
@@ -551,7 +551,7 @@ test("Release names the people it reaches, and under it anyone it was held for w
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const planner = stampedAddress("planner");
   const p = await newProject(request, "Release names", {
@@ -594,7 +594,7 @@ test("the partner's mail, portal posts and inquiries count as the couple's until
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const venue = stampedAddress("venue");
   const p = await newProject(request, "Partner posts", { partner: { email: partner, name: "Sam Lane" } });
@@ -666,7 +666,7 @@ test("a client's portal posts from an address they've since changed are read by 
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "Moved address");
   await addMessage(p.id, {
     direction: "in",
@@ -697,7 +697,7 @@ test("Julian's mail filed from Gmail counts as him writing, and shows to the cli
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const venue = stampedAddress("venue");
   const p = await newProject(request, "Filed to partner", { partner: { email: partner, name: "Sam Lane" } });
@@ -750,7 +750,7 @@ test("Julian's mail from Gmail as julian@ reads as Sent from Gmail with one Sent
   adminPage,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const venue = stampedAddress("venue");
   const p = await newProject(request, "Gmail send");
   await addMessage(p.id, { direction: "in", body: "CLIENT-ASKS When is load-in?", sentAt: minute(1) });
@@ -798,7 +798,7 @@ test("on the thread, a new row's site link reads its words alone, any other link
   adminPage,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "Named links");
   const portal = `${SITE_URL}/portal/projects/${p.id}`;
   await addMessage(p.id, {
@@ -869,7 +869,7 @@ test("on the thread, an email link whose words are another address shows that ad
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "Mail links");
   await addMessage(p.id, {
     direction: "in",
@@ -900,7 +900,7 @@ test("on the thread, a row kept as text reads a site link by its label and any o
   adminPage,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "Text links");
   const portal = `${SITE_URL}/portal/projects/${p.id}`;
   const form = `${SITE_URL}/questionnaire/weddings?project=${p.id}&key=an-older-key`;
@@ -957,7 +957,7 @@ test("on the thread, a row with stored HTML is drawn from it with its formatting
   adminPage,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "Stored HTML");
   await addMessage(p.id, {
     direction: "out",
@@ -1033,7 +1033,7 @@ test("a gmail row and a held row drawn from their HTML stay the owner's: neither
   adminPage,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const venue = stampedAddress("venue");
   const p = await newProject(request, "Owner HTML");
   await addMessage(p.id, { direction: "in", body: "CLIENT-ASKS When is load-in?", sentAt: minute(1) });

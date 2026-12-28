@@ -811,7 +811,7 @@ test("the booking route's money actions: signed out it's 401, and malformed it's
 });
 
 test.describe("the booking route on a booking's contract and payments", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a booking id that isn't one, and one no booking has, answer 404 to every action", async ({ adminRequest }) => {
     for (const bookingId of ["not-a-booking", randomUUID()]) {
@@ -1202,7 +1202,7 @@ function confirming(page: Page): Promise<string> {
 }
 
 test.describe("the panel's contract and payments", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("with a contract, a retainer and two named payments, no two buttons share a name", async ({ adminRequest, adminPage: page }) => {
     const b = await engagementAndWedding(adminRequest, "money names", {

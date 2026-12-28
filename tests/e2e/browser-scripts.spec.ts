@@ -68,7 +68,7 @@ test("the questionnaire's scripts hold no email template, and none of the forms"
 });
 
 test.describe("the portal", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the scripts of the dashboard, a project, a booking and a project's questionnaire hold no email template", async ({
     adminRequest,

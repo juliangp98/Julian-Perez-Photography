@@ -34,7 +34,7 @@ test.describe("signed in", () => {
   test("a picture of every page of the hub and the portal", async ({ adminRequest, adminPage: page, portalPage }) => {
     // Skipping here would leave a set with no hub or portal in it that says it
     // was taken.
-    expect(hasTestStore, "the hub's and portal's pictures need the test store's keys in .env.test").toBe(true);
+    expect(hasTestStore, "the hub's and portal's pictures need the suite's own store (support/own-store.ts)").toBe(true);
     test.setTimeout(20 * 60_000);
 
     // Days nobody else in the test store is likely to have, over a year out:

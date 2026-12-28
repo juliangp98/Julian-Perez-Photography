@@ -57,7 +57,7 @@ test.describe("with the writing field's editor mounted", () => {
   });
 
   test.describe("with the test store", () => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
     test("a11y: Compose open has no violations, and its Email body is a named textbox", async ({
       adminRequest,

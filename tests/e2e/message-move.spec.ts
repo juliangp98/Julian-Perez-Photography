@@ -42,8 +42,8 @@ import { mailHash, mailKey } from "../../src/lib/email/inbound";
 
 const ROUTE = "/api/admin/messages/move";
 
-// Stamped into the names a Move list shows, so another run's projects in the
-// shared store never read the same.
+// Stamped into the names a Move list shows, so no other project in the store
+// reads the same.
 const RUN = Date.now().toString(36);
 
 const move = (request: APIRequestContext, data: unknown) => request.post(ROUTE, { data });
@@ -104,8 +104,7 @@ async function projectsFor(email: string) {
 
 // The projects that took a message beginning with `mark` as their inquiry.
 // A check that nothing started reads this rather than a count of the day's
-// email inquiries, which other specs running at the same time against the
-// shared store change.
+// email inquiries, which other specs change.
 async function inquiriesMarked(mark: string): Promise<string[]> {
   const { data, error } = await testStore()!.from("client_records").select("id").like("inquiry_message", `${mark}%`);
   if (error) throw new Error(error.message);
@@ -163,7 +162,7 @@ test("a body that isn't a project, a message and a target answers 400", async ({
 });
 
 test.describe("with the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // Every address a New project may start a project for, cleared after the
   // test like the email-born projects of email-direct.spec.ts.

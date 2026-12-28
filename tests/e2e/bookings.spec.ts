@@ -84,8 +84,7 @@ import { todayRows } from "../../src/lib/today";
 //   anniversary a review request clears on the booking's other sessions, and
 //   the email for a booking's sessions alone;
 // - the client's email changed in Details, which changes on every session.
-// The test store is shared by every CI shard, every local run and other
-// branches: each test makes its own projects on its own addresses and asserts
+// The spec files of a run share its store, one after another: each test makes its own projects on its own addresses and asserts
 // on its own rows, every backfill call is given the test's own group ids, and
 // a group seeded for anything but the backfill's own tests has different
 // people on it, so no backfill makes a booking of it.
@@ -1542,7 +1541,7 @@ const sends = async (fakes: Pick<Fakes, "calls">) =>
   (await fakes.calls("resend")).filter((c) => c.method === "POST" && c.path === "/emails").length;
 
 test.describe("the booking functions and the backfill on the store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the pair reads the same in SQL as in the code", async () => {
     for (const [email, partner] of [
@@ -2063,7 +2062,7 @@ test.describe("the owner's booking route", () => {
   });
 
   test.describe("on the store", () => {
-    test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+    test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
     test("each action, well formed, answers 200 and does what it says, with its note on the sessions it touched", async ({
       adminRequest,
@@ -2260,7 +2259,7 @@ test.describe("the owner's booking route", () => {
 });
 
 test.describe("adding a session", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("on a booked wedding not yet a booking, the form starts at Contract signed as covered, and the session it adds starts there covered", async ({
     adminRequest,
@@ -2558,7 +2557,7 @@ test.describe("adding a session", () => {
 });
 
 test.describe("the people on a booking, in Details", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the client's email changed on one session changes on every session, by address, swapped roles included, after a confirm naming the booking, and emails no one", async ({
     adminRequest,
@@ -2681,7 +2680,7 @@ test.describe("the people on a booking, in Details", () => {
 });
 
 test.describe("the project page and the board", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a booking session's header names the booking and lists its sessions in order, its own marked current, keeping the tab; a one-off shows neither", async ({
     adminRequest,
@@ -2876,7 +2875,7 @@ test.describe("the project page and the board", () => {
 });
 
 test.describe("next steps and the checklist on a booking's sessions", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a session added after the booking welcome went out asks for its own short email, which, noted as sent or sent, moves nothing and lets the step go on", async ({
     adminRequest,
@@ -2962,7 +2961,7 @@ test.describe("next steps and the checklist on a booking's sessions", () => {
 });
 
 test.describe("a booking's own contract and retainer on the project pages", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const link = (path: string) => `https://links.example.com/${path}`;
   // The retainer as the booking stores it, due a month out.
@@ -3127,7 +3126,7 @@ test.describe("a booking's own contract and retainer on the project pages", () =
 });
 
 test.describe("a review request's anniversary on a booking", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const ANNIVERSARY = "Anniversary email";
   const clearedNote = (name: string) => `Anniversary email cleared. The booking's is on ${name}.`;
@@ -3268,7 +3267,7 @@ test.describe("a review request's anniversary on a booking", () => {
 });
 
 test.describe("the email for a booking's sessions alone", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("next-session is offered only on a booking's session, and refused on a one-off whether sent or noted as sent", async ({
     adminRequest,

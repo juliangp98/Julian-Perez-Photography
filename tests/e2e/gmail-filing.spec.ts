@@ -94,7 +94,7 @@ const deliveryAlerts = (calls: FakeCall[]) =>
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 test.describe("Julian's mail from Gmail", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a send To the client is one gmail row, only his, with its text and cleaned HTML and no quote", async ({
     adminRequest,

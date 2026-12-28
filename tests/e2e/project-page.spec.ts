@@ -964,7 +964,7 @@ test("the header shows the facts, the stage and the next step, which opens Compo
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "header", { eventDate: "2027-06-12" });
   await patchProject(p.id, {
     guest_count: 120,
@@ -1013,7 +1013,7 @@ test("tabs: each shows its part, and a Compose link with no tab opens Messages",
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "tabs");
   const active = () => page.getByRole("navigation", { name: "Project" }).locator('[aria-current="page"]');
 
@@ -1057,7 +1057,7 @@ test("the header says who else is on the date on every tab, each a link, with th
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const day = freeDay();
   const p = await newProject(adminRequest, "taken day", { eventDate: day });
   const other = await newProject(adminRequest, "taken day other", { eventDate: day });
@@ -1108,7 +1108,7 @@ test("a proposal is optional on the page: the Quote card names its link only whe
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "optional");
   await patchProject(p.id, { status: "in-conversation" });
   await page.goto(p.page);
@@ -1140,7 +1140,7 @@ test("status: a pick waits for Save, then moves the tracker; closing asks first 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "status");
   await page.goto(p.page);
 
@@ -1195,7 +1195,7 @@ test("follow-up: set, moved and cleared from the header, and a stale change is r
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "follow");
   const week = shiftDay(studioToday(), { days: 7 });
   await page.goto(p.page);
@@ -1239,7 +1239,7 @@ test("follow-up: one that's settled, or waiting on an answer, stays in the heade
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "settled");
   const today = studioToday();
   const passed = shiftDay(today, { days: -1 });
@@ -1302,7 +1302,7 @@ test("activity: a note is added and dated, after the notes kept before the log",
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "notes");
   const history = (await readProject(p.id, "status_history")).status_history as unknown[];
   await patchProject(p.id, {
@@ -1338,7 +1338,7 @@ test("activity: a note is added and dated, after the notes kept before the log",
 });
 
 test("a template sent from Compose is recorded, and its step clears", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "weekof");
   const shoot = shiftDay(studioToday(), { days: 3 });
   await patchProject(p.id, { status: "scheduled", event_date: shoot });
@@ -1363,7 +1363,7 @@ test("the session prep is the step from three weeks before the shoot, opens Comp
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const inDays = (days: number) => shiftDay(studioToday(), { days });
   const p = await newProject(adminRequest, "prep", { serviceType: "engagements-couples", eventDate: inDays(23) });
   await patchProject(p.id, { status: "scheduled" });
@@ -1389,7 +1389,7 @@ test("compose: an unsent email survives a tab change and a hand-off elsewhere, a
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "draft");
   const tabs = page.getByRole("navigation", { name: "Project" });
   const template = page.getByRole("combobox", { name: "Email template" });
@@ -1439,7 +1439,7 @@ test("the inquiry reply opens with what they wrote and its assessment above Comp
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "inquiry");
   await patchProject(p.id, {
     inquiry_message: "We're planning a fall wedding at a vineyard.",
@@ -1473,7 +1473,7 @@ test("overview: a checklist toward the shoot, then toward delivery, and a closed
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "overview");
   const doc = (id: string, type: string, more: Record<string, string> = {}) => ({
     id,
@@ -1527,7 +1527,7 @@ test("overview: toward delivery, the gallery and the full film are each ticked w
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "overview films", { serviceType: "wedding-films" });
   const ticks = page.getByRole("heading", { name: "Toward delivery" }).locator("xpath=..").getByRole("listitem");
   // The ticks above the invoices and the review, with these links on.
@@ -1580,7 +1580,7 @@ test("overview: where their answers name another date or package than the projec
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const day = freeDay();
   const wrote = shiftDay(day, { days: 2 });
   const p = await newProject(adminRequest, "apart", { eventDate: day });
@@ -1656,7 +1656,7 @@ test("held answers: a panel above the project's own answers, Discard and Accept 
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "held answers");
   const heldPdf = uniqueFile("client-plans/", "wedding-day-plan.pdf");
   const heldPhoto = uniqueFile("questionnaires/weddings/", "held.png");
@@ -1796,7 +1796,7 @@ test("held answers: the panel lists each of the project's own details an Accept 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const day = freeDay();
   const wrote = shiftDay(day, { days: 2 });
   const p = await newProject(adminRequest, "held changes", { eventDate: day });
@@ -1848,7 +1848,7 @@ test("Already sent moves the project on as the email would, and Mark handled set
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "already");
   await patchProject(p.id, {
     status: "in-conversation",
@@ -1910,7 +1910,7 @@ test("Already sent on a date someone else has moves the project on with its foll
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const day = freeDay();
   const other = await newProject(adminRequest, "quoted day other", { eventDate: day });
   await patchProject(other.id, { status: "booked" });
@@ -1938,7 +1938,7 @@ test("Already sent on a date someone else has moves the project on with its foll
 });
 
 test("a proposal follow-up after the hold ran out settles Today's row about it", async ({ adminRequest }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "holdrow");
   const ended = shiftDay(studioToday(), { days: -2 });
   await patchProject(p.id, { status: "proposal-sent", hold_until: ended });
@@ -1953,7 +1953,7 @@ test("compose: a template picked brings back its unsent email, and sending anoth
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "keep");
   const tabs = page.getByRole("navigation", { name: "Project" });
   const template = page.getByRole("combobox", { name: "Email template" });
@@ -2001,7 +2001,7 @@ test("compose: a template picked brings back its unsent email, and sending anoth
 });
 
 test("an email the client marked as spam still counts as sent", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "spam");
   await patchProject(p.id, { status: "scheduled", event_date: shiftDay(studioToday(), { days: 3 }) });
   const res = await adminRequest.post("/api/admin/send-email", {
@@ -2026,7 +2026,7 @@ test("compose: with no template, a plain email is written and sent, and moves no
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "plain");
   await page.goto(`${p.page}?tab=messages`);
   await openComposeBar(page);
@@ -2044,7 +2044,7 @@ test("compose: the questionnaire reminder says when there's nothing to remind th
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "reminder");
   const warnings = page.getByRole("list", { name: "Before you send" });
   const template = page.getByRole("combobox", { name: "Email template" });
@@ -2075,7 +2075,7 @@ test("status: moving a closed project to another closed status asks before clear
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "closed");
   await patchProject(p.id, {
     status: "lost",
@@ -2110,7 +2110,7 @@ test("compose: on a conversation a template goes under its subject, and New subj
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "new subject");
   const first = await adminRequest.post("/api/admin/send-email", {
     data: { projectId: p.id, subject: "Your wedding inquiry", body: "Hi,\n\nThanks for writing.\n\nJulian" },
@@ -2166,7 +2166,7 @@ test("a held email from the client is the next step, Mark handled settles it, an
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "held");
   const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const opening = await addMessage(p.id, {
@@ -2369,7 +2369,7 @@ test("compose: a surprise proposal's own outfit tip leaves the session prep emai
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "surprise tips", { serviceType: "engagements-couples" });
   await patchProject(p.id, { package: "Surprise Proposal" });
   const anyCouple = outfitLine("engagements-couples")!;
@@ -2389,7 +2389,7 @@ test("compose: To names the couple, Cc starts from the project's list, and each 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const saved = stampedAddress("planner");
   const p = await newProject(adminRequest, "cc chips", {
     partner: { email: stampedAddress("partner"), name: "Sam Lane" },
@@ -2448,7 +2448,7 @@ test("compose: a chip removed from the keyboard hands the focus to the next chip
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "chip focus");
   const c = composer(page);
   const first = stampedAddress("planner");
@@ -2474,7 +2474,7 @@ test("compose: a saved Cc taken off for one email goes without a Cc, and the pro
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const saved = stampedAddress("planner");
   const p = await newProject(adminRequest, "cc once", { cc: [saved] });
   const c = composer(page);
@@ -2500,7 +2500,7 @@ test("compose: Keep asks first, copies the address, saves it once the email has 
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "keep cc");
   const c = composer(page);
@@ -2562,7 +2562,7 @@ test("compose: Keep on two addresses asks once, naming both, and says the client
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const mother = stampedAddress("mother");
   const p = await newProject(adminRequest, "keep two");
@@ -2596,7 +2596,7 @@ test("compose: a kept address is saved even when the client's note about it is r
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   // The client's address is one the fake Resend refuses.
   const client = stampedAddress("client", "fail.test");
   const planner = stampedAddress("planner");
@@ -2656,7 +2656,7 @@ test("compose: a kept address the Cc list filled up against after the page was d
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const four = ["planner", "mother", "venue", "officiant"].map((tag) => stampedAddress(tag));
   const fifth = stampedAddress("florist");
   const added = stampedAddress("caterer");
@@ -2708,7 +2708,7 @@ test("compose: a kept address the Cc list filled up against after the page was d
 });
 
 test("compose: a second photographer can be copied but never kept", async ({ adminRequest, adminPage: page, fakes }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const second = stampedAddress("second");
   const p = await newProject(adminRequest, "photographer cc");
   const added = await adminRequest.post("/api/admin/collaborators", {
@@ -2741,7 +2741,7 @@ test("compose: a template with link tokens fills as named links, the map's words
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "named links");
   const call = siteSettingsFallback.calls.weddingTimelineCall.url;
   const c = composer(page);
@@ -2771,7 +2771,7 @@ test("compose: with anyone in Cc the questionnaire templates and the questionnai
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const saved = stampedAddress("planner");
   const p = await newProject(adminRequest, "unkeyed", { cc: [saved] });
   const c = composer(page);
@@ -2812,7 +2812,7 @@ test("compose: a Cc chip added, then removed: the questionnaire line and the lea
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "lead follows");
   const c = composer(page);
@@ -2856,7 +2856,7 @@ test("compose: with a Cc an edited questionnaire line ends '…helps me prepare:
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "edited line");
   const c = composer(page);
@@ -2889,7 +2889,7 @@ test("compose: a sentence of Julian's that opens like the unkeyed lead stays as 
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "own lead");
   const c = composer(page);
@@ -2937,7 +2937,7 @@ test("compose: the keyed lead on a line of its own above its link becomes 'Here 
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "lead apart");
   const c = composer(page);
@@ -2972,7 +2972,7 @@ test("compose: a kept email follows the project's Cc list as it changes, and goe
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const saved = stampedAddress("planner");
   const p = await newProject(adminRequest, "kept draft cc");
   const c = composer(page);
@@ -3024,7 +3024,7 @@ test("compose: changing the Cc after a refused send makes it a new email under a
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   // An address the fake Resend refuses.
   const refused = stampedAddress("vendor", "fail.test");
   const p = await newProject(adminRequest, "cc retry");
@@ -3058,7 +3058,7 @@ test("compose: ticking Keep after a send whose answer was lost sends it again un
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "keep retry");
   const c = composer(page);
@@ -3106,7 +3106,7 @@ test("details: the people card sits above second photographer access, its fields
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "people card", {
@@ -3157,7 +3157,7 @@ test("details: an add-on is picked from the service's list or written, needs a n
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "add-ons");
   await page.goto(`${p.page}?tab=details`);
   const card = page.getByRole("heading", { name: "Add-ons", level: 2 }).locator("xpath=..");
@@ -3233,7 +3233,7 @@ test("details: the add-on list has the prices the project began under, and says 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "earlier add-ons");
   const card = page.getByRole("heading", { name: "Add-ons", level: 2 }).locator("xpath=..");
   const list = card.getByLabel("Add-on", { exact: true });
@@ -3262,7 +3262,7 @@ test("details: saved without touching the plan, no plan field is sent and the ol
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "plan untouched");
   const plan = "PLAN-UNTOUCHED Arrive by two.\n\nThe order of the day is at https://links.example.com/order-of-day for the planner.";
   await seedPlan(p.id, { html: null, text: plan });
@@ -3291,7 +3291,7 @@ test("details: saved without touching the plan, no plan field is sent and the ol
 test("details: a plan whose text is over 10,000 characters is refused with 422 naming the limit, or the formatting message when only its HTML is over, and nothing is saved", async ({
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "plan too long");
   await seedPlan(p.id, { html: "<p>PLAN-KEPT Arrive by <strong>two</strong>.</p>" });
   const before = await readProject(p.id, "plan_summary, plan_summary_html, budget");
@@ -3311,7 +3311,7 @@ test("details: a plan whose text is over 10,000 characters is refused with 422 n
 test("details: a plan posted with a javascript:, data: or relative link is refused with 422 naming its words, and nothing is saved", async ({
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "plan bad link");
   await seedPlan(p.id, { html: '<p>PLAN-KEPT The timeline is <a href="https://links.example.com/timeline">here</a>.</p>' });
   const before = await readProject(p.id, "plan_summary, plan_summary_html, budget");
@@ -3362,7 +3362,7 @@ test("overview on a booking's session: the booking's contract covers one with no
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const b = await coveredBooking(adminRequest, "Covered");
   const item = (label: string) => checklistItem(page, label);
   const covered = `Covered by ${b.label}`;
@@ -3393,7 +3393,7 @@ test("overview on a booking's session: not covered while the only covering sessi
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const b = await coveredBooking(adminRequest, "Uncovered");
   const item = (label: string) => checklistItem(page, label);
   const expectOwn = async (url: string) => {
@@ -3424,7 +3424,7 @@ test("overview on a booking's session: the review row waits on the booking's las
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const wedding = await newProject(adminRequest, "Review wedding");
   const engagement = await newProject(adminRequest, "Review engagement", {
     email: wedding.email,
@@ -3458,7 +3458,7 @@ test("held answers on a booking's session: 'Answers for' lists the holder first,
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const holder = await newProject(adminRequest, "Held holder");
   const target = await newProject(adminRequest, "Held target", { email: holder.email });
   const stamp = Date.now();
@@ -3556,7 +3556,7 @@ test("held answers on a booking's session of another service: 'Answers for' pres
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const engagement = await newProject(adminRequest, "Held other engagement", { serviceType: "engagements-couples" });
   const wedding = await newProject(adminRequest, "Held other wedding", { email: engagement.email });
   const stamp = Date.now();
@@ -3580,7 +3580,7 @@ test("held answers on a booking's session: the list of what an Accept changes is
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const day = freeDay();
   const later = shiftDay(day, { days: 30 });
   const holder = await newProject(adminRequest, "Held list holder", { eventDate: day });
@@ -3615,7 +3615,7 @@ test("a booking welcome noted as sent moves the other sessions at Booked and say
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const b = await engagementAndWedding(adminRequest, "page welcome", {
     label: `E2E Page welcome ${Date.now()}`,
     wedding: { status: "booked" },
@@ -3647,7 +3647,7 @@ test("compose: with two invoices open, each reminder link names its own, and one
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "two invoices");
   const due = { i1: shiftDay(studioToday(), { days: 3 }), i2: shiftDay(studioToday(), { days: 6 }) };
   const url = { i1: "https://links.example.com/first", i2: "https://links.example.com/second" };

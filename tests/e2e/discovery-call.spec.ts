@@ -117,7 +117,7 @@ test("the Call tab shows the guide for each kind of shoot, without the AI", asyn
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   for (const [service, heading] of [
     ["weddings", "Get to know the couple"],
     ["newborn", "Get to know the family"],
@@ -154,7 +154,7 @@ test("the Call tab lists a project's collections at the prices it began under, m
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "earlier prices");
   const silver = services.find((s) => s.slug === "weddings")!.packages.find((pkg) => pkg.name === "Silver")!;
   const mark = page.getByText("2026 price", { exact: true });
@@ -171,7 +171,7 @@ test("the Call tab lists a project's collections at the prices it began under, m
 });
 
 test("answers and notes autosave, and survive a reload", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "autosave");
   await callTab(page, p.id);
 
@@ -193,7 +193,7 @@ test("leaving the Call tab and coming back shows the latest notes, and keeps sav
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "back");
   await callTab(page, p.id);
   const saved = (text: string) =>
@@ -226,7 +226,7 @@ test("signed out in the middle of a call: the panel says so and keeps the notes,
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "signed out");
   await callTab(page, p.id);
   const notes = page.getByLabel("My notes");
@@ -263,7 +263,7 @@ test("signed out in the middle of a call: the panel says so and keeps the notes,
 test("a save typed against an older copy of the notes is refused, unless it's that copy's own", async ({
   adminRequest,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "stale");
   const laptop = "6f0c8a52-0d3e-4c1b-9a77-1f2e3d4c5b6a";
   const phone = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
@@ -299,7 +299,7 @@ test("a save typed against an older copy of the notes is refused, unless it's th
 });
 
 test("two saves landing together both keep what they wrote", async ({ adminRequest, adminPage: page }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "together");
   const save = (data: Record<string, unknown>) =>
     adminRequest.post("/api/admin/update", { data: { id: p.id, call: data } });
@@ -329,7 +329,7 @@ test("the guide fitted to the client is saved, and its questions take answers", 
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "tailor");
   await patchProject(p.id, {
     inquiry_message: "We're planning a garden wedding for about 150. Reach me at 703-555-0190.",
@@ -380,7 +380,7 @@ test("the guide's tailoring reads the partner's lines as theirs, and their newer
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("partner");
   const planner = stampedAddress("planner");
   const p = await newProject(adminRequest, "partner guide", { partner: { email: partner, name: "Sam Lane" }, cc: [planner] });
@@ -434,7 +434,7 @@ test("the summary is drafted from the notes, updates apply when accepted, and sa
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "summary");
   await adminRequest.post("/api/admin/update", {
     data: { id: p.id, call: { answers: { "event.guest-count": "About 150" }, notes: "Budget around $4k" } },
@@ -480,7 +480,7 @@ test("a different venue from the call goes on top of the inquiry's place, each k
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "summary venue");
   // A place as the inquiry form stores one.
   const asked = { label: "Venue / location", address: "The Lake House" };
@@ -508,7 +508,7 @@ test("a different venue from the call goes on top of the inquiry's place, each k
 });
 
 test("saving the summary again changes only the summary", async ({ adminRequest }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "resave");
   const summary = (background: string) => ({
     background,
@@ -542,7 +542,7 @@ test("Write the recap saves an edited summary, and Back shows it", async ({
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "recap-back");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Garden wedding, relaxed" } } });
   await callTab(page, p.id);
@@ -563,7 +563,7 @@ test("Write the recap saves an edited summary, and Back shows it", async ({
 });
 
 test("a recap left unsent opens afresh once the summary changes", async ({ adminRequest, adminPage: page, fakes }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "recap-fresh");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Garden wedding, relaxed" } } });
   await callTab(page, p.id);
@@ -594,7 +594,7 @@ test("a recap left unsent opens afresh once an update from the call is accepted"
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "recap-accept");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "About 150 guests" } } });
   await callTab(page, p.id);
@@ -631,7 +631,7 @@ test("the call guide reads the service's bundles beside its collections, and the
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const email = stampedAddress("bundle call");
   const p = await createProject(adminRequest, "bundle call", { serviceType: "maternity", email });
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Wants the maternity and newborn bundle" } } });
@@ -680,7 +680,7 @@ test("the call guide reads the service's bundles beside its collections, and the
 });
 
 test("Summarize says when the AI's answer couldn't be used", async ({ adminRequest, adminPage: page, fakes }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "garbled");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
   await callTab(page, p.id);
@@ -695,7 +695,7 @@ test("Summarize says when nothing came back from the notes, and what's written i
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "nothing back");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
   await callTab(page, p.id);
@@ -712,7 +712,7 @@ test("a part of the summary written while the draft was on its way keeps his wor
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "typed meanwhile");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
   await callTab(page, p.id);
@@ -734,7 +734,7 @@ test("a summary sent as lists, with parts left empty, still reads, and a long ca
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "listed");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
   await callTab(page, p.id);
@@ -771,7 +771,7 @@ test("a summary no model had room to begin says so, rather than that there's not
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "no-room");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
   await fakes.script({ cutOff: ["openai/gpt-oss-120b", "qwen/qwen3-32b", "llama-3.1-8b-instant", "qwen/qwen3.6-27b"] });
@@ -781,7 +781,7 @@ test("a summary no model had room to begin says so, rather than that there's not
 });
 
 test("a summary cut off partway says so", async ({ adminRequest, fakes }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "cut-off");
   await adminRequest.post("/api/admin/update", { data: { id: p.id, call: { notes: "Loves golden hour" } } });
   await fakes.script({ replies: ['{"background": "Met at a friend\'s wedding.", "event": "Garden wed'] });
@@ -795,7 +795,7 @@ test("Summarize with nothing typed says so, without asking the AI", async ({
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "empty");
   await callTab(page, p.id);
   await page.getByRole("button", { name: "Summarize the call" }).click();
@@ -807,7 +807,7 @@ test("the recap draft reads the summary's client parts and acts on the to-dos, n
   adminRequest,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(adminRequest, "recap");
   await adminRequest.post("/api/admin/update", {
     data: {
@@ -846,7 +846,7 @@ test("the header names a project already booked on the date, on every tab, and t
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const day = freeDay();
   const booked = await newProject(adminRequest, "booked");
   await patchProject(booked.id, { status: "contract-signed", event_date: day, project_name: "E2E Booked Wedding" });
@@ -934,7 +934,7 @@ test("the date check names another session of the booking as theirs, never as a 
   adminRequest,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const day = freeDay();
   const lead = await newProject(adminRequest, "booking lead");
   await patchProject(lead.id, { status: "in-conversation", event_date: day });
@@ -963,7 +963,7 @@ test("the date check names another session of the booking as theirs, never as a 
 });
 
 test("the owner's inquiry email links to the call guide", async ({ request, fakes }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const res = await request.post("/api/inquire", {
     data: {
       name: "E2E Call Prep",

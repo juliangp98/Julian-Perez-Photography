@@ -35,7 +35,7 @@ const PACKAGE_QUESTION = /Which package are you booked into/;
 const keyedForm = (id: string) => new RegExp(`/questionnaire/weddings\\?project=${id}&key=${key(id)}$`);
 
 test.describe("form links against the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the questionnaire link names the project and its key, and opens with the client's details", async ({
     adminRequest,

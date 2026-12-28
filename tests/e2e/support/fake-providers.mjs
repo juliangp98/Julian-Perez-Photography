@@ -150,8 +150,7 @@ function fresh() {
 }
 let state = fresh();
 // Ids carry this process's start time and a random tag: like a real
-// provider's, they're never reused, by a later run against the same test
-// store or by another CI shard's stand-in started in the same millisecond.
+// provider's, they're never reused.
 const RUN = `${Date.now().toString(36)}${randomBytes(3).toString("hex")}`;
 let seq = 0;
 
