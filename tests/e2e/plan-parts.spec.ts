@@ -1,35 +1,18 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { test, expect } from "@playwright/test";
 import { ANSWER_MAX } from "../../src/lib/answer-limit";
+import { after, badBreaks, drawAll, isFoot, upTo, type Answers, type CouplesPlan } from "./support/drawn-plans";
 import { MADE_UP } from "./support/made-up-plans";
-import type { DrawnPlan, Placed } from "./support/render-plan";
+import { NEVER_PRINTED, wedding } from "./support/made-up-shoots";
 
 // What the two planning PDFs share (src/lib/pdf/parts.tsx): the cover, how a
 // couple is named, how a time reads, a section and its lines, a tick box, the
-// foot of a page, and what runs on to another page. Each plan is drawn as a
-// PDF in a process of its own, without a browser or server, and read from its
-// pages as they were laid out. That one is made, emailed and downloaded is in
-// plan-pdf.spec.ts.
+// foot of a page, the page of what a couple told him, and what runs on to
+// another page. Each plan is drawn as a PDF in a process of its own, without a
+// browser or server, and read from its pages as they were laid out
+// (support/drawn-plans.ts). That one is made, emailed and downloaded is in
+// plan-pdf.spec.ts, and Julian's own shoot plan is in shoot-plan.spec.ts.
 
-type Plan = "weddings" | "wedding-films";
-type Answers = Record<string, string | string[]>;
-
-async function drawAll(plan: Plan, answers: Answers[]): Promise<DrawnPlan[]> {
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    ["--import", "tsx", "tests/e2e/support/render-plan.tsx", plan, JSON.stringify(answers)],
-    { timeout: 100_000, maxBuffer: 64 * 1024 * 1024 },
-  );
-  const plans = JSON.parse(stdout.trim().split("\n").at(-1)!) as DrawnPlan[];
-  // The fonts are in the file, so it's never a bare page.
-  for (const { size } of plans) expect(size).toBeGreaterThan(5000);
-  return plans;
-}
-const drawn = async (plan: Plan, answers: Answers) => (await drawAll(plan, [answers]))[0].pages;
-
-// The line after a label, or undefined when the label isn't on the page.
-const after = (page: string[], label: string) => (page.includes(label) ? page[page.indexOf(label) + 1] : undefined);
+const drawn = async (plan: CouplesPlan, answers: Answers) => (await drawAll(plan, [answers]))[0].pages;
 
 const COUPLE = { fullName: "Ada Vale", partnerFullName: "Ben Pike" };
 
@@ -66,7 +49,7 @@ test("a time reads on the clock in both plans, and words that aren't a time stay
     ...["Cocktail hour", "around five"],
     ...["Reception", "6pm"],
     ...["Sendoff", "12:15 AM"],
-    ...["Timeline", "Page 3 of 7"],
+    ...["Timeline", "Page 3 of 3"],
   ]);
   const [, films] = await drawn("wedding-films", { ...COUPLE, gettingReadyTime: "11:05", ceremonyStartTime: "4pm" });
   expect(after(films, "Getting ready start")).toBe("11:05 AM");
@@ -93,7 +76,8 @@ test("a plan without a time has no timeline page, and the foot of every page say
   expect(bare.map((page) => page[0])).not.toContain("Timeline");
   const day = await drawn("weddings", MADE_UP.weddings);
   const parts = [
-    "Couple & Style",
+    "What you told me",
+    "The Couple",
     "Timeline",
     "Venues & Logistics",
     "Details & Getting Ready",
@@ -102,10 +86,11 @@ test("a plan without a time has no timeline page, and the foot of every page say
     "Vendors & Coordination",
     "Notes",
   ];
-  expect(day.slice(1).map((page) => page.slice(-2))).toEqual(parts.map((part, i) => [part, `Page ${i + 2} of 9`]));
+  expect(day.slice(1).map((page) => page.slice(-2))).toEqual(parts.map((part, i) => [part, `Page ${i + 2} of 10`]));
   // The films plan runs on under one name, each page with its own number.
   const films = await drawn("wedding-films", MADE_UP["wedding-films"]);
-  expect(films.slice(1).map((page) => page.slice(-2))).toEqual([2, 3, 4].map((n) => ["Wedding Films", `Page ${n} of 4`]));
+  expect(films[1].slice(-2)).toEqual(["What you told me", "Page 2 of 5"]);
+  expect(films.slice(2).map((page) => page.slice(-2))).toEqual([3, 4, 5].map((n) => ["Wedding Films", `Page ${n} of 5`]));
   // The cover has no foot.
   for (const [cover] of [day, films]) expect(cover.join(" ")).not.toMatch(/Page \d/);
 });
@@ -120,48 +105,107 @@ test("the plans keep to print sizes", async () => {
 });
 
 test("a section nobody answered leaves no title behind", async () => {
-  const films = (await drawn("wedding-films", { ...COUPLE, package: "Cinematic", musicLove: "A cello" })).flat();
-  expect(films).toContain("Music and tone");
+  const films = (await drawn("wedding-films", { ...COUPLE, package: "Cinematic", sharingIntent: "With family" })).flat();
+  expect(films).toContain("Sharing and delivery");
   for (const title of ["Ceremony", "Drone footage", "Reception structure", "Pre-wedding interview prep", "Vendor coordination"]) {
     expect(films).not.toContain(title);
   }
-  expect((await drawn("weddings", COUPLE)).flat()).not.toContain("Photography Style");
+  // Nor does a page: the names alone make a cover and the page they're on.
+  expect((await drawn("weddings", COUPLE)).map((page) => page[0])).toEqual(["Julian Perez Photography", "The Couple"]);
+});
+
+// ── What you told me ──
+
+const told = (page: string[]) => page.slice(0, -2);
+
+test("a couple's plan opens with what they want, in their words, and says none of it twice", async () => {
+  const day = await drawn("weddings", MADE_UP.weddings);
+  expect(told(day[1])).toEqual([
+    "What you told me",
+    "The feel",
+    ...["Style", "Candid / photojournalistic: captured as it happens"],
+    ...["Notes on it", "A few posed ones for our parents, then let the day run."],
+    ...["Mood", "Warm, easy, a little bit silly"],
+    "What matters most",
+    ...["Must-have photos", "The two of us with my grandmother, by the oak. The table my father built."],
+    ...["What's unique", "The cords for the handfasting, laid out before the ceremony."],
+    ...["Traditions", "A handfasting, led by Jordan's aunt, right after the vows."],
+    ...["Ceremony", "Processional, Vows, Ring exchange, First kiss, Recessional"],
+    ...["Reception", "Grand entrance, First dance, Toasts, Cake cutting, Open dancing"],
+  ]);
+  const films = await drawn("wedding-films", MADE_UP["wedding-films"]);
+  expect(told(films[1])).toEqual([
+    "What you told me",
+    "The feel",
+    ...["Mood", "Warm, easy, a little bit silly"],
+    ...["Songs you love", "Anything with a cello. The song from our first road trip."],
+    ...["Songs to avoid", "Nothing from the charts."],
+    "What matters most",
+    ...["What the film should say", "That our people got us here."],
+  ]);
+  for (const pages of [day, films]) {
+    const rest = pages.toSpliced(1, 1).flat();
+    for (const answer of told(pages[1]).filter((line) => line.length > 20)) expect(rest, answer).not.toContain(answer);
+    for (const gone of ["Photography Style", "Music and tone", "How they found me"]) expect(pages.flat()).not.toContain(gone);
+  }
+  // How they found him was for him, and it's on the project.
+  expect(day.flat().join("\n")).not.toContain(MADE_UP.weddings.referral as string);
+});
+
+test("what they left blank makes no page or heading: none of it, a Mini, and a film without interviews", async () => {
+  const [some] = await drawAll("weddings", [{ ...COUPLE, vibe: "Quiet" }]);
+  expect(told(some.pages[1])).toEqual(["What you told me", "The feel", "Mood", "Quiet"]);
+  for (const plan of ["weddings", "wedding-films"] as const) expect((await drawn(plan, COUPLE)).flat()).not.toContain("What you told me");
+
+  // A Mini has no reception, so its answers to one are left out with its page.
+  const [mini] = await drawAll("weddings", [
+    {
+      ...COUPLE,
+      package: "Mini",
+      venueName: "City Hall",
+      vibe: "Small",
+      ceremonyMoments: ["Vow reading"],
+      receptionMoments: ["Cake cutting & first bites"],
+      formalExit: "Yes",
+      elopementWitnesses: "4",
+    },
+  ]);
+  expect(badBreaks(mini)).toEqual([]);
+  expect(mini.pages.slice(1).map((page) => page.at(-2))).toEqual(["What you told me", "The Couple", "Venues & Logistics", "Notes"]);
+  expect(told(mini.pages[1]).slice(-2)).toEqual(["Ceremony", "Vow reading"]);
+
+  const [short] = await drawAll("wedding-films", [{ ...COUPLE, package: "Ceremony Film", filmMessage: "Our people.", ceremonyType: "Civil" }]);
+  expect(badBreaks(short)).toEqual([]);
+  expect(short.pages.flat().join("\n")).not.toMatch(/What you told me|Our people\./);
+});
+
+test("a couple's plan holds only what they wrote, whatever else their project holds", async () => {
+  // Everything on a project with a call behind it, handed over beside the
+  // answers: the call, his notes, its summary, the plan summary, the budget.
+  const { questionnaireSnapshot: _, ...rest } = wedding;
+  void _;
+  const project = Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, typeof value === "string" ? value : JSON.stringify(value)]));
+  const flat = { ...project, ...wedding.calls!.discovery!.answers, notes: wedding.calls!.discovery!.notes! };
+  for (const plan of ["weddings", "wedding-films"] as const) {
+    const [alone, beside] = await drawAll(plan, [MADE_UP[plan], { ...flat, ...MADE_UP[plan] }]);
+    expect(beside.pages, plan).toEqual(alone.pages);
+    const words = beside.pages.flat().join("\n");
+    for (const never of [...Object.values(NEVER_PRINTED), "walking shots", "divorced"]) expect(words, `${plan}: ${never}`).not.toContain(never);
+  }
 });
 
 // ── What runs on to another page ──
-
-// Where a page's words end: its height less the margin at its foot.
-const FOOT = 744;
-const isFoot = (t: Placed) => t.size === 9;
-
-// What's wrong with how a plan's pages break: words past the foot, a page with
-// nothing on it, or a title or a label with nothing under or beside it.
-function badBreaks({ placed }: DrawnPlan): string[] {
-  return placed.slice(1).flatMap((page, i) => {
-    const words = page.filter((t) => !isFoot(t));
-    const on = `page ${i + 2}`;
-    const read = words.filter((t) => t.size === 11);
-    const names = (t: Placed) =>
-      read.some((r) => (r.left > t.left && Math.abs(r.top - t.top) < 3) || (r.top > t.top && r.top - t.bottom < (t.size === 18 ? 60 : 20)));
-    return [
-      ...(words.length ? [] : [`${on} is empty`]),
-      ...words.filter((t) => t.bottom > FOOT + 1).map((t) => `${on}: "${t.text.slice(0, 40)}" goes past the foot`),
-      // The timeline's two column names stand over its rows.
-      ...words.filter((t) => t.size !== 11 && !["Event", "Time"].includes(t.text) && !names(t)).map((t) => `${on}: "${t.text}" stands alone`),
-    ];
-  });
-}
-
-const upTo = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
 
 test("wherever a page ends, no title or label is left alone at its foot", async () => {
   test.slow();
   // An answer a line longer each time moves everything after it down a line.
   const lines = (n: number) => upTo(n).map((i) => `Line ${i}`).join("\n");
-  const moved: [Plan, string][] = [
+  const moved: [CouplesPlan, string][] = [
     ["wedding-films", "culturalElements"],
     ["wedding-films", "speakers"],
     ["weddings", "stylePreferenceOther"],
+    ["weddings", "uniqueElements"],
+    ["wedding-films", "musicLove"],
     ["weddings", "timelineNotes"],
     ["weddings", "mustTakePhotos"],
     ["weddings", "familyPortraitNotes"],
@@ -226,7 +270,7 @@ test("an answer of 5,000 letters runs on, with every word of it on a page", asyn
   expect(answer).toHaveLength(ANSWER_MAX);
   // Its letters, however its lines broke.
   const letters = (text: string) => text.replace(/[\s-]/g, "");
-  const cases: [Plan, string][] = [
+  const cases: [CouplesPlan, string][] = [
     ["weddings", "mustTakePhotos"],
     ["weddings", "timelineNotes"],
     ["weddings", "ceremonyStartTime"],

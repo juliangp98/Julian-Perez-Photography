@@ -1,6 +1,6 @@
 // What the plan PDFs share: the fonts, the colors, the styles of a page, its
-// cover and its foot, a section, a labelled line and a tick box, what may run
-// on to another page, and how an answer is read. Importing this registers the
+// cover and its foot, a couple's "What you told me", a section, a labelled line
+// and a tick box, what may run on to another page, and how an answer is read. Importing this registers the
 // fonts, so it stays with the documents, out of anything the browser or a page
 // loads (render.tsx loads a document on first use). A plan's own pieces (a
 // table, a note) stay in its document.
@@ -8,7 +8,7 @@
 // The plans are read on paper, so their sizes are print sizes, in points: 11
 // for what's read, 10 for a label, 9 at the foot of a page and nothing under.
 
-import { Font, Path, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
+import { Font, Page, Path, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import path from "path";
 import { Children, isValidElement, type ReactNode } from "react";
 
@@ -34,6 +34,7 @@ Font.register({
 export const ACCENT = "#8a6e4b";
 export const FOREGROUND = "#0e0e0e";
 export const MUTED = "#6b6b6b";
+export const BORDER = "#e7e4dd";
 
 const READING = 11;
 const LABEL = 10;
@@ -220,10 +221,12 @@ export function Cover({ title, lines, note }: { title: string; lines: string[]; 
   );
 }
 
-export function SectionHeader({ title }: { title: string }) {
+// `over` is the height of a heading that stands between the title and what it's
+// over, which has to come along to the next page with it.
+export function SectionHeader({ title, over = 0 }: { title: string; over?: number }) {
   return (
     <>
-      <Room points={ROOM.title} />
+      <Room points={ROOM.title + over} />
       <View style={{ marginTop: 24 }} wrap={false}>
         <Text style={styles.sectionHeader}>{title}</Text>
         <View style={styles.sectionRule} />
@@ -263,6 +266,20 @@ export function Field({ label, value }: { label: string; value: string }) {
   );
 }
 
+// An answer with room to run on, under its label or its whole question.
+export function Paragraph({ label, value }: { label: string; value: ReactNode }) {
+  if (!value) return null;
+  return (
+    <>
+      <Room points={ROOM.label} />
+      <Text style={[styles.label, { marginTop: 4 }]}>{label}</Text>
+      <Text style={[styles.value, { paddingBottom: 14 }]} {...RUNS_ON}>
+        {value}
+      </Text>
+    </>
+  );
+}
+
 // The name of a list, over it.
 export function ListLabel({ children }: { children: string }) {
   return (
@@ -273,18 +290,52 @@ export function ListLabel({ children }: { children: string }) {
   );
 }
 
-// One line with its box, ticked when it was picked and empty when it's Julian's
-// to tick on the day. The box is dark, so it prints. `gap` is the space under it.
-export function CheckItem({ label, checked = false, gap = 4 }: { label: string; checked?: boolean; gap?: number }) {
+// The first page after a couple's cover: what they said they want, which the
+// rest of their plan then leaves out. Every line of it is their own answer. A
+// plan gives the lines each part holds, and with none answered there's no page.
+type Told = [label: string, value: string][];
+export function WhatYouToldMe({ feel, matters }: { feel: Told; matters: Told }) {
+  const parts = ([["The feel", feel], ["What matters most", matters]] as const).filter(([, lines]) => lines.some(([, value]) => value));
+  if (!parts.length) return null;
   return (
-    <View style={[styles.checkItem, { marginBottom: gap }]} wrap={!fitsAPage(label, PAGE_WIDTH - TICK_WIDTH)}>
+    <Page size="LETTER" style={styles.page}>
+      <SectionHeader title={TOLD} />
+      {parts.map(([title, lines]) => (
+        <Section key={title} title={title}>
+          {lines.map(([label, value]) => (
+            <Field key={label} label={label} value={value} />
+          ))}
+        </Section>
+      ))}
+      <PageFooter part={TOLD} />
+    </Page>
+  );
+}
+const TOLD = "What you told me";
+
+// One line with its box, ticked when it was picked and empty when it's Julian's
+// to tick on the day. The box is dark, so it prints. `gap` is the space under
+// it, and `from` where the line came from, when that's worth saying.
+type Check = { label: string; checked?: boolean; gap?: number; from?: string };
+export function CheckItem({ label, checked = false, gap = 4, from }: Check) {
+  return (
+    <View style={[styles.checkItem, { marginBottom: gap }]} wrap={!fitsAPage(`${label} ${from ?? ""}`, PAGE_WIDTH - TICK_WIDTH)}>
       <Svg style={styles.checkbox} viewBox="0 0 10 10">
         <Rect x={0.5} y={0.5} width={9} height={9} stroke={FOREGROUND} strokeWidth={1} fill="none" />
         {checked ? <Path d="M2.4 5.2 L4.3 7.1 L7.7 3.1" stroke={FOREGROUND} strokeWidth={1.3} fill="none" /> : null}
       </Svg>
-      <Text style={styles.value}>{label}</Text>
+      <Text style={styles.value}>
+        {label}
+        <From>{from}</From>
+      </Text>
     </View>
   );
+}
+
+// Where words came from, small and after them, all on one line: "on the call,
+// Oct 3".
+export function From({ children }: { children?: string }) {
+  return children ? <Text style={{ fontSize: LABEL, color: MUTED }}>{` ${children.replaceAll(" ", "\u00a0")}`}</Text> : null;
 }
 
 // The foot of every page but the cover: the part of the plan it's in, and

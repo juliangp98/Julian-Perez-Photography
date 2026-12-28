@@ -3,8 +3,9 @@
 // review, and what the client's answers say otherwise than the project
 // (`differs`), until the two agree. Then a lead has its inquiry with the
 // assessment, the latest message, and any answers; a booked project and one
-// after the shoot have the latest message, the plan, and the questionnaire with
-// its prep brief, with what came earlier below, folded. At the right is always
+// after the shoot have the latest message, the plan, the shoot plan with its prep
+// brief ("Before the shoot", which a lead has last), and the questionnaire, with
+// what came earlier below, folded. At the right is always
 // where it stands (`standing`, the status and the follow-up), then a lead's
 // quote and call, or what's done toward the shoot or toward delivery. A closed
 // project shows the stage it stopped at. While the project is in no booking,
@@ -24,16 +25,16 @@
 // and the full film each have their ticks where the project owes one
 // (src/lib/deliveries.ts) or has one on it.
 
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { partTitle } from "@/components/area/AreaPage";
 import ComposeLink from "@/components/admin/ComposeLink";
 import Button, { buttonClass } from "@/components/ui/Button";
 import { Fact, Facts } from "@/components/ui/Facts";
 import Panel from "@/components/ui/Panel";
 import RichText from "@/components/ui/RichText";
+import BeforeShoot from "@/components/admin/BeforeShoot";
 import HeldAnswers, { type HeldSet } from "@/components/admin/HeldAnswers";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
-import PrepBrief from "@/components/admin/ai/PrepBrief";
 import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
 import { SUMMARY_PARTS } from "@/lib/calls";
 import { lastOpenStatus, statusRank } from "@/lib/client-status";
@@ -130,7 +131,7 @@ export default function ProjectOverview({
   questionnaire,
   holdUntil,
   triage,
-  brief,
+  shoot,
   answerGroups,
   held,
   differs = [],
@@ -150,7 +151,8 @@ export default function ProjectOverview({
   // The date hold running, if any.
   holdUntil?: string;
   triage: { saved?: AiResults["triage"]; current: boolean };
-  brief: { saved?: AiResults["shoot-brief"]; current: boolean };
+  // The shoot plan and its prep brief.
+  shoot: Omit<ComponentProps<typeof BeforeShoot>, "projectId">;
   answerGroups: AnswerGroup[] | null;
   // Questionnaire answers held for review, when there are.
   held?: HeldSet;
@@ -263,23 +265,15 @@ export default function ProjectOverview({
           </p>
         )}
         <QuestionnaireCallout groups={answerGroups} rawSnapshot={record.questionnaireSnapshot} />
-        {(ai || brief.saved) && record.questionnaireSnapshot.trim() && (
-          <Panel>
-            <h3 className="font-serif text-xl">Shoot prep brief</h3>
-            <p className="mt-1 mb-4 text-[15px] text-muted">
-              Turn this questionnaire into a skimmable prep brief: timeline, key people, must-have shots, logistics.
-            </p>
-            <PrepBrief
-              projectId={record.id}
-              saved={brief.saved}
-              stale={!!brief.saved && !brief.current}
-              canRun={ai}
-            />
-          </Panel>
-        )}
       </div>
     </Part>
   ) : null;
+
+  const before = (
+    <Part title="Before the shoot">
+      <BeforeShoot projectId={record.id} {...shoot} />
+    </Part>
+  );
 
   const where = (
     <Part title="Status and follow-up">
@@ -335,7 +329,10 @@ export default function ProjectOverview({
         </Part>
         {call}
       </>,
-      answers,
+      <>
+        {answers}
+        {before}
+      </>,
     );
   }
 
@@ -419,6 +416,7 @@ export default function ProjectOverview({
           <p className="text-muted">No plan yet.</p>
         )}
       </Part>
+      {before}
       {/* Answers held for review have come back, so nothing says they haven't. */}
       {answers ??
         (questionnaire && phase === "booked" && !held ? (

@@ -127,15 +127,16 @@ export async function postJson(
   return ok ? { ok, status, json } : { ok, status, json, error: lineFor(status, json, fallback, opts), slow: false };
 }
 
-// The same for a route that answers with a file: its bytes, or the line.
+// The same for a route that answers with a file: its bytes and the headers it
+// came with, or the line.
 export async function postForFile(
   url: string,
   body: unknown,
   { fallback, timeoutMs, ...opts }: PostOptions,
-): Promise<{ ok: true; file: Blob } | { ok: false; error: string }> {
+): Promise<{ ok: true; file: Blob; headers: Headers } | { ok: false; error: string }> {
   const { read } = await answerOf(url, body, timeoutMs, async (res) =>
     res.ok
-      ? { ok: true as const, file: await res.blob() }
+      ? { ok: true as const, file: await res.blob(), headers: res.headers }
       : { ok: false as const, error: await errorMessage(res, fallback, opts) },
   );
   return read ?? { ok: false, error: lineFor(0, null, fallback, opts) };

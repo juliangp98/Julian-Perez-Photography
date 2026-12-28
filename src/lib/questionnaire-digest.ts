@@ -58,14 +58,17 @@ const REFERRAL_IDS = new Set(["referral", "referralOther"]);
 
 // Returns the grouped digest, without contact details (and, `forClient`,
 // without how they found Julian), or null when the snapshot can't be parsed
-// into a non-empty set of answers (so callers can no-op cleanly).
+// into a non-empty set of answers (so callers can no-op cleanly). `forShoot`
+// is for what goes on the shoot plan, which holds nothing about the booking
+// itself and no answer the form doesn't list: both are left out, and so is how
+// they found him.
 export function buildAnswerDigest(
   serviceType: string | undefined,
   snapshot: string,
-  { forClient = false }: { forClient?: boolean } = {},
+  { forClient = false, forShoot = false }: { forClient?: boolean; forShoot?: boolean } = {},
 ): string | null {
-  const leftOut = (id: string, type?: string) =>
-    isContact(id, type) || (forClient && REFERRAL_IDS.has(id));
+  const leftOut = (id: string, type?: string, booking?: boolean) =>
+    isContact(id, type) || ((forClient || forShoot) && REFERRAL_IDS.has(id)) || (forShoot && !!booking);
   let answers: Record<string, unknown>;
   try {
     const parsed: unknown = JSON.parse(snapshot);
@@ -86,7 +89,7 @@ export function buildAnswerDigest(
     for (const section of q.sections) {
       const sectionLines: string[] = [];
       for (const field of section.fields) {
-        if (leftOut(field.id, field.type)) {
+        if (leftOut(field.id, field.type, field.booking)) {
           used.add(field.id);
           continue;
         }
@@ -108,7 +111,7 @@ export function buildAnswerDigest(
 
   // Answers the schema doesn't list: by their own label, or by key.
   const extras: string[] = [];
-  for (const [key, raw] of Object.entries(answers)) {
+  for (const [key, raw] of forShoot ? [] : Object.entries(answers)) {
     if (used.has(key) || leftOut(key)) continue;
     const listed = files.get(key);
     const val = listed ? fileLine(listed) : formatVal(raw);

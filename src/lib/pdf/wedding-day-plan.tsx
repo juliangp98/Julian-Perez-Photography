@@ -1,15 +1,21 @@
 // Wedding Day Plan — branded PDF generated from questionnaire answers.
 //
-// Uses @react-pdf/renderer to produce a multi-page PDF that Julian can print
-// and hand to his second shooter, or share with the couple. The PDF is attached
-// to the questionnaire email and downloadable from the success screen.
+// Uses @react-pdf/renderer to produce a multi-page PDF for the couple, with a
+// page of what they said they want first. It's made by itself the moment their
+// answers come in and nobody reads it before they do, so it's given their
+// answers and nothing else: what came from the call goes on Julian's own shoot
+// plan (./shoot-plan.tsx). The PDF is attached to the questionnaire email and
+// downloadable from the success screen.
 
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import type { ReactNode } from "react";
+import { familyGroupings } from "@/lib/family-groupings";
 import { formatClock } from "@/lib/field-format";
 import {
   a,
   ACCENT,
   aList,
+  BORDER,
   CheckItem,
   coupleNames,
   Cover,
@@ -23,10 +29,9 @@ import {
   Section,
   SectionHeader,
   styles,
+  WhatYouToldMe,
   type Answers,
 } from "./parts";
-
-const BORDER = "#e7e4dd";
 
 // The timeline's two columns, in points.
 const EVENT_WIDTH = 310;
@@ -86,6 +91,61 @@ function Picks({ label, items }: { label: string; items: string[] }) {
   );
 }
 
+// A page of the plan, drawn only when one of the questions it holds was
+// answered, so a title never stands on an empty one.
+function PlanPage({ title, part, holds, answers, children }: { title: string; part: string; holds: string[]; answers: Answers; children: ReactNode }) {
+  if (!holds.some((id) => a(answers, id))) return null;
+  return (
+    <Page size="LETTER" style={styles.page}>
+      <SectionHeader title={title} />
+      {children}
+      <PageFooter part={part} />
+    </Page>
+  );
+}
+const VENUES = [
+  "gettingReadyAddress",
+  "partnerGettingReadyAddress",
+  "venueName",
+  "venueAddress",
+  "ceremonyIndoorOutdoor",
+  "ceremonyType",
+  "expectedCeremonyLength",
+  "weatherBackup",
+  "weatherBackupOther",
+  "ceremonyRestrictions",
+  "cocktailHourLocation",
+];
+const VENUES_OF_A_RECEPTION = ["receptionVenue", "guestCount", "vendorMeals"];
+const DETAILS = [
+  "detailPhotos",
+  "gettingReady",
+  "partnerGettingReady",
+  "essentialsSecondShooter",
+  "firstLook",
+  "firstLookWith",
+  "weddingParty",
+];
+const RECEPTION = [
+  "specialDances",
+  "speeches",
+  "cakeCutting",
+  "specialEntrance",
+  "sunsetPortraits",
+  "formalExit",
+  "formalExitDescription",
+];
+const NOTES = [
+  "additionalReception",
+  "sharingConsent",
+  "sharingChannels",
+  "sharingPhotoTypes",
+  "sharingLimits",
+  "sharingNotes",
+  "anythingElse",
+];
+const ELOPEMENT = ["elopementWitnesses", "elopementPortraitTime", "elopementOutfitChange"];
+
 // ---------------------------------------------------------------------------
 // Document
 // ---------------------------------------------------------------------------
@@ -110,50 +170,10 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
 
   // Shot preferences
   const detailPhotos = aList(answers, "detailPhotos");
-  const ceremonyMoments = aList(answers, "ceremonyMoments");
-  const receptionMoments = aList(answers, "receptionMoments");
 
   // Family portrait info
   const familyPlanned = a(answers, "familyPortraitsPlanned");
-  const noFamilyPortraits = familyPlanned === "No formal family portraits";
-  const brideName = a(answers, "fullName").split(" ")[0] || "Partner 1";
-  const groomName = a(answers, "partnerFullName").split(" ")[0] || "Partner 2";
-  const brideParents = a(answers, "brideParentsNames");
-  const groomParents = a(answers, "groomParentsNames");
-  const brideSiblings = a(answers, "brideSiblingsNames");
-  const groomSiblings = a(answers, "groomSiblingsNames");
-  const grandparents = a(answers, "grandparentsNames");
-  const additionalGroupings = a(answers, "additionalFamilyGroupings");
-
-  // Auto-generate grouping list
-  const familyGroupings: string[] = [];
-  if (brideParents) {
-    familyGroupings.push(`Couple with ${brideParents}`);
-    familyGroupings.push(`${brideName} with ${brideParents}`);
-  }
-  if (groomParents) {
-    familyGroupings.push(`Couple with ${groomParents}`);
-    familyGroupings.push(`${groomName} with ${groomParents}`);
-  }
-  if (brideParents && groomParents) {
-    familyGroupings.push("Couple with both sets of parents");
-  }
-  if (brideSiblings) {
-    familyGroupings.push(`Couple with ${brideName}'s siblings (${brideSiblings})`);
-  }
-  if (groomSiblings) {
-    familyGroupings.push(`Couple with ${groomName}'s siblings (${groomSiblings})`);
-  }
-  if (grandparents) {
-    for (const line of grandparents.split("\n").filter(Boolean)) {
-      familyGroupings.push(`Couple with ${line.trim()}`);
-    }
-  }
-  if (additionalGroupings) {
-    for (const line of additionalGroupings.split("\n").filter(Boolean)) {
-      familyGroupings.push(line.trim());
-    }
-  }
+  const groupings = familyGroupings(answers);
 
   // Vendor contacts — render only the types the couple actually filled in.
   const vendorEntries: [string, string][] = (
@@ -187,12 +207,28 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
 
   return (
     <Document>
-      {/* ── Page 1: Cover ── */}
+      {/* ── Cover ── */}
       <Page size="LETTER" style={styles.coverPage}>
         <Cover title="Wedding Day Plan" lines={[coupleName, eventDate, ceremonyVenue]} />
       </Page>
 
-      {/* ── Couple, Style & Engagement ── */}
+      {/* ── What they want ── */}
+      <WhatYouToldMe
+        feel={[
+          ["Style", a(answers, "stylePreference")],
+          ["Notes on it", a(answers, "stylePreferenceOther")],
+          ["Mood", a(answers, "vibe")],
+        ]}
+        matters={[
+          ["Must-have photos", a(answers, "mustTakePhotos")],
+          ["What's unique", a(answers, "uniqueElements")],
+          ["Traditions", a(answers, "culturalElements")],
+          ["Ceremony", a(answers, "ceremonyMoments")],
+          ["Reception", isMini ? "" : a(answers, "receptionMoments")],
+        ]}
+      />
+
+      {/* ── Couple & Engagement ── */}
       <Page size="LETTER" style={styles.page}>
         <SectionHeader title="The Couple" />
         <Field label="Names" value={coupleName} />
@@ -200,12 +236,6 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         <Field label="Email" value={a(answers, "email")} />
         <Field label="Phone" value={a(answers, "phone")} />
         <Field label="Instagram" value={a(answers, "instagram")} />
-
-        <Section title="Photography Style">
-          <Field label="Preferred style" value={a(answers, "stylePreference")} />
-          <Field label="Style notes" value={a(answers, "stylePreferenceOther")} />
-          <Field label="Mood / vibe" value={a(answers, "vibe")} />
-        </Section>
 
         {a(answers, "engagementWanted") && (
           <Section title="Engagement Session">
@@ -224,10 +254,10 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
             <Field label="Notes" value={a(answers, "engagementNotes")} />
           </Section>
         )}
-        <PageFooter part="Couple & Style" />
+        <PageFooter part="The Couple" />
       </Page>
 
-      {/* ── Page 2: Timeline ── */}
+      {/* ── Timeline ── */}
       {timeline.length > 0 && (
         <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Timeline" />
@@ -246,9 +276,13 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         </Page>
       )}
 
-      {/* ── Page 3: Venues & Logistics ── */}
-      <Page size="LETTER" style={styles.page}>
-        <SectionHeader title="Venues & Logistics" />
+      {/* ── Venues & Logistics ── */}
+      <PlanPage
+        title="Venues & Logistics"
+        part="Venues & Logistics"
+        holds={isMini ? VENUES : [...VENUES, ...VENUES_OF_A_RECEPTION]}
+        answers={answers}
+      >
         <Field
           label="Getting-ready location"
           value={a(answers, "gettingReadyAddress")}
@@ -270,10 +304,6 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         <Field
           label="Expected ceremony length"
           value={a(answers, "expectedCeremonyLength")}
-        />
-        <Field
-          label="Cultural / religious elements"
-          value={a(answers, "culturalElements")}
         />
         <Field label="Weather backup" value={weatherBackup} />
         <Field
@@ -301,13 +331,15 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
             />
           </>
         )}
-        <PageFooter part="Venues & Logistics" />
-      </Page>
+      </PlanPage>
 
-      {/* ── Page 4: Shot Preferences — Details & Getting Ready ── */}
-      <Page size="LETTER" style={styles.page}>
-        <SectionHeader title="Shot Preferences: Details & Getting Ready" />
-
+      {/* ── Shot Preferences: Details & Getting Ready ── */}
+      <PlanPage
+        title="Shot Preferences: Details & Getting Ready"
+        part="Details & Getting Ready"
+        holds={DETAILS}
+        answers={answers}
+      >
         <Picks label="Detail photos to prioritize" items={detailPhotos} />
 
         <Field
@@ -328,58 +360,32 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
           label="Wedding party"
           value={a(answers, "weddingParty")}
         />
-        <Field
-          label="Must-take photos"
-          value={a(answers, "mustTakePhotos")}
-        />
-        <Field
-          label="Unique / cultural elements"
-          value={a(answers, "uniqueElements")}
-        />
+      </PlanPage>
 
-        <PageFooter part="Details & Getting Ready" />
-      </Page>
+      {/* ── Shot Preferences: Reception (nothing of it on a Mini) ── */}
+      {!isMini && (
+        <PlanPage
+          title="Shot Preferences: Ceremony & Reception"
+          part="Ceremony & Reception"
+          holds={RECEPTION}
+          answers={answers}
+        >
+          <Field label="Special dances" value={a(answers, "specialDances")} />
+          <Field label="Speeches / toasts" value={a(answers, "speeches")} />
+          <Field label="Cake cutting" value={a(answers, "cakeCutting")} />
+          <Field label="Special entrance" value={a(answers, "specialEntrance")} />
+          <Field label="Sunset portraits" value={a(answers, "sunsetPortraits")} />
+          <Field label="Formal exit" value={a(answers, "formalExit")} />
+          <Field label="Sendoff details" value={a(answers, "formalExitDescription")} />
+        </PlanPage>
+      )}
 
-      {/* ── Page 5: Shot Preferences — Ceremony & Reception ── */}
-      <Page size="LETTER" style={styles.page}>
-        <SectionHeader title="Shot Preferences: Ceremony & Reception" />
-
-        <Picks label="Ceremony moments to prioritize" items={ceremonyMoments} />
-        {!isMini && <Picks label="Reception moments to prioritize" items={receptionMoments} />}
-
-        {!isMini && (
-          <>
-            <Field
-              label="Special dances"
-              value={aList(answers, "specialDances").join(", ")}
-            />
-            <Field label="Speeches / toasts" value={a(answers, "speeches")} />
-            <Field label="Cake cutting" value={a(answers, "cakeCutting")} />
-            <Field
-              label="Special entrance"
-              value={a(answers, "specialEntrance")}
-            />
-            <Field
-              label="Sunset portraits"
-              value={a(answers, "sunsetPortraits")}
-            />
-            <Field label="Formal exit" value={a(answers, "formalExit")} />
-            <Field
-              label="Sendoff details"
-              value={a(answers, "formalExitDescription")}
-            />
-          </>
-        )}
-
-        <PageFooter part="Ceremony & Reception" />
-      </Page>
-
-      {/* ── Page 6: Family Portraits (skip if no formal portraits) ── */}
-      {!isMini && !noFamilyPortraits && familyGroupings.length > 0 && (
+      {/* ── Family Portraits (skip if no formal portraits) ── */}
+      {!isMini && groupings.length > 0 && (
         <Page size="LETTER" style={styles.page}>
           <SectionHeader title="Family Portraits" />
           {familyPlanned ? <ListLabel>{familyPlanned}</ListLabel> : null}
-          {familyGroupings.map((grouping, i) => (
+          {groupings.map((grouping, i) => (
             <CheckItem key={i} label={grouping} />
           ))}
           <NoteBlock label="Notes" value={a(answers, "familyPortraitNotes")} />
@@ -401,14 +407,17 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         </Page>
       )}
 
-      {/* ── Page 7: Notes & Special Requests ── */}
-      <Page size="LETTER" style={styles.page}>
-        <SectionHeader title="Notes & Special Requests" />
+      {/* ── Notes & Special Requests ── */}
+      <PlanPage
+        title="Notes & Special Requests"
+        part="Notes"
+        holds={[...NOTES, ...(inspirationCount > 0 ? ["inspirationFiles"] : []), ...(isMini ? ELOPEMENT : [])]}
+        answers={answers}
+      >
         <Field
           label="Additional reception notes"
           value={a(answers, "additionalReception")}
         />
-        <Field label="How they found me" value={a(answers, "referral")} />
         <Field
           label="Photo-sharing consent"
           value={a(answers, "sharingConsent")}
@@ -443,9 +452,7 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
             />
           </>
         )}
-
-        <PageFooter part="Notes" />
-      </Page>
+      </PlanPage>
     </Document>
   );
 }
