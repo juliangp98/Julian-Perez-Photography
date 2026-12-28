@@ -3,20 +3,22 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
-import { onStudio } from "@/components/marketing/HideOnStudio";
+import { areaOf } from "@/components/area/area-of";
 import { CHAT_ON_PAGE, chatPlace } from "@/components/marketing/chat-place";
 import { chat } from "@/components/marketing/concierge-store";
+import { focusBack } from "@/components/marketing/nav/focus-back";
 import { DESKTOP_MENU, whereIn } from "@/components/marketing/nav/menu-data";
+import MenuButton from "@/components/marketing/nav/MenuButton";
 import { MegaMenu, MenuList, MenuWord, type ListEvent, type OpenBy } from "@/components/marketing/nav/menus";
 import PhoneMenu from "@/components/marketing/nav/PhoneMenu";
 import Button from "@/components/ui/Button";
 import type { MenuGroup } from "@/lib/types";
 
 // Sticky site header: words with two lists on a computer, a menu that fills the
-// screen on a phone. Nav owns the open state and hides on /studio, so it runs in
-// the browser, which can't read Studio: the layout hands it the site's name and
-// the two lists (`getMenu` in src/lib/content.ts). The other links are in
-// `nav/menu-data.ts`.
+// screen on a phone. Nav owns the open state and leaves the portal and the hub to
+// their own header (AreaMenu), so it runs in the browser, which can't read Studio:
+// the layout hands it the site's name and the two lists (`getMenu` in
+// src/lib/content.ts). The other links are in `nav/menu-data.ts`.
 //
 // The bar is as tall as `--menu` says on every page, its line included, and
 // taller only when much enlarged text gives the site's name a second line. Over
@@ -70,11 +72,9 @@ export default function Nav({
   const shut = useCallback(() => setOpen(null), []);
   const tell = useCallback((list: List, what: ListEvent) => setOpen((now) => after(now, list, what)), []);
 
-  // Sanity Studio owns its own full-viewport UI; rendering the site
-  // chrome on /studio routes both steals vertical space and clashes
-  // with Studio's drag/drop + keyboard shortcuts. Must come AFTER hook
-  // declarations so React's hook-order invariant holds across renders.
-  if (onStudio(path)) return null;
+  // Studio fills the window with a screen of its own, and takes the keyboard.
+  // After the hooks, which run in the same order on every page.
+  if (areaOf(path) !== "site") return null;
 
   const { portfolio, services: servicesPage, about, clients } = DESKTOP_MENU;
   const chatIs = chatPlace(path, assistant);
@@ -101,7 +101,7 @@ export default function Nav({
           <nav aria-label="Main" className="hidden shrink-0 lg:flex items-center gap-8">
             <MenuList
               place={portfolio}
-              here={whereIn(portfolio.href, path)}
+              here={whereIn(portfolio, path)}
               listName="Every gallery"
               list="portfolio"
               open={byOf(open, "portfolio")}
@@ -111,7 +111,7 @@ export default function Nav({
             </MenuList>
             <MenuList
               place={servicesPage}
-              here={whereIn(servicesPage.href, path)}
+              here={whereIn(servicesPage, path)}
               listName="Every type of session"
               list="services"
               open={byOf(open, "services")}
@@ -119,8 +119,8 @@ export default function Nav({
             >
               <MegaMenu groups={services} hrefBase={servicesPage.href} allWords="View all services & pricing →" />
             </MenuList>
-            <MenuWord place={about} here={whereIn(about.href, path)} />
-            <MenuWord place={clients} here={whereIn(clients.href, path)} />
+            <MenuWord place={about} here={whereIn(about, path)} />
+            <MenuWord place={clients} here={whereIn(clients, path)} />
 
             {/* The menu's one button. */}
             <Button href="/inquire" variant="main" size="sm" ground="half">
@@ -128,16 +128,7 @@ export default function Nav({
             </Button>
           </nav>
 
-          <button
-            ref={menuButton}
-            type="button"
-            className="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-end text-base font-medium lg:hidden"
-            onClick={() => setOpen("phone")}
-            aria-haspopup="dialog"
-            aria-expanded={open === "phone"}
-          >
-            Menu
-          </button>
+          <MenuButton ref={menuButton} open={open === "phone"} onOpen={() => setOpen("phone")} className="lg:hidden" />
         </div>
       </header>
 
@@ -162,12 +153,7 @@ export default function Nav({
               onPage?.scrollIntoView();
               return onPage?.focus({ preventScroll: true });
             }
-            // Safari never gave the button the focus, so there's none to go back
-            // to by itself. In a window grown wide it's hidden.
-            for (const back of [menuButton, name]) {
-              back.current?.focus({ preventScroll: true });
-              if (document.activeElement === back.current) break;
-            }
+            focusBack(menuButton, name);
           }}
         />
       )}

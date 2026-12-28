@@ -58,9 +58,9 @@ export default async function FaqPage() {
         </div>
 
         {ai && (
-          <aside className="min-w-0 overflow-hidden rounded-[14px] border border-border bg-white print:hidden lg:sticky lg:top-24">
+          <aside className="min-w-0 overflow-hidden rounded-[14px] border border-border bg-white print:hidden lg:sticky lg:top-[calc(var(--menu)+1.5rem)]">
             {/* The phone's menu leads here, so it takes the focus. */}
-            <h2 id={CHAT_ON_PAGE} tabIndex={-1} className="scroll-mt-24 px-5 pt-5 font-serif text-[26px] leading-tight -outline-offset-2">
+            <h2 id={CHAT_ON_PAGE} tabIndex={-1} className="lands px-5 pt-5 font-serif text-[26px] leading-tight -outline-offset-2">
               Still wondering?
             </h2>
             <ConciergeChat variant="docked" />

@@ -140,7 +140,7 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
   return (
     <>
       {held && (
-        <div id="held-answers" className="scroll-mt-24">
+        <div id="held-answers" className="lands">
           <Panel tone="accent" className="space-y-4">
             <div>
               <h3 className="font-serif text-xl">Answers held for review</h3>

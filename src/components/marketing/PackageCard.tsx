@@ -32,7 +32,7 @@ export default function PackageCard({ pkg, action, id }: { pkg: Package; action?
     <div
       id={id}
       tabIndex={id ? -1 : undefined}
-      className={`row-span-5 mb-5 grid scroll-mt-24 grid-cols-1 grid-rows-subgrid rounded-lg bg-white wrap-break-word outline-offset-4 outline-accent focus-visible:outline-2 ${
+      className={`row-span-5 mb-5 grid lands grid-cols-1 grid-rows-subgrid rounded-lg bg-white wrap-break-word outline-offset-4 outline-accent focus-visible:outline-2 ${
         pkg.featured
           ? "border-2 border-accent p-[27px] shadow-md shadow-send/8"
           : "border border-border p-7"

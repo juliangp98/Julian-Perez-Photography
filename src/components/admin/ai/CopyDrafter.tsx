@@ -18,7 +18,7 @@ import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
 import SelectField from "@/components/ui/fields/SelectField";
 import RichTextField from "@/components/ui/fields/RichTextField";
-import { inputClass, labelClass } from "@/components/ui/fields/Field";
+import { inputClass, labelClass, smallBoxText } from "@/components/ui/fields/Field";
 import { parseRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
 import { useAiAction } from "./useAiAction";
 
@@ -33,7 +33,7 @@ type Copy = { tagline: string; description: string; intro: string[] };
 type Post = { title: string; excerpt: string; body: string; tags: string[] };
 type Draft = { kind: "journal"; post: Post } | { kind: "page"; copy: Copy };
 
-const input = `${inputClass} text-sm`;
+const input = `${inputClass} ${smallBoxText}`;
 
 // The "What to draft" value for a new journal post; a page is "<kind>:<slug>".
 const JOURNAL = "journal";
@@ -125,7 +125,7 @@ export default function CopyDrafter({ subjects }: { subjects: CopySubject[] }) {
           <label htmlFor="cd-subject" className={labelClass}>
             What to draft
           </label>
-          <Select id="cd-subject" value={selected} onChange={(e) => choose(e.target.value)} className="text-sm">
+          <Select id="cd-subject" value={selected} onChange={(e) => choose(e.target.value)} className={smallBoxText}>
             <option value="">Choose…</option>
             <optgroup label="Journal">
               <option value={JOURNAL}>A new journal post</option>

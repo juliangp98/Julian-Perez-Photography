@@ -216,7 +216,6 @@ test.describe("on a computer", () => {
       "/services/weddings": ["Services", "true"],
       "/portfolio/weddings": ["Portfolio", "true"],
       "/client": ["Client portal", "page"],
-      "/portal": ["Client portal", "true"],
       "/faq": null,
     };
     for (const [path, expected] of Object.entries(here)) {

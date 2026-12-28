@@ -15,8 +15,8 @@ import type { BookingTag } from "@/lib/bookings";
 import { attachBookings } from "@/lib/bookings-store";
 import { statusTitle } from "@/lib/labels";
 import { serviceTitle } from "@/lib/services-data";
-import SubNav, { ADMIN_TABS } from "@/components/ui/SubNav";
 import { projectDisplayName } from "@/lib/project-name";
+import AreaPage from "@/components/area/AreaPage";
 import ProjectSearch from "@/components/admin/ProjectSearch";
 import TodayList from "@/components/admin/TodayList";
 import NewProjectForm from "@/components/forms/NewProjectForm";
@@ -167,9 +167,8 @@ export default async function AdminProjectsPage({
   const other = filtered.filter((r) => !known.has(r.status ?? ""));
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <SubNav items={ADMIN_TABS} logoutAction="/admin/logout" />
-      <h1 className="mt-8 font-serif text-4xl">Projects</h1>
+    <AreaPage>
+      <h1 className="font-serif text-4xl">Projects</h1>
       <p className="mt-2 text-muted">
         {hasFilters
           ? `${filtered.length} of ${all.length} project${all.length === 1 ? "" : "s"}`
@@ -269,6 +268,6 @@ export default async function AdminProjectsPage({
           )}
         </div>
       )}
-    </section>
+    </AreaPage>
   );
 }

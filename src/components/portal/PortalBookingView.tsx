@@ -51,7 +51,7 @@ export default function PortalBookingView({
 
       {preview && <ViewerBanner kind="preview" />}
 
-      <nav aria-label="On this page" className="mt-6">
+      <nav aria-label="On this page" className="mt-6 print:hidden">
         <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
           {paperwork && (
             <li>

@@ -14,8 +14,8 @@ const SOCIAL = [
 // Who this is and how to write, then two short lists of the site's pages, each
 // linked once. Drawn on the server from the settings the layout read, so what's
 // changed in Studio shows here and none of the settings is sent to the browser.
-// The layout leaves it out on /studio (HideOnStudio). `journal` is whether the
-// journal has a post that's out.
+// The layout leaves it out of the portal, the hub and Studio (SiteOnly).
+// `journal` is whether the journal has a post that's out.
 export default function Footer({ settings, journal }: { settings: SiteSettings; journal: boolean }) {
   // The studio's year: the server's own turns over hours before it.
   const year = studioToday().slice(0, 4);

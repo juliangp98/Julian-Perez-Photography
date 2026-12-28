@@ -492,7 +492,7 @@ test.describe("the people route: saving the partner and the Cc list", () => {
     expect(sentTo(await fakes.calls("resend"), p.email)).toEqual([]);
 
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Project not found" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "That page isn’t on your account.", exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Your next step" })).toHaveCount(0);
   });
 
@@ -636,7 +636,7 @@ test.describe("the people route: the partner's invite", () => {
     expect(new URL(landing.headers()["location"] ?? "", "http://localhost").pathname).toBe(`/portal/projects/${p.id}`);
     await page.goto(`/portal/projects/${p.id}`);
     await expect(page.getByRole("region", { name: "Your next step" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Project not found" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "That page isn’t on your account.", exact: true })).toHaveCount(0);
   });
 
   test("the invite posted again under its key a second later is answered as sent, with no second email or note", async ({

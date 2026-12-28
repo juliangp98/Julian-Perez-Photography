@@ -777,7 +777,7 @@ export default function BookingMoney({
   papers,
 }: PanelMoney & { booking: Named }) {
   return (
-    <section id="booking-money" aria-labelledby="booking-money-heading" className="scroll-mt-24 space-y-6">
+    <section id="booking-money" aria-labelledby="booking-money-heading" className="lands space-y-6">
       <div className="space-y-2">
         <h3 id="booking-money-heading" className="font-serif text-lg">
           Contract and payments

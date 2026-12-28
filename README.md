@@ -54,6 +54,7 @@ src/
 │   ├── forms/                 # Inquiry + questionnaire forms (questionnaire/ renderer internals), new-project forms
 │   ├── admin/                 # Owner-dashboard pieces; admin/ai/ holds the AI drafting tools
 │   ├── portal/                # Client-portal pieces (project view, edit form, uploads, questionnaire callout)
+│   ├── area/                  # What stands around the portal's and the hub's pages: header, page column, sign-in, missing and error pages
 │   └── marketing/             # Public site chrome + content: Nav (nav/ menu internals), Footer, session and package cards, film tiles, galleries and their viewers, concierge
 ├── lib/                       # Data/content modules flat; cross-cutting clusters grouped
 │   ├── content.ts             # Content for the server: Studio's, with the code's own behind it

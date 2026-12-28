@@ -11,13 +11,14 @@ import { formatEventDate } from "@/lib/field-format";
 import { shownLabel, type StageProject } from "@/lib/client-status";
 import { services } from "@/lib/services-data";
 import { UMBRELLAS, type Umbrella } from "@/lib/types";
+import AreaPage from "@/components/area/AreaPage";
 import BookingCard, { StageBar } from "@/components/portal/BookingCard";
+import PortalClosing from "@/components/portal/PortalClosing";
 import PortalGrouping from "@/components/portal/PortalGrouping";
 import NewProjectForm from "@/components/forms/NewProjectForm";
 import { projectDisplayName, sessionNames } from "@/lib/project-name";
 import Badge from "@/components/ui/Badge";
 import Label from "@/components/ui/Label";
-import SubNav, { CLIENT_TABS } from "@/components/ui/SubNav";
 
 // The portal home: a menu of the signed-in person's projects. Each booking
 // they're on comes first, as one card (BookingCard) linking to its page and
@@ -158,74 +159,76 @@ export default async function PortalProjectsMenuPage() {
   ].filter((u) => byUmbrella.has(u));
 
   return (
-    <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20">
-      <SubNav items={CLIENT_TABS} logoutAction="/portal/logout" />
-      <Label className="mt-8">Your projects</Label>
-      <h1 className="mt-2 font-serif text-4xl">Welcome back</h1>
-      <p className="mt-3 text-muted">
-        Pick a project to see its status, dates, documents, and to add details.
-      </p>
+    <>
+      <AreaPage>
+        <Label>Your projects</Label>
+        <h1 className="mt-2 font-serif text-4xl">Welcome back</h1>
+        <p className="mt-3 text-muted">
+          Pick a project to see its status, dates, documents, and to add details.
+        </p>
 
-      <div className="mt-8">
-        <NewProjectForm audience="portal" services={offered} />
-      </div>
-
-      {all.length === 0 ? (
-        <div className="mt-12 p-8 border border-dashed border-border rounded-lg text-center text-muted">
-          Nothing here yet. Once you&rsquo;ve inquired or started a
-          questionnaire, your projects will show up here.
+        <div className="mt-8">
+          <NewProjectForm audience="portal" services={offered} />
         </div>
-      ) : (
-        <div className="mt-10 space-y-14">
-          {bookings.map((b) => (
-            <BookingCard
-              key={b.id}
-              id={b.id}
-              label={b.label}
-              sessions={b.sessions.map((s) => ({
-                id: s.id,
-                name: b.names.get(s.id) ?? "",
-                status: s.status,
-                eventDate: s.eventDate,
-                stage: facts.get(s.id) ?? { status: s.status },
-              }))}
-            />
-          ))}
 
-          {/* Loose projects, grouped by photographic category */}
-          {orderedUmbrellas.map((u) => (
-            <div key={u}>
-              <h2 className="font-serif text-2xl">
-                {UMBRELLA_TITLE[u] ?? "Other"}
-              </h2>
-              <div className="mt-5 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {byUmbrella.get(u)!.map((p) => (
-                  <ProjectCard key={p.id} p={p} stage={facts.get(p.id)} />
-                ))}
+        {all.length === 0 ? (
+          <div className="mt-12 p-8 border border-dashed border-border rounded-lg text-center text-muted">
+            Nothing here yet. Once you&rsquo;ve inquired or started a
+            questionnaire, your projects will show up here.
+          </div>
+        ) : (
+          <div className="mt-10 space-y-14">
+            {bookings.map((b) => (
+              <BookingCard
+                key={b.id}
+                id={b.id}
+                label={b.label}
+                sessions={b.sessions.map((s) => ({
+                  id: s.id,
+                  name: b.names.get(s.id) ?? "",
+                  status: s.status,
+                  eventDate: s.eventDate,
+                  stage: facts.get(s.id) ?? { status: s.status },
+                }))}
+              />
+            ))}
+
+            {/* Loose projects, grouped by photographic category */}
+            {orderedUmbrellas.map((u) => (
+              <div key={u}>
+                <h2 className="font-serif text-2xl">
+                  {UMBRELLA_TITLE[u] ?? "Other"}
+                </h2>
+                <div className="mt-5 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {byUmbrella.get(u)!.map((p) => (
+                    <ProjectCard key={p.id} p={p} stage={facts.get(p.id)} />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
 
-          {/* Projects shared with this viewer as a second photographer —
-              read-only, kept distinct from their own work. */}
-          {shared.length > 0 && (
-            <div>
-              <h2 className="font-serif text-2xl">Shared with you</h2>
-              <p className="mt-1 text-sm text-muted">
-                Projects you&rsquo;ve been added to as a second photographer
-                (view-only).
-              </p>
-              <div className="mt-5 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                {shared.map((p) => (
-                  <ProjectCard key={p.id} p={p} stage={facts.get(p.id)} />
-                ))}
+            {/* Projects shared with this viewer as a second photographer —
+                read-only, kept distinct from their own work. */}
+            {shared.length > 0 && (
+              <div>
+                <h2 className="font-serif text-2xl">Shared with you</h2>
+                <p className="mt-1 text-sm text-muted">
+                  Projects you&rsquo;ve been added to as a second photographer
+                  (view-only).
+                </p>
+                <div className="mt-5 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                  {shared.map((p) => (
+                    <ProjectCard key={p.id} p={p} stage={facts.get(p.id)} />
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {canGroup && <PortalGrouping bookings={groupBookings} projects={groupLoose} />}
-        </div>
-      )}
-    </section>
+            {canGroup && <PortalGrouping bookings={groupBookings} projects={groupLoose} />}
+          </div>
+        )}
+      </AreaPage>
+      <PortalClosing />
+    </>
   );
 }

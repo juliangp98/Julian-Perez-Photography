@@ -74,7 +74,7 @@ import {
 import { dateLine, dateWarning } from "@/lib/email/date-lines";
 import { STUDIO_UNREAD } from "@/lib/studio-unread";
 import type { DateCheck } from "@/lib/date-check";
-import { inputClass, readOnlyInputClass } from "@/components/ui/fields/Field";
+import { inputClass, readOnlyInputClass, smallBoxText } from "@/components/ui/fields/Field";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import { composeDraft, handoffPay } from "@/components/admin/compose-draft";
@@ -127,7 +127,7 @@ const MAY_HAVE_GONE = {
     "Couldn't tell whether the last email went through. Open this page in another tab and check the thread before sending this one.",
 };
 
-const input = `${inputClass} text-sm`;
+const input = `${inputClass} ${smallBoxText}`;
 
 // A subject as two are compared: its runs of spaces as one.
 const oneLine = (subject: string) => subject.replace(/\s+/g, " ").trim();
@@ -603,7 +603,7 @@ export default function ComposeEmail({
         value={templateId}
         onChange={(e) => pick(e.target.value)}
         aria-label="Email template"
-        className="text-sm"
+        className={smallBoxText}
       >
         <option value="">No template: write your own</option>
         {groups.map((g) => (
@@ -731,7 +731,7 @@ export default function ComposeEmail({
             className={input}
           />
         ) : (
-          <input value={shownSubject} readOnly aria-label="Subject" className={`${readOnlyInputClass} text-sm`} />
+          <input value={shownSubject} readOnly aria-label="Subject" className={`${readOnlyInputClass} ${smallBoxText}`} />
         )}
         {threadSubject && (
           <label className="flex items-center gap-2 text-sm text-muted">

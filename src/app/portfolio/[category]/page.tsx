@@ -127,7 +127,7 @@ export default async function PortfolioCategoryPage({
       )}
 
       {/* Where "Skip the photos" (PortfolioGallery) leads, clear of the menu. */}
-      <div id="after-photos" tabIndex={-1} className="scroll-mt-24 outline-none">
+      <div id="after-photos" tabIndex={-1} className="lands outline-none">
         {films.length > 0 && (
           <div className={images.length > 0 ? "mt-12" : showGap}>
             <VideoGallery

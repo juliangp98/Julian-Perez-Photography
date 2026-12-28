@@ -282,7 +282,7 @@ export default async function ServiceCategoryPage({
           key={name}
           // Where an open film's prices link (FeaturedReel) leads, clear of the menu.
           {...(i === 0 && { id: "packages", tabIndex: -1 })}
-          className={`${groupGap} scroll-mt-24 outline-none`}
+          className={`${groupGap} lands outline-none`}
         >
           <GroupDivider label={s.title} title={name} note={i === 0 ? s.packagesNote || undefined : undefined} />
           <PackageGrid>

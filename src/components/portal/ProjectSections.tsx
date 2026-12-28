@@ -541,7 +541,7 @@ export function DetailsPanel({
     </>
   );
   return (
-    <section aria-labelledby={headingId}>
+    <section className="print:hidden" aria-labelledby={headingId}>
       {folded ? (
         <details className="group rounded-lg border border-border bg-white p-6">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-4 [&::-webkit-details-marker]:hidden">
@@ -569,7 +569,7 @@ export function DetailsPanel({
 export function UploadPanel({ projectId, scope, level, name }: { projectId: string } & Placement) {
   const headingId = scoped("upload-heading", scope);
   return (
-    <section aria-labelledby={headingId}>
+    <section className="print:hidden" aria-labelledby={headingId}>
       <Heading level={level} id={headingId} name={name} className="font-serif text-2xl">
         Upload a document
       </Heading>
@@ -601,11 +601,11 @@ export function MessagesSection({
 }) {
   const asPartner = box?.as === "partner";
   return (
-    <section id={about === "booking" ? "messages" : undefined} aria-labelledby="messages-heading" className="scroll-mt-24">
+    <section id={about === "booking" ? "messages" : undefined} aria-labelledby="messages-heading" className="lands">
       <h2 id="messages-heading" className="font-serif text-2xl">
         Messages
       </h2>
-      <p className="mt-2 text-sm text-muted">
+      <p className="mt-2 text-sm text-muted print:hidden">
         Everything we&rsquo;ve written each other about this {about}. Write here, or just reply to any of my
         emails.
       </p>

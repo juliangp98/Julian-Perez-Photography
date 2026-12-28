@@ -16,6 +16,10 @@ type Status = "idle" | "sending" | "sent" | "error";
 
 const FAILED = "Something went wrong. Try again.";
 
+// The message takes the form's place, and the focus the pressed button had,
+// which also reads it out.
+const takeFocus = (message: HTMLElement | null) => message?.focus({ preventScroll: true });
+
 export default function PortalLoginForm({
   endpoint = "/api/portal/request-link",
   sentMessage = "Check your email. If that address matches a record, a secure sign-in link is on its way. It expires in 20 minutes.",
@@ -51,10 +55,10 @@ export default function PortalLoginForm({
 
   if (status === "sent") {
     return (
-      <div className="p-6 border border-border rounded-lg bg-white">
-        <p className="text-sm leading-relaxed">{sentMessage}</p>
+      <div ref={takeFocus} tabIndex={-1} className="rounded-lg border border-border bg-white p-6 outline-none">
+        <p>{sentMessage}</p>
         {devLink && (
-          <p className="mt-4 text-xs text-muted break-all">
+          <p className="mt-4 text-sm text-muted break-all">
             Dev link:{" "}
             <a className="underline" href={devLink}>
               {devLink}
@@ -97,6 +101,7 @@ export default function PortalLoginForm({
         variant="send"
         loading={status === "sending"}
         loadingLabel="Sending…"
+        className="max-sm:w-full"
       >
         Send my sign-in link
       </Button>

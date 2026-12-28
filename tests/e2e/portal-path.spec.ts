@@ -1819,7 +1819,9 @@ test.describe("the partner and the Cc list in the portal", () => {
 
     // The same session, at its next request: no project to open, post on or
     // edit, and no new project to start.
-    expect(await (await sam.get(`/portal/projects/${p.id}`)).text()).toContain("Project not found");
+    const gone = await sam.get(`/portal/projects/${p.id}`);
+    expect(gone.status()).toBe(404);
+    expect(await gone.text()).toContain("That page isn’t on your account.");
     const late = await sam.post("/api/portal/messages", { data: { projectId: p.id, body: "Still here?" } });
     expect(late.status()).toBe(404);
     const edit = await sam.post("/api/portal/update", { data: { projectId: p.id, guestCount: 9 } });

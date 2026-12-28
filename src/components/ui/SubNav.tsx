@@ -2,88 +2,43 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { quietLink, tabLook } from "./tab-look";
+import { isUnder } from "@/lib/path-under";
+import { tabLook } from "./tab-look";
 
 export type SubNavItem = { label: string; href: string };
 
-// Tab-style section navigation rendered above a page title, on the planning
-// questionnaires and in the authenticated admin + client portals. The active
-// tab (matched by pathname) stands dark over a gold line; the rest are muted
-// (tab-look.ts). A bottom rule ties the row to the page, and tabs that don't
-// fit wrap to another line.
+// A row of tabs over a page or a part of one: the planning questionnaires, a
+// project's tabs in the hub and its Content page's. The active tab (matched by
+// pathname) stands dark over a gold line; the rest are muted (tab-look.ts). A
+// bottom rule ties the row to the page, and tabs that don't fit wrap to another
+// line.
 //
-// - Peer groups (the booking funnel, the client surfaces) pass only `items`.
-// - Authenticated portal pages (admin + client) pass `logoutAction`, which adds
-//   a right-aligned Sign out form so the one bar is the whole portal chrome.
+// - Peer pages (the booking funnel) pass only `items`.
 // - Tabs within one page (a ?tab= address) pass `activeHref`, the tab that's
 //   showing, since they share a pathname.
 export default function SubNav({
   items,
-  logoutAction,
   activeHref,
   label = "Section",
 }: {
   items: SubNavItem[];
-  logoutAction?: string;
   activeHref?: string;
   label?: string;
 }) {
   const pathname = usePathname();
   return (
-    <div className="border-b border-border">
-      <div className="flex flex-wrap items-center justify-between gap-x-4">
-        <div className="flex flex-wrap items-center gap-x-4">
-          <nav aria-label={label} className="flex flex-wrap gap-x-5 sm:gap-x-6">
-            {items.map((it) => {
-              const active = activeHref
-                ? it.href === activeHref
-                : pathname === it.href || pathname?.startsWith(`${it.href}/`);
-              return (
-                <Link
-                  key={it.href}
-                  href={it.href}
-                  aria-current={active ? "page" : undefined}
-                  className={tabLook(!!active)}
-                >
-                  {it.label}
-                </Link>
-              );
-            })}
-          </nav>
-        </div>
-        {logoutAction && (
-          <form action={logoutAction} method="post">
-            <button
-              type="submit"
-              className={`cursor-pointer ${quietLink}`}
-            >
-              Sign out
-            </button>
-          </form>
-        )}
-      </div>
-    </div>
+    <nav aria-label={label} className="flex flex-wrap gap-x-5 border-b border-border sm:gap-x-6">
+      {items.map((it) => {
+        const active = activeHref ? it.href === activeHref : isUnder(pathname, it.href);
+        return (
+          <Link key={it.href} href={it.href} aria-current={active ? "page" : undefined} className={tabLook(active)}>
+            {it.label}
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
-
-// The page groups. Kept here so every page in a group renders the same set.
-// The portal's own pages, and the way to the galleries. The menu's "Client
-// portal" is the page before both (/client), so neither takes that name. "Plan
-// your session" lives in FUNNEL_TABS (the booking funnel), not here, so no page
-// belongs to two bars; the portal's project pages link to the questionnaire
-// contextually.
-export const CLIENT_TABS: SubNavItem[] = [
-  { label: "Your project", href: "/portal" },
-  { label: "Your gallery", href: "/client" },
-];
-
-// The owner admin area. Pathname drives the active tab (so /admin/projects/[id]
-// highlights Projects); paired with `logoutAction="/admin/logout"`.
-export const ADMIN_TABS: SubNavItem[] = [
-  { label: "Projects", href: "/admin/projects" },
-  { label: "Content", href: "/admin/content" },
-  { label: "Links", href: "/admin/links" },
-];
 
 // The booking funnel: a prospect moves left to right — ask a question, plan the
 // shoot, then book. "Plan your session" (the questionnaire) is the middle step.

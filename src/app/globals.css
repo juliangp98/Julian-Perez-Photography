@@ -32,10 +32,15 @@
   --danger: #b91c1c;
   /* The ground an open photo or film stands on. */
   --dark: #1f1b17;
-  /* How tall the menu's bar is, the line under it included, on every page. */
+  /* How tall the menu's bar is, the line under it included, on every page.
+     Whatever sticks under it, or stops there, reads it from here. */
   --menu: 3.75rem;
   @variant sm {
     --menu: 4.5rem;
+    /* The portal's and the hub's (AreaMenu). */
+    &:has([data-area-menu]) {
+      --menu: 4rem;
+    }
   }
   /* The chat's panel (ConciergeWidget): its distance from the window's edges,
      how tall it stands on a phone, and the most it may take of any window. On a
@@ -296,6 +301,12 @@ p.is-editor-empty:first-child::before {
   }
 }
 
+/* Where a link leads to on a page, or a script scrolls to: it stops a little
+   under the menu, and never behind it. */
+@utility lands {
+  scroll-margin-top: calc(var(--menu) + 1.5rem);
+}
+
 /* A menu, a list or a dialog fades in as it opens, and so does the dark behind
    a dialog. It says nothing about shutting: most are taken out of the page at
    once, and one that fades out adds `opacity-0` while it goes. A browser that
@@ -311,6 +322,15 @@ p.is-editor-empty:first-child::before {
     &::backdrop {
       opacity: 0;
     }
+  }
+}
+
+/* A printed page of the portal's or the hub's has no boxes to fill in. Its header
+   (AreaMenu), its buttons (ui/Button) and the ways to other pages leave
+   themselves out, and a fold that's shut stays shut. */
+@media print {
+  [data-area-menu] ~ main form {
+    display: none;
   }
 }
 

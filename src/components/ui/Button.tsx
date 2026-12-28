@@ -38,7 +38,8 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode, Ref } from 
 export type ButtonVariant = "main" | "send" | "second" | "text" | "delete" | "choice" | "filter" | "dark";
 export type ButtonSize = "md" | "sm" | "icon" | "round" | "tool" | "inline";
 
-const SHARED = "transition duration-250 disabled:pointer-events-none disabled:opacity-50";
+// Paper can't be pressed, so a printed page leaves them out.
+const SHARED = "transition duration-250 disabled:pointer-events-none disabled:opacity-50 print:hidden";
 
 // A pill takes the width its words need and never more than its row, so a long
 // name inside wraps, and a short word beside a long name isn't squeezed.

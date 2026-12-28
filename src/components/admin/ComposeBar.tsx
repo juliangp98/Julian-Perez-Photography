@@ -99,7 +99,7 @@ export default function ComposeBar({
   }, [asks]);
 
   return (
-    <div id="compose" ref={rootRef} className="scroll-mt-24">
+    <div id="compose" ref={rootRef} className="lands">
       <Button
         variant="main"
         size="sm"

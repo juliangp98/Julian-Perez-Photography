@@ -132,14 +132,14 @@ test("one dropdown: <select> only inside ui/fields/Select", () => {
 // A <button> of its own, and why it isn't `Button`.
 const RAW_BUTTONS = {
   "src/app/global-error.tsx": 1, // drawn with no stylesheet
+  "src/components/area/AreaMenu.tsx": 1, // Sign out, drawn as the words beside it
   "src/components/marketing/ConciergeWidget.tsx": 1, // the chat's Minimize, as the menu's Close
   "src/components/marketing/FilmTile.tsx": 1, // a film's whole tile
-  "src/components/marketing/Nav.tsx": 1, // the phone's Menu
   "src/components/marketing/PortfolioGallery.tsx": 1, // a photo
-  "src/components/marketing/nav/PhoneMenu.tsx": 1, // its Close, where Menu was
+  "src/components/marketing/nav/FullMenu.tsx": 1, // its Close, where Menu was
+  "src/components/marketing/nav/MenuButton.tsx": 1, // the phone's Menu
   "src/components/marketing/nav/menus.tsx": 1, // the arrow that opens a list
   "src/components/ui/Button.tsx": 1,
-  "src/components/ui/SubNav.tsx": 1, // Sign out, drawn as the links beside it
   "src/components/ui/fields/DateField.tsx": 1, // the calendar's, inside its box
   "src/components/ui/fields/EmailField.tsx": 1, // the address offered for a typo
 };
@@ -235,7 +235,6 @@ const SMALL_TEXT = {
   "src/components/messages/MoveMessage.tsx": 1,
   "src/components/messages/ReleaseHeldReply.tsx": 1,
   "src/components/messages/ThreadRow.tsx": 2,
-  "src/components/portal/PortalLoginForm.tsx": 1,
   "src/components/portal/ProjectSections.tsx": 2,
   "src/components/portal/QuestionnaireCallout.tsx": 2,
 };

@@ -422,7 +422,7 @@ async function filmsWithExtra(adminRequest: APIRequestContext, fakes: Fakes, tag
 }
 
 test.describe("the file route", () => {
-  test("signed out, a file link sends the visitor to sign in, and the sign-in page offers the studio's", async ({
+  test("signed out, a file link sends the visitor to sign in, and the sign-in page offers the hub's", async ({
     request,
     page,
     fakes,
@@ -437,16 +437,16 @@ test.describe("the file route", () => {
 
     await page.goto(`${signIn.pathname}${signIn.search}`);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await expect(page.getByText("Opening a file as the studio? Sign in to the studio.")).toBeVisible();
-    // The studio's sign-in, with the file to come back to.
-    await expect(page.getByRole("link", { name: "Sign in to the studio" })).toHaveAttribute(
+    await expect(page.getByText("Opening this as Julian? Sign in to the hub.")).toBeVisible();
+    // The hub's sign-in, with the file to come back to.
+    await expect(page.getByRole("link", { name: "Sign in to the hub", exact: true })).toHaveAttribute(
       "href",
       `/admin?from=${encodeURIComponent(path)}`,
     );
     // Sent from a portal page, the line isn't there.
     await page.goto("/portal?from=/portal/dashboard");
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await expect(page.getByText("Opening a file as the studio?")).toHaveCount(0);
+    await expect(page.getByText("Opening this as Julian?")).toHaveCount(0);
   });
 
   test("a link that can't name a file is refused before anyone is asked to sign in, and nothing is read", async ({
@@ -504,7 +504,7 @@ test.describe("who opens a project's files", () => {
     // Signed out, the file link offers the studio's sign-in beside the portal's.
     await page.goto(path);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-    await page.getByRole("link", { name: "Sign in to the studio" }).click();
+    await page.getByRole("link", { name: "Sign in to the hub", exact: true }).click();
     await expect(page).toHaveURL(`/admin?from=${encodeURIComponent(path)}`);
     await page.getByLabel("Email").fill(ADMIN_EMAIL);
     await page.getByRole("button", { name: /send/i }).click();
