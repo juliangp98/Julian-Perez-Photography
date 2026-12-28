@@ -475,7 +475,7 @@ test.describe("the file route", () => {
 });
 
 test.describe("who opens a project's files", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("signing in from a file link comes back to the file", async ({ adminRequest, page, fakes }) => {
     const p = await weddingWithFiles(adminRequest, fakes, "return");

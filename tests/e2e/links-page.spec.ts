@@ -3,6 +3,7 @@ import { test, expect, hasTestStore, productionBuild } from "./support/fixtures"
 import { AUTH_SECRET } from "./support/auth-secret";
 import { WEBHOOK_SECRET } from "./support/webhook-sign";
 import { MAIL_FILING_SECRET } from "./support/mail-filing-secret";
+import { STORE_KEY } from "./support/own-store";
 import { BLOB_TOKEN } from "./support/blob";
 import { expectLandsUnderMenu } from "./support/menu";
 import { SETTINGS } from "../../src/lib/config";
@@ -228,8 +229,8 @@ test("links to share copy in one click, and each site service shows whether it's
     MAIL_FILING_SECRET,
     BLOB_TOKEN,
     "+15555550100",
-    process.env.TEST_SUPABASE_SERVICE_ROLE_KEY,
-  ].filter((v): v is string => !!v);
+    STORE_KEY,
+  ];
   for (const secret of held) expect(html).not.toContain(secret);
 
   await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));

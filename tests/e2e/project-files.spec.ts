@@ -70,7 +70,7 @@ const DELETE_PROMPT = (label: string) =>
 const KEPT_PROJECT = "Couldn't delete the project's files, so the project is kept. Try again.";
 
 test.describe("removing an entry", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a stored file listed nowhere else is deleted with its entry", async ({ adminRequest, fakes }) => {
     const p = await filesProject(adminRequest, "deleted");
@@ -353,7 +353,7 @@ test.describe("removing an entry", () => {
 });
 
 test.describe("adding to a project that's gone", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a link or a file is refused in words, on the Links tab too", async ({ adminRequest, adminPage: page }) => {
     const p = await filesProject(adminRequest, "gone project");
@@ -383,7 +383,7 @@ test.describe("adding to a project that's gone", () => {
 });
 
 test.describe("deleting a project", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("its own stored files go first, and every other file stays", async ({ adminRequest, fakes }) => {
     const p = await filesProject(adminRequest, "delete");
@@ -472,7 +472,7 @@ test.describe("deleting a project", () => {
 });
 
 test.describe("attaching a client's upload", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("only an address in the project's own folder in the site's store, on the client's own project, stored canonical", async ({
     adminRequest,

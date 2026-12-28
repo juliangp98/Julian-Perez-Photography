@@ -50,7 +50,7 @@ async function openForm(page: Page, query: string) {
 }
 
 test.describe("drafts per project", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("questionnaire: a project's form takes the service's old draft once when its email is the project's, and removes it", async ({
     page,

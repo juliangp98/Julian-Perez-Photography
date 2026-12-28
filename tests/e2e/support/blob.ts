@@ -12,8 +12,8 @@ export const BLOB_STORE_HOST = "store.private.blob.vercel-storage.com";
 
 // A file address in the site's store under `prefix` ("portal/",
 // "client-plans/", "questionnaires/<slug>/"), never used before: project
-// documents are shared across the test store, so a fixed address could be
-// listed on another run's project.
+// documents are found across the whole store, so a fixed address could be
+// listed on another test's project.
 export function uniqueFile(prefix: string, name: string): string {
   const tag = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   return `https://${BLOB_STORE_HOST}/${prefix}${tag}-${name}`;

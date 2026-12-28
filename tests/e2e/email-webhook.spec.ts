@@ -118,7 +118,7 @@ import { editor, richText, writeRich } from "./support/rich-text";
 // recipients) is in thread-people.spec.ts, a file of its own so CI's shards,
 // which split the suite by file, run the two side by side; the helpers both
 // use are in tests/e2e/support/thread.ts. Provider calls go to the
-// fakes; the store is the test project. Every received email names Resend's
+// fakes; the store is the run's own. Every received email names Resend's
 // verdict on its sender and arrives as Resend sends it: a bare `from`, the
 // whole From line in headers.from, the raw header block behind
 // raw.download_url. Partners and Cc addresses are stamped per run
@@ -189,7 +189,7 @@ test("held messages: release and confirm refuse a request without a session, or 
 });
 
 test.describe("the thread against the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a send shows on the thread and moves to Delivered", async ({ adminRequest, adminPage, fakes }) => {
     const p = await startThread(adminRequest, fakes);
@@ -601,7 +601,7 @@ test.describe("the thread against the test store", () => {
 });
 
 test.describe("who wrote it", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a From line naming one sender is kept with its name; two senders, a padded line or two From fields are held with no confirm", async ({
     adminRequest,
@@ -842,7 +842,7 @@ test.describe("who wrote it", () => {
 });
 
 test.describe("Julian's replies on reply+", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a verified reply is relayed under the thread's subject, with his message as its owner id, HTML-only mail included", async ({
     adminRequest,
@@ -1607,7 +1607,7 @@ test.describe("Julian's replies on reply+", () => {
 });
 
 test.describe("the client's, a second photographer's and a stranger's mail", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a verified client's reply joins Julian's conversation, and its alert's Message-ID is kept once", async ({
     adminRequest,
@@ -2116,7 +2116,7 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
 });
 
 test.describe("alerts that don't go the first time", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   for (const [failures, tries] of [
     [3, 1],
@@ -2215,7 +2215,7 @@ test.describe("alerts that don't go the first time", () => {
 });
 
 test.describe("alerts under a Message-ID another email already used", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a forged email reusing a dropped copy's Message-ID is never alerted", async ({ adminRequest, fakes }) => {
     const p = await startThread(adminRequest, fakes, { clientName: "Avery Lane" });
@@ -2284,7 +2284,7 @@ test.describe("alerts under a Message-ID another email already used", () => {
 });
 
 test.describe("files on relays and alerts", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("Julian's reply carries its files to the client as base64, a nameless PDF named, a signature logo left out", async ({
     adminRequest,
@@ -2782,7 +2782,7 @@ test.describe("files on relays and alerts", () => {
 });
 
 test.describe("answers with only files, and photos in the body", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   // Gmail's text for an answer with nothing typed: only the quote of the alert.
   const QUOTE_ONLY = `On Mon, Nov 17, 2026 at 3:04 PM Avery Lane via the site <${ALERTS}> wrote:\n\n> Can you send the contract?`;
@@ -3088,7 +3088,7 @@ test.describe("answers with only files, and photos in the body", () => {
 });
 
 test.describe("filing from Gmail (log+)", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("mail Julian wrote to a vendor with the client in Cc, Bcc'd to log+, is filed with its Cc and shown to the client", async ({
     adminRequest,
@@ -3184,7 +3184,7 @@ test.describe("filing from Gmail (log+)", () => {
 
 
 test.describe("Julian's mail from Gmail on the thread", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const FROM = `Julian Perez <${JULIAN}>`;
 
@@ -3585,7 +3585,7 @@ function htmlOnlyAnswer(answer: string, projectId: string, quote: "gmail" | "unk
 // the cleaner cuts never reach that check is "an HTML-only reply quoting the
 // alert in Gmail's HTML, its admin link included, …" above.
 test.describe("Julian's answers with no text part, quoting an alert's link", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("an HTML-only answer whose alert sits in a quote format neither cut knows, holding only the \"Open the thread\" admin link, isn't relayed and fails with \"it still had the alert's text\"", async ({
     adminRequest,
@@ -3639,7 +3639,7 @@ test.describe("Julian's answers with no text part, quoting an alert's link", () 
 });
 
 test.describe("Julian's answers to the form alerts on reply+", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("an answer from Gmail to an inquiry alert, its text and HTML quoted, reaches the client as \"Re: <project>\" with only his words, in English or Spanish", async ({
     adminRequest,

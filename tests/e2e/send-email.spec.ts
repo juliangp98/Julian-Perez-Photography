@@ -131,7 +131,7 @@ test("send-email: an inquiry reply moves the project on and sets a follow-up", a
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "reply");
   const res = await send(request, p.id, "inquiry-reply");
   expect(res.status()).toBe(200);
@@ -159,7 +159,7 @@ test("compose: the recap names the place typed on the inquiry form, and one that
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   // The inquiry form files what was typed as the address of this label.
   const recap = async (address: string) => {
     const p = await newProject(request, "typed place");
@@ -184,7 +184,7 @@ test("compose: the recap sends with no proposal link, and the client reads that 
   portalPage,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "no proposal");
   await patchProject(p.id, { status: "in-conversation" });
 
@@ -214,7 +214,7 @@ test("send-email: a 'not available' email archives the project and clears its fo
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "close");
   await send(request, p.id, "inquiry-reply");
   await patchProject(p.id, { hold_until: shiftDay(studioToday(), { days: 5 }) });
@@ -234,7 +234,7 @@ test("send-email: the contract and retainer tell the client their date is being 
   adminRequest: request,
   portalPage,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "reserve");
   await patchProject(p.id, { status: "proposal-sent", hold_until: shiftDay(studioToday(), { days: 4 }) });
   expect((await (await send(request, p.id, "contract-deposit")).json()).moved.status).toBe("booked");
@@ -265,7 +265,7 @@ test("compose: a stored contract's link is its file route link, and a Square inv
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "stored");
   const contract = uniqueFile("portal/", "contract.pdf");
   for (const addDocument of [
@@ -297,7 +297,7 @@ test("status: closing a project by hand clears its follow-up and hold", async ({
   adminRequest: request,
   adminPage: page,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "lost");
   await send(request, p.id, "inquiry-reply");
   await patchProject(p.id, { hold_until: shiftDay(studioToday(), { days: 4 }) });
@@ -320,7 +320,7 @@ test("compose: a proposal shows what sending does, names the running hold, and c
   portalPage,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "compose");
   const hold = shiftDay(studioToday(), { days: 9 });
   await patchProject(p.id, { status: "in-conversation", hold_until: hold, package: "Silver" });
@@ -390,7 +390,7 @@ test("send-email: a project whose email is one of the site's own reply addresses
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const own = `reply+e2e${Date.now()}@in.example.test`;
   const created = await request.post("/api/admin/create-project", {
     data: { email: own, clientName: "E2E Own Address", serviceType: "weddings", force: true },
@@ -407,7 +407,7 @@ test("send-email: a project whose email is one of the site's own reply addresses
 // ── The date an email promises ──
 
 test.describe("a quote's date", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const HOLD = "December 20, 2099";
   const OPEN = `Your date is open, and I'm holding it for you until ${HOLD}, so no pressure while you decide.`;
@@ -614,7 +614,7 @@ test.describe("a quote's date", () => {
 // ── The follow-ups a send sets and clears ──
 
 test.describe("a send's follow-ups", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const ANNIVERSARY = "Anniversary email";
   const followUp = (id: string) => readProject(id, "follow_up_at, follow_up_note");
@@ -788,7 +788,7 @@ async function rowSentAs(projectId: string, resendId: string) {
 }
 
 test.describe("one conversation per project", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the first subject written is the conversation's, later emails go as Re: it, and New subject starts another", async ({
     adminRequest: request,
@@ -1119,7 +1119,7 @@ test("compose: a conversation subject that appeared after the page was drawn win
   adminPage: page,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await newProject(request, "drawn");
   await page.goto(`/admin/projects/${p.id}?tab=messages`);
   await openComposeBar(page);
@@ -1173,7 +1173,7 @@ const savedCc = async (projectId: string) => (await readProject(projectId, "cc_e
 const STUDIO_OWN = "That's one of the studio's own addresses.";
 
 test.describe("a booking with its own contract and payments", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   const added = "2026-12-01T17:00:00.000Z";
   const RETAINER: BookingPayment = {
@@ -1369,7 +1369,7 @@ test.describe("a booking with its own contract and payments", () => {
 });
 
 test.describe("the people on the email", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("the surprise plan reaches the client alone, under its own subject: with a partner on file Compose leaves it out, and a partner, a Cc or the thread's subject refuses the send", async ({
     adminRequest: request,
@@ -1914,7 +1914,7 @@ const FORMATTED_TEXT = [
 ].join("\n");
 
 test.describe("the body as HTML", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("a Compose send with formatting and named links: the HTML part is the layout around the cleaned body, the text part the derived text, and the row keeps both, the body without the layout", async ({
     adminRequest: request,
@@ -2145,7 +2145,7 @@ test.describe("the body as HTML", () => {
 });
 
 test.describe("the site's tag", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   test("every send the site makes carries sent_by=site: Compose, an alert, a relay and the sign-in links", async ({
     adminRequest: request,

@@ -39,7 +39,7 @@ test("admin search: a filter that matches nothing returns no matches", async ({ 
 });
 
 test("admin search: finds the project the filter describes", async ({ adminRequest: request, fakes }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const email = `e2e-search-${Date.now()}@example.com`;
   const created = await request.post("/api/admin/create-project", {
     data: { email, clientName: "E2E Search", serviceType: "weddings", force: true },
@@ -59,7 +59,7 @@ test("admin search: delivered finds a project by what it owes or its status, and
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const name = `Search films ${Date.now()}`;
   const make = async (
     tag: string,
@@ -111,7 +111,7 @@ test("admin search: finds a project by its partner's address or name, or an addr
   adminRequest: request,
   fakes,
 }) => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const partner = stampedAddress("search partner");
   const planner = stampedAddress("search planner");
   const partnerName = `Sam Lane${Date.now()}`;

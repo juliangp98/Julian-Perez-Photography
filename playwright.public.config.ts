@@ -28,6 +28,7 @@ import { PHONE } from "./tests/e2e/support/phone";
 const APP_PORT = 3101;
 const onOwnPort = (text: string) => text.replaceAll("3100", String(APP_PORT));
 
+// This run has no store (public/support/env.ts), so these are the two.
 const [fakes, app] = [base.webServer!].flat();
 const { launchOptions } = base.projects![0].use!;
 
@@ -43,9 +44,9 @@ export default defineConfig({
   ...base,
   testDir: "./tests/e2e/public",
   testIgnore: [],
-  // The suite's second try is for its test store, and these use none.
+  // The suite's second try is for its long groups. These are short.
   retries: 0,
-  // The suite's clears old records out of the test store.
+  // The suite's fills its store.
   globalSetup: undefined,
   // The suite's JSON report is for timing its shards.
   reporter: [["list"]],

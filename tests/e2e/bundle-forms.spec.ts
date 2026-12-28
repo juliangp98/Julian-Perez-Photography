@@ -60,7 +60,7 @@ async function walkForm(page: Page, id: string) {
 }
 
 test.describe("a bundle's booking's forms against the test store", () => {
-  test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
   for (const project of ["proposal", "engagement"] as const) {
     test(`the proposal is asked about the surprise and the engagement session isn't asked how many outfits, when the project was the ${project}`, async ({

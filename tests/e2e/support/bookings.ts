@@ -16,10 +16,10 @@ import { projectDisplayName, sessionName } from "../../../src/lib/project-name";
 // and terms a booking holds, and seeding and reading the thread summary it
 // keeps.
 //
-// The test store is shared by every shard, every local run and every other
-// branch, so each helper touches only the rows a test names: the backfill is
-// always given the test's own group ids (a bare run would turn another
-// test's group into a booking, or clear another branch's lone `bundle_id`),
+// The spec files of a run share its store, so each helper touches only the
+// rows a test names: the backfill is always given the test's own group ids (a
+// bare run would turn another test's group into a booking, or clear its lone
+// `bundle_id`),
 // and a group seeded for anything but the backfill's own tests is seeded
 // with different people on it, so no backfill makes a booking of it or
 // clears it.
@@ -208,7 +208,7 @@ export type BookingFunction =
 // which always passes the test's own ids.
 export async function callBookingFunction(name: BookingFunction, args: Record<string, unknown>): Promise<unknown> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   if (name === "backfill_bookings" && !(Array.isArray(args.p_bundle_ids) && args.p_bundle_ids.length)) {
     throw new Error("A test backfill is always given the test's own group ids.");
   }
@@ -222,7 +222,7 @@ export async function readBooking(
   id: string,
 ): Promise<{ id: string; label: string; notes: string; created_at: string; updated_at: string } | null> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db
     .from("bookings")
     .select("id, label, notes, created_at, updated_at")
@@ -250,7 +250,7 @@ export type MoneyColumns = {
 // contract link given without its day counts as added now.
 export async function bookingMoney(id: string, columns: Partial<MoneyColumns>): Promise<void> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const dated =
     columns.contract_url && columns.contract_added_at === undefined
       ? { ...columns, contract_added_at: new Date().toISOString() }
@@ -264,7 +264,7 @@ export async function bookingMoney(id: string, columns: Partial<MoneyColumns>): 
 // such booking.
 export async function readBookingMoney(id: string): Promise<MoneyColumns | null> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db
     .from("bookings")
     .select(
@@ -280,7 +280,7 @@ export async function readBookingMoney(id: string): Promise<MoneyColumns | null>
 // undefined when it has none or there's no such booking.
 export async function bookingSummary(id: string): Promise<SavedThreadSummary | undefined> {
   const db = testStore();
-  if (!db) throw new Error("The test store isn't configured (.env.test).");
+  if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { data, error } = await db.from("bookings").select("ai_results").eq("id", id).maybeSingle();
   if (error) throw new Error(`Reading the test booking's summary failed: ${error.message}`);
   return (data?.ai_results as Record<string, SavedThreadSummary> | null | undefined)?.["thread-summary"];
