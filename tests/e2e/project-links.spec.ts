@@ -584,8 +584,7 @@ test("portal: the client sees their links, the invoice's due date and how they'r
   const invoice = page.getByRole("link", { name: /Retainer invoice/ });
   await expect(invoice).toHaveAttribute("href", link("retainer"));
   await expect(invoice).toContainText("Due June 1, 2027");
-  // Links are grouped by kind, which reads as a word, not a stored slug.
-  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payments and files", exact: true })).toBeVisible();
   await expect(page.getByText("Paying by")).toBeVisible();
   await expect(page.getByText("Zelle", { exact: true })).toBeVisible();
   // The how-to-pay line for that method sits under it, and the next step
@@ -633,15 +632,16 @@ test("portal: the client reads what's ready, watches the newest film from the ca
   await expect(next).toContainText("Your gallery and full film are ready");
   await expect(next.getByRole("link", { name: "Watch your full film" })).toHaveAttribute("href", link("whole-day"));
   await expect(next.getByRole("link", { name: "View your gallery" })).toHaveAttribute("href", link("gallery"));
-  for (const kind of ["Highlight film", "Full film"]) {
-    await expect(page.getByRole("heading", { name: kind, exact: true })).toBeVisible();
-  }
-  for (const [name, url] of [
-    ["Highlights reel", "reel"],
-    ["Ceremony", "ceremony"],
-    ["Whole day", "whole-day"],
+  // Each says its kind, a word and not a stored slug, and is watched, not opened.
+  for (const [name, url, kind] of [
+    ["Highlights reel", "reel", "Highlight film, added "],
+    ["Ceremony", "ceremony", "Full film, added "],
+    ["Whole day", "whole-day", "Full film, added "],
   ]) {
-    await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", link(url));
+    const row = page.getByRole("link", { name: new RegExp(name) });
+    await expect(row).toHaveAttribute("href", link(url));
+    await expect(row).toContainText(kind);
+    await expect(row).toContainText("Watch");
   }
 });
 

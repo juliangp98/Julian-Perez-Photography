@@ -21,7 +21,8 @@ import {
 } from "./support/bookings";
 import { OWNER, sentTo } from "./support/inbound";
 import { looksIn } from "./support/looks";
-import { belowMenu, expectLandsUnderMenu } from "./support/menu";
+import { expectLandsUnderMenu } from "./support/menu";
+import { GROUPING, PROJECT_DETAILS, YOUR_DETAILS, openPart, shareRow } from "./support/portal";
 import { openRow, rowOn, textOf, thread } from "./support/thread";
 import { editor, noRichBox, richLinks, writeRich } from "./support/rich-text";
 import { BLOB_STORE_HOST, uniqueFile } from "./support/blob";
@@ -122,14 +123,6 @@ const regionNames = (page: Page) =>
         .trim(),
     ),
   );
-
-// A session's folded Details, opened.
-async function openDetails(page: Page, name: string) {
-  const details = region(page, `Details for ${name}`);
-  await details.locator("summary").click();
-  await expect(details.locator("details")).toHaveJSProperty("open", true);
-  return details;
-}
 
 // A project's grouping as the store holds it, and the activity notes on it.
 const groupOf = (id: string) => readProject(id, "bundle_id, bundle_label");
@@ -238,8 +231,8 @@ test.describe("a booking's page in the portal", () => {
       // Each session's own next step: its proposal is linked.
       await expect(region(page, `Next step for ${s.name}`).getByRole("heading", { name: "Your proposal is ready" })).toBeVisible();
       await expect(section.getByText(/^Step \d+ of \d+: Inquiry$/)).toBeVisible();
-      await expect(region(page, `Links & files for ${s.name}`).getByRole("link", { name: proposed })).toBeVisible();
-      await expect(region(page, `At a glance for ${s.name}`)).toContainText(serviceTitle(service) ?? "");
+      await expect(region(page, `Files for ${s.name}`).getByRole("link", { name: proposed })).toBeVisible();
+      await expect(region(page, `Your day for ${s.name}`)).toContainText(serviceTitle(service) ?? "");
       await expect(section.getByRole("link", { name: /^Open your .+ questionnaire/ })).toHaveAttribute(
         "href",
         new RegExp(`^/questionnaire/${service}\\?project=${s.id}&`),
@@ -247,14 +240,15 @@ test.describe("a booking's page in the portal", () => {
       // Its questionnaire card is headed inside the section, as an h3.
       await expect(section.getByRole("heading", { level: 3, name: "Your planning questionnaire" })).toBeVisible();
       // The details fold shut; the upload is the session's own.
-      await expect(region(page, `Details for ${s.name}`).locator("details")).toHaveJSProperty("open", false);
-      await expect(region(page, `Upload a document for ${s.name}`)).toBeVisible();
+      await expect(page.getByRole("button", { name: `${YOUR_DETAILS} for ${s.name}`, exact: true })).toBeVisible();
+      await expect(region(page, `${YOUR_DETAILS} for ${s.name}`)).toHaveCount(0);
+      await expect(shareRow(page, s.name)).toBeVisible();
     }
     // Nothing is named as a one-off's page names it, so no two regions share
     // a name.
     await expect(page.getByRole("region", { name: "Your next step" })).toHaveCount(0);
     const names = await regionNames(page);
-    expect(names).toContain(`Links & files for ${c.engagement.name}`);
+    expect(names).toContain(`Files for ${c.engagement.name}`);
     expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
     // The messages come after every session.
     await expect(region(page, "Messages")).toBeVisible();
@@ -311,7 +305,7 @@ test.describe("a booking's page in the portal", () => {
     await expect(page.getByRole("heading", { level: 1, name: LABEL, exact: true })).toBeVisible();
     expect(await sectionOrder(page)).toEqual([c.engagement.id, c.wedding.id]);
     for (const s of [c.engagement, c.wedding]) {
-      const details = await openDetails(page, s.name);
+      const details = await openPart(page, PROJECT_DETAILS, s.name);
       await expect(details.getByLabel("Your name")).toHaveValue("Sam Lane");
       await expect(details.getByLabel("Phone")).toHaveCount(0);
     }
@@ -338,11 +332,12 @@ test.describe("a booking's page in the portal", () => {
     await page.goto(`/portal/bookings/${id}`);
     expect(await sectionOrder(page)).toEqual([engagement.id, wedding.id]);
 
-    const asClient = await openDetails(page, sessionName({ serviceType: "weddings", eventDate: wedding.eventDate }));
+    const asClient = await openPart(page, YOUR_DETAILS, sessionName({ serviceType: "weddings", eventDate: wedding.eventDate }));
     await expect(asClient.getByLabel("Phone")).toBeVisible();
     await expect(asClient.getByLabel("Partner name")).toHaveValue("Sam Lane");
-    const asPartner = await openDetails(
+    const asPartner = await openPart(
       page,
+      PROJECT_DETAILS,
       sessionName({ serviceType: "engagements-couples", eventDate: engagement.eventDate }),
     );
     await expect(asPartner.getByLabel("Phone")).toHaveCount(0);
@@ -527,11 +522,11 @@ test.describe("a booking's page in the portal", () => {
     const page = await portalPage(wedding.email);
     await page.goto(`/portal/bookings/${id}`);
     await expect(sectionOf(page, engagement.id).getByText("Included in Silver", { exact: true }).first()).toBeVisible();
-    await expect(region(page, `At a glance for ${engagement.name}`)).toContainText("Included in Silver");
+    await expect(region(page, `Your day for ${engagement.name}`)).toContainText("Included in Silver");
     // The wedding holds Silver as its own package.
     const weddingName = sessionName({ serviceType: "weddings", eventDate: wedding.eventDate });
-    await expect(region(page, `At a glance for ${weddingName}`)).toContainText("Silver");
-    await expect(region(page, `At a glance for ${weddingName}`)).not.toContainText("Included in");
+    await expect(region(page, `Your day for ${weddingName}`)).toContainText("Silver");
+    await expect(region(page, `Your day for ${weddingName}`)).not.toContainText("Included in");
   });
 
   test("each section's file links, questionnaire, details and upload act on its own session", async ({
@@ -554,10 +549,10 @@ test.describe("a booking's page in the portal", () => {
     // Its files open through the file route under its own id, and its
     // questionnaire answers it.
     await expect(
-      region(page, `Links & files for ${c.wedding.name}`).getByRole("link", { name: "Wedding timeline" }),
+      region(page, `Files for ${c.wedding.name}`).getByRole("link", { name: "Wedding timeline" }),
     ).toHaveAttribute("href", fileHref(c.wedding.id, files.wedding));
     await expect(
-      region(page, `Links & files for ${c.engagement.name}`).getByRole("link", { name: "Engagement timeline" }),
+      region(page, `Files for ${c.engagement.name}`).getByRole("link", { name: "Engagement timeline" }),
     ).toHaveAttribute("href", fileHref(c.engagement.id, files.engagement));
     for (const [s, service] of [
       [c.wedding, "weddings"],
@@ -570,7 +565,7 @@ test.describe("a booking's page in the portal", () => {
     }
 
     // Its details save on it alone.
-    const details = await openDetails(page, c.engagement.name);
+    const details = await openPart(page, YOUR_DETAILS, c.engagement.name);
     await details.getByLabel("Guest count").fill("40");
     await details.getByRole("button", { name: "Save changes" }).click();
     await expect(details.getByText("Saved. Thank you!")).toBeVisible();
@@ -585,7 +580,7 @@ test.describe("a booking's page in the portal", () => {
       [c.engagement, c.wedding, "trail map.pdf"],
     ] as const) {
       const attached = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/portal/attach-document");
-      const upload = region(page, `Upload a document for ${s.name}`);
+      const upload = shareRow(page, s.name);
       await upload
         .locator('input[type="file"]')
         .setInputFiles({ name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 e2e plan") });
@@ -811,14 +806,10 @@ test.describe("a booking's own contract and payments on its page", () => {
       ),
     ).toBe(true);
 
-    // Headed as a session is, with everything in it a level below.
+    // Headed at a session's level, with its step a level below.
     const panel = paperwork(page);
     await expect(panel.getByRole("heading", { level: 2 })).toHaveText(PAPERWORK);
-    await expect(panel.getByRole("heading", { level: 3 })).toHaveText([
-      "Sign your contract and pay the retainer",
-      "Contract",
-      "Payments",
-    ]);
+    await expect(panel.getByRole("heading", { level: 3 })).toHaveText(["Sign your contract and pay the retainer"]);
     const step = paperworkStep(page);
     await expect(step).toContainText(`The retainer is due ${formatHumanDate(due)}.`);
     await expect(step).toContainText("Your dates are reserved once both are in.");
@@ -860,8 +851,7 @@ test.describe("a booking's own contract and payments on its page", () => {
     }
     await stepOf(page, c.wedding).getByRole("link").click();
     await expect(page).toHaveURL(/#payments$/);
-    // Its heading, with the part's own space between it and the menu.
-    await expect.poll(() => belowMenu(page, panel.getByRole("heading", { level: 2 }))).toBeGreaterThanOrEqual(40);
+    await expectLandsUnderMenu(page, panel.getByRole("heading", { level: 2 }));
     await expect(panel.getByRole("heading", { level: 2 })).toBeInViewport();
     // Every link at the top lands with its heading clear of the menu too. In a
     // low window even the last part has page enough under it to come all the way
@@ -934,7 +924,7 @@ test.describe("a booking's own contract and payments on its page", () => {
     await expect(paperworkStep(page)).toContainText(`Second payment, $980, is due ${formatHumanDate(due)}.`);
     // A payment on its own is filled.
     expect(await looksIn(paperworkStep(page))).toEqual([["Pay the invoice", "filled"]]);
-    await expect(paperwork(page).getByRole("heading", { level: 3, name: "Contract", exact: true })).toHaveCount(0);
+    await expect(paperwork(page).getByText("Your contract")).toHaveCount(0);
     await expect(wedding.getByRole("link", { name: "Pay the retainer" })).toBeVisible();
   });
 
@@ -1099,7 +1089,7 @@ test.describe("a booking's own contract and payments on its page", () => {
     const id = await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
     await bookingMoney(id, { total_cents: 280_000 });
     const page = await portalPage(c.email);
-    const glance = (s: { name: string }) => region(page, `At a glance for ${s.name}`);
+    const glance = (s: { name: string }) => region(page, `Your day for ${s.name}`);
 
     // The engagement has none, so Zelle is the only one.
     await page.goto(`/portal/bookings/${id}`);
@@ -1206,7 +1196,7 @@ test.describe("a booking's own contract and payments on its page", () => {
     await expect(line(page)).toContainText(CLIENT_STATUS_CLIENT_LABEL.planning);
     await page.goto(`/portal/bookings/${id}`);
     await expect(page.locator("#payments")).toHaveCount(0);
-    await expect(sectionOf(page, c.wedding.id)).toContainText(CLIENT_STATUS_CLIENT_LABEL.planning);
+    await expect(sectionOf(page, c.wedding.id).getByText(/^Step \d+ of \d+: Planning$/)).toBeVisible();
     await expect(page.getByText("I shared Contract")).toHaveCount(0);
 
     // The client still owns both, so the booking's paperwork is theirs to
@@ -1465,7 +1455,7 @@ test.describe("a session's project address, sign-in and the dashboard", () => {
     await expect(card.getByRole("heading", { level: 2 })).toHaveText(LABEL);
     const weddingLine = card.locator(`a[href="/portal/bookings/${pId}#session-${c.wedding.id}"]`);
     await expect(weddingLine).toContainText(c.wedding.name);
-    await expect(weddingLine).toContainText(formatEventDate(c.wedding.eventDate));
+    await expect(weddingLine).toContainText(formatEventDate(c.wedding.eventDate, { weekday: true }));
     await expect(weddingLine).toContainText(CLIENT_STATUS_CLIENT_LABEL["new-inquiry"]);
     const maternityLine = page
       .getByRole("article", { name: qLabel })
@@ -1492,8 +1482,8 @@ test.describe("a session's project address, sign-in and the dashboard", () => {
     await noRichBox(adminPage);
     await expect(adminPage.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
     await expect(adminPage.getByRole("button", { name: "Save changes" })).toHaveCount(0);
-    await expect(adminPage.getByRole("region", { name: /^Details for / })).toHaveCount(0);
-    await expect(adminPage.getByRole("region", { name: /^Upload a document for / })).toHaveCount(0);
+    await expect(adminPage.getByRole("button", { name: /^Update / })).toHaveCount(0);
+    await expect(adminPage.getByText("Share a file with me")).toHaveCount(0);
     await expect(adminPage.locator('input[type="file"]')).toHaveCount(0);
 
     await adminPage.context().clearCookies();
@@ -1619,7 +1609,7 @@ test.describe("grouping in the portal", () => {
     await page.goto("/portal/dashboard");
     await expect(page.getByRole("article", { name: LABEL })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Take out / })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Group your projects" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: GROUPING })).toHaveCount(0);
   });
 
   test("projects in two bookings can't be grouped: 422, and each stays in its own", async ({
@@ -1753,7 +1743,7 @@ test.describe("grouping in the portal", () => {
 
     const page = await portalPage(email);
     await page.goto("/portal/dashboard");
-    await expect(page.getByRole("heading", { level: 2, name: "Group your projects" })).toBeVisible();
+    await openPart(page, GROUPING);
     await expect(page.getByRole("heading", { level: 3, name: LABEL, exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { level: 3, name: oneLabel, exact: true })).toBeVisible();
     // Take out on the booking of two alone.
@@ -1788,7 +1778,7 @@ test.describe("grouping in the portal", () => {
     await newBooking(adminRequest, [c.wedding, c.engagement], LABEL);
     let page = await portalPage(c.email);
     await page.goto("/portal/dashboard");
-    await expect(page.getByRole("heading", { level: 2, name: "Group your projects" })).toBeVisible();
+    await openPart(page, GROUPING);
     await expect(page.getByRole("button", { name: /^Take out / })).toHaveCount(2);
     await expect(page.getByRole("checkbox")).toHaveCount(0);
 
@@ -1799,7 +1789,7 @@ test.describe("grouping in the portal", () => {
     page = await portalPage(lead.email);
     await page.goto("/portal/dashboard");
     await expect(page.locator(`a[href="/portal/projects/${lead.id}"]`)).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Group your projects" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: GROUPING })).toHaveCount(0);
   });
 
   test("signed out answers 401; a malformed request, a new booking of one project or with no name, 400", async ({

@@ -206,7 +206,7 @@ test("a page places a kit piece and never redraws it", () => {
   expect(redrawn).toEqual([]);
 });
 
-// Hub, portal and message lines still under 14px, by file and how many. The
+// Hub lines still under 14px, by file and how many. The
 // count only goes down, and a file leaves the list at none.
 const SMALL_TEXT = {
   "src/app/admin/content/page.tsx": 1,
@@ -230,13 +230,6 @@ const SMALL_TEXT = {
   "src/components/admin/ai/InquiryTriage.tsx": 1,
   "src/components/admin/ai/PrepBrief.tsx": 1,
   "src/components/admin/ai/ThreadSummary.tsx": 2,
-  "src/components/messages/EventRow.tsx": 1,
-  "src/components/messages/MessageThread.tsx": 3,
-  "src/components/messages/MoveMessage.tsx": 1,
-  "src/components/messages/ReleaseHeldReply.tsx": 1,
-  "src/components/messages/ThreadRow.tsx": 2,
-  "src/components/portal/ProjectSections.tsx": 2,
-  "src/components/portal/QuestionnaireCallout.tsx": 2,
 };
 
 test("no text is under 14px but the lines still listed", () => {

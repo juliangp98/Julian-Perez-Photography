@@ -13,6 +13,7 @@ import {
 } from "./support/test-store";
 import { ALERTS, VERIFIED, freshMessageId, receive, startThread } from "./support/inbound";
 import { opened, rowOn as rowOf } from "./support/thread";
+import { GROUPING, PROJECT_DETAILS, YOUR_DETAILS, openPart } from "./support/portal";
 import {
   editor,
   formattingToolbar,
@@ -836,7 +837,7 @@ const newProject = (adminRequest: APIRequestContext, tag: string, opts: NewProje
 const sentTo = (calls: FakeCall[], to: string) =>
   calls.filter((c) => c.path === "/emails" && [c.body?.to].flat().includes(to));
 
-test("the project page: the next step, the tracker, links by kind, and the plan once proposed", async ({
+test("the project page: the next step, the tracker, the files by kind, and the plan once proposed", async ({
   adminRequest,
   portalPage,
 }) => {
@@ -858,9 +859,9 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   await expect(page.getByText(/^Step 1 of 10: Inquiry$/)).toBeVisible();
   // Before a proposal, no plan, but the facts, other dates and places are there.
   await expect(page.getByText("Getting ready at the inn")).toHaveCount(0);
-  const glance = page.getByRole("region", { name: "At a glance" });
-  await expect(glance).toContainText("Rehearsal dinner: June 11, 2027");
-  await expect(glance).toContainText("Stone Barn");
+  const day = page.getByRole("region", { name: "Your day" });
+  await expect(day).toContainText("Rehearsal dinner: June 11, 2027");
+  await expect(day).toContainText("Stone Barn");
   // The questionnaire is there to fill in before the shoot.
   const questionnaire = page.getByRole("heading", { name: "Your planning questionnaire" });
   await expect(questionnaire).toBeVisible();
@@ -881,12 +882,11 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
     "href",
     "https://links.example.com/proposal",
   );
-  await expect(page.getByRole("heading", { name: "Your plan", exact: true })).toBeVisible();
-  await expect(page.getByText("Getting ready at the inn, then the garden ceremony.")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Your plan" })).toContainText("Date held until");
-  // Links grouped by kind, each under its own heading.
-  await expect(page.getByRole("heading", { name: "Proposal", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Timeline", exact: true })).toBeVisible();
+  await expect(day.getByText("Getting ready at the inn, then the garden ceremony.")).toBeVisible();
+  await expect(day).toContainText("Date held until");
+  // The files in one list, by kind, then the place to add one.
+  const files = page.getByRole("region", { name: "Files", exact: true });
+  await expect(files.getByRole("listitem")).toHaveText([/^Your proposalOpen$/, /^Draft timelineOpen$/, /^Share a file with me/]);
   await expectFitsPhone(page);
 
   // Scanned with the message box's editor mounted.
@@ -904,7 +904,7 @@ test("the project page: the next step, the tracker, links by kind, and the plan 
   });
   await page.reload();
   await expect(next).toContainText("Sign your contract");
-  await expect(page.getByText(CLIENT_STATUS_CLIENT_LABEL.booked, { exact: true })).toBeVisible();
+  await expect(page.getByText(/^Step \d+ of \d+: Reserving your date$/)).toBeVisible();
   await expect(page.getByText("Date held until")).toHaveCount(0);
 
   // Booked, and the shoot came and went with nothing moving it on: the page
@@ -1099,7 +1099,7 @@ test("a second photographer's invite opens the project, with a call sheet, not t
   // Julian's number to call (DAY_OF_PHONE in playwright.config.ts), with his
   // email under it, each a link.
   await expect(sheet).toContainText("Day-of contact");
-  await expect(sheet).toContainText("Julian, (703) 555-0123");
+  await expect(sheet).toContainText(/\(703\) 555-0123Julian, \S+@/);
   await expect(sheet.getByRole("link", { name: "(703) 555-0123" })).toHaveAttribute("href", "tel:+17035550123");
   const write = sheet.getByRole("link", { name: /@/ });
   await expect(write).toHaveAttribute("href", `mailto:${(await write.innerText()).trim()}`);
@@ -1178,7 +1178,6 @@ test("a booking the questionnaire moved past stays at Reserving your date until 
   const next = page.getByRole("region", { name: "Your next step" });
   await expect(next).toContainText("Sign your contract and pay the retainer");
   await expect(page.getByText(/^Step \d+ of \d+: Reserving your date$/)).toBeVisible();
-  await expect(page.getByText(CLIENT_STATUS_CLIENT_LABEL.booked, { exact: true })).toBeVisible();
   // Their dashboard card reads the same.
   await page.goto("/portal/dashboard");
   const card = page.locator(`a[href="/portal/projects/${p.id}"]`);
@@ -1194,7 +1193,6 @@ test("a booking the questionnaire moved past stays at Reserving your date until 
   await page.reload();
   await expect(next).toContainText("Fill in your planning questionnaire");
   await expect(page.getByText(/^Step \d+ of \d+: Planning$/)).toBeVisible();
-  await expect(page.getByText(CLIENT_STATUS_CLIENT_LABEL.planning, { exact: true })).toBeVisible();
 });
 
 test("View as client shows the client's page read-only, to the owner alone: the same thread, with no Formatting toolbar, Send button or box before the editor mounts", async ({
@@ -1233,8 +1231,8 @@ test("View as client shows the client's page read-only, to the owner alone: the 
   // Nothing to send or save from here.
   await noRichBox(adminPage);
   await expect(adminPage.getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
-  await expect(adminPage.getByRole("heading", { name: "Update your details" })).toHaveCount(0);
-  await expect(adminPage.getByRole("heading", { name: "Upload a document" })).toHaveCount(0);
+  await expect(adminPage.getByRole("button", { name: "Update your details" })).toHaveCount(0);
+  await expect(adminPage.getByText("Share a file with me")).toHaveCount(0);
   // The questionnaire saves to the project and emails the client, so its
   // link isn't offered here, in the next step or the callout.
   await patchProject(p.id, { status: "planning" });
@@ -1448,9 +1446,9 @@ test.describe("the partner and the Cc list in the portal", () => {
     await expect(page.getByText("Shared with you")).toHaveCount(0);
     // Read from the partner's side: their partner is the client, and the
     // questionnaire carries the project's details, not theirs.
-    const glance = page.getByRole("region", { name: "At a glance" });
-    await expect(glance).toContainText(p.name);
-    await expect(glance).not.toContainText("Sam Lane");
+    const day = page.getByRole("region", { name: "Your day" });
+    await expect(day).toContainText(p.name);
+    await expect(day).not.toContainText("Sam Lane");
     await expect(page.getByText("The project’s details carry over", { exact: false })).toBeVisible();
     await expect(page.getByText("Your details here carry over", { exact: false })).toHaveCount(0);
     const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast"]).analyze();
@@ -1477,19 +1475,20 @@ test.describe("the partner and the Cc list in the portal", () => {
 
     // Their own project reads as the client's: their phone, their partner's name.
     await page.goto(`/portal/projects/${own.id}`);
-    const yours = page.getByRole("region", { name: "Update your details" });
+    const yours = await openPart(page, YOUR_DETAILS);
     await expect(yours.getByLabel("Phone")).toBeVisible();
     await expect(yours.getByLabel("Partner name")).toBeVisible();
     // The couple's reads as the partner's.
     await page.goto(`/portal/projects/${couple.id}`);
-    const theirs = page.getByRole("region", { name: "Update the project’s details" });
+    const theirs = await openPart(page, PROJECT_DETAILS);
     await expect(theirs.getByLabel("Your name")).toHaveValue("Sam Lane");
     await expect(theirs.getByLabel("Phone")).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Update your details" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: YOUR_DETAILS })).toHaveCount(0);
 
     // The two have different people on them: the grouping panel offers both
     // open leads, says why they can't share a booking, and groups nothing.
     await page.goto("/portal/dashboard");
+    await openPart(page, GROUPING);
     const boxes = page.getByRole("checkbox");
     await expect(boxes).toHaveCount(2);
     const groupThem = page.getByRole("button", { name: "Group them", exact: true });
@@ -1537,7 +1536,7 @@ test.describe("the partner and the Cc list in the portal", () => {
     await patchProject(p.id, { phone: "(703) 555-0142" });
     const page = await portalPage(partner);
     await page.goto(`/portal/projects/${p.id}`);
-    const details = page.getByRole("region", { name: "Update the project’s details" });
+    const details = await openPart(page, PROJECT_DETAILS);
     await expect(details).toContainText("I’ll see any changes you make here.");
     await expect(details.getByLabel("Phone")).toHaveCount(0);
     await details.getByLabel("Your name").fill("Sam Rivera");
@@ -1865,7 +1864,7 @@ test.describe("the partner and the Cc list in the portal", () => {
     });
 
     await page.goto("/portal/dashboard");
-    await page.getByRole("button", { name: "+ Start a new project" }).click();
+    await page.getByRole("button", { name: "Start a new project" }).click();
     // A service the site hides isn't offered here, and is in the hub
     // (control-lines.spec.ts).
     await expect(page.getByLabel("What are you thinking?").locator("option", { hasText: "Modeling" })).toHaveCount(0);
@@ -1882,7 +1881,7 @@ test.describe("the partner and the Cc list in the portal", () => {
       partner_email: null,
       service_type: "weddings",
     });
-    await expect(page.getByRole("heading", { name: "Update your details" })).toBeVisible();
+    await expect(page.getByRole("button", { name: YOUR_DETAILS })).toBeVisible();
     // Their own now comes first.
     const again = await page.request.post("/api/portal/create-project", { data: { serviceType: "weddings" } });
     expect((await again.json()).duplicate).toMatchObject({ id: own, as: "client" });
@@ -2151,7 +2150,7 @@ test.describe("the portal's message box", () => {
   });
 });
 
-// The plan Julian writes on the Details tab and "Your plan" in the portal:
+// The plan Julian writes on the Details tab and "Your day" in the portal:
 // both columns written on a save, the HTML drawn while its text is still the
 // plan's text, else the text with each address a named link (a site address
 // by its words, another by its host), which the editor starts from too.
@@ -2174,7 +2173,7 @@ test.describe("the plan summary", () => {
     });
 
     const page = await portalPage(p.email);
-    const plan = page.getByRole("region", { name: "Your plan" });
+    const plan = page.getByRole("region", { name: "Your day" });
     const named = async () => {
       await expect(plan.getByRole("link", { name: LINK_WORDS.portal, exact: true })).toHaveAttribute("href", portal);
       await expect(plan.getByRole("link", { name: "maps.example.com", exact: true })).toHaveAttribute("href", map);
@@ -2206,7 +2205,7 @@ test.describe("the plan summary", () => {
     await named();
   });
 
-  test("a plan saved with formatting writes both columns and the portal draws its HTML; an older page re-posting the same text keeps the HTML; cleared, it writes \"\" and null, and 'Your plan' and the next step's 'Your plan is below.' go", async ({
+  test("a plan saved with formatting writes both columns and the portal draws its HTML; an older page re-posting the same text keeps the HTML; cleared, it writes \"\" and null, and the plan and the next step's 'Your plan is below.' go", async ({
     adminRequest,
     portalPage,
   }) => {
@@ -2223,7 +2222,7 @@ test.describe("the plan summary", () => {
     await save({ planSummaryHtml: html });
     expect(await columns()).toEqual({ plan_summary: text, plan_summary_html: html });
     const page = await portalPage(p.email);
-    const plan = page.getByRole("region", { name: "Your plan" });
+    const plan = page.getByRole("region", { name: "Your day" });
     const next = page.getByRole("region", { name: "Your next step" });
     const drawn = async () => {
       await expect(plan.locator("strong", { hasText: "the inn" })).toBeVisible();
@@ -2248,7 +2247,6 @@ test.describe("the plan summary", () => {
     await save({ planSummaryHtml: "<p></p>" });
     expect(await columns()).toEqual({ plan_summary: "", plan_summary_html: null });
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Your plan", exact: true })).toHaveCount(0);
     await expect(page.getByText("Getting ready at")).toHaveCount(0);
     await expect(next).toContainText("Write to me here with anything that changes.");
     await expect(next).not.toContainText("Your plan is below.");
@@ -2267,7 +2265,7 @@ test.describe("the plan summary", () => {
 
     const page = await portalPage(p.email);
     await page.goto(`/portal/projects/${p.id}`);
-    const plan = page.getByRole("region", { name: "Your plan" });
+    const plan = page.getByRole("region", { name: "Your day" });
     await expect(plan).toContainText(text);
     await expect(plan).not.toContainText(sentinel);
 
@@ -2301,14 +2299,14 @@ test.describe("the plan summary", () => {
     await page.goto(`/portal/projects/${p.id}`);
     expect(await page.content()).not.toContain(sentinel);
     await expect(page.getByRole("region", { name: "Call sheet" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Your plan", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Your day", exact: true })).toHaveCount(0);
     await expect(page.getByText("Ceremony at four")).toHaveCount(0);
 
     // The plan as Julian formatted it, its text matching, for View as client.
     await seedPlan(p.id, { html: "<p>Ceremony at <strong>four</strong>, portraits after.</p>" });
     await adminPage.goto(`/admin/projects/${p.id}/client`);
     await expect(adminPage.getByText("Viewing as the client")).toBeVisible();
-    const plan = adminPage.getByRole("region", { name: "Your plan" });
+    const plan = adminPage.getByRole("region", { name: "Your day" });
     await expect(plan).toContainText("Ceremony at four, portraits after.");
     await expect(plan.locator("strong", { hasText: "four" })).toBeVisible();
     await noRichBox(adminPage);

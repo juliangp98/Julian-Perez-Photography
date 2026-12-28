@@ -473,8 +473,8 @@ for complex JSONB edits.
 **One row is one project; the email is the person.** A single client can hold
 several projects at once — an engagement and a wedding, a maternity and a
 newborn session, or a handful of unrelated shoots — so the portal opens to a
-**menu of that person's projects**, styled like the services / galleries index
-and grouped under Julian's photographic categories. Several sessions for one
+**list of that person's projects**, a card across the page for each, grouped
+under Julian's photographic categories when there's more than one kind. Several sessions for one
 couple (an engagement and a wedding, say) make one **booking**
 (`src/lib/bookings.ts` holds its rules, `src/lib/bookings-store.ts` reads and
 writes it). Each session is still a project with its own date, status,
@@ -490,9 +490,9 @@ of the booking's, an optional date and where it starts, preselected at
 Contract signed when the booking's contract already covers it). In the portal
 a booking is one page (`/portal/bookings/<id>`), with a section per session
 and one Messages section that reads every session's thread; a session's own
-address sends its owners there, and the menu shows the booking as one card
+address sends its owners there, and the list shows the booking as one card
 with a line per session. The client or the partner can group their own
-projects into a booking from the menu while none of them is booked yet and
+projects into a booking from the list while none of them is booked yet and
 the booking holds no contract or payments of its own.
 
 One contract and one retainer can cover a whole booking. The booking panel's
@@ -557,17 +557,17 @@ client's one next step, with a button when there's something to do (`clientNextS
 files by kind (the proposal, contract, invoice, highlights, gallery, highlight
 film and full film links Julian adds, plus anything the client uploads; a film
 is a link to watch it on, never a file), the project's message thread
-(see "Client messages" below; it also lists events, such as a file shared, an upload, a paid invoice and the questionnaire answers coming in, and the message box, which takes formatting and links, sits under the intro), the plan, formatted as Julian wrote it, once the project is at Quote sent or later, how they're paying, the
+(see "Client messages" below; it also lists events, such as a file shared, an upload, a paid invoice and the questionnaire answers coming in, and the message box, which takes formatting and links, stands over it), the plan, formatted as Julian wrote it, once the project is at Quote sent or later, how they're paying, the
 matching planning questionnaire, opening with their details filled in (read on the server through the link's key, never carried in the address), limited edits
 and uploads. Signing in returns a client to the page they came from; with no
 page asked for, it opens their one project (or their one booking, when every
-project they own is in it), or the menu when they have several. A second
+project they own is in it), or the list when they have several. A second
 photographer sees a call sheet instead, with Julian as the day-of contact (his
 email, and his number when `DAY_OF_PHONE` is set), and Julian can open any project as its
 client sees it ("View as client"). A project can also name the client's
 partner, who signs in with their own address and sees and uses the project as
-the client does, except that they can't edit the client's phone; their menu
-lists their own projects first, then the ones they're the partner on, and each
+the client does, except that they can't edit the client's phone; their list
+has their own projects first, then the ones they're the partner on, and each
 opens in the role they have on it.
 
 The admin area is gated by a magic link to `ADMIN_EMAIL` (same mechanism as the

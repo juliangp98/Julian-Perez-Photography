@@ -2,6 +2,7 @@ import { BlobAccessError, BlobContentTypeNotAllowedError } from "@vercel/blob";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, FAKE_PROVIDERS_URL, hasTestStore } from "./support/fixtures";
 import { BLOB_STORE_HOST, BLOB_TOKEN, getPayloadFromClientToken } from "./support/blob";
+import { shareRow } from "./support/portal";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
 import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
 import { ADMIN_SESSION_COOKIE, SESSION_COOKIE } from "../../src/lib/auth";
@@ -199,7 +200,7 @@ test("upload: a project's client and partner get a token for it, and nobody else
   await expectNotFound(await shooter.ask(path), "a second photographer");
   await shooter.page.goto(`/portal/projects/${p.id}`);
   await expect(shooter.page.getByRole("region", { name: "Call sheet" })).toBeVisible();
-  await expect(shooter.page.getByRole("heading", { name: "Upload a document" })).toHaveCount(0);
+  await expect(shooter.page.getByText("Share a file with me")).toHaveCount(0);
 
   // The partner, until they're taken off the project; the session is the same.
   const sam = await signedInAs(partner);
@@ -510,7 +511,7 @@ test("upload: in the portal, a file that can't go up says why, and one with no t
   const p = await newProject(adminRequest, "Upload words portal");
   const page = await portalPage(p.email);
   await page.goto(`/portal/projects/${p.id}`);
-  await expectRefusals(page, page.getByRole("region", { name: "Upload a document" }), "Uploaded!", p.id);
+  await expectRefusals(page, shareRow(page), "Uploaded!", p.id);
 });
 
 test("upload: on the admin Links tab, a file that can't go up says why, and one with no type is left to storage", async ({
@@ -535,7 +536,7 @@ test("upload: a partner removed while the page is open is told where to look, ne
   const page = await portalPage(partner);
   await answerBlobUploads(page);
   await page.goto(`/portal/projects/${p.id}`);
-  const box = page.getByRole("region", { name: "Upload a document" });
+  const box = shareRow(page);
   await expect(box).toBeVisible();
   await patchProject(p.id, { partner_email: null });
   await pickRefused(box, { name: "floor-plan.pdf", type: "application/pdf" }, NOT_UPLOADED);
@@ -591,7 +592,7 @@ test("upload: a file that's stored but couldn't be linked says why beside its bu
   for (const { path, box, api, lines, pick, kept } of [
     {
       path: `/portal/projects/${p.id}`,
-      box: page.getByRole("region", { name: "Upload a document" }),
+      box: shareRow(page),
       api: "**/api/portal/attach-document",
       lines: [NOT_UPLOADED, SIGNED_OUT, `I couldn't ${UNSURE}`],
       pick: async (box: Locator) => void (await box.getByLabel("Document type").selectOption("timeline")),

@@ -123,7 +123,7 @@ test.describe("a surprise's partner in the portal", () => {
 
     const sam = await portalPage(p.sam);
     await sam.goto("/portal/dashboard");
-    await expect(sam.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await expect(sam.getByRole("heading", { name: "Your projects" })).toBeVisible();
     await expect(sam.locator(`a[href="/portal/projects/${own.id}"]`).first()).toBeVisible();
     await expect(sam.locator(`a[href="/portal/projects/${p.id}"]`)).toHaveCount(0);
     await expectNoneOf(sam, secrets);
