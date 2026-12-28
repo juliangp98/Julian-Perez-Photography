@@ -13,6 +13,8 @@ test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
 
 const WRITE = "Questions? Write here, or reply to any of my emails. Both reach me.";
 const REPLY = /^Questions\? Reply to any of my emails, or write to \S+@\S+\.$/;
+// The page the header marks as the one someone is on.
+const marked = (page: Page) => page.getByRole("banner").locator("[aria-current]");
 const closing = (page: Page) => page.getByRole("main").getByText(/^Questions\?/);
 
 test("each portal page ends with how to reach Julian: the box, where it has one, and else his address", async ({
@@ -30,6 +32,7 @@ test("each portal page ends with how to reach Julian: the box, where it has one,
   let page = await portalPage(booking.wedding.email);
   await page.goto(`/portal/bookings/${booking.id}`);
   await expect(closing(page)).toHaveText(WRITE);
+  await expect(marked(page)).toHaveText("Your projects");
   await expectFitsPhone(page);
   await page.goto("/portal/dashboard");
   await expect(closing(page)).toHaveText(REPLY);
@@ -37,6 +40,7 @@ test("each portal page ends with how to reach Julian: the box, where it has one,
   page = await portalPage(own.email);
   await page.goto(`/portal/projects/${own.id}`);
   await expect(closing(page)).toHaveText(WRITE);
+  await expect(marked(page)).toHaveText("Your projects");
   await expect(page.getByRole("textbox", { name: "Write to Julian" })).toBeVisible();
   // Another's booking reads like an address that was never one.
   expect((await page.goto(`/portal/bookings/${booking.id}`))?.status()).toBe(404);
@@ -106,6 +110,24 @@ test("on paper the call sheet and a booking's payments stand without the header,
   await expect(sheet.getByText("Day-of contact")).toBeVisible();
   await expect(pressable(page)).toHaveCount(0);
   await expect(page.locator("header")).toBeHidden();
+});
+
+test("on paper a project's details and a booking's payments keep their boxes, which say what's known, and lose the ones to add with", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  const booking = await engagementAndWedding(adminRequest, "hub paper", {
+    wedding: { status: "booked", locations: [{ label: "Stone Barn", address: "1 Farm Rd" }] },
+  });
+  await bookingMoney(booking.id, { total_cents: 450_000, package_name: "Silver" });
+  await page.goto(`/admin/projects/${booking.wedding.id}?tab=details`);
+  await expect(marked(page)).toHaveText("Projects");
+  await page.emulateMedia({ media: "print" });
+  await expect(page.locator("main button").filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator("header")).toBeHidden();
+  await expect(page.locator("#a-name")).toBeVisible();
+  await expect(page.getByText(/^Balance:/)).toBeVisible();
+  for (const adds of ["Danger zone", "Add a second photographer"]) await expect(page.getByText(adds, { exact: true }), adds).toBeHidden();
 });
 
 test("a writing box and a file's kind are 16px on a phone, in the portal and in Compose", async ({ adminRequest, adminPage, browser, portalPage, baseURL }) => {

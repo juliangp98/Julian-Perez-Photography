@@ -24,7 +24,9 @@ const ERROR_EDGE = "border-danger focus:border-danger focus:ring-danger";
 // the box takes the focus.
 export const smallBoxText = "text-base sm:pointer-fine:text-sm";
 
-const FULL = "w-full min-h-12 px-3.5 py-2.75";
+// Its size is said here, since a box takes its words' size from the text around
+// it.
+const FULL = "w-full min-h-12 px-3.5 py-2.75 text-base";
 const FULL_BOX = `${BOX} ${FULL}`;
 
 export const inputClass = `${FULL_BOX} ${PLAIN_EDGE}`;

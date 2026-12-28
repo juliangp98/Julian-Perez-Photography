@@ -164,8 +164,13 @@ test.describe("on a phone", () => {
     let seen = 0;
     for (const path of ["/portal/dashboard", "/admin/projects", "/admin/content", "/admin/content?tab=copy", "/admin/content?tab=emails"]) {
       await page.goto(path);
-      const start = page.getByRole("button", { name: /^\+ (Start a new|New) project$/ });
-      if (await start.count()) await start.click();
+      if (/dashboard|projects/.test(path)) {
+        // A press before the page runs its scripts does nothing.
+        await expect(async () => {
+          await page.getByRole("button", { name: /^\+ (Start a new|New) project$/ }).click({ timeout: 1_000 });
+          await expect(page.getByRole("main").locator("form select")).toBeVisible({ timeout: 1_000 });
+        }).toPass({ timeout: 15_000 });
+      }
       // The writing box comes in a moment after its page.
       await page.waitForLoadState("networkidle");
       const small = await page.locator("main :is(input, select, textarea, [contenteditable=true]):visible").evaluateAll((all) => ({
@@ -195,17 +200,23 @@ test("the first thing a keyboard reaches leads past the header, to the page", as
   await signIn(page, baseURL!);
   for (const path of ["/admin/content", "/portal/dashboard", "/portal"]) {
     if (path === "/portal") await page.context().clearCookies();
-    await page.goto(path);
     const skip = page.getByRole("link", { name: "Skip to the page", exact: true });
-    expect((await skip.boundingBox())!.width, "out of sight until it's reached").toBeLessThan(5);
-    await page.keyboard.press("Tab");
-    await expect(skip).toBeFocused();
-    await expectOnTop(skip);
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("main")).toBeFocused();
+    // A press before the page runs its scripts leads there and leaves the focus.
+    await expect(async () => {
+      await page.goto(path);
+      expect((await skip.boundingBox())!.width, "out of sight until it's reached").toBeLessThan(5);
+      await page.keyboard.press("Tab");
+      await expect(skip).toBeFocused();
+      await expectOnTop(skip);
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("main")).toBeFocused({ timeout: 1_000 });
+    }).toPass({ timeout: 20_000 });
     await expect(skip).not.toBeInViewport({ ratio: 1 });
     await page.keyboard.press("Tab");
     expect(await page.evaluate(() => !!document.activeElement?.closest("main")), path).toBe(true);
+    // Left able to hold the focus, the page would take it at every press beside
+    // something.
+    await expect(page.getByRole("main")).not.toHaveAttribute("tabindex");
   }
 });
 
@@ -236,13 +247,15 @@ test("a sign-in page has the name alone over one column, and says how to reach J
 });
 
 test("once the link is on its way, that takes the form's place and the focus", async ({ page }) => {
-  await page.goto("/admin");
+  await page.goto("/admin?error=invalid-link");
+  await expect(page.getByText(/invalid or has expired/)).toBeVisible();
   await expect(async () => {
     await page.getByLabel("Email", { exact: true }).fill(ADMIN_EMAIL);
     await page.getByRole("button", { name: "Send my sign-in link", exact: true }).click();
     await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0, { timeout: 5_000 });
   }).toPass({ timeout: 20_000 });
   await expect(page.locator(":focus")).toContainText("a sign-in link is on its way. It expires in 20 minutes.");
+  await expect(page.getByText(/invalid or has expired/), "what was wrong with the last one goes").toHaveCount(0);
   await expect(page.getByText(/^Trouble signing in\?/)).toBeVisible();
   await page.goto(await magicLinkFor(ADMIN_EMAIL));
   await expect(page).toHaveURL("/admin/projects");
@@ -263,10 +276,13 @@ test("an address no page answers keeps the area's header, says so, and leads bac
     await page.getByRole("main").getByRole("link", { name: back, exact: true }).click();
     await expect(page).toHaveURL(to);
   }
-  // Signed out, it's the sign-in page as for any other.
+  // Signed out, it's the sign-in page as for any other, under the address a
+  // sign-in link lands on too.
   await page.context().clearCookies();
-  await page.goto("/portal/nowhere");
-  await expect(page).toHaveURL(/\/portal\?from=/);
+  for (const [path, signInPage] of [["/portal/nowhere", "/portal"], ["/portal/verify/nowhere", "/portal"], ["/admin/verify/nowhere", "/admin"]]) {
+    await page.goto(path);
+    expect(new URL(page.url()).pathname, path).toBe(signInPage);
+  }
   // An address that only begins like one is the site's.
   await page.goto("/portals");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("This page wandered off.");

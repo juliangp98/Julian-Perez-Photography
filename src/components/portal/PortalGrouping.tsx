@@ -70,7 +70,7 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
 
   const name = label.trim();
   return (
-    <Panel className="space-y-6">
+    <Panel className="space-y-6 print:hidden">
       <div>
         <h2 className="font-serif text-2xl">Group your projects</h2>
         <p className="mt-2 text-sm text-muted">

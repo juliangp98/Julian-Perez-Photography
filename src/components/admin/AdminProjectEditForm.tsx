@@ -294,7 +294,7 @@ export default function AdminProjectEditForm({
 
   const legend = "font-serif text-xl";
   return (
-    <form onSubmit={submit} className="space-y-10">
+    <form onSubmit={submit} data-prints="" className="space-y-10">
       <fieldset>
         <legend className={legend}>Shared with the client</legend>
         <p className="mt-1 text-sm text-muted">The client sees these in their portal.</p>

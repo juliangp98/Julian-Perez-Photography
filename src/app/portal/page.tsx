@@ -37,8 +37,7 @@ export default async function PortalLoginPage({
     <SignIn
       title="Sign in"
       line="Enter the email you used with me and I’ll send you a secure sign-in link. No password needed."
-      error={error}
-      form={<PortalLoginForm next={next} />}
+      form={<PortalLoginForm next={next} linkError={error} />}
     >
       <div className="mt-7 space-y-3 border-t border-border pt-5">
         {hubSignIn && (

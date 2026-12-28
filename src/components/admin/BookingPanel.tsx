@@ -118,6 +118,7 @@ function NotesForm({
   const { notes } = form.fields;
   return (
     <form
+      data-prints=""
       onSubmit={async (e) => {
         e.preventDefault();
         if (form.dirty && (await save(notes))) form.settle({ notes });

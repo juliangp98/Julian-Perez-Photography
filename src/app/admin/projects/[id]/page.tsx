@@ -1069,26 +1069,28 @@ export default async function AdminProjectDetailPage({
               />
             </RailCard>
 
-            <RailCard title="Danger zone" tone="danger">
-              <p className="mb-4 text-sm text-muted">
-                Permanently remove this project, its record and the files
-                stored with it. This can&rsquo;t be undone.
-              </p>
-              <DeleteProjectButton
-                projectId={record.id}
-                projectName={projectDisplayName(record)}
-                {...(view
-                  ? {
-                      booking: {
-                        label: view.booking.label,
-                        ends: endsOneFewer(view.sessions.length, view.booking),
-                        notes: !!view.booking.notes.trim(),
-                        money: view.booking.money,
-                      },
-                    }
-                  : {})}
-              />
-            </RailCard>
+            <div className="print:hidden">
+              <RailCard title="Danger zone" tone="danger">
+                <p className="mb-4 text-sm text-muted">
+                  Permanently remove this project, its record and the files
+                  stored with it. This can&rsquo;t be undone.
+                </p>
+                <DeleteProjectButton
+                  projectId={record.id}
+                  projectName={projectDisplayName(record)}
+                  {...(view
+                    ? {
+                        booking: {
+                          label: view.booking.label,
+                          ends: endsOneFewer(view.sessions.length, view.booking),
+                          notes: !!view.booking.notes.trim(),
+                          money: view.booking.money,
+                        },
+                      }
+                    : {})}
+                />
+              </RailCard>
+            </div>
           </aside>
         </div>
       )}

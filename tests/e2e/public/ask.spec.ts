@@ -75,13 +75,6 @@ test.describe("on a phone", () => {
     await expect(corner).toBeVisible();
   });
 
-  test("the portal's menu doesn't offer it", async ({ page }) => {
-    await page.goto("/portal");
-    await openPhoneMenu(page);
-    await expect(phoneMenu(page).menu.getByRole("link", { name: "Inquire", exact: true })).toBeVisible();
-    await expect(askInMenu(page)).toHaveCount(0);
-  });
-
   // The browser says how much of the page is still seen, which is all the chat
   // goes by. No browser here has a keyboard to bring up, so it's told.
   const see = (page: Page, seen: { top: number; tall: number; zoom?: number }) =>

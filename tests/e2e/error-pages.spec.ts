@@ -26,7 +26,7 @@ test("a page that broke says what to do, and so does the last resort, in the sam
 
   // The portal's and the hub's say it for the person there, and lead back.
   expect(words(portal)).toBe(
-    "Something went wrong on my side. Try again. If it keeps happening, reply to any of my emails. Try again Your projects",
+    `Something went wrong on my side. Try again. If it keeps happening, reply to any of my emails. Try again Your projects Questions? Reply to any of my emails, or write to ${CONTACT_EMAIL} .`,
   );
   expect(portal).toMatch(/<a\b[^>]*href="\/portal\/dashboard"[^>]*>Your projects<\/a>/);
   expect(words(hub)).toBe("Something went wrong. Try again Projects");

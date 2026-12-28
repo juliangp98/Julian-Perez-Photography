@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import Button from "@/components/ui/Button";
+import Button, { buttonClass } from "@/components/ui/Button";
 import AreaPage, { areaTitle } from "./AreaPage";
 
 // What stands in for a page of the portal's or the hub's that's missing or that
 // broke: what happened, and the way back to the area's first page. `children` is
-// what else can be done, before it. No server code, since the page that broke is
+// what can be done about one that broke, before it. No server code, since the page that broke is
 // drawn in the browser.
 export default function AreaProblem({
   title,
@@ -22,10 +22,20 @@ export default function AreaProblem({
       <h1 className={areaTitle}>{title}</h1>
       {line && <p className="mt-3 text-[17px] text-muted">{line}</p>}
       <div className="mt-6.5 flex flex-wrap gap-x-6 gap-y-2">
-        {children}
-        <Button href={back.href} variant={children ? "second" : "main"}>
-          {back.label}
-        </Button>
+        {children ? (
+          <>
+            {children}
+            {/* A full load. An error stays up until the address changes, and the
+                page that broke may be the one this leads to. */}
+            <a href={back.href} className={buttonClass("second")}>
+              {back.label}
+            </a>
+          </>
+        ) : (
+          <Button href={back.href} variant="main">
+            {back.label}
+          </Button>
+        )}
       </div>
     </AreaPage>
   );

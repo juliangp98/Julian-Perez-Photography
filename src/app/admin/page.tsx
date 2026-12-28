@@ -29,12 +29,12 @@ export default async function AdminLoginPage({
     <SignIn
       title="Owner sign-in"
       line="Enter your owner email and I’ll send a secure sign-in link."
-      error={error}
       form={
         <PortalLoginForm
           endpoint="/api/admin/request-link"
           sentMessage="If that email is authorized, a sign-in link is on its way. It expires in 20 minutes."
           next={next}
+          linkError={error}
         />
       }
     />

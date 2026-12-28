@@ -31,7 +31,7 @@ export async function proxy(req: NextRequest) {
   // ── Admin area (owner only) ──
   if (pathname.startsWith("/admin")) {
     // Login + magic-link landing are public.
-    if (pathname === "/admin" || pathname.startsWith("/admin/verify")) {
+    if (pathname === "/admin" || pathname === "/admin/verify") {
       return NextResponse.next();
     }
     const adminToken = req.cookies.get(ADMIN_SESSION_COOKIE)?.value;
@@ -54,7 +54,7 @@ export async function proxy(req: NextRequest) {
 
   // ── Client portal ──
   // Public entry points within the portal.
-  if (pathname === "/portal" || pathname.startsWith("/portal/verify")) {
+  if (pathname === "/portal" || pathname === "/portal/verify") {
     return NextResponse.next();
   }
 

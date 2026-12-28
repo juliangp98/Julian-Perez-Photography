@@ -15,6 +15,15 @@
 @custom-variant tight (@container (height < max(15rem, 288px)));
 @custom-variant cramped (@container (height < 15rem));
 
+/* A page of the portal's or the hub's on paper. */
+@custom-variant area-print {
+  @media print {
+    :root:has([data-area-menu]) & {
+      @slot;
+    }
+  }
+}
+
 :root {
   --background: #fafaf7;
   --foreground: #0e0e0e;
@@ -122,6 +131,12 @@ body {
 a:hover > .nav-link::after,
 a[aria-current] > .nav-link::after {
   width: 100%;
+}
+/* Forced colors take a ground's color away, and with it this line. */
+@media (forced-colors: active) {
+  .nav-link::after {
+    background: LinkText;
+  }
 }
 
 /* The foot of Home's photo, which dissolves into the page. The page's color cut
@@ -325,11 +340,13 @@ p.is-editor-empty:first-child::before {
   }
 }
 
-/* A printed page of the portal's or the hub's has no boxes to fill in. Its header
-   (AreaMenu), its buttons (ui/Button) and the ways to other pages leave
-   themselves out, and a fold that's shut stays shut. */
+/* A printed page of the portal's or the hub's leaves out the forms, but for one
+   whose boxes hold what's known (`data-prints`: a project's details, a booking's
+   payments). Its header (AreaMenu), its buttons (ui/Button), the ways to other
+   pages and the boxes in no form leave themselves out, and a fold that's shut
+   stays shut. */
 @media print {
-  [data-area-menu] ~ main form {
+  [data-area-menu] ~ main form:not([data-prints]) {
     display: none;
   }
 }

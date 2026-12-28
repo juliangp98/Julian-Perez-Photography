@@ -127,6 +127,7 @@ function SkipToPage() {
         if (!page) return;
         e.preventDefault();
         page.tabIndex = -1;
+        page.addEventListener("blur", () => page.removeAttribute("tabindex"), { once: true });
         page.focus({ preventScroll: true });
         page.scrollIntoView();
       }}
