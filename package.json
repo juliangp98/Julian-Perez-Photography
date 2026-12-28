@@ -19,7 +19,8 @@
     "deps:update": "node --env-file-if-exists=.env.local scripts/check-deps.mjs --update",
     "env:docs": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/env-docs.mjs",
     "email:check": "node --env-file-if-exists=.env.local scripts/check-email.mjs",
-    "pictures": "node scripts/pictures.mjs"
+    "pictures": "node scripts/pictures.mjs",
+    "emails": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/emails.mjs"
   },
   "dependencies": {
     "@portabletext/react": "^8.0.3",
