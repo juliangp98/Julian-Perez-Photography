@@ -225,7 +225,6 @@ const SMALL_TEXT = {
   "src/components/admin/VoiceExamples.tsx": 3,
   "src/components/admin/ai/CopyDrafter.tsx": 1,
   "src/components/admin/ai/InquiryTriage.tsx": 1,
-  "src/components/admin/ai/PrepBrief.tsx": 1,
   "src/components/admin/ai/ThreadSummary.tsx": 2,
 };
 
@@ -661,7 +660,7 @@ test("the plan PDFs register their fonts, and read and label an answer, in one p
   const PARTS = "src/lib/pdf/parts.tsx";
   expect(offenders(/Font\.register\(/, [PARTS])).toEqual([]);
   // render.tsx loads a document, and its fonts, only when a PDF is made.
-  expect(offenders(/["'](?:@\/lib\/pdf|\.\.?\/(?:pdf\/)?)\/?parts["']/, ["src/lib/pdf/wedding-day-plan.tsx", "src/lib/pdf/wedding-films-plan.tsx"])).toEqual([]);
+  expect(offenders(/["'](?:@\/lib\/pdf|\.\.?\/(?:pdf\/)?)\/?parts["']/, ["shoot-plan", "wedding-day-plan", "wedding-films-plan"].map((plan) => `src/lib/pdf/${plan}.tsx`))).toEqual([]);
 });
 
 test("sanitize-html is imported only in mail-html.ts, and htmlparser2 only in rich-text.ts", () => {
