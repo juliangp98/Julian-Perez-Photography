@@ -30,3 +30,6 @@ export default function AreaPage({
 
 // A page's title in either area: 46px, and 36 on a phone.
 export const areaTitle = "font-serif text-4xl leading-[1.15] text-balance wrap-break-word sm:text-[46px]";
+
+// The title of one part of a page in either area: 25px, and 23 on a phone.
+export const partTitle = "font-serif text-[23px] leading-[1.3] text-balance wrap-break-word sm:text-[25px]";

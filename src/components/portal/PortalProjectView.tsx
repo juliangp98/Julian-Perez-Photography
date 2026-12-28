@@ -20,12 +20,13 @@
 // reader's own rows). Server-rendered.
 
 import { areaTitle } from "@/components/area/AreaPage";
+import UnderName from "@/components/area/UnderName";
 import MessageThread from "@/components/messages/MessageThread";
 import CallSheet from "@/components/portal/CallSheet";
 import { CoupleDay, CoupleFiles } from "@/components/portal/CoupleParts";
 import MessagesSection from "@/components/portal/MessagesSection";
 import ProjectFiles from "@/components/portal/ProjectFiles";
-import ProjectProgress, { projectLine, UnderName, ViewerBanner } from "@/components/portal/ProjectTop";
+import ProjectProgress, { projectLine, ViewerBanner } from "@/components/portal/ProjectTop";
 import { ShootAnswers } from "@/components/portal/Questionnaire";
 import { shownLabel, statusBesideTracker } from "@/lib/client-status";
 import { withNewestPlan } from "@/lib/plan-pdfs";

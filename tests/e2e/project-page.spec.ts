@@ -40,7 +40,7 @@ import { SURPRISE_TIP, outfitLine } from "../../src/lib/what-to-wear";
 
 // The admin project page (/admin/projects/[id]): a header with the facts, the
 // stage tracker, the one next step, the status and the follow-up, over five
-// tabs (Overview, Call, Messages, Links & files, Details). The stage and
+// tabs (Overview, Call, Messages, Files, Details). The stage and
 // next-step rules (src/lib/client-status.ts, src/lib/next-step.ts) are checked
 // directly; the page against the test store. Compose's Cc (chips that start
 // from the project's list, Keep on this project, the questionnaire text that
@@ -1035,7 +1035,7 @@ test("tabs: each shows its part, and a Compose link with no tab opens Messages",
   await expect(page.getByRole("heading", { name: "Compose email" })).toBeVisible();
 
   await page.goto(`${p.page}?tab=links`);
-  await expect(active()).toHaveText("Links & files");
+  await expect(active()).toHaveText("Files");
   await expect(page.locator("#links").getByText(/Nothing here yet/)).toBeVisible();
 
   await page.goto(`${p.page}?tab=details`);
@@ -1529,7 +1529,10 @@ test("overview: toward delivery, the gallery and the full film are each ticked w
 }) => {
   test.skip(!hasTestStore, "needs the test Supabase project in .env.test");
   const p = await newProject(adminRequest, "overview films", { serviceType: "wedding-films" });
-  const ticks = page.getByRole("heading", { name: "Toward delivery" }).locator("xpath=..").getByRole("listitem");
+  const ticks = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Toward delivery" }) })
+    .getByRole("listitem");
   // The ticks above the invoices and the review, with these links on.
   const reads = async (columns: Record<string, unknown>, on: string[], expected: string[]) => {
     await patchProject(p.id, {

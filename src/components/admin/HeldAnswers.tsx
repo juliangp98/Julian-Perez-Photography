@@ -19,6 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Badge from "@/components/ui/Badge";
 import Panel from "@/components/ui/Panel";
 import SelectField from "@/components/ui/fields/SelectField";
 import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
@@ -141,14 +142,16 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
     <>
       {held && (
         <div id="held-answers" className="lands">
-          <Panel tone="accent" className="space-y-4">
+          <Panel size="roomy" className="space-y-4">
             <div>
-              <h3 className="font-serif text-xl">Answers held for review</h3>
-              <p className="mt-1 text-sm text-muted">
+              <h2>
+                <Badge tone="warn">Answers held for review</Badge>
+              </h2>
+              <p className="mt-2 text-muted">
                 {`These came on ${held.when} without the project's link, so they're held for you to check. Nothing in them is applied until you accept them.`}
               </p>
               {held.otherService && (
-                <p className="mt-1 text-sm text-muted">{`They answer the ${held.otherService} questionnaire.`}</p>
+                <p className="mt-1 text-muted">{`They answer the ${held.otherService} questionnaire.`}</p>
               )}
             </div>
             {choices && (
@@ -162,7 +165,7 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
               />
             )}
             {changes.length > 0 && (
-              <div className="text-sm">
+              <div>
                 <p>{CHANGES}</p>
                 <ul className="mt-1 space-y-1 text-muted">
                   {changes.map((line) => (
@@ -172,7 +175,7 @@ export default function HeldAnswers({ projectId, held }: { projectId: string; he
               </div>
             )}
             {held.pdf && (
-              <p className="text-sm">
+              <p>
                 <a
                   href={held.pdf.href}
                   target="_blank"

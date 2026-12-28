@@ -3,7 +3,6 @@
 // next. A booking's page draws the last two in each session's section, and the
 // step alone over its contract and payments. Server-rendered.
 
-import type { ReactNode } from "react";
 import type { Placement } from "@/components/portal/PartHeading";
 import Button, { buttonClass } from "@/components/ui/Button";
 import InPageLink from "@/components/ui/InPageLink";
@@ -33,22 +32,6 @@ export function ViewerBanner({ kind }: { kind: "preview" | "shared" }) {
           Everything here is view-only.
         </>
       )}
-    </p>
-  );
-}
-
-// The line under a name, its parts apart from one another and on lines of their
-// own where they don't fit.
-export function UnderName({ parts }: { parts: ReactNode[] }) {
-  const shown = parts.filter(Boolean);
-  if (!shown.length) return null;
-  return (
-    <p className="mt-2 flex flex-wrap gap-x-7 gap-y-0.5 text-muted sm:text-[17px]">
-      {shown.map((part, i) => (
-        <span key={i} className="min-w-0 wrap-anywhere">
-          {part}
-        </span>
-      ))}
     </p>
   );
 }

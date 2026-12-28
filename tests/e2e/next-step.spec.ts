@@ -194,7 +194,7 @@ test("the page and the board find the same held email, and marking it handled on
       hasText: where === "board" ? "reply is held" : "held reply",
     });
     await expect(async () => {
-      if (await held.count()) await held.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+      if (await held.count()) await held.getByRole("button", { name: /^(Mark handled|Handled)$/ }).click({ timeout: 2_000 });
       await expect(held).toHaveCount(0, { timeout: 3_000 });
     }).toPass();
   };

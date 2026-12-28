@@ -7,9 +7,10 @@
 // stays in sight with why, and is never due. A change names the stored
 // follow-up it was made against, its day and its note, so one set meanwhile
 // (by a send in another tab) is never overwritten: the change is refused and
-// the page shows the new one.
+// the page shows the new one. One being written and not saved yet is there on
+// the page's other tabs (standing-draft.ts).
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Badge from "@/components/ui/Badge";
 import Button from "@/components/ui/Button";
@@ -20,6 +21,7 @@ import TextField from "@/components/ui/fields/TextField";
 import { formatHumanDate } from "@/lib/field-format";
 import { FOLLOW_UP_QUIET, type FollowUpState } from "@/lib/follow-up";
 import { postJson } from "@/lib/post-json";
+import { standingDraft } from "@/lib/standing-draft";
 
 const CHANGED = "That follow-up changed since this page loaded. Here's the new one.";
 
@@ -41,12 +43,16 @@ export default function FollowUpEditor({
 }) {
   const now = storedOf(followUp);
   const router = useRouter();
-  const [editing, setEditing] = useState(false);
+  const [kept] = useState(() => standingDraft.get(projectId).followUp);
+  const [editing, setEditing] = useState(!!kept);
   // The follow-up the open editor was opened on: a change is made against it,
   // even if the page has heard of a newer one since.
-  const [base, setBase] = useState<Stored>(null);
-  const [day, setDay] = useState(followUp?.at ?? "");
-  const [text, setText] = useState(followUp?.note ?? "");
+  const [base, setBase] = useState<Stored>(kept?.base ?? null);
+  const [day, setDay] = useState(kept?.day ?? followUp?.at ?? "");
+  const [text, setText] = useState(kept?.text ?? followUp?.note ?? "");
+  useEffect(() => {
+    standingDraft.keep(projectId, { followUp: editing ? { base, day, text } : undefined });
+  }, [projectId, editing, base, day, text]);
   const [state, setState] = useState<"idle" | "saving" | "ok" | "error">("idle");
   const [error, setError] = useState("");
   // A follow-up changed by something else (a send, the Today list) clears the

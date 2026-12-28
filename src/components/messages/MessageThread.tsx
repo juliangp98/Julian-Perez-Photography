@@ -167,7 +167,7 @@ function heldSender(m: ClientMessage, people: ThreadPeople): string {
 // removed person's own display name never names them. A row with no sender
 // reads "Someone else", and a From line that holds no address at all (a
 // forwarded block's "From: Riverside Venue") reads as written (senderLabel).
-function ownerSender(m: ClientMessage, people: People, clientLabel: string): string {
+export function ownerSender(m: ClientMessage, people: People, clientLabel: string): string {
   const role = personFor(m.fromAddr, people);
   if (role === "client") return clientLabel;
   if (role === "partner" && people.partner) return `${partnerFirst(people.partner)} (partner)`;

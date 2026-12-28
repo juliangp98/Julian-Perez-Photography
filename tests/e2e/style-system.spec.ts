@@ -153,7 +153,6 @@ test("a button is the kit's Button, and only the kit says a button is on", () =>
 // words, is a button or a chip. What's left (bars, dots, faces, the play mark)
 // has neither.
 const PILLS = {
-  "src/components/admin/SessionSwitcher.tsx": 1, // the sessions, each with its chip
   "src/components/ui/Button.tsx": 1, // the browser's own button in a file box
 };
 
@@ -212,7 +211,6 @@ const SMALL_TEXT = {
   "src/app/admin/content/page.tsx": 1,
   "src/app/admin/links/page.tsx": 1,
   "src/app/admin/projects/[id]/page.tsx": 1,
-  "src/app/admin/projects/page.tsx": 1,
   "src/components/admin/ActivityLog.tsx": 1,
   "src/components/admin/AdminAddOns.tsx": 2,
   "src/components/admin/AdminCollaborators.tsx": 2,
@@ -224,7 +222,6 @@ const SMALL_TEXT = {
   "src/components/admin/DiscoveryCall.tsx": 2,
   "src/components/admin/FollowUpEditor.tsx": 1,
   "src/components/admin/GuideSectionFold.tsx": 1,
-  "src/components/admin/ProjectSearch.tsx": 1,
   "src/components/admin/VoiceExamples.tsx": 3,
   "src/components/admin/ai/CopyDrafter.tsx": 1,
   "src/components/admin/ai/InquiryTriage.tsx": 1,

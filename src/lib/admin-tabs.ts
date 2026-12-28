@@ -9,7 +9,7 @@ export const PROJECT_TABS = [
   { key: "", label: "Overview" },
   { key: "call", label: "Call" },
   { key: "messages", label: "Messages" },
-  { key: "links", label: "Links & files" },
+  { key: "links", label: "Files" },
   { key: "details", label: "Details" },
 ] as const;
 

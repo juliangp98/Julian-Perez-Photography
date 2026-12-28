@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { partTitle } from "@/components/area/AreaPage";
 
 // Where a part of a project is drawn (Placement): `scope` ends every id it
 // draws, empty on a project's own page and the session's id on a booking's;
@@ -12,9 +13,6 @@ export const scoped = (id: string, scope?: string) => (scope ? `${id}-${scope}` 
 
 // The words only a screen reader hears after a part's own.
 export const ofSession = (name?: string) => (name ? ` for ${name}` : "");
-
-// The title of one part of a page of the portal: 25px, and 23 on a phone.
-export const partTitle = "font-serif text-[23px] leading-[1.3] text-balance wrap-break-word sm:text-[25px]";
 
 export default function PartHeading({
   level = 2,

@@ -201,7 +201,7 @@ test.describe("signed in", () => {
         area: "hub",
         name: "projects-found",
         path: `/admin/projects?q=${encodeURIComponent(wedding.email)}`,
-        from: /^(Leads|Booked)\b.*\(\d+\)$/,
+        from: /^(Leads|Booked)\b.*\d\)?$/,
         tallest: 3_000,
       },
       ...PROJECT_TABS.map((t): Shot => ({

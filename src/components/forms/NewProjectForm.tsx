@@ -1,8 +1,8 @@
 "use client";
 
 // "Create a project" panel. On /admin/projects the owner enters the client's
-// contact details; on the portal dashboard the email comes from the session, and
-// the button stands across from the page's title (`title`) with the form opening
+// contact details; on the portal dashboard the email comes from the session. The
+// button stands across from the page's title (`title`), with the form opening
 // under both.
 // Warns (but allows) on a duplicate and lands on the new project on success.
 // In the portal the duplicate can be one the person is the partner on, and the
@@ -37,11 +37,9 @@ const CONFIG = {
     endpoint: "/api/admin/create-project",
     projectPath: "/admin/projects",
     idPrefix: "np",
-    openLabel: "+ New project",
-    // Beside the closed button.
-    openHint: "Booked through Square, or over the phone? Add the project here.",
+    openLabel: "New project",
     heading: "New project",
-    intro: null,
+    intro: <p className="text-[15px] text-muted">Booked through Square, or over the phone? Add the project here.</p>,
     serviceLabel: "Service",
     dateLabel: "Event date",
     dupLead: "A",
@@ -55,12 +53,11 @@ const CONFIG = {
     projectPath: "/portal/projects",
     idPrefix: "pnp",
     openLabel: "Start a new project",
-    openHint: null,
     heading: "Start a new project",
     intro: (
       <p className="text-sm text-muted">
-        Pick what you have in mind and I&rsquo;ll set up a project you can fill
-        in. I&rsquo;ll use the email you signed in with.
+        Pick what you have in mind and I&rsquo;ll set up a project you can fill in. I&rsquo;ll use the email you signed
+        in with.
       </p>
     ),
     serviceLabel: "What are you thinking?",
@@ -74,12 +71,12 @@ const CONFIG = {
 } satisfies Record<Audience, unknown>;
 
 export default function NewProjectForm({
-  audience = "admin",
+  audience,
   title,
   services,
 }: {
-  audience?: Audience;
-  title?: ReactNode;
+  audience: Audience;
+  title: ReactNode;
   // The services to pick from: every one in the hub, the ones on the site in
   // the portal.
   services: CatalogName[];
@@ -101,10 +98,7 @@ export default function NewProjectForm({
   const [forced, setForced] = useState(false);
   const [dup, setDup] = useState<DuplicateProject | null>(null);
 
-  const setStr =
-    (k: keyof typeof v) =>
-    (val: string) =>
-      setV((p) => ({ ...p, [k]: val }));
+  const setStr = (k: keyof typeof v) => (val: string) => setV((p) => ({ ...p, [k]: val }));
 
   async function create(force: boolean) {
     if (withContact && !v.email.trim()) return;
@@ -150,109 +144,94 @@ export default function NewProjectForm({
 
   if (!open) {
     return (
-      <div className={`flex flex-wrap items-center gap-x-6 gap-y-3 ${title ? "justify-between" : ""}`.trim()}>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         {title}
         <Button variant="main" onClick={() => setOpen(true)}>
           {c.openLabel}
         </Button>
-        {c.openHint && <p className="text-sm text-muted">{c.openHint}</p>}
       </div>
     );
   }
 
-  const form = (
-    <Panel>
-      <div className="flex items-center justify-between gap-4">
-        <h2 className="font-serif text-xl">{c.heading}</h2>
-        <Button variant="text" onClick={() => setOpen(false)}>
-          Cancel
-        </Button>
-      </div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          create(false);
-        }}
-        className="mt-4 space-y-4"
-      >
-        {c.intro}
-        <div className="grid sm:grid-cols-2 gap-4">
-          {withContact && (
-            <>
-              <TextField
-                id="np-name"
-                label="Client name"
-                value={v.clientName}
-                onChange={setStr("clientName")}
-                autoComplete="name"
-              />
-              <EmailField
-                id="np-email"
-                label="Email"
-                required
-                value={v.email}
-                onChange={setStr("email")}
-              />
-              <PhoneField id="np-phone" value={v.phone} onChange={setStr("phone")} />
-            </>
-          )}
-          <SelectField
-            id={`${c.idPrefix}-service`}
-            label={c.serviceLabel}
-            value={v.serviceType}
-            onChange={setStr("serviceType")}
-            placeholder="Not sure yet"
-            clearable
-            options={services.map((s) => ({ value: s.slug, label: s.title }))}
-          />
-          <DateField
-            id={`${c.idPrefix}-date`}
-            label={c.dateLabel}
-            value={v.eventDate}
-            onChange={setStr("eventDate")}
-          />
-        </div>
-
-        {dup && (
-          <div className="rounded-lg border border-border bg-background px-4 py-3 text-[15px]">
-            {c.dupLead}{" "}
-            {dupTitle ? `${dupTitle} ` : ""}
-            {dup.as === "partner" && c.dupPartnerTail
-              ? c.dupPartnerTail(dup.clientFirst)
-              : c.dupTail}
-            <div className="mt-1 flex flex-wrap items-center gap-x-4">
-              <Button variant="text" href={`${c.projectPath}/${dup.id}`}>
-                Open it
-              </Button>
-              <Button variant="text" onClick={() => create(true)} disabled={status === "saving"}>
-                {c.forceLabel}
-              </Button>
-              {forced && failure}
-            </div>
-          </div>
-        )}
-
-        <div className="flex items-center gap-4">
-          <Button
-            type="submit"
-            variant="main"
-            disabled={withContact && !v.email.trim()}
-            loading={status === "saving"}
-            loadingLabel="Creating…"
-          >
-            Create project
-          </Button>
-          {!(dup && forced) && failure}
-        </div>
-      </form>
-    </Panel>
-  );
-  return title ? (
+  return (
     <>
       {title}
-      <div className="mt-6">{form}</div>
+      <Panel className="mt-6">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="font-serif text-xl">{c.heading}</h2>
+          <Button variant="text" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            create(false);
+          }}
+          className="mt-4 space-y-4"
+        >
+          {c.intro}
+          <div className="grid sm:grid-cols-2 gap-4">
+            {withContact && (
+              <>
+                <TextField
+                  id="np-name"
+                  label="Client name"
+                  value={v.clientName}
+                  onChange={setStr("clientName")}
+                  autoComplete="name"
+                />
+                <EmailField id="np-email" label="Email" required value={v.email} onChange={setStr("email")} />
+                <PhoneField id="np-phone" value={v.phone} onChange={setStr("phone")} />
+              </>
+            )}
+            <SelectField
+              id={`${c.idPrefix}-service`}
+              label={c.serviceLabel}
+              value={v.serviceType}
+              onChange={setStr("serviceType")}
+              placeholder="Not sure yet"
+              clearable
+              options={services.map((s) => ({ value: s.slug, label: s.title }))}
+            />
+            <DateField
+              id={`${c.idPrefix}-date`}
+              label={c.dateLabel}
+              value={v.eventDate}
+              onChange={setStr("eventDate")}
+            />
+          </div>
+
+          {dup && (
+            <div className="rounded-lg border border-border bg-background px-4 py-3 text-[15px]">
+              {c.dupLead} {dupTitle ? `${dupTitle} ` : ""}
+              {dup.as === "partner" && c.dupPartnerTail ? c.dupPartnerTail(dup.clientFirst) : c.dupTail}
+              <div className="mt-1 flex flex-wrap items-center gap-x-4">
+                <Button variant="text" href={`${c.projectPath}/${dup.id}`}>
+                  Open it
+                </Button>
+                <Button variant="text" onClick={() => create(true)} disabled={status === "saving"}>
+                  {c.forceLabel}
+                </Button>
+                {forced && failure}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-4">
+            <Button
+              type="submit"
+              variant="main"
+              disabled={withContact && !v.email.trim()}
+              loading={status === "saving"}
+              loadingLabel="Creating…"
+            >
+              Create project
+            </Button>
+            {!(dup && forced) && failure}
+          </div>
+        </form>
+      </Panel>
     </>
-  ) : (
-    form
   );
 }

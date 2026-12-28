@@ -407,7 +407,8 @@ export default function AdminProjectEditForm({
           </div>
 
           <AdminLocationsEditor locations={locations} onChange={setLocations} />
-          <div>
+          {/* Where the Overview's Edit lands: the editor itself comes after the page. */}
+          <div id="plan-summary" className="lands">
             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <label
                 id="a-plan-label"

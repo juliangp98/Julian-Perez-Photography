@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import {
   contactLine,
   eventDay,
+  formatDateTime,
   formatEventDate,
   formatHumanDate,
   formatOtherDates,
@@ -46,7 +47,8 @@ import { endsOneFewer } from "@/lib/booking-money";
 import { attachBookings, bookingOf, mailPeople } from "@/lib/bookings-store";
 import { listBookingMessages, readMoveTargets, readThreadRows } from "@/lib/booking-thread";
 import { blobStoreHost } from "@/lib/blob";
-import AreaPage from "@/components/area/AreaPage";
+import AreaPage, { areaTitle } from "@/components/area/AreaPage";
+import UnderName from "@/components/area/UnderName";
 import SubNav from "@/components/ui/SubNav";
 import { PROJECT_TABS } from "@/lib/admin-tabs";
 import AdminProjectEditForm from "@/components/admin/AdminProjectEditForm";
@@ -63,7 +65,7 @@ import { savedThreadSummary, shouldAutoRun, summaryBooking, summaryStatus } from
 import { aiEnabled } from "@/lib/ai/ai";
 import { projectDisplayName, autoProjectName, sessionName, sessionNames } from "@/lib/project-name";
 import { earliestMade, pricesFor } from "@/lib/price-history";
-import { placeName } from "@/lib/place-name";
+import { placeShown } from "@/lib/place-name";
 import { bundleContract } from "@/lib/bundle-contract";
 import { bundleOffer, canStartBundle, type BundleOffer } from "@/lib/bundle-start";
 import { bundleFits, bundleNamed, givesAwaySurprise, isOwnPackage } from "@/lib/bundles";
@@ -81,7 +83,7 @@ import { studioAddresses } from "@/lib/email/email-helpers";
 import { sampleGalleryFor, serviceTitle } from "@/lib/services-data";
 import { planningCallFor, projectLink, projectLinks, siteLinkWords, studioLinks } from "@/lib/project-links";
 import { requestOrigin } from "@/lib/portal-view";
-import { planHtmlOf, serializeRich, textNodes, type SiteWords } from "@/lib/rich-text";
+import { parseRich, planHtmlOf, serializeRich, textNodes, textOf, type SiteWords } from "@/lib/rich-text";
 import { heldPdfName, snapshotAnswers } from "@/lib/project-files";
 import { fileHref, isStoredFileLink } from "@/lib/uploads";
 import { formKey, heldChangesOn } from "@/lib/form-key";
@@ -97,25 +99,29 @@ import ActivityLog from "@/components/admin/ActivityLog";
 import CallTab from "@/components/admin/CallTab";
 import FollowUpEditor from "@/components/admin/FollowUpEditor";
 import NextStepStrip from "@/components/admin/NextStepStrip";
-import ProjectOverview from "@/components/admin/ProjectOverview";
+import ProjectOverview, { type LatestMessage } from "@/components/admin/ProjectOverview";
 import type { HeldSet } from "@/components/admin/HeldAnswers";
 import StatusControl from "@/components/admin/StatusControl";
+import StatusLine from "@/components/admin/StatusLine";
 import ThisDate from "@/components/admin/ThisDate";
 import StageTracker from "@/components/ui/StageTracker";
 import CopyField from "@/components/ui/CopyField";
 import Button, { buttonClass } from "@/components/ui/Button";
 import { RailCard, Detail } from "@/components/ui/RailCard";
 import Panel from "@/components/ui/Panel";
-import MessageThread from "@/components/messages/MessageThread";
+import MessageThread, { ownerSender } from "@/components/messages/MessageThread";
 import ThreadFilters, { showHref, type ShowQuery } from "@/components/messages/ThreadFilters";
 import { ensureReplyToken, sentEmail, type ClientMessage } from "@/lib/messages";
 import {
   canMove,
+  conversation,
   heldForLeftOut,
   heldFromClient,
   inShow,
   isConversation,
+  messageBody,
   MOVABLE_POST_KINDS,
+  snippetOf,
   summaryRow,
 } from "@/lib/message-visibility";
 import { SHOW_KEYS, SHOW_LABELS, type ShowKey } from "@/lib/admin-tabs";
@@ -142,6 +148,9 @@ export const metadata: Metadata = {
 type TabKey = (typeof PROJECT_TABS)[number]["key"];
 
 const ROUTE = "admin/projects/[id]";
+
+// As much of the latest message as four lines can hold.
+const LATEST_CHARS = 420;
 
 export default async function AdminProjectDetailPage({
   params,
@@ -291,9 +300,9 @@ export default async function AdminProjectDetailPage({
   // The plan summary's editor starts from the plan the portal draws: its
   // HTML while that still matches its text, else the text with each address
   // a named link, the same call the portal makes.
-  const planSummaryHtml =
-    planHtmlOf(record.planSummaryHtml, record.planSummary) ??
-    serializeRich(textNodes(record.planSummary, { words: siteWords }));
+  const savedPlan = planHtmlOf(record.planSummaryHtml, record.planSummary);
+  const planNodes = savedPlan ? parseRich(savedPlan) : textNodes(record.planSummary, { words: siteWords });
+  const planSummaryHtml = savedPlan ?? serializeRich(planNodes);
   const filingAddress = replyToken ? logAddress(replyToken) : undefined;
   // On the Messages tab, the projects a message can move to, read only when
   // the thread has a row that can move: first those of this project's client
@@ -672,76 +681,99 @@ export default async function AdminProjectDetailPage({
   // What the thread's filter links keep of the address: the tab (when the
   // address names it) and the hand-off, so Compose stays as it is.
   const showKeep: ShowQuery = { tab: tabParam ? tab : undefined, compose, doc, pay };
-  const venue = placeName(record.locations?.[0]);
   const facts = [
     service?.title ?? serviceTitle(record.serviceType),
-    record.includedIn ? `Included in ${record.includedIn}` : undefined,
-    formatEventDate(record.eventDate),
-    venue,
+    formatEventDate(record.eventDate, { weekday: true }),
+    placeShown(record.locations?.[0]),
     guestCountLabel(record.guestCount),
-    record.paymentMethod ? `Pays by ${paymentMethodLabel(record.paymentMethod)}` : undefined,
-    contactLine(last.lastInAt, last.lastOutAt, today) ?? undefined,
-  ].filter(Boolean);
+    record.includedIn && `Included in ${record.includedIn}`,
+    record.paymentMethod && `Pays by ${paymentMethodLabel(record.paymentMethod)}`,
+  ];
+  const contacts = [record.clientName, record.email, record.phone, contactLine(last.lastInAt, last.lastOutAt, today)];
+  const followUp = standing ? followUpState(standing, today) : undefined;
+  // The two controls over where it stands: in the Overview's own panel, and
+  // behind the line under the tracker on every other tab.
+  const standingControls = (
+    <div className="space-y-4">
+      <StatusControl
+        projectId={record.id}
+        status={record.status}
+        clears={!!record.followUpAt || !!record.holdUntil}
+      />
+      <FollowUpEditor projectId={record.id} state={followUp} today={today} />
+    </div>
+  );
+  // The newest message of the conversation that isn't the inquiry itself, for
+  // the Overview: never one that's held, nor an automatic one (conversation).
+  const newest = tab === "" ? conversation(messages, rowPeople).at(-1) : undefined;
+  const latest: LatestMessage | undefined =
+    newest && newest.bodyText?.trim() !== record.inquiryMessage?.trim()
+      ? {
+          who: newest.direction === "out" ? "You" : ownerSender(newest, people, record.clientName || "Client"),
+          when: [
+            formatDateTime(newest.sentAt),
+            threadIds.length > 1 && newest.projectId ? names.get(newest.projectId) : undefined,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          text: snippetOf(textOf(messageBody(newest, siteWords).nodes, "words"), LATEST_CHARS),
+          reply:
+            contact && !contact.holder
+              ? `/admin/projects/${contact.holderId}?tab=messages#compose`
+              : `${page}?tab=messages#compose`,
+          all: `${page}?tab=messages`,
+        }
+      : undefined;
 
   return (
     <AreaPage back={{ href: "/admin/projects", label: "All projects" }}>
-      {/* ---- Header: who, the facts, where it stands, what's next ---- */}
-      <div className="mt-4">
-        <h1 className="font-serif text-4xl">{projectDisplayName(record)}</h1>
-        {view && (
-          <>
-            <p className="mt-2 text-sm">
-              <Link href={`${page}?tab=details#booking`} className="underline underline-offset-4 hover:text-accent">
+      {/* ---- The top: who, the facts, where it stands, what's next ---- */}
+      <div className="flex flex-wrap items-end justify-between gap-x-10 gap-y-3">
+        <div className="min-w-0 flex-[1_1_24rem]">
+          <h1 className={areaTitle}>{projectDisplayName(record)}</h1>
+          {view && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-6">
+              <Link href={`${page}?tab=details#booking`} className={buttonClass("text")}>
                 Booking: {view.booking.label}
               </Link>
-            </p>
-            <SessionSwitcher
-              label={view.booking.label}
-              sessions={view.sessions.map((s) => ({ id: s.id, name: nameOf(s), status: statusTitle(s.status) }))}
-              currentId={record.id}
-              tab={tab || undefined}
-            />
-          </>
-        )}
-        {(record.clientName || record.email || record.phone) && (
-          <p className="mt-1 text-sm text-muted">
-            {[record.clientName, record.email, record.phone].filter(Boolean).join(" · ")}
-          </p>
-        )}
-        {facts.length > 0 && <p className="mt-2 text-sm">{facts.join(" · ")}</p>}
-        {showsDate && <ThisDate check={date} heldUntil={theirHold} />}
+              <SessionSwitcher
+                label={view.booking.label}
+                sessions={view.sessions.map((s) => ({ id: s.id, name: nameOf(s), status: statusTitle(s.status) }))}
+                currentId={record.id}
+                tab={tab || undefined}
+              />
+            </div>
+          )}
+          <UnderName parts={facts} strong />
+          <UnderName parts={contacts} className="mt-0.5" />
+          {showsDate && <ThisDate check={date} heldUntil={theirHold} />}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-6">
+          <Button href={view ? `${page}/client#session-${record.id}` : `${page}/client`} variant="text">
+            View as client
+          </Button>
+          <ComposeLink href={`${page}?tab=messages#compose`} className={buttonClass("main", "sm")}>
+            Write email
+          </ComposeLink>
+        </div>
       </div>
 
-      <div className="mt-6">
+      <div className="mt-5 sm:mt-6.5">
         <StageTracker project={record} />
+        {tab !== "" && (
+          <StatusLine status={statusTitle(record.status) || "New inquiry"} followUp={followUp} today={today}>
+            {standingControls}
+          </StatusLine>
+        )}
       </div>
 
-      <div className="mt-6 grid lg:grid-cols-[1.7fr_1fr] gap-6 items-start">
+      <div className="mt-5">
         <NextStepStrip projectId={record.id} step={next} />
-        <Panel className="space-y-4">
-          <StatusControl
-            projectId={record.id}
-            status={record.status}
-            clears={!!record.followUpAt || !!record.holdUntil}
-          />
-          <FollowUpEditor
-            projectId={record.id}
-            state={standing ? followUpState(standing, today) : undefined}
-            today={today}
-          />
-          <div className="flex flex-wrap gap-x-5 gap-y-1">
-            <ComposeLink href={`${page}?tab=messages#compose`} className={buttonClass("main", "sm")}>
-              Write email
-            </ComposeLink>
-            <Button href={view ? `${page}/client#session-${record.id}` : `${page}/client`} variant="text">
-              View as client
-            </Button>
-          </div>
-        </Panel>
       </div>
 
-      <div className="mt-8">
+      <div className="mt-6.5 sm:mt-8.5">
         <SubNav
+          oneRow
           label="Project"
           items={PROJECT_TABS.map((t) => ({ label: t.label, href: t.key ? `${page}?tab=${t.key}` : page }))}
           activeHref={tab ? `${page}?tab=${tab}` : page}
@@ -761,6 +793,10 @@ export default async function AdminProjectDetailPage({
           held={heldAnswers}
           differs={differs}
           booking={step}
+          standing={standingControls}
+          latest={latest}
+          plan={record.planSummary?.trim() ? planNodes : undefined}
+          words={siteWords}
         />
       )}
 
@@ -914,7 +950,7 @@ export default async function AdminProjectDetailPage({
       {tab === "links" && (
         <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
           <div id="links" className="min-w-0">
-            <h2 className="font-serif text-2xl">Links &amp; files</h2>
+            <h2 className="font-serif text-2xl">Files</h2>
             <p className="mt-2 mb-4 text-sm text-muted">
               What you and the client share on this project. The client
               sees every entry in their portal. Adding one emails no one.

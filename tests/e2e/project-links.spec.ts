@@ -211,7 +211,7 @@ test("links: highlights move the project to Editing and the gallery to Delivered
 
   // A replacement gallery link added after Compose opened on that template
   // gets a fresh draft carrying the new link.
-  await adminPage.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Links & files" }).click();
+  await adminPage.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Files" }).click();
   await links.getByLabel("Kind").selectOption({ label: "Gallery" });
   await links.getByLabel("Link", { exact: true }).fill(link("gallery-final"));
   await links.getByLabel("Shown as (optional)").fill("Final gallery");

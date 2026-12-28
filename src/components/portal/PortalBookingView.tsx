@@ -27,11 +27,12 @@
 
 import type { ReactNode } from "react";
 import { areaTitle } from "@/components/area/AreaPage";
+import UnderName from "@/components/area/UnderName";
 import MessageThread from "@/components/messages/MessageThread";
 import BookingPaperwork, { PAPERWORK_TITLE } from "@/components/portal/BookingPaperwork";
 import { CoupleDay, CoupleFiles } from "@/components/portal/CoupleParts";
 import MessagesSection from "@/components/portal/MessagesSection";
-import ProjectProgress, { sessionTitle, UnderName, ViewerBanner } from "@/components/portal/ProjectTop";
+import ProjectProgress, { sessionTitle, ViewerBanner } from "@/components/portal/ProjectTop";
 import { buttonClass } from "@/components/ui/Button";
 import InPageLink from "@/components/ui/InPageLink";
 import { shownLabel, statusBesideTracker } from "@/lib/client-status";

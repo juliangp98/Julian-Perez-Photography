@@ -36,7 +36,7 @@ export default function ThisDate({
 }) {
   if (check.state !== "taken") return null;
   return (
-    <p className="mt-2 text-sm text-danger">
+    <p className="mt-2 text-[15px] text-danger">
       This date: <ClashLinks on={check.on} />.
       {heldUntil && ` Their portal says it's held until ${formatHumanDate(heldUntil)}.`}
     </p>

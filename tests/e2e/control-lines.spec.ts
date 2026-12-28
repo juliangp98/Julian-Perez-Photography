@@ -168,7 +168,7 @@ test("a new project: Create can be tried again, and \"Create another anyway\" ke
   const answer = await answering(page, "**/api/admin/create-project");
   await page.goto("/admin/projects");
   const email = page.locator("#np-email");
-  await opens(page.getByRole("button", { name: "+ New project" }), email);
+  await opens(page.getByRole("button", { name: "New project" }), email);
   await page.locator("#np-name").fill("Avery Lane");
   await email.fill("avery.lane@example.com");
   // Every service, one the site hides included.
@@ -226,7 +226,7 @@ test("a row on Today: the line is beside the row's own buttons, and the row stay
   const today = page.getByRole("region", { name: "Today" });
   const row = today.getByRole("listitem").filter({ hasText: `E2E ${tag}` }).getByRole("listitem");
   await expect(row).toHaveCount(1);
-  const handled = row.getByRole("button", { name: "Mark handled" });
+  const handled = row.getByRole("button", { name: "Handled", exact: true });
   for (const [given, words] of [
     [unauthorized, SIGNED_OUT],
     [broken, "Couldn't save that. Try again."],

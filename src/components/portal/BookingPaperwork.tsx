@@ -8,7 +8,7 @@
 // the booking is paid and no note of Julian's. The owner's "View as client"
 // (`preview`) draws the same. Server-rendered.
 
-import { partTitle } from "@/components/portal/PartHeading";
+import { partTitle } from "@/components/area/AreaPage";
 import { FileRow, FileRows } from "@/components/portal/ProjectFiles";
 import { NextStepCard, WriteLink } from "@/components/portal/ProjectTop";
 import { Fact, Facts } from "@/components/ui/Facts";

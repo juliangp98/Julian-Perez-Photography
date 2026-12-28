@@ -466,7 +466,7 @@ Inquiries and questionnaire submissions are captured as **client records** in a
 free, **private Supabase Postgres** table (`client_records`) — not Sanity,
 because client PII needs a private store and Sanity's private datasets are a
 paid feature. Julian manages records in the **owner dashboard at `/admin`** (a
-board of projects with a Today list of what needs doing (one block per project on the board, a flat list in the email), emailed each morning it has something on it, a page per project
+board of projects, one line each, under a Today list of what needs doing (one block per project on the board, a flat list in the email), emailed each morning it has something on it, a page per project
 that follows its stage, a Content page with the call guides, email templates and collections, and a Links page with the links Julian shares with clients, the tools he works in and the services the site runs on) — the Supabase Table Editor stays available as a fallback
 for complex JSONB edits.
 
@@ -584,7 +584,7 @@ questionnaire coming back or the client booking; one in Julian's own words
 stays until he changes it, or until an email that sets its own replaces it,
 which Compose says first (`src/lib/follow-up.ts`).
 Below are tabs for the overview of the current stage, the discovery call, the
-message thread (with Compose in a bar on top, closed until opened, writing formatted email with named links), links and files, and the details (the plan summary written the same way) with a dated
+message thread (with Compose in a bar on top, closed until opened, writing formatted email with named links), the files and links, and the details (the plan summary written the same way) with a dated
 activity log.
 
 How the pieces fit:
