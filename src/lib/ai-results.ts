@@ -1,11 +1,12 @@
 // The AI tools that work on a project, and the shape of what they save. No
-// server imports, so the admin panels can use the types.
+// server imports, so the admin panels can use it.
 
 import type { InquiryTriage } from "./triage";
 import type { CallSummary } from "./calls";
 import type { SavedThreadSummary } from "./ai/thread-summary";
 
-// A skimmable shoot-day brief built from the planning questionnaire.
+// A skimmable shoot-day brief built from the questionnaire, the call and the
+// messages (src/lib/ai/shoot-brief.ts).
 export type ShootBrief = {
   headline: string;
   sections: { heading: string; bullets: string[] }[];
@@ -48,10 +49,23 @@ export type SavedAiResult<T> = {
   result: T;
   // When it was made (an ISO timestamp).
   at: string;
-  // A fingerprint of what it was made from (the inquiry message, the
-  // questionnaire answers), so the page can tell when that has changed since.
+  // A fingerprint of what it was made from (the inquiry message, or what a
+  // brief reads), so the page can tell when that has changed since.
   basis?: string;
 };
+
+// What a brief was written from, and how it says so: "the call, the
+// questionnaire and your messages".
+export type BriefSource = "call" | "questionnaire" | "messages";
+const SOURCE_WORDS: Record<BriefSource, string> = {
+  call: "the call",
+  questionnaire: "the questionnaire",
+  messages: "your messages",
+};
+// A brief as a project keeps it. One that doesn't say what it read is from
+// before it read anything but the questionnaire.
+export type SavedBrief = SavedAiResult<ShootBrief> & { read?: BriefSource[] };
+export const briefSources = ({ read = ["questionnaire"] }: SavedBrief): string[] => read.map((source) => SOURCE_WORDS[source]);
 
 // What a project holds (client_records.ai_results), keyed by kind. The
 // thread summary is Julian's alone, and no prompt reads it
@@ -60,7 +74,7 @@ export type SavedAiResult<T> = {
 // goes (src/lib/ai/measure-sent.ts).
 export type AiResults = {
   triage?: SavedAiResult<InquiryTriage>;
-  "shoot-brief"?: SavedAiResult<ShootBrief>;
+  "shoot-brief"?: SavedBrief;
   "call-guide"?: SavedAiResult<CallGuideTailoring>;
   "thread-summary"?: SavedThreadSummary;
   drafts?: SavedAiResult<string[]>;

@@ -41,3 +41,44 @@ export function formatDollars(cents: number): string {
   const dollars = Math.trunc(Math.abs(cents) / 100).toLocaleString("en-US");
   return `${cents < 0 ? "-" : ""}$${dollars}${rest ? `.${String(rest).padStart(2, "0")}` : ""}`;
 }
+
+// ── Money in what someone wrote ──
+//
+// For a page that must hold none (the shoot plan) and for what an AI is told.
+// Neither reads what an amount is, so parseDollars stays the only parse of one.
+
+// An amount: with a money sign ("$3,000"), in words ("3,000 dollars", "two
+// grand"), or in thousands ("3k"). "5k" and "10k" are as often a race, so they
+// count only beside a word about money or a limit.
+const AMOUNT =
+  /[$€£]\s?\d|\b\d[\d,.]*\s?(?:dollars?|bucks|usd|grand)\b|\b(?:hundred|thousand)\s+(?:dollars|bucks)\b|\b(?:an?|one|two|three|four|five|six|seven|eight|nine|ten|few|couple(?: of)?)\s+grand\b(?!\s+[a-z])|\b(?!(?:5|10)k\b)\d+(?:\.\d+)?k\b/i;
+const RACE_OR_AMOUNT = /\b(?:5|10)k\b/i;
+const LIMIT = /\b(?:under|below|around|about|up to|at most|max(?:imum)?|no more than)\s+(?:a\s+)?(?:5|10)k\b/i;
+
+// A word about what something costs. "At all costs" isn't, nor is a person
+// named Price ("Morgan Price").
+const MONEY_WORD =
+  /\bbudget(?:s|ed|ing)?\b|(?<!\bat (?:all|any) )\bcost(?:s|ly|ing)?\b|\b(?:un)?afford(?:able|ability|ing)?\b|\bfees?\b|\bdeposits?\b|\bretainers?\b|\binvoices?\b|\bpayments?\b|\binstallments?\b|\bdiscount(?:s|ed)?\b|\bhow much\b[^.?!\n]{0,60}\b(?:spen[dt]|charge|pay)\b/i;
+const PRICE = /\bpric(?:es?|ed|ey|ier|ing)\b|(?<![A-Z][\w'’.-]*\s)\bPric(?:es?|ing)\b/;
+
+const saysMoney = (text: string) => MONEY_WORD.test(text) || PRICE.test(text);
+
+// Whether text names an amount of money.
+export function namesAmount(text: string): boolean {
+  return AMOUNT.test(text) || LIMIT.test(text) || (RACE_OR_AMOUNT.test(text) && saysMoney(text));
+}
+
+// Whether text names an amount, a price or a budget.
+export function namesMoney(text: string): boolean {
+  return namesAmount(text) || saysMoney(text);
+}
+
+// The same text with every amount in it written "[amount]", for a prompt.
+export function withoutAmounts(text: string): string {
+  const all = (pattern: RegExp) => new RegExp(pattern.source, "gi");
+  return text
+    .replace(/[$€£]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|grand|thousand|hundred|million)\b)?/gi, "[amount]")
+    .replace(all(AMOUNT), "[amount]")
+    .replace(all(LIMIT), "[amount]")
+    .replace(all(RACE_OR_AMOUNT), (race) => (saysMoney(text) ? "[amount]" : race));
+}
