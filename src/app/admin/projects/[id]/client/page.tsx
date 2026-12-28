@@ -42,7 +42,7 @@ export default async function AdminViewAsClientPage({ params }: { params: Promis
       ) : record ? (
         <PortalProjectView {...await clientViewProps(record, "owner", viewer)} preview />
       ) : (
-        <p className="mt-8 rounded-lg border border-dashed border-border p-8 text-muted">
+        <p className="mt-4 text-muted">
           This project has no client email, so there is no client page to show.
         </p>
       )}

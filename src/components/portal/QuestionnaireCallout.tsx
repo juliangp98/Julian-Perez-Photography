@@ -7,9 +7,9 @@ import type { AnswerGroup } from "@/lib/questionnaire-digest";
 // One "Planning questionnaire" callout, shared by the admin project page and the
 // client portal so both read identically. Two states:
 //
-// - Not started: a plain, prominent prompt via the shared CalloutCard — a clear
-//   "open your questionnaire" card with the primary action, no collapsible
-//   chrome (there's nothing to collapse yet).
+// - Not started: a plain prompt via the shared CalloutCard, with the way to open
+//   it and nothing to collapse yet. The way in is quiet (`asked`) where the
+//   page's next step asks for the same.
 // - Submitted: a collapsible <details> (the FAQ-accordion pattern, no JS,
 //   keyboard- and screen-reader-accessible). Collapsed by default to a
 //   "Submitted" card that pops out to the grouped answer read-out, an optional
@@ -27,6 +27,7 @@ export default function QuestionnaireCallout({
   description,
   defaultOpen,
   level,
+  asked = false,
 }: {
   groups?: AnswerGroup[] | null;
   rawSnapshot?: string;
@@ -37,6 +38,7 @@ export default function QuestionnaireCallout({
   // The not-started card's heading level: an h3 inside a booking's session
   // section, an h2 everywhere else.
   level?: 2 | 3;
+  asked?: boolean;
 }) {
   const hasGroups = !!groups && groups.length > 0;
   const submitted = hasGroups || !!rawSnapshot?.trim();
@@ -46,11 +48,12 @@ export default function QuestionnaireCallout({
   if (!submitted) {
     return (
       <CalloutCard
-        eyebrow="Planning questionnaire"
+        tone="neutral"
+        size="md"
         level={level}
         title={title ?? "Your planning questionnaire"}
         description={description}
-        actions={action ? [{ label: action.label, href: action.href }] : undefined}
+        actions={action ? [{ ...action, variant: asked ? "second" : "main" }] : undefined}
       />
     );
   }
@@ -59,14 +62,12 @@ export default function QuestionnaireCallout({
   return (
     <details
       open={defaultOpen ?? false}
-      className="group p-6 border border-accent rounded-lg bg-white"
+      className="group rounded-lg border border-border bg-white p-5"
     >
       <summary className="flex items-start justify-between gap-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <Label as="span" tone="gold">
-              Planning questionnaire
-            </Label>
+            <Label as="span">Planning questionnaire</Label>
             <Badge tone="gold">Submitted</Badge>
           </div>
           <div className="mt-1.5 font-serif text-xl">{title ?? "Your answers"}</div>
@@ -89,11 +90,11 @@ export default function QuestionnaireCallout({
                   {g.items.map((it, i) => (
                     <div
                       key={i}
-                      className="py-2 sm:grid sm:grid-cols-[12rem_1fr] sm:gap-4"
+                      className="py-2 sm:grid sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-4"
                     >
-                      <dt className="text-sm text-muted">{it.label}</dt>
+                      <dt className="text-sm text-muted sm:pt-0.5">{it.label}</dt>
                       {"files" in it ? (
-                        <dd className="mt-0.5 text-sm sm:mt-0">
+                        <dd className="mt-0.5 wrap-anywhere sm:mt-0">
                           <ul className="space-y-1">
                             {it.files.map((f, j) => (
                               <li key={j}>
@@ -114,7 +115,7 @@ export default function QuestionnaireCallout({
                           </ul>
                         </dd>
                       ) : (
-                        <dd className="mt-0.5 text-sm whitespace-pre-line sm:mt-0">
+                        <dd className="mt-0.5 whitespace-pre-line wrap-anywhere sm:mt-0">
                           {it.value}
                         </dd>
                       )}
@@ -132,10 +133,10 @@ export default function QuestionnaireCallout({
 
         {rawSnapshot?.trim() && (
           <details className="mt-4">
-            <summary className="cursor-pointer text-xs text-muted">
+            <summary className="cursor-pointer text-sm text-muted">
               View raw JSON
             </summary>
-            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded bg-border/30 p-4 text-xs">
+            <pre className="mt-2 overflow-x-auto whitespace-pre-wrap rounded bg-border/30 p-4 text-sm">
               {rawSnapshot}
             </pre>
           </details>

@@ -1,4 +1,5 @@
-// One message on a thread, as a native <details> that opens without scripts.
+// One message on a thread, as a native <details> that opens without scripts,
+// between the thin lines the list draws.
 // The <summary> is the row's closed face: line one is the header (who wrote
 // it, for the owner its kind and "Not shown to the client"; on the right the
 // time, and for the owner its status), and line two, shown while the row is
@@ -11,7 +12,6 @@
 // (MessageThread).
 export default function ThreadRow({
   open,
-  outgoing,
   dropped,
   who,
   kind,
@@ -24,8 +24,6 @@ export default function ThreadRow({
   children,
 }: {
   open: boolean;
-  // Mail the studio sent, drawn on white; mail in sits on the page's tint.
-  outgoing: boolean;
   // A row that wasn't forwarded, drawn faded.
   dropped: boolean;
   who: string;
@@ -44,19 +42,17 @@ export default function ThreadRow({
 }) {
   const preview = [recipients, snippet].filter(Boolean).join(" · ");
   return (
-    <li
-      className={`rounded-lg border border-border ${outgoing ? "bg-white" : "bg-background"} ${dropped ? "opacity-60" : ""}`.trim()}
-    >
+    <li className={dropped ? "opacity-60" : undefined}>
       <details open={open} className="group/row">
-        <summary className="flex cursor-pointer list-none items-start gap-3 rounded-lg p-4 group-open/row:pb-0 [&::-webkit-details-marker]:hidden">
+        <summary className="flex cursor-pointer list-none items-start gap-3 py-4 group-open/row:pb-0 [&::-webkit-details-marker]:hidden">
           <span className="block min-w-0 flex-1">
-            <span className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs">
-              <span>
+            <span className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+              <span className="min-w-0 wrap-anywhere">
                 <span className="font-medium text-foreground">{who}</span>
-                {kind && <span className="text-muted"> · {kind}</span>}
-                {notToClient && <span className="text-muted"> · Not shown to the client</span>}
+                {kind && <span className="text-sm text-muted"> · {kind}</span>}
+                {notToClient && <span className="text-sm text-muted"> · Not shown to the client</span>}
               </span>
-              <span className="text-muted">
+              <span className="text-sm text-muted">
                 {when}
                 {status && (
                   <>
@@ -67,7 +63,7 @@ export default function ThreadRow({
               </span>
             </span>
             {(preview || hasFiles) && (
-              <span className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted group-open/row:hidden">
+              <span className="mt-1 flex min-w-0 items-center gap-2 text-[15px] text-muted group-open/row:hidden">
                 <span className="min-w-0 truncate">{preview}</span>
                 {hasFiles && (
                   <svg
@@ -94,13 +90,13 @@ export default function ThreadRow({
             strokeWidth={1.6}
             strokeLinecap="round"
             strokeLinejoin="round"
-            className="mt-px h-4 w-4 shrink-0 text-muted transition-transform group-open/row:rotate-180"
+            className="mt-1 h-4 w-4 shrink-0 text-muted transition-transform group-open/row:rotate-180"
             aria-hidden
           >
             <path d="m6 9 6 6 6-6" />
           </svg>
         </summary>
-        <div className="px-4 pb-4">{children}</div>
+        <div className="pr-7 pb-5">{children}</div>
       </details>
     </li>
   );

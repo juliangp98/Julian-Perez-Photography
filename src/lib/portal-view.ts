@@ -65,13 +65,22 @@ import { formKey } from "@/lib/form-key";
 import {
   clientNextStep,
   clientPaymentsStep,
+  paymentsStepAsks,
   sentTemplates,
   type ClientPaper,
   type ClientStep,
   type SentEmail,
 } from "@/lib/next-step";
 import { aiEnabled } from "@/lib/ai/ai";
-import { invoiceState, LINK_WORDS, paymentMethodLabel, type PaymentMethod } from "@/lib/labels";
+import {
+  documentLine,
+  documentPress,
+  invoiceState,
+  LINK_WORDS,
+  paymentMethodLabel,
+  type DocumentPress,
+  type PaymentMethod,
+} from "@/lib/labels";
 import { moneyParts } from "@/lib/booking-money";
 import { formatDollars } from "@/lib/money";
 import {
@@ -309,6 +318,9 @@ export async function sessionViewProps(
   };
 }
 
+// One project's own parts, as sessionViewProps works them out.
+export type SessionView = Awaited<ReturnType<typeof sessionViewProps>>;
+
 // A project's page. `viewer` is who of the couple reads it, as the portal's
 // session found them on the project (the owner's View as client passes the
 // client). A second photographer has none, and reads no thread. An owner with
@@ -333,6 +345,8 @@ export async function clientViewProps(record: ClientRecordSafe, viewerRole: Port
     aiEnabled: context.aiEnabled,
   };
 }
+
+export type ProjectViewProps = Awaited<ReturnType<typeof clientViewProps>>;
 
 // A booking's thread as one of the couple reads it: each session's rows and
 // events (coupleThread, threadEvents), each in the reader's own role on that
@@ -370,14 +384,18 @@ export async function bookingThreadItems(
 // same one; the sessions' own plans then leave it out.
 export type Paperwork = {
   next?: ClientStep;
+  // The step wants something of them, so it leads the page.
+  asks: boolean;
   packageName?: string;
   total?: string;
   credit?: string;
   payingBy?: string;
   contractHref?: string;
-  // Each payment by its name, with its amount and state: "$980 · Due June 1,
-  // 2027".
-  payments: { id: string; label: string; state: string; href?: string }[];
+  // The day it was added, where that's known: "Added November 28, 2026".
+  contractState?: string;
+  // Each payment by its name, with its amount and state ("$980 · Due June 1,
+  // 2027") and what pressing it does.
+  payments: { id: string; label: string; state: string; press: DocumentPress; href?: string }[];
   // Each session has an invoice of its own too.
   perSession: boolean;
   paymentLine?: string;
@@ -418,14 +436,21 @@ function paperworkOf(
   const dollars = (cents?: number) => (cents === undefined ? undefined : formatDollars(cents));
   return {
     next,
+    asks: paymentsStepAsks(next, !!paper?.retainer?.paidAt),
     packageName: money.packageName,
     total: dollars(money.totalCents),
     credit: dollars(money.creditCents),
     payingBy: method && paymentMethodLabel(method),
     contractHref,
+    // The day is the booking's own link's, so a contract read from a session
+    // goes without one.
+    contractState: money.contractUrl
+      ? documentLine({ type: "contract", label: "Your contract", uploadedAt: money.contractAddedAt }) || undefined
+      : undefined,
     payments: money.payments.map((p) => ({
       id: p.id,
       label: p.label,
+      press: documentPress({ type: "invoice", paidAt: p.paidAt }),
       state: [dollars(p.amountCents), invoiceState(p)].filter(Boolean).join(" · "),
       href: p.url,
     })),

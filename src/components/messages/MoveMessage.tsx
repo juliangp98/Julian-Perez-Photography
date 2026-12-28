@@ -175,7 +175,7 @@ export default function MoveMessage({
               </Button>
             </>
           ) : (
-            <p className="text-xs text-muted">
+            <p className="text-sm text-muted">
               {writer ? `There's no other project for ${writer}.` : "There's no other project to move it to."}
             </p>
           )}

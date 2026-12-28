@@ -356,10 +356,17 @@ export function dayWritten(d?: string | null): string {
   return eventDay(d) || (NAMES_A_DAY.test(text) ? text : "");
 }
 
-// An event date for display: one day is written out ("June 6, 2026"), and
-// anything else shows as it was typed ("Fall 2027"), never as a guessed day.
-export function formatEventDate(d?: string | null, opts: { month?: "long" | "short" } = {}): string {
-  return formatHumanDate(eventDay(d), opts) || (d ?? "").trim();
+// An event date for display: one day is written out ("June 6, 2026", or
+// "Saturday, June 6, 2026" with `weekday`), and anything else shows as it was
+// typed ("Fall 2027"), never as a guessed day.
+export function formatEventDate(
+  d?: string | null,
+  { weekday = false, ...opts }: { month?: "long" | "short"; weekday?: boolean } = {},
+): string {
+  const day = eventDay(d);
+  if (!day) return (d ?? "").trim();
+  const written = formatHumanDate(day, opts);
+  return weekday ? `${weekdayOf(day)}, ${written}` : written;
 }
 
 // A guest count as a phrase ("1 guest", "120 guests"), or "" with none.

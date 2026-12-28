@@ -350,7 +350,6 @@ export default function MessageThread({
       <ThreadRow
         key={projectId ? `${projectId}:${m.id}` : m.id}
         open={m.id === newestId || isReply || releasable || confirmable}
-        outgoing={fromStudio}
         dropped={m.status === "dropped"}
         who={who}
         kind={viewer === "owner" ? KIND[m.kind] : undefined}
@@ -370,14 +369,14 @@ export default function MessageThread({
         snippet={body.snippet}
         hasFiles={m.attachments.length > 0}
       >
-        {m.subject && <p className="mt-2 text-sm font-medium">{m.subject}</p>}
-        {recipients && <p className="mt-1 text-xs text-muted">{recipients}</p>}
-        {body.nodes.length > 0 && <RichText nodes={body.nodes} words={words} className="mt-1 text-sm leading-relaxed" />}
+        {m.subject && <p className="mt-2 font-medium wrap-anywhere">{m.subject}</p>}
+        {recipients && <p className="mt-0.5 text-sm text-muted wrap-anywhere">{recipients}</p>}
+        {body.nodes.length > 0 && <RichText nodes={body.nodes} words={words} className="mt-1.5 max-w-[40em] leading-relaxed" />}
         {m.attachments.length > 0 && (
-          <p className="mt-2 text-xs text-muted">Attachments: {m.attachments.map((a) => a.filename).join(", ")}</p>
+          <p className="mt-2 text-sm text-muted wrap-anywhere">Attachments: {m.attachments.map((a) => a.filename).join(", ")}</p>
         )}
         {viewer === "owner" && m.statusDetail && (
-          <p className={`mt-2 text-xs ${TONE[status.tone]}`}>{m.statusDetail}</p>
+          <p className={`mt-2 text-sm ${TONE[status.tone]}`}>{m.statusDetail}</p>
         )}
         {/* On every row of a kind that can be held; the button shows only
             while the row can be released or confirmed. */}
@@ -421,7 +420,7 @@ export default function MessageThread({
   const thread = items.length ? (
     <>
       <ExpandAll list={LIST_ID} />
-      <ol id={LIST_ID} className="space-y-3" aria-label="Messages">
+      <ol id={LIST_ID} className="divide-y divide-border border-y border-border" aria-label="Messages">
         {items.map((item) =>
           item.type === "message" ? (
             row(item.message, item.projectId, item.session)
@@ -430,6 +429,7 @@ export default function MessageThread({
               key={item.projectId ? `${item.projectId}:${item.event.id}` : `event-${item.event.id}`}
               event={item.event}
               session={item.session}
+              beside={!!newestId}
             />
           ),
         )}
@@ -437,7 +437,7 @@ export default function MessageThread({
     </>
   ) : (
     (empty ?? (
-      <p className="text-sm text-muted">
+      <p className="text-muted">
         {viewer === "owner"
           ? "No messages yet. Emails sent from here, replies, and portal messages all land on this thread."
           : "No messages yet."}

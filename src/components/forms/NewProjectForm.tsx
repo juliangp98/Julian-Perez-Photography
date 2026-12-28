@@ -1,7 +1,9 @@
 "use client";
 
 // "Create a project" panel. On /admin/projects the owner enters the client's
-// contact details; on the portal dashboard the email comes from the session.
+// contact details; on the portal dashboard the email comes from the session, and
+// the button stands across from the page's title (`title`) with the form opening
+// under both.
 // Warns (but allows) on a duplicate and lands on the new project on success.
 // In the portal the duplicate can be one the person is the partner on, and the
 // warning then names its client ("…project with Avery."): the routes answer
@@ -12,7 +14,7 @@
 // anyway" would make one more, so with no answer its line says to look first
 // (`once`).
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
@@ -52,7 +54,7 @@ const CONFIG = {
     endpoint: "/api/portal/create-project",
     projectPath: "/portal/projects",
     idPrefix: "pnp",
-    openLabel: "+ Start a new project",
+    openLabel: "Start a new project",
     openHint: null,
     heading: "Start a new project",
     intro: (
@@ -73,9 +75,11 @@ const CONFIG = {
 
 export default function NewProjectForm({
   audience = "admin",
+  title,
   services,
 }: {
   audience?: Audience;
+  title?: ReactNode;
   // The services to pick from: every one in the hub, the ones on the site in
   // the portal.
   services: CatalogName[];
@@ -146,7 +150,8 @@ export default function NewProjectForm({
 
   if (!open) {
     return (
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className={`flex flex-wrap items-center gap-x-6 gap-y-3 ${title ? "justify-between" : ""}`.trim()}>
+        {title}
         <Button variant="main" onClick={() => setOpen(true)}>
           {c.openLabel}
         </Button>
@@ -155,7 +160,7 @@ export default function NewProjectForm({
     );
   }
 
-  return (
+  const form = (
     <Panel>
       <div className="flex items-center justify-between gap-4">
         <h2 className="font-serif text-xl">{c.heading}</h2>
@@ -209,7 +214,7 @@ export default function NewProjectForm({
         </div>
 
         {dup && (
-          <div className="rounded-lg border border-accent/40 bg-accent/[0.05] p-3 text-sm">
+          <div className="rounded-lg border border-border bg-background px-4 py-3 text-[15px]">
             {c.dupLead}{" "}
             {dupTitle ? `${dupTitle} ` : ""}
             {dup.as === "partner" && c.dupPartnerTail
@@ -241,5 +246,13 @@ export default function NewProjectForm({
         </div>
       </form>
     </Panel>
+  );
+  return title ? (
+    <>
+      {title}
+      <div className="mt-6">{form}</div>
+    </>
+  ) : (
+    form
   );
 }

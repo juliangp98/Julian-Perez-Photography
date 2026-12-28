@@ -8,26 +8,47 @@
 //
 // Each section (`session-<id>`, named by its heading) holds the session's
 // name, its date or "Date to be set", the package that includes it, its
-// status, and every piece of a project's page (ProjectSections) for that
-// session, read in the role the person has on it: the client on one session
-// can be the partner on another. Every piece's id carries the session, its
-// heading sits one level below the session's, and its region's name ends
-// with the session's name, so no two of the page's regions share a name.
+// tracker and next step, then its files beside its day, read in the role the
+// person has on it: the client on one session can be the partner on another.
+// Every piece's id carries the session, its heading sits one level below the
+// session's, and its region's name ends with the session's name, so no two of
+// the page's regions share a name.
+//
+// One step on the page has the gold edge: the contract and payments' while they
+// ask for something (`asks`), else the current session's.
 //
 // One thread for the booking (bookingThreadItems): every session's rows,
 // each named after its time by its session when there are two or more, with
 // one box to write to Julian, filed on the booking's current session (the
-// route works out which when it's sent). The owner's "View as client" draws
-// it read-only (`preview`): no box, no forms, no upload, and only the
-// actions that leave the site. Server-rendered.
+// route works out which when it's sent). It stands after every section and not
+// beside them, since the sessions are far taller than it. The owner's "View as
+// client" draws the page read-only (`preview`): no box, no forms, no upload, and
+// only the actions that leave the site. Server-rendered.
 
+import type { ReactNode } from "react";
+import { areaTitle } from "@/components/area/AreaPage";
 import MessageThread from "@/components/messages/MessageThread";
 import BookingPaperwork, { PAPERWORK_TITLE } from "@/components/portal/BookingPaperwork";
-import ProjectSections, { MessagesSection, ViewerBanner } from "@/components/portal/ProjectSections";
-import Badge from "@/components/ui/Badge";
-import { shownLabel } from "@/lib/client-status";
+import { CoupleDay, CoupleFiles } from "@/components/portal/CoupleParts";
+import MessagesSection from "@/components/portal/MessagesSection";
+import ProjectProgress, { sessionTitle, UnderName, ViewerBanner } from "@/components/portal/ProjectTop";
+import { buttonClass } from "@/components/ui/Button";
+import InPageLink from "@/components/ui/InPageLink";
+import { shownLabel, statusBesideTracker } from "@/lib/client-status";
 import { formatEventDate } from "@/lib/field-format";
 import type { BookingViewProps } from "@/lib/portal-view";
+
+const part = "border-t border-rule pt-7 sm:pt-9";
+
+function Jump({ to, children }: { to: `#${string}`; children: ReactNode }) {
+  return (
+    <li>
+      <InPageLink href={to} className={buttonClass("text")}>
+        {children}
+      </InPageLink>
+    </li>
+  );
+}
 
 export default function PortalBookingView({
   booking,
@@ -44,82 +65,71 @@ export default function PortalBookingView({
 }) {
   const byId = new Map(sessions.map((s) => [s.record.id, s]));
   const current = (currentId && byId.get(currentId)) || sessions.at(-1);
+  const leading = paperwork?.asks ? undefined : current?.record.id;
   return (
-    // One column, header and banner included, so their edges line up.
-    <div className="max-w-4xl">
-      <h1 className="mt-4 font-serif text-4xl">{booking.label}</h1>
-
+    <>
       {preview && <ViewerBanner kind="preview" />}
+      <h1 className={areaTitle}>{booking.label}</h1>
 
-      <nav aria-label="On this page" className="mt-6 print:hidden">
-        <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-          {paperwork && (
-            <li>
-              <a href="#payments" className="underline underline-offset-4 hover:text-accent">
-                {PAPERWORK_TITLE}
-              </a>
-            </li>
-          )}
+      <nav aria-label="On this page" className="mt-2 print:hidden">
+        <ul className="flex flex-wrap gap-x-6">
+          {paperwork && <Jump to="#payments">{PAPERWORK_TITLE}</Jump>}
           {sessions.map((s) => (
-            <li key={s.record.id}>
-              <a href={`#session-${s.record.id}`} className="underline underline-offset-4 hover:text-accent">
-                {s.name}
-              </a>
-            </li>
+            <Jump key={s.record.id} to={`#session-${s.record.id}`}>
+              {s.name}
+            </Jump>
           ))}
-          <li>
-            <a href="#messages" className="underline underline-offset-4 hover:text-accent">
-              Messages
-            </a>
-          </li>
+          <Jump to="#messages">Messages</Jump>
         </ul>
       </nav>
 
-      <div className="mt-10 space-y-16">
-        {paperwork && <BookingPaperwork paperwork={paperwork} preview={preview} />}
+      {paperwork && <BookingPaperwork paperwork={paperwork} writes={!preview} preview={preview} />}
 
-        {sessions.map((s) => {
-          const id = s.record.id;
-          const includedIn = s.record.includedIn?.trim();
-          return (
-            <section
-              key={id}
-              id={`session-${id}`}
-              aria-labelledby={`session-heading-${id}`}
-              className="scroll-mt-(--menu) space-y-10 border-t border-border pt-10"
-            >
-              <div>
-                <h2 id={`session-heading-${id}`} className="font-serif text-3xl">
-                  {s.name}
-                </h2>
-                <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
-                  <span>{formatEventDate(s.record.eventDate) || "Date to be set"}</span>
-                  {includedIn && <span>Included in {includedIn}</span>}
-                  <Badge tone="gold">{shownLabel(s.stage, s.record.status)}</Badge>
-                </div>
+      {sessions.map((view) => {
+        const { record, name } = view;
+        const { id } = record;
+        const place = { scope: id, level: 3 as const, name };
+        const payingAbove = !!paperwork?.payingBy;
+        return (
+          <section
+            key={id}
+            id={`session-${id}`}
+            tabIndex={-1}
+            aria-labelledby={`session-heading-${id}`}
+            className={`mt-11 scroll-mt-(--menu) outline-none sm:mt-15 ${part}`}
+          >
+            <h2 id={`session-heading-${id}`} className={sessionTitle}>
+              {name}
+            </h2>
+            <UnderName
+              parts={[
+                formatEventDate(record.eventDate, { weekday: true }) || "Date to be set",
+                record.includedIn?.trim() && `Included in ${record.includedIn.trim()}`,
+                statusBesideTracker(view.stage, record.status),
+              ]}
+            />
+            <ProjectProgress
+              stage={view.stage}
+              next={view.next}
+              leads={id === leading}
+              writes={id === leading && !preview}
+              preview={preview}
+              {...place}
+            />
+            <div className="mt-8 grid items-start gap-x-18 gap-y-9 *:min-w-0 sm:mt-9 lg:grid-cols-2">
+              <CoupleFiles view={view} preview={preview} payingAbove={payingAbove} {...place} />
+              {/* At the right with or without files beside it. */}
+              <div className="lg:col-start-2">
+                <CoupleDay view={view} preview={preview} payingAbove={payingAbove} {...place} />
               </div>
-              <ProjectSections
-                record={s.record}
-                viewerRole="owner"
-                viewer={s.viewer}
-                words={s.words}
-                stage={s.stage}
-                next={s.next}
-                holdUntil={s.holdUntil}
-                paymentLine={s.paymentLine}
-                payingAbove={!!paperwork?.payingBy}
-                questionnaireUrl={s.questionnaireUrl}
-                inquireUrl={s.inquireUrl}
-                dayOfContact={s.dayOfContact}
-                preview={preview}
-                session={{ id, name: s.name }}
-              />
-            </section>
-          );
-        })}
+            </div>
+          </section>
+        );
+      })}
 
+      <div className={`mt-11 sm:mt-15 ${part}`}>
         <MessagesSection
-          about="booking"
+          wide
           box={
             preview || !current
               ? undefined
@@ -143,6 +153,6 @@ export default function PortalBookingView({
           />
         </MessagesSection>
       </div>
-    </div>
+    </>
   );
 }

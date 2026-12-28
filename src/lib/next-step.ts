@@ -1628,3 +1628,10 @@ export function clientPaymentsStep(
     action: { label: "Pay the invoice", href: next.url, external: true, pays: "now" },
   };
 }
+
+// Whether that step wants something of them (signing, or paying), or only says
+// what's in and what's coming. With the retainer paid, the contract on it is there
+// to read.
+export function paymentsStepAsks(step: ClientStep | undefined, retainerPaid: boolean): boolean {
+  return [step?.action, step?.secondary].some((press) => !!press && (!!press.pays || !retainerPaid));
+}

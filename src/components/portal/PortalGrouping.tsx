@@ -1,7 +1,7 @@
 "use client";
 
 // Lets a client or partner group their own projects into a booking on the
-// dashboard, while nothing in it is booked yet: the bookings they may still
+// dashboard, folded to one line until it's asked for, while nothing in it is booked yet: the bookings they may still
 // change (every session an open lead without Julian's contract or invoice),
 // with "Take out" on each session of one that has two or more, then their
 // other projects of that kind to tick, either into a new booking with a name
@@ -16,7 +16,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import Panel from "@/components/ui/Panel";
+import OpensUnder from "@/components/portal/OpensUnder";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Label from "@/components/ui/Label";
@@ -70,123 +70,123 @@ export default function PortalGrouping({ bookings, projects }: { bookings: Booki
 
   const name = label.trim();
   return (
-    <Panel className="space-y-6 print:hidden">
-      <div>
-        <h2 className="font-serif text-2xl">Group your projects</h2>
-        <p className="mt-2 text-sm text-muted">
-          Projects that go together, like a wedding and its engagement session, can share one booking: one page
-          for all of them. You can group them here until one is booked. After that, write to me to change a
-          booking.
-        </p>
-      </div>
-
-      {bookings.map((b) => (
-        <div key={b.id}>
-          <Label as="h3" tone="gold" className="wrap-break-word">
-            {b.label}
-          </Label>
-          <ul className="mt-2 divide-y divide-border rounded-lg border border-border bg-white">
-            {b.sessions.map((s) => (
-              <li key={s.id} className="px-4 py-2.5 text-sm">
-                <div className="flex items-center justify-between gap-3">
-                  <span>{s.name}</span>
-                  {b.sessions.length >= 2 && (
-                    <Button
-                      variant="text"
-                      disabled={busy}
-                      onClick={() =>
-                        post(s.id, { action: "leave", projectId: s.id }, (a) =>
-                          a.dissolved ? `Taken out. ${b.label} ended, since one session was left.` : "Taken out.",
-                        )
-                      }
-                    >
-                      Take out<span className="sr-only"> {s.name}</span>
-                    </Button>
-                  )}
-                </div>
-                {failure(s.id, "mt-1 block")}
-              </li>
-            ))}
-          </ul>
+    <OpensUnder title="Group your projects">
+      <div className="space-y-6">
+        <div>
+          <p className="mt-1 text-muted">
+            Projects that go together, like a wedding and its engagement session, can share one booking: one page for
+            all of them. You can group them here until one is booked. After that, write to me to change a booking.
+          </p>
         </div>
-      ))}
 
-      {projects.length > 0 && (
-        <div className="space-y-5">
-          <fieldset>
-            <Label as="legend">{bookings.length ? "Your other projects" : "Your projects"}</Label>
-            <div className="mt-2 space-y-2">
-              {projects.map((p) => (
-                <label key={p.id} className="flex cursor-pointer items-center gap-3 text-sm">
-                  <input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggle(p.id)} />
-                  <span>{p.title}</span>
-                </label>
+        {bookings.map((b) => (
+          <div key={b.id}>
+            <Label as="h3" tone="gold" className="wrap-break-word">
+              {b.label}
+            </Label>
+            <ul className="mt-2 divide-y divide-border rounded-lg border border-border bg-white">
+              {b.sessions.map((s) => (
+                <li key={s.id} className="px-4 py-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span>{s.name}</span>
+                    {b.sessions.length >= 2 && (
+                      <Button
+                        variant="text"
+                        disabled={busy}
+                        onClick={() =>
+                          post(s.id, { action: "leave", projectId: s.id }, (a) =>
+                            a.dissolved ? `Taken out. ${b.label} ended, since one session was left.` : "Taken out.",
+                          )
+                        }
+                      >
+                        Take out<span className="sr-only"> {s.name}</span>
+                      </Button>
+                    )}
+                  </div>
+                  {failure(s.id, "mt-1 block")}
+                </li>
               ))}
-            </div>
-          </fieldset>
+            </ul>
+          </div>
+        ))}
 
-          {projects.length >= 2 && (
-            <div className="space-y-3">
-              <TextField
-                id="grouping-name"
-                label="Booking name"
-                value={label}
-                onChange={setLabel}
-                maxLength={BOOKING_LABEL_MAX}
-              />
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                {SUGGESTED.map((s) => (
-                  <Button key={s} variant="text" onClick={() => setLabel(s)}>
-                    {s}
-                  </Button>
+        {projects.length > 0 && (
+          <div className="space-y-5">
+            <fieldset>
+              <Label as="legend">{bookings.length ? "Your other projects" : "Your projects"}</Label>
+              <div className="mt-1">
+                {projects.map((p) => (
+                  <label key={p.id} className="flex cursor-pointer min-h-11 items-center gap-3">
+                    <input type="checkbox" checked={selected.includes(p.id)} onChange={() => toggle(p.id)} />
+                    <span>{p.title}</span>
+                  </label>
                 ))}
               </div>
-              <Button
-                variant="main"
-                disabled={selected.length < 2 || !name || busy}
-                loading={busy}
-                loadingLabel="Saving…"
-                onClick={() =>
-                  post("new", { action: "join", projectIds: selected, label: name }, () => `Grouped into ${name}.`)
-                }
-              >
-                Group them
-              </Button>
-              {failure("new", "block")}
-            </div>
-          )}
+            </fieldset>
 
-          {target && (
-            <div className="space-y-3">
-              {bookings.length > 1 && (
-                <SelectField
-                  id="grouping-into"
-                  label="Booking"
-                  value={target.id}
-                  onChange={setInto}
-                  options={bookings.map((b) => ({ value: b.id, label: b.label }))}
+            {projects.length >= 2 && (
+              <div className="space-y-3">
+                <TextField
+                  id="grouping-name"
+                  label="Booking name"
+                  value={label}
+                  onChange={setLabel}
+                  maxLength={BOOKING_LABEL_MAX}
                 />
-              )}
-              <Button
-                variant="main"
-                disabled={selected.length < 1 || busy}
-                onClick={() =>
-                  post(
-                    "into",
-                    { action: "join", projectIds: [...selected, ...target.sessions.map((s) => s.id)] },
-                    () => `Added to ${target.label}.`,
-                  )
-                }
-              >
-                Add to {target.label}
-              </Button>
-              {failure("into", "block")}
-            </div>
-          )}
-        </div>
-      )}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {SUGGESTED.map((s) => (
+                    <Button key={s} variant="text" onClick={() => setLabel(s)}>
+                      {s}
+                    </Button>
+                  ))}
+                </div>
+                <Button
+                  variant="main"
+                  disabled={selected.length < 2 || !name || busy}
+                  loading={busy}
+                  loadingLabel="Saving…"
+                  onClick={() =>
+                    post("new", { action: "join", projectIds: selected, label: name }, () => `Grouped into ${name}.`)
+                  }
+                >
+                  Group them
+                </Button>
+                {failure("new", "block")}
+              </div>
+            )}
 
-      <FormStatus state={done ? "ok" : "idle"} ok={done} className="block" />
-    </Panel>
+            {target && (
+              <div className="space-y-3">
+                {bookings.length > 1 && (
+                  <SelectField
+                    id="grouping-into"
+                    label="Booking"
+                    value={target.id}
+                    onChange={setInto}
+                    options={bookings.map((b) => ({ value: b.id, label: b.label }))}
+                  />
+                )}
+                <Button
+                  variant="main"
+                  disabled={selected.length < 1 || busy}
+                  onClick={() =>
+                    post(
+                      "into",
+                      { action: "join", projectIds: [...selected, ...target.sessions.map((s) => s.id)] },
+                      () => `Added to ${target.label}.`,
+                    )
+                  }
+                >
+                  Add to {target.label}
+                </Button>
+                {failure("into", "block")}
+              </div>
+            )}
+          </div>
+        )}
+
+        <FormStatus state={done ? "ok" : "idle"} ok={done} className="block" />
+      </div>
+    </OpensUnder>
   );
 }

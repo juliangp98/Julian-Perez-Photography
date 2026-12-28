@@ -1,138 +1,86 @@
-// One project as a client sees it, in the order a phone shows it: the stage,
-// the one next step, the stage tracker, the prompt to set up a service when
-// none is picked, the links and files by kind, the messages, the plan and
-// details, then the questionnaire, the details they can edit and the upload
-// (the pieces are ProjectSections'). The portal page draws it for the client
-// or the partner, each reading the project in their own role (and, narrower,
-// for a second photographer, who gets a call sheet instead of the next step),
-// and the admin draws it read-only for "View as client", read as the client.
-// A booking's sessions are drawn by the booking's page instead
-// (PortalBookingView), where its owners are sent; this page names no booking
-// for anyone, since a project here is a one-off or a second photographer's.
-// The thread is the owner's, read as the couple read it: newest first, with
-// the box to write to Julian above it, the project's events among the
-// messages in the reader's own words (threadEvents), and the newest message
-// open; no badges, filters, summary, Reply or actions. It names its rows from
-// the project's people as they are now ("You" on the reader's own rows).
-// Server-rendered.
+// One project as a client sees it: its name and what it is, its tracker, the one
+// next step, then its messages beside its payments, files and day. A phone shows
+// the same in one column with the messages last, which is the page's own order;
+// the columns are only where the grid puts them.
+//
+// The portal page draws it for the client or the partner, each reading the
+// project in their own role, and the hub draws it read-only for "View as client"
+// (`preview`), read as the client: nothing sends or saves, so it has no forms, no
+// upload, and only the buttons that leave the site. A second photographer gets a
+// call sheet, the files of theirs and the client's answers, with no step, no
+// messages and no amounts. A booking's sessions are drawn by the booking's page
+// instead (PortalBookingView), where its owners are sent; this page names no
+// booking for anyone, since a project here is a one-off or a second
+// photographer's.
+//
+// The thread is the owner's, read as the couple read it: newest first, the
+// project's events among the messages in the reader's own words (threadEvents),
+// and the newest message open; no badges, filters, summary, Reply or actions. It
+// names its rows from the project's people as they are now ("You" on the
+// reader's own rows). Server-rendered.
 
+import { areaTitle } from "@/components/area/AreaPage";
 import MessageThread from "@/components/messages/MessageThread";
-import ProjectSections, { MessagesSection, ViewerBanner } from "@/components/portal/ProjectSections";
-import Badge from "@/components/ui/Badge";
-import type { ClientRecordSafe, PortalViewer, PortalViewerRole } from "@/lib/clients";
-import type { ClientMessage } from "@/lib/messages";
-import type { ProjectPeople } from "@/lib/project-people";
-import { shownLabel, type StageProject } from "@/lib/client-status";
-import type { PhoneLink } from "@/lib/field-format";
+import CallSheet from "@/components/portal/CallSheet";
+import { CoupleDay, CoupleFiles } from "@/components/portal/CoupleParts";
+import MessagesSection from "@/components/portal/MessagesSection";
+import ProjectFiles from "@/components/portal/ProjectFiles";
+import ProjectProgress, { projectLine, UnderName, ViewerBanner } from "@/components/portal/ProjectTop";
+import { ShootAnswers } from "@/components/portal/Questionnaire";
+import { shownLabel, statusBesideTracker } from "@/lib/client-status";
+import { withNewestPlan } from "@/lib/plan-pdfs";
+import type { ProjectViewProps } from "@/lib/portal-view";
 import { projectDisplayName } from "@/lib/project-name";
-import type { ClientStep } from "@/lib/next-step";
 import { threadEvents, threadItems } from "@/lib/thread-events";
-import type { SiteWords } from "@/lib/rich-text";
 
-type Props = {
-  record: ClientRecordSafe;
-  viewerRole: PortalViewerRole;
-  // Who of the couple reads it (none for a second photographer).
-  viewer?: PortalViewer;
-  // The project's people, for the thread's sender names and To and Cc lines
-  // (none for a second photographer).
-  people?: ProjectPeople;
-  // The studio's own addresses, which the thread's To and Cc lines read as
-  // "Julian".
-  studio: string[];
-  // The reader's messages, oldest first (listProjectMessages).
-  messages: ClientMessage[];
-  // The site's own links on this project and their words (siteLinkWords),
-  // for the thread and the plan.
-  words?: SiteWords;
-  // What the stage tracker and the status read (portalStageFacts).
-  stage: StageProject;
-  // The client's next step (none for a second photographer or a closed project).
-  next?: ClientStep;
-  // The date hold running, if any.
-  holdUntil?: string;
-  // The how-to-pay line for the method chosen.
-  paymentLine?: string;
-  // The questionnaire (prefilled) or, with no service yet, the inquiry.
-  questionnaireUrl?: string;
-  inquireUrl?: string;
-  // Where a second photographer reaches Julian on the day: his email, and his
-  // number, which only their own page is ever given.
-  dayOfContact: string;
-  dayOfPhone?: PhoneLink;
-  aiEnabled: boolean;
-  // The owner looking at the client's page: read-only, with a banner.
-  preview?: boolean;
-};
-
-export default function PortalProjectView({
-  record,
-  viewerRole,
-  viewer,
-  people,
-  studio,
-  messages,
-  words,
-  stage,
-  next,
-  holdUntil,
-  paymentLine,
-  questionnaireUrl,
-  inquireUrl,
-  dayOfContact,
-  dayOfPhone,
-  aiEnabled,
-  preview = false,
-}: Props) {
-  const isCollaborator = viewerRole === "collaborator";
-  const clientLabel = shownLabel(stage, record.status);
+export default function PortalProjectView({ preview = false, ...view }: ProjectViewProps & { preview?: boolean }) {
+  const { record, viewerRole, viewer, stage } = view;
+  const shared = viewerRole === "collaborator";
+  const writes = !shared && !preview;
 
   return (
-    // One column, header and banner included, so their edges line up.
-    <div className="max-w-4xl">
-      <h1 className="mt-4 font-serif text-4xl">{projectDisplayName(record)}</h1>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Badge tone="gold">{clientLabel}</Badge>
-      </div>
+    <>
+      {(shared || preview) && <ViewerBanner kind={preview ? "preview" : "shared"} />}
+      <h1 className={areaTitle}>{projectDisplayName(record)}</h1>
+      <UnderName parts={projectLine(record, statusBesideTracker(stage, record.status))} />
+      <ProjectProgress stage={stage} next={shared ? undefined : view.next} writes={writes} preview={preview} />
 
-      {(isCollaborator || preview) && <ViewerBanner kind={preview ? "preview" : "shared"} />}
-
-      <div className="mt-8 space-y-10">
-        <ProjectSections
-          record={record}
-          viewerRole={viewerRole}
-          viewer={viewer}
-          words={words}
-          stage={stage}
-          next={next}
-          holdUntil={holdUntil}
-          paymentLine={paymentLine}
-          questionnaireUrl={questionnaireUrl}
-          inquireUrl={inquireUrl}
-          dayOfContact={dayOfContact}
-          dayOfPhone={dayOfPhone}
-          preview={preview}
-          messages={
-            !isCollaborator && (
-              <MessagesSection
-                about="project"
-                box={preview ? undefined : { record, as: viewer?.as ?? "client", status: clientLabel }}
-                aiEnabled={aiEnabled}
-              >
-                <MessageThread
-                  items={threadItems(messages, threadEvents(record, viewer?.as ?? "client"))}
-                  viewer="client"
-                  clientLabel={record.clientName || "You"}
-                  people={people}
-                  viewerEmail={viewer?.email}
-                  studio={studio}
-                  words={words}
-                />
-              </MessagesSection>
-            )
-          }
-        />
-      </div>
-    </div>
+      {shared ? (
+        <div className="mt-9 sm:mt-10">
+          <CallSheet record={record} dayOfContact={view.dayOfContact} dayOfPhone={view.dayOfPhone} />
+          <div className="mt-9 grid items-start gap-x-18 gap-y-9 *:min-w-0 empty:hidden sm:mt-10 lg:grid-cols-2">
+            <ProjectFiles
+              projectId={record.id}
+              // Julian's timeline is on the call sheet already.
+              documents={withNewestPlan(record.documents ?? []).filter((d) => d.type !== "timeline" || d.uploadedBy === "client")}
+              shares={false}
+            />
+            <ShootAnswers record={record} url={view.questionnaireUrl} />
+          </div>
+        </div>
+      ) : (
+        <div className={`${writes ? "mt-6 lg:mt-12" : "mt-9 lg:mt-12"} grid items-start gap-x-18 gap-y-9 lg:grid-cols-2`}>
+          <div className="min-w-0 space-y-9 sm:space-y-11 lg:col-start-2">
+            <CoupleFiles view={view} preview={preview} />
+            <CoupleDay view={view} preview={preview} />
+          </div>
+          <MessagesSection
+            className="lg:col-start-1 lg:row-start-1"
+            box={writes ? { record, as: viewer?.as ?? "client", status: shownLabel(stage, record.status) } : undefined}
+            aiEnabled={view.aiEnabled}
+          >
+            <MessageThread
+              items={threadItems(view.messages, threadEvents(record, viewer?.as ?? "client"))}
+              viewer="client"
+              clientLabel={record.clientName || "You"}
+              people={view.people}
+              viewerEmail={viewer?.email}
+              studio={view.studio}
+              words={view.words}
+            />
+          </MessagesSection>
+        </div>
+      )}
+    </>
   );
 }

@@ -1,6 +1,6 @@
 import type { BookingPayment, BookingPlan } from "./bookings";
 import { CLIENT_STATUS_OPTIONS, type ClientStatus } from "./client-status";
-import { formatHumanDate } from "./field-format";
+import { formatHumanDate, STUDIO_TIME_ZONE } from "./field-format";
 
 // Display labels for client-record fields (source, status, link and file
 // type, uploader, payment method, a booking's plan), so a stored slug never reaches the screen,
@@ -159,6 +159,26 @@ export function invoiceState(doc: { dueAt?: string; paidAt?: string }): string {
   if (paid) return `Paid ${paid}`;
   const due = formatHumanDate(doc.dueAt);
   return due ? `Due ${due}` : "Not paid yet";
+}
+
+// What a client's list says under a file's name: where an invoice stands, and of
+// anything else what it is, unless its name says so already, and the day it was
+// added, where that was kept ("Contract, added November 28, 2026").
+export function documentLine(doc: { type?: string; label: string; uploadedAt?: string; dueAt?: string; paidAt?: string }): string {
+  if (doc.type === "invoice") return invoiceState(doc);
+  const kind = doc.type === "other" ? "" : documentTypeLabel(doc.type);
+  const said = doc.label.toLowerCase().includes(kind.toLowerCase());
+  const day = formatHumanDate(doc.uploadedAt, { timeZone: STUDIO_TIME_ZONE });
+  if (!day) return said ? "" : kind;
+  return said ? `Added ${day}` : `${kind}, added ${day}`;
+}
+
+// The word at the end of a client's row, for what pressing it does.
+export type DocumentPress = "Open" | "Watch" | "Pay";
+
+export function documentPress(doc: { type?: string; paidAt?: string }): DocumentPress {
+  if (doc.type === "invoice") return doc.paidAt ? "Open" : "Pay";
+  return doc.type === "film" || doc.type === "highlight-film" ? "Watch" : "Open";
 }
 
 export function uploaderLabel(uploadedBy?: string): string {

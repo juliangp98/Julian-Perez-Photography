@@ -45,7 +45,7 @@ export default function PortalDocumentUpload({
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2.5">
       <Select
         density="compact"
         value={kind}
@@ -62,6 +62,7 @@ export default function PortalDocumentUpload({
       <UploadButton
         projectId={projectId}
         variant="main"
+        size="sm"
         onStart={() => setStatus("uploading")}
         onUploaded={attach}
         onError={(words) => {
@@ -75,7 +76,6 @@ export default function PortalDocumentUpload({
         state={status === "done" ? "ok" : status}
         ok="Uploaded!"
         error={error}
-        className="ml-4"
       />
     </div>
   );
