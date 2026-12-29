@@ -8,6 +8,7 @@ import "server-only";
 import type { ReactElement } from "react";
 import type { PlanSlug } from "@/lib/plan-pdfs";
 import type { ShootPlan } from "@/lib/shoot-plan-pages";
+import type { OpenedFiles } from "./plan-files";
 
 type Answers = Record<string, string | string[]>;
 type PlanDocument = (props: { answers: Answers }) => ReactElement;
@@ -27,7 +28,7 @@ export async function renderPlanPdf(slug: PlanSlug, answers: Answers): Promise<B
 
 // The shoot plan, for any service: Julian's own, drawn from the whole project
 // (src/lib/shoot-plan-pages.ts) and never kept.
-export async function renderShootPlan(plan: ShootPlan): Promise<Buffer> {
+export async function renderShootPlan(plan: ShootPlan, files?: OpenedFiles): Promise<Buffer> {
   const [{ renderToBuffer }, { ShootPlanPdf }] = await Promise.all([import("@react-pdf/renderer"), import("./shoot-plan")]);
-  return renderToBuffer(<ShootPlanPdf plan={plan} />);
+  return renderToBuffer(<ShootPlanPdf plan={plan} sheets={files?.sheets} pictures={files?.pictures} />);
 }

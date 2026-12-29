@@ -511,7 +511,25 @@ test("upload: in the portal, a file that can't go up says why, and one with no t
   const p = await newProject(adminRequest, "Upload words portal");
   const page = await portalPage(p.email);
   await page.goto(`/portal/projects/${p.id}`);
-  await expectRefusals(page, shareRow(page), "Uploaded!", p.id);
+  // It asks what the file is before it opens the picker.
+  const box = shareRow(page);
+  const press = async () => {
+    const opened = page.waitForEvent("filechooser", { timeout: 2_000 }).then(() => true, () => false);
+    await box.getByRole("button", { name: "Upload a document" }).click();
+    return opened;
+  };
+  await expect(async () => {
+    expect(await press()).toBe(false);
+    await expect(box.getByRole("alert")).toHaveText("Choose what it is first.", { timeout: 1_000 });
+  }).toPass();
+  await box.getByLabel("What is it?").selectOption({ label: "Map or floor plan" });
+  await expect(box.getByRole("alert")).toHaveCount(0);
+  expect(await press()).toBe(true);
+  await expectRefusals(page, box, "Uploaded!", p.id);
+  // Under the kind that was chosen, and the next file is asked about afresh.
+  const { documents } = (await readProject(p.id, "documents")) as { documents: { type: string }[] };
+  expect(documents.map((d) => d.type)).toEqual(["map"]);
+  await expect(box.getByLabel("What is it?")).toHaveValue("");
 });
 
 test("upload: on the admin Links tab, a file that can't go up says why, and one with no type is left to storage", async ({
@@ -595,8 +613,8 @@ test("upload: a file that's stored but couldn't be linked says why beside its bu
       box: shareRow(page),
       api: "**/api/portal/attach-document",
       lines: [NOT_UPLOADED, SIGNED_OUT, `I couldn't ${UNSURE}`],
-      pick: async (box: Locator) => void (await box.getByLabel("Document type").selectOption("timeline")),
-      kept: async (box: Locator) => expect(box.getByLabel("Document type")).toHaveValue("timeline"),
+      pick: async (box: Locator) => void (await box.getByLabel("What is it?").selectOption("timeline")),
+      kept: async (box: Locator) => expect(box.getByLabel("What is it?")).toHaveValue("timeline"),
     },
     {
       path: `/admin/projects/${p.id}?tab=links`,

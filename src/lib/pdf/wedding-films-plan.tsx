@@ -7,7 +7,7 @@
 // the questionnaire confirmation email and downloadable from the
 // success screen.
 
-import { Document, Page, Text } from "@react-pdf/renderer";
+import { Document, Page } from "@react-pdf/renderer";
 import { formatClock } from "@/lib/field-format";
 import {
   a,
@@ -24,6 +24,7 @@ import {
   WhatYouToldMe,
   type Answers,
 } from "./parts";
+import { Text } from "./text";
 
 const AUDIO_OPTIONS = [
   "Officiant available for a lapel mic",

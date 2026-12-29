@@ -5,7 +5,8 @@
 // anything the client uploaded, with what it is, who added it and when, and
 // where an invoice stands. Under it is the box that adds one. Adds a link or uploads a file (the shared UploadButton; a
 // film takes a link alone), removes one (deleting a file the site stored for
-// the project along with it), and marks an invoice paid. A stored file opens
+// the project along with it), changes the kind of one a client could have sent
+// (a map filed as General), and marks an invoice paid. A stored file opens
 // through the file route (fileHref), since the store is private. Every change
 // posts to /api/admin/update and refreshes the page, or shows why it didn't
 // work beside the button pressed, with what was typed still there; nothing
@@ -21,6 +22,7 @@ import type { StoredFileOutcome } from "@/lib/blob";
 import type { ClientDocumentEntry } from "@/lib/clients";
 import type { DeliveryKind } from "@/lib/deliveries";
 import {
+  CHANGEABLE_KINDS,
   OWNER_DOCUMENT_TYPES,
   documentType,
   documentTypeLabel,
@@ -32,6 +34,7 @@ import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-form
 import { errorMessage, postJson } from "@/lib/post-json";
 import AreaPart from "@/components/area/AreaPart";
 import ComposeLink from "@/components/admin/ComposeLink";
+import FileKind from "@/components/admin/FileKind";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import DateField, { halfTyped } from "@/components/ui/fields/DateField";
@@ -245,7 +248,15 @@ export default function AdminProjectLinks({
                       {d.type === "invoice" && <p className="text-sm">{invoiceState(d)}</p>}
                     </div>
                     {d.id && (
-                      <div className="flex flex-wrap items-center gap-x-5">
+                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                        {CHANGEABLE_KINDS.includes(d.type ?? "other") && (
+                          <FileKind
+                            label={d.label}
+                            kind={d.type ?? "other"}
+                            saving={busy === d.id}
+                            save={(type) => post({ patchDocument: { id: d.id, type } }, d.id!, "Kind changed.")}
+                          />
+                        )}
                         {d.type === "invoice" && (
                           <Button
                             variant="text"

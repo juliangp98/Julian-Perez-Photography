@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { ANSWER_MAX } from "../../src/lib/answer-limit";
+import { drawable } from "../../src/lib/pdf/letters";
 import { after, badBreaks, drawAll, isFoot, upTo, type Answers, type CouplesPlan } from "./support/drawn-plans";
 import { MADE_UP } from "./support/made-up-plans";
 import { NEVER_PRINTED, wedding } from "./support/made-up-shoots";
@@ -29,6 +30,40 @@ test("both plans name the couple by the names that are filled in, with no stray 
     expect(filmsCover.slice(0, 3)).toEqual(["Julian Perez Photography", "Wedding Films Plan", names]);
     expect(after(filmsPage, "Couple")).toBe(names);
   }
+});
+
+test("what the fonts can't draw is left out of every plan, and no name, title or answer is left empty", async () => {
+  for (const [written, printed] of [
+    // As they were: accents, Greek, Cyrillic, and the signs the font has.
+    ["Zoë Nguyễn, Αλέξανδρος & Жанна", "Zoë Nguyễn, Αλέξανδρος & Жанна"],
+    ["“5–10” ½ → ★ $5", "“5–10” ½ → ★ $5"],
+    ["  ", "  "],
+    // An emoji goes with the space it stood in, whatever it's made of.
+    ["Zoë 🌸", "Zoë"],
+    ["🌸 flowers 🌸 everywhere", "flowers everywhere"],
+    ["The 👩‍👩‍👧 table, the oak 🌳.", "The table, the oak."],
+    // Letters it lacks leave a sign that something was there.
+    ["花子", "…"],
+    ["Plan 会場図 🌸.pdf", "Plan ….pdf"],
+    ["From 花 子, May 20", "From …, May 20"],
+    ["🌸🌸", "…"],
+    // A letter written another way, in its plain form.
+    ["𝓛𝓸𝓿𝓮 ﬁnd Ａ e\u0301", "Love find A é"],
+    ["one\r\ntwo\tthree", "one\ntwo three"],
+  ]) {
+    expect(drawable(written), written).toBe(printed);
+  }
+  // Both couple's plans and Julian's, with it in every answer.
+  const emoji = Object.fromEntries(Object.entries(MADE_UP.weddings).map(([id, v]) => [id, Array.isArray(v) || /[Tt]ime|Date/.test(id) ? v : `${v} 🌸 花`]));
+  const plans = [
+    ...(await drawAll("weddings", [emoji, { ...COUPLE, partnerFullName: "花子 🌸" }])),
+    ...(await drawAll("wedding-films", [{ ...emoji, fullName: "🌸" }])),
+    ...(await drawAll("shoot-plan", [{ names: "花子", under: "Wedding 🌸", glance: [{ kind: "line", label: "Place", said: { text: "The oak 🌳", href: "https://example.com" } }], sections: [], foot: "Shoot plan", leftOff: { answers: 0, brief: 0 } }])),
+  ];
+  for (const { pages } of plans) for (const text of pages.flat()) expect(text, text).not.toMatch(/[\u{1f000}-\u{1ffff}\u4e00-\u9fff]/u);
+  expect(plans[0].pages.flat().filter((text) => text.includes("…")).length).toBeGreaterThan(20);
+  expect(plans[1].pages[0]).toContain("Ada Vale & …");
+  expect(plans[3].pages[0].slice(0, 4)).toEqual(["…", "Wedding", "Place", "The oak"]);
 });
 
 test("a time reads on the clock in both plans, and words that aren't a time stay as written", async () => {

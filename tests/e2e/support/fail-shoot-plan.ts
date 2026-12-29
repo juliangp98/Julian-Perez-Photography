@@ -22,6 +22,7 @@ async function main() {
   Sentry.init({
     dsn: "https://key@sentry.test/1",
     defaultIntegrations: false,
+    sendClientReports: false,
     beforeSend: (event) => {
       reports.push(JSON.stringify(event));
       return null;

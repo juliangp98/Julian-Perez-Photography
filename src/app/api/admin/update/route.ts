@@ -17,7 +17,9 @@
 // still lists it; the answer's `file` says what happened to it, and the
 // removal stands either way. A change to, or removal of, an entry the project
 // no longer lists (removed, or moved up to its booking, since the page loaded)
-// answers 404, and so does a link or file for a project that isn't there. A
+// answers 404, and so does a link or file for a project that isn't there. An
+// entry's kind changes only between the ones a client can choose, so a map sent
+// as General can be put right (CHANGEABLE_KINDS): any other is refused (422). A
 // film is a link to watch it on: a stored file's address under either film
 // kind is refused (422) with nothing from the request saved. An
 // add-on is added (`addAddOn`, its price in words) or taken
@@ -110,7 +112,7 @@ import { normalizeEmail, shiftDay, studioToday } from "@/lib/field-format";
 import { addressOf } from "@/lib/email/inbound";
 import { studioMatch, type StudioMatch } from "@/lib/email/email-helpers";
 import { isStudioAddress, PEOPLE_REFUSALS, projectPeople, type PeopleRecord } from "@/lib/project-people";
-import { OWNER_DOCUMENT_TYPES, PAYMENT_METHODS, documentType } from "@/lib/labels";
+import { CHANGEABLE_KINDS, OWNER_DOCUMENT_TYPES, PAYMENT_METHODS, documentType } from "@/lib/labels";
 import { EMAIL_TEMPLATES } from "@/lib/email/email-pipeline";
 import { applySendEffects, bookingOnlyRefused } from "@/lib/email/apply-send";
 import { RECAP_FOLLOW_UP_NOTE } from "@/lib/follow-up";
@@ -148,6 +150,7 @@ const documentLabel = z.string().trim().min(1).max(200);
 
 const ROUTE = "admin/update";
 const GONE = "That project wasn't found.";
+const KEEPS_ITS_KIND = "That one keeps its kind. Remove it and add it again under another.";
 const PRIVATE_FILM_LINK =
   "That's a private file, so your client couldn't open it. Add a link to watch the film.";
 
@@ -395,6 +398,7 @@ const schema = z.object({
     .object({
       id: documentId,
       label: documentLabel.optional(),
+      type: z.enum(CHANGEABLE_KINDS as [string, ...string[]]).optional(),
       dueAt: calendarDay.nullable().optional(),
       paidAt: calendarDay.nullable().optional(),
     })
@@ -606,7 +610,9 @@ export const POST = defineRoute({
       }
       if (patch) {
         const { id: docId, ...changes } = patch;
-        if (!(await documentsOf(id)).some((d) => d.id === docId)) return apiError(404, BOOKING_REFUSAL.linkGone);
+        const entry = (await documentsOf(id)).find((d) => d.id === docId);
+        if (!entry) return apiError(404, BOOKING_REFUSAL.linkGone);
+        if (changes.type && !CHANGEABLE_KINDS.includes(entry.type ?? "other")) return apiError(422, KEEPS_ITS_KIND);
         await patchDocument(id, docId, changes);
       }
     } catch (err) {

@@ -140,7 +140,8 @@ import { clientFirst, partnerFirst } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
 import { fromPartner, isCurrent, replyTarget } from "@/lib/ai/project-context";
 import { briefHasMaterial } from "@/lib/ai/shoot-brief";
-import { projectShootPlan } from "@/lib/shoot-plan-facts";
+import { projectPlanFiles, projectShootPlan } from "@/lib/shoot-plan-facts";
+import { panelFiles } from "@/lib/shoot-plan-files";
 import { shootPlanFilename } from "@/lib/shoot-plan-pages";
 import { addressOf, logAddress } from "@/lib/email/inbound";
 import { STUDIO_UNREAD } from "@/lib/studio-unread";
@@ -768,6 +769,10 @@ export default async function AdminProjectDetailPage({
       ? {
           filenames: { full: shootPlanFilename(record.eventDate, true), handed: shootPlanFilename(record.eventDate, false) },
           facts: projectShootPlan(record, view, { full: true, made: new Date(drawnAt), surprise: false }).facts,
+          files: {
+            his: panelFiles(projectPlanFiles(record, view, true, blobStoreHost())),
+            handed: panelFiles(projectPlanFiles(record, view, false, blobStoreHost())),
+          },
           ...(savedBrief || writesBrief
             ? {
                 brief: {

@@ -104,6 +104,10 @@ export type Field = {
   // (src/lib/sharing-words.ts).
   sharing?: boolean;
   // File-field-only options:
+  // How what's sent prints on Julian's shoot plan: small pictures to go by, six
+  // to a page, or a full page each for something to be read (a floor plan, a
+  // timeline). A PDF is always full pages. Every file field says which.
+  prints?: "pictures" | "pages";
   accept?: string; // passed to <input accept="…">, defaults to images + PDFs
   maxFiles?: number; // defaults to 10
   maxFileSizeMb?: number; // defaults to 10

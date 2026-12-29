@@ -5,16 +5,21 @@
 // /api/portal/attach-document under the chosen kind, and the page refreshes to
 // list it. A file that couldn't be linked says why beside the button, and the
 // kind stays chosen. With no answer it may be listed already, and picking it
-// again would list it twice, so the line says to look first (`once`).
+// again would list it twice, so the line says to look first (`once`). It asks
+// what the file is before it opens the picker, and asks again for the next one,
+// so a venue map isn't filed as something else.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Select from "@/components/ui/fields/Select";
 import UploadButton from "@/components/ui/UploadButton";
-import FormStatus from "@/components/ui/FormStatus";
+import FormStatus, { lineCleared } from "@/components/ui/FormStatus";
 import { CLIENT_DOCUMENT_TYPES } from "@/lib/labels";
 import { postJson } from "@/lib/post-json";
 import { UPLOAD_WORDS } from "@/lib/uploads";
+
+// The kind's label, and what its box says until one is chosen.
+const ASK = "What is it?";
 
 type Status = "idle" | "uploading" | "done" | "error";
 
@@ -26,13 +31,12 @@ export default function PortalDocumentUpload({
   const router = useRouter();
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
-  // Opens on "General", the catch-all kind.
-  const [kind, setKind] = useState("other");
+  const [kind, setKind] = useState("");
 
   async function attach(file: { url: string; name: string }) {
     const sent = await postJson(
       "/api/portal/attach-document",
-      { projectId, url: file.url, label: file.name, type: kind },
+      { projectId, url: file.url, label: file.name, ...(kind ? { type: kind } : {}) },
       { fallback: UPLOAD_WORDS.failed, typed: false, once: "portal" },
     );
     if (!sent.ok) {
@@ -41,6 +45,7 @@ export default function PortalDocumentUpload({
       return;
     }
     setStatus("done");
+    setKind("");
     router.refresh();
   }
 
@@ -49,10 +54,16 @@ export default function PortalDocumentUpload({
       <Select
         density="compact"
         value={kind}
-        onChange={(e) => setKind(e.target.value)}
+        onChange={(e) => {
+          setKind(e.target.value);
+          setStatus("idle");
+        }}
         disabled={status === "uploading"}
-        aria-label="Document type"
+        aria-label={ASK}
       >
+        <option value="" disabled>
+          {ASK}
+        </option>
         {CLIENT_DOCUMENT_TYPES.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
@@ -63,6 +74,15 @@ export default function PortalDocumentUpload({
         projectId={projectId}
         variant="main"
         size="sm"
+        ready={() => {
+          if (kind) return true;
+          setStatus("idle");
+          void lineCleared().then(() => {
+            setError("Choose what it is first.");
+            setStatus("error");
+          });
+          return false;
+        }}
         onStart={() => setStatus("uploading")}
         onUploaded={attach}
         onError={(words) => {
