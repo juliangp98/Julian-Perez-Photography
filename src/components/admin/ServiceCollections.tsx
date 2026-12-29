@@ -36,7 +36,10 @@ export default function ServiceCollections({
   const packages = service.packages ?? [];
   const addOns = service.addOns ?? [];
   const gallery = webAddress(service.sampleGalleryUrl);
-  const groups = [...new Set(packages.map((p) => p.group ?? ""))];
+  // One left out of the groups is named as the site's page names it.
+  const hasGroups = packages.some((p) => p.group);
+  const groupOf = (p: (typeof packages)[number]) => p.group || (hasGroups ? "Other" : "");
+  const groups = [...new Set(packages.map(groupOf))];
   return (
     <div className="space-y-6">
       {packages.length > 0 ? (
@@ -45,7 +48,7 @@ export default function ServiceCollections({
             {group && <h3 className="mb-3 font-serif text-lg">{group}</h3>}
             <PackageGrid pairs>
               {packages
-                .filter((p) => (p.group ?? "") === group)
+                .filter((p) => groupOf(p) === group)
                 .map((p, i) => (
                   <PackageCard key={`${i}-${p.name}`} pkg={p} mark={earlierPrice(p.priceYear)} />
                 ))}

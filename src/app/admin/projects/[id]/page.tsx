@@ -1019,11 +1019,12 @@ export default async function AdminProjectDetailPage({
           A booking comes right after the form in the page's own order, and so on
           a phone, and has the page's width under both on a computer. With none,
           its card is among the others: after the add-ons on a phone, and at the
-          end of the column on a computer. The keys keep what's typed in each part
-          when a booking is made or ended here. */}
+          end of the column on a computer. The keyboard follows the order on
+          screen there, in browsers that know reading-flow. The keys keep what's
+          typed in each part when a booking is made or ended here. */}
       {tab === "details" && sharing && (
         <div
-          className={`${COLUMNS} ${view ? "lg:grid-rows-[auto_1fr]" : "lg:grid-rows-[auto_auto_1fr]"} *:min-w-0`}
+          className={`${COLUMNS} lg:[reading-flow:grid-rows] ${view ? "lg:grid-rows-[auto_1fr]" : "lg:grid-rows-[auto_auto_1fr]"} *:min-w-0`}
         >
           {[
             <div key="form" className={`lg:col-start-1 lg:row-start-1 ${view ? "lg:row-span-2" : "lg:row-span-3"}`}>

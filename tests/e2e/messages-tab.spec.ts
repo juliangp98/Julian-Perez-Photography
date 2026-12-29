@@ -1837,6 +1837,8 @@ test.describe("with the test store", () => {
         try {
           await page.goto(tabOf(p.id));
           await expect.poll(() => posts.length, { timeout: 60_000 }).toBe(1);
+          // The card isn't left bare while the first one is written.
+          await expect(page.getByText("No summary yet.")).toBeVisible();
           await projectTabs(page).getByRole("link", { name: "Overview", exact: true }).click();
           await expect(page.getByText("No inquiry message on this project.")).toBeVisible();
           await projectTabs(page).getByRole("link", { name: "Messages", exact: true }).click();

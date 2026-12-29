@@ -34,7 +34,8 @@ export default function SubNav({
   useEffect(() => {
     const open = oneRow && row.current?.querySelector("[aria-current]");
     if (!row.current || !open) return;
-    row.current.scrollLeft += Math.max(0, Math.ceil(open.getBoundingClientRect().right - row.current.getBoundingClientRect().right));
+    const [tab, room] = [open.getBoundingClientRect(), row.current.getBoundingClientRect()];
+    row.current.scrollLeft += tab.left < room.left ? Math.floor(tab.left - room.left) : Math.max(0, Math.ceil(tab.right - room.right));
   }, [oneRow, activeHref, pathname]);
   return (
     <nav
