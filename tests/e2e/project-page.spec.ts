@@ -67,7 +67,7 @@ const ctx = (over: Partial<NextStepContext> = {}): NextStepContext => ({
   ...over,
 });
 const next = (p: Partial<NextStepProject>, c = ctx()) =>
-  ownerNextStep({ id: "p", email: "client@example.com", clientName: "Avery Example", ...p }, c);
+  ownerNextStep({ id: "p", email: "client@example.com", clientName: "Avery Example", serviceType: "weddings", ...p }, c);
 const compose = (template: string) => `/admin/projects/p?compose=${template}#compose`;
 const tab = (name: string) => `/admin/projects/p?tab=${name}`;
 // Templates sent, each "<id>" (on November 1) or "<id>@<day>".
@@ -1098,7 +1098,7 @@ test("the header says who else is on the date on every tab, each a link, with th
   };
   await patchProject(p.id, { status: "lost" });
   await nothing();
-  const past = shiftDay(day, { days: -4000 });
+  const past = shiftDay(day, { days: -20_000 });
   await patchProject(p.id, { status: "in-conversation", event_date: past });
   await patchProject(other.id, { status: "booked", event_date: past });
   await nothing();
@@ -2072,6 +2072,29 @@ test("compose: the questionnaire reminder says when there's nothing to remind th
   const without = await newProject(adminRequest, "reminder none", { serviceType: "real-estate" });
   await reminder(without.page);
   await expect(warnings.getByRole("listitem")).toHaveText(["This service has no questionnaire."]);
+});
+
+test("compose: a kickoff left unsent says the answers are in once they come back, while it still asks for them", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "kickoff unsent");
+  await patchProject(p.id, { status: "contract-signed", event_date: shiftDay(studioToday(), { days: 50 }) });
+  const warnings = page.getByRole("list", { name: "Before you send" });
+  const tab = (name: string) => page.getByRole("navigation", { name: "Project" }).getByRole("link", { name });
+  await page.goto(`${p.page}?compose=planning-kickoff#compose`);
+  await appendRich(await emailBody(page), "One more thing, from me.");
+  await expect(warnings).toHaveCount(0);
+
+  // They come back while the page stays open.
+  await tab("Overview").click();
+  await expect(page).not.toHaveURL(/tab=messages|compose=/);
+  await patchProject(p.id, { questionnaire_snapshot: JSON.stringify({ fullName: p.name }) });
+  await tab("Messages").click();
+  const body = await emailBody(page);
+  await expect.poll(() => richText(body)).toContain("One more thing, from me.");
+  await expect(warnings.getByRole("listitem")).toHaveText(["Their answers are already in, and this email still asks for them."]);
 });
 
 test("status: moving a closed project to another closed status asks before clearing its follow-up", async ({

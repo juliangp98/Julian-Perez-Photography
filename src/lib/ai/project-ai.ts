@@ -37,7 +37,7 @@ import type {
   ShootBrief,
 } from "@/lib/ai-results";
 import { discoveryGuide, guideQuestions, tailoredKey } from "@/lib/discovery-guides";
-import { placeName } from "@/lib/place-name";
+import { placeName, placeShown } from "@/lib/place-name";
 import { pricesFor } from "@/lib/price-history";
 import { SUMMARY_PARTS, type CallNotes } from "@/lib/calls";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
@@ -68,7 +68,7 @@ export function assessProjectInquiry(record: ClientRecordFull): Promise<InquiryT
     eventDate: record.eventDate,
     budget: record.budget,
     guestCount: record.guestCount,
-    venue: placeName(record.locations?.[0]),
+    venue: placeShown(record.locations?.[0]),
     referral: record.referral,
     message: record.inquiryMessage,
   });
@@ -390,7 +390,7 @@ export async function summarizeCall(
   if (!valid.success) throw new AiParseError("Call summary", answerProblem(json, valid.error));
   const { updates: u, ...summary } = valid.data;
   const packageNames = new Set([...(service?.packages ?? []), ...bundles].map((p) => p.name));
-  const venue = placeName(record.locations?.[0]);
+  const venue = placeShown(record.locations?.[0]);
   const updates: DraftedCallSummary["updates"] = {};
   if (u.guestCount != null && u.guestCount !== record.guestCount) updates.guestCount = u.guestCount;
   if (u.eventDate && u.eventDate !== record.eventDate) updates.eventDate = u.eventDate;

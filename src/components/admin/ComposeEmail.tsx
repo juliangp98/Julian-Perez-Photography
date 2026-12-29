@@ -575,7 +575,18 @@ export default function ComposeEmail({
 
   const effects = templateId ? planEffectsLine(sendPlans[templateId]) : "";
   const dateNote = dateWarning(date, templateId || undefined, bodyText);
-  const nothingToRemind = templateId === "questionnaire-reminder" ? reminderNote : undefined;
+  // A kickoff left unsent since before the answers came back still links to the
+  // questionnaire, where one filled in now leaves the ask out.
+  const stillAsks =
+    templateId === "planning-kickoff" &&
+    !!reminderNote &&
+    [context, unkeyedContext].some((set) => !!set?.questionnaireUrl && bodyText.includes(set.questionnaireUrl));
+  const nothingToRemind =
+    templateId === "questionnaire-reminder"
+      ? reminderNote
+      : stillAsks
+        ? "Their answers are already in, and this email still asks for them."
+        : undefined;
   const pricesOld = oldPrices || textOldPrices;
   // What Copy puts on the clipboard as HTML: the subject as a paragraph, then
   // the body, so a paste into a mail client keeps the named links.

@@ -505,6 +505,28 @@ test.describe("on the pages", () => {
     }
   });
 
+  test("a partner keeps their pages when the surprise check fails once: the second try is asked of the store again", async ({
+    adminRequest,
+    portalRequest,
+  }) => {
+    const [avery, sam] = ["Avery", "Sam"].map(person);
+    const alone = await session(adminRequest, "family", avery, sam, { days: 300 });
+    const wedding = await session(adminRequest, "wedding", avery, sam, { days: 200 });
+    const booking = await newBooking(adminRequest, [wedding], "Once asked again");
+    await say(alone, { "TRY-ALONE": { direction: "out", toAddr: avery.email } });
+    await say(wedding, { "TRY-WED": { direction: "out", toAddr: avery.email } });
+    const client = await portalRequest(sam.email);
+    for (const [address, word] of [[`/portal/projects/${alone}`, "TRY-ALONE"], [portal(booking), "TRY-WED"]]) {
+      expect(await held(client, address, [word]), address).toEqual([word]);
+      const reads = (await askedBy(() => client.get(address))).filter((ask) => ask.startsWith("GET client_records?"));
+      const nth = reads.findIndex((ask) => /select=id, ?status, ?statusHistory:status_history/.test(ask)) + 1;
+      expect(nth, reads.join("\n")).toBeGreaterThan(0);
+      let shown: string[] = [];
+      expect(await refusing("client_records", nth, async () => void (shown = await held(client, address, [word]))), address).toBe(true);
+      expect(shown, address).toEqual([word]);
+    }
+  });
+
   test("two messages sent at the same moment read in the order they were made", async ({ adminRequest, portalRequest }) => {
     const [avery, sam] = ["Avery", "Sam"].map(person);
     const alone = await session(adminRequest, "family", avery, sam, { days: 300 });

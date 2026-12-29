@@ -27,6 +27,10 @@ export const SOLO_HYBRID = "Solo Hybrid";
 export const FILM_SERVICE = "wedding-films";
 // The two services that are a couple's wedding day.
 export const WEDDING_SERVICES: ReadonlySet<string> = new Set(["weddings", FILM_SERVICE]);
+// The services whose day runs to a timeline he sends: those two and events.
+const EVENT_SERVICES = ["family-celebrations", "cultural-milestones", "corporate-community-events", "concerts-performances"];
+export const hasTimeline = (service: string | undefined): boolean =>
+  WEDDING_SERVICES.has(service ?? "") || EVENT_SERVICES.includes(service ?? "");
 
 // The parts of a project these rules read.
 export type DeliveryProject = {

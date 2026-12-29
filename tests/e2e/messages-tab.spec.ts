@@ -2328,7 +2328,8 @@ test.describe("with the test store", () => {
 
       await page.goto(pageOf(engagement.id));
       await expect(nextStep(page)).toContainText("Send the contract and retainer");
-      await expect(timeline("not yet")).toBeVisible();
+      // Nor is a timeline asked of a session that has none.
+      await expect(timeline("not yet").or(timeline("done"))).toHaveCount(0);
       // Its own tab shows the wedding's sends all the same.
       await page.goto(tabOf(engagement.id));
       const sends = page.locator("#thread-messages > li").filter({ has: page.locator("details") });

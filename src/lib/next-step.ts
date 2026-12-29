@@ -26,6 +26,7 @@ import {
   deliveryDue,
   deliveryNames,
   emailedDeliveries,
+  hasTimeline,
   missing,
   owes,
   READY,
@@ -46,7 +47,7 @@ import { ANNIVERSARY_NOTE, liveFollowUp } from "./follow-up";
 import { formatDollars } from "./money";
 import { openInvoice } from "./project-links";
 import { firstName } from "./project-name";
-import { bookingPosition, hiddenByMark, lostAt, replyKey } from "./project-state";
+import { bookingPosition, hiddenByMark, holdKey, lostAt, replyKey } from "./project-state";
 import { shootPassed } from "./shoot-passed";
 import {
   answeredByHand,
@@ -360,11 +361,16 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       if (sent.has("re-engagement")) {
         return { title: "Closed as lost", detail: "A check-in went out. If they write back, it shows here." };
       }
+      const day = eventDay(p.eventDate);
       return {
         title: "Closed as lost",
-        detail: dateGone(ctx.date)
-          ? "Another booking has this date now."
-          : "If the date is still open, a check-in can bring them back.",
+        // Nothing of the date once their day has passed.
+        detail:
+          day && day < today
+            ? undefined
+            : dateGone(ctx.date)
+              ? "Another booking has this date now."
+              : "If the date is still open, a check-in can bring them back.",
         action: { label: "Write a check-in", href: compose("re-engagement") },
       };
     }
@@ -431,6 +437,36 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
       detail: `The shoot is in ${days} days.`,
       action: { label: "Write the email", href: compose(ctx.prep) },
     };
+  };
+
+  // What's left once the plans are set: the date if there's none, the prep email
+  // in its days, the week-of email in the last seven, and the thank-you after.
+  // In Planning it's the step of a session with no timeline to send.
+  const untilTheShoot = (): NextStep => {
+    const days = shoot ? daysBetween(today, shoot) : undefined;
+    // Until the shoot (or with no day set), a booking left undone comes
+    // first, as the client's page reads it (stillReserving).
+    if (unreserved && (days === undefined || days >= 0)) return reserving();
+    if (days === undefined) {
+      return {
+        title: "Set the shoot date",
+        action: { label: "Open details", href: tab("details") },
+      };
+    }
+    if (days < 0) return thankYou();
+    if (days <= 7 && !sent.has("week-of")) {
+      return {
+        title: "Send the week-of email",
+        detail: `The shoot is ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}.`,
+        action: { label: "Write the email", href: compose("week-of") },
+      };
+    }
+    return (
+      prep() ?? {
+        title: days === 0 ? "Shoot today" : `Shoot ${days === 1 ? "tomorrow" : `in ${days} days`}`,
+        detail: `${formatHumanDate(shoot)}. Nothing to send yet.`,
+      }
+    );
   };
 
   // Notes typed on the Call tab and the summary not saved yet.
@@ -758,7 +794,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
         p.holdUntil &&
         DAY.test(p.holdUntil) &&
         p.holdUntil < today &&
-        !hiddenByMark(p.todayDismissed?.[`hold:${p.holdUntil}`], today)
+        !hiddenByMark(p.todayDismissed?.[holdKey(p.holdUntil)], today)
       ) {
         return {
           title: "The date hold ended",
@@ -766,7 +802,7 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
             ? `It ran until ${formatHumanDate(p.holdUntil)}, and another booking has the date now.`
             : `It ran until ${formatHumanDate(p.holdUntil)}. Follow up, or let the date go.`,
           action: { label: "Write a follow-up", href: compose("proposal-follow-up") },
-          handled: `hold:${p.holdUntil}`,
+          handled: holdKey(p.holdUntil),
         };
       }
       // A follow-up that's due, whatever its words, as Today shows it.
@@ -833,45 +869,24 @@ function stepFor(p: NextStepProject, ctx: NextStepContext): NextStep {
         };
       }
       if (ready) return ready;
-      if (!has("timeline")) {
+      if (has("timeline")) {
+        return {
+          title: "Send the timeline details",
+          action: { label: "Write the email", href: compose("timeline-details") },
+        };
+      }
+      if (hasTimeline(p.serviceType)) {
         return {
           title: "Add the timeline",
           detail: "The timeline email carries it.",
           action: { label: "Add a link", href: tab("links") },
         };
       }
-      return {
-        title: "Send the timeline details",
-        action: { label: "Write the email", href: compose("timeline-details") },
-      };
+      return untilTheShoot();
     }
 
-    case "scheduled": {
-      // Until the shoot (or with no day set), a booking left undone comes
-      // first, as the client's page reads it (stillReserving).
-      if (unreserved && (!shoot || daysBetween(today, shoot) >= 0)) return reserving();
-      if (!shoot) {
-        return {
-          title: "Set the shoot date",
-          action: { label: "Open details", href: tab("details") },
-        };
-      }
-      const days = daysBetween(today, shoot);
-      if (days < 0) return thankYou();
-      if (days <= 7 && !sent.has("week-of")) {
-        return {
-          title: "Send the week-of email",
-          detail: `The shoot is ${days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`}.`,
-          action: { label: "Write the email", href: compose("week-of") },
-        };
-      }
-      const ready = prep();
-      if (ready) return ready;
-      return {
-        title: days === 0 ? "Shoot today" : `Shoot ${days === 1 ? "tomorrow" : `in ${days} days`}`,
-        detail: `${formatHumanDate(shoot)}. Nothing to send yet.`,
-      };
-    }
+    case "scheduled":
+      return untilTheShoot();
 
     case "shot":
       return {

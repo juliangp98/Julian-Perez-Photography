@@ -859,6 +859,47 @@ test.describe("with the test store", () => {
     await expect(page.getByRole("button", { name: "New project from this message" })).toHaveCount(0);
   });
 
+  test("once a message has moved, the row's other buttons go too and the line above stays", async ({
+    adminRequest: request,
+    adminPage: page,
+  }) => {
+    const p = await newProject(request, `Row buttons ${RUN}`);
+    const q = await newProject(request, `Row buttons target ${RUN}`);
+    const message = (body: string, at: number, status: string) =>
+      addMessage(p.id, {
+        direction: "in",
+        kind: "reply",
+        status,
+        singleSender: true,
+        fromAddr: p.email,
+        toAddr: threadAddress(),
+        subject: "A question",
+        messageId: freshMessageId("row"),
+        body,
+        sentAt: minute(at),
+      });
+    // A held one can be confirmed, and one that came through answered.
+    for (const [body, at, status, button] of [
+      ["HELD-ROW Is this you?", 1, "unverified", /^It's from /],
+      ["OPEN-ROW Can we start early?", 2, "received", "Reply"],
+    ] as const) {
+      await message(body, at, status);
+      await page.goto(`/admin/projects/${p.id}?tab=messages`);
+      const row = rowIn(page, body.split(" ")[0]);
+      await openMove(row);
+      const acts = opened(row).getByRole("button", { name: button, exact: true });
+      await expect(acts).toBeVisible();
+      await moveTo(row).selectOption(q.id);
+      const asked = answerConfirm(page, true);
+      await opened(row).getByRole("button", { name: "Move", exact: true }).click();
+      await asked;
+      await expect(threadStatus(page)).toContainText(`Moved to ${labelOf(q)}. Write from there.`);
+      await expect(acts).toHaveCount(0);
+      await expect(opened(row).getByRole("button")).toHaveCount(0);
+      await expect(opened(row).getByText(body)).toBeVisible();
+    }
+  });
+
   test("Move and New project ask first: dismissed nothing moves; accepted, the line says where it went with a link and the row's buttons hide; a refusal shows the reason", async ({
     adminRequest: request,
     adminPage: page,

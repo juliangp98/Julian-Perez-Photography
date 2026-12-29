@@ -12,8 +12,11 @@ import { formatHumanDate } from "../field-format";
 // What the lines read of a project.
 export type EmailDate = {
   check: DateCheck;
-  // The hold on the project, running or ended.
+  // The hold on the project, running or ended, and whether it had one that
+  // closing it cleared (heldBefore in ../project-state), which is over whatever
+  // its day was.
   holdUntil?: string;
+  heldBefore?: boolean;
   // isBooked in ../project-state.
   booked: boolean;
   today: string;
@@ -33,9 +36,9 @@ export function dateLine({ check }: Pick<EmailDate, "check">, hold?: string): st
 // {{holdLine}}, a paragraph of the quote follow-up: what's true of their hold
 // today. Undefined, and so left out, when the date was never held or is
 // theirs now.
-export function holdLine({ check, holdUntil, booked, today }: EmailDate): string | undefined {
-  if (!holdUntil || booked) return undefined;
-  if (holdUntil >= today) {
+export function holdLine({ check, holdUntil, heldBefore, booked, today }: EmailDate): string | undefined {
+  if ((!holdUntil && !heldBefore) || booked) return undefined;
+  if (holdUntil && holdUntil >= today) {
     const until = formatHumanDate(holdUntil);
     return check.blocks
       ? `[This date is held for them until ${until}, but it's taken now. Say what you can offer.]`

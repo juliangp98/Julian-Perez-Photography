@@ -354,8 +354,12 @@ test("bookings are read and written in bookings-store.ts alone, and the bundle c
   const portal = files.filter((f) => /^src\/(app\/portal|components\/portal)\//.test(f.path));
   expect(portal.map((f) => f.path)).toContain("src/app/portal/bookings/[id]/page.tsx");
   expect(portal.filter((f) => /\bbooking(Of|WithSessions|ViewFrom)\b/.test(f.code)).map((f) => f.path)).toEqual([]);
-  // The portal's one reader narrows them to the person (coupleRows).
-  const whole = ["src/lib/messages.ts", "src/lib/booking-thread.ts", "src/lib/portal-view.ts", "src/app/api/admin/ai/route.ts"];
+  // The portal's one reader narrows them to the person (coupleRows), and a
+  // forward from Julian is checked against them, shown to nobody.
+  const whole = [
+    ...["src/lib/messages.ts", "src/lib/booking-thread.ts", "src/lib/portal-view.ts"],
+    ...["src/app/api/admin/ai/route.ts", "src/lib/email/relay.ts"],
+  ];
   expect(offenders(/\blistMessagesOf\(/, whole)).toEqual([]);
   expect(
     offenders(/\bPortalBundles\b|\b(set|clear)Bundle(Admin|ForEmail)\b|\bapplyBundle\b|\/api\/(admin|portal)\/bundle\b/),

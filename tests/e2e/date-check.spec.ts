@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { clashList, dateCheck, dateGone, thisDateLine, UNREAD, type DatedProject } from "../../src/lib/date-check";
 import { dateLine, dateRefusal, dateWarning, draftDateFact, holdLine } from "../../src/lib/email/date-lines";
+import { heldBefore } from "../../src/lib/project-state";
 
 // Whether a date is free, and what each email says of it. No server and no
 // store: the same rules the project page, Compose, the send and the alerts
@@ -135,6 +136,13 @@ test("the quote follow-up says what's true of their hold today", () => {
     holdLine({ check: free, holdUntil: "2027-03-12", booked: false, today: TODAY, ...over });
   const running = "I know choosing a photographer takes time, so your date is held for you until March 12, 2027.";
   expect(line()).toBe(running);
+  // One that closing the project cleared is over, whatever its day was.
+  const cleared = { holdUntil: undefined, heldBefore: heldBefore({ todayDismissed: { "hold:2027-03-12": TODAY } }) };
+  expect(line(cleared)).toBe(line({ holdUntil: "2027-03-01" }));
+  expect(line({ ...cleared, booked: true })).toBeUndefined();
+  expect(heldBefore({ holdUntil: "2027-03-12", todayDismissed: { "hold:2027-03-12": TODAY } })).toBe(false);
+  expect(heldBefore({ todayDismissed: { "follow-up:2027-03-12": TODAY } })).toBe(false);
+  expect(heldBefore({})).toBe(false);
   // The hold is a fact, whether or not the date could be checked; its last
   // day still counts.
   expect(line({ check: UNREAD })).toBe(running);

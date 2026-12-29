@@ -222,8 +222,9 @@ export default async function AdminProjectDetailPage({
   // are filled by and the next step reads.
   const own = messages.filter((m) => m.projectId === record.id);
   const ownSent = sentTemplates(own.map(sentEmail), record.statusHistory);
-  // Whether it's a surprise a partner it has or had must not learn of.
-  const surprise = hadPartner(record) && (await surpriseFrom(record, known, ROUTE));
+  // Whether it's a surprise, and one a partner it has or had must not learn of.
+  const isSurprise = await surpriseFrom(record, known, ROUTE);
+  const surprise = hadPartner(record) && isSurprise;
   const today = studioToday();
   const hasForm = !!record.serviceType && hasQuestionnaire(record.serviceType);
   // Studio couldn't be read, so any price below is the code's: said where one
@@ -1140,7 +1141,7 @@ export default async function AdminProjectDetailPage({
                     partnerEmail={record.partnerEmail}
                     partnerName={record.partnerName}
                     ccEmails={record.ccEmails ?? []}
-                    partnerLeftOut={partnerLeftOut}
+                    surprise={isSurprise}
                     surpriseSeen={surpriseSeen}
                     {...(view ? { booking: { label: view.booking.label } } : {})}
                   />

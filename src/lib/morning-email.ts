@@ -1,5 +1,6 @@
-// The morning email, a stage of the daily job: the Today list's rows sent to
-// Julian once a studio day, and only on a day that has any. The day is claimed
+// The morning email, a stage of the daily job: the Today list's rows, and a
+// bundle that needs putting right in Studio, sent to Julian once a studio day,
+// and only on a day that has either. The day is claimed
 // before the send and given back if the send fails, so a second run the same
 // day sends nothing more while a failed one can be tried again. A run whose
 // mail goes to the safety recipient instead (a preview or local server)
@@ -11,6 +12,8 @@ import * as Sentry from "@sentry/nextjs";
 import { claimDay, releaseDay } from "@/lib/app-settings";
 import type { BookingTag } from "@/lib/bookings";
 import { attachBookings } from "@/lib/bookings-store";
+import { getBundles } from "@/lib/bundle-catalog";
+import { bundlesToCheck } from "@/lib/bundles";
 import { listClients, type ClientRecordFull } from "@/lib/clients";
 import { getServices } from "@/lib/content";
 import { emailOwner } from "@/lib/email/notify";
@@ -38,7 +41,15 @@ export async function sendMorningEmail(): Promise<MorningResult> {
   } catch (err) {
     Sentry.captureException(err, { tags: { route: ROUTE, stage: "morning-email-bookings" }, level: "warning" });
   }
-  const email = morningEmail(todayListFor(tagged, services, today), today);
+  // What the Collections tab would say of the bundles. A failed read leaves it
+  // out, and the rows still go.
+  let bundles: string[] = [];
+  try {
+    bundles = bundlesToCheck(await getBundles(), services);
+  } catch (err) {
+    Sentry.captureException(err, { tags: { route: ROUTE, stage: "morning-email-bundles" }, level: "warning" });
+  }
+  const email = morningEmail(todayListFor(tagged, services, today), today, bundles);
   if (!email) return "nothing-to-do";
 
   const guarded = deliversAsAddressed();

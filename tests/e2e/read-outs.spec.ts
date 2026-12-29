@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { emailPlaceName, INQUIRY_PLACE, placeName } from "../../src/lib/place-name";
+import { emailPlaceName, INQUIRY_PLACE, placeName, placeShown } from "../../src/lib/place-name";
 import { fillTemplate, EMAIL_TEMPLATES } from "../../src/lib/email/email-pipeline";
 import { formatHumanDate, STUDIO_TIME_ZONE } from "../../src/lib/field-format";
 import { buildAnswerDigest, buildAnswerGroups, shootAnswers } from "../../src/lib/questionnaire-digest";
@@ -33,10 +33,26 @@ test.describe("a place's name", () => {
     }
     // A name to come beside an address they do have.
     expect(emailPlaceName({ label: "TBD", address: "1 Farm Rd" })).toBe("1 Farm Rd");
+    // A part of the day names no place: the address does, or the bracket stays.
+    expect(emailPlaceName({ label: "Stone Barn", address: "1 Farm Rd" })).toBe("Stone Barn");
+    const parts = ["Ceremony", "Getting ready", "the reception", "Ceremony & reception", "Ceremony/Reception", "Ceremony:"];
+    for (const part of [...parts, "Prep, first look and the ceremony", "Getting ready, ceremony, and reception"]) {
+      expect(emailPlaceName({ label: part, address: "1 Farm Rd" }), part).toBe("1 Farm Rd");
+      expect(emailPlaceName({ label: part }), part).toBeUndefined();
+      expect(emailPlaceName({ label: part, address: "TBD" }), part).toBeUndefined();
+      // Beside its address, in a list of the day's places, the part is its name.
+      expect(placeName({ label: part, address: "1 Farm Rd" }), part).toBe(part);
+      expect(placeShown({ label: part, address: "1 Farm Rd" }), part).toBe("1 Farm Rd");
+    }
+    // One that names a place among them is a name.
+    for (const name of ["Ceremony & Sons Barn", "The Reception House", "Ceremony at the Mill", "Reception Hall / Garden"]) {
+      expect(emailPlaceName({ label: name, address: "1 Farm Rd" }), name).toBe(name);
+    }
     expect(emailPlaceName(undefined)).toBeUndefined();
 
     const recap = EMAIL_TEMPLATES.find((t) => t.id === "discovery-recap")!;
     expect(fillTemplate(recap.body, { venue: emailPlaceName(typed("TBD")) })).toContain("at [venue].");
+    expect(fillTemplate(recap.body, { venue: emailPlaceName({ label: "Ceremony", address: "1 Farm Rd" }) })).toContain("at 1 Farm Rd.");
     expect(fillTemplate(recap.body, { venue: emailPlaceName(typed("The Lake House")) })).toContain("at The Lake House.");
   });
 });

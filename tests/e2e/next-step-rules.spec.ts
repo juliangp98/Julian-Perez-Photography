@@ -88,7 +88,7 @@ test.describe("the prep email", () => {
       expect(both, `${why}, both sent`).toMatchObject({ title: waiting, detail: "A reminder went out." });
       // Back, or a service with none: before either timeline step.
       for (const [over, after] of [
-        [{}, "Add the timeline"],
+        [{ serviceType: "weddings" }, "Add the timeline"],
         [timeline, "Send the timeline details"],
       ] as const) {
         const next = inWindow ? PREP.title : after;
@@ -97,6 +97,30 @@ test.describe("the prep email", () => {
         expect(step(planning(days, over), ["session-prep"], { prep }).title, `${why}, sent`).toBe(after);
       }
     }
+  });
+
+  test("in Planning, a session with no timeline waits for its prep email, then its week-of", () => {
+    const planning = (days: number | null, serviceType?: string) =>
+      project({ ...contracted, status: "planning", serviceType, eventDate: days === null ? undefined : inDays(days) });
+    for (const service of ["weddings", "wedding-films", "family-celebrations", "cultural-milestones", "corporate-community-events", "concerts-performances"]) {
+      expect(step(planning(30, service), [], { prep }).title, service).toBe("Add the timeline");
+    }
+    for (const service of ["family-portraits", "newborn", "engagements-couples", "corporate-headshots"]) {
+      for (const [days, title] of [
+        [30, "Shoot in 30 days"],
+        [21, PREP.title],
+        [8, PREP.title],
+        [7, "Send the week-of email"],
+      ] as const) {
+        expect(step(planning(days, service), [], { prep }).title, `${service}, ${days} days`).toBe(title);
+      }
+      expect(step(planning(14, service), ["session-prep"], { prep }).title, service).toBe("Shoot in 14 days");
+      expect(step(planning(null, service), [], { prep }).title, service).toBe("Set the shoot date");
+    }
+    // One he made all the same still goes out.
+    expect(step({ ...planning(30, "newborn"), documents: [{ type: "timeline" }] }, [], { prep }).title).toBe(
+      "Send the timeline details",
+    );
   });
 
   test("a surprise proposal's is its plan, and each waits behind a booking left open and an answer", () => {
@@ -141,6 +165,13 @@ test("a lost lead is offered a check-in either way, and says when its date is go
     });
   }
   expect(step(lost, ["re-engagement"], { date: GONE }).detail).toBe("A check-in went out. If they write back, it shows here.");
+  // Their day itself still counts; once it's behind, nothing is said of it.
+  expect(step({ ...lost, eventDate: TODAY }, [], { date: GONE }).detail).toBe("Another booking has this date now.");
+  for (const date of [GONE, undefined]) {
+    const past = step({ ...lost, eventDate: inDays(-1) }, [], { date });
+    expect(past).toMatchObject({ title: "Closed as lost", action: checkIn });
+    expect(past.detail).toBeUndefined();
+  }
 });
 
 test("an ended hold says when another booking has the date, with the same thing to do", () => {

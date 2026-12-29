@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { addressParser, decodeWords } from "postal-mime";
 import { z } from "zod";
 import { THIS_DATE_BEGINS } from "../date-check";
-import { normalizeEmail } from "../field-format";
+import { normalizeEmail, studioMoment } from "../field-format";
 import {
   linkBeside,
   linkNode,
@@ -437,7 +437,8 @@ export type ForwardedMessage = {
 //   Cc: Sam <sam@example.com>
 //   (blank line, then the body)
 // A header wrapped over more than one line (a long To or Cc list) is read
-// whole.
+// whole. The date names no zone: it's the clock of Julian's Gmail, so it's
+// read in the studio's.
 export function parseForwarded(text: string): ForwardedMessage[] {
   const blocks = text.replace(/\r\n/g, "\n").split(/^-{5,}\s*Forwarded message\s*-{5,}\s*$/im).slice(1);
   return blocks.flatMap((block) => {
@@ -446,19 +447,67 @@ export function parseForwarded(text: string): ForwardedMessage[] {
     const field = (name: string) => fields.get(name) || undefined;
     const from = field("from");
     if (!from) return [];
-    const date = field("date")?.replace(/\s+at\s+/i, " ");
-    const parsed = date ? new Date(date) : null;
     return [
       {
         from,
         to: field("to"),
         cc: field("cc"),
-        date: parsed && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : undefined,
+        date: forwardedDate(field("date")),
         subject: field("subject"),
         body: stripQuoted(rest.join("\n\n")),
       },
     ];
   });
+}
+
+// A forwarded block's Date as an ISO time, or undefined when it can't be read.
+// One that does name its zone is taken as it stands.
+function forwardedDate(value: string | undefined): string | undefined {
+  const date = value?.replace(/\s+at\s+/i, " ");
+  if (!date) return undefined;
+  const zoned = /(\b(GMT|UTC|[ECMP][SD]T)|[+-]\d{2}:?\d{2})\)?$/i.test(date);
+  const t = zoned ? Date.parse(date) : studioMoment(Date.parse(`${date} UTC`));
+  return Number.isNaN(t) ? undefined : new Date(t).toISOString();
+}
+
+// Which forwarded blocks a project has a row for already, each block's place
+// with its row's: the same sender, subject, time and words. A block's time is a
+// whole minute, the one it was sent in, and a row's is when it reached the
+// site, so a row in the next minute counts too, after the ones in the same. The
+// words are the start of each text with its spaces evened out, and a text
+// that's empty on either side says nothing against it. Each row stands for one
+// block. A block with no date is never there.
+export function forwardedAlready(
+  blocks: readonly ForwardedMessage[],
+  rows: readonly { fromAddr?: string; subject?: string; bodyText?: string; sentAt: string }[],
+): Map<number, number> {
+  const minute = (at: string) => Math.floor(Date.parse(at) / 60_000);
+  const even = (text: string | undefined, length: number) => (text ?? "").replace(/\s+/g, " ").trim().slice(0, length);
+  const titled = (subject?: string) => even(subject, 300).toLowerCase();
+  const sameWords = (a: string | undefined, b: string | undefined) => {
+    const [one, other] = [even(a, 200), even(b, 200)];
+    return !one || !other || one === other;
+  };
+  const there = new Map<number, number>();
+  const used = new Set<number>();
+  for (const later of [0, 1]) {
+    blocks.forEach((block, i) => {
+      if (there.has(i) || !block.date) return;
+      const sent = minute(block.date);
+      const at = rows.findIndex(
+        (row, r) =>
+          !used.has(r) &&
+          minute(row.sentAt) - sent === later &&
+          addressOf(row.fromAddr ?? "") === addressOf(block.from) &&
+          titled(row.subject) === titled(block.subject) &&
+          sameWords(row.bodyText, block.body),
+      );
+      if (at < 0) return;
+      used.add(at);
+      there.set(i, at);
+    });
+  }
+  return there;
 }
 
 // A block of "Name: value" lines as a map by lower-case name, the first of

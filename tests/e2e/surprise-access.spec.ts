@@ -530,6 +530,16 @@ test.describe("what is sent about a surprise", () => {
     await expect(card.getByText(/^Gets your emails from the site/)).toHaveCount(0);
     await expect(card.getByText(SURPRISE_OVER, { exact: true })).toHaveCount(1);
     await expect(card.getByText(p.sam, { exact: true })).toBeVisible();
+    // With no partner on it yet, the empty field promises them nothing either.
+    await patchProject(p.id, { partner_email: null, partner_name: null });
+    await adminPage.reload();
+    await expect(card.getByLabel("Partner", { exact: true })).toBeVisible();
+    await expect(card.getByText(/^Gets your emails from the site/)).toHaveCount(0);
+    await expect(card.getByText(PARTNER_LEFT_OUT, { exact: true })).toHaveCount(0);
+    await patchProject(p.id, { package: "Essentials" });
+    await adminPage.reload();
+    await expect(card.getByText(/^Gets your emails from the site/)).toBeVisible();
+    await makeSurprise(p, p.sam);
 
     const send = (data: object) =>
       adminRequest.post("/api/admin/send-email", {

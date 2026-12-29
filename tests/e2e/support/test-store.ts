@@ -100,10 +100,21 @@ export async function seedPeople(id: string, people: PeopleSeed): Promise<Seeded
   return { ...(partner ? { partner } : {}), cc: cc ?? [] };
 }
 
-// A day no other project is likely to be on, more than a year out: the store
-// is shared with specs that book weddings, and one on the same day stops a
-// quote's promise and names itself on the project's page.
-export const freeDay = () => shiftDay(studioToday(), { days: 400 + Math.floor(Math.random() * 3000) });
+// A day no other test is on: the store is shared with specs that book weddings,
+// and one on the same day stops a quote's promise and names itself on the
+// project's page. They start past every day a spec names or counts to from
+// today (read-once.spec.ts goes furthest, a little over 4,000). Each worker
+// counts up through a stretch of days of its own, and one that ends with a
+// failed test is followed by a new one with the next number, and so the next
+// stretch. A test counts on a day 20,000 before one of these being past.
+const FIRST_FREE_DAY = 5000;
+const FREE_DAYS_EACH = 300;
+const FREE_STRETCHES = 50;
+let freeDays = 0;
+export function freeDay(worker = Number(process.env.TEST_WORKER_INDEX ?? 0)): string {
+  const stretch = (worker % FREE_STRETCHES) * FREE_DAYS_EACH;
+  return shiftDay(studioToday(), { days: FIRST_FREE_DAY + stretch + (freeDays++ % FREE_DAYS_EACH) });
+}
 
 export type NewProjectOptions = PeopleSeed & {
   // A service slug; null leaves the service unset. Weddings by default.

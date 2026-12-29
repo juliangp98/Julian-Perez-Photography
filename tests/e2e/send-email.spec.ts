@@ -608,6 +608,23 @@ test.describe("a quote's date", () => {
     expect(await filled({ hold_until: shiftDay(studioToday(), { days: -3 }) })).toContain(`${STILL}\n\n${CALL}`);
     const none = await filled({ hold_until: null });
     expect(none).not.toMatch(/choosing a photographer|held for you|\[hold/);
+
+    // Closing clears a hold and keeps its day, so a lead that comes back is told
+    // it's over, though the day itself may be still ahead.
+    const status = async (to: string) => {
+      const res = await request.post("/api/admin/update", { data: { id: p.id, fields: { status: to } } });
+      expect(res.status(), await res.text()).toBe(200);
+    };
+    const kept = () => readProject(p.id, "status, hold_until, today_dismissed");
+    await patchProject(p.id, { hold_until: hold });
+    await status("lost");
+    expect(await kept()).toEqual({ status: "lost", hold_until: null, today_dismissed: { [`hold:${hold}`]: studioToday() } });
+    await status("proposal-sent");
+    expect(await filled({ status: "proposal-sent" })).toContain(`${STILL}\n\n${CALL}`);
+    // One he had handled stays handled.
+    await patchProject(p.id, { hold_until: hold, today_dismissed: { [`hold:${hold}`]: "handled" } });
+    await status("archived");
+    expect((await kept()).today_dismissed).toEqual({ [`hold:${hold}`]: "handled" });
   });
 });
 

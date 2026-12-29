@@ -18,7 +18,7 @@ import { bundleHubLine } from "@/lib/bundles";
 import { getBundles } from "@/lib/bundle-catalog";
 import { getAnyService } from "@/lib/content";
 import { discoveryGuide } from "@/lib/discovery-guides";
-import { placeName } from "@/lib/place-name";
+import { placeShown } from "@/lib/place-name";
 import { pricesFor } from "@/lib/price-history";
 import { formatEventDate } from "@/lib/field-format";
 import { formatReferral } from "@/lib/referral";
@@ -77,7 +77,7 @@ export default async function CallTab({
           </div>
           <Facts columns>
             <Fact label="Event date">{formatEventDate(record.eventDate) || "No date yet"}</Fact>
-            <Fact label="Venue">{placeName(record.locations?.[0])}</Fact>
+            <Fact label="Venue">{placeShown(record.locations?.[0])}</Fact>
             <Fact label="Guest count">{record.guestCount == null ? undefined : String(record.guestCount)}</Fact>
             <Fact label="Budget">{record.budget}</Fact>
             <Fact label="Found you">{record.referral && formatReferral(record.referral, undefined)}</Fact>

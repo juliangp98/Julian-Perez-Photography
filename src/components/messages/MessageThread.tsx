@@ -38,6 +38,7 @@ import ExpandAll from "./ExpandAll";
 import MoveMessage, { type MoveOption } from "./MoveMessage";
 import ReleaseHeldReply from "./ReleaseHeldReply";
 import ReplyButton from "./ReplyButton";
+import RowActions from "./RowActions";
 import ThreadRow from "./ThreadRow";
 import ThreadStatus from "./ThreadStatus";
 
@@ -378,40 +379,48 @@ export default function MessageThread({
         {viewer === "owner" && m.statusDetail && (
           <p className={`mt-2 text-sm ${TONE[status.tone]}`}>{m.statusDetail}</p>
         )}
-        {/* On every row of a kind that can be held; the button shows only
-            while the row can be released or confirmed. */}
-        {viewer === "owner" && owner && target && (
-          <ReleaseHeldReply
-            projectId={on}
-            messageId={m.id}
-            who={peopleNames(named, target.to, target.cc)}
-            notTo={notTo}
-            active={releasable}
-          />
-        )}
-        {viewer === "owner" && owner && !fromStudio && CONFIRMABLE_KINDS.includes(m.kind) && (
-          <ConfirmHeldMessage
-            projectId={on}
-            messageId={m.id}
-            who={heldSender(m, { ...named, photographers: named.photographers ?? [] })}
-            active={confirmable}
-          />
-        )}
-        {viewer === "owner" && isReply && (
-          <div className="mt-3">
-            <ReplyButton href={owner?.replyHref} />
-          </div>
-        )}
-        {viewer === "owner" && owner && targets && canMove(m) && (
-          <MoveMessage
-            projectId={on}
-            messageId={m.id}
-            noun={moveNoun(m.kind)}
-            targets={moveOptions(m)}
-            sender={canStartProject(m) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
-            writer={MOVABLE_POST_KINDS.includes(m.kind) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
-            alerted={ALERTED.includes(m.kind)}
-          />
+        {viewer === "owner" && owner && (
+          <RowActions
+            move={
+              targets &&
+              canMove(m) && (
+                <MoveMessage
+                  projectId={on}
+                  messageId={m.id}
+                  noun={moveNoun(m.kind)}
+                  targets={moveOptions(m)}
+                  sender={canStartProject(m) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
+                  writer={MOVABLE_POST_KINDS.includes(m.kind) ? addressOf(m.fromAddr ?? "") || undefined : undefined}
+                  alerted={ALERTED.includes(m.kind)}
+                />
+              )
+            }
+          >
+            {/* On every row of a kind that can be held; the button shows only
+                while the row can be released or confirmed. */}
+            {target && (
+              <ReleaseHeldReply
+                projectId={on}
+                messageId={m.id}
+                who={peopleNames(named, target.to, target.cc)}
+                notTo={notTo}
+                active={releasable}
+              />
+            )}
+            {!fromStudio && CONFIRMABLE_KINDS.includes(m.kind) && (
+              <ConfirmHeldMessage
+                projectId={on}
+                messageId={m.id}
+                who={heldSender(m, { ...named, photographers: named.photographers ?? [] })}
+                active={confirmable}
+              />
+            )}
+            {isReply && (
+              <div className="mt-3">
+                <ReplyButton href={owner.replyHref} />
+              </div>
+            )}
+          </RowActions>
         )}
       </ThreadRow>
     );

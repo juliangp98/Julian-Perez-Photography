@@ -248,6 +248,32 @@ test.describe("on a project", () => {
     expect(await stored(p.id)).toMatchObject({ answer: "no" });
   });
 
+  test("a save whose answer was lost goes through when it's pressed again, with nothing else changed meanwhile", async ({
+    adminRequest,
+    adminPage: page,
+  }) => {
+    const p = await newProject(adminRequest, "Sharing lost answer");
+    await patchProject(p.id, { questionnaire_snapshot: answers({ sharingConsent: NO }) });
+    const sharing = await details(page, p.id);
+    await sharing.getByLabel(ASK).selectOption("Yes");
+    await sharing.getByLabel(TICK).check();
+    // The first save lands, and its answer never comes back.
+    await page.route(
+      "**/api/admin/update",
+      async (route) => {
+        await route.fetch();
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect.poll(async () => (await stored(p.id))?.answer).toBe("yes");
+    const first = await stored(p.id);
+    await save(page);
+    await expect(page.getByText(SHARING_REFUSAL.changed)).toHaveCount(0);
+    expect(await stored(p.id)).toEqual(first);
+  });
+
   test("their no arriving while his form is open refuses the save, shows it, and keeps what he picked", async ({
     adminRequest,
     adminPage: page,

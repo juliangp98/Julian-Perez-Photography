@@ -14,8 +14,15 @@ const labelOf = (place: Place | undefined) => {
   return label === INQUIRY_PLACE ? undefined : label;
 };
 
-// A place's name: its label, else its address. The inquiry's label counts as
-// none.
+// A label for a part of the day, or several at one place ("Ceremony &
+// reception"), which names no place.
+const PART =
+  "(?:the )?(?:getting ready|prep(?:aration)?|first look|ceremony|cocktail hour|reception|portraits|photos|rehearsal(?: dinner)?|session|shoot)";
+const PART_OF_DAY = new RegExp(`^${PART}(?:\\s*(?:,\\s*and\\b|and\\b|[&+,/])\\s*${PART})*\\s*:?$`, "i");
+
+// What a place is called beside its address, in a list of a day's places: its
+// label, else the address. The inquiry's label counts as none. Anywhere it's
+// named alone is placeShown's.
 export const placeName = (place: Place | undefined): string | undefined =>
   labelOf(place) ?? words(place?.address);
 
@@ -25,16 +32,16 @@ const NO_PLACE_YET = new Set(["tbd", "tba", "not sure", "not sure yet", "undecid
 const named = (text: string | undefined) =>
   text && !NO_PLACE_YET.has(text.toLowerCase().replace(/[.!?\s]+$/, "").replace(/\s+/g, " ")) ? text : undefined;
 
-// The same for an email's venue, where a place that's only "TBD" or the like
-// is none, so the email keeps its bracket to fill and can't be sent with it.
-export const emailPlaceName = (place: Place | undefined): string | undefined =>
-  named(labelOf(place)) ?? named(words(place?.address));
+// An email's venue ("at the Stone Barn"): the same as placeShown, but one that's
+// only "TBD" or the like, or only a part of the day, is none, so the email keeps
+// its bracket to fill and can't be sent with it.
+export const emailPlaceName = (place: Place | undefined): string | undefined => {
+  const label = named(labelOf(place));
+  return label && !PART_OF_DAY.test(label) ? label : named(words(place?.address));
+};
 
-// A label for a part of the day, which names no place.
-const PART_OF_DAY =
-  /^(?:the )?(?:getting ready|prep(?:aration)?|first look|ceremony|cocktail hour|reception|portraits|photos|rehearsal(?: dinner)?|session|shoot)$/i;
-
-// A place where it stands alone under a project's name: its name, unless that
-// only says which part of the day is there and the address says where.
+// A project's place where it's named alone, in a line, a call guide, a contract
+// or a prompt: its name, unless that only says which part of the day is there
+// and the address says where.
 export const placeShown = (place: Place | undefined): string | undefined =>
   (PART_OF_DAY.test(labelOf(place) ?? "") && words(place?.address)) || placeName(place);

@@ -373,6 +373,9 @@ test("a row marked handled stays gone; a snoozed one comes back on its day", () 
   expect(one({ ...p, todayDismissed: { "hold:2026-11-20": "handled" } })).toEqual([]);
   expect(one({ ...p, todayDismissed: { "hold:2026-11-20": "2026-11-28" } })).toEqual([]);
   expect(one({ ...p, todayDismissed: { "hold:2026-11-20": "2026-11-25" } })).toHaveLength(1);
+  // The day a project closed, kept under its hold, hides nothing if it's held
+  // for that day again.
+  expect(one({ ...p, todayDismissed: { "hold:2026-11-20": "2026-11-14" } })).toHaveLength(1);
   // A new hold is a new row.
   expect(one({ status: "proposal-sent", holdUntil: "2026-11-22", todayDismissed: { "hold:2026-11-20": "handled" } })).toHaveLength(1);
 });
@@ -562,6 +565,21 @@ test("one row reads in the singular, and a day with none sends nothing", () => {
   const hold = { status: "proposal-sent", holdUntil: "2026-11-20" };
   expect(morningEmail(one({ ...hold, todayDismissed: { "hold:2026-11-20": "handled" } }), TODAY)).toBeNull();
   expect(morningEmail(one({ ...hold, todayDismissed: { "hold:2026-11-20": "2026-11-28" } }), TODAY)).toBeNull();
+  // A bundle the site can't offer is one more thing, whatever the day holds.
+  const wrong = ["Spring Bundle isn't offered. No package is called Mini.", "On the Newborn page, check the introduction."];
+  const item = {
+    title: "Bundles to check",
+    text: wrong.join(" "),
+    link: { label: "Open Collections", href: `${SITE_URL}/admin/content?tab=collections` },
+  };
+  const busy = morningEmail(one({ followUpAt: TODAY }), TODAY, wrong);
+  expect(busy?.subject).toBe("Today, November 25: 2 things need you");
+  expect(busy?.items.at(-1)).toEqual(item);
+  expect(morningEmail([], TODAY, wrong)).toMatchObject({
+    subject: "Today, November 25: 1 thing needs you",
+    lines: [],
+    items: [item],
+  });
   // The month and day alone, for the subject and heading.
   expect(formatHumanDate("2026-11-25", { withYear: false })).toBe("November 25");
   expect(formatHumanDate("2026-11-25")).toBe("November 25, 2026");
@@ -905,6 +923,42 @@ test("a follow-up counted again shows its new day on the board, and is still cle
   await expect(page.getByRole("status").filter({ hasText: "Marked handled." })).toBeVisible();
   await expect(task(`again-${stamp}`)).toHaveCount(0);
   expect(await readProject(again, "follow_up_at, follow_up_note")).toEqual({ follow_up_at: null, follow_up_note: null });
+});
+
+// The save keeps a mark as he moves it, once what it waited for has happened.
+test("a settled follow-up he moves to another day shows on that day", async ({ adminRequest, adminPage: page }) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const today = studioToday();
+  const stamp = Date.now();
+  const note = "Check the questionnaire came back";
+  const answered = {
+    status: "planning",
+    event_date: shiftDay(today, { days: 40 }),
+    questionnaire_snapshot: JSON.stringify({ fullName: "E2E" }),
+    follow_up_at: shiftDay(today, { days: -1 }),
+    follow_up_note: note,
+  };
+  const [moved, left] = [await newProject(adminRequest, `moved-${stamp}`), await newProject(adminRequest, `left-${stamp}`)];
+  for (const id of [moved, left]) await patchProject(id, answered);
+  const res = await adminRequest.post("/api/admin/update", {
+    data: { id: moved, followUp: { at: today, expect: answered.follow_up_at, expectNote: note } },
+  });
+  expect(res.status(), await res.text()).toBe(200);
+
+  await page.goto("/admin/projects");
+  const list = page.getByRole("region", { name: "Today" });
+  const task = (tag: string) => list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` }).getByRole("listitem").filter({ hasText: note });
+  await expect(task(`moved-${stamp}`)).toContainText(`${note} (due today)`);
+  await expect(task(`left-${stamp}`)).toHaveCount(0);
+
+  // One moved while it still waited goes quiet once the answers come.
+  const early = await newProject(adminRequest, `early-${stamp}`);
+  await patchProject(early, { ...answered, questionnaire_snapshot: null });
+  expect((await adminRequest.post("/api/admin/update", { data: { id: early, followUp: { at: today } } })).status()).toBe(200);
+  await patchProject(early, { questionnaire_snapshot: answered.questionnaire_snapshot, questionnaire_at: `${today}T05:00:00Z` });
+  await page.reload();
+  await expect(task(`moved-${stamp}`)).toBeVisible();
+  await expect(task(`early-${stamp}`)).toHaveCount(0);
 });
 
 // Only the couple's own writing counts as them writing: mail Julian files from

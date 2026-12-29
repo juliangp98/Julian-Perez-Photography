@@ -42,7 +42,7 @@ import { lastOpenStatus, statusRank } from "@/lib/client-status";
 import type { ClientRecordFull } from "@/lib/clients";
 import type { BookingStepContext } from "@/lib/bookings";
 import { bundleNamed } from "@/lib/bundles";
-import { DELIVERIES, emailedDeliveries, owes } from "@/lib/deliveries";
+import { DELIVERIES, emailedDeliveries, hasTimeline, owes } from "@/lib/deliveries";
 import { eventDay, formatEventDate, formatHumanDate, studioToday } from "@/lib/field-format";
 import { documentTypeLabel, paymentMethodLabel } from "@/lib/labels";
 import { paperworkChecks, type ChecklistItem } from "@/lib/paperwork-checks";
@@ -359,7 +359,9 @@ export default function ProjectOverview({
           done: !!eventDay(record.eventDate),
           detail: formatEventDate(record.eventDate) || undefined,
         },
-        { label: "Timeline details sent", done: sent.has("timeline-details") },
+        ...(hasTimeline(record.serviceType) || own("timeline") || sent.has("timeline-details")
+          ? [{ label: "Timeline details sent", done: sent.has("timeline-details") }]
+          : []),
       ]
       : [
         ...(owed.includes("gallery") || own("gallery") ? [{ label: "Highlights added", done: own("highlights") }] : []),

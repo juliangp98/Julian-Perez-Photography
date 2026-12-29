@@ -3,6 +3,7 @@ import {
   findThreadAddress,
   isAutomated,
   parseForwarded,
+  forwardedAlready,
   senderVerdict,
   addressOf,
   singleSender,
@@ -314,6 +315,51 @@ test("a forwarded block's folded To and Cc lines are read whole", () => {
   expect(m.body).toBe("Here's the timeline.");
   // A block without a Cc line has none.
   expect(parseForwarded("---------- Forwarded message ---------\nFrom: a@example.com\n\nHi")[0].cc).toBeUndefined();
+});
+
+test("a forwarded block's time is the clock of Julian's Gmail, in summer and in winter, wherever the server is", () => {
+  const dated = (date: string) => parseForwarded(`---------- Forwarded message ---------\nFrom: a@example.com\nDate: ${date}\n\nHi`)[0].date;
+  expect(dated("Mon, Nov 17, 2025 at 3:04 PM")).toBe("2025-11-17T20:04:00.000Z");
+  expect(dated("Tue, Jul 1, 2025 at 9:30 AM")).toBe("2025-07-01T13:30:00.000Z");
+  expect(dated("Tue, 1 Jul 2025 09:30:00 +0000")).toBe("2025-07-01T09:30:00.000Z");
+  expect(dated("sometime in June")).toBeUndefined();
+});
+
+test("a forwarded block is there already by its sender, subject and minute, and each row stands for one block", () => {
+  const block = (date: string | undefined, more: Partial<{ from: string; subject: string; body: string }> = {}) => ({
+    from: "Avery <avery@example.com>",
+    subject: "Re: Our day",
+    body: "Hi",
+    date,
+    ...more,
+  });
+  const row = (sentAt: string) => ({ fromAddr: '"Avery Lane" <Avery@example.com>', subject: " re:  Our day", sentAt });
+  const there = (blocks: ReturnType<typeof block>[], rows: (ReturnType<typeof row> & { bodyText?: string })[]) => [
+    ...forwardedAlready(blocks, rows).keys(),
+  ];
+  const at = "2025-11-17T20:04:00.000Z";
+  const next = "2025-11-17T20:05:00.000Z";
+  expect(there([block(at)], [row("2025-11-17T20:04:40.000Z")])).toEqual([0]);
+  // Sent late in one minute, on the site early in the next.
+  expect(there([block(at)], [row("2025-11-17T20:05:02.000Z")])).toEqual([0]);
+  expect(there([block(at)], [row("2025-11-17T20:06:00.000Z")])).toEqual([]);
+  expect(there([block(at)], [row("2025-11-17T20:03:59.000Z")])).toEqual([]);
+  // Two a minute apart with one on the project: only that one is there.
+  expect(there([block(at), block(next)], [row("2025-11-17T20:05:10.000Z")])).toEqual([1]);
+  expect(there([block(at), block(next)], [row("2025-11-17T20:04:10.000Z")])).toEqual([0]);
+  expect(there([block(at, { from: "sam@example.com" })], [row(at)])).toEqual([]);
+  expect(there([block(at, { subject: "Our day, part two" })], [row(at)])).toEqual([]);
+  expect(there([block(undefined)], [row(at)])).toEqual([]);
+  // Two in one minute under one subject are told by their words, however the
+  // lines are wrapped; a text that's missing says nothing against it.
+  const said = (bodyText: string) => ({ ...row(at), bodyText });
+  expect(there([block(at, { body: "Actually, make it Friday." })], [said("Thursday works.")])).toEqual([]);
+  expect(there([block(at, { body: "Thursday\n works." })], [said(" Thursday works.\n")])).toEqual([0]);
+  expect(there([block(at, { body: "" })], [said("Thursday works.")])).toEqual([0]);
+  expect([...forwardedAlready([block(at, { body: "Second." }), block(at, { body: "First." })], [said("First."), said("Second.")])]).toEqual([
+    [0, 1],
+    [1, 0],
+  ]);
 });
 
 // ── Mail to julian@ (src/lib/email/direct.ts) ──

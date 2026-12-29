@@ -69,6 +69,22 @@ export const replyKey = (lastInAt: string) => `reply:${lastInAt}`;
 // hides nothing, being no later than today.
 export const followUpKey = (day: string) => `follow-up:${day}`;
 
+// The key kept beside it when what that follow-up waits for (`rule`, as
+// src/lib/follow-up.ts names it) had happened already: he wants it then, so
+// it's his own from there. Named with the rule, so another follow-up the site
+// sets for that day never reads it.
+export const keptFollowUpKey = (day: string, rule: string) => `${followUpKey(day)}:${rule}`;
+
+// The key of Today's row for a date hold that ended, by its last day. A lead
+// that closes keeps the day under it too (keepHoldDay in clients.ts).
+export const holdKey = (day: string) => `hold:${day}`;
+
+// Whether a project had a hold that's cleared now, which only closing it does:
+// a lead closed and reopened. Its marks name each hold's last day.
+export function heldBefore(p: { holdUntil?: string; todayDismissed?: Record<string, string> }): boolean {
+  return !p.holdUntil && Object.keys(p.todayDismissed ?? {}).some((key) => /^hold:\d{4}-\d{2}-\d{2}$/.test(key));
+}
+
 // Whether a mark on Today hides its row: marked handled, or snoozed until a
 // day after today. The project page's next step reads the same marks.
 export function hiddenByMark(mark: string | undefined, today: string): boolean {

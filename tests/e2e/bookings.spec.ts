@@ -848,9 +848,10 @@ test("next step: past Booked, the booking's paperwork comes first only until it'
     stepOn(moneyView([weddingAt("booked"), engagementAt("planning", over)], money, sent), "e", BEFORE).title;
   expect(planning(both({ payments: [PAID_RETAINER] }), { w: EMAILED })).toBe("Send the booking welcome");
   expect(planning(both(), { w: EMAILED })).toBe("Waiting on the signed contract and retainer");
-  expect(planning(both({ payments: [PAID_RETAINER] }), { w: WELCOMED })).toBe("Add the timeline");
+  // Then the session's own: nothing until its prep email.
+  expect(planning(both({ payments: [PAID_RETAINER] }), { w: WELCOMED })).toBe("Shoot in 243 days");
   // The retainer alone counts only for a session that last stood at Booked.
-  expect(planning({ payments: [PAID_RETAINER] })).toBe("Add the timeline");
+  expect(planning({ payments: [PAID_RETAINER] })).toBe("Shoot in 243 days");
   expect(planning({ payments: [PAID_RETAINER] }, {}, wasBooked)).toBe("Add the contract");
 
   // At Scheduled, up to the shoot.

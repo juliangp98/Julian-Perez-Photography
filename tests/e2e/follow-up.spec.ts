@@ -7,6 +7,7 @@ import {
   RECAP_FOLLOW_UP_NOTE,
   earlierFollowUps,
   followUpState,
+  keptFollowUp,
   liveFollowUp,
   ownFollowUp,
   type FollowUpProject,
@@ -67,6 +68,50 @@ test("the questionnaire's goes once the answers are in or the shoot has passed",
   expect(quiet(p({ status: "shot" }))).toBe("shoot");
   // Their message has nothing to do with it.
   expect(quiet(p({ lastInAt: at("2027-03-08") }))).toBeUndefined();
+});
+
+// He moves it himself: the mark is kept as he does, by the update route.
+test("one he set or moved once its wait was over shows on its day, whatever happens after, and one he moved before doesn't", () => {
+  const on = (note: string, over: Partial<FollowUpProject>): FollowUpProject => project(note, { followUpAt: TODAY, ...over });
+  const back = { status: "planning", eventDate: "2027-04-01", questionnaireSnapshot: "Q: A" };
+  const booked = { status: "booked" };
+  for (const [note, over, why] of [
+    [KICKOFF, back, "questionnaire"],
+    [KICKOFF, { status: "planning", eventDate: "2027-03-07" }, "shoot"],
+    [AGREEMENT, { status: "contract-signed" }, "signed"],
+    [RECAP_FOLLOW_UP_NOTE, booked, "booked"],
+    [QUOTE, booked, "booked"],
+    [QUOTE, { documents: [{ type: "contract", uploadedBy: "julian" }] }, "booked"],
+    // Booked by its booking's contract alone.
+    [QUOTE, { booking: { contractIn: true } }, "booked"],
+  ] as const) {
+    const p = on(note, over);
+    expect(quiet(p), `${note}, ${why}`).toBe(why);
+    const key = keptFollowUp(p, TODAY)!;
+    expect(key, note).toMatch(/^follow-up:2027-03-10:/);
+    const moved = { ...p, todayDismissed: { [followUpKey(TODAY)]: TODAY, [key]: TODAY } };
+    expect(followUpState(moved, TODAY), note).toEqual({ at: TODAY, stored: TODAY, note });
+    // Neither mark hides a row, and only that day and that wait read this one.
+    expect(hiddenByMark(TODAY, TODAY)).toBe(false);
+    expect(quiet({ ...moved, followUpAt: "2027-03-12" }), note).toBe(why);
+  }
+  // Answers changed since say nothing new of it.
+  const key = keptFollowUp(on(KICKOFF, back), TODAY)!;
+  expect(quiet(on(KICKOFF, { ...back, questionnaireSnapshot: "Q: B", todayDismissed: { [key]: "2027-03-01" } }))).toBeUndefined();
+  expect(quiet(on(AGREEMENT, { status: "contract-signed", todayDismissed: { [key]: "2027-03-01" } }))).toBe("signed");
+
+  // Moved while it still waited, it keeps no mark, so it settles as ever; and
+  // one in his own words, or waiting on his reply, needs none.
+  for (const p of [
+    on(KICKOFF, { ...back, questionnaireSnapshot: "" }),
+    on(AGREEMENT, booked),
+    on("Call about the album", { ...back, ...booked }),
+    on(QUOTE, { lastInAt: at("2027-03-08") }),
+    on(ANNIVERSARY_NOTE, back),
+  ]) {
+    expect(keptFollowUp(p, TODAY), p.followUpNote).toBeUndefined();
+  }
+  expect(quiet(on(KICKOFF, { ...back, todayDismissed: { [followUpKey(TODAY)]: "2027-03-08" } }))).toBe("questionnaire");
 });
 
 test("the agreement's goes at Contract signed, never because answers moved the project on", () => {

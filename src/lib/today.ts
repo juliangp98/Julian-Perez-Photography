@@ -18,7 +18,7 @@ import { deliveryWas, missing } from "./deliveries";
 import { dayAgo, daysBetween, eventDay, formatHumanDate, shiftDay, studioDayOf, weekdayOf } from "./field-format";
 import { firstName } from "./first-name";
 import { liveFollowUp } from "./follow-up";
-import { followUpKey, hasOwnContract, hiddenByMark, isBooked, isClosed, lostAt, replyKey } from "./project-state";
+import { followUpKey, hasOwnContract, hiddenByMark, holdKey, isBooked, isClosed, lostAt, replyKey } from "./project-state";
 import { shootPassed } from "./shoot-passed";
 import { SITE_URL } from "./site-settings-data";
 import { draftReplyHref } from "./triage";
@@ -239,7 +239,7 @@ function rowsFor(
   if (p.holdUntil && DAY.test(p.holdUntil) && p.holdUntil < today && !booked) {
     add(
       "hold",
-      `hold:${p.holdUntil}`,
+      holdKey(p.holdUntil),
       `Date hold ended ${formatHumanDate(p.holdUntil)}, not booked`,
       p.holdUntil,
       { label: "Follow up", href: compose("proposal-follow-up") },
@@ -420,7 +420,10 @@ export function groupTodayRows(rows: readonly TodayRow[]): TodayGroup[] {
 // thing to do. Links are on the site's own address, since the daily job may
 // reach the site at another. Only each row's project name, reason and action
 // go in; the subject and preview carry no names, as they can show on a lock
-// screen. Null on a day with no rows: nothing is sent.
+// screen. While a bundle in Studio needs putting right (`bundles`, the lines
+// the Content page's Collections tab shows), one more item says so, after the
+// rows, on a day with none too: the site has stopped offering it. Null on a
+// day with neither: nothing is sent.
 export type MorningEmail = {
   subject: string;
   preview: string;
@@ -430,22 +433,34 @@ export type MorningEmail = {
   cta: { label: string; href: string };
 };
 
-export function morningEmail(rows: TodayRow[], today: string): MorningEmail | null {
-  if (!rows.length) return null;
+export function morningEmail(rows: TodayRow[], today: string, bundles: readonly string[] = []): MorningEmail | null {
+  const things = rows.length + (bundles.length ? 1 : 0);
+  if (!things) return null;
   const day = formatHumanDate(today, { withYear: false });
   const weekday = weekdayOf(today);
-  const count = rows.length === 1 ? "1 thing needs" : `${rows.length} things need`;
+  const count = things === 1 ? "1 thing needs" : `${things} things need`;
   return {
     // Dated, so a mail app doesn't thread one day's email into the last.
     subject: `Today, ${day}: ${count} you`,
     preview: `${weekday}'s list, longest waiting first.`,
     heading: `${weekday}, ${day}`,
-    lines: ["Longest waiting first. Mark each one handled, or snooze it, on the board."],
-    items: rows.map((r) => ({
-      title: r.projectName,
-      text: r.reason,
-      link: { label: r.action.label, href: `${SITE_URL}${r.action.href}` },
-    })),
+    lines: rows.length ? ["Longest waiting first. Mark each one handled, or snooze it, on the board."] : [],
+    items: [
+      ...rows.map((r) => ({
+        title: r.projectName,
+        text: r.reason,
+        link: { label: r.action.label, href: `${SITE_URL}${r.action.href}` },
+      })),
+      ...(bundles.length
+        ? [
+            {
+              title: "Bundles to check",
+              text: bundles.join(" "),
+              link: { label: "Open Collections", href: `${SITE_URL}/admin/content?tab=collections` },
+            },
+          ]
+        : []),
+    ],
     cta: { label: "Open the board →", href: `${SITE_URL}/admin/projects` },
   };
 }
