@@ -300,7 +300,9 @@ suspected of being exposed, and as part of a quarterly audit.
       sent the kind of session, its season and year, what was made, the town
       and the lines Julian typed. A post about a whole booking is the same
       for every session, each held to every rule by itself: one that fails
-      any stops them all. A private thing goes only when he ticks it,
+      any stops them all. A question written for one client can name a
+      child outright, so one with anyone's name in it goes without its
+      words. A private thing goes only when he ticks it,
       with emails, phone numbers, handles, links, street addresses and
       amounts taken out as far as their shape tells, which the page says he
       should read for; his own lines and the town go as typed. The page
