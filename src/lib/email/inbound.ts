@@ -470,46 +470,6 @@ function forwardedDate(value: string | undefined): string | undefined {
   return Number.isNaN(t) ? undefined : new Date(t).toISOString();
 }
 
-// Which forwarded blocks a project has a row for already, each block's place
-// with its row's: the same sender, subject, time and words. A block's time is a
-// whole minute, the one it was sent in, and a row's is when it reached the
-// site, so a row in the next minute counts too, after the ones in the same. The
-// words are the start of each text with its spaces evened out, and a text
-// that's empty on either side says nothing against it. Each row stands for one
-// block. A block with no date is never there.
-export function forwardedAlready(
-  blocks: readonly ForwardedMessage[],
-  rows: readonly { fromAddr?: string; subject?: string; bodyText?: string; sentAt: string }[],
-): Map<number, number> {
-  const minute = (at: string) => Math.floor(Date.parse(at) / 60_000);
-  const even = (text: string | undefined, length: number) => (text ?? "").replace(/\s+/g, " ").trim().slice(0, length);
-  const titled = (subject?: string) => even(subject, 300).toLowerCase();
-  const sameWords = (a: string | undefined, b: string | undefined) => {
-    const [one, other] = [even(a, 200), even(b, 200)];
-    return !one || !other || one === other;
-  };
-  const there = new Map<number, number>();
-  const used = new Set<number>();
-  for (const later of [0, 1]) {
-    blocks.forEach((block, i) => {
-      if (there.has(i) || !block.date) return;
-      const sent = minute(block.date);
-      const at = rows.findIndex(
-        (row, r) =>
-          !used.has(r) &&
-          minute(row.sentAt) - sent === later &&
-          addressOf(row.fromAddr ?? "") === addressOf(block.from) &&
-          titled(row.subject) === titled(block.subject) &&
-          sameWords(row.bodyText, block.body),
-      );
-      if (at < 0) return;
-      used.add(at);
-      there.set(i, at);
-    });
-  }
-  return there;
-}
-
 // A block of "Name: value" lines as a map by lower-case name, the first of
 // each name winning. Folded lines are joined first: a line that starts with a
 // space or tab, or that doesn't start with a name and a colon, continues the

@@ -101,7 +101,6 @@ import {
   CLIENT_VISIBLE,
   LEFT_OUT_DETAIL,
   quoteFreeHtml,
-  reachedCouple,
   RECEIVED_FILES_DAYS,
   RELEASED_DETAIL,
   releaseTarget,
@@ -152,6 +151,7 @@ import {
 import { listOf } from "../field-format";
 import { paperLinks } from "./money-tokens";
 import { sessionLine, withoutSessionKeys } from "./booking-mail";
+import { forwardedAlready, forwardShows } from "./forwarded";
 import { fileGmailSend } from "./gmail-filing";
 import { gmailIdOf, gmailKey, sentHeaders } from "./gmail-match";
 import { cleanMailHtml } from "./mail-html";
@@ -180,7 +180,6 @@ import {
   clientSubject,
   countFromFields,
   findThreadAddress,
-  forwardedAlready,
   header,
   headerAddresses,
   headerBlockEnd,
@@ -1554,14 +1553,15 @@ async function theirReply(
 // there), one row per block, but for a block the project has a row for already
 // (forwardedAlready). A row that's held or never went isn't one: forwarding
 // vouches for it. One that is his gmail row, which only he sees, becomes the
-// filed one when the block's To or Cc names the client or the partner, so the
-// couple sees it as they do any mail he files (fileOverGmail). Mail written to
-// it directly is one row with its
-// To and Cc beside the site's own addresses and its cleaned HTML, under its
-// Gmail email's key when it carries Gmail's id (fileOwnerMail), so the
-// copies of it that went straight to people meet it there. Nothing is sent,
-// and no row keeps a Message-ID (a block's would be the forward's). Mail
-// there that isn't verifiably Julian's is kept whole, for him only.
+// filed one when it's the block's own email beyond doubt and went to those of
+// the couple the block names (forwardShows), so the couple sees it as they do
+// any mail he files (fileOverGmail); any other stays his alone. Mail written to
+// it directly is one row with its To and Cc beside the site's own addresses and
+// its cleaned HTML, under its Gmail email's key when it carries Gmail's id
+// (fileOwnerMail), so the copies of it that went straight to people meet it
+// there. Nothing is sent, and no row keeps a Message-ID (a block's would be the
+// forward's). Mail there that isn't verifiably Julian's is kept whole, for him
+// only.
 async function fileFromGmail(
   project: ThreadProject,
   mail: ReceivedMail,
@@ -1611,7 +1611,8 @@ async function fileFromGmail(
     return;
   }
   const rows = (await listMessagesOf([project.id])).filter((m) => CLIENT_VISIBLE.includes(m.status));
-  const there = forwardedAlready(forwarded, rows);
+  const people = threadPeople(project);
+  const there = forwardedAlready(forwarded, rows, people);
   for (const [i, m] of forwarded.entries()) {
     const fromOwner = owners.includes(addressOf(m.from));
     const filed: NewMessage = {
@@ -1629,7 +1630,7 @@ async function fileFromGmail(
     };
     const at = there.get(i);
     if (at === undefined) await recordMessage(filed);
-    else if (rows[at].kind === "gmail" && reachedCouple(filed, threadPeople(project))) await showGmailRow(rows[at], filed);
+    else if (forwardShows(rows[at], m, people)) await showGmailRow(rows[at], filed);
   }
 }
 
@@ -1642,7 +1643,7 @@ async function showGmailRow(row: ClientMessage, filed: NewMessage): Promise<void
   const { bodyHtml } = (await getMessage(row.id, { html: true })) ?? {};
   await fileOverGmail(row.idempotencyKey, {
     ...filed,
-    bodyText: row.bodyText || filed.bodyText,
+    bodyText: row.bodyText,
     bodyHtml: bodyHtml || undefined,
     status: row.status,
     statusDetail: row.statusDetail,

@@ -95,6 +95,16 @@ const bouncedCopy = (copy: GmailCopy, message = "Mailbox does not exist") =>
 const deliveryAlerts = (calls: FakeCall[]) =>
   sentTo(calls, OWNER).filter((c) => /^(bounced|complained|failed|suppressed)-/.test(String(c.headers["idempotency-key"])));
 
+// A forwarded block as Gmail writes it: the minute it was sent, by the clock of
+// Julian's Gmail.
+const forwardedBlock = (m: { from: string; subject: string; sentAt: string; body: string; to: string }) => {
+  const at = (options: Intl.DateTimeFormatOptions) =>
+    new Date(m.sentAt).toLocaleString("en-US", { timeZone: "America/New_York", ...options });
+  const day = at({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  const time = at({ hour: "numeric", minute: "2-digit" });
+  return `---------- Forwarded message ---------\nFrom: ${m.from}\nDate: ${day} at ${time}\nSubject: ${m.subject}\nTo: ${m.to}\n\n${m.body}\n`;
+};
+
 const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 test.describe("Julian's mail from Gmail", () => {
@@ -996,15 +1006,8 @@ test.describe("Julian's mail from Gmail", () => {
     fakes,
   }) => {
     const p = await startThread(adminRequest, fakes);
-    // A forwarded block as Gmail writes it: the minute it was sent, by the
-    // clock of Julian's Gmail.
-    const block = (from: string, subject: string, sentAt: string, body: string, to = p.email) => {
-      const at = (options: Intl.DateTimeFormatOptions) =>
-        new Date(sentAt).toLocaleString("en-US", { timeZone: "America/New_York", ...options });
-      const day = at({ weekday: "short", month: "short", day: "numeric", year: "numeric" });
-      const time = at({ hour: "numeric", minute: "2-digit" });
-      return `---------- Forwarded message ---------\nFrom: ${from}\nDate: ${day} at ${time}\nSubject: ${subject}\nTo: ${to}\n\n${body}\n`;
-    };
+    const block = (from: string, subject: string, sentAt: string, body: string, to = p.email) =>
+      forwardedBlock({ from, subject, sentAt, body, to });
     // To the client, a planner in Bcc; and one to a venue, the client in Bcc.
     const planner = stampedAddress("gmail forwarded planner");
     const sent = mail("Your timeline", { text: "Here's the timeline.", html: "<p>Here&#39;s the <b>timeline</b>.</p>" });
@@ -1080,6 +1083,59 @@ test.describe("Julian's mail from Gmail", () => {
     // The same forward again, as a new email, finds them all there.
     await receive(adminRequest, fakes, p, { from: ADMIN, to: [p.logAddress], text: forward, authentication: VERIFIED });
     await turned();
+  });
+
+  test("a forward never shows the couple his private email of the same minute, and one the site sent isn't filed twice", async ({
+    adminRequest,
+    portalPage,
+    fakes,
+  }) => {
+    const p = await startThread(adminRequest, fakes);
+    const planner = stampedAddress("gmail private planner");
+    const quote = `On Mon, Nov 17, 2025 at 9:00 AM Avery <${p.email}> wrote:\n> Is it at noon?`;
+    const start = "The timeline is done and the venue has it. ".repeat(6).trim();
+    const words = "Your list is in. Look it over by Friday.";
+    const row = (subject: string, second: string, toAddr: string, body: string, kind = "gmail") =>
+      addMessage(p.id, {
+        direction: "out",
+        kind,
+        fromAddr: FROM,
+        toAddr,
+        subject,
+        body,
+        ...(body === quote ? {} : { bodyHtml: `<p>${body}</p>` }),
+        sentAt: `2025-11-17T20:04:${second}.000Z`,
+        idempotencyKey: gmailKey(freshMessageId("private")),
+      });
+    // To the planner, then to the client in the same minute: one written under
+    // the quote, and one with the same start as the planner's.
+    await row("Re: Our day", "05", planner, "Between us, they keep changing the plan.");
+    await row("Re: Our day", "40", p.email, quote);
+    await row("Timeline", "06", planner, `${start} Between us, they never read it.`);
+    await row("Timeline", "41", p.email, start);
+    await row("Re: Your list", "10", p.email, words, "compose");
+    const before = await readMessages(p.id);
+    const block = (subject: string, body: string) =>
+      forwardedBlock({ from: FROM, subject, sentAt: "2025-11-17T20:04:00.000Z", body, to: p.email });
+    const forward = [
+      block("Re: Our day", quote),
+      block("Timeline", start),
+      block("Re: Your list", `Your list\n\nJulian Perez Photography\n\n${words}\n\nBased in NOVA · Serving the DMV`),
+    ].join("\n");
+    const portal = await portalPage(p.email);
+    // Once, and again as a new email.
+    for (let i = 0; i < 2; i++) {
+      await receive(adminRequest, fakes, p, { from: ADMIN, to: [p.logAddress], text: forward, authentication: VERIFIED });
+      const after = await readMessages(p.id);
+      const kept = (r: Record<string, unknown>) => r.subject !== "Timeline" || r.to_addr !== p.email;
+      expect(after.filter(kept)).toEqual(before.filter(kept));
+      expect(after.filter((r) => !kept(r))).toEqual([expect.objectContaining({ kind: "imported", body_text: start })]);
+      await portal.goto(`/portal/projects/${p.id}`);
+      const list = portal.getByRole("list", { name: "Messages" });
+      await expect(list.getByText(start).first()).toBeAttached();
+      expect(await portal.content()).not.toMatch(/Between us/);
+      expect(await portal.content()).not.toContain(planner);
+    }
   });
 
   // ── Someone in Bcc ──
