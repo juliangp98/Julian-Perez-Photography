@@ -92,7 +92,7 @@ test("as Julian it's a PDF nothing keeps, named for the day, and each copy holds
   expect(his.status(), await his.text()).toBe(200);
   expect(his.headers()).toMatchObject({
     "content-type": "application/pdf",
-    "content-disposition": 'attachment; filename="2027-06-05 Shoot plan.pdf"',
+    "content-disposition": `attachment; filename="2027-06-05 Shoot plan, Julian's copy.pdf"`,
     "cache-control": "private, no-store",
     "x-robots-tag": "noindex, nofollow",
   });
@@ -103,6 +103,7 @@ test("as Julian it's a PDF nothing keeps, named for the day, and each copy holds
   }
 
   const handed = await ask(adminRequest, p.id, false);
+  expect(handed.headers()["content-disposition"]).toBe('attachment; filename="2027-06-05 Shoot plan.pdf"');
   const theirs = await wordsOf(handed);
   expect(theirs).toContain("Go gently");
   for (const gone of ["walking shots", "on the call", "Julian's copy", p.email, "Parking is behind the barn"]) expect(theirs, gone).not.toContain(gone);
@@ -164,7 +165,7 @@ test("the Overview has the plan before anything is known, says what isn't on it,
   const saved = page.waitForEvent("download");
   await make.click();
   const file = await saved;
-  expect(file.suggestedFilename()).toBe("2027-06-05 Shoot plan.pdf");
+  expect(file.suggestedFilename()).toBe("2027-06-05 Shoot plan, Julian's copy.pdf");
   expect(pdfText(await readFile(await file.path())).replace(/\s+/g, " ")).toContain("Julian's copy.");
   await expect(part.getByRole("status").filter({ hasText: "Shoot plan ready." })).toBeVisible();
 
