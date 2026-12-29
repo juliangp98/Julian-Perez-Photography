@@ -1,6 +1,7 @@
 import { BlobAccessError, BlobContentTypeNotAllowedError } from "@vercel/blob";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { test, expect, FAKE_PROVIDERS_URL, hasTestStore } from "./support/fixtures";
+import { refusing } from "./support/asked";
 import { BLOB_STORE_HOST, BLOB_TOKEN, getPayloadFromClientToken } from "./support/blob";
 import { shareRow } from "./support/portal";
 import { advanceToLastSection, satisfyVisible } from "./support/questionnaire";
@@ -207,6 +208,23 @@ test("upload: a project's client and partner get a token for it, and nobody else
   expectPlainToken(await tokenOf(await sam.ask(path)), path);
   await patchProject(p.id, { partner_email: null });
   await expectNotFound(await sam.ask(path), "a partner since removed");
+});
+
+test("upload: no token while the store can't say whose project it is", async ({ adminRequest, portalPage, baseURL }) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "Upload store down");
+  const client = await portalPage(p.email);
+  const ask = () =>
+    askForToken(client.request, projectUploadPath(p.id, "floor-plan.pdf"), { origin: siteOrigin(baseURL) });
+
+  let res!: Awaited<ReturnType<typeof ask>>;
+  const refusedOne = await refusing("GET client_records", 1, async () => {
+    res = await ask();
+  });
+  expect(refusedOne).toBe(true);
+  expect(res.status()).toBe(500);
+  expect(await res.json()).toEqual({ error: "Couldn't start the upload. Try again." });
+  expect((await ask()).status()).toBe(200);
 });
 
 test("upload: the owner, signed in to the portal too as someone's client, still gets a token for any project", async ({
