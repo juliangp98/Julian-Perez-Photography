@@ -542,12 +542,13 @@ test("nothing a visitor or a client downloads brings every service's prices or e
     "src/lib/price-history.ts",
   ];
   const [his, theirs] = [true, false].map((one) => browserFiles().filter((path) => isHis(path) === one));
-  // The project form offers every package, so the hub is excused the prices.
-  expect(wayTo("src/components/admin/AdminProjectEditForm.tsx", lists)).toBeDefined();
   expect(waysTo(theirs, lists)).toEqual([]);
-  // Its questions it has no use for: the answers are drawn on the server.
-  expect(wayTo("src/app/admin/projects/[id]/page.tsx", ["src/lib/questionnaires.ts"])).toBeDefined();
-  expect(waysTo(his, ["src/lib/questionnaires.ts"])).toEqual([]);
+  // The hub is excused the bundles alone, whose sessions its booking parts
+  // match. Its pages hand over the services' names and the packages', and draw
+  // the answers on the server.
+  const notHisEither = lists.filter((path) => path !== "src/lib/bundles.ts");
+  for (const path of notHisEither.slice(0, 3)) expect(wayTo("src/app/admin/projects/[id]/page.tsx", [path]), path).toBeDefined();
+  expect(waysTo(his, notHisEither)).toEqual([]);
 });
 
 // The viewers, the calendar and the editor are heavy, and most visits never

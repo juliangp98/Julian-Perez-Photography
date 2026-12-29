@@ -67,7 +67,7 @@ export type Step =
   // going on the project's thread or, with `straight`, to the client.
   | { form: "alert"; id: string; date?: string; straight?: boolean }
   // The project as an email draft is told it (projectFacts).
-  | { form: "facts"; id: string }
+  | { form: "facts"; id: string; session?: boolean }
   // The keyed links the thank-you gets after a send trusted under `email`,
   // `session` signed in: the address's open projects of these services, or
   // with `on` its booking's other sessions.
@@ -351,7 +351,7 @@ async function main() {
       }
       case "facts": {
         const { projectFacts } = await import("../../../src/lib/ai/project-context");
-        return projectFacts((await clients.getClientFull(step.id))!, "client");
+        return projectFacts((await clients.getClientFull(step.id))!, "client", { session: step.session });
       }
       case "links": {
         const { email, session: sessionEmail, services = [], on } = step;

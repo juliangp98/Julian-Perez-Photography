@@ -1613,6 +1613,25 @@ test("overview: where their answers name another date or package than the projec
   // A closed project has nothing left to settle.
   await shows({ event_date: day, package: "Premium" }, { date: 1, pkg: 1 });
   await shows({ status: "archived" }, { date: 0, pkg: 0 });
+
+  // Dismissed where the project is right, each goes alone and stays gone, until
+  // either of the two it was about changes.
+  await shows({ status: "booked" }, { date: 1, pkg: 1 });
+  const dismiss = (line: typeof date) => line.locator("xpath=following-sibling::button[.='Dismiss']");
+  await expect(dismiss(date)).toHaveAccessibleDescription(/for the date/);
+  await dismiss(date).click();
+  await expect(page.getByRole("status").filter({ hasText: "Dismissed. It comes back if either one changes." })).toBeVisible();
+  await expect(date).toHaveCount(0);
+  await expect(pkg).toHaveCount(1);
+  await dismiss(pkg).click();
+  await expect(pkg).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
+  await shows({ status: "planning" }, { date: 0, pkg: 0 });
+  await shows({ package: "Silver" }, { date: 0, pkg: 0 });
+  await expect(page.getByText("They wrote Essentials for the package. The project still says Silver.", { exact: true })).toBeVisible();
+  const later = shiftDay(day, { days: 5 });
+  await shows({ questionnaire_snapshot: JSON.stringify({ fullName: p.name, eventDate: later, package: "Essentials" }) }, { date: 0, pkg: 0 });
+  await expect(page.getByText(`They wrote ${formatHumanDate(later)} for the date.`)).toBeVisible();
 });
 
 // Questionnaire answers that came without the project's link onto a project
@@ -3194,6 +3213,13 @@ test("details: an add-on is picked from the service's list or written, needs a n
   const rows = card.getByRole("listitem");
   await expect(card.getByText("The client sees these with their price. Bill them on an invoice.")).toBeVisible();
   await expect(rows).toHaveCount(0);
+  // With none the card has nothing to print but its title.
+  const onPaper = async (shows: boolean) => {
+    await page.emulateMedia({ media: "print" });
+    await expect(page.getByRole("heading", { name: "Add-ons", exact: true })).toBeVisible({ visible: shows });
+    await page.emulateMedia({ media: "screen" });
+  };
+  await onPaper(false);
 
   // The service's own add-ons, by name and price, then one of his own.
   const options = await list.getByRole("option").allTextContents();
@@ -3210,6 +3236,7 @@ test("details: an add-on is picked from the service's list or written, needs a n
   await expect(card.getByText("Added.")).toBeVisible();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(`${listedName} · $123 as agreed`);
+  await onPaper(true);
   await expect(name).toHaveValue("");
   await expect(price).toHaveValue("");
 

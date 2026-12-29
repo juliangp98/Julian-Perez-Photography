@@ -93,17 +93,23 @@ const briefSchema = z.object({
 // call is in, or without AI. It's read by Julian alone, but printed and carried
 // to the shoot, so it's told the facts a client may read, which hold no budget,
 // referral or payment, with every place and his notes on it. `messages` are the
-// project's, or its booking's, whose sessions `booking` names.
+// project's, or its booking's, whose sessions `booking` names, and `session` is
+// whether it has one (projectFacts).
 export async function buildShootBrief(
   record: ClientRecordFull,
-  { messages, people, booking }: { messages: ClientMessage[]; people: PeopleFor; booking?: PromptBooking },
+  {
+    messages,
+    people,
+    booking,
+    session,
+  }: { messages: ClientMessage[]; people: PeopleFor; booking?: PromptBooking; session: boolean },
 ): Promise<{ result: ShootBrief; read: BriefSource[] } | null> {
   if (!briefHasMaterial(record)) return null;
   const clean = (text: string) => withoutContacts(text);
   const call = briefCall(record);
   const { system, prompt, read } = shootBriefRequest({
     facts: [
-      ...projectFacts(record, "client", { withPlan: false, booking }),
+      ...projectFacts(record, "client", { withPlan: false, booking, session }),
       ...(record.locations ?? []).flatMap((place) => {
         const said = [placeName(place), place.address?.trim(), place.notes?.trim()].filter(Boolean);
         return said.length ? [`Place: ${clean([...new Set(said)].join(". "))}`] : [];

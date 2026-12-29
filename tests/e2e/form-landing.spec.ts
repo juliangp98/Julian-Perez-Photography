@@ -2223,8 +2223,8 @@ test("a draft is told where a place labeled by a part of the day is, not the par
 });
 
 test("a draft is told which date and package are right while their answers give others", async () => {
-  const facts = async (columns: Record<string, unknown>) =>
-    (await land({ rows: [project(columns)], submits: [{ form: "facts", id: idOf(1) }] })).answers[0] as unknown as string[];
+  const facts = async (columns: Record<string, unknown>, session?: boolean) =>
+    (await land({ rows: [project(columns)], submits: [{ form: "facts", id: idOf(1), session }] })).answers[0] as unknown as string[];
   const right = (told: string[]) => told.filter((f) => f.startsWith("The right "));
   for (const status of ["new-inquiry", "booked", "delivered"]) {
     const told = await facts({ status, event_date: "2028-06-20", package: "Premium" });
@@ -2237,6 +2237,15 @@ test("a draft is told which date and package are right while their answers give 
   expect(right(await facts({}))).toEqual([]);
   expect(right(await facts({ event_date: null, package: null }))).toEqual([]);
   expect(right(await facts({ event_date: "2028-06-20", questionnaire_snapshot: null }))).toEqual([]);
+
+  // A booking's session has its package from the owner. Whether it is one goes
+  // by the booking that was read, as on the project's page: one it still names
+  // may be gone.
+  const apart = { bundle_id: idOf(9), package: "Premium" };
+  const pkg = ["The right package is Premium, not the Essentials in their questionnaire answers."];
+  expect(right(await facts(apart, true))).toEqual([]);
+  expect(right(await facts(apart, false))).toEqual(pkg);
+  expect(right(await facts(apart))).toEqual([]);
 });
 
 // What the owner's alert says changed (src/lib/answer-changes.ts).

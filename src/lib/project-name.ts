@@ -5,8 +5,8 @@
 // own, and how mail to the client names their project. The client's first name
 // is in first-name.ts, which loads no services, and passed on here.
 
-import { services } from "./services-data";
 import { titleCaseSlug } from "./labels";
+import { SERVICE_NOUNS } from "./service-nouns";
 import { eventDay } from "./field-format";
 
 export { firstName } from "./first-name";
@@ -14,10 +14,8 @@ export { firstName } from "./first-name";
 // Service slug → a singular, human noun for the project name.
 export function serviceNoun(serviceType?: string): string | null {
   if (!serviceType) return null;
-  return (
-    services.find((s) => s.slug === serviceType)?.noun ||
-    titleCaseSlug(serviceType)
-  );
+  const nouns: Record<string, string> = SERVICE_NOUNS;
+  return (Object.hasOwn(nouns, serviceType) && nouns[serviceType]) || titleCaseSlug(serviceType);
 }
 
 function possessive(name: string): string {

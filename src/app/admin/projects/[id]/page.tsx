@@ -14,7 +14,7 @@ import {
 import { owes } from "@/lib/deliveries";
 import { readDateCheck } from "@/lib/date-check-store";
 import { followUpState } from "@/lib/follow-up";
-import { isBooked, isClosed } from "@/lib/project-state";
+import { apartKey, hiddenByMark, isBooked, isClosed } from "@/lib/project-state";
 import { DOCUMENT_TYPES, paymentMethodLabel, sourceLabel, statusTitle } from "@/lib/labels";
 import { formatReferral } from "@/lib/referral";
 import Link from "next/link";
@@ -643,10 +643,12 @@ export default async function AdminProjectDetailPage({
     ? buildAnswerGroups(record.serviceType, record.questionnaireSnapshot, { projectId: record.id })
     : null;
   // The date and the package, where those answers and the project name
-  // different ones, until the two agree or the project closes.
+  // different ones, until the two agree, he dismisses it or the project closes.
   const differs =
     record.questionnaireSnapshot && !isClosed(record.status)
-      ? apartLines(detailsApart(snapshotAnswers(record.questionnaireSnapshot), { ...record, session: !!view }))
+      ? detailsApart(snapshotAnswers(record.questionnaireSnapshot), { ...record, session: !!view })
+          .map((apart) => ({ key: apartKey(apart), text: apartLines([apart])[0] }))
+          .filter(({ key }) => !hiddenByMark(record.todayDismissed?.[key], today))
       : undefined;
   // Answers held for review, read the same way with the questionnaire they
   // answer, and their plan PDF, both opened through the file route (the
@@ -1076,6 +1078,7 @@ export default async function AdminProjectDetailPage({
                   locations: record.locations,
                 }}
                 planSummaryHtml={planSummaryHtml}
+                services={panel?.services ?? []}
                 sharing={sharing}
                 hasPartner={!!record.partnerEmail}
                 {...(view
@@ -1112,22 +1115,26 @@ export default async function AdminProjectDetailPage({
                 </Panel>
               </AreaPart>
 
-              <AreaPart title="Add-ons">
-                <Panel>
-                  {/* One picked from the list is copied with its price, so
-                      only Studio's own are offered. */}
-                  {oldPrices && <p className="mb-3 text-[15px] text-muted">{STUDIO_UNREAD.noAddOns}</p>}
-                  <AdminAddOns
-                    projectId={record.id}
-                    addOns={record.addOns ?? []}
-                    offered={(oldPrices ? [] : (service?.addOns ?? [])).map((a) => ({
-                      name: a.name,
-                      price: a.price,
-                      priceYear: a.priceYear,
-                    }))}
-                  />
-                </Panel>
-              </AreaPart>
+              {/* The form to add one stays off paper, so with none there's
+                  nothing to print. */}
+              <div className={record.addOns?.length ? undefined : "print:hidden"}>
+                <AreaPart title="Add-ons">
+                  <Panel>
+                    {/* One picked from the list is copied with its price, so
+                        only Studio's own are offered. */}
+                    {oldPrices && <p className="mb-3 text-[15px] text-muted">{STUDIO_UNREAD.noAddOns}</p>}
+                    <AdminAddOns
+                      projectId={record.id}
+                      addOns={record.addOns ?? []}
+                      offered={(oldPrices ? [] : (service?.addOns ?? [])).map((a) => ({
+                        name: a.name,
+                        price: a.price,
+                        priceYear: a.priceYear,
+                      }))}
+                    />
+                  </Panel>
+                </AreaPart>
+              </div>
             </div>,
 
             !view && booking,

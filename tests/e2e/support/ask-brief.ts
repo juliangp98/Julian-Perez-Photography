@@ -36,7 +36,7 @@ async function main() {
   const { projectPeople } = await import("../../../src/lib/project-people");
   const { record, messages = [], booking }: BriefAsk = JSON.parse(process.argv[2]);
   const project = record as ClientRecordFull;
-  const built = await buildShootBrief(project, { messages: messages as ClientMessage[], people: projectPeople(project), booking });
+  const built = await buildShootBrief(project, { messages: messages as ClientMessage[], people: projectPeople(project), booking, session: !!booking });
   const sent = asked as { messages: { content: string }[]; max_tokens: number } | null;
   const answer: BriefAsked = {
     sent: sent && { system: sent.messages[0].content, prompt: sent.messages[1].content },
