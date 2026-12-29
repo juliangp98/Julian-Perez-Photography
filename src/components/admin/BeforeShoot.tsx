@@ -1,26 +1,36 @@
 "use client";
 
-// The Overview's "Before the shoot": the shoot plan as a PDF, then the prep brief
-// that goes on it. The plan is drawn from the whole project as it stands when
-// the button is pressed (/api/admin/shoot-plan), so it works before there's a
-// questionnaire, a call or AI, and nothing is kept: it's saved to this computer
-// or phone alone. The lines under it say what isn't on it. They come with the
-// page, then with each PDF, which may have been made from something newer.
+// The Overview's "Before the shoot": the shoot plan as a PDF, with its maps and
+// pictures to tick, then the prep brief that goes on it. The plan is drawn from
+// the whole project as it stands when the button is pressed
+// (/api/admin/shoot-plan), so it works before there's a questionnaire, a call or
+// AI, and nothing is kept: once it's ready the button gives way to a link that
+// opens it and one that saves it by its name, until something about it is
+// changed. The lines under it say what isn't on it. They come with the page,
+// then with each PDF, which may have been made from something newer.
+//
+// Each copy has its own files and its own ticks, so a picture he adds to his own
+// never goes on the one he hands over. Only the ticks he changes are sent.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import PlanFiles from "@/components/admin/PlanFiles";
 import PrepBrief from "@/components/admin/ai/PrepBrief";
-import Button from "@/components/ui/Button";
+import Button, { buttonClass } from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import Panel from "@/components/ui/Panel";
-import { saveFile } from "@/components/ui/save-file";
+import { releaseLater } from "@/components/ui/save-file";
 import type { SavedBrief } from "@/lib/ai-results";
 import { postForFile } from "@/lib/post-json";
-import { PLAN_FACTS_HEADER, planLines, readPlanFacts, type PlanFacts } from "@/lib/shoot-plan-lines";
+import { PLAN_FACTS_HEADER, planLines, readPlanFacts, type PanelFile, type PlanFacts } from "@/lib/shoot-plan-lines";
+
+type Copy = "his" | "handed";
+type State = "idle" | "making" | "making-plain" | "error";
 
 export default function BeforeShoot({
   projectId,
   filenames,
   facts,
+  files,
   brief,
 }: {
   projectId: string;
@@ -28,6 +38,8 @@ export default function BeforeShoot({
   // and no client's name.
   filenames: { full: string; handed: string };
   facts: PlanFacts;
+  // What each copy can hold: his own, and the one to hand over.
+  files: Record<Copy, PanelFile[]>;
   // The prep brief, where there's one or something to write one from.
   brief?: {
     saved?: SavedBrief;
@@ -37,24 +49,40 @@ export default function BeforeShoot({
   };
 }) {
   const [full, setFull] = useState(true);
-  const [state, setState] = useState<"idle" | "making" | "ok" | "error">("idle");
+  // The ticks he changed, by the first key of what each is on, for each copy.
+  const [changed, setChanged] = useState<Record<Copy, Record<string, boolean>>>({ his: {}, handed: {} });
+  const [state, setState] = useState<State>("idle");
   const [error, setError] = useState("");
-  // What the last PDF said of itself, and which copy it was: it holds for that
-  // copy alone, and until the project changes under it.
-  const [made, setMade] = useState<{ facts: PlanFacts; full: boolean }>();
-  const page = JSON.stringify(facts);
+  // The last PDF: where it opens, which copy it was, and what it said of itself.
+  // It holds for that copy alone, and until the project changes under it.
+  const [made, setMade] = useState<{ url: string; full: boolean; facts?: PlanFacts }>();
+  useEffect(() => {
+    if (made) return () => void releaseLater(made.url);
+  }, [made]);
+  const page = JSON.stringify([facts, files]);
   const [seen, setSeen] = useState(page);
   if (page !== seen) {
     setSeen(page);
     setMade(undefined);
   }
-  const known = made?.full === full ? made.facts : facts;
+  const ready = made?.full === full ? made : undefined;
+  const known = ready?.facts ?? facts;
 
-  async function make() {
-    setState("making");
+  const copy: Copy = full ? "his" : "handed";
+  const listed = files[copy];
+  const isOn = (file: PanelFile) => changed[copy][file.keys[0]] ?? file.ticked;
+
+  async function make(plain: boolean) {
+    setState(plain ? "making-plain" : "making");
+    const ticks = listed.filter((file) => isOn(file) !== file.ticked);
+    const keysOf = (on: boolean) => ticks.filter((file) => isOn(file) === on).flatMap((file) => file.keys);
     const answer = await postForFile(
       "/api/admin/shoot-plan",
-      { projectId, full },
+      {
+        projectId,
+        full,
+        ...(plain ? { plain } : ticks.length ? { files: { on: keysOf(true), off: keysOf(false) } } : {}),
+      },
       { fallback: "Couldn't make the PDF. Try again.", typed: false },
     );
     if (!answer.ok) {
@@ -62,24 +90,40 @@ export default function BeforeShoot({
       return setState("error");
     }
     const said = readPlanFacts(answer.headers.get(PLAN_FACTS_HEADER));
-    setMade(said && { facts: said, full });
-    saveFile(answer.file, full ? filenames.full : filenames.handed);
-    setState("ok");
+    setMade({ url: URL.createObjectURL(answer.file), full, facts: said });
+    setState("idle");
   }
 
   return (
     <Panel>
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-          <Button variant="main" onClick={make} loading={state === "making"} loadingLabel="Making the PDF…">
-            Shoot plan (PDF)
-          </Button>
+          {ready ? (
+            <>
+              <a href={ready.url} target="_blank" rel="noreferrer" className={buttonClass("main")}>
+                Open the shoot plan
+              </a>
+              <a href={ready.url} download={full ? filenames.full : filenames.handed} className={buttonClass("text")}>
+                Save it
+              </a>
+            </>
+          ) : (
+            <Button
+              variant="main"
+              onClick={() => make(false)}
+              disabled={state === "making-plain"}
+              loading={state === "making"}
+              loadingLabel="Making the PDF…"
+            >
+              Shoot plan (PDF)
+            </Button>
+          )}
           <label className="flex min-h-11 items-center gap-2.5">
             <input
               type="checkbox"
               checked={full}
               // The copy being made is the one that was asked for.
-              disabled={state === "making"}
+              disabled={state.startsWith("making")}
               onChange={(e) => {
                 setFull(e.target.checked);
                 setState("idle");
@@ -89,7 +133,28 @@ export default function BeforeShoot({
             Include the call and my brief
           </label>
         </div>
-        <FormStatus state={state} ok="Shoot plan ready." error={error} className="block" />
+        <FormStatus
+          state={ready ? "ok" : state}
+          ok="It isn't kept here. Save it to your phone before you go."
+          error={error}
+          className="block"
+        />
+        {(state === "error" || state === "making-plain") && listed.some(isOn) && (
+          <Button variant="second" onClick={() => make(true)} loading={state === "making-plain"} loadingLabel="Making the PDF…">
+            Make it without maps and pictures
+          </Button>
+        )}
+        <PlanFiles
+          files={listed}
+          isOn={isOn}
+          disabled={state.startsWith("making")}
+          onChange={(file, on) => {
+            setChanged({ ...changed, [copy]: { ...changed[copy], [file.keys[0]]: on } });
+            // What's asked for has changed, so what's ready is no longer it.
+            setMade(undefined);
+            setState("idle");
+          }}
+        />
         {planLines(known, full).map((line) => (
           <p key={line} className="text-sm text-muted">
             {line}
