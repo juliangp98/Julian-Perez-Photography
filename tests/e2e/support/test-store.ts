@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import type { APIRequestContext } from "@playwright/test";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { SETTINGS_PREFIX } from "./settings-prefix";
 import { STORE_KEY, STORE_URL } from "./own-store";
 import type { SavedThreadSummary, ThreadSummaryResult } from "../../../src/lib/ai/thread-summary";
 import { shiftDay, studioToday } from "../../../src/lib/field-format";
@@ -152,12 +151,12 @@ export async function newProject(request: APIRequestContext, tag: string, opts: 
   return { id, email, name, eventDate, ...people };
 }
 
-// Read, write and clear one of the site's own app_settings values directly,
-// under this run's prefix, as the site stores them.
+// Read, write and clear one of the site's own app_settings values directly, as
+// the site stores them.
 export async function readSetting(key: string): Promise<unknown> {
   const db = testStore();
   if (!db) throw new Error("This run has no store (support/own-store.ts).");
-  const { data, error } = await db.from("app_settings").select("value").eq("key", SETTINGS_PREFIX + key).maybeSingle();
+  const { data, error } = await db.from("app_settings").select("value").eq("key", key).maybeSingle();
   if (error) throw new Error(`Reading the test setting failed: ${error.message}`);
   return data?.value ?? null;
 }
@@ -167,14 +166,14 @@ export async function putSetting(key: string, value: unknown) {
   if (!db) throw new Error("This run has no store (support/own-store.ts).");
   const { error } = await db
     .from("app_settings")
-    .upsert({ key: SETTINGS_PREFIX + key, value, updated_at: new Date().toISOString() });
+    .upsert({ key, value, updated_at: new Date().toISOString() });
   if (error) throw new Error(`Writing the test setting failed: ${error.message}`);
 }
 
 export async function clearSetting(key: string) {
   const db = testStore();
   if (!db) throw new Error("This run has no store (support/own-store.ts).");
-  const { error } = await db.from("app_settings").delete().eq("key", SETTINGS_PREFIX + key);
+  const { error } = await db.from("app_settings").delete().eq("key", key);
   if (error) throw new Error(`Clearing the test setting failed: ${error.message}`);
 }
 

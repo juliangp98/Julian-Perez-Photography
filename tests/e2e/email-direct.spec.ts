@@ -30,7 +30,7 @@ const JULIAN = "julian@julianperezphotography.com";
 const URL = "/api/email/direct";
 let seq = 0;
 // Every address a test writes from, so its email-born projects are cleared
-// after it (they count toward the day's cap in the shared store).
+// after it (they count toward the day's cap, with every spec's before it).
 const made: string[] = [];
 const stranger = (tag: string) => {
   const address = `e2e-direct-${tag}-${Date.now()}-${++seq}@example.com`;
@@ -48,10 +48,7 @@ const person = (tag: string) => {
 // starting one.
 const ASKING = "Are you available for a family photo session in May? We'd love to see pricing.";
 
-// Hands the email over as the Email Worker does. The day's email-inquiry cap
-// counts every project in the store. An email the cap turned away is handed
-// over again for up to 30 seconds, so only a cap that stays full fails a test
-// here; none expects the cap's answer.
+// Hands the email over as the Email Worker does.
 async function deliver(
   request: APIRequestContext,
   raw: string,
@@ -62,13 +59,7 @@ async function deliver(
   if (o.auth !== null) headers["x-auth-results"] = o.auth ?? cloudflareAuth("example.com");
   headers["x-envelope-to"] = o.envelopeTo ?? JULIAN;
   if (o.truncated) headers["x-mail-truncated"] = "1";
-  const until = Date.now() + 30_000;
-  for (;;) {
-    const res = await request.post(URL, { headers, data: raw });
-    const answer = res.ok() ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
-    if (answer?.reason !== "inquiry-cap" || Date.now() > until) return res;
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-  }
+  return request.post(URL, { headers, data: raw });
 }
 
 const directRows = async (projectId: string) => {
@@ -170,8 +161,8 @@ test("refuses a missing or wrong secret, an empty body and one too large", async
 test.describe("with the test store", () => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
-  // Email-born projects count toward the day's cap in the shared store: this
-  // run's own are cleared, never another's.
+  // Email-born projects count toward the day's cap, so each test's own are
+  // cleared after it.
   test.afterEach(async () => {
     const mine = made.splice(0);
     if (mine.length) await testStore()!.from("client_records").delete().eq("source", "email").in("email", mine);
