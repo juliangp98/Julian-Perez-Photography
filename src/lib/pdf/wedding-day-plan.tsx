@@ -435,8 +435,9 @@ export function WeddingDayPlan({ answers }: { answers: Answers }) {
         )}
         <Field label="Anything else" value={a(answers, "anythingElse")} />
 
-        {/* Elopement details for Mini */}
-        {isMini && (
+        {/* A Mini's answers about an elopement, and the space over them, which
+            alone could run on to a page with nothing else on it. */}
+        {isMini && ELOPEMENT.some((id) => a(answers, id)) && (
           <>
             <View style={{ marginTop: 16 }} />
             <Field

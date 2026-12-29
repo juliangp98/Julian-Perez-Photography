@@ -254,6 +254,12 @@ test("wherever a page ends, no title or label is left alone at its foot", async 
   }
 });
 
+test("a Mini with nothing said of an elopement never ends on an empty page, wherever its last answer stops", async () => {
+  const mini = { ...COUPLE, package: "Mini", venueName: "City Hall" };
+  const plans = await drawAll("weddings", upTo(50).map((n) => ({ ...mini, anythingElse: upTo(n).map((i) => `Line ${i}`).join("\n") })));
+  plans.forEach((p, i) => expect(badBreaks(p), `${i + 1} lines`).toEqual([]));
+});
+
 test("forty family groupings run on to another page, none of them split, with the last one there", async () => {
   // Some take a line, some two or three.
   const groupings = upTo(40).map((n) => `Grouping ${n}: the cousins${", and everyone who came on the bus from Ohio".repeat(n % 5)}`);
