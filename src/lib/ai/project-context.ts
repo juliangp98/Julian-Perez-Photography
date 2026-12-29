@@ -190,10 +190,11 @@ const WROTE_FACT_MAX = 100;
 
 // Which date and package are right, where the client's answers and the project
 // name different ones (detailsApart): the project's, whatever its status. A
-// session's package is the owner's to set, so no answer is held against it.
-function rightDetails(record: ClientRecordFull, theirs: (text: string) => string): string[] {
+// booking's session has a package the owner sets, so no answer is held against
+// it.
+function rightDetails(record: ClientRecordFull, session: boolean, theirs: (text: string) => string): string[] {
   const answers = snapshotAnswers(record.questionnaireSnapshot);
-  return detailsApart(answers, { ...record, session: !!record.bundleId }).map(({ id, wrote, says }) => {
+  return detailsApart(answers, { ...record, session }).map(({ id, wrote, says }) => {
     const wrong = cut(withoutContacts(wrote), WROTE_FACT_MAX);
     return `The right ${id === "eventDate" ? "date" : "package"} is ${theirs(says)}, not the ${wrong} in their questionnaire answers.`;
   });
@@ -206,21 +207,26 @@ export function projectFacts(
   // booking's session, `booking` (promptBooking) adds the line naming its
   // sessions, and `money` the booking's own terms and payments, the payments
   // still to come left out without `withPayments` (a prompt that lists them
-  // already). The project's add-ons and their prices go in only with
-  // `withAddOns`: the plan summary a draft becomes is read by a second
-  // photographer, who never sees them.
+  // already). `session` is whether it's a booking's session, by the booking its
+  // caller read, as the project's page has it: a project can name a booking
+  // that's gone. A caller that read none leaves it to what the project names.
+  // The project's add-ons and their prices go in only with `withAddOns`: the
+  // plan summary a draft becomes is read by a second photographer, who never
+  // sees them.
   {
     withPlan = true,
     withAddOns = false,
     booking,
     money,
     withPayments = true,
+    session = !!record.bundleId,
   }: {
     withPlan?: boolean;
     withAddOns?: boolean;
     booking?: PromptBooking;
     money?: BookingMoney;
     withPayments?: boolean;
+    session?: boolean;
   } = {},
 ): string[] {
   const noun = serviceNoun(record.serviceType)?.toLowerCase();
@@ -242,7 +248,7 @@ export function projectFacts(
     `Venue / location: ${venue != null ? theirs(venue) : "not provided"}`,
     record.guestCount != null && `Guest count: ${record.guestCount}`,
     record.package && `Package: ${packageFact(record.package, booking)}`,
-    ...rightDetails(record, theirs),
+    ...rightDetails(record, session, theirs),
     withAddOns && addOnsFact(record.addOns),
     tier === "client"
       ? record.status &&

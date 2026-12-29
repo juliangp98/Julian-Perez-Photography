@@ -40,7 +40,7 @@ export async function studioRead<T>(kind: StudioKind, read: () => Promise<T>): P
 // Next's own test for it. That test isn't part of Next's public interface, so a
 // spec holds an upgrade to it (studio-read.spec.ts), and without it the answer
 // is no: the page is made from the code's content.
-function willBeStored(): boolean {
+export function willBeStored(): boolean {
   try {
     return willConsumerServerCache(workUnitAsyncStorage.getStore()) === true;
   } catch {

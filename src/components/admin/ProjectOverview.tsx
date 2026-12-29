@@ -1,7 +1,7 @@
 // The project page's Overview tab: what matters at the stage the project is
 // in, in two columns. At the left, first, what waits for him: answers held for
 // review, and what the client's answers say otherwise than the project
-// (`differs`), until the two agree. Then a lead has its inquiry with the
+// (`differs`), until the two agree or he dismisses it. Then a lead has its inquiry with the
 // assessment, the latest message, and any answers; a booked project and one
 // after the shoot have the latest message, the plan, the shoot plan with its prep
 // brief ("Before the shoot", which a lead has last), and the questionnaire, with
@@ -33,6 +33,7 @@ import { Fact, Facts } from "@/components/ui/Facts";
 import Panel from "@/components/ui/Panel";
 import RichText from "@/components/ui/RichText";
 import { textLink } from "@/components/ui/tab-look";
+import AnswersApart, { type ApartLine } from "@/components/admin/AnswersApart";
 import BeforeShoot from "@/components/admin/BeforeShoot";
 import HeldAnswers, { type HeldSet } from "@/components/admin/HeldAnswers";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
@@ -145,8 +146,9 @@ export default function ProjectOverview({
   // Questionnaire answers held for review, when there are.
   held?: HeldSet;
   // A line for the date and the package where their answers and the project
-  // name different ones (apartLines in src/lib/details-apart.ts).
-  differs?: string[];
+  // name different ones (apartLines in src/lib/details-apart.ts), less any he
+  // has dismissed.
+  differs?: ApartLine[];
   // The booking, on one of its sessions.
   booking?: BookingStepContext;
   // The status and the follow-up, as controls.
@@ -219,19 +221,13 @@ export default function ProjectOverview({
     </AreaPart>
   );
 
-  // Held answers and what the answers say otherwise, over everything else. Held
-  // answers' line after Accept or Discard outlives the set it was about, so the
-  // part is there with or without one.
+  // Held answers and what the answers say otherwise, over everything else. The
+  // line after Accept, Discard or Dismiss outlives what it was about, so the
+  // part is there with or without any.
   const waiting = (
     <div className={`space-y-4 ${SAYS_SOMETHING}`}>
       <HeldAnswers projectId={record.id} held={held} />
-      {record.questionnaireSnapshot && differs.length > 0 && (
-        <div className="space-y-1">
-          {differs.map((line) => (
-            <p key={line}>{line}</p>
-          ))}
-        </div>
-      )}
+      <AnswersApart projectId={record.id} lines={differs} />
     </div>
   );
 

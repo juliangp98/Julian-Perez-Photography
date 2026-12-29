@@ -15,7 +15,18 @@ const CALENDAR_THEME = {
   "--rdp-accent-color": "var(--accent)",
   "--rdp-accent-background-color":
     "color-mix(in srgb, var(--accent) 12%, white)",
+  "--rdp-nav_button-height": "44px",
+  "--rdp-nav_button-width": "44px",
 } as React.CSSProperties;
+
+// The month and the year stand beside the two arrows. Where larger text leaves
+// no room for both on one line, the year goes under the month, in the same
+// height, rather than under the arrows, and neither makes the calendar wider.
+// Alone on its line, each can be pressed over the line's whole height.
+const CAPTION = {
+  month_caption: { width: 0, minWidth: "100%", paddingInlineEnd: "88px", fontSize: "1.125rem", lineHeight: "1.375rem" },
+  dropdowns: { flexWrap: "wrap", alignItems: "stretch", rowGap: 0 },
+} as const;
 
 export default function DateCalendar({
   value,
@@ -47,6 +58,7 @@ export default function DateCalendar({
       defaultMonth={selected}
       showOutsideDays
       style={CALENDAR_THEME}
+      styles={CAPTION}
     />
   );
 }

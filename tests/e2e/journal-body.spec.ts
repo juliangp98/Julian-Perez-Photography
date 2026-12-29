@@ -78,18 +78,32 @@ test("a post dated ahead, or with no date, is at no address and on no list, and 
   const hour = 3_600_000;
   const posts = [
     post("out", new Date(Date.now() - hour).toISOString()),
-    post("ahead", new Date(Date.now() + hour).toISOString()),
+    post("ahead", new Date(Date.now() + hour / 2).toISOString()),
     post("undated"),
     // Two at one address, the later one first.
     post("shared", new Date(Date.now() + hour).toISOString(), "shared-ahead"),
     post("shared", new Date(Date.now() - 2 * hour).toISOString(), "shared-out"),
   ];
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    ["--import", "tsx", "tests/e2e/support/read-journal.ts", JSON.stringify(posts)],
-    { timeout: 30_000 },
-  );
-  expect(JSON.parse(stdout)).toEqual({
+  const read = async (of: typeof posts) => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--import", "tsx", "tests/e2e/support/read-journal.ts", JSON.stringify(of)],
+      { timeout: 30_000 },
+    );
+    return JSON.parse(stdout);
+  };
+  const { journal, ...answers } = await read(posts);
+  // Which post is next, then the list, kept no longer than until that one's out,
+  // and a minute from then.
+  const [[next, until], after] = journal.map(({ lives }: { lives: number[] }) => lives);
+  expect(next).toBe(3600);
+  expect(until).toBeGreaterThan(1700);
+  expect(until).toBeLessThanOrEqual(1800);
+  expect(after).toEqual([3600, 60]);
+  expect(journal[0].slugs).toEqual(["out", "shared"]);
+  // With none waiting, for the usual hour.
+  expect((await read([posts[0], posts[2]])).journal[0].lives).toEqual([3600, 3600]);
+  expect(answers).toEqual({
     now: {
       found: { out: "out", ahead: null, undated: null, shared: "shared-out" },
       // The list of addresses, then the post at it, if it's one. Only the page
@@ -101,7 +115,6 @@ test("a post dated ahead, or with no date, is at no address and on no list, and 
       found: { out: "out", ahead: "ahead", undated: null, shared: "shared-out" },
       kept: { out: [3600, 3600], ahead: [3600, 3600], undated: [3600], shared: [3600, 3600] },
     },
-    listed: ["out", "shared"],
     // With the date each was published, for the sitemap.
     addresses: [
       ["out", posts[0].publishedAt],

@@ -85,8 +85,16 @@ export function heldBefore(p: { holdUntil?: string; todayDismissed?: Record<stri
   return !p.holdUntil && Object.keys(p.todayDismissed ?? {}).some((key) => /^hold:\d{4}-\d{2}-\d{2}$/.test(key));
 }
 
+// The key of the line that a client's answers name another date or package than
+// the project (detailsApart in src/lib/details-apart.ts), by both of them, so
+// when either changes the line shows again.
+const KEY_WORDS = 80;
+export const apartKey = ({ id, wrote, says }: { id: string; wrote: string; says: string }) =>
+  [`apart:${id}`, ...[wrote, says].map((words) => words.toLowerCase().slice(0, KEY_WORDS))].join("|");
+
 // Whether a mark on Today hides its row: marked handled, or snoozed until a
-// day after today. The project page's next step reads the same marks.
+// day after today. The project page's next step reads the same marks, and so do
+// its lines about what their answers say otherwise.
 export function hiddenByMark(mark: string | undefined, today: string): boolean {
   if (!mark) return false;
   return mark === "handled" || (DAY.test(mark) && mark > today);

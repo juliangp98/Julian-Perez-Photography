@@ -3,7 +3,6 @@ import { WEBHOOK_SECRET } from "./tests/e2e/support/webhook-sign";
 import { AUTH_SECRET } from "./tests/e2e/support/auth-secret";
 import { MAIL_FILING_SECRET } from "./tests/e2e/support/mail-filing-secret";
 import { BLOB_TOKEN } from "./tests/e2e/support/blob";
-import { SETTINGS_PREFIX } from "./tests/e2e/support/settings-prefix";
 import { STORE_KEY, STORE_PORT, STORE_SECRET, STORE_URL, storeBin, storeRefusal } from "./tests/e2e/support/own-store";
 
 // The suite only ever talks to stand-ins. Provider calls (Resend, the AI
@@ -170,9 +169,6 @@ export default defineConfig({
         // trace or CSP report from a run reaches the live project. In CI it
         // reaches `npm run build` too, which inlines it in the browser bundle.
         NEXT_PUBLIC_SENTRY_OFF: "1",
-        // The run's own names for what the site keeps in app_settings
-        // (tests/e2e/support/settings-prefix.ts).
-        APP_SETTINGS_PREFIX: SETTINGS_PREFIX,
       },
     },
   ],

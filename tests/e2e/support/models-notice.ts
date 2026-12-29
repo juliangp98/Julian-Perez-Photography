@@ -43,7 +43,7 @@ async function main() {
     resolve: (name, context, next) => next(name === "server-only" ? "next/dist/compiled/server-only/empty" : name, context),
   });
   const { heard, steps }: NoticeInput = JSON.parse(process.argv[2]);
-  for (const name of ["AI_MODEL", "AI_FALLBACK_MODEL", "AI_VISION_MODEL", "APP_SETTINGS_PREFIX", "NEXT_PUBLIC_SANITY_PROJECT_ID", "RESEND_BASE_URL"]) {
+  for (const name of ["AI_MODEL", "AI_FALLBACK_MODEL", "AI_VISION_MODEL", "NEXT_PUBLIC_SANITY_PROJECT_ID", "RESEND_BASE_URL"]) {
     delete process.env[name];
   }
   Object.assign(process.env, {

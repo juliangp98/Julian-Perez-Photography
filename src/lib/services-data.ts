@@ -7,6 +7,7 @@ import type { PortfolioCategory, ServiceCategory } from "./types";
 import { FILM_SERVICE, owes } from "./deliveries";
 import { shownFilms } from "./film-view";
 import { titleCaseSlug } from "./labels";
+import { SERVICE_NOUNS } from "./service-nouns";
 import { SITE_URL } from "./site-settings-data";
 import { outfitAnswer } from "./what-to-wear";
 
@@ -20,7 +21,7 @@ export const services: ServiceCategory[] = [
   // ==========================================================================
   {
     slug: "weddings",
-    noun: "Wedding",
+    noun: SERVICE_NOUNS.weddings,
     umbrella: "weddings-couples",
     title: "Weddings",
     tagline: "Your whole day, told honestly.",
@@ -174,7 +175,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "engagements-couples",
-    noun: "Engagement",
+    noun: SERVICE_NOUNS["engagements-couples"],
     umbrella: "weddings-couples",
     title: "Engagements & Couples",
     tagline: "A relaxed session to celebrate the two of you.",
@@ -276,7 +277,7 @@ export const services: ServiceCategory[] = [
   // ==========================================================================
   {
     slug: "maternity",
-    noun: "Maternity Session",
+    noun: SERVICE_NOUNS.maternity,
     umbrella: "family-life",
     title: "Maternity",
     tagline: "Relaxed sessions, paced around how you feel.",
@@ -384,7 +385,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "newborn",
-    noun: "Newborn Session",
+    noun: SERVICE_NOUNS.newborn,
     umbrella: "family-life",
     title: "Newborn & First Year",
     tagline: "The tiny days, the big year.",
@@ -498,7 +499,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "family-portraits",
-    noun: "Family Session",
+    noun: SERVICE_NOUNS["family-portraits"],
     umbrella: "family-life",
     title: "Family Portraits",
     tagline: "The people who make home feel like home.",
@@ -595,7 +596,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "family-celebrations",
-    noun: "Family Celebration",
+    noun: SERVICE_NOUNS["family-celebrations"],
     umbrella: "family-life",
     title: "Family Celebrations",
     tagline: "Birthdays, reunions, and the ones you'll want to remember.",
@@ -693,7 +694,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "cultural-milestones",
-    noun: "Cultural Milestone",
+    noun: SERVICE_NOUNS["cultural-milestones"],
     umbrella: "family-life",
     title: "Cultural Milestones",
     tagline: "The day everyone's been waiting for.",
@@ -788,7 +789,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "pet",
-    noun: "Pet Session",
+    noun: SERVICE_NOUNS.pet,
     umbrella: "family-life",
     title: "Pet Photography",
     tagline: "The four-legged member of the family deserves wall art too.",
@@ -882,7 +883,7 @@ export const services: ServiceCategory[] = [
   // ==========================================================================
   {
     slug: "portraiture",
-    noun: "Portrait Session",
+    noun: SERVICE_NOUNS.portraiture,
     umbrella: "portraits-pro",
     title: "Portraiture",
     tagline: "Portraits that actually look like you.",
@@ -978,7 +979,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "graduation",
-    noun: "Graduation Session",
+    noun: SERVICE_NOUNS.graduation,
     umbrella: "portraits-pro",
     title: "Graduation",
     tagline: "Caps off to everything you earned.",
@@ -1095,7 +1096,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "corporate-headshots",
-    noun: "Headshots",
+    noun: SERVICE_NOUNS["corporate-headshots"],
     umbrella: "portraits-pro",
     title: "Corporate Headshots",
     tagline: "Headshots that look professional and still look like you.",
@@ -1203,7 +1204,7 @@ export const services: ServiceCategory[] = [
   // ==========================================================================
   {
     slug: "corporate-community-events",
-    noun: "Event",
+    noun: SERVICE_NOUNS["corporate-community-events"],
     umbrella: "brand-events",
     title: "Corporate & Community Events",
     tagline: "Coverage for conferences, galas and receptions.",
@@ -1311,7 +1312,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "concerts-performances",
-    noun: "Performance",
+    noun: SERVICE_NOUNS["concerts-performances"],
     umbrella: "brand-events",
     title: "Concerts & Performances",
     tagline: "Live shows, from the openers to the last song.",
@@ -1425,7 +1426,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "brand-commercial",
-    noun: "Brand Shoot",
+    noun: SERVICE_NOUNS["brand-commercial"],
     umbrella: "brand-events",
     title: "Brand & Commercial Content",
     tagline: "Photography for studios, small businesses, and brand campaigns.",
@@ -1536,7 +1537,7 @@ export const services: ServiceCategory[] = [
   },
   {
     slug: "real-estate",
-    noun: "Real Estate Shoot",
+    noun: SERVICE_NOUNS["real-estate"],
     umbrella: "brand-events",
     title: "Real Estate & Airbnb",
     tagline: "Listing photos that actually move properties.",
@@ -1646,7 +1647,7 @@ export const services: ServiceCategory[] = [
   // ==========================================================================
   {
     slug: "modeling",
-    noun: "Modeling Session",
+    noun: SERVICE_NOUNS.modeling,
     umbrella: "portraits-pro",
     title: "Modeling",
     hidden: true,
@@ -1736,7 +1737,7 @@ export const services: ServiceCategory[] = [
   // ==========================================================================
   {
     slug: "wedding-films",
-    noun: "Wedding Film",
+    noun: SERVICE_NOUNS["wedding-films"],
     umbrella: "weddings-couples",
     title: "Wedding Films",
     tagline: "Wedding films, told the way you'd tell the story yourself.",

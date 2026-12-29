@@ -479,6 +479,7 @@ export const POST = defineRoute({
       booking: named,
       money: ofMoney.money,
       withPayments: !template?.body.includes("{{paymentSchedule}}"),
+      session: !!view,
     });
     if (planText) facts.push(`Plan summary (the client sees it in their portal): ${planText}`);
     if (tokens.packagePrice && !ofMoney.quotesBooking) facts.push(`Package price: ${siteText(tokens.packagePrice)}`);

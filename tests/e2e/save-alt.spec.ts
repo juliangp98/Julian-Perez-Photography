@@ -89,3 +89,20 @@ pure("a description the store refused refreshes nothing, and one it kept is save
     },
   ]);
 });
+
+pure("while the saved descriptions can't be read a page about to be stored isn't made, so the last good one stays, and neither a deploy nor a visit is stopped", async () => {
+  const { down } = await refresh([]);
+  expect(down.got).toEqual({
+    stored: { texts: null, threw: "PhotoTextUnread" },
+    deploy: { texts: {} },
+    visit: { texts: {} },
+  });
+  // Once for the hour, however many pages ask.
+  expect(down.reports).toMatchObject([
+    {
+      level: "warning",
+      tags: { route: "portfolio-alt", stage: "read" },
+      errors: expect.arrayContaining(["Error: The saved photo descriptions couldn't be read"]),
+    },
+  ]);
+});

@@ -3,7 +3,7 @@
 // stand in a row. Pure, and it imports by relative path only, so a spec reads
 // it without the site.
 
-import { filmPicture, shownFilms } from "./film-view";
+import { filmPicture, shownFilms, smallerStill } from "./film-view";
 import { formatDollars, parseDollars } from "./money";
 import type { Package, PortfolioCategory, ServiceCategory, SiteImage } from "./types";
 
@@ -38,8 +38,9 @@ export function startingPrice({ packages }: Pick<ServiceCategory, "packages">): 
 
 // ── A card's picture ──
 
-// A blur that's empty or absent means there is none to show.
-export type CardPhoto = Pick<SiteImage, "src" | "focus"> & { blurDataURL?: string };
+// A blur that's empty or absent means there is none to show. `smaller` is what
+// to show when the picture itself can't be had (smallerStill in film-view.ts).
+export type CardPhoto = Pick<SiteImage, "src" | "focus"> & { blurDataURL?: string; smaller?: string };
 
 // The picture a kind of session shows: the cover picked in Studio, its first
 // photo, or the still of its first film that has one. Undefined is a plain card.
@@ -52,7 +53,7 @@ export function workPhoto(p: Pick<PortfolioCategory, "coverPhoto" | "images" | "
   if (photo) return photo;
   for (const film of shownFilms(p.videos)) {
     const src = filmPicture(film);
-    if (src) return { src, blurDataURL: film.thumbnailBlurDataURL };
+    if (src) return { src, blurDataURL: film.thumbnailBlurDataURL, smaller: smallerStill(film) };
   }
   return undefined;
 }

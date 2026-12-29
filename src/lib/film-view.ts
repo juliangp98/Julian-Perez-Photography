@@ -115,11 +115,21 @@ export function filmEntry(film: StudioFilm, poster: Pick<SiteImage, "src" | "blu
   };
 }
 
-// A film's picture: its poster or thumbnail path, else YouTube's own, at the
-// highest resolution that's reliably there. Null when it has none.
+const youtubeStill = (videoId: string, name: "maxresdefault" | "hqdefault") => `https://i.ytimg.com/vi/${videoId}/${name}.jpg`;
+
+// A film's picture: its poster or thumbnail path, else YouTube's own large
+// still. Null when it has none.
 export function filmPicture({ thumbnail, source }: ShownFilm): string | null {
   if (thumbnail) return thumbnail;
-  return source.kind === "youtube" ? `https://i.ytimg.com/vi/${source.videoId}/maxresdefault.jpg` : null;
+  return source.kind === "youtube" ? youtubeStill(source.videoId, "maxresdefault") : null;
+}
+
+// The still to show when the large one can't be had. YouTube makes no large one
+// for some films, which shows only on asking, and makes this one for them all:
+// smaller, with a black band over the picture and under it. Undefined for a
+// film whose picture isn't YouTube's.
+export function smallerStill({ thumbnail, source }: ShownFilm): string | undefined {
+  return !thumbnail && source.kind === "youtube" ? youtubeStill(source.videoId, "hqdefault") : undefined;
 }
 
 // The year in a film's date ("YYYY-MM-DD"), read as written: a Date would read

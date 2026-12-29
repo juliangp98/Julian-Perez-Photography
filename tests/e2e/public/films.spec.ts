@@ -377,3 +377,34 @@ test("a picture that can't be loaded leaves words in its place, clear of the tit
     expect(above!.y + above!.height, title).toBeLessThanOrEqual(below!.y);
   }
 });
+
+test("a film YouTube has no large still of shows its smaller one, on its tile and on its gallery's card, without the bands over and under it", async ({ page }) => {
+  // The smaller one as YouTube makes it: the picture between two black bands.
+  const banded = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="360"><rect width="480" height="360"/><rect y="45" width="480" height="270" fill="#a39a8c"/></svg>`;
+  await page.route("**/_next/image**", (route) => {
+    const address = decodeURIComponent(route.request().url());
+    if (address.includes("maxresdefault")) return route.fulfill({ status: 404, body: "" });
+    if (address.includes("hqdefault")) return route.fulfill({ contentType: "image/svg+xml", body: banded });
+    return route.fallback();
+  });
+  for (const [path, shown] of [
+    [GALLERY, tile(page, FIRST)],
+    ["/portfolio", page.getByRole("main").locator(`a[href="${GALLERY}"]`)],
+  ] as const) {
+    await page.goto(path);
+    await shown.scrollIntoViewIfNeeded();
+    const still = shown.locator("img");
+    await expect(still, path).toHaveAttribute("src", /hqdefault/);
+    await expect.poll(() => still.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth), path).toBeGreaterThan(0);
+    await expect(shown.getByText("Thumbnail unavailable"), path).toHaveCount(0);
+    // The picture's own part of the file, drawn to fill the box and past it.
+    const spare = await still.evaluate((img) => {
+      const [drawn, box] = [img.getBoundingClientRect(), img.parentElement!.getBoundingClientRect()];
+      const scale = Math.max(drawn.width / 480, drawn.height / 360);
+      const middle = drawn.top + drawn.height / 2;
+      return { over: box.top - (middle - 135 * scale), under: middle + 135 * scale - box.bottom };
+    });
+    expect(spare.over, path).toBeGreaterThan(0);
+    expect(spare.under, path).toBeGreaterThan(0);
+  }
+});

@@ -2,7 +2,8 @@
 // (src/app/api/admin/save-alt/route.ts), signed in as the owner, over an
 // in-memory table, and prints what each save did, in order: what it stored,
 // what it marked for a refresh, what it answered and the pages it opened
-// afterwards. Then reads the descriptions back the way a gallery's page does.
+// afterwards. Then reads the descriptions back the way a gallery's page does,
+// and again for each way of asking with the store down.
 // Next's cache, its `after` and the site's own pages are stand-ins, since the
 // route runs outside a server, and the second it leaves a mark to settle is cut
 // short. Run with node --import tsx.
@@ -32,7 +33,15 @@ export type SaveAltResult = {
   // What a page reads afterwards, and what the request for it told Next.
   texts: Record<string, string>;
   asked: { cache?: string; next?: unknown };
+  // With the store down, what each asker got (null for a throw) and the error
+  // it met, and all that was reported.
+  down: { got: Record<Asker, { texts: Record<string, string> | null; threw?: string }>; reports: Report[] };
 };
+
+// A gallery's page made again to be stored, one made by a deploy, and one drawn
+// for a visit.
+const ASKERS = { stored: "prerender-legacy", deploy: "prerender-legacy", visit: "request" } as const;
+type Asker = keyof typeof ASKERS;
 
 const ORIGIN = "https://site.example";
 const OWNER = "admin@example.com";
@@ -72,6 +81,7 @@ async function main() {
 
   const table: Row[] = [];
   let asked: SaveAltResult["asked"] = {};
+  let down = false;
   globalThis.fetch = async (input, init) => {
     const { origin, pathname } = new URL(String(input));
     if (origin === ORIGIN) {
@@ -81,6 +91,7 @@ async function main() {
     if (origin !== process.env.SUPABASE_URL) throw new Error(`Nothing here answers ${String(input)}`);
     if (init?.method === "GET") {
       asked = { cache: init.cache, next: (init as { next?: unknown }).next };
+      if (down) return reply({ message: "The store is down" }, 500);
       return reply(table);
     }
     if (save.broken === "store") return reply({ message: "The store is down" }, 500);
@@ -104,7 +115,23 @@ async function main() {
   }
   const { getPortfolioAltOverrides } = await import("../../../src/lib/portfolio-alt");
   const texts = await getPortfolioAltOverrides();
-  process.stdout.write(`\n${JSON.stringify({ saves: results, texts, asked } satisfies SaveAltResult)}`, () => process.exit(0));
+
+  const { workUnitAsyncStorage } = await import("next/dist/server/app-render/work-unit-async-storage.external");
+  down = true;
+  reports.length = 0;
+  const got = {} as SaveAltResult["down"]["got"];
+  for (const [asker, type] of Object.entries(ASKERS) as [Asker, string][]) {
+    if (asker === "deploy") process.env.NEXT_PHASE = "phase-production-build";
+    else delete process.env.NEXT_PHASE;
+    try {
+      got[asker] = { texts: await workUnitAsyncStorage.run({ type } as never, getPortfolioAltOverrides) };
+    } catch (err) {
+      got[asker] = { texts: null, threw: (err as { digest?: string }).digest };
+    }
+  }
+  await flush();
+  const result = { saves: results, texts, asked, down: { got, reports: [...reports] } } satisfies SaveAltResult;
+  process.stdout.write(`\n${JSON.stringify(result)}`, () => process.exit(0));
 }
 
 void main();

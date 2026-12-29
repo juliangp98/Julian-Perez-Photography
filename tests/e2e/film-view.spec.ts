@@ -17,6 +17,7 @@ import {
   pictureWarning,
   playsHere,
   shownFilms,
+  smallerStill,
   youtubeProblem,
   type FilmDraft,
   type StudioFilm,
@@ -179,6 +180,10 @@ test("a poster comes before the thumbnail path, which comes before YouTube's own
   const youtubes = `https://i.ytimg.com/vi/${ID}/maxresdefault.jpg`;
   expect(picture(filmEntry({ ...studio, thumbnail: undefined }, null))).toBe(youtubes);
   expect(picture(film("b", { source: youtube(`https://youtu.be/${ID}`) }))).toBe(youtubes);
+  // With YouTube's large one missing, the smaller, and only where it's YouTube's.
+  const smaller = (entry: VideoEntry) => smallerStill(shownFilms([entry])[0]);
+  expect(smaller(filmEntry({ ...studio, thumbnail: undefined }, null))).toBe(`https://i.ytimg.com/vi/${ID}/hqdefault.jpg`);
+  expect([withPoster, filmEntry(studio, null), film("c", { source: file() })].map(smaller)).toEqual([undefined, undefined, undefined]);
   // A video file and a link have none of their own.
   expect(picture(film("c", { source: file() }))).toBeNull();
   expect(picture(film("d", { source: link() }))).toBeNull();

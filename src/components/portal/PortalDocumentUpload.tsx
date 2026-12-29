@@ -5,7 +5,8 @@
 // /api/portal/attach-document under the chosen kind, and the page refreshes to
 // list it. A file that couldn't be linked says why beside the button, and the
 // kind stays chosen. With no answer it may be listed already, and picking it
-// again would list it twice, so the line says to look first (`once`). It asks
+// again would list it twice, so the line says to look first (`once`). One that
+// didn't go up at all can be sent again as it is (UploadButton). It asks
 // what the file is before it opens the picker, and asks again for the next one,
 // so a venue map isn't filed as something else.
 
@@ -75,6 +76,7 @@ export default function PortalDocumentUpload({
         projectId={projectId}
         variant="main"
         size="sm"
+        failed={status === "error" && error !== ASK}
         ready={() => {
           if (kind) return true;
           setStatus("idle");

@@ -10,10 +10,10 @@
 "use client";
 
 import { useState } from "react";
-import Image from "next/image";
+import FilmStill from "@/components/marketing/FilmStill";
 import ImageScrim from "@/components/ui/ImageScrim";
 import { photoGrow } from "@/components/ui/photo-look";
-import { filmLength, filmLine, filmPicture, filmTitle, type ShownFilm } from "@/lib/film-view";
+import { filmLength, filmLine, filmPicture, filmTitle, smallerStill, type ShownFilm } from "@/lib/film-view";
 
 type Props = {
   film: ShownFilm;
@@ -31,7 +31,6 @@ type Props = {
 };
 
 export default function FilmTile({ film, onPlay, sizes, lead = false, preload = false, className = "" }: Props) {
-  // YouTube has no large picture for some films, which shows only on asking.
   const [pictureFailed, setPictureFailed] = useState(false);
   const picture = pictureFailed ? null : filmPicture(film);
   const { title } = filmTitle(film.title);
@@ -46,16 +45,16 @@ export default function FilmTile({ film, onPlay, sizes, lead = false, preload = 
   const inside = (
     <>
       {picture ? (
-        <Image
+        <FilmStill
           src={picture}
+          smaller={smallerStill(film)}
           alt=""
-          fill
           sizes={sizes}
           placeholder={film.thumbnailBlurDataURL ? "blur" : "empty"}
           blurDataURL={film.thumbnailBlurDataURL}
           preload={preload}
           fetchPriority={preload ? "high" : undefined}
-          onError={() => setPictureFailed(true)}
+          onMissing={() => setPictureFailed(true)}
           className={`object-cover ${photoGrow}`}
         />
       ) : (

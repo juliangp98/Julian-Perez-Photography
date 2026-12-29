@@ -280,8 +280,8 @@ export function publicStudio(): StudioDoc[] {
 
 // The dataset the site is built to read. It's named after what it holds as the
 // site is built, so an answer Next kept from another version of these documents
-// is never used. One kept from a publishing test's edits has this same name, so
-// playwright.public.config.ts clears those before it builds.
+// is never used. One kept from a publishing test's edits has this same name, and
+// a build forgets those first (scripts/forget-studio-answers.mjs).
 export const STUDIO_DATASET = `e2e-${createHash("sha256").update(JSON.stringify(publicStudio())).digest("hex").slice(0, 8)}`;
 
 // Where the stand-in reads its documents from, each time it's asked

@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 
 const ROOT = join(__dirname, "..", "..");
 // Set by the platform or the build, never by the owner.
-const PLATFORM = new Set(["NODE_ENV", "VERCEL_ENV", "NEXT_RUNTIME", "CI"]);
+const PLATFORM = new Set(["NODE_ENV", "VERCEL_ENV", "NEXT_RUNTIME", "NEXT_PHASE", "CI"]);
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {

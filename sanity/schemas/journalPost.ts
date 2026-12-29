@@ -52,7 +52,7 @@ export const journalPost = defineType({
           type: "string",
           title: "Alt text (optional)",
           description:
-            "Optional — describe the photo for screen readers and SEO. Falls back to the post title if left blank.",
+            "Optional. Describe the photo for screen readers and search engines. Left blank, the post's title is read out in its place.",
         },
       ],
       validation: (r) => r.required(),

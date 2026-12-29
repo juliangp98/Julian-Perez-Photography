@@ -39,14 +39,14 @@ export const aboutPage = defineType({
       type: "array",
       of: [{ type: "text", rows: 4 }],
       description:
-        "Bio paragraphs, one per array entry. Plain text — no markdown.",
+        "What the page says about you, one paragraph to an item. Plain text: a link or bold doesn't work here.",
       validation: (r) => r.required().min(1),
     }),
     defineField({
       name: "headshot",
       type: "string",
       description:
-        "Optional path to a headshot in /public (e.g. '/about/julian.jpg'). Follows the Lightroom export workflow — this field is just a path, not a Sanity-hosted image.",
+        "The path of a photo in the site's own files, e.g. '/about/julian.jpg'. It's used when there's no photo uploaded below. Leave blank for none.",
     }),
     defineField({
       name: "headshotImage",
