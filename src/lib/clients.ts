@@ -73,7 +73,7 @@ import { hadPartner, pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
-import { answersWithin, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
+import { answersWithin, collaboratorDocuments, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName, sessionName, sessionNames, type NameableRecord } from "@/lib/project-name";
 import { isBooked } from "@/lib/project-state";
 import { apartLines, detailsApart, type DetailApart } from "@/lib/details-apart";
@@ -494,11 +494,6 @@ function projectForOwnerSelect(): string {
 // (collaboratorDocuments), since it is one JSON array.
 function collaboratorSelect(): string {
   return VIEWER_SELECT_BASE + cols(projectNameGroup);
-}
-function collaboratorDocuments(
-  docs: ClientDocumentEntry[] | undefined,
-): ClientDocumentEntry[] {
-  return (docs ?? []).filter((d) => documentType(d.type)?.collaborator);
 }
 
 // Run a projected read; on a missing-column error from any group (or from a
@@ -3756,10 +3751,11 @@ export async function documentsOf(id: string): Promise<ClientDocumentEntry[]> {
     : docs;
 }
 
-// Change one entry: its label, or an invoice's due and paid dates. A null
-// clears that value.
+// Change one entry: its label, its kind, or an invoice's due and paid dates. A
+// null clears that value.
 export type ClientDocumentPatch = {
   label?: string;
+  type?: string;
   dueAt?: string | null;
   paidAt?: string | null;
 };

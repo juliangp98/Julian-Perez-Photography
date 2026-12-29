@@ -79,6 +79,7 @@ export const DOCUMENT_TYPES: DocumentTypeInfo[] = [
   { value: "gallery", label: "Gallery", addedBy: "owner", collaborator: false, advancesTo: "delivered", template: "gallery-delivery" },
   { value: "highlight-film", label: "Highlight film", addedBy: "owner", collaborator: false, advancesTo: "editing", template: "highlight-film", linkOnly: true },
   { value: "film", label: "Full film", addedBy: "owner", collaborator: false, advancesTo: "delivered", template: "film-delivery", linkOnly: true },
+  { value: "map", label: "Map or floor plan", addedBy: "both", collaborator: true },
   { value: "moodboard", label: "Moodboard", addedBy: "both", collaborator: true },
   { value: "other", label: "General", addedBy: "both", collaborator: true },
   { value: "questionnaire-pdf", label: "Questionnaire PDF", addedBy: "system", collaborator: false },
@@ -92,6 +93,12 @@ export const OWNER_DOCUMENT_TYPES = DOCUMENT_TYPES.filter((t) => t.addedBy !== "
   (a, b) => Number(OFFERED_FIRST.includes(b.value)) - Number(OFFERED_FIRST.includes(a.value)),
 );
 export const CLIENT_DOCUMENT_TYPES = DOCUMENT_TYPES.filter((t) => t.addedBy === "both");
+
+// The kinds Julian can change one for another on a project's Files tab: the
+// ones a client picks from, since a map is easily sent as something else. None
+// of them moves a project's status, and a second photographer sees them all, so
+// a change shows nobody more.
+export const CHANGEABLE_KINDS: readonly string[] = CLIENT_DOCUMENT_TYPES.map((t) => t.value);
 
 export function documentType(type?: string): DocumentTypeInfo | undefined {
   return DOCUMENT_TYPES.find((t) => t.value === type);

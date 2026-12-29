@@ -296,7 +296,7 @@ test.describe("the portal's pages", () => {
     await expect(details).toContainText("Keep your contact info current. I’ll see any changes you make here.");
     for (const field of [/^Project name/, "Phone", "Partner name", "Guest count"]) await expect(details.getByLabel(field)).toBeVisible();
     await expect(shareRow(page)).toContainText("Share anything useful: a venue floor plan, a timeline, an inspiration PDF.");
-    await expect(shareRow(page).getByLabel("Document type")).toBeVisible();
+    await expect(shareRow(page).getByLabel("What is it?")).toBeVisible();
     for (const name of DONE_BY_THEM.slice(0, 3)) await expect(page.getByRole("button", { name, exact: true }), name).toBeVisible();
     await expect(page.getByRole("button", { name: "Expand all" })).toBeVisible();
     const asks = main(page).getByRole("link", { name: /questionnaire/ });

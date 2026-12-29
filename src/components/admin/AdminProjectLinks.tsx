@@ -4,7 +4,8 @@
 // invoice, highlights, gallery and film links Julian adds, plus anything the
 // client uploaded. Adds a link or uploads a file (the shared UploadButton; a
 // film takes a link alone), removes one (deleting a file the site stored for
-// the project along with it), and marks an invoice paid. A stored file opens
+// the project along with it), changes the kind of one a client could have sent
+// (a map filed as General), and marks an invoice paid. A stored file opens
 // through the file route (fileHref), since the store is private. Every change
 // posts to /api/admin/update and refreshes the page, or shows why it didn't
 // work beside the button pressed, with what was typed still there; nothing
@@ -20,6 +21,8 @@ import type { StoredFileOutcome } from "@/lib/blob";
 import type { ClientDocumentEntry } from "@/lib/clients";
 import type { DeliveryKind } from "@/lib/deliveries";
 import {
+  CHANGEABLE_KINDS,
+  CLIENT_DOCUMENT_TYPES,
   OWNER_DOCUMENT_TYPES,
   documentType,
   documentTypeLabel,
@@ -30,6 +33,7 @@ import { fileHref, isProjectFile } from "@/lib/uploads";
 import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { errorMessage, postJson } from "@/lib/post-json";
 import ComposeLink from "@/components/admin/ComposeLink";
+import Select from "@/components/ui/fields/Select";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import DateField, { halfTyped } from "@/components/ui/fields/DateField";
@@ -256,6 +260,22 @@ export default function AdminProjectLinks({
                     </Button>
                   )}
                 </div>
+                {d.id && CHANGEABLE_KINDS.includes(d.type ?? "other") && (
+                  <Select
+                    density="compact"
+                    className="mt-1 print:hidden"
+                    aria-label={`What ${d.label} is`}
+                    value={d.type ?? "other"}
+                    disabled={busy === d.id}
+                    onChange={(e) => void post({ patchDocument: { id: d.id, type: e.target.value } }, d.id!, "Kind changed.")}
+                  >
+                    {CLIENT_DOCUMENT_TYPES.map((t) => (
+                      <option key={t.value} value={t.value}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </Select>
+                )}
                 {(template || (d.type === "invoice" && d.id)) && (
                   <div className="flex flex-wrap gap-x-5 gap-y-1">
                     {d.type === "invoice" && d.id && (

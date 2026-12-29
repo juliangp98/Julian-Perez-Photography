@@ -192,6 +192,11 @@ test("the words for what's missing and what comes next", () => {
   expect(deliverablesWord(["film", "gallery"])).toBe("photos and film");
 });
 
+test("a map or floor plan is a kind of its own: the client's to add as well as Julian's, and a second photographer sees it", () => {
+  expect(documentType("map")).toEqual({ value: "map", label: "Map or floor plan", addedBy: "both", collaborator: true });
+  for (const list of [OWNER_DOCUMENT_TYPES, CLIENT_DOCUMENT_TYPES]) expect(list.map((t) => t.value)).toContain("map");
+});
+
 test("the two film links: after Gallery in every list, Julian's to add, as links alone", () => {
   for (const list of [DOCUMENT_TYPES, OWNER_DOCUMENT_TYPES]) {
     const kinds = list.map((t) => t.value);
