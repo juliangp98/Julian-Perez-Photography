@@ -852,8 +852,18 @@ test("Content and Links stand at the page's own left edge, one readable column o
   expect((await at(main(page).locator("details").first())).width).toBeLessThanOrEqual(870);
   // The four tabs stand on one row, on a phone too.
   await page.setViewportSize(PHONE);
-  const tabs = await page.getByRole("navigation", { name: "Content" }).getByRole("link").all();
+  const row = page.getByRole("navigation", { name: "Content" });
+  const tabs = await row.getByRole("link").all();
   expect(new Set(await Promise.all(tabs.map(async (t) => Math.round((await at(t)).y)))).size).toBe(1);
+  // All of them show whole, with the last one open too. On a small phone the row
+  // scrolls, as far as the open one.
+  await page.goto("/admin/content?tab=copy");
+  expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  await page.setViewportSize({ width: 320, height: PHONE.height });
+  await page.reload();
+  const open = row.getByRole("link", { name: "Website copy" });
+  // A scroll stops at a whole pixel, and a word doesn't end at one.
+  await expect(open).toBeInViewport({ ratio: 0.99 });
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/admin/links");
