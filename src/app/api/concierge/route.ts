@@ -8,8 +8,10 @@ import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { isHoneypotTriggered } from "@/lib/request-guard";
 import { generateText, aiEnabled, aiModel } from "@/lib/ai/ai";
+import { callsByName } from "@/lib/ai/call-links";
 import { buildConciergeContext } from "@/lib/ai/concierge-kb";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
+import { callPlaces } from "@/lib/closing-places";
 import { getSiteSettings } from "@/lib/content";
 
 // A visitor's message is held to what the chat's box takes, and a longer one is
@@ -102,6 +104,6 @@ export const POST = defineRoute({
     });
 
     if (!reply) return { ok: true, reply: FALLBACK_REPLY, grounded: false };
-    return { ok: true, reply };
+    return { ok: true, reply: callsByName(reply, callPlaces(settings)) };
   },
 });
