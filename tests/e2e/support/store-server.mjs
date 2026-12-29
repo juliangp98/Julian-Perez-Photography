@@ -11,7 +11,8 @@
 // playwright.config.ts starts this before the app and stops it at the end. It
 // answers /__health only once the tables are there. The programs come from
 // STORE_BIN, a list of folders holding them, or from Docker when that's blank
-// (support/own-store.ts looks for both).
+// (support/own-store.ts looks for both). A spec can have it note what's asked of
+// it, and refuse one ask as a store in trouble would (support/asked.ts).
 
 import { spawn, spawnSync } from "node:child_process";
 import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
@@ -168,10 +169,42 @@ function say(res, status, body) {
   res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
 }
 
+// What was asked since the mark, as "GET bookings?select=id", in the order it
+// came; null while no spec is noting. And the ask to refuse: the `nth` of a table
+// or function from when it was set, or none.
+let asked = null;
+let refusal = null;
+
+// A spec's own requests of this server: /__mark starts the notes afresh,
+// /__asked gives them and stops, /__refuse?name=&nth= sets the refusal, and
+// /__refused says whether it happened and clears it.
+function steer(url, res) {
+  if (url.pathname === "/__mark") asked = [];
+  else if (url.pathname === "/__refuse") refusal = { name: url.searchParams.get("name"), left: Number(url.searchParams.get("nth")) };
+  else if (url.pathname === "/__asked") {
+    const notes = asked ?? [];
+    asked = null;
+    return say(res, 200, notes);
+  } else if (url.pathname === "/__refused") {
+    const happened = refusal?.left === 0;
+    refusal = null;
+    return say(res, 200, happened);
+  } else return say(res, 404, { message: "Only the store's tables are here." });
+  return say(res, 200, true);
+}
+
 const server = http.createServer((req, res) => {
   if (req.url === "/__health") return say(res, 200, { ok: true });
-  if (!req.url?.startsWith(`${PREFIX}/`)) return say(res, 404, { message: "Only the store's tables are here." });
+  const steers = req.url?.startsWith("/__");
+  if (!steers && !req.url?.startsWith(`${PREFIX}/`)) return say(res, 404, { message: "Only the store's tables are here." });
   if (req.headers.apikey !== STORE_KEY) return say(res, 401, { message: "Invalid API key" });
+  if (steers) return steer(new URL(req.url, `http://${HOST}`), res);
+  const ask = req.url.slice(PREFIX.length + 1);
+  asked?.push(`${req.method} ${ask}`);
+  // Not a status supabase-js asks again after by itself.
+  if (refusal?.left && ask.split("?")[0] === refusal.name && --refusal.left === 0) {
+    return say(res, 500, { code: "XX000", message: "Refused by the suite." });
+  }
   const onward = http.request(
     { agent, host: HOST, port: API_PORT, method: req.method, path: req.url.slice(PREFIX.length), headers: req.headers },
     (answer) => {
