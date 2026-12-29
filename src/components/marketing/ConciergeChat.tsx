@@ -305,14 +305,9 @@ function InlineLink({ href, children }: { href: string; children: React.ReactNod
       {children}
     </Link>
   ) : (
-    // break-all so a long bare URL wraps inside the bubble instead of
-    // overflowing its width.
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className={`${cls} break-all`}
-    >
+    // A bare address fills its line and breaks wherever that ends. Words, a
+    // call's name say, break between them.
+    <a href={href} target="_blank" rel="noopener noreferrer" className={children === href ? `${cls} break-all` : cls}>
       {children}
     </a>
   );

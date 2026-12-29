@@ -305,6 +305,23 @@ test("a film plays in the page unless it's a link", () => {
   expect(films.map(playsHere)).toEqual([true, true, false]);
 });
 
+test("the smaller still is drawn past its black bands in development as on the live site", async () => {
+  const drawn = await Promise.all(
+    (["development", "production"] as const).map(async (NODE_ENV) => {
+      const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", "tests/e2e/support/render-second-still.tsx"], {
+        timeout: 30_000,
+        env: { ...process.env, NODE_ENV },
+      });
+      return stdout;
+    }),
+  );
+  for (const html of drawn) {
+    expect(html).toContain("hqdefault");
+    expect(html).toContain('class="object-cover h-[136%]! top-[-18%]! bottom-auto!"');
+    expect(html).toContain("object-position:50% 20%");
+  }
+});
+
 test("on a tablet a featured film has a row to itself, and so has the last when no other is left to share one", async () => {
   const lead = film("lead", { featured: true });
   const galleries: Record<string, VideoEntry[]> = {

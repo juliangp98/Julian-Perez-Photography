@@ -9,14 +9,15 @@ import Image, { type ImageProps } from "next/image";
 
 // The smaller still is 4 by 3, with the picture across its middle and a black
 // band over and under it. Drawn this much taller than its box, and centered,
-// the bands fall outside, whatever the box's shape.
-const PAST_THE_BANDS = { height: "136%", top: "-18%", bottom: "auto" };
+// the bands fall outside, whatever the box's shape. Classes, over the style
+// `fill` writes: next/image throws in development when a height is in `style`.
+const PAST_THE_BANDS = "h-[136%]! top-[-18%]! bottom-auto!";
 
 export default function FilmStill({
   src,
   smaller,
   onMissing,
-  style,
+  className = "",
   alt,
   ...rest
 }: Omit<ImageProps, "src" | "fill" | "onError"> & {
@@ -35,7 +36,7 @@ export default function FilmStill({
       src={second || src}
       alt={alt}
       fill
-      style={second ? { ...style, ...PAST_THE_BANDS } : style}
+      className={second ? `${className} ${PAST_THE_BANDS}` : className}
       onError={() => {
         if (smaller && !second) setFailed(src);
         else onMissing?.();
