@@ -31,6 +31,9 @@ test("the Website copy tab counts the pages with no photos, above the drafter, a
     `${EMPTY.length} pages have no photos yet. Add some in Studio, or hide the page until you have them.`,
   );
 
+  // Studio is a press away under it, with no draft on screen.
+  await expect(page.getByRole("paragraph").filter({ hasText: "then publish it in Studio." }).getByRole("link", { name: "Studio" })).toHaveAttribute("href", "/studio");
+
   // Above the tools, and folded.
   const top = async (of: typeof fold) => (await of.boundingBox())!.y;
   expect(await top(fold)).toBeLessThan(await top(page.getByRole("heading", { name: "Journal posts and page copy" })));

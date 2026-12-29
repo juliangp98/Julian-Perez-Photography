@@ -325,7 +325,11 @@ async function WebsiteCopy() {
         note={
           <>
             Give it a topic for a new journal post, or pick a page to tighten or rewrite from what&rsquo;s live. Review
-            the draft, then publish it in Studio. Nothing goes live until you do it there.
+            the draft, then publish it in{" "}
+            <Link href="/studio" target="_blank" rel="noreferrer" className={textLink}>
+              Studio
+            </Link>
+            . Nothing goes live until you do it there.
           </>
         }
       >
