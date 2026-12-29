@@ -33,7 +33,7 @@ import { randomUUID } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
 import {
   PAGE_ROWS,
-  countBookingMembers,
+  bookingSizes,
   db,
   isClientsStoreConfigured,
   isRecordId,
@@ -496,17 +496,31 @@ export async function getBookingSessionsForEmail(
   email: string,
   surprises: SurpriseCheck = surprisesAmong,
 ): Promise<BookingSessionsForEmail> {
-  if (!booking) return { sessions: [], total: 0 };
+  const read = booking && (await listBookingSessionsForEmail([booking.id], email, surprises)).get(booking.id);
+  return read || { sessions: [], total: 0 };
+}
+
+// The same for several bookings, by id, in one read: each with its own sessions
+// and its own `total`.
+export async function listBookingSessionsForEmail(
+  bookingIds: readonly string[],
+  email: string,
+  surprises: SurpriseCheck,
+): Promise<Map<string, BookingSessionsForEmail>> {
   const e = normalizeEmail(email);
-  const [rows, total] = await Promise.all([ownedBookingRows(booking.id, e, surprises), countBookingMembers(booking.id)]);
-  const ordered = sessionOrder(rows);
-  const current = currentSession(ordered);
-  const sessions = ordered.map((row) => {
-    const { createdAt: _created, matchedBy, ...record } = row;
-    void _created;
-    return { ...record, viewer: { email: e, as: matchedBy } };
-  });
-  return { sessions, total, ...(current ? { currentId: current.id } : {}) };
+  const [rows, totals] = await Promise.all([ownedBookingRows(bookingIds, e, surprises), bookingSizes(bookingIds)]);
+  return new Map(
+    bookingIds.map((id) => {
+      const ordered = sessionOrder(rows.filter((row) => row.bundleId === id));
+      const current = currentSession(ordered);
+      const sessions = ordered.map((row) => {
+        const { createdAt: _created, matchedBy, ...record } = row;
+        void _created;
+        return { ...record, viewer: { email: e, as: matchedBy } };
+      });
+      return [id, { sessions, total: totals.get(id) ?? 0, ...(current ? { currentId: current.id } : {}) }];
+    }),
+  );
 }
 
 // ── Writes ──

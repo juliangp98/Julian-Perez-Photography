@@ -4383,9 +4383,24 @@ export async function listBookingMembers(bookingId: string): Promise<ClientRecor
   return (data as ClientRecordFull[] | null) ?? [];
 }
 
-// How many sessions hold this booking id, whoever owns them: what the
-// portal's booking page compares its owned sessions with. 0 before the bundle
-// columns exist.
+// How many sessions each of these booking ids has, whoever owns them, from one
+// read: what the portal compares a person's own sessions with. Read to the last
+// row (readAll), so a booking never seems smaller than it is. Empty before the
+// bundle columns exist.
+export async function bookingSizes(bookingIds: readonly string[]): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  const wanted = bookingIds.filter(isRecordId);
+  if (!isClientsStoreConfigured() || !wanted.length || !bundleGroup.present) return sizes;
+  const { data, error } = await readAll("id", (after) => {
+    const rows = db().from(TABLE).select("id, bundleId:bundle_id", { count: "exact" }).in("bundle_id", wanted);
+    return (after ? rows.gt("id", after) : rows).order("id").limit(PAGE_ROWS);
+  });
+  if (error) throw error;
+  for (const { bundleId } of rowsOf<{ bundleId: string }>(data)) sizes.set(bundleId, (sizes.get(bundleId) ?? 0) + 1);
+  return sizes;
+}
+
+// How many sessions hold this booking id. 0 before the bundle columns exist.
 export async function countBookingMembers(bookingId: string): Promise<number> {
   if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return 0;
   const { count, error } = await db()
@@ -4425,22 +4440,24 @@ export async function listSurpriseRows(
 // any page sees it).
 export type OwnedSessionRow = ClientRecordSafe & { createdAt?: string };
 
-// The sessions holding this booking id that a person owns, as the client or
+// The sessions holding these booking ids that a person owns, as the client or
 // the partner (ownedRows, each tagged with which), in the client's one-project
-// projection plus when each was made. Server only: the portal reads a
-// booking's sessions through getBookingSessionsForEmail, never these rows.
+// projection plus when each was made; each names its booking (`bundleId`).
+// Server only: the portal reads a booking's sessions through
+// listBookingSessionsForEmail, never these rows.
 export async function ownedBookingRows(
-  bookingId: string,
+  bookingIds: readonly string[],
   email: string,
   surprises: SurpriseCheck,
 ): Promise<Owned<OwnedSessionRow>[]> {
-  if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
+  const wanted = bookingIds.filter(isRecordId);
+  if (!isClientsStoreConfigured() || !wanted.length || !bundleGroup.present) return [];
   const e = normalizeEmail(email);
   return ownedRows<OwnedSessionRow>(
     (column) =>
       readWithOptionalColumns(
         () => projectForOwnerSelect() + ", createdAt:created_at",
-        (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId).eq(column, e),
+        (sel) => db().from(TABLE).select(sel).in("bundle_id", wanted).eq(column, e),
       ),
     { partner: surprises },
   );
