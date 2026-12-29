@@ -248,7 +248,7 @@ export default function AdminProjectLinks({
                       {d.type === "invoice" && <p className="text-sm">{invoiceState(d)}</p>}
                     </div>
                     {d.id && (
-                      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                      <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
                         {CHANGEABLE_KINDS.includes(d.type ?? "other") && (
                           <FileKind
                             label={d.label}

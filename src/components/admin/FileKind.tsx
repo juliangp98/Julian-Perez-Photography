@@ -32,7 +32,7 @@ export default function FileKind({
     setPicked(kind);
   }
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 print:hidden">
+    <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-1 print:hidden">
       <Select density="compact" aria-label={`What ${label} is`} value={picked} disabled={saving} onChange={(e) => setPicked(e.target.value)}>
         {CLIENT_DOCUMENT_TYPES.map((t) => (
           <option key={t.value} value={t.value}>
