@@ -241,7 +241,7 @@ export default async function ServiceCategoryPage({
         const introBlock = hasIntro ? (
           <div className="*:break-inside-avoid *:pb-5 text-lg leading-relaxed text-foreground/90">
             {s.intro!.map((p, i) => (
-              <p key={i}>{renderInline(p)}</p>
+              <p key={i}>{renderInline(p, services)}</p>
             ))}
           </div>
         ) : null;
@@ -275,7 +275,7 @@ export default async function ServiceCategoryPage({
         return <div className="mt-12">{reelBlock}</div>;
       })()}
 
-      <PlanningMore rows={guideRows(s, services)} note={olderNote(s)} className={firstGroupGap} />
+      <PlanningMore rows={guideRows(s, services)} note={olderNote(s)} services={services} className={firstGroupGap} />
 
       {groups.map((name, i) => (
         <div
@@ -308,7 +308,7 @@ export default async function ServiceCategoryPage({
 
       {/* Under the prices it's about. */}
       {s.pricingNote && (
-        <p className="mt-6 max-w-[44em] text-[15px] text-muted italic">{renderInline(s.pricingNote)}</p>
+        <p className="mt-6 max-w-[44em] text-[15px] text-muted italic">{renderInline(s.pricingNote, services)}</p>
       )}
 
       {(addOns.length > 0 || faqs.length > 0) && (

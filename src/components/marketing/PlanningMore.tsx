@@ -11,10 +11,13 @@ import type { GuideRow } from "@/lib/service-guides";
 export default function PlanningMore({
   rows,
   note,
+  services,
   className,
 }: {
   rows: GuideRow[];
   note?: string;
+  // Every service on the site, for the links typed into the note.
+  services: readonly { slug: string }[];
   className: string;
 }) {
   if (rows.length === 0 && !note) return null;
@@ -44,7 +47,7 @@ export default function PlanningMore({
           ))}
         </ul>
       ) : (
-        <p className="mt-5 max-w-[44em] border-t border-border pt-4 text-foreground/80">{renderInline(note!)}</p>
+        <p className="mt-5 max-w-[44em] border-t border-border pt-4 text-foreground/80">{renderInline(note!, services)}</p>
       )}
     </section>
   );

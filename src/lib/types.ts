@@ -181,8 +181,7 @@ export type VideoEntry = {
   source: VideoSource | null;
   // The film's picture: the poster uploaded in Studio, else a /public path to
   // a manually-exported thumbnail. For YouTube entries both can be omitted —
-  // the renderer falls back to
-  // https://i.ytimg.com/vi/<videoId>/maxresdefault.jpg.
+  // YouTube's own stills stand in (filmPicture and smallerStill, film-view.ts).
   thumbnail?: string;
   thumbnailWidth?: number;
   thumbnailHeight?: number;

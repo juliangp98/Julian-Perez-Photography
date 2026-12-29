@@ -303,3 +303,28 @@ test("a day picked in a questionnaire is still there after Next and Previous", a
   await page.getByRole("button", { name: "← Previous" }).click();
   await expect(dateBox(page, SESSION)).toHaveValue(picked);
 });
+
+test("the arrows to another month are as big as any button, and the longest month's name and the year stand clear of them, on a small phone and with large text", async ({ page }) => {
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Page.enable");
+  await page.setViewportSize({ width: 320, height: 664 });
+  for (const size of [16, 24, 32]) {
+    await browser.send("Page.setFontSizes", { fontSizes: { standard: size } });
+    await openQuiet(page);
+    await dateBox(page, EVENT).fill("09/09/2026");
+    const box = await openCalendar(calendarButton(page, EVENT));
+    await expect(box.getByRole("grid", { name: "September 2026" })).toBeVisible();
+    const at = async (of: Locator) => (await of.boundingBox())!;
+    const arrows = await Promise.all((await box.getByRole("button", { name: /Month$/ }).all()).map(at));
+    expect(arrows).toHaveLength(2);
+    for (const { width, height } of arrows) expect(Math.min(width, height), `an arrow at ${size}px text`).toBeGreaterThanOrEqual(44);
+    const left = Math.min(...arrows.map(({ x }) => x));
+    const [month, year, grid] = await Promise.all([box.getByRole("combobox").first(), box.getByRole("combobox").last(), box.getByRole("grid")].map(at));
+    for (const [name, shown] of Object.entries({ month, year })) {
+      expect(shown.x + shown.width, `the ${name} at ${size}px text`).toBeLessThanOrEqual(left + 0.5);
+      expect(shown.y + shown.height, `the ${name} at ${size}px text`).toBeLessThanOrEqual(grid.y + 0.5);
+    }
+    expect(year.x >= month.x + month.width || year.y >= month.y + month.height - 0.5, `the month and the year keep apart at ${size}px text`).toBe(true);
+    await expectFitsScreen(page);
+  }
+});

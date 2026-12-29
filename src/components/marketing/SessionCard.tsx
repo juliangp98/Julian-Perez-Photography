@@ -1,5 +1,6 @@
 import Image, { type ImageProps } from "next/image";
 import Link from "next/link";
+import FilmStill from "@/components/marketing/FilmStill";
 import { photoGrow } from "@/components/ui/photo-look";
 import type { CardPhoto } from "@/lib/session-cards";
 
@@ -52,6 +53,15 @@ export default function SessionCard({
   // Its place in the grid, and nothing else.
   className: string;
 }) {
+  const drawn = photo && {
+    sizes,
+    loading,
+    fetchPriority,
+    placeholder: photo.blurDataURL ? ("blur" as const) : ("empty" as const),
+    blurDataURL: photo.blurDataURL || undefined,
+    className: `object-cover ${photoGrow}`,
+    style: { objectPosition: photo.focus },
+  };
   return (
     <Link
       href={href}
@@ -60,19 +70,12 @@ export default function SessionCard({
       {photo && (
         // The ground shows while a photo is on its way, and if it never comes.
         <div className={`relative overflow-hidden bg-border/40 ${PHOTO[shape]}`}>
-          <Image
-            src={photo.src}
-            // The name under it says what it's of.
-            alt=""
-            fill
-            sizes={sizes}
-            loading={loading}
-            fetchPriority={fetchPriority}
-            placeholder={photo.blurDataURL ? "blur" : "empty"}
-            blurDataURL={photo.blurDataURL || undefined}
-            className={`object-cover ${photoGrow}`}
-            style={{ objectPosition: photo.focus }}
-          />
+          {/* The name under it says what it's of. */}
+          {photo.smaller ? (
+            <FilmStill src={photo.src} smaller={photo.smaller} alt="" {...drawn} />
+          ) : (
+            <Image src={photo.src} alt="" fill {...drawn} />
+          )}
         </div>
       )}
       {/* Beside a stack the photo takes all the height to spare. */}
