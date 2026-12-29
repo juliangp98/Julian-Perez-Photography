@@ -1013,23 +1013,6 @@ test.describe("with the test store", () => {
       expect(await richText(filled.body)).toContain("for all the details about your");
       expect(await richLinks(filled.body)).toEqual(links);
     });
-
-    test("an empty editor shows the placeholder, which goes once there's text", async ({ adminRequest, portalPage }) => {
-      const { box } = await portalBox(adminRequest, portalPage, "placeholder");
-      const empty = box.locator("p.is-editor-empty");
-      await expect(empty).toHaveAttribute("data-placeholder", "Write to Julian…");
-      // The site's rule draws it (the browser reports the words, or the
-      // attribute they come from).
-      expect(await empty.evaluate((p) => getComputedStyle(p, "::before").content)).toMatch(
-        /Write to Julian…|attr\(data-placeholder\)/,
-      );
-      await writeRich(box, "Hi");
-      await expect(box.locator("[data-placeholder]")).toHaveCount(0);
-      await expect(box.locator(".is-editor-empty")).toHaveCount(0);
-      // Emptied again, it shows again.
-      await writeRich(box, "");
-      await expect(empty).toHaveAttribute("data-placeholder", "Write to Julian…");
-    });
   });
 
   // ── Compose's Copy ──

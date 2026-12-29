@@ -319,6 +319,14 @@ test("Skip the photos leads past them, clear of the menu", async ({ page }) => {
   await expect(after).toBeInViewport();
   const menu = (await phoneMenu(page).header.boundingBox())!;
   expect((await after.boundingBox())!.y).toBeGreaterThanOrEqual(menu.y + menu.height);
+  // Pressed again from the top, with the address naming the place already.
+  await expect(page).toHaveURL(/#after-photos$/);
+  await main.getByRole("link", { name: "Skip the photos", exact: true }).focus();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(after).not.toBeInViewport();
+  await page.keyboard.press("Enter");
+  await expect(after).toBeInViewport();
+  await expect(after).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(main.getByRole("link", { name: "Start an inquiry", exact: true })).toBeFocused();
 });

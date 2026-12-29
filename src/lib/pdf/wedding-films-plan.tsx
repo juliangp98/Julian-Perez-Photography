@@ -2,65 +2,29 @@
 // questionnaire answers. Parallel to `wedding-day-plan.tsx`, scoped to
 // the questions a videographer actually needs at production time
 // (lead-role, ceremony audio setup, multi-cam ceremony length,
-// interview prep, music selections, drone permissions). Attached to
+// interview prep, drone permissions), after a page of what the couple
+// want it to feel like. Attached to
 // the questionnaire confirmation email and downloadable from the
 // success screen.
 
-import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Page } from "@react-pdf/renderer";
 import { formatClock } from "@/lib/field-format";
 import {
   a,
-  ACCENT,
   aList,
+  CheckItem,
   coupleNames,
+  Cover,
   Field,
-  FOREGROUND,
   PageFooter,
-  SectionHeader,
+  Paragraph,
+  RUNS_ON,
+  Section,
   styles,
+  WhatYouToldMe,
   type Answers,
 } from "./parts";
-
-const s = StyleSheet.create({
-  paragraph: {
-    fontSize: 10,
-    color: FOREGROUND,
-    lineHeight: 1.55,
-    marginBottom: 8,
-  },
-  checkItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginBottom: 4,
-  },
-  checkbox: {
-    width: 9,
-    height: 9,
-    borderWidth: 1,
-    borderColor: ACCENT,
-    marginRight: 8,
-  },
-  checkboxChecked: {
-    width: 9,
-    height: 9,
-    backgroundColor: ACCENT,
-    marginRight: 8,
-  },
-  checkLabel: {
-    fontSize: 10,
-    color: FOREGROUND,
-  },
-});
-
-function Paragraph({ label, value }: { label: string; value: string }) {
-  if (!value) return null;
-  return (
-    <View style={{ marginBottom: 12 }}>
-      <Text style={styles.label}>{label}</Text>
-      <Text style={[s.paragraph, { marginTop: 4 }]}>{value}</Text>
-    </View>
-  );
-}
+import { Text } from "./text";
 
 const AUDIO_OPTIONS = [
   "Officiant available for a lapel mic",
@@ -87,104 +51,99 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
     <Document>
       {/* Cover */}
       <Page size="LETTER" style={styles.coverPage}>
-        <Text style={styles.coverBrand}>Julian Perez Photography</Text>
-        <View style={styles.coverRule} />
-        <Text style={styles.coverTitle}>{coupleName || "Wedding Films Plan"}</Text>
-        {eventDate && <Text style={styles.coverMeta}>Wedding date: {eventDate}</Text>}
-        {venueName && <Text style={styles.coverMeta}>Venue: {venueName}</Text>}
-        {tier && <Text style={styles.coverMeta}>Coverage: {tier}</Text>}
-        <View style={{ marginTop: 32 }}>
-          <Text style={[styles.coverMeta, { fontSize: 10 }]}>
-            Wedding Films planning summary, generated from your questionnaire
-            answers. Bring this to the consult call so we can lock the lead-role
-            decision, audio plan, and ceremony coverage strategy.
-          </Text>
-        </View>
+        <Cover
+          title="Wedding Films Plan"
+          lines={[
+            coupleName,
+            eventDate && `Wedding date: ${eventDate}`,
+            venueName && `Venue: ${venueName}`,
+            tier && `Coverage: ${tier}`,
+          ]}
+          note="Wedding Films planning summary, generated from your questionnaire answers. Bring this to the consult call so we can lock the lead-role decision, audio plan, and ceremony coverage strategy."
+        />
       </Page>
+
+      <WhatYouToldMe
+        feel={[
+          ["Mood", a(answers, "vibe")],
+          ["Songs you love", a(answers, "musicLove")],
+          ["Songs to avoid", a(answers, "musicAvoid")],
+        ]}
+        matters={[["What the film should say", showInterviews ? a(answers, "filmMessage") : ""]]}
+      />
 
       {/* Body */}
       <Page size="LETTER" style={styles.page}>
-        <SectionHeader title="Coverage overview" />
-        <Field label="Couple" value={coupleName} />
-        <Field label="Wedding date" value={eventDate} />
-        <Field label="Venue" value={venueName} />
-        <Field label="Venue address" value={a(answers, "venueAddress")} />
-        <Field label="Tier" value={tier} />
-        <Field
-          label="Lead role"
-          value={a(answers, "leadRolePreference")}
-        />
-        <Field
-          label="Getting ready start"
-          value={formatClock(a(answers, "gettingReadyTime"))}
-        />
-        <Field
-          label="Ceremony start"
-          value={formatClock(a(answers, "ceremonyStartTime"))}
-        />
-        <Field
-          label="Reception end"
-          value={formatClock(a(answers, "receptionEnd"))}
-        />
+        <Section title="Coverage overview">
+          <Field label="Couple" value={coupleName} />
+          <Field label="Wedding date" value={eventDate} />
+          <Field label="Venue" value={venueName} />
+          <Field label="Venue address" value={a(answers, "venueAddress")} />
+          <Field label="Tier" value={tier} />
+          <Field
+            label="Lead role"
+            value={a(answers, "leadRolePreference")}
+          />
+          <Field
+            label="Getting ready start"
+            value={formatClock(a(answers, "gettingReadyTime"))}
+          />
+          <Field
+            label="Ceremony start"
+            value={formatClock(a(answers, "ceremonyStartTime"))}
+          />
+          <Field
+            label="Reception end"
+            value={formatClock(a(answers, "receptionEnd"))}
+          />
+        </Section>
 
-        <SectionHeader title="Ceremony" />
-        <Field label="Ceremony type" value={a(answers, "ceremonyType")} />
-        <Field
-          label="Expected length"
-          value={a(answers, "expectedCeremonyLength")}
-        />
-        <Paragraph
-          label="Cultural / multilingual elements"
-          value={a(answers, "culturalElements")}
-        />
+        <Section title="Ceremony">
+          <Field label="Ceremony type" value={a(answers, "ceremonyType")} />
+          <Field
+            label="Expected length"
+            value={a(answers, "expectedCeremonyLength")}
+          />
+          <Paragraph
+            label="Cultural / multilingual elements"
+            value={a(answers, "culturalElements")}
+          />
+        </Section>
 
-        <SectionHeader title="Audio setup" />
-        <View style={{ marginBottom: 12 }}>
+        <Section title="Audio setup">
           {AUDIO_OPTIONS.map((opt) => (
-            <View key={opt} style={s.checkItem}>
-              <View
-                style={
-                  audioFlags.includes(opt) ? s.checkboxChecked : s.checkbox
-                }
-              />
-              <Text style={s.checkLabel}>{opt}</Text>
-            </View>
+            <CheckItem key={opt} label={opt} checked={audioFlags.includes(opt)} />
           ))}
-        </View>
-        <Paragraph
-          label="Notes on venue audio"
-          value={a(answers, "audioNotes")}
-        />
+          <Paragraph
+            label="Notes on venue audio"
+            value={a(answers, "audioNotes")}
+          />
+        </Section>
 
         {showDrone && (
-          <>
-            <SectionHeader title="Drone footage" />
+          <Section title="Drone footage">
             <Field
               label="Venue allowance"
               value={a(answers, "droneAllowed")}
             />
-          </>
+          </Section>
         )}
 
-        <SectionHeader title="Reception structure" />
-        <Paragraph label="Speakers" value={a(answers, "speakers")} />
-        <Paragraph label="Dance order" value={a(answers, "danceOrder")} />
-        <Paragraph
-          label="Other special moments"
-          value={a(answers, "specialReceptionElements")}
-        />
+        <Section title="Reception structure">
+          <Paragraph label="Speakers" value={a(answers, "speakers")} />
+          <Paragraph label="Dance order" value={a(answers, "danceOrder")} />
+          <Paragraph
+            label="Other special moments"
+            value={a(answers, "specialReceptionElements")}
+          />
+        </Section>
 
         {showInterviews && (
-          <>
-            <SectionHeader title="Pre-wedding interview prep" />
+          <Section title="Pre-wedding interview prep">
             <Paragraph label="How you met" value={a(answers, "howWeMet")} />
             <Paragraph
               label="The proposal"
               value={a(answers, "proposalStory")}
-            />
-            <Paragraph
-              label="What you want said in the film"
-              value={a(answers, "filmMessage")}
             />
             <Paragraph
               label="Bridal-party interview wishlist"
@@ -194,46 +153,41 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
               label="Sit-down scheduling preferences"
               value={a(answers, "interviewSchedulingPreference")}
             />
-          </>
+          </Section>
         )}
 
-        <SectionHeader title="Music and tone" />
-        <Paragraph
-          label="Songs you'd love to hear"
-          value={a(answers, "musicLove")}
-        />
-        <Paragraph label="Songs to avoid" value={a(answers, "musicAvoid")} />
-        <Field label="Mood keywords" value={a(answers, "vibe")} />
+        <Section title="Sharing and delivery">
+          <Field label="Sharing intent" value={a(answers, "sharingIntent")} />
+          <Field
+            label="Raw footage"
+            value={a(answers, "rawFootageDelivery")}
+          />
+        </Section>
 
-        <SectionHeader title="Sharing and delivery" />
-        <Field label="Sharing intent" value={a(answers, "sharingIntent")} />
-        <Field
-          label="Raw footage"
-          value={a(answers, "rawFootageDelivery")}
-        />
-
-        <SectionHeader title="Vendor coordination" />
-        <Paragraph
-          label="Separate photographer (Solo bookings)"
-          value={a(answers, "separatePhotographer")}
-        />
-        <Paragraph
-          label="Planner / coordinator"
-          value={a(answers, "plannerInfo")}
-        />
-        <Paragraph
-          label="Venue day-of contact"
-          value={a(answers, "venueCoordinatorInfo")}
-        />
+        <Section title="Vendor coordination">
+          <Paragraph
+            label="Separate photographer (Solo bookings)"
+            value={a(answers, "separatePhotographer")}
+          />
+          <Paragraph
+            label="Planner / coordinator"
+            value={a(answers, "plannerInfo")}
+          />
+          <Paragraph
+            label="Venue day-of contact"
+            value={a(answers, "venueCoordinatorInfo")}
+          />
+        </Section>
 
         {a(answers, "anythingElse") && (
-          <>
-            <SectionHeader title="Anything else" />
-            <Text style={s.paragraph}>{a(answers, "anythingElse")}</Text>
-          </>
+          <Section title="Anything else">
+            <Text style={styles.value} {...RUNS_ON}>
+              {a(answers, "anythingElse")}
+            </Text>
+          </Section>
         )}
 
-        <PageFooter name="Julian Perez Photography · Wedding Films" pageLabel="Page 2" />
+        <PageFooter part="Wedding Films" />
       </Page>
     </Document>
   );

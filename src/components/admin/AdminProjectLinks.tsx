@@ -1,16 +1,18 @@
 "use client";
 
-// The owner's list of a project's links and files: the proposal, contract,
-// invoice, highlights, gallery and film links Julian adds, plus anything the
-// client uploaded. Adds a link or uploads a file (the shared UploadButton; a
+// The owner's list of a project's links and files, a row for each: the proposal,
+// contract, invoice, highlights, gallery and film links Julian adds, plus
+// anything the client uploaded, with what it is, who added it and when, and
+// where an invoice stands. Under it is the box that adds one. Adds a link or uploads a file (the shared UploadButton; a
 // film takes a link alone), removes one (deleting a file the site stored for
-// the project along with it), and marks an invoice paid. A stored file opens
+// the project along with it), changes the kind of one a client could have sent
+// (a map filed as General), and marks an invoice paid. A stored file opens
 // through the file route (fileHref), since the store is private. Every change
 // posts to /api/admin/update and refreshes the page, or shows why it didn't
 // work beside the button pressed, with what was typed still there; nothing
 // here emails the client. With no answer, or a failure partway, adding again
 // could list an entry twice, so that line says to look first (`once`). On a
-// session of a booking (`booking`), a line above the form leads to where the
+// session of a booking (`booking`), a line under the list leads to where the
 // whole booking's contract and payments go.
 
 import { useState } from "react";
@@ -20,6 +22,7 @@ import type { StoredFileOutcome } from "@/lib/blob";
 import type { ClientDocumentEntry } from "@/lib/clients";
 import type { DeliveryKind } from "@/lib/deliveries";
 import {
+  CHANGEABLE_KINDS,
   OWNER_DOCUMENT_TYPES,
   documentType,
   documentTypeLabel,
@@ -29,13 +32,17 @@ import {
 import { fileHref, isProjectFile } from "@/lib/uploads";
 import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { errorMessage, postJson } from "@/lib/post-json";
+import AreaPart from "@/components/area/AreaPart";
 import ComposeLink from "@/components/admin/ComposeLink";
+import FileKind from "@/components/admin/FileKind";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import Button, { buttonClass } from "@/components/ui/Button";
+import Panel from "@/components/ui/Panel";
 import UploadButton from "@/components/ui/UploadButton";
 import FormStatus, { lineCleared } from "@/components/ui/FormStatus";
+import { textLink } from "@/components/ui/tab-look";
 
 // The line after a removal that asked for the entry's file to go too, by what
 // happened to the file. A failed delete keeps "Removed." here, and a second
@@ -100,7 +107,9 @@ export default function AdminProjectLinks({
   // Why the last change didn't work, and where: "add" for the form, or an
   // entry id.
   const [error, setError] = useState<{ at: string; text: string } | null>(null);
-  const [done, setDone] = useState("");
+  // What the last change did, and whether it was one of the form's: an entry
+  // that's changed or gone says so under the list.
+  const [done, setDone] = useState<{ text: string; adding: boolean } | null>(null);
   // After a removal whose file couldn't be deleted: where to delete it by hand.
   const [fileError, setFileError] = useState("");
   // The kind chosen takes a link alone, so no upload is offered for it.
@@ -108,7 +117,7 @@ export default function AdminProjectLinks({
 
   function clearLines() {
     setError(null);
-    setDone("");
+    setDone(null);
     setFileError("");
   }
 
@@ -135,7 +144,7 @@ export default function AdminProjectLinks({
       return false;
     }
     const file = sent.json.file as StoredFileOutcome | undefined;
-    setDone((file && REMOVED_LINE[file]) || doneText);
+    setDone({ text: (file && REMOVED_LINE[file]) || doneText, adding });
     if (file === "failed" && fileUrl) {
       setFileError(
         `The file couldn't be deleted, so it's still in storage. Delete ${storedPath(fileUrl)} in Vercel Blob.`,
@@ -203,176 +212,183 @@ export default function AdminProjectLinks({
   }
 
   return (
-    <div>
-      {documents.length === 0 ? (
-        <p className="text-sm text-muted">
-          Nothing here yet. Add the contract, invoice, highlights, gallery or
-          film link below and the client finds it in their portal.
-        </p>
-      ) : (
-        <ul className="space-y-2">
-          {documents.map((d, i) => {
-            const template =
-              d.id && announceIds.includes(d.id)
-                ? documentType(d.type)?.template
-                : undefined;
-            return (
-              <li key={d.id ?? `${d.url}-${i}`} className="rounded-lg border border-border p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <a
-                      href={fileHref(projectId, d.url)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block truncate text-sm underline underline-offset-4 hover:text-accent"
-                    >
-                      {d.label}
-                    </a>
-                    <div className="text-xs text-muted">
-                      {[
-                        documentTypeLabel(d.type),
-                        uploaderLabel(d.uploadedBy),
-                        formatHumanDate(d.uploadedAt, {
-                          month: "short",
-                          timeZone: STUDIO_TIME_ZONE,
-                        }),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
+    <div className="space-y-9">
+      <div>
+        {documents.length === 0 ? (
+          <p className="text-muted">
+            Nothing here yet. Add the contract, invoice, highlights, gallery or
+            film link below and the client finds it in their portal.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border rounded-lg border border-border bg-white px-5">
+            {documents.map((d, i) => {
+              const template =
+                d.id && announceIds.includes(d.id)
+                  ? documentType(d.type)?.template
+                  : undefined;
+              return (
+                <li key={d.id ?? `${d.url}-${i}`} className="py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6">
+                    <div className="min-w-0 grow basis-64 wrap-anywhere">
+                      <a href={fileHref(projectId, d.url)} target="_blank" rel="noreferrer" className={textLink}>
+                        {d.label}
+                      </a>
+                      <p className="text-sm text-muted">
+                        {[
+                          documentTypeLabel(d.type),
+                          uploaderLabel(d.uploadedBy),
+                          formatHumanDate(d.uploadedAt, {
+                            month: "short",
+                            timeZone: STUDIO_TIME_ZONE,
+                          }),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                      {d.type === "invoice" && <p className="text-sm">{invoiceState(d)}</p>}
                     </div>
-                    {d.type === "invoice" && (
-                      <div className="text-xs text-muted">{invoiceState(d)}</div>
+                    {d.id && (
+                      <div className="flex max-w-full min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
+                        {CHANGEABLE_KINDS.includes(d.type ?? "other") && (
+                          <FileKind
+                            label={d.label}
+                            kind={d.type ?? "other"}
+                            saving={busy === d.id}
+                            save={(type) => post({ patchDocument: { id: d.id, type } }, d.id!, "Kind changed.")}
+                          />
+                        )}
+                        {d.type === "invoice" && (
+                          <Button
+                            variant="text"
+                            disabled={busy === d.id}
+                            onClick={() => togglePaid(d)}
+                          >
+                            {d.paidAt ? "Mark unpaid" : "Mark paid"}
+                          </Button>
+                        )}
+                        {template && (
+                          // The entry's id rides along, so this is its own
+                          // hand-off, apart from one on the same template.
+                          <ComposeLink
+                            href={`?compose=${template}&doc=${d.id}#compose`}
+                            className={buttonClass("text")}
+                          >
+                            Tell the client
+                          </ComposeLink>
+                        )}
+                        <Button
+                          variant="text"
+                          loading={busy === d.id}
+                          loadingLabel="Saving…"
+                          onClick={() => remove(d)}
+                        >
+                          Remove
+                        </Button>
+                      </div>
                     )}
                   </div>
-                  {d.id && (
-                    <Button
-                      variant="text"
-                      className="-my-2.5"
-                      loading={busy === d.id}
-                      loadingLabel="Saving…"
-                      onClick={() => remove(d)}
-                    >
-                      Remove
-                    </Button>
+                  {d.id && error?.at === d.id && (
+                    <FormStatus state="error" error={error.text} className="mt-1 block" />
                   )}
-                </div>
-                {(template || (d.type === "invoice" && d.id)) && (
-                  <div className="flex flex-wrap gap-x-5 gap-y-1">
-                    {d.type === "invoice" && d.id && (
-                      <Button
-                        variant="text"
-                        disabled={busy === d.id}
-                        onClick={() => togglePaid(d)}
-                      >
-                        {d.paidAt ? "Mark unpaid" : "Mark paid"}
-                      </Button>
-                    )}
-                    {template && (
-                      // The entry's id rides along, so this is its own
-                      // hand-off, apart from one on the same template.
-                      <ComposeLink
-                        href={`?compose=${template}&doc=${d.id}#compose`}
-                        className={buttonClass("text")}
-                      >
-                        Tell the client
-                      </ComposeLink>
-                    )}
-                  </div>
-                )}
-                {d.id && error?.at === d.id && (
-                  <FormStatus state="error" error={error.text} className="mt-2 block" />
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <div className="mt-4 space-y-3 border-t border-border pt-4 print:hidden">
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <FormStatus state={done && !done.adding ? "ok" : "idle"} ok={done?.text} className="mt-2.5 block" />
+        {done && fileError && <FormStatus state="error" error={fileError} className="mt-1.5 block" />}
         {booking && (
-          <p className="text-sm text-muted">
+          <p className="mt-3 text-[15px] text-muted print:hidden">
             {`A contract or payments for all of ${booking.label} go on the Details tab. `}
-            <Link
-              href={`/admin/projects/${projectId}?tab=details#booking-money`}
-              className="underline underline-offset-4 hover:text-accent"
-            >
+            <Link href={`/admin/projects/${projectId}?tab=details#booking-money`} className={textLink}>
               Open contract and payments
             </Link>
           </p>
         )}
-        <h3 className="text-base font-medium">Add a link or file</h3>
-        <SelectField
-          id="link-type"
-          label="Kind"
-          value={type}
-          onChange={setType}
-          options={OWNER_DOCUMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
-        />
-        <TextField
-          id="link-label"
-          label="Shown as (optional)"
-          value={label}
-          onChange={setLabel}
-          placeholder={`e.g. ${documentTypeLabel(type)}`}
-        />
-        <TextField
-          id="link-url"
-          label="Link"
-          type="url"
-          value={url}
-          onChange={setUrl}
-          placeholder="https://…"
-          help={
-            linkOnly
-              ? "Paste the video's YouTube address. Your client sees it in their portal as soon as it's added. The WeTransfer copy goes in the email, since its link stops working after a while."
-              : undefined
-          }
-        />
-        {type === "invoice" && (
-          <DateField id="link-due" label="Due (optional)" value={dueAt} onChange={setDueAt} />
-        )}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <Button
-            variant="main"
-            size="sm"
-            onClick={addLink}
-            disabled={!url.trim() || busy === "upload"}
-            loading={busy === "add"}
-            loadingLabel="Adding…"
-          >
-            Add link
-          </Button>
-          {/* An upload already under way keeps its button until it's done. */}
-          {(!linkOnly || busy === "upload") && (
-            <UploadButton
-              projectId={projectId}
-              variant="text"
-              disabled={busy !== null}
-              ready={() => !dueHalfTyped()}
-              onStart={() => {
-                setBusy("upload");
-                clearLines();
-              }}
-              onUploaded={async (file) => {
-                if (await post(entry(file.url, file.name), "upload", "Uploaded.")) reset();
-              }}
-              onError={(words) => {
-                setBusy(null);
-                setError({ at: "add", text: words });
-              }}
-            >
-              Upload a file instead
-            </UploadButton>
-          )}
-        </div>
-        <FormStatus
-          state={error?.at === "add" ? "error" : done ? "ok" : "idle"}
-          ok={done}
-          error={error?.text}
-          className="block"
-        />
-        {done && fileError && <FormStatus state="error" error={fileError} className="block" />}
-        <p className="text-xs text-muted">{movesLine(owes)}</p>
+      </div>
+
+      <div className="print:hidden">
+        <AreaPart title="Add a link or file">
+          <Panel size="roomy" className="space-y-5">
+            <div className="grid items-start gap-5 sm:grid-cols-2">
+              <SelectField
+                id="link-type"
+                label="Kind"
+                value={type}
+                onChange={setType}
+                options={OWNER_DOCUMENT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+              />
+              <TextField
+                id="link-label"
+                label="Shown as (optional)"
+                value={label}
+                onChange={setLabel}
+                placeholder={`e.g. ${documentTypeLabel(type)}`}
+              />
+              <div className={type === "invoice" ? "" : "sm:col-span-2"}>
+                <TextField
+                  id="link-url"
+                  label="Link"
+                  type="url"
+                  value={url}
+                  onChange={setUrl}
+                  placeholder="https://…"
+                  help={
+                    linkOnly
+                      ? "Paste the video's YouTube address. Your client sees it in their portal as soon as it's added. The WeTransfer copy goes in the email, since its link stops working after a while."
+                      : undefined
+                  }
+                />
+              </div>
+              {type === "invoice" && (
+                <DateField id="link-due" label="Due (optional)" value={dueAt} onChange={setDueAt} />
+              )}
+            </div>
+            <p className="text-[15px] text-muted">{movesLine(owes)}</p>
+            <div>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <Button
+                  variant="main"
+                  size="sm"
+                  onClick={addLink}
+                  disabled={!url.trim() || busy === "upload"}
+                  loading={busy === "add"}
+                  loadingLabel="Adding…"
+                >
+                  Add link
+                </Button>
+                {/* An upload already under way keeps its button until it's done. */}
+                {(!linkOnly || busy === "upload") && (
+                  <UploadButton
+                    projectId={projectId}
+                    variant="text"
+                    disabled={busy !== null}
+                    ready={() => !dueHalfTyped()}
+                    onStart={() => {
+                      setBusy("upload");
+                      clearLines();
+                    }}
+                    onUploaded={async (file) => {
+                      if (await post(entry(file.url, file.name), "upload", "Uploaded.")) reset();
+                    }}
+                    onError={(words) => {
+                      setBusy(null);
+                      setError({ at: "add", text: words });
+                    }}
+                  >
+                    Upload a file instead
+                  </UploadButton>
+                )}
+              </div>
+              <FormStatus
+                state={error?.at === "add" ? "error" : done?.adding ? "ok" : "idle"}
+                ok={done?.text}
+                error={error?.text}
+                className="mt-1.5 block"
+              />
+            </div>
+          </Panel>
+        </AreaPart>
       </div>
     </div>
   );

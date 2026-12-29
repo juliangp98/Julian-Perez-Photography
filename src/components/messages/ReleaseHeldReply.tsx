@@ -68,7 +68,7 @@ export default function ReleaseHeldReply({
         <FormStatus state={state} error={error} />
       </div>
       {notTo.map((address) => (
-        <p key={address} className="text-xs text-muted">
+        <p key={address} className="text-sm text-muted">
           Not to {address}: it isn&rsquo;t on the project now. Write to them in Compose.
         </p>
       ))}

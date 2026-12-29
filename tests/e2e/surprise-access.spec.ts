@@ -3,6 +3,7 @@ import { formKeyFor } from "./support/auth-secret";
 import { test, expect, hasTestStore, type FakeCall, type Fakes } from "./support/fixtures";
 import { uniqueFile } from "./support/blob";
 import { bookingMoney, newBooking, readBookingMoney } from "./support/bookings";
+import { partOf } from "./support/hub";
 import {
   ADMIN,
   bccOf,
@@ -123,7 +124,7 @@ test.describe("a surprise's partner in the portal", () => {
 
     const sam = await portalPage(p.sam);
     await sam.goto("/portal/dashboard");
-    await expect(sam.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+    await expect(sam.getByRole("heading", { name: "Your projects" })).toBeVisible();
     await expect(sam.locator(`a[href="/portal/projects/${own.id}"]`).first()).toBeVisible();
     await expect(sam.locator(`a[href="/portal/projects/${p.id}"]`)).toHaveCount(0);
     await expectNoneOf(sam, secrets);
@@ -284,7 +285,7 @@ test.describe("adding and inviting a partner on a surprise", () => {
     const p = await newProject(adminRequest, "Surprise refused card", { serviceType: "engagements-couples" });
     await patchProject(p.id, { package: "Surprise Proposal" });
     await adminPage.goto(`/admin/projects/${p.id}?tab=details`);
-    const card = adminPage.getByRole("heading", { name: "Who gets the emails" }).locator("..");
+    const card = partOf(adminPage, "Who gets the emails");
     await expect(card.getByText(SURPRISE_OVER, { exact: true })).toHaveCount(0);
     adminPage.on("dialog", (d) => d.accept());
     await card.getByLabel("Partner", { exact: true }).fill(stampedAddress("refused card partner"));
@@ -464,7 +465,7 @@ test.describe("a booking that would show a surprise to the person being proposed
     test.slow();
     const { averys, sams } = await bothWaysRound(adminRequest, "both ways red");
     await newBooking(adminRequest, [averys, sams], label("red"));
-    const card = adminPage.getByRole("heading", { name: "Who gets the emails" }).locator("..");
+    const card = partOf(adminPage, "Who gets the emails");
     const details = async (id: string) => {
       await adminPage.goto(`/admin/projects/${id}?tab=details`);
       await expect(card).toBeVisible();
@@ -524,7 +525,7 @@ test.describe("what is sent about a surprise", () => {
       adminPage.getByRole("combobox", { name: "Email template" }).locator("option", { hasText: "Surprise proposal plan" }),
     ).toHaveCount(1);
     await adminPage.goto(`/admin/projects/${p.id}?tab=details`);
-    const card = adminPage.getByRole("heading", { name: "Who gets the emails" }).locator("..");
+    const card = partOf(adminPage, "Who gets the emails");
     await expect(card.getByText(PARTNER_LEFT_OUT, { exact: true })).toBeVisible();
     await expect(card.getByText(/^Gets your emails from the site/)).toHaveCount(0);
     await expect(card.getByText(SURPRISE_OVER, { exact: true })).toHaveCount(1);

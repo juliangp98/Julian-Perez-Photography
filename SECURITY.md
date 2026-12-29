@@ -231,6 +231,50 @@ suspected of being exposed, and as part of a quarterly audit.
       question promises the answer isn't shared. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
       coverage, so the tier can sometimes be worked out from them.
+- [ ] The shoot plan (`/api/admin/shoot-plan`) puts the discovery call, the
+      prep brief and the couple's contact details on one PDF, so only
+      `ADMIN_EMAIL`'s sign-in gets one: a client, a partner, a second
+      photographer and someone signed out all get a 401. It's drawn on
+      request, answered with `no-store`, and never stored, emailed or listed.
+      The file's name and hidden fields name nobody, and a failure is
+      reported without the error's own words, which could quote an answer.
+      Without the call (`full: false`) it's the copy Julian hands a second
+      photographer. That one is built from an allow-list of its own: the
+      homes in `src/lib/shoot-plan.ts` not marked `his`, never a `booking` or
+      `confidential` field, and never the call, the brief, the package,
+      another session of the booking or a way to reach the couple. Mark a new
+      question's home `his` unless a second photographer needs it. A paper
+      copy outlives the access given on the project, so Julian decides who
+      has it. The couple's own two PDFs are made before he can read them, so
+      `renderPlanPdf` is given their answers and nothing else: never pass it
+      the project, the call or the plan summary.
+- [ ] The shoot plan's maps and pictures are the one place the server opens
+      a file a client sent. A request names a file only by its key in the
+      file links, and the key is looked up in that project's own list
+      (`src/lib/shoot-plan-files.ts`), so an address in a request is refused
+      and another project's key, a contract's or a held answer's opens
+      nothing. The copy to hand over looks in the list a second
+      photographer's own page goes by (`collaboratorDocuments` and
+      `shootAnswers`), names nobody as the sender, and leaves the pictures
+      from the questionnaire unticked. What a file is comes from its first
+      bytes: only a JPEG, PNG, WebP, GIF, HEIC or PDF is opened. Reading
+      stops at 15 MB, a picture over 60 megapixels is refused from its
+      header, files are opened one at a time, and none is started after 40
+      seconds. A picture is redrawn, so where it was taken never comes
+      with it. From another PDF come the page's drawing and the marks on it,
+      never a link, a script, an attached file, a form's button or what the
+      page carries for the program that made it (`src/lib/pdf/files.ts`);
+      what's inside that PDF's own pictures stays as it is. A PDF that asks
+      for a password isn't opened; one locked only against changes is, as
+      it is anywhere. One made to swell is left off before it fills the
+      server's memory: what it unpacks to, a drawing each time it's named
+      and the lists it keeps its objects in, comes under one ceiling of 100
+      MB, measured as it's unpacked (`src/lib/pdf/ceiling.ts`). The library
+      unpacks those lists itself, so that file stands in for two of its
+      readers: `shoot-plan-files.spec.ts` opens a PDF of each sort, and an
+      update of `@cantoo/pdf-lib` waits for it to pass. Nothing is kept, and
+      a failure is reported by the kind of file, never its name or address. Keep `sharp`, `@cantoo/pdf-lib` and `heic-decode` current:
+      they read what strangers can send through a form.
 - [ ] A project's add-ons (`client_records.add_ons`) carry prices, so they're
       read only by the owner and by the client's or partner's one-project
       read (`projectForOwnerSelect()`), never by the list (`safeSelect()`) or a
@@ -299,8 +343,8 @@ suspected of being exposed, and as part of a quarterly audit.
       people on it (`emailMoney`). Second photographers read no booking.
       Grouping a booking that holds money is refused on the route's own read
       (made only to check that) and again under the lock (`join_booking_as_client`, `leave_booking`).
-- [ ] A client or partner can file an upload only as a timeline, a moodboard
-      or a general file, and only an upload: `/api/portal/attach-document`
+- [ ] A client or partner can file an upload only as a timeline, a map or
+      floor plan, a moodboard or a general file, and only an upload: `/api/portal/attach-document`
       accepts only an address in the site's own Blob store under that
       project's own folder, `portal/<projectId>/`, with no query or
       fragment, on a project they own as its client or partner, and stores

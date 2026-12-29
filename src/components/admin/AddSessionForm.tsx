@@ -20,6 +20,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import { textLink } from "@/components/ui/tab-look";
 import DateField, { halfTyped } from "@/components/ui/fields/DateField";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
@@ -154,8 +155,8 @@ export default function AddSessionForm({
   }
 
   return (
-    <form onSubmit={submit} noValidate aria-labelledby="add-session-heading" className="space-y-4">
-      <h3 id="add-session-heading" className="font-serif text-lg">
+    <form onSubmit={submit} noValidate aria-labelledby="add-session-heading" className="@container space-y-4">
+      <h3 id="add-session-heading" className="font-serif text-xl leading-snug">
         Add a session
       </h3>
       {bookingName !== undefined && (
@@ -173,52 +174,54 @@ export default function AddSessionForm({
           required
         />
       )}
-      <SelectField
-        id="add-session-service"
-        label="Service"
-        value={service}
-        onChange={pickService}
-        placeholder="Select a service"
-        options={services.map((s) => ({ value: s.slug, label: s.title }))}
-        error={errors.service}
-        required
-      />
-      <SelectField
-        id="add-session-package"
-        label="Package"
-        value={pkg}
-        onChange={setPkg}
-        options={[
-          { value: NONE, label: "No package yet" },
-          ...packages.map((p) => ({ value: `${OWN}${p}`, label: p })),
-          ...included.map((p) => ({ value: `${INCLUDED}${p}`, label: `Included in ${p}` })),
-        ]}
-      />
-      <DateField
-        id="add-session-date"
-        label="Date"
-        value={date}
-        onChange={setDate}
-        help="Leave it empty until it's set."
-      />
-      <SelectField
-        id="add-session-status"
-        label="Starts at"
-        value={status}
-        onChange={(v) => {
-          setStatus(v);
-          setErrors((e) => ({ ...e, status: undefined }));
-        }}
-        placeholder="Select a status"
-        options={STARTS}
-        help={
-          covered
-            ? "The booking's contract covers it."
-            : "Nothing in this booking is confirmed yet, so pick where it starts."
-        }
-        error={errors.status}
-        required
-      />
+      <div className="grid items-start gap-4 @md:grid-cols-2">
+        <SelectField
+          id="add-session-service"
+          label="Service"
+          value={service}
+          onChange={pickService}
+          placeholder="Select a service"
+          options={services.map((s) => ({ value: s.slug, label: s.title }))}
+          error={errors.service}
+          required
+        />
+        <SelectField
+          id="add-session-package"
+          label="Package"
+          value={pkg}
+          onChange={setPkg}
+          options={[
+            { value: NONE, label: "No package yet" },
+            ...packages.map((p) => ({ value: `${OWN}${p}`, label: p })),
+            ...included.map((p) => ({ value: `${INCLUDED}${p}`, label: `Included in ${p}` })),
+          ]}
+        />
+        <DateField
+          id="add-session-date"
+          label="Date"
+          value={date}
+          onChange={setDate}
+          help="Leave it empty until it's set."
+        />
+        <SelectField
+          id="add-session-status"
+          label="Starts at"
+          value={status}
+          onChange={(v) => {
+            setStatus(v);
+            setErrors((e) => ({ ...e, status: undefined }));
+          }}
+          placeholder="Select a status"
+          options={STARTS}
+          help={
+            covered
+              ? "The booking's contract covers it."
+              : "Nothing in this booking is confirmed yet, so pick where it starts."
+          }
+          error={errors.status}
+          required
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" variant="main" size="sm" loading={busy} loadingLabel="Adding…">
           Add a session
@@ -227,7 +230,7 @@ export default function AddSessionForm({
         {state === "ok" && added && (
           <Link
             href={`/admin/projects/${added.id}`}
-            className="text-sm underline underline-offset-4 hover:text-accent"
+            className={textLink}
           >
             Open it
           </Link>

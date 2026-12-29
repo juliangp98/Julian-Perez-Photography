@@ -1,23 +1,23 @@
 // POST /api/admin/search: owner-only, read-only. The model turns a plain-English
 // query into a structured filter applied to the client list server-side; matches
-// carry the fields the board already shows, never the owner's notes. A name or
-// address fragment matches the client, the partner and the Cc list.
+// are the board's own lines (boardLine), never the owner's notes. The words it
+// takes from the question are found as the search box finds them
+// (matchesSearch).
 
 export const runtime = "nodejs";
 
-import { daysUntil, eventMonthYear, formatEventDate, studioToday } from "@/lib/field-format";
+import { daysUntil, eventMonthYear } from "@/lib/field-format";
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
-import { listClients } from "@/lib/clients";
+import { boardLine, matchesSearch, type BoardRecord } from "@/lib/board";
+import { readBoard } from "@/lib/board-store";
 import { isDelivered } from "@/lib/deliveries";
 import { generateText, aiEnabled, aiModel, extractJsonObject } from "@/lib/ai/ai";
-import { projectDisplayName } from "@/lib/project-name";
 import { projectLink } from "@/lib/project-links";
 import {
   CLIENT_STATUS_FLOW,
   CLIENT_STATUS_TERMINAL,
 } from "@/lib/client-status";
-import { statusTitle } from "@/lib/labels";
 import { services } from "@/lib/services-data";
 
 const schema = z.object({
@@ -44,7 +44,7 @@ const SYSTEM_PROMPT = [
   "Use only the fields the query implies; set the rest to null:",
   "- statuses: array of pipeline status slugs to include. Map phrases like 'not booked yet' / 'no contract yet' / 'still a lead' to the appropriate set of EARLIER pipeline statuses (everything before that milestone).",
   "- service: one service slug.",
-  "- text: a free-text name/email fragment to match on.",
+  "- text: the name, email, booking or place the query mentions, as words to match on.",
   "- eventMonth (1-12) and eventYear: for month/season mentions. Resolve relative terms using today's date; for a bare month already past this year, assume next year.",
   "- upcomingDays: for 'upcoming', 'this week', 'this month', 'soon'.",
   "- delivered (boolean): true for 'delivered' / 'everything handed over', false for 'not delivered yet' / 'still owed photos or a film'.",
@@ -56,21 +56,15 @@ const SYSTEM_PROMPT = [
 ].join("\n");
 
 function applySpec(
-  clients: Awaited<ReturnType<typeof listClients>>,
+  clients: BoardRecord[],
   spec: Spec,
 ) {
-  const text = spec.text?.trim().toLowerCase();
+  const text = spec.text?.trim();
   const statuses = spec.statuses?.length ? new Set(spec.statuses) : null;
   return clients.filter((r) => {
     if (statuses && !statuses.has(r.status ?? "")) return false;
     if (spec.service && r.serviceType !== spec.service) return false;
-    if (text) {
-      const hay = [r.clientName, r.email, r.partnerName, r.partnerEmail, ...(r.ccEmails ?? []), projectDisplayName(r)]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      if (!hay.includes(text)) return false;
-    }
+    if (text && !matchesSearch(r, text)) return false;
     if (spec.eventMonth != null || spec.eventYear != null) {
       const ep = eventMonthYear(r.eventDate);
       if (!ep) return false;
@@ -104,11 +98,10 @@ export const POST = defineRoute({
   run: async (data) => {
     if (!aiEnabled()) return { ok: true, searched: false, matches: [] };
 
-    const clients = await listClients();
+    const { records, todays, today } = await readBoard("admin/search");
     // Nothing to search: skip the provider entirely.
-    if (clients.length === 0) return { ok: true, searched: true, matches: [] };
+    if (records.length === 0) return { ok: true, searched: true, matches: [] };
 
-    const today = studioToday();
     const prompt = [
       `Today: ${today}.`,
       `Valid statuses (pipeline order): ${[...CLIENT_STATUS_FLOW, ...CLIENT_STATUS_TERMINAL].join(", ")}`,
@@ -128,15 +121,7 @@ export const POST = defineRoute({
       return apiError(502, "Couldn't read that search. Try rephrasing.");
     }
 
-    const matches = applySpec(clients, valid.data).map((r) => ({
-      id: r.id,
-      name: projectDisplayName(r),
-      clientName: r.clientName ?? null,
-      status: r.status ?? null,
-      statusTitle: statusTitle(r.status) || null,
-      serviceType: r.serviceType ?? null,
-      eventDate: formatEventDate(r.eventDate, { month: "short" }) || null,
-    }));
+    const matches = applySpec(records, valid.data).map((r) => boardLine(r, todays, today));
 
     return {
       ok: true,

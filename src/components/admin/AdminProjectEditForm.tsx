@@ -48,8 +48,10 @@ import BudgetField from "@/components/ui/fields/BudgetField";
 import AdminLocationsEditor, {
   type LocationEntry,
 } from "@/components/admin/AdminLocationsEditor";
+import { partTitle } from "@/components/area/AreaPage";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Panel from "@/components/ui/Panel";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import SharingOnline, { useSharing } from "@/components/admin/SharingOnline";
 import { eventDay } from "@/lib/field-format";
@@ -292,13 +294,12 @@ export default function AdminProjectEditForm({
     router.refresh();
   }
 
-  const legend = "font-serif text-xl";
   return (
-    <form onSubmit={submit} data-prints="" className="space-y-10">
+    <form onSubmit={submit} data-prints="" className="space-y-9">
       <fieldset>
-        <legend className={legend}>Shared with the client</legend>
-        <p className="mt-1 text-sm text-muted">The client sees these in their portal.</p>
-        <div className="mt-5 space-y-5">
+        <legend className={partTitle}>Shared with the client</legend>
+        <p className="mt-1 text-[15px] text-muted">The client sees these in their portal.</p>
+        <Panel size="roomy" className="mt-3.5 space-y-5">
           <div>
             <label htmlFor="a-project-name" className={labelClass}>
               Project name{" "}
@@ -407,7 +408,8 @@ export default function AdminProjectEditForm({
           </div>
 
           <AdminLocationsEditor locations={locations} onChange={setLocations} />
-          <div>
+          {/* Where the Overview's Edit lands: the editor itself comes after the page. */}
+          <div id="plan-summary" className="lands">
             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
               <label
                 id="a-plan-label"
@@ -439,20 +441,20 @@ export default function AdminProjectEditForm({
               focusRequest={planFocus}
             />
             {planStatus === "drafted" && (
-              <p className="mt-1 text-xs text-accent">
+              <p className="mt-1.5 text-[15px] font-medium text-accent-text">
                 AI draft. Review and edit before saving.
               </p>
             )}
           </div>
-        </div>
+        </Panel>
       </fieldset>
 
       <fieldset>
-        <legend className={legend}>Private</legend>
-        <p className="mt-1 text-sm text-muted">
+        <legend className={partTitle}>Private</legend>
+        <p className="mt-1 text-[15px] text-muted">
           Only you see these. Notes go in the activity log.
         </p>
-        <div className="mt-5 space-y-5">
+        <Panel size="roomy" className="mt-3.5 space-y-5">
           <div className="grid sm:grid-cols-2 gap-5">
             <BudgetField
               id="a-budget"
@@ -465,7 +467,7 @@ export default function AdminProjectEditForm({
             sharing={sharing}
             couple={hasPartner || !!v.partnerName.trim()}
           />
-        </div>
+        </Panel>
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

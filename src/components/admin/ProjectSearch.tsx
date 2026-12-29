@@ -1,30 +1,24 @@
 "use client";
 
-// The board's one search box. "Search" narrows the board to projects whose
-// name, email or service contains the words (the page reads ?q= and
+// The board's one search box. "Search" narrows the lists to projects with every
+// word on them (matchesSearch in src/lib/board.ts; the page reads ?q= and
 // ?service=). "Ask", when AI is set up, reads the words as a plain-English
 // question instead (/api/admin/search) and lists the projects that answer it,
-// with how it read the question, or says why it couldn't. The box follows the
-// address, so Clear, Back and Forward show the search the board is showing.
+// in the same lines, with how it read the question, or says why it couldn't.
+// The box follows the address, so Clear, Back and Forward show the search the
+// board is showing.
 
 import { useLayoutEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import ProjectLines from "@/components/admin/ProjectLines";
 import Select from "@/components/ui/fields/Select";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
 import { compactInputClass } from "@/components/ui/fields/Field";
+import type { BoardLine } from "@/lib/board";
 import { postJson } from "@/lib/post-json";
 
 const FAILED = "Couldn't search. Try again.";
-
-type Match = {
-  id: string;
-  name: string;
-  statusTitle: string | null;
-  serviceType: string | null;
-  eventDate: string | null;
-};
 
 export default function ProjectSearch({
   initialQuery,
@@ -47,7 +41,7 @@ export default function ProjectSearch({
   const [status, setStatus] = useState<"idle" | "asking" | "done" | "error">("idle");
   const [error, setError] = useState("");
   const [summary, setSummary] = useState("");
-  const [matches, setMatches] = useState<Match[] | null>(null);
+  const [matches, setMatches] = useState<BoardLine[] | null>(null);
   // Each Ask is numbered, so one answered after the search changed (a Search,
   // Clear, Back or Forward) is dropped.
   const askNumber = useRef(0);
@@ -89,7 +83,7 @@ export default function ProjectSearch({
       return;
     }
     setSummary(typeof sent.json.summary === "string" ? sent.json.summary : "");
-    setMatches((sent.json.matches ?? []) as Match[]);
+    setMatches((sent.json.matches ?? []) as BoardLine[]);
     setStatus("done");
   }
 
@@ -105,7 +99,7 @@ export default function ProjectSearch({
               : "Search a name, email or service"
           }
           aria-label="Search projects"
-          className={`flex-1 min-w-[16rem] ${compactInputClass}`}
+          className={`min-w-[min(16rem,100%)] flex-1 ${compactInputClass}`}
         />
         {services.length > 0 && (
           <Select
@@ -156,26 +150,14 @@ export default function ProjectSearch({
 
       {matches && (
         <div>
-          <p role="status" className="text-sm text-muted">
+          <p role="status" className="text-[15px] text-muted">
             {matches.length} project{matches.length === 1 ? "" : "s"}
             {summary ? ` · ${summary}` : ""}
           </p>
           {matches.length > 0 && (
-            <ul className="mt-2 divide-y divide-border">
-              {matches.map((m) => (
-                <li key={m.id} className="py-2">
-                  <Link
-                    href={`/admin/projects/${m.id}`}
-                    className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 hover:text-accent"
-                  >
-                    <span className="text-sm font-medium">{m.name}</span>
-                    <span className="text-xs text-muted">
-                      {[m.statusTitle, m.serviceType, m.eventDate].filter(Boolean).join(" · ")}
-                    </span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+            <div className="mt-3">
+              <ProjectLines lines={matches} />
+            </div>
           )}
         </div>
       )}

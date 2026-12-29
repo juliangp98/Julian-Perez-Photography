@@ -3,12 +3,15 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import * as Sentry from "@sentry/nextjs";
 import { getAdminSession } from "@/lib/auth-cookies";
-import AreaPage from "@/components/area/AreaPage";
+import AreaPage, { areaTitle, partTitle } from "@/components/area/AreaPage";
+import AreaPart from "@/components/area/AreaPart";
 import SubNav from "@/components/ui/SubNav";
 import { CONTENT_TABS } from "@/lib/admin-tabs";
 import Panel from "@/components/ui/Panel";
 import Badge from "@/components/ui/Badge";
-import { Detail } from "@/components/ui/RailCard";
+import { Fact, Facts } from "@/components/ui/Facts";
+import Fold, { Folds } from "@/components/ui/Fold";
+import { textLink } from "@/components/ui/tab-look";
 import GuidePicker from "@/components/admin/GuidePicker";
 import GuideView from "@/components/admin/GuideView";
 import ServiceCollections from "@/components/admin/ServiceCollections";
@@ -62,30 +65,34 @@ export default async function AdminContentPage({
   const tab: TabKey = CONTENT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? "";
 
   return (
-    <AreaPage narrow>
-      <h1 className="font-serif text-4xl">Content</h1>
-      <p className="mt-2 text-muted">
+    <AreaPage>
+      <h1 className={areaTitle}>Content</h1>
+      <p className="mt-2 max-w-[44em] text-muted">
         What you say to clients: the call guides, the emails and the collections. The guides and templates live in the
         site&rsquo;s code, so they&rsquo;re read-only here.
       </p>
 
-      <div className="mt-8">
+      <div className="mt-6.5 sm:mt-8.5">
         <SubNav
+          oneRow
           label="Content"
           items={CONTENT_TABS.map((t) => ({ label: t.label, href: t.key ? `${PAGE}?tab=${t.key}` : PAGE }))}
           activeHref={tab ? `${PAGE}?tab=${tab}` : PAGE}
         />
       </div>
 
-      {tab === "" && <CallGuides service={one(sp.service)} />}
-      {tab === "emails" && <Emails />}
-      {tab === "collections" && <Collections />}
-      {tab === "copy" && (
-        <>
-          <MissingPhotos />
-          <WebsiteCopy />
-        </>
-      )}
+      {/* One column each, narrow enough to read down. */}
+      <div className="mt-7 max-w-[54rem]">
+        {tab === "" && <CallGuides service={one(sp.service)} />}
+        {tab === "emails" && <Emails />}
+        {tab === "collections" && <Collections />}
+        {tab === "copy" && (
+          <div className="space-y-9">
+            <MissingPhotos />
+            <WebsiteCopy />
+          </div>
+        )}
+      </div>
     </AreaPage>
   );
 }
@@ -107,13 +114,13 @@ async function CallGuides({ service }: { service?: string }) {
     })),
   }));
   return (
-    <div className="mt-8 space-y-6">
-      <p className="text-sm text-muted">
+    <div className="space-y-5">
+      <p className="text-[15px] text-muted">
         Each guide reads as it does on a project&rsquo;s Call tab, where the date check and the service&rsquo;s
         collections sit above it.
       </p>
       <GuidePicker value={slug ?? ""} groups={groups} />
-      <p className="text-sm">
+      <p>
         {slug
           ? `${titleOf(slug, services)} projects use the ${guideFamily(slug).label.toLowerCase()} guide.`
           : "Projects with no service yet use the general guide."}
@@ -162,40 +169,35 @@ async function Voice() {
     return null;
   });
   if (!voice) {
-    return <p className="text-sm text-muted">Couldn&rsquo;t load what drafts learn from. Refresh to try again.</p>;
+    return <p className="text-muted">Couldn&rsquo;t load what drafts learn from. Refresh to try again.</p>;
   }
   return <VoiceExamples {...voice} />;
 }
 
 function Emails() {
   return (
-    <div className="mt-8 space-y-10">
+    <div className="space-y-9">
       <Voice />
-      <p className="text-sm text-muted">
+      <p className="text-[15px] leading-relaxed text-muted">
         {
           "Every email template, grouped by stage, as Compose starts it. Tokens like {{firstName}} fill in from the project, and the [brackets] are yours to finish before it sends. A line holding only {{questionnaireNudge}}, {{paymentInstructions}}, {{whatToWear}}, {{filmNext}} or {{holdLine}} is left out when there's nothing for it: the questionnaire once it's back, how to pay while no invoice is open, what to wear for a service with no outfit tips, the full film once it's out, the hold when their date was never held or they're booked. A paragraph that ends in {{proposalUrl}}, {{galleryReviewUrl}}, {{filmReviewUrl}} or {{questionnaireAsk}} is left out the same way: with no proposal link on the project, when another delivery is part of the project, before a booking's last one, or with no questionnaire to ask for. {{dateLine}} says whether their date is open, or gives you a [bracket] when it's taken or the site can't tell. To send one, open the project and use Compose on its Messages tab."
         }
       </p>
       {GROUPED_TEMPLATES.map((g, i) => (
-        <div key={`${i}-${g.stage}`}>
-          <h2 className="font-serif text-2xl">{statusTitle(g.stage)}</h2>
-          <div className="mt-4 space-y-3">
+        <AreaPart key={`${i}-${g.stage}`} title={statusTitle(g.stage)}>
+          <Folds>
             {g.items.map((t) => (
-              <Panel key={t.id}>
-                <details>
-                  <summary className="cursor-pointer">
-                    <span className="font-medium">{t.name}</span>
-                    <span className="mt-1 block text-xs text-muted">{templateEffectsLine(t)}</span>
-                  </summary>
-                  <div className="mt-4 space-y-3">
-                    <Detail label="Subject" value={t.subject} />
-                    <Detail label="Body" value={t.body} preLine />
-                  </div>
-                </details>
-              </Panel>
+              <Fold key={t.id} title={t.name} under={templateEffectsLine(t)}>
+                <Facts>
+                  <Fact label="Subject">{t.subject}</Fact>
+                  <Fact label="Body" lines>
+                    {t.body}
+                  </Fact>
+                </Facts>
+              </Fold>
             ))}
-          </div>
-        </div>
+          </Folds>
+        </AreaPart>
       ))}
     </div>
   );
@@ -210,66 +212,70 @@ async function Collections() {
   // Questions on a service's page that lead nowhere now, so it leaves them out.
   const leftOff = guidesToCheck(services);
   return (
-    <div className="mt-8 space-y-3">
-      <p className="text-sm text-muted">
+    <div className="space-y-6">
+      <p className="text-[15px] text-muted">
         Each service&rsquo;s collections as the site lists them, with the booking terms set in Studio. Hidden
         services come last.
       </p>
       {wrong.length > 0 && (
-        <section aria-labelledby="bundles-to-check" className="space-y-2 pb-3 text-sm">
-          <h2 id="bundles-to-check" className="font-serif text-2xl">
-            Bundles to check
-          </h2>
-          {wrong.map((line) => (
-            <p key={line} className="text-danger">
-              {line}
-            </p>
-          ))}
+        <section aria-labelledby="bundles-to-check">
+          <Panel tone="danger" className="space-y-1.5">
+            <h2 id="bundles-to-check" className={partTitle}>
+              Bundles to check
+            </h2>
+            {wrong.map((line) => (
+              <p key={line} className="text-danger">
+                {line}
+              </p>
+            ))}
+          </Panel>
         </section>
       )}
       {leftOff.length > 0 && (
-        <section aria-labelledby="questions-left-off" className="space-y-2 pb-3 text-sm">
-          <h2 id="questions-left-off" className="font-serif text-2xl">
-            Questions left off a page
-          </h2>
-          {leftOff.map((line) => (
-            <p key={line} className="text-danger">
-              {line}
+        <section aria-labelledby="questions-left-off">
+          <Panel tone="danger" className="space-y-1.5">
+            <h2 id="questions-left-off" className={partTitle}>
+              Questions left off a page
+            </h2>
+            {leftOff.map((line) => (
+              <p key={line} className="text-danger">
+                {line}
+              </p>
+            ))}
+            <p className="text-[15px] text-muted">
+              Each is under &ldquo;Planning something more?&rdquo; on that service in Studio. One that leads to a hidden
+              service comes back by itself when the service does. Otherwise pick another place for it, or take it out. If
+              that leaves the list empty, clear the old guiding note under it too, or its words show again.
             </p>
-          ))}
-          <p className="text-muted">
-            Each is under &ldquo;Planning something more?&rdquo; on that service in Studio. One that leads to a hidden
-            service comes back by itself when the service does. Otherwise pick another place for it, or take it out. If
-            that leaves the list empty, clear the old guiding note under it too, or its words show again.
-          </p>
+          </Panel>
         </section>
       )}
-      {ordered.map((s) => {
-        const count = s.packages?.length ?? 0;
-        return (
-          <Panel key={s.slug}>
-            <details>
-              <summary className="cursor-pointer">
-                <span className="font-medium">{s.title}</span>
-                {s.hidden && (
-                  <Badge tone="muted" className="ml-2">
-                    Hidden on the site
-                  </Badge>
-                )}
-                <span className="ml-2 text-sm text-muted">
+      <Folds>
+        {ordered.map((s) => {
+          const count = s.packages?.length ?? 0;
+          return (
+            <Fold
+              key={s.slug}
+              title={s.title}
+              note={
+                <>
+                  {s.hidden && (
+                    <Badge tone="muted" className="mr-3">
+                      Hidden on the site
+                    </Badge>
+                  )}
                   {count ? `${count} ${count === 1 ? "collection" : "collections"}` : "No collections yet"}
-                </span>
-              </summary>
-              <div className="mt-4">
-                <ServiceCollections
-                  service={s}
-                  bundles={bundles.offered.filter((b) => b.services.includes(s.slug)).map(bundleHubLine)}
-                />
-              </div>
-            </details>
-          </Panel>
-        );
-      })}
+                </>
+              }
+            >
+              <ServiceCollections
+                service={s}
+                bundles={bundles.offered.filter((b) => b.services.includes(s.slug)).map(bundleHubLine)}
+              />
+            </Fold>
+          );
+        })}
+      </Folds>
     </div>
   );
 }
@@ -282,10 +288,10 @@ async function MissingPhotos() {
 async function WebsiteCopy() {
   if (!aiEnabled()) {
     return (
-      <div className="mt-8 p-6 border border-dashed border-border rounded-lg text-sm text-muted">
+      <div className="rounded-lg border border-dashed border-rule p-6 text-muted">
         AI drafting isn&rsquo;t configured. Set <code>GROQ_API_KEY</code> to enable it (see the README). You can always
         edit content directly in{" "}
-        <Link href="/studio" className="underline underline-offset-4">
+        <Link href="/studio" className={textLink}>
           Studio
         </Link>
         .
@@ -313,24 +319,34 @@ async function WebsiteCopy() {
       images: p.images.map((img) => ({ src: img.src, alt: altOverrides[img.src] ?? img.alt })),
     }));
   return (
-    <div className="mt-8 space-y-14">
-      <div>
-        <h2 className="font-serif text-2xl">Journal posts and page copy</h2>
-        <p className="mt-1 mb-4 text-sm text-muted">
-          Give it a topic for a new journal post, or pick a page to tighten or rewrite from what&rsquo;s live. Review
-          the draft, then publish it in Studio. Nothing goes live until you do it there.
-        </p>
-        <CopyDrafter subjects={subjects} />
-      </div>
-      <div className="pt-8 border-t border-border">
-        <h2 className="font-serif text-2xl">Portfolio image alt text</h2>
-        <p className="mt-1 mb-4 text-sm text-muted">
-          Describe gallery photos for screen readers and search. It&rsquo;s the quick way to fill in alt text for a
-          batch you uploaded in Studio, for Studio and Lightroom galleries alike: generate, edit and save. Saved text
-          replaces the photo&rsquo;s own alt on the site and survives re-imports.
-        </p>
-        <AltDrafter galleries={galleries} />
-      </div>
-    </div>
+    <>
+      <AreaPart
+        title="Journal posts and page copy"
+        note={
+          <>
+            Give it a topic for a new journal post, or pick a page to tighten or rewrite from what&rsquo;s live. Review
+            the draft, then publish it in Studio. Nothing goes live until you do it there.
+          </>
+        }
+      >
+        <Panel size="roomy">
+          <CopyDrafter subjects={subjects} />
+        </Panel>
+      </AreaPart>
+      <AreaPart
+        title="Portfolio image alt text"
+        note={
+          <>
+            Describe gallery photos for screen readers and search. It&rsquo;s the quick way to fill in alt text for a
+            batch you uploaded in Studio, for Studio and Lightroom galleries alike: generate, edit and save. Saved text
+            replaces the photo&rsquo;s own alt on the site and survives re-imports.
+          </>
+        }
+      >
+        <Panel size="roomy">
+          <AltDrafter galleries={galleries} />
+        </Panel>
+      </AreaPart>
+    </>
   );
 }

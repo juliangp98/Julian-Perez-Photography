@@ -67,7 +67,7 @@ import { fileHref, isStoredFileLink } from "../../src/lib/uploads";
 //   refusals and what it writes, leaving and joining included;
 // - "Contract and payments" on the project page's booking panel: its forms,
 //   its lines, a form left open while something else changed, and what the
-//   Links & files and Details tabs say on a booking's session.
+//   Files and Details tabs say on a booking's session.
 // Every booking on the test store is the test's own.
 
 // ── Amounts ──
@@ -1762,7 +1762,7 @@ test.describe("the panel's contract and payments", () => {
     expect((await readProject(b.engagement.id, "bundle_id")).bundle_id).toBe(b.id);
   });
 
-  test("Links & files on a booking's session leads to the panel, and an invoice moved up since the tab opened can't be marked paid or removed there", async ({
+  test("Files on a booking's session leads to the panel, and an invoice moved up since the tab opened can't be marked paid or removed there", async ({
     adminRequest,
     adminPage: page,
   }) => {

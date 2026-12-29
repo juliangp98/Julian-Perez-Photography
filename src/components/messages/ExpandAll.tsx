@@ -46,7 +46,7 @@ export default function ExpandAll({ list }: { list: string }) {
   if (state === "few") return null;
   const open = state !== "all";
   return (
-    <div className="mb-3 flex justify-end">
+    <div className="flex justify-end">
       <Button
         variant="text"
         aria-controls={list}

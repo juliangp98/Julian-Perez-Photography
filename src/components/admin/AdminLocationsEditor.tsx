@@ -2,7 +2,6 @@
 
 import TextField from "@/components/ui/fields/TextField";
 import LocationField from "@/components/ui/fields/LocationField";
-import { labelClass } from "@/components/ui/fields/Field";
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
 
@@ -24,14 +23,14 @@ export default function AdminLocationsEditor({
 
   return (
     <div>
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span className={labelClass}>Locations</span>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-5 gap-y-1">
+        <span className="font-medium">Locations</span>
         <Button variant="main" size="sm" onClick={() => onChange([...locations, {}])}>
           + Add location
         </Button>
       </div>
       {locations.length === 0 ? (
-        <p className="text-sm text-muted">
+        <p className="text-[15px] text-muted">
           No locations yet. Add a venue or address.
         </p>
       ) : (

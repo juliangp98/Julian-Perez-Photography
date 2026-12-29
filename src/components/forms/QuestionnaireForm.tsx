@@ -46,6 +46,7 @@ import Panel from "@/components/ui/Panel";
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
 import { halfTyped } from "@/components/ui/fields/DateField";
+import { releaseLater, saveFile } from "@/components/ui/save-file";
 import { REPLY_WITHIN } from "@/lib/site-settings-data";
 
 // Three of the four Square call URLs (post-questionnaire wrap-up needs
@@ -86,12 +87,6 @@ function siblingKeysOf(value: unknown): SiblingKeys {
   }
   return keys;
 }
-
-// How long a PDF's address lasts once it's done with, so the tab or the
-// download that was given it has time to read it.
-const PDF_KEPT_MS = 60_000;
-
-const releaseLater = (url: string) => setTimeout(() => URL.revokeObjectURL(url), PDF_KEPT_MS);
 
 // The entries a draft is kept as in the browser, under one scope: the
 // answers, the values the form was prefilled with, when the visitor last
@@ -635,11 +630,7 @@ export default function QuestionnaireForm({
     });
     setPdfDownloading(false);
     if (!made.ok) return setPdfErrorMsg(made.error);
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(made.file);
-    link.download = pdfPlan.filename;
-    link.click();
-    releaseLater(link.href);
+    saveFile(made.file, pdfPlan.filename);
   }
 
   if (status === "success") {

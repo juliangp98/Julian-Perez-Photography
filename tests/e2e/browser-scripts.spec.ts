@@ -85,7 +85,7 @@ test.describe("the portal", () => {
 
     const page = await portalPage(email);
     await page.goto("/portal/dashboard");
-    await expect(page.getByRole("heading", { level: 2, name: "Group your projects" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Group your projects" })).toBeVisible();
     await expectNoTemplates(page, "Group your projects");
 
     // Both pages hold the message box.

@@ -935,6 +935,7 @@ const weddingQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload inspiration photos (optional)",
           type: "file",
+          prints: "pictures",
           help: "Mood-board images, Pinterest saves you've downloaded, or references for the vibe, outfits, or specific shots you love. Images and PDFs, up to 10 files.",
         },
         {
@@ -1119,6 +1120,7 @@ const culturalMilestonesQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload reference photos for cultural details or outfits (optional)",
           type: "file",
+          prints: "pictures",
           help: "Traditional dress details, family heirlooms, specific poses or shots you want to capture. Images and PDFs, up to 10 files.",
         },
         {
@@ -1761,6 +1763,7 @@ const maternityQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload wardrobe or pose inspiration (optional)",
           type: "file",
+          prints: "pictures",
           help: "Mood-board images, wardrobe shots, or specific poses you've been saving. Images and PDFs, up to 10 files.",
         },
         {
@@ -1863,6 +1866,7 @@ const newbornQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload heirloom items or reference photos (optional)",
           type: "file",
+          prints: "pictures",
           help: "Family heirlooms (blankets, outfits), nursery details, or reference photos of the look you'd like to capture. Images and PDFs, up to 10 files.",
         },
         {
@@ -1998,6 +2002,7 @@ const portraitureQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload mood-board or wardrobe photos (optional)",
           type: "file",
+          prints: "pictures",
           help: "Mood-board images, wardrobe shots, or reference portraits you've been saving. Images and PDFs, up to 10 files.",
         },
         {
@@ -2585,6 +2590,7 @@ const engagementsCouplesQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload inspiration photos (optional)",
           type: "file",
+          prints: "pictures",
           help: "Mood-board images, outfit shots, or specific poses you've been saving. Images and PDFs, up to 10 files.",
         },
         {
@@ -2753,6 +2759,7 @@ const familyPortraitsQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload outfit inspiration (optional)",
           type: "file",
+          prints: "pictures",
           showIf: { id: "package", equals: "Premium" },
           help: "Outfit photos, color palettes, or family-portrait references you love. Images and PDFs, up to 10 files.",
         },
@@ -2911,6 +2918,7 @@ const brandCommercialQuestionnaire: Questionnaire = {
           id: "inspirationFiles",
           label: "Upload brand references, logos, or product shots (optional)",
           type: "file",
+          prints: "pictures",
           help: "Logo files, existing brand imagery, competitor references, mood boards, or product shots I should study before the shoot. Images and PDFs, up to 10 files.",
         },
       ],

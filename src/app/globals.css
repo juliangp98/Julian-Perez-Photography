@@ -274,17 +274,6 @@ a[aria-current] > .nav-link::after {
   --yarl__color_button: rgba(255, 255, 255, 0.8);
 }
 
-/* The writing field's placeholder (RichTextField). The editor marks an empty
-   text's first paragraph and carries the words in data-placeholder. Left
-   unprefixed, so no page's stylesheet names the editor's own class. */
-p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  color: var(--muted);
-  float: left;
-  height: 0;
-  pointer-events: none;
-}
-
 /* With the chat open on a phone, a field scrolled to (a form's first error, the
    next box) stops between the header and the panel, never behind either. */
 @media (max-width: 639px) {

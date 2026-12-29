@@ -246,7 +246,7 @@ test("signing in from a project's Links tab lands back on it", async ({ adminReq
   await page.goto(await magicLinkFor(ADMIN_EMAIL));
   await expect(page).toHaveURL(path);
   await expect(page.getByRole("navigation", { name: "Project" }).locator('[aria-current="page"]')).toHaveText(
-    "Links & files",
+    "Files",
   );
 });
 

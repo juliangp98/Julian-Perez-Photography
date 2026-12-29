@@ -167,7 +167,7 @@ test.describe("on a phone", () => {
       if (/dashboard|projects/.test(path)) {
         // A press before the page runs its scripts does nothing.
         await expect(async () => {
-          await page.getByRole("button", { name: /^\+ (Start a new|New) project$/ }).click({ timeout: 1_000 });
+          await page.getByRole("button", { name: /^(Start a new|New) project$/ }).click({ timeout: 1_000 });
           await expect(page.getByRole("main").locator("form select")).toBeVisible({ timeout: 1_000 });
         }).toPass({ timeout: 15_000 });
       }

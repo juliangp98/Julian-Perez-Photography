@@ -207,7 +207,7 @@ test("portal: the owner's invite signs the partner straight in to the couple's p
   await expect(page.getByRole("heading", { level: 1 })).toContainText(p.name);
   // The client's view of the project, with the partner's own details form.
   await expect(page.getByRole("region", { name: "Your next step" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Update the project’s details" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Update the project’s details" })).toBeVisible();
   await expect(page.getByText("Shared with you")).toHaveCount(0);
 });
 

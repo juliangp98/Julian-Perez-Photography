@@ -37,7 +37,7 @@ export function newestPlan<D extends Listed>(documents: readonly D[]): D | undef
 }
 
 // A project's links and files with only the newest of its plan PDFs, as the
-// portal lists them. The earlier ones stay on the project's Links & files
+// portal lists them. The earlier ones stay on the project's Files
 // tab, and their links still open.
 export function withNewestPlan<D extends Listed>(documents: readonly D[]): D[] {
   const newest = newestPlan(documents);

@@ -73,7 +73,7 @@ import { hadPartner, pgTextArray, rankOwned } from "@/lib/project-people";
 import { plainAddress } from "@/lib/email/inbound";
 import { clientFirst } from "@/lib/email/thread-mail";
 import { planPdfFor } from "@/lib/plan-pdfs";
-import { answersWithin, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
+import { answersWithin, collaboratorDocuments, heldPdfName, sameAnswers, snapshotAnswers } from "@/lib/project-files";
 import { projectDisplayName, sessionName, sessionNames, type NameableRecord } from "@/lib/project-name";
 import { isBooked } from "@/lib/project-state";
 import { apartLines, detailsApart, type DetailApart } from "@/lib/details-apart";
@@ -350,7 +350,8 @@ const peopleGroup: ColumnGroup = {
 };
 const CC_SELECT = ", ccEmails:cc_emails";
 // The email to julian@ a project was started from: read for one project's
-// page only, where it names the founding row (projectPeople's foundingKey).
+// page and a booking's sessions, where it names the founding row
+// (projectPeople's foundingKey).
 const sourceMailGroup: ColumnGroup = {
   present: true,
   select: ", sourceMailId:source_mail_id",
@@ -494,11 +495,6 @@ function projectForOwnerSelect(): string {
 // (collaboratorDocuments), since it is one JSON array.
 function collaboratorSelect(): string {
   return VIEWER_SELECT_BASE + cols(projectNameGroup);
-}
-function collaboratorDocuments(
-  docs: ClientDocumentEntry[] | undefined,
-): ClientDocumentEntry[] {
-  return (docs ?? []).filter((d) => documentType(d.type)?.collaborator);
 }
 
 // Run a projected read; on a missing-column error from any group (or from a
@@ -3756,10 +3752,11 @@ export async function documentsOf(id: string): Promise<ClientDocumentEntry[]> {
     : docs;
 }
 
-// Change one entry: its label, or an invoice's due and paid dates. A null
-// clears that value.
+// Change one entry: its label, its kind, or an invoice's due and paid dates. A
+// null clears that value.
 export type ClientDocumentPatch = {
   label?: string;
+  type?: string;
   dueAt?: string | null;
   paidAt?: string | null;
 };
@@ -4069,7 +4066,7 @@ export type ClientRecordFull = ClientRecordSafe & {
   // Notes from calls with the client (getClientFull only).
   calls?: ProjectCalls;
   // The email to julian@ the project was started from, as its hash
-  // (getClientFull only; absent before the column exists).
+  // (getClientFull and listBookingMembers; absent before the column exists).
   sourceMailId?: string;
   source?: string;
   questionnaireSnapshot?: string;
@@ -4077,6 +4074,9 @@ export type ClientRecordFull = ClientRecordSafe & {
   referral?: string;
   statusHistory?: ClientStatusEntry[];
   collaborators?: CollaboratorEntry[];
+  // Every second photographer's address, the ones only the address list holds
+  // included (listBookingMembers only).
+  collaboratorEmails?: string[];
   // The addresses copied on the project's mail (normalized, at most CC_MAX).
   // Admin and thread only; absent before the people columns exist.
   ccEmails?: string[];
@@ -4369,23 +4369,45 @@ export async function addNote(id: string, note: string): Promise<boolean> {
 
 // Every row holding this `bundle_id`, in the owner's full projection with
 // what a booking reads of every session: when its questionnaire came in (the
-// thread's events) and its call notes (the thread summary). In no particular
+// thread's events), its call notes (the thread summary), and what else its
+// people are read from on the thread (projectPeople: the email it was started
+// from, and every second photographer's address). In no particular
 // order: a booking's sessions (the store puts them in session
 // order), or, for an id no booking names, the rows older code grouped under
 // it (the booking panel names them). Empty before the bundle columns exist.
 export async function listBookingMembers(bookingId: string): Promise<ClientRecordFull[]> {
   if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
   const { data, error } = await readWithOptionalColumns(
-    () => fullSelect() + cols(callsGroup) + cols(questionnaireAtGroup),
+    () =>
+      fullSelect() +
+      cols(callsGroup) +
+      cols(questionnaireAtGroup) +
+      cols(sourceMailGroup) +
+      (collaboratorGroup.present ? ", collaboratorEmails:collaborator_emails" : ""),
     (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId),
   );
   if (error) throw error;
   return (data as ClientRecordFull[] | null) ?? [];
 }
 
-// How many sessions hold this booking id, whoever owns them: what the
-// portal's booking page compares its owned sessions with. 0 before the bundle
-// columns exist.
+// How many sessions each of these booking ids has, whoever owns them, from one
+// read: what the portal compares a person's own sessions with. Read to the last
+// row (readAll), so a booking never seems smaller than it is. Empty before the
+// bundle columns exist.
+export async function bookingSizes(bookingIds: readonly string[]): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  const wanted = bookingIds.filter(isRecordId);
+  if (!isClientsStoreConfigured() || !wanted.length || !bundleGroup.present) return sizes;
+  const { data, error } = await readAll("id", (after) => {
+    const rows = db().from(TABLE).select("id, bundleId:bundle_id", { count: "exact" }).in("bundle_id", wanted);
+    return (after ? rows.gt("id", after) : rows).order("id").limit(PAGE_ROWS);
+  });
+  if (error) throw error;
+  for (const { bundleId } of rowsOf<{ bundleId: string }>(data)) sizes.set(bundleId, (sizes.get(bundleId) ?? 0) + 1);
+  return sizes;
+}
+
+// How many sessions hold this booking id. 0 before the bundle columns exist.
 export async function countBookingMembers(bookingId: string): Promise<number> {
   if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return 0;
   const { count, error } = await db()
@@ -4425,22 +4447,24 @@ export async function listSurpriseRows(
 // any page sees it).
 export type OwnedSessionRow = ClientRecordSafe & { createdAt?: string };
 
-// The sessions holding this booking id that a person owns, as the client or
+// The sessions holding these booking ids that a person owns, as the client or
 // the partner (ownedRows, each tagged with which), in the client's one-project
-// projection plus when each was made. Server only: the portal reads a
-// booking's sessions through getBookingSessionsForEmail, never these rows.
+// projection plus when each was made; each names its booking (`bundleId`).
+// Server only: the portal reads a booking's sessions through
+// listBookingSessionsForEmail, never these rows.
 export async function ownedBookingRows(
-  bookingId: string,
+  bookingIds: readonly string[],
   email: string,
   surprises: SurpriseCheck,
 ): Promise<Owned<OwnedSessionRow>[]> {
-  if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
+  const wanted = bookingIds.filter(isRecordId);
+  if (!isClientsStoreConfigured() || !wanted.length || !bundleGroup.present) return [];
   const e = normalizeEmail(email);
   return ownedRows<OwnedSessionRow>(
     (column) =>
       readWithOptionalColumns(
         () => projectForOwnerSelect() + ", createdAt:created_at",
-        (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId).eq(column, e),
+        (sel) => db().from(TABLE).select(sel).in("bundle_id", wanted).eq(column, e),
       ),
     { partner: surprises },
   );

@@ -2722,7 +2722,7 @@ test.describe("the project page and the board", () => {
     await expect(panel.getByRole("heading", { name: "Add a session" })).toBeVisible();
   });
 
-  test("a group older code made with different people on it is explained in the panel and chipped on the board; a lone one shows nothing", async ({
+  test("a group older code made with different people on it is explained in the panel and named on the board; a lone one shows nothing", async ({
     adminRequest,
     adminPage: page,
   }) => {
@@ -2743,50 +2743,51 @@ test.describe("the project page and the board", () => {
     await expect(panel.getByRole("link", { name: bName })).toHaveAttribute("href", `/admin/projects/${b.id}`);
     await page.goto(`/admin/projects?q=${encodeURIComponent(label)}`);
     for (const p of [a, b]) {
-      await expect(page.locator(`a[href="/admin/projects/${p.id}"]`).filter({ hasText: `↔ ${label}` })).toHaveCount(1);
+      await expect(page.locator(`a[href="/admin/projects/${p.id}"]`).filter({ hasText: label })).toHaveCount(1);
     }
 
     const lone = await newProject(adminRequest, `Raw lone ${Date.now()}`);
-    await seedBundle([lone], undefined, stamp("raw lone"));
+    const loneLabel = stamp("raw lone");
+    await seedBundle([lone], undefined, loneLabel);
     await page.goto(details(lone.id));
     await expect(panel.getByText("Not part of a booking.")).toBeVisible();
     await page.goto(`/admin/projects?q=${encodeURIComponent(lone.name)}`);
     const card = page.locator(`a[href="/admin/projects/${lone.id}"]`).filter({ hasText: lone.name });
     await expect(card.first()).toBeVisible();
-    await expect(card.filter({ hasText: "↔" })).toHaveCount(0);
+    await expect(card.filter({ hasText: loneLabel })).toHaveCount(0);
   });
 
-  test("the board puts a chip on every session with the booking's name, follows a rename, and a search for the name finds every session", async ({
+  test("the board names the booking under every session of it, follows a rename, and a search for the name finds every session", async ({
     adminRequest,
     adminPage: page,
   }) => {
     const { wedding, engagement } = await weddingAndEngagement(adminRequest, "board");
     const label = stamp("board");
     const bookingId = await newBooking(adminRequest, [wedding, engagement], label);
-    const pill = (id: string, name: string) => page.locator(`a[href="/admin/projects/${id}"]`).filter({ hasText: `↔ ${name}` });
+    const line = (id: string, name: string) => page.locator(`a[href="/admin/projects/${id}"]`).filter({ hasText: name });
     await page.goto(`/admin/projects?q=${encodeURIComponent(label)}`);
     await expect(page.getByText(/^2 of \d+ projects$/)).toBeVisible();
-    for (const p of [wedding, engagement]) await expect(pill(p.id, label)).toHaveCount(1);
+    for (const p of [wedding, engagement]) await expect(line(p.id, label)).toHaveCount(1);
 
     const renamed = stamp("board renamed");
     expect((await post(adminRequest, { action: "rename", bookingId, label: renamed })).status()).toBe(200);
     await page.goto(`/admin/projects?q=${encodeURIComponent(renamed)}`);
     await expect(page.getByText(/^2 of \d+ projects$/)).toBeVisible();
-    for (const p of [wedding, engagement]) await expect(pill(p.id, renamed)).toHaveCount(1);
+    for (const p of [wedding, engagement]) await expect(line(p.id, renamed)).toHaveCount(1);
 
     // The longest name there is, with nowhere to break: on a phone it wraps
-    // inside its card, and the card keeps to the screen.
+    // inside its line, and the line keeps to the screen.
     const long = `${Date.now()}`.padEnd(BOOKING_LABEL_MAX, "m");
     expect((await post(adminRequest, { action: "rename", bookingId, label: long })).status()).toBe(200);
     await page.setViewportSize(PHONE);
     await page.goto(`/admin/projects?q=${long}`);
     await expect(page.getByText(/^2 of \d+ projects$/)).toBeVisible();
     for (const p of [wedding, engagement]) {
-      const card = (await pill(p.id, long).boundingBox())!;
-      const chip = (await pill(p.id, long).locator("[data-badge]", { hasText: long }).boundingBox())!;
-      expect(chip.x).toBeGreaterThanOrEqual(card.x);
-      expect(chip.x + chip.width).toBeLessThanOrEqual(card.x + card.width);
-      expect(card.x + card.width).toBeLessThanOrEqual(PHONE.width);
+      const whole = (await line(p.id, long).boundingBox())!;
+      const name = (await line(p.id, long).getByText(long, { exact: true }).boundingBox())!;
+      expect(name.x).toBeGreaterThanOrEqual(whole.x);
+      expect(name.x + name.width).toBeLessThanOrEqual(whole.x + whole.width);
+      expect(whole.x + whole.width).toBeLessThanOrEqual(PHONE.width);
     }
   });
 

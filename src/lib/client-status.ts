@@ -178,6 +178,16 @@ export function shownLabel(p: StageProject, recordStatus?: string): string {
   return CLIENT_STATUS_CLIENT_LABEL[(shownStatus(p) ?? closed) as ClientStatus] ?? "In progress";
 }
 
+// The status said in words beside a project's name, where its tracker leaves
+// something unsaid: one of two that share a step ("In touch" and "Inquiry
+// received", "Captured" and "In editing"), or with no tracker at all. None where
+// the step says it already.
+export function statusBesideTracker(p: StageProject, recordStatus?: string): string | undefined {
+  if (!p.status) return shownLabel(p, recordStatus);
+  const stage = STAGES[stageIndex(shownStatus(p))];
+  return stage && stage.statuses.length > 1 ? shownLabel(p, recordStatus) : undefined;
+}
+
 // How far a client's project has come, for its tracker and what the page
 // shows: as shownStatus, and for a closed one the last status it held.
 export function reachedStatus(p: StageProject): string | undefined {
@@ -187,7 +197,8 @@ export function reachedStatus(p: StageProject): string | undefined {
 // What a second photographer's tracker reads: where the shoot stands from
 // the booking on, without the sales steps (a call, a quote) or how the
 // booking itself stands. Before the booking (or closed before it) there's
-// no stage to show them: no status, so no tracker and a neutral badge.
+// no stage to show them: no status, so no tracker, and only
+// In progress or Closed in words (shownLabel).
 export function shootStage(p: StageProject): StageProject {
   const fromBooking = (status?: string) => statusRank(status) >= statusRank("contract-signed");
   const statusHistory = (p.statusHistory ?? []).filter((h) => fromBooking(h.status));

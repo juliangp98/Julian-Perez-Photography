@@ -100,6 +100,7 @@ test("admin update: an add needs a project that's there, and a change or removal
   for (const change of [
     { patchDocument: { id: "abc", paidAt: "2027-05-20" } },
     { patchDocument: { id: "abc", paidAt: null } },
+    { patchDocument: { id: "abc", type: "map" } },
     { removeDocumentId: "abc" },
   ]) {
     const res = await request.post("/api/admin/update", { data: { id: "p1", ...change } });
@@ -211,7 +212,7 @@ test("links: highlights move the project to Editing and the gallery to Delivered
 
   // A replacement gallery link added after Compose opened on that template
   // gets a fresh draft carrying the new link.
-  await adminPage.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Links & files" }).click();
+  await adminPage.getByRole("navigation", { name: "Project" }).getByRole("link", { name: "Files" }).click();
   await links.getByLabel("Kind").selectOption({ label: "Gallery" });
   await links.getByLabel("Link", { exact: true }).fill(link("gallery-final"));
   await links.getByLabel("Shown as (optional)").fill("Final gallery");
@@ -407,6 +408,64 @@ test("links: the form takes a film as a link alone, says where each kind moves t
   await expect(moves("the gallery to Delivered")).toBeVisible();
 });
 
+test("links: a map the couple sent as something else is put right on the Files tab, between the kinds they can choose alone", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "wrong kind");
+  await p.update({ addDocument: { type: "other", label: "Venue floor plan", url: link("floor-plan") } });
+  await p.update({ addDocument: { type: "contract", label: "Agreement", url: link("agreement") } });
+  const entries = async () => (await readProject(p.id, "documents")).documents as { id: string; label: string; type: string }[];
+  const kinds = async () => (await entries()).map((d) => `${d.label}: ${d.type}`);
+
+  await page.goto(`/admin/projects/${p.id}?tab=links`);
+  const links = page.locator("#links");
+  const kind = links.getByLabel("What Venue floor plan is", { exact: true });
+  const save = links.getByRole("button", { name: "Save what Venue floor plan is" });
+  await expect(kind).toHaveValue("other");
+  await expect(kind.getByRole("option")).toHaveText(["Timeline", "Map or floor plan", "Moodboard", "General"]);
+  // A contract keeps its kind.
+  await expect(links.getByLabel("What Agreement is")).toHaveCount(0);
+  // Going through the list saves nothing, and the pick waits for Save.
+  await expect(save).toHaveCount(0);
+  await kind.selectOption({ label: "Moodboard" });
+  await kind.selectOption({ label: "Map or floor plan" });
+  expect(await kinds()).toEqual(["Venue floor plan: other", "Agreement: contract"]);
+  // One that couldn't be saved stays picked.
+  await page.route("**/api/admin/update", (route) => route.fulfill({ status: 500, json: { error: "An internal detail" } }), { times: 1 });
+  await save.click();
+  await expect(links.getByRole("alert")).toHaveText("Couldn't save that. Try again.");
+  await expect(kind).toHaveValue("map");
+  // While the page hasn't caught up, it stays what was picked, with nothing left
+  // to save.
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  const refresh = (url: URL) => url.searchParams.has("_rsc");
+  await page.route(refresh, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const row = links.getByRole("listitem").filter({ hasText: "Venue floor plan" });
+  await save.click();
+  await expect(links.getByRole("status").filter({ hasText: "Kind changed." })).toBeVisible();
+  await expect(row).toContainText("General · Julian");
+  await expect(kind).toHaveValue("map");
+  await expect(save).toHaveCount(0);
+  arrive();
+  await expect(row).toContainText("Map or floor plan · Julian");
+  expect(await kinds()).toEqual(["Venue floor plan: map", "Agreement: contract"]);
+
+  // The route holds to the same: neither into another kind nor out of one.
+  const [map, contract] = await entries();
+  const change = (id: string, type: string) => adminRequest.post("/api/admin/update", { data: { id: p.id, patchDocument: { id, type } } });
+  for (const type of ["contract", "gallery", "film", "questionnaire-pdf", "nonsense"]) expect((await change(map.id, type)).status(), type).toBe(400);
+  const kept = await change(contract.id, "map");
+  expect(kept.status()).toBe(422);
+  expect((await kept.json()).error).toBe("That one keeps its kind. Remove it and add it again under another.");
+  expect(await kinds()).toEqual(["Venue floor plan: map", "Agreement: contract"]);
+});
+
 test("links: the status in the header follows a link that moved it, and saving details keeps it", async ({
   adminRequest,
   adminPage: page,
@@ -584,8 +643,7 @@ test("portal: the client sees their links, the invoice's due date and how they'r
   const invoice = page.getByRole("link", { name: /Retainer invoice/ });
   await expect(invoice).toHaveAttribute("href", link("retainer"));
   await expect(invoice).toContainText("Due June 1, 2027");
-  // Links are grouped by kind, which reads as a word, not a stored slug.
-  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payments and files", exact: true })).toBeVisible();
   await expect(page.getByText("Paying by")).toBeVisible();
   await expect(page.getByText("Zelle", { exact: true })).toBeVisible();
   // The how-to-pay line for that method sits under it, and the next step
@@ -602,11 +660,10 @@ test("portal: the client sees their links, the invoice's due date and how they'r
   await expect(page.getByText("$3,000")).toHaveCount(0);
 
   // The upload picker offers only the kinds a client may add.
-  await expect(page.getByLabel("Document type").getByRole("option")).toHaveText([
-    "Timeline",
-    "Moodboard",
-    "General",
-  ]);
+  // It opens on none of them, and asks.
+  const asks = page.getByLabel("What is it?");
+  await expect(asks).toHaveValue("");
+  await expect(asks.getByRole("option")).toHaveText(["What is it?", "Timeline", "Map or floor plan", "Moodboard", "General"]);
 });
 
 test("portal: the client reads what's ready, watches the newest film from the card, and finds every one under its kind", async ({
@@ -633,15 +690,16 @@ test("portal: the client reads what's ready, watches the newest film from the ca
   await expect(next).toContainText("Your gallery and full film are ready");
   await expect(next.getByRole("link", { name: "Watch your full film" })).toHaveAttribute("href", link("whole-day"));
   await expect(next.getByRole("link", { name: "View your gallery" })).toHaveAttribute("href", link("gallery"));
-  for (const kind of ["Highlight film", "Full film"]) {
-    await expect(page.getByRole("heading", { name: kind, exact: true })).toBeVisible();
-  }
-  for (const [name, url] of [
-    ["Highlights reel", "reel"],
-    ["Ceremony", "ceremony"],
-    ["Whole day", "whole-day"],
+  // Each says its kind, a word and not a stored slug, and is watched, not opened.
+  for (const [name, url, kind] of [
+    ["Highlights reel", "reel", "Highlight film, added "],
+    ["Ceremony", "ceremony", "Full film, added "],
+    ["Whole day", "whole-day", "Full film, added "],
   ]) {
-    await expect(page.getByRole("link", { name: new RegExp(name) })).toHaveAttribute("href", link(url));
+    const row = page.getByRole("link", { name: new RegExp(name) });
+    await expect(row).toHaveAttribute("href", link(url));
+    await expect(row).toContainText(kind);
+    await expect(row).toContainText("Watch");
   }
 });
 
@@ -653,6 +711,7 @@ test("portal: a second photographer sees the timeline, not the money or the pape
   const p = await bookedProject(adminRequest, "second");
   await p.update({ addDocument: { type: "highlight-film", label: "The short one", url: link("short-film") } });
   await p.update({ addDocument: { type: "film", label: "The long one", url: link("long-film") } });
+  await p.update({ addDocument: { type: "map", label: "Venue floor plan", url: link("floor-plan") } });
   // The client's planning answers: some about the shoot, some about the
   // booking (the tier, an add-on), and one key the questionnaire doesn't know.
   await patchProject(p.id, {
@@ -675,6 +734,7 @@ test("portal: a second photographer sees the timeline, not the money or the pape
   await page.goto(`/portal/projects/${p.id}`);
   await expect(page.getByText("Shared with you")).toBeVisible();
   await expect(page.getByRole("link", { name: /Day-of timeline/ })).toHaveAttribute("href", link("timeline"));
+  await expect(page.getByRole("link", { name: /Venue floor plan/ })).toHaveAttribute("href", link("floor-plan"));
   // The planning answers they shoot from are there; the booking ones are not.
   await expect(page.getByText("Would you like getting-ready coverage?")).toBeVisible();
   await expect(page.getByText("12 Garden Lane, Fairfax, VA")).toBeVisible();

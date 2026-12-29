@@ -15,6 +15,10 @@ export const quietLink = `${LINK} text-muted`;
 // to `quietLink` by a caller would lose to its own.
 export const goldLink = `${LINK} text-accent-text`;
 
+// Words that open something, where they stand in a sentence or name a row.
+export const textLink =
+  "underline decoration-rule underline-offset-4 hover:text-accent-text hover:decoration-accent";
+
 // A tab. The open one differs by its weight and the line under it, not by
 // color alone. With forced colors a clear line shows as well, so the others'
 // is the page's own color.

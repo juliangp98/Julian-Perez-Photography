@@ -1,13 +1,20 @@
 // The project page's Overview tab: what matters at the stage the project is
-// in. A lead shows the inquiry with its assessment, the call summary, and the
-// quote: the date hold, and the proposal's link when there is one. While the
-// project is in no booking, the bundle its package names, if any, is said above
-// the inquiry's words. A booked
-// project shows what's done toward the shoot, then the questionnaire with its
-// prep brief. After the shoot, what's done toward delivery. What came earlier
-// stays below, folded. Answers held for review head the questionnaire at any
-// stage, then what the client's answers say otherwise than the project
-// (`differs`), until the two agree. Server-rendered.
+// in, in two columns. At the left, first, what waits for him: answers held for
+// review, and what the client's answers say otherwise than the project
+// (`differs`), until the two agree. Then a lead has its inquiry with the
+// assessment, the latest message, and any answers; a booked project and one
+// after the shoot have the latest message, the plan, the shoot plan with its prep
+// brief ("Before the shoot", which a lead has last), and the questionnaire, with
+// what came earlier below, folded. At the right is always
+// where it stands (`standing`, the status and the follow-up), then a lead's
+// quote and call, or what's done toward the shoot or toward delivery. A closed
+// project shows the stage it stopped at. While the project is in no booking,
+// the bundle its package names, if any, is said above the inquiry's words.
+//
+// Under the large breakpoint it's one column, and the right one comes right
+// after the latest message, since so many steps lead to the status and the
+// follow-up. That's the page's own order too, and the grid only places the
+// parts. Server-rendered.
 //
 // The contract, the retainer and the invoices are ticked by
 // src/lib/paperwork-checks.ts, which on a session of a booking (`booking`,
@@ -18,12 +25,17 @@
 // and the full film each have their ticks where the project owes one
 // (src/lib/deliveries.ts) or has one on it.
 
-import Link from "next/link";
-import Label from "@/components/ui/Label";
+import type { ComponentProps, ReactNode } from "react";
+import AreaPart from "@/components/area/AreaPart";
+import ComposeLink from "@/components/admin/ComposeLink";
+import Button, { buttonClass } from "@/components/ui/Button";
+import { Fact, Facts } from "@/components/ui/Facts";
 import Panel from "@/components/ui/Panel";
+import RichText from "@/components/ui/RichText";
+import { textLink } from "@/components/ui/tab-look";
+import BeforeShoot from "@/components/admin/BeforeShoot";
 import HeldAnswers, { type HeldSet } from "@/components/admin/HeldAnswers";
 import InquiryTriage from "@/components/admin/ai/InquiryTriage";
-import PrepBrief from "@/components/admin/ai/PrepBrief";
 import QuestionnaireCallout from "@/components/portal/QuestionnaireCallout";
 import { SUMMARY_PARTS } from "@/lib/calls";
 import { lastOpenStatus, statusRank } from "@/lib/client-status";
@@ -37,21 +49,32 @@ import { paperworkChecks, type ChecklistItem } from "@/lib/paperwork-checks";
 import { newestPlan } from "@/lib/plan-pdfs";
 import { projectLink } from "@/lib/project-links";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
+import type { RichBlock, SiteWords } from "@/lib/rich-text";
 import { fileHref } from "@/lib/uploads";
 import type { AiResults } from "@/lib/ai-results";
 
+// Held answers keep a place for their line even with none held, so what's around
+// them takes no room until there are words in it.
+const SAYS_SOMETHING = "not-has-[h2,p,[role=status]]:hidden";
+
 // What's done toward the next milestone, as a list of ticks.
-function Checklist({ title, items }: { title: string; items: ChecklistItem[] }) {
+function Checklist({ items }: { items: ChecklistItem[] }) {
   return (
     <Panel>
-      <h2 className="font-serif text-xl">{title}</h2>
-      <ul className="mt-4 space-y-2">
+      <ul className="space-y-2.5">
         {items.map((it) => (
-          <li key={it.label} className="flex items-baseline gap-3 text-sm">
-            <span aria-hidden className={it.done ? "text-accent" : "text-muted"}>
-              {it.done ? "✓" : "○"}
-            </span>
-            <span className={it.done ? "" : "text-muted"}>
+          <li key={it.label} className="flex items-start gap-3">
+            <svg viewBox="0 0 18 18" aria-hidden className="mt-0.75 size-4.5 shrink-0">
+              {it.done ? (
+                <>
+                  <circle cx="9" cy="9" r="9" className="fill-accent" />
+                  <path d="M5 9.2l2.7 2.7L13 6.6" className="fill-none stroke-white" strokeWidth="1.8" />
+                </>
+              ) : (
+                <circle cx="9" cy="9" r="8" className="fill-none stroke-field" strokeWidth="1.5" />
+              )}
+            </svg>
+            <span className={`min-w-0 wrap-anywhere ${it.done ? "" : "text-muted"}`.trim()}>
               {it.label}
               <span className="sr-only">{it.done ? ": done" : ": not yet"}</span>
               {it.detail && <span className="text-muted">. {it.detail}</span>}
@@ -63,6 +86,32 @@ function Checklist({ title, items }: { title: string; items: ChecklistItem[] }) 
   );
 }
 
+// The newest message between him and the couple, cut to four lines, with where
+// to answer it and where the rest are.
+export type LatestMessage = { who: string; when: string; text: string; reply: string; all: string };
+
+function Latest({ message }: { message: LatestMessage }) {
+  return (
+    <AreaPart title="Latest message">
+      <div className="border-t border-border pt-3.5">
+        <p className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+          <span className="min-w-0 font-medium wrap-anywhere">{message.who}</span>
+          <span className="text-sm text-muted">{message.when}</span>
+        </p>
+        <p className="mt-1.5 line-clamp-4 max-w-[40em] wrap-anywhere">{message.text}</p>
+        <div className="mt-1 flex flex-wrap gap-x-6">
+          <ComposeLink href={message.reply} className={buttonClass("text")}>
+            Reply
+          </ComposeLink>
+          <Button href={message.all} variant="text">
+            All messages
+          </Button>
+        </div>
+      </div>
+    </AreaPart>
+  );
+}
+
 export default function ProjectOverview({
   record,
   ai,
@@ -70,11 +119,15 @@ export default function ProjectOverview({
   questionnaire,
   holdUntil,
   triage,
-  brief,
+  shoot,
   answerGroups,
   held,
   differs = [],
   booking,
+  standing,
+  latest,
+  plan,
+  words,
 }: {
   record: ClientRecordFull;
   ai: boolean;
@@ -86,7 +139,8 @@ export default function ProjectOverview({
   // The date hold running, if any.
   holdUntil?: string;
   triage: { saved?: AiResults["triage"]; current: boolean };
-  brief: { saved?: AiResults["shoot-brief"]; current: boolean };
+  // The shoot plan and its prep brief.
+  shoot: Omit<ComponentProps<typeof BeforeShoot>, "projectId">;
   answerGroups: AnswerGroup[] | null;
   // Questionnaire answers held for review, when there are.
   held?: HeldSet;
@@ -95,6 +149,12 @@ export default function ProjectOverview({
   differs?: string[];
   // The booking, on one of its sessions.
   booking?: BookingStepContext;
+  // The status and the follow-up, as controls.
+  standing: ReactNode;
+  latest?: LatestMessage;
+  // The plan as the client reads it, when there's one.
+  plan?: RichBlock[];
+  words?: SiteWords;
 }) {
   const page = `/admin/projects/${record.id}`;
   // A closed project shows the stage it stopped at.
@@ -109,152 +169,169 @@ export default function ProjectOverview({
   const hasSummary = !!summary && SUMMARY_PARTS.some((p) => summary[p.key]?.trim());
 
   const bundle = booking ? undefined : bundleNamed(record.package);
-  const bundleLine = bundle && <p className="text-sm">{`Bundle: ${bundle.name}`}</p>;
+  const bundleLine = bundle && <p>{`Bundle: ${bundle.name}`}</p>;
 
   const inquiry = record.inquiryMessage?.trim() ? (
-    <section className="space-y-4">
-      <h2 className="font-serif text-2xl">Inquiry</h2>
-      {bundleLine}
-      <p className="text-sm whitespace-pre-line leading-relaxed">{record.inquiryMessage}</p>
-      {(ai || triage.saved) && (
-        <Panel>
-          <h3 className="font-serif text-lg">Assessment</h3>
-          <p className="mt-1 mb-4 text-sm text-muted">
-            Fit, urgency and key details from the inquiry, with a link to draft
-            the reply in Compose.
-          </p>
-          <InquiryTriage
-            projectId={record.id}
-            saved={triage.saved}
-            stale={!!triage.saved && !triage.current}
-            canRun={ai}
-          />
-        </Panel>
-      )}
-    </section>
+    <AreaPart title="Inquiry">
+      <div className="space-y-4">
+        {bundleLine}
+        <p className="max-w-[40em] whitespace-pre-line leading-relaxed wrap-anywhere">{record.inquiryMessage}</p>
+        {(ai || triage.saved) && (
+          <Panel>
+            <h3 className="font-serif text-xl">Assessment</h3>
+            <p className="mt-1 mb-4 text-[15px] text-muted">
+              Fit, urgency and key details from the inquiry, with a link to draft the reply in Compose.
+            </p>
+            <InquiryTriage
+              projectId={record.id}
+              saved={triage.saved}
+              stale={!!triage.saved && !triage.current}
+              canRun={ai}
+            />
+          </Panel>
+        )}
+      </div>
+    </AreaPart>
   ) : null;
 
   const call = (
-    <Panel>
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
-        <h2 className="font-serif text-xl">Discovery call</h2>
-        <Link href={`${page}?tab=call`} className="text-sm underline underline-offset-4 hover:text-accent">
+    <AreaPart
+      title="Discovery call"
+      aside={
+        <Button href={`${page}?tab=call`} variant="text" className="-my-1.5">
           {hasSummary ? "Open the call" : "Open the call guide"}
-        </Link>
-      </div>
+        </Button>
+      }
+    >
       {hasSummary && summary ? (
-        <dl className="mt-4 space-y-3">
-          {SUMMARY_PARTS.filter((p) => summary[p.key]?.trim()).map((p) => (
-            <div key={p.key}>
-              <Label as="dt">{p.label}</Label>
-              <dd className="mt-1 text-sm whitespace-pre-line">{summary[p.key]}</dd>
-            </div>
-          ))}
-        </dl>
+        <Panel>
+          <Facts>
+            {SUMMARY_PARTS.map((p) => (
+              <Fact key={p.key} label={p.label} lines>
+                {summary[p.key]?.trim()}
+              </Fact>
+            ))}
+          </Facts>
+        </Panel>
       ) : (
-        <p className="mt-3 text-sm text-muted">No summary yet.</p>
+        <p className="text-muted">No summary yet.</p>
       )}
-    </Panel>
+    </AreaPart>
   );
 
-  // The newest plan PDF made from the answers. Earlier ones are on the Links &
-  // files tab.
-  const plan = newestPlan(docs);
-  const questionnaireSection = record.questionnaireSnapshot || held ? (
-    <section className="space-y-4">
-      <h2 className="font-serif text-2xl">Questionnaire</h2>
+  // Held answers and what the answers say otherwise, over everything else. Held
+  // answers' line after Accept or Discard outlives the set it was about, so the
+  // part is there with or without one.
+  const waiting = (
+    <div className={`space-y-4 ${SAYS_SOMETHING}`}>
       <HeldAnswers projectId={record.id} held={held} />
       {record.questionnaireSnapshot && differs.length > 0 && (
-        <div className="space-y-1 text-sm text-muted">
+        <div className="space-y-1">
           {differs.map((line) => (
             <p key={line}>{line}</p>
           ))}
         </div>
       )}
-      {plan && (
-        <p className="text-sm">
-          <a
-            href={fileHref(record.id, plan.url)}
-            target="_blank"
-            rel="noreferrer"
-            className="underline underline-offset-4 hover:text-accent"
-          >
-            {plan.label}
-          </a>
-        </p>
-      )}
-      {record.questionnaireSnapshot && (
-        <QuestionnaireCallout groups={answerGroups} rawSnapshot={record.questionnaireSnapshot} />
-      )}
-      {(ai || brief.saved) && record.questionnaireSnapshot?.trim() && (
-        <Panel>
-          <h3 className="font-serif text-lg">Shoot prep brief</h3>
-          <p className="mt-1 mb-4 text-sm text-muted">
-            Turn this questionnaire into a skimmable prep brief: timeline, key
-            people, must-have shots, logistics.
+    </div>
+  );
+
+  // The newest plan PDF made from the answers. Earlier ones are on the Files tab.
+  const planPdf = newestPlan(docs);
+  const answers = record.questionnaireSnapshot ? (
+    <AreaPart title="Questionnaire">
+      <div className="space-y-4">
+        {planPdf && (
+          <p>
+            <a
+              href={fileHref(record.id, planPdf.url)}
+              target="_blank"
+              rel="noreferrer"
+              className={textLink}
+            >
+              {planPdf.label}
+            </a>
           </p>
-          <PrepBrief
-            projectId={record.id}
-            saved={brief.saved}
-            stale={!!brief.saved && !brief.current}
-            canRun={ai}
-          />
-        </Panel>
-      )}
-    </section>
+        )}
+        <QuestionnaireCallout groups={answerGroups} rawSnapshot={record.questionnaireSnapshot} />
+      </div>
+    </AreaPart>
   ) : null;
 
+  const before = (
+    <AreaPart title="Before the shoot">
+      <BeforeShoot projectId={record.id} {...shoot} />
+    </AreaPart>
+  );
+
+  const where = (
+    <AreaPart title="Status and follow-up">
+      <Panel>{standing}</Panel>
+    </AreaPart>
+  );
+
+  // The tab's grid: the left column's first part, the right column, then the
+  // left's second, which a computer puts under the first. The space between those
+  // two is the first's own there, so it goes when nothing waits.
+  const columns = (first: ReactNode, right: ReactNode, second: ReactNode) => (
+    <div className="mt-7 grid items-start gap-x-14 gap-y-9 lg:gap-y-0 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
+      <div className={`min-w-0 space-y-9 lg:col-start-1 lg:row-start-1 lg:pb-9 ${SAYS_SOMETHING}`}>{first}</div>
+      <div className="min-w-0 space-y-9 lg:col-start-2 lg:row-span-2 lg:row-start-1">{right}</div>
+      {second && <div className="min-w-0 space-y-9 lg:col-start-1 lg:row-start-2">{second}</div>}
+    </div>
+  );
+
   if (phase === "lead") {
-    return (
-      <div className="mt-8 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
-        <div className="min-w-0 space-y-10">
-          {inquiry ?? (
-            <div className="space-y-4">
-              {bundleLine}
-              <p className="text-sm text-muted">No inquiry message on this project.</p>
-            </div>
-          )}
-          {questionnaireSection}
-        </div>
-        <div className="min-w-0 space-y-6">
-          {call}
+    return columns(
+      <>
+        {waiting}
+        {inquiry ?? (
+          <div className="space-y-3">
+            {bundleLine}
+            <p className="text-muted">No inquiry message on this project.</p>
+          </div>
+        )}
+        {latest && <Latest message={latest} />}
+      </>,
+      <>
+        {where}
+        <AreaPart title="Quote">
           <Panel>
-            <h2 className="font-serif text-xl">Quote</h2>
-            <dl className="mt-4 space-y-3 text-sm">
+            <Facts>
               {proposal && (
-                <div>
-                  <Label as="dt">Proposal link</Label>
-                  <dd className="mt-1">
-                    <a
-                      href={fileHref(record.id, proposal.url)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="underline underline-offset-4 hover:text-accent"
-                    >
-                      {proposal.label}
-                    </a>
-                  </dd>
-                </div>
+                <Fact label="Proposal link">
+                  <a
+                    href={fileHref(record.id, proposal.url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={textLink}
+                  >
+                    {proposal.label}
+                  </a>
+                </Fact>
               )}
-              <div>
-                <Label as="dt">Date held until</Label>
-                <dd className="mt-1">{holdUntil ? formatHumanDate(holdUntil) : <span className="text-muted">No hold running</span>}</dd>
-              </div>
-            </dl>
+              <Fact label="Date held until">
+                {holdUntil ? formatHumanDate(holdUntil) : <span className="text-muted">No hold running</span>}
+              </Fact>
+            </Facts>
           </Panel>
-        </div>
-      </div>
+        </AreaPart>
+        {call}
+      </>,
+      <>
+        {answers}
+        {before}
+      </>,
     );
   }
 
   const earlier = (inquiry || bundleLine || hasSummary) && (
-    <details className="group">
+    <details>
       <summary className="cursor-pointer py-3 text-[15px] text-muted hover:text-foreground">
         Earlier: the inquiry and the call
       </summary>
-      <div className="mt-6 grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-8 items-start">
-        <div className="min-w-0">{inquiry ?? bundleLine}</div>
-        {hasSummary && <div className="min-w-0">{call}</div>}
+      <div className="mt-4 space-y-9">
+        {inquiry ?? bundleLine}
+        {hasSummary && call}
       </div>
     </details>
   );
@@ -269,52 +346,73 @@ export default function ProjectOverview({
   const items: ChecklistItem[] =
     phase === "booked"
       ? [
-          paperwork.contract,
-          paperwork.retainer,
-          {
-            label: "How they'll pay",
-            done: !!record.paymentMethod,
-            detail: paymentMethodLabel(record.paymentMethod) || "Not chosen yet",
-          },
-          ...(questionnaire ? [{ label: "Questionnaire back", done: !!record.questionnaireSnapshot?.trim() }] : []),
-          {
-            label: "Shoot date set",
-            done: !!eventDay(record.eventDate),
-            detail: formatEventDate(record.eventDate) || undefined,
-          },
-          { label: "Timeline details sent", done: sent.has("timeline-details") },
-        ]
+        paperwork.contract,
+        paperwork.retainer,
+        {
+          label: "How they'll pay",
+          done: !!record.paymentMethod,
+          detail: paymentMethodLabel(record.paymentMethod) || "Not chosen yet",
+        },
+        ...(questionnaire ? [{ label: "Questionnaire back", done: !!record.questionnaireSnapshot?.trim() }] : []),
+        {
+          label: "Shoot date set",
+          done: !!eventDay(record.eventDate),
+          detail: formatEventDate(record.eventDate) || undefined,
+        },
+        { label: "Timeline details sent", done: sent.has("timeline-details") },
+      ]
       : [
-          ...(owed.includes("gallery") || own("gallery") ? [{ label: "Highlights added", done: own("highlights") }] : []),
-          ...(owed.includes("film") || own("film") || own("highlight-film")
-            ? [{ label: "Highlight film added", done: own("highlight-film") }]
-            : []),
-          ...DELIVERIES.filter((kind) => owed.includes(kind) || own(kind)).flatMap((kind) => [
-            { label: `${documentTypeLabel(kind)} added`, done: own(kind) },
-            { label: `${documentTypeLabel(kind)} email sent`, done: emailed.includes(kind) },
-          ]),
-          paperwork.invoices,
-          {
-            label: "Review asked for",
-            done: reviewAsked,
-            detail: !reviewAsked && reviewAfter ? `After ${reviewAfter}` : undefined,
-          },
-        ];
+        ...(owed.includes("gallery") || own("gallery") ? [{ label: "Highlights added", done: own("highlights") }] : []),
+        ...(owed.includes("film") || own("film") || own("highlight-film")
+          ? [{ label: "Highlight film added", done: own("highlight-film") }]
+          : []),
+        ...DELIVERIES.filter((kind) => owed.includes(kind) || own(kind)).flatMap((kind) => [
+          { label: `${documentTypeLabel(kind)} added`, done: own(kind) },
+          { label: `${documentTypeLabel(kind)} email sent`, done: emailed.includes(kind) },
+        ]),
+        paperwork.invoices,
+        {
+          label: "Review asked for",
+          done: reviewAsked,
+          detail: !reviewAsked && reviewAfter ? `After ${reviewAfter}` : undefined,
+        },
+      ];
 
-  return (
-    <div className="mt-8 space-y-10">
-      <div className="grid lg:grid-cols-[1.7fr_1fr] gap-x-12 gap-y-10 items-start">
-        <div className="min-w-0 space-y-10">
-          {questionnaireSection ??
-            (questionnaire && phase === "booked" ? (
-              <p className="text-sm text-muted">The questionnaire hasn&rsquo;t come back yet.</p>
-            ) : null)}
-        </div>
-        <div className="min-w-0">
-          <Checklist title={phase === "booked" ? "Toward the shoot" : "Toward delivery"} items={items} />
-        </div>
-      </div>
+  return columns(
+    <>
+      {waiting}
+      {latest && <Latest message={latest} />}
+    </>,
+    <>
+      {where}
+      <AreaPart title={phase === "booked" ? "Toward the shoot" : "Toward delivery"}>
+        <Checklist items={items} />
+      </AreaPart>
+    </>,
+    <>
+      <AreaPart
+        title="The plan"
+        aside={
+          <Button href={`${page}?tab=details#plan-summary`} variant="text" className="-my-1.5">
+            Edit<span className="sr-only"> the plan</span>
+          </Button>
+        }
+      >
+        {plan ? (
+          <RichText nodes={plan} words={words} className="max-w-[40em] leading-relaxed" />
+        ) : (
+          <p className="text-muted">No plan yet.</p>
+        )}
+      </AreaPart>
+      {before}
+      {/* Answers held for review have come back, so nothing says they haven't. */}
+      {answers ??
+        (questionnaire && phase === "booked" && !held ? (
+          <AreaPart title="Questionnaire">
+            <p className="text-muted">The questionnaire hasn&rsquo;t come back yet.</p>
+          </AreaPart>
+        ) : null)}
       {earlier}
-    </div>
+    </>,
   );
 }

@@ -649,7 +649,7 @@ test("the board shows each rule's row, and a reply can be marked handled", async
   const scan = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa"]).disableRules(["color-contrast", "region"]).analyze();
   expect(scan.violations).toEqual([]);
 
-  await row(`reply-${stamp}`).getByRole("button", { name: "Mark handled" }).click();
+  await row(`reply-${stamp}`).getByRole("button", { name: "Handled", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Marked handled." })).toBeVisible();
   await expect(row(`reply-${stamp}`)).toHaveCount(0);
 
@@ -664,9 +664,9 @@ test("the board shows each rule's row, and a reply can be marked handled", async
     follow_up_note: "Check the agreement came in",
   });
 
-  // Mark handled on a follow-up clears it, note and all.
+  // Handled on a follow-up clears it, note and all.
   const doneRow = task(`done-${stamp}`, "Send the timeline");
-  await doneRow.getByRole("button", { name: "Mark handled" }).click();
+  await doneRow.getByRole("button", { name: "Handled", exact: true }).click();
   await expect(doneRow).toHaveCount(0);
   expect(await readProject(done, "follow_up_at, follow_up_note")).toEqual({ follow_up_at: null, follow_up_note: null });
 
@@ -682,7 +682,7 @@ test("the board shows each rule's row, and a reply can be marked handled", async
   await expect(staleRow).toBeVisible();
   const later = shiftDay(today, { days: 7 });
   await patchProject(stale, { follow_up_at: later, follow_up_note: "Last check-in" });
-  await staleRow.getByRole("button", { name: "Mark handled" }).click();
+  await staleRow.getByRole("button", { name: "Handled", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "That follow-up changed since the page loaded" })).toBeVisible();
   await expect(staleRow).toHaveCount(0);
   expect(await readProject(stale, "follow_up_at, follow_up_note")).toEqual({ follow_up_at: later, follow_up_note: "Last check-in" });
@@ -736,7 +736,7 @@ test("the board asks for the thank-you after a shoot, opens Compose on it, and a
   // Marked handled under the shoot's day. (Pressed again until the page is
   // live, so the press reaches it.)
   await expect(async () => {
-    if (await task("shot").count()) await task("shot").getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    if (await task("shot").count()) await task("shot").getByRole("button", { name: "Handled", exact: true }).click({ timeout: 2_000 });
     await expect(task("shot")).toHaveCount(0, { timeout: 3_000 });
   }).toPass();
   expect((await readProject(captured, "today_dismissed")).today_dismissed).toEqual({ [`thank-you:${ago(3)}`]: "handled" });
@@ -750,17 +750,22 @@ test("the board asks for the thank-you after a shoot, opens Compose on it, and a
   await expect(page.getByRole("textbox", { name: "Subject" })).toHaveValue(/^Thank you, /);
 });
 
-test("the board groups projects by phase, with Closed folded", async ({ adminRequest, adminPage: page }) => {
+test("finished projects are folded away under the lists, and open when a search finds one", async ({ adminRequest, adminPage: page }) => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const stamp = Date.now();
   const lost = await newProject(adminRequest, `lost-${stamp}`);
   await patchProject(lost, { status: "lost" });
+  const name = page.getByText(`E2E Today lost-${stamp}`);
+  await page.goto("/admin/projects");
+  const fold = page.locator("details").filter({ hasText: "Finished" });
+  await expect(fold.locator("summary")).toHaveText(/^Show \d+ finished projects?/);
+  await expect(name).toBeHidden();
+  await fold.locator("summary").click();
+  await expect(name).toBeVisible();
+  // A search whose only match is finished shows it at once.
   await page.goto(`/admin/projects?q=${encodeURIComponent(`E2E Today lost-${stamp}`)}`);
-  const closed = page.locator("details").filter({ hasText: "Closed" });
-  await expect(closed).toBeVisible();
-  await expect(closed.getByText(`E2E Today lost-${stamp}`)).toBeHidden();
-  await closed.locator("summary").click();
-  await expect(closed.getByText(`E2E Today lost-${stamp}`)).toBeVisible();
+  await expect(name).toBeVisible();
+  await expect(fold.getByRole("heading", { name: "Finished 1", exact: true })).toBeVisible();
 });
 
 test("one search box narrows the board to projects with every word", async ({ adminRequest, adminPage: page }) => {
@@ -890,12 +895,13 @@ test("a follow-up counted again shows its new day on the board, and is still cle
     list.getByRole("listitem").filter({ hasText: `E2E Today ${tag}` }).getByRole("listitem").filter({ hasText: note });
   await expect(task(`again-${stamp}`)).toContainText(`${note} (due today)`);
   await expect(task(`settled-${stamp}`)).toHaveCount(0);
-  // Their cards read the same rule.
-  const card = (tag: string) => page.locator("main a.block", { hasText: `E2E Today ${tag}` });
-  await expect(card(`again-${stamp}`)).toContainText(`Follow up ${formatHumanDate(today, { month: "short" })}: ${note}`);
-  await expect(card(`settled-${stamp}`)).not.toContainText("Follow up");
+  // Their lines read the same rule.
+  const line = (id: string) => page.locator(`li > a[href="/admin/projects/${id}"]`).filter({ hasText: /Wedding, / });
+  await expect(line(again)).toContainText(`${note} (due today)`);
+  await expect(line(settled)).toBeVisible();
+  await expect(line(settled)).not.toContainText("Follow up");
 
-  await task(`again-${stamp}`).getByRole("button", { name: "Mark handled" }).click();
+  await task(`again-${stamp}`).getByRole("button", { name: "Handled", exact: true }).click();
   await expect(page.getByRole("status").filter({ hasText: "Marked handled." })).toBeVisible();
   await expect(task(`again-${stamp}`)).toHaveCount(0);
   expect(await readProject(again, "follow_up_at, follow_up_note")).toEqual({ follow_up_at: null, follow_up_note: null });
@@ -1252,7 +1258,7 @@ test("a held reply from the client is on the board until it's checked, confirmed
   // Checked another way: marked handled under its own key, and gone.
   // (Pressed again until the page is live, so the press reaches it.)
   await expect(async () => {
-    if (await row.count()) await row.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    if (await row.count()) await row.getByRole("button", { name: "Handled", exact: true }).click({ timeout: 2_000 });
     await expect(row).toHaveCount(0, { timeout: 3_000 });
   }).toPass();
   expect((await readProject(id, "today_dismissed")).today_dismissed).toEqual({
@@ -1341,7 +1347,7 @@ test("answers held for review are on the board for an open and an archived proje
   // held. (Pressed again until the page is live, so the press reaches it.)
   const row = task(`review-${stamp}`);
   await expect(async () => {
-    if (await row.count()) await row.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    if (await row.count()) await row.getByRole("button", { name: "Handled", exact: true }).click({ timeout: 2_000 });
     await expect(row).toHaveCount(0, { timeout: 3_000 });
   }).toPass();
   expect(await readProject(open, "today_dismissed, questionnaire_pending, questionnaire_pending_at")).toEqual({
@@ -1696,7 +1702,7 @@ test("a Complete session the client wrote on keeps the row, and a handled one st
 
   // Pressed again until the page is live, so the press reaches it.
   await expect(async () => {
-    if (await row.count()) await row.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    if (await row.count()) await row.getByRole("button", { name: "Handled", exact: true }).click({ timeout: 2_000 });
     await expect(row).toHaveCount(0, { timeout: 3_000 });
   }).toPass();
   await patchProject(first, { status: "archived" });
@@ -1738,7 +1744,7 @@ test("a session whose partner was changed by hand counts alone, on the board and
   const board = boardOf(page);
   await board.open();
   await expect(board.reply(`${tag}-first`)).toHaveCount(1);
-  await expect(board.card(first)).toContainText("Client wrote today");
+  await expect(board.card(first)).toContainText("wrote today, not answered yet");
   await expect(board.card(first)).not.toContainText("you today");
   await expect(board.card(second)).toContainText("You wrote today");
   await expect(board.card(second)).not.toContainText("Client wrote");
@@ -1800,7 +1806,7 @@ test("a booking's payments due are on the board once, each with its one thing to
   // Pressed again until the page is live, so the press reaches it.
   await expect(async () => {
     const handled = row("first", "Second payment");
-    if (await handled.count()) await handled.getByRole("button", { name: "Mark handled" }).click({ timeout: 2_000 });
+    if (await handled.count()) await handled.getByRole("button", { name: "Handled", exact: true }).click({ timeout: 2_000 });
     await expect(handled).toHaveCount(0, { timeout: 3_000 });
   }).toPass();
   await patchProject(first, { status: "archived" });

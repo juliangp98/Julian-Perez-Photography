@@ -2,8 +2,11 @@
 // work on a project, chosen by `kind`:
 // - "triage": assesses the project's inquiry (summary, fit, urgency, key
 //   details) and saves it on the project;
-// - "shoot-brief": turns the planning questionnaire into a shoot-day brief and
-//   saves it on the project;
+// - "shoot-brief": turns the questionnaire, the call and the newest messages
+//   with the couple into a shoot-day brief, and saves it on the project with
+//   what it was written from (src/lib/ai/shoot-brief.ts). On a booking's
+//   session the messages are the booking's, and a failed read of it is a 502
+//   that saves nothing;
 // - "plan-summary": drafts the plan summary the client sees, for the owner to
 //   review in the edit form (not saved here);
 // - "call-guide": fits the discovery-call guide to this client and saves it;
@@ -40,6 +43,7 @@ import {
   draftPlanSummary,
   summarizeCall,
 } from "@/lib/ai/project-ai";
+import { briefBasisText, briefHasMaterial } from "@/lib/ai/shoot-brief";
 import { AI_KINDS } from "@/lib/ai-results";
 import {
   aiBasis,
@@ -59,7 +63,7 @@ import {
   threadSummaryRequest,
   type SavedThreadSummary,
 } from "@/lib/ai/thread-summary";
-import { listProjectMessages, type ClientMessage } from "@/lib/messages";
+import { listMessagesOf, type ClientMessage } from "@/lib/messages";
 import { fromClient, peopleAt, senderLabel, summaryRow, type PeopleFor } from "@/lib/message-visibility";
 import { personFor, projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { addressOf } from "@/lib/email/inbound";
@@ -96,6 +100,20 @@ function summaryWriter(m: ClientMessage, people: PeopleFor<ProjectPeople>, coupl
   const name = withoutContacts(given || (shown.includes("@") ? "" : shown)).trim().slice(0, 60);
   const who = role === "photographer" ? "Second photographer" : role === "cc" ? "Someone on the Cc list" : "Someone else";
   return name ? `${who} (${name})` : who;
+}
+
+// The prep brief, from the project and its conversation: a booking's own on one
+// of its sessions, each line naming its session.
+async function briefFrom(record: ClientRecordFull) {
+  const [view, read] = await Promise.all([
+    record.bundleId ? bookingOf(record, ROUTE) : null,
+    listBookingMessages(record, { route: ROUTE }),
+  ]);
+  return buildShootBrief(record, {
+    messages: read.messages,
+    people: read.rowPeople,
+    booking: promptBooking(view, read.sessions),
+  });
 }
 
 // Every part of a project's discovery-call summary, without contact details
@@ -261,14 +279,11 @@ export const POST = defineRoute({
           saved: { result, at, basis: aiBasis(record.inquiryMessage) },
         };
       } else if (kind === "shoot-brief") {
-        const result = await buildShootBrief(record);
-        made = result && {
-          kind,
-          saved: { result, at, basis: aiBasis(record.questionnaireSnapshot) },
-        };
+        const built = briefHasMaterial(record) ? await briefFrom(record) : null;
+        made = built && { kind, saved: { ...built, at, basis: aiBasis(briefBasisText(record)) } };
       } else if (kind === "call-guide") {
         const [messages, service, bundles] = await Promise.all([
-          listProjectMessages(record.id),
+          listMessagesOf([record.id]),
           record.serviceType ? getAnyService(record.serviceType) : undefined,
           getBundles(),
         ]);

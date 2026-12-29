@@ -6,6 +6,7 @@ import WritingAssist, { type AssistContext } from "@/components/forms/WritingAss
 import RichTextField from "@/components/ui/fields/RichTextField";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
+import Label from "@/components/ui/Label";
 import { postJson } from "@/lib/post-json";
 import { parseRich, textOf, textToHtml } from "@/lib/rich-text";
 
@@ -67,12 +68,14 @@ export default function PortalMessageBox({
   }
 
   return (
-    <form onSubmit={send} className="mt-5 space-y-3">
+    <form onSubmit={send} className="space-y-3">
       <div>
+        <Label aria-hidden className="mb-1.5">
+          Write to Julian
+        </Label>
         <RichTextField
           id="portal-message"
           ariaLabel="Write to Julian"
-          placeholder="Write to Julian…"
           rows={4}
           value={body}
           onChange={edit}

@@ -4,8 +4,8 @@
 // lists its files here, and serves the one whose key matches. Pure, so the
 // specs check the same rules the route applies.
 
-import type { ClientRecordFull, ClientRecordSafe } from "./clients";
-import { documentTypeLabel } from "./labels";
+import type { ClientDocumentEntry, ClientRecordFull, ClientRecordSafe } from "./clients";
+import { documentType, documentTypeLabel } from "./labels";
 import { PLAN_PDF_PREFIX, planPdfFor } from "./plan-pdfs";
 import { fileAnswers, getQuestionnaire } from "./questionnaires";
 import {
@@ -74,6 +74,11 @@ function answerFiles(service: string | null | undefined, snapshot: string | unde
       .map((file) => ({ key: fileKey(file.url), url: file.url, name: file.name })),
   );
 }
+
+// The links and files a second photographer has of a project: the kinds meant
+// for them. Their own page and the shoot plan he hands over both go by this.
+export const collaboratorDocuments = (docs: ClientDocumentEntry[] | undefined): ClientDocumentEntry[] =>
+  (docs ?? []).filter((d) => documentType(d.type)?.collaborator);
 
 // The files a viewer of `record` may open, in the site's own store
 // (`storeHost`): each link or file under SERVED_PREFIXES, named by its label,

@@ -23,9 +23,9 @@ export { CC_FULL, CC_MAX, PARTNER_LEFT_OUT };
 // What the people are read from: a project record (the admin's full read,
 // the portal's projection or the thread's light read). Every field is
 // optional, so a read from before the people columns existed reads as the
-// client and the second photographers alone. The project's id and the email
-// it was started from (sourceMailId, the admin's one-project read alone)
-// give the founding row's key.
+// client and the second photographers alone. The project's id and the email it
+// was started from (sourceMailId, on the admin's read of one project or of a
+// booking's sessions) give the founding row's key.
 export type PeopleRecord = {
   id?: string | null;
   sourceMailId?: string | null;

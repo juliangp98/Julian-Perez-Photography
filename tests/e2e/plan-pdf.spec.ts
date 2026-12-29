@@ -6,6 +6,8 @@ import { newProject, patchProject, readProject, stampedAddress } from "./support
 import { formKeyFor } from "./support/auth-secret";
 import { advanceToLastSection, completeQuestionnaire, satisfyVisible } from "./support/questionnaire";
 import { BLOB_STORE_HOST } from "./support/blob";
+import { NEVER_PRINTED, wedding as MADE_UP } from "./support/made-up-shoots";
+import { pdfText } from "./support/pdf-text";
 import { PLAN_PDFS, PLAN_PDF_PREFIX, PLAN_PDF_ROUTE, planPdfFor, planPdfKey } from "../../src/lib/plan-pdfs";
 import { siblingForm } from "../../src/lib/questionnaire-bundles";
 import {
@@ -18,11 +20,12 @@ import {
 } from "../../src/lib/questionnaires";
 
 // The plan PDFs: which questionnaires have one and where it's stored
-// (src/lib/plan-pdfs.ts), and the answer rules every route and the form share
-// (src/lib/questionnaires.ts), checked without a server. Then /api/plan-pdf's
-// refusals, a file answer that isn't the form's own upload among them, and a
-// weddings and a films questionnaire walked to the end in the browser: the plan
-// is rendered, attached to both emails, stored privately, linked on the project
+// (src/lib/plan-pdfs.ts), and the answer rules every route and the form
+// share (src/lib/questionnaires.ts), checked without a server. Then
+// /api/plan-pdf's refusals, a file answer that isn't the form's own upload
+// among them, and a weddings and a films questionnaire walked to the end in
+// the browser: the plan is rendered with nothing in it but what the couple
+// wrote, attached to both emails, stored privately, linked on the project
 // and downloaded, and the answers the form sent are posted back to
 // /api/plan-pdf. The client's confirmation joins the project's conversation,
 // under its subject once it has one; the owner's alert keeps its own, with
@@ -219,6 +222,22 @@ function attachmentsOf(call: FakeCall | undefined): Attachment[] {
   return (call?.body?.attachments ?? []) as Attachment[];
 }
 
+// What a project holds that only Julian has seen.
+const WHAT_HE_KNOWS = {
+  calls: MADE_UP.calls,
+  plan_summary: NEVER_PRINTED.planSummary,
+  budget: NEVER_PRINTED.budget,
+};
+
+// A plan the couple gets opens with what they told him and holds nothing else
+// that he knows, nor how they found him.
+function expectTheirsAlone(pdf: Buffer, answers: Answers) {
+  const words = pdfText(pdf).replace(/\s+/g, " ");
+  expect(words).toContain("What you told me The feel Style");
+  expect(words).toContain(String(answers.stylePreference));
+  for (const his of [...Object.values(NEVER_PRINTED), "walking shots", "on the call", "How they found me"]) expect(words, his).not.toContain(his);
+}
+
 // Every email the fake Resend was asked to send to `address`, refused or not.
 async function emailsTo(fakes: { calls(p: "resend"): Promise<FakeCall[]> }, address: string) {
   return (await fakes.calls("resend")).filter(
@@ -271,6 +290,9 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   test.slow();
   const p = await newProject(adminRequest, "Plan PDF");
+  // A call behind it, and a plan he wrote: neither is theirs to find in a PDF
+  // that goes out before anyone reads it.
+  await patchProject(p.id, WHAT_HE_KNOWS);
   // The conversation so far: Julian's first email, then one under a new subject.
   for (const data of [
     { subject: "Your wedding inquiry", body: "Hi,\n\nThanks for writing.\n\nJulian" },
@@ -308,7 +330,9 @@ test("weddings: the plan is emailed to both, stored, linked on the project, and 
   for (const sent of [owner, confirmation]) {
     const attached = attachmentsOf(sent);
     expect(attached.map((a) => a.filename)).toEqual(["Wedding-Day-Plan.pdf"]);
-    expect(bytesOf(attached[0].content).subarray(0, 4).toString()).toBe("%PDF");
+    const pdf = bytesOf(attached[0].content);
+    expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+    expectTheirsAlone(pdf, answers);
   }
   for (const part of [owner?.body?.html, owner?.body?.text]) {
     expect(String(part)).toContain("Wedding Day Plan PDF is attached to this email.");
@@ -368,7 +392,7 @@ test("weddings: on a project that has answers the route draws only what it's sen
   const p = await newProject(adminRequest, "Plan earlier answers");
   const who = { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" };
   const { answers } = completeQuestionnaire("weddings", p.id, { ...who, weddingParty: "The Millpond cousins" });
-  await patchProject(p.id, { questionnaire_snapshot: JSON.stringify(answers) });
+  await patchProject(p.id, { ...WHAT_HE_KNOWS, questionnaire_snapshot: JSON.stringify(answers) });
   const first = missingRequired(getQuestionnaire("weddings")!, who)!.field.label;
   const link = { service: "weddings", project: p.id, key: formKeyFor(p.id) };
   for (const ctx of [keyless, (await portalPage(p.email)).request]) {
@@ -376,7 +400,9 @@ test("weddings: on a project that has answers the route draws only what it's sen
     expect(res.status()).toBe(400);
     expect(await res.json()).toEqual({ error: `Missing required field: ${first}` });
   }
-  await expectPdf(await keyless.post(PLAN_PDF_ROUTE, { data: { ...link, answers } }), "Wedding-Day-Plan.pdf");
+  const drawn = await keyless.post(PLAN_PDF_ROUTE, { data: { ...link, answers } });
+  await expectPdf(drawn, "Wedding-Day-Plan.pdf");
+  expectTheirsAlone(await drawn.body(), answers);
 });
 
 test("weddings: a booking's session's keyed form previews and downloads its plan with no package", async ({

@@ -18,12 +18,16 @@
 // email it clears on another, the sessions a booking welcome moves with it
 // and the leads that stay) and confirms what moved once it has gone. A
 // template for a booking's sessions alone is listed only on one.
-// Right above Send it warns when the email speaks of a date someone else has
+// From top to bottom it's the template, who it goes to, the copies, the subject,
+// the AI's box and the text. What there is to read before it goes stands right
+// above Send, where it's read before the press on a phone too: that the text is
+// an AI draft, a warning when the email speaks of a date someone else has
 // (dateWarning in src/lib/email/date-lines.ts, read against the words in the
-// box as they are), with who has it, and when there's no questionnaire to be
-// reminded of. The server checks the date again as it sends, and a quote it
+// box as they are), with who has it, one when there's no questionnaire to be
+// reminded of, the brackets to fill in, no address to send to, and what sending
+// will move. The server checks the date again as it sends, and a quote it
 // refuses names the projects on the date.
-// A draft that didn't come says so in the AI box, under its button, and a
+// A draft that didn't come says so in the AI's box, by its button, and a
 // send that didn't go says so beside Send: one of the two at a time. A failed
 // draft changes nothing on screen, and one that lands on an email changed
 // since it was asked for isn't put in.
@@ -51,7 +55,6 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import Select from "@/components/ui/fields/Select";
 import { useRouter } from "next/navigation";
 import { clientAlone } from "@/lib/client-alone";
 import {
@@ -74,7 +77,8 @@ import {
 import { dateLine, dateWarning } from "@/lib/email/date-lines";
 import { STUDIO_UNREAD } from "@/lib/studio-unread";
 import type { DateCheck } from "@/lib/date-check";
-import { inputClass, readOnlyInputClass, smallBoxText } from "@/components/ui/fields/Field";
+import Field, { helpId, inputClass, labelClass, readOnlyInputClass } from "@/components/ui/fields/Field";
+import Select from "@/components/ui/fields/Select";
 import EmailListField from "@/components/ui/fields/EmailListField";
 import RichTextField from "@/components/ui/fields/RichTextField";
 import { composeDraft, handoffPay } from "@/components/admin/compose-draft";
@@ -95,6 +99,7 @@ import { postJson } from "@/lib/post-json";
 import Button from "@/components/ui/Button";
 import CopyButton from "@/components/ui/CopyButton";
 import FormStatus, { lineCleared } from "@/components/ui/FormStatus";
+import { textLink } from "@/components/ui/tab-look";
 
 type Status = "idle" | "drafting" | "drafted" | "sending" | "sent" | "error";
 
@@ -126,8 +131,6 @@ const MAY_HAVE_GONE = {
   changed:
     "Couldn't tell whether the last email went through. Open this page in another tab and check the thread before sending this one.",
 };
-
-const input = `${inputClass} ${smallBoxText}`;
 
 // A subject as two are compared: its runs of spaces as one.
 const oneLine = (subject: string) => subject.replace(/\s+/g, " ").trim();
@@ -347,11 +350,6 @@ export default function ComposeEmail({
   // thread subject, else only with the switch on.
   const ownSubject = !threadSubject || newSubject;
   const shownSubject = ownSubject ? subject : `Re: ${threadSubject}`;
-  // A hand-off (#compose) can come from another tab of the page, where the
-  // panel wasn't on screen to scroll to, so it brings itself into view.
-  useEffect(() => {
-    if (window.location.hash === "#compose") document.getElementById("compose")?.scrollIntoView();
-  }, []);
   // What the route answered about each address kept on the project.
   const [keptAnswers, setKeptAnswers] = useState<KeptAnswer[]>([]);
   // Who the last send went to, after "Sent to the client."
@@ -598,74 +596,34 @@ export default function ComposeEmail({
   const sentLine = ["Sent to the client.", sentTo, sentNote, ...keptOk].filter(Boolean).join(" ");
 
   return (
-    <div className="space-y-4">
-      <Select
-        value={templateId}
-        onChange={(e) => pick(e.target.value)}
-        aria-label="Email template"
-        className={smallBoxText}
-      >
-        <option value="">No template: write your own</option>
-        {groups.map((g) => (
-          <optgroup key={g.stage} label={statusTitle(g.stage)}>
-            {g.items.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </Select>
+    <div className="space-y-5">
+      <Field id="compose-template" label="Email template">
+        <Select id="compose-template" value={templateId} onChange={(e) => pick(e.target.value)}>
+          <option value="">No template: write your own</option>
+          {groups.map((g) => (
+            <optgroup key={g.stage} label={statusTitle(g.stage)}>
+              {g.items.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </Select>
+      </Field>
 
-      {/* With no template, a plain email: a reply in the conversation. */}
-      <>
-        {aiEnabled && (
-          <div className="rounded-lg border border-border bg-white p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-sm font-medium">
-                {templateId ? "Personalize this with AI" : "Draft a reply with AI"}
-              </p>
-              <Button
-                variant="main"
-                size="sm"
-                onClick={draft}
-                loading={status === "drafting"}
-                loadingLabel="Drafting…"
-                disabled={status === "sending"}
-              >
-                Draft with AI
-              </Button>
-            </div>
-            <FormStatus
-              state={failed === "draft" && status === "error" ? "error" : "idle"}
-              error={message}
-              className="block"
-            />
-            <input
-              value={instructions}
-              onChange={(e) => {
-                setTouched(true);
-                setInstructions(e.target.value);
-              }}
-              placeholder="Optional steer, e.g. “mention the rain backup plan”, “warmer tone”"
-              aria-label="Extra instructions for the AI draft"
-              maxLength={STEER_MAX}
-              className={input}
-            />
-            <p className="text-xs text-muted">
-              {templateId
-                ? "Rewrites the template from this project’s details in your voice."
-                : "Answers the client’s latest message, or writes what your steer asks, from this project’s details, in your voice."}{" "}
-              It never sends. You always review and edit first.
-            </p>
-          </div>
-        )}
-        {toNames.length > 0 && <p className="text-sm">To: {toNames.join(", ")}</p>}
-        {surpriseSeen ? (
-          <p className="text-sm text-danger">{SURPRISE_SEEN}</p>
-        ) : (
-          partnerLeftOut && <p className="text-xs text-muted">{PARTNER_LEFT_OUT}</p>
-        )}
+      {(toNames.length > 0 || surpriseSeen || partnerLeftOut) && (
+        <div className="space-y-1">
+          {toNames.length > 0 && <p>To: {toNames.join(", ")}</p>}
+          {surpriseSeen ? (
+            <p className="text-[15px] text-danger">{SURPRISE_SEEN}</p>
+          ) : (
+            partnerLeftOut && <p className="text-[15px] text-muted">{PARTNER_LEFT_OUT}</p>
+          )}
+        </div>
+      )}
+
+      <div className="space-y-2">
         <EmailListField
           id="compose-cc"
           label="Cc"
@@ -680,7 +638,7 @@ export default function ComposeEmail({
           fullMessage={CC_FULL}
           chipExtra={(address) =>
             isPhotographer(address) ? (
-              <p className="mt-1 text-xs text-muted">
+              <p className="mt-1 text-sm text-muted">
                 A second photographer on this project. Their replies come to you only.
               </p>
             ) : isSaved(address) ? null : (
@@ -705,12 +663,12 @@ export default function ComposeEmail({
           }
         />
         {keepable.length > 0 && (
-          <p id="compose-cc-keep-hint" className="text-xs text-muted">
+          <p id="compose-cc-keep-hint" className="text-sm text-muted">
             If you don&rsquo;t keep it, their replies are held for you to check.
           </p>
         )}
         {chips.length > 0 && (
-          <div className="space-y-1 text-xs text-muted">
+          <div className="space-y-1 text-sm text-muted">
             <p>Everyone in Cc gets this email and its links.</p>
             <p>
               With a Cc, the questionnaire link opens without {clientFirst}&rsquo;s details. They get the
@@ -718,23 +676,28 @@ export default function ComposeEmail({
             </p>
           </div>
         )}
-        {ownSubject ? (
-          <input
-            value={subject}
-            onChange={(e) => {
-              setTouched(true);
-              setSubject(e.target.value);
-              newVersion();
-            }}
-            placeholder="Write a subject"
-            aria-label="Subject"
-            className={input}
-          />
-        ) : (
-          <input value={shownSubject} readOnly aria-label="Subject" className={`${readOnlyInputClass} ${smallBoxText}`} />
-        )}
+      </div>
+
+      <div className="space-y-2">
+        <Field id="compose-subject" label="Subject">
+          {ownSubject ? (
+            <input
+              id="compose-subject"
+              value={subject}
+              onChange={(e) => {
+                setTouched(true);
+                setSubject(e.target.value);
+                newVersion();
+              }}
+              placeholder="Write a subject"
+              className={inputClass}
+            />
+          ) : (
+            <input id="compose-subject" value={shownSubject} readOnly className={readOnlyInputClass} />
+          )}
+        </Field>
         {threadSubject && (
-          <label className="flex items-center gap-2 text-sm text-muted">
+          <label className="flex flex-wrap items-center gap-x-2 text-[15px]">
             <input
               type="checkbox"
               checked={newSubject}
@@ -744,35 +707,77 @@ export default function ComposeEmail({
                 newVersion();
               }}
             />
-            New subject
-            <span className="text-xs">(starts a new conversation in their inbox)</span>
+            New subject <span className="text-sm text-muted">(starts a new conversation in their inbox)</span>
           </label>
         )}
-        <RichTextField
-          id={COMPOSE_BODY_ID}
-          ariaLabel="Email body"
-          value={body}
-          onChange={(html: string) => {
-            setTouched(true);
-            setBody(html);
-            newVersion();
-          }}
-          rows={14}
-          focusRequest={replyAsk}
-        />
+      </div>
+
+      {aiEnabled && (
+        <div>
+          <p className={labelClass}>{templateId ? "Personalize this with AI" : "Draft a reply with AI"}</p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">
+            <input
+              value={instructions}
+              onChange={(e) => {
+                setTouched(true);
+                setInstructions(e.target.value);
+              }}
+              placeholder="Optional steer, e.g. “mention the rain backup plan”, “warmer tone”"
+              aria-label="Extra instructions for the AI draft"
+              aria-describedby={helpId("compose-steer")}
+              maxLength={STEER_MAX}
+              className={`${inputClass} min-w-0 flex-[1_1_18rem]`}
+            />
+            <Button
+              variant="main"
+              size="sm"
+              onClick={draft}
+              loading={status === "drafting"}
+              loadingLabel="Drafting…"
+              disabled={status === "sending"}
+            >
+              Draft with AI
+            </Button>
+          </div>
+          <FormStatus
+            state={failed === "draft" && status === "error" ? "error" : "idle"}
+            error={message}
+            className="mt-1.5 block"
+          />
+          <p id={helpId("compose-steer")} className="mt-1.5 text-sm text-muted">
+            {templateId
+              ? "Rewrites the template from this project’s details in your voice."
+              : "Answers the client’s latest message, or writes what your steer asks, from this project’s details, in your voice."}{" "}
+            It never sends. You always review and edit first.
+          </p>
+        </div>
+      )}
+
+      <RichTextField
+        id={COMPOSE_BODY_ID}
+        ariaLabel="Email body"
+        value={body}
+        onChange={(html: string) => {
+          setTouched(true);
+          setBody(html);
+          newVersion();
+        }}
+        rows={14}
+        focusRequest={replyAsk}
+      />
+
+      {/* What to read before the press, with nothing between it and Send. */}
+      <div className="space-y-2 text-[15px] text-muted">
         {status === "drafted" && (
-          <p role="status" className="text-xs text-accent">
+          <p role="status" className="font-medium text-accent-text">
             AI draft. Review and edit before sending.
           </p>
         )}
-        <p className="text-xs text-muted">
-          Anything in <code>[brackets]</code> has to be filled in before it
-          sends. It goes to everyone in To and Cc in your branded layout, you
-          get a copy, and it joins the thread.
-        </p>
-        {effects && <p className="text-xs text-muted">{effects}</p>}
         {(pricesOld || dateNote || nothingToRemind) && (
-          <ul aria-label="Before you send" className="space-y-1 text-xs text-muted">
+          <ul
+            aria-label="Before you send"
+            className="space-y-1 border-l-3 border-danger/60 py-0.5 pl-3.5 text-foreground wrap-anywhere"
+          >
             {pricesOld && <li>{STUDIO_UNREAD.oldPrices}</li>}
             {dateNote && (
               <li>
@@ -788,51 +793,54 @@ export default function ComposeEmail({
             {nothingToRemind && <li>{nothingToRemind}</li>}
           </ul>
         )}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <Button
-            variant="send"
-            onClick={send}
-            disabled={!hasEmail || (ownSubject && !subject.trim()) || !bodyText.trim()}
-            loading={status === "sending"}
-            loadingLabel="Sending…"
-          >
-            Send to client
-          </Button>
-          <CopyButton text={`Subject: ${shownSubject}\n\n${bodyText}`} html={copyHtml} />
-          {!hasEmail && (
-            <span className="text-xs text-muted">
-              No email on file for this client.
-            </span>
-          )}
-          <FormStatus
-            state={status === "sent" ? "ok" : failed === "send" ? status : "idle"}
-            ok={sentLine}
-            error={message}
-          />
-          {status === "error" && taken.length > 0 && (
-            <p className="basis-full text-xs text-muted">
-              On this date:{" "}
-              {taken.map((p, i) => (
-                <Fragment key={p.id}>
-                  {i > 0 && "; "}
-                  <Link href={`/admin/projects/${p.id}`} className="underline underline-offset-4 hover:text-accent">
-                    {p.name}
-                  </Link>
-                </Fragment>
-              ))}
-              .
-            </p>
-          )}
-          {status === "sent" &&
-            keptProblems.map((line) => <FormStatus key={line} state="error" error={line} className="basis-full" />)}
-          {status === "sent" && sentAs && (
-            <FormStatus state="ok" ok={`Sent as "${sentAs}", on the conversation.`} className="basis-full" />
-          )}
-          {status === "sent" && notMovedNote && (
-            <FormStatus state="error" error={notMovedNote} className="basis-full" />
-          )}
-        </div>
-      </>
+        <p>
+          Anything in <code>[brackets]</code> has to be filled in before it
+          sends. It goes to everyone in To and Cc in your branded layout, you
+          get a copy, and it joins the thread.
+        </p>
+        {!hasEmail && <p className="text-foreground">No email on file for this client.</p>}
+        {effects && <p>{effects}</p>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+        <Button
+          variant="send"
+          onClick={send}
+          disabled={!hasEmail || (ownSubject && !subject.trim()) || !bodyText.trim()}
+          loading={status === "sending"}
+          loadingLabel="Sending…"
+        >
+          Send to client
+        </Button>
+        <CopyButton text={`Subject: ${shownSubject}\n\n${bodyText}`} html={copyHtml} />
+        <FormStatus
+          state={status === "sent" ? "ok" : failed === "send" ? status : "idle"}
+          ok={sentLine}
+          error={message}
+        />
+        {status === "error" && taken.length > 0 && (
+          <p className="basis-full text-sm text-muted">
+            On this date:{" "}
+            {taken.map((p, i) => (
+              <Fragment key={p.id}>
+                {i > 0 && "; "}
+                <Link href={`/admin/projects/${p.id}`} className={textLink}>
+                  {p.name}
+                </Link>
+              </Fragment>
+            ))}
+            .
+          </p>
+        )}
+        {status === "sent" &&
+          keptProblems.map((line) => <FormStatus key={line} state="error" error={line} className="basis-full" />)}
+        {status === "sent" && sentAs && (
+          <FormStatus state="ok" ok={`Sent as "${sentAs}", on the conversation.`} className="basis-full" />
+        )}
+        {status === "sent" && notMovedNote && (
+          <FormStatus state="error" error={notMovedNote} className="basis-full" />
+        )}
+      </div>
     </div>
   );
 }

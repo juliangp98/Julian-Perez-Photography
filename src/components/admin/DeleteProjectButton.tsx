@@ -1,8 +1,11 @@
 "use client";
 
-// Permanently delete a project, and the files stored with it, from the admin
-// detail page. Two-step with a type-to-confirm gate so it can't fire by
-// accident. On success it returns to the projects list; on a failure it stays
+// Permanently delete a project, and the files stored with it, from the red box
+// at the end of the Details tab. The button stands at the box's right, and what
+// it opens takes the box's width under its words. Two-step with a
+// type-to-confirm gate so it can't fire by accident, and the focus goes to that
+// box, then back to the button on Cancel, since each takes the other's place.
+// On success it returns to the projects list; on a failure it stays
 // on the project and shows why (a file that couldn't be deleted keeps the
 // project, so deleting again retries), and deleting one that's gone already
 // leaves the page too. On a session of a booking (`booking`) the warning says
@@ -11,9 +14,8 @@
 // terms. A warning that named any but the notes is posted (`money`), so the
 // route can refuse one that didn't.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Button from "@/components/ui/Button";
-import Panel from "@/components/ui/Panel";
 import FormStatus from "@/components/ui/FormStatus";
 import { compactInputClass } from "@/components/ui/fields/Field";
 import { bookingEndsLine, holdsMoney } from "@/lib/booking-money";
@@ -34,6 +36,12 @@ export default function DeleteProjectButton({
   booking?: { label: string; ends: boolean; notes: boolean; money?: BookingMoney };
 }) {
   const [confirming, setConfirming] = useState(false);
+  const here = useRef<HTMLDivElement>(null);
+  const was = useRef(false);
+  useEffect(() => {
+    if (confirming !== was.current) here.current?.querySelector<HTMLElement>(confirming ? "input" : "button")?.focus();
+    was.current = confirming;
+  }, [confirming]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -61,9 +69,11 @@ export default function DeleteProjectButton({
 
   if (!confirming) {
     return (
-      <Button variant="delete" onClick={() => setConfirming(true)}>
-        Delete project
-      </Button>
+      <div ref={here} className="contents">
+        <Button variant="delete" onClick={() => setConfirming(true)}>
+          Delete project
+        </Button>
+      </div>
     );
   }
 
@@ -74,8 +84,8 @@ export default function DeleteProjectButton({
       : ` It leaves ${booking.label}.`;
 
   return (
-    <Panel tone="danger">
-      <p className="text-sm">
+    <div ref={here} className="basis-full border-t border-border pt-4">
+      <p>
         This permanently deletes <strong>{projectName}</strong>
         {` and the files stored with it. It can’t be undone.${leaves} Type `}
         <code className="font-mono">DELETE</code>
@@ -113,6 +123,6 @@ export default function DeleteProjectButton({
         </Button>
       </div>
       {error && <FormStatus state="error" error={error} className="mt-3 block" />}
-    </Panel>
+    </div>
   );
 }

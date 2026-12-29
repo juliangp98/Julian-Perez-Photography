@@ -5,7 +5,16 @@ import type { Package } from "@/lib/types";
 // row shares its five lines (name, tagline, price, list, foot), so prices start
 // level however the taglines wrap. A card brings its own space below in place
 // of a row gap, which would open once for each line, the empty ones included.
-export function PackageGrid({ children }: { children: ReactNode }) {
+// `pairs` is for a column of the hub's, which has room for two across at most and
+// goes by its own width, not the window's.
+export function PackageGrid({ pairs = false, children }: { pairs?: boolean; children: ReactNode }) {
+  if (pairs) {
+    return (
+      <div className="@container">
+        <div className="-mb-5 grid grid-cols-1 gap-x-5 @xl:grid-cols-2">{children}</div>
+      </div>
+    );
+  }
   return <div className="-mb-5 grid grid-cols-1 gap-x-5 md:grid-cols-2 xl:grid-cols-3">{children}</div>;
 }
 
@@ -22,9 +31,38 @@ function priceParts(price: string): { before?: string; amount: string; after?: s
 // A package or a bundle on a service page, inside a PackageGrid. `action` is a
 // link at the card's foot, which the bundles have ("Ask about this bundle").
 // With an `id` (packageId in service-guides.ts) a link on the page can lead to
-// it, clear of the menu and with the focus.
-export default function PackageCard({ pkg, action, id }: { pkg: Package; action?: ReactNode; id?: string }) {
+// it, clear of the menu and with the focus. `mark` stands beside the price: the
+// hub's, on one that isn't today's.
+export default function PackageCard({
+  pkg,
+  action,
+  mark,
+  id,
+}: {
+  pkg: Package;
+  action?: ReactNode;
+  mark?: ReactNode;
+  id?: string;
+}) {
   const { before, amount, after } = priceParts(pkg.price);
+  // One element with its spaces in it, so the whole price is copied and read out
+  // as it was typed.
+  const price = (
+    <div data-price className="mt-3.5 font-serif text-4xl leading-[1.3]">
+      {before && (
+        <>
+          <span className="font-sans text-[15px] text-muted">{before}</span>{" "}
+        </>
+      )}
+      {amount}
+      {after && (
+        <>
+          {" "}
+          <span className="block font-sans text-[15px] leading-normal text-muted">{after}</span>
+        </>
+      )}
+    </div>
+  );
   // Each part names its line, so a card without one leaves it empty rather than
   // moving up. The thicker edge takes its extra from the padding, so the words
   // stay level with the cards beside it.
@@ -52,22 +90,14 @@ export default function PackageCard({ pkg, action, id }: { pkg: Package; action?
         </p>
       )}
       <div className="row-start-3">
-        {/* One element with its spaces in it, so the whole price is copied and
-            read out as it was typed. */}
-        <div data-price className="mt-3.5 font-serif text-4xl leading-[1.3]">
-          {before && (
-            <>
-              <span className="font-sans text-[15px] text-muted">{before}</span>{" "}
-            </>
-          )}
-          {amount}
-          {after && (
-            <>
-              {" "}
-              <span className="block font-sans text-[15px] leading-normal text-muted">{after}</span>
-            </>
-          )}
-        </div>
+        {mark ? (
+          <div className="flex flex-wrap items-center gap-x-3">
+            {price}
+            <span className="mt-3.5">{mark}</span>
+          </div>
+        ) : (
+          price
+        )}
         {pkg.priceNote && (
           <div className="mt-1 text-sm text-muted">
             {pkg.priceNote}

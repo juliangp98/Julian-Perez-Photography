@@ -2,11 +2,11 @@
 // link per session in session order (sessionOrder in src/lib/bookings.ts),
 // each with its name in the booking (sessionNames in src/lib/project-name.ts,
 // as the couple's booking page names them) and its status, the page's own
-// marked as the current page. Each link keeps the tab the page is on, so
+// marked as the current page and not underlined. Each link keeps the tab the page is on, so
 // moving between sessions keeps what's being looked at. Server-safe.
 
 import Link from "next/link";
-import Badge from "@/components/ui/Badge";
+import { buttonClass } from "@/components/ui/Button";
 
 export type SwitcherSession = { id: string; name: string; status: string };
 
@@ -26,21 +26,24 @@ export default function SessionSwitcher({
 }) {
   const query = tab ? `?tab=${tab}` : "";
   return (
-    <nav aria-label={`Sessions in ${label}`} className="mt-3">
-      <ul className="flex flex-wrap gap-2">
+    <nav aria-label={`Sessions in ${label}`}>
+      <ul className="flex flex-wrap gap-x-6">
         {sessions.map((s) => {
           const current = s.id === currentId;
+          const words = (
+            <span className="min-w-0 wrap-anywhere">
+              {s.name}
+              {s.status && <span className="font-normal text-muted">, {s.status}</span>}
+            </span>
+          );
           return (
             <li key={s.id} className="max-w-full">
               <Link
                 href={`/admin/projects/${s.id}${query}`}
                 aria-current={current ? "page" : undefined}
-                className={`inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border py-1 pl-3 text-sm transition ${
-                  s.status ? "pr-2" : "pr-3"
-                } ${current ? "border-foreground" : "border-border hover:border-foreground"}`}
+                className={current ? "inline-flex min-h-11 max-w-full items-center text-[15px] font-medium" : buttonClass("text")}
               >
-                <span className="min-w-0 wrap-break-word">{s.name}</span>
-                {s.status && <Badge tone="muted">{s.status}</Badge>}
+                {words}
               </Link>
             </li>
           );

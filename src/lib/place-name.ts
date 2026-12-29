@@ -29,3 +29,12 @@ const named = (text: string | undefined) =>
 // is none, so the email keeps its bracket to fill and can't be sent with it.
 export const emailPlaceName = (place: Place | undefined): string | undefined =>
   named(labelOf(place)) ?? named(words(place?.address));
+
+// A label for a part of the day, which names no place.
+const PART_OF_DAY =
+  /^(?:the )?(?:getting ready|prep(?:aration)?|first look|ceremony|cocktail hour|reception|portraits|photos|rehearsal(?: dinner)?|session|shoot)$/i;
+
+// A place where it stands alone under a project's name: its name, unless that
+// only says which part of the day is there and the address says where.
+export const placeShown = (place: Place | undefined): string | undefined =>
+  (PART_OF_DAY.test(labelOf(place) ?? "") && words(place?.address)) || placeName(place);

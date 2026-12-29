@@ -125,11 +125,11 @@ export default function AdminAddOns({
   return (
     <div>
       {addOns.length > 0 && (
-        <ul ref={listRef} className="mb-4 divide-y divide-border border-b border-border">
+        <ul ref={listRef} className="-mt-2 mb-4 divide-y divide-border border-b border-border">
           {addOns.map((a, i) => (
-            <li key={a.id} className="py-2 text-sm">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0 break-words">
+            <li key={a.id} className="py-1.5">
+              <div className="flex items-center justify-between gap-5">
+                <span className="min-w-0 wrap-anywhere">
                   {a.name}
                   {a.price && <span className="text-muted">{` · ${a.price}`}</span>}
                 </span>
@@ -148,7 +148,7 @@ export default function AdminAddOns({
           ))}
         </ul>
       )}
-      <form onSubmit={add} noValidate aria-label="Add an add-on" className="space-y-3">
+      <form onSubmit={add} noValidate aria-label="Add an add-on" className="space-y-4">
         {offered.length > 0 && (
           <SelectField
             id="add-on-pick"
@@ -163,7 +163,7 @@ export default function AdminAddOns({
           />
         )}
         {earlierYear && (
-          <p className="text-xs text-muted">{`The list has this project's ${earlierYear} prices, from when it began.`}</p>
+          <p className="text-[15px] text-muted">{`The list has this project's ${earlierYear} prices, from when it began.`}</p>
         )}
         <TextField id={NAME_ID} label="Name" value={name} onChange={setName} maxLength={ADD_ON_NAME_MAX} />
         <TextField
@@ -186,7 +186,7 @@ export default function AdminAddOns({
           </Button>
           <FormStatus state={error?.at === "add" ? "error" : done ? "ok" : "idle"} ok={done} error={error?.text} />
         </div>
-        <p className="text-xs text-muted">The client sees these with their price. Bill them on an invoice.</p>
+        <p className="text-[15px] text-muted">The client sees these with their price. Bill them on an invoice.</p>
       </form>
     </div>
   );

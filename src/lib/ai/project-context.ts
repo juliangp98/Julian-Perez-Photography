@@ -55,6 +55,8 @@ import { BOOKING_PLANS, sourceLabel, statusTitle } from "@/lib/labels";
 import { CLIENT_STATUS_CLIENT_LABEL, type ClientStatus } from "@/lib/client-status";
 import { snapshotAnswers } from "@/lib/project-files";
 import { buildAnswerDigest } from "@/lib/questionnaire-digest";
+import type { SavedBrief } from "@/lib/ai-results";
+import { briefBasisText } from "@/lib/ai/shoot-brief";
 import { detailsApart } from "@/lib/details-apart";
 import { withoutMarkers } from "@/lib/email/link-markers";
 import { cut } from "@/lib/ai/ai-voice";
@@ -264,13 +266,14 @@ export function projectFacts(
 // The planning questionnaire's answers as "Label: value" lines under their
 // sections, without the client's contact details, or null before one is
 // submitted. Both tiers may read it: the client wrote it for Julian to plan
-// from. At the client tier, how they found Julian stays out as well.
+// from. At the client tier, how they found Julian stays out as well. `forShoot`
+// is for the prep brief, which goes on the shoot plan (buildAnswerDigest).
 export function projectAnswers(
   record: ClientRecordFull,
-  { tier = "internal" }: { tier?: ContextTier } = {},
+  { tier = "internal", forShoot = false }: { tier?: ContextTier; forShoot?: boolean } = {},
 ): string | null {
   return record.questionnaireSnapshot?.trim()
-    ? buildAnswerDigest(record.serviceType, record.questionnaireSnapshot, { forClient: tier === "client" })
+    ? buildAnswerDigest(record.serviceType, record.questionnaireSnapshot, { forClient: tier === "client", forShoot })
     : null;
 }
 
@@ -280,9 +283,9 @@ export function factLines(facts: string[]): string {
 }
 
 // A short fingerprint of the text an AI result was made from: what the
-// assessment read (the inquiry message) or the brief (the questionnaire
-// answers). A saved result whose fingerprint no longer matches the project is
-// out of date.
+// assessment read (the inquiry message) or the brief (briefBasisText in
+// shoot-brief.ts). A saved result whose fingerprint no longer matches the
+// project is out of date.
 export function aiBasis(text: string | undefined): string {
   return createHash("sha256").update((text ?? "").trim()).digest("hex").slice(0, 16);
 }
@@ -294,6 +297,14 @@ export function isCurrent(
   text: string | undefined,
 ): boolean {
   return !!saved && (!saved.basis || saved.basis === aiBasis(text));
+}
+
+// The project's prep brief while it's up to date. One saved without a
+// fingerprint, or made before the brief read the call, is out of date: it goes
+// on paper, so it's written again first.
+export function currentBrief(record: ClientRecordFull): SavedBrief | undefined {
+  const saved = record.aiResults?.["shoot-brief"];
+  return saved?.basis && saved.basis === aiBasis(briefBasisText(record)) ? saved : undefined;
 }
 
 // Text a client wrote, with email addresses, links and phone numbers taken out
@@ -341,26 +352,35 @@ export const bareName = (name: string) => withoutMarkers(name).replace(/[[\]]/g,
 // (a pair of them asks the model to fill a detail in, and any blocks a
 // send), so a session name loses any it has (withoutMarkers, then the
 // single ones too): "Client, on Engagement: …", "Julian, on Wedding: …".
-export function conversationLines(
+export function conversationLines(messages: ClientMessage[], people: PeopleFor, options: LineOptions = {}): string {
+  return conversationRows(messages, people, options).join("\n\n") || "(No messages yet.)";
+}
+
+type LineOptions = {
+  count?: number;
+  each?: number;
+  clientView?: boolean;
+  booking?: PromptBooking;
+  // Put after a message that was cut.
+  cutShort?: string;
+};
+
+// The same, one line for each message.
+export function conversationRows(
   messages: ClientMessage[],
   people: PeopleFor,
-  {
-    count = 6,
-    each = 600,
-    clientView = false,
-    booking,
-  }: { count?: number; each?: number; clientView?: boolean; booking?: PromptBooking } = {},
-): string {
+  { count = 6, each = 600, clientView = false, booking, cutShort = "" }: LineOptions = {},
+): string[] {
   const recent = conversation(messages, people, { clientView }).slice(-count);
-  if (!recent.length) return "(No messages yet.)";
   const names = new Map(booking?.sessions.map((s) => [s.id, bareName(s.name)]));
   const label = (m: ClientMessage) => {
     const session = names.get(m.projectId);
     return session ? `${writerLabel(m, people)}, on ${session}` : writerLabel(m, people);
   };
-  return recent
-    .map((m) => `${label(m)}: ${withoutContacts(m.bodyText ?? "").trim().slice(0, each)}`)
-    .join("\n\n");
+  return recent.map((m) => {
+    const words = withoutContacts(m.bodyText ?? "").trim();
+    return `${label(m)}: ${words.slice(0, each)}${words.length > each ? cutShort : ""}`;
+  });
 }
 
 // What the tailored call guide was made from: the inquiry, the newest message

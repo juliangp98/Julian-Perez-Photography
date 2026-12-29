@@ -20,21 +20,13 @@ export default function NextStepStrip({ projectId, step }: { projectId: string; 
   const onPage = (href: string) => href.split(/[?#]/)[0] === `/admin/projects/${projectId}`;
   return (
     <section aria-label="Next step">
-      <Panel tone="accent" className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0">
+      <Panel tone="next" size="roomy" className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
+        <div className="min-w-0 flex-[1_1_16rem] sm:flex-[1_1_26rem]">
           <Label>Next step</Label>
-          <p className="mt-1 font-medium">{step.title}</p>
-          {step.detail && <p className="mt-1 text-sm text-muted">{step.detail}</p>}
+          <h2 className="mt-1 font-serif text-2xl leading-tight text-balance wrap-break-word sm:text-[27px]">{step.title}</h2>
+          {step.detail && <p className="mt-1.5 text-pretty text-muted wrap-anywhere">{step.detail}</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-4">
-          {/* Keyed by the project, so a confirmation outlives the step it settled. */}
-          <StepSettled
-            key={projectId}
-            projectId={projectId}
-            sent={step.once}
-            handled={step.handled}
-            handledOn={step.handledOn}
-          />
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 empty:hidden">
           {action &&
             (action.href.includes("#compose") && onPage(action.href) ? (
               <ComposeLink href={action.href} className={buttonClass("main")}>
@@ -45,6 +37,14 @@ export default function NextStepStrip({ projectId, step }: { projectId: string; 
                 {action.label}
               </Button>
             ))}
+          {/* Keyed by the project, so a confirmation outlives the step it settled. */}
+          <StepSettled
+            key={projectId}
+            projectId={projectId}
+            sent={step.once}
+            handled={step.handled}
+            handledOn={step.handledOn}
+          />
         </div>
       </Panel>
     </section>
