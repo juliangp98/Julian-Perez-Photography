@@ -31,6 +31,16 @@ const saved = (r: SharingRow, near: SharingRow[], over: Partial<SharingFields> =
   onlineSharing: nextSharing(r, near, fields(over), checked, new Date().toISOString()),
 });
 
+test("a no or a limit in answers waiting for review is known for one, here or on another project", () => {
+  const held = (r: SharingRow, near: SharingRow[] = []) => sharingView(r, near, named).heldNo;
+  const waiting = (id: string, sharingConsent: string) => row(id, undefined, { questionnairePending: answers({ sharingConsent }) });
+  expect(held(waiting("a", NO))).toBe(true);
+  expect(held(waiting("a", PARTIAL))).toBe(true);
+  expect(held(waiting("a", YES))).toBe(false);
+  expect(held(row("a"), [waiting("b", NO)])).toBe(true);
+  expect(held(row("a"))).toBe(false);
+});
+
 test.describe("what they wrote", () => {
   test("the wedding form's answer reads as a yes, a no or a limit, with the follow-ups it shows", () => {
     expect(sharingSaid(answers({ sharingConsent: YES }))).toMatchObject({ kind: "yes" });

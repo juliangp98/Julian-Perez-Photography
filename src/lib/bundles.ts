@@ -798,19 +798,30 @@ export function isSurprise(
   booking?: { packageName?: string | null; sessions: readonly SurpriseSession[] } | null,
   today: string = studioToday(),
 ): boolean {
-  const listed = booking?.sessions ?? [];
-  const sessions = listed.some((s) => s.id === project.id) ? listed : [...listed, project];
-  const proposals = sessions.filter(isProposal);
-  const named =
-    namesSurprise(booking?.packageName) || sessions.some((s) => namesSurprise(s.package) || namesSurprise(s.includedIn));
-  const couldBe = (s: SurpriseSession) =>
-    !ownPackageOf(s) && !(namesSurprise(s.includedIn) && !s.projectName?.trim());
   const passed = (s: SurpriseSession) => {
     const day = eventDay(s.eventDate);
     const reached = lastOpenStatus({ status: s.status, statusHistory: s.statusHistory });
     return (!!day && day < today) || statusRank(reached) >= statusRank("shot");
   };
-  return (proposals.length ? proposals : named ? sessions.filter(couldBe) : []).some((s) => !passed(s));
+  return proposalsAmong(project, booking).some((s) => !passed(s));
+}
+
+// The sessions that are, or could be, the surprise proposal of a project's
+// booking (or the project itself), whether or not its day has passed. isSurprise
+// reads them, and a journal post waits for every one of them
+// (src/lib/journal-offer.ts).
+export function proposalsAmong<S extends SurpriseSession>(
+  project: S,
+  booking?: { packageName?: string | null; sessions: readonly S[] } | null,
+): S[] {
+  const listed = booking?.sessions ?? [];
+  const sessions = listed.some((s) => s.id === project.id) ? listed : [...listed, project];
+  const proposals = sessions.filter(isProposal);
+  if (proposals.length) return proposals;
+  const named =
+    namesSurprise(booking?.packageName) || sessions.some((s) => namesSurprise(s.package) || namesSurprise(s.includedIn));
+  const couldBe = (s: S) => !ownPackageOf(s) && !(namesSurprise(s.includedIn) && !s.projectName?.trim());
+  return named ? sessions.filter(couldBe) : [];
 }
 
 // Whether a project's own row says it's a surprise, or may be one: for the owner

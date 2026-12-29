@@ -9,6 +9,8 @@
 // project of theirs the same day.
 
 import { createHash } from "node:crypto";
+import { formatHumanDate, studioDayOf } from "./field-format";
+import type { DraftMade } from "./journal-words";
 import { snapshotAnswers } from "./project-files";
 import { firstName } from "./project-name";
 import { formatVal } from "./questionnaire-digest";
@@ -41,6 +43,7 @@ export type SharingRow = {
   questionnaireSnapshot?: string;
   questionnairePending?: string;
   onlineSharing?: OnlineSharing | null;
+  statusHistory?: readonly { changedAt?: string; journal?: string }[];
 };
 
 export type SharingSaid = { kind: "yes" | "no" | "limits"; lines: SharingLine[]; print: string };
@@ -165,7 +168,7 @@ function read(record: SharingRow, near: readonly SharingRow[]) {
   // project, a no or a limit, as with the answers it has.
   const held = [record, ...rows].flatMap((row) => {
     const waiting = sharingSaid(row.questionnairePending);
-    return waiting && (row === record || waiting.kind !== "yes") ? [{ row, print: waiting.print }] : [];
+    return waiting && (row === record || waiting.kind !== "yes") ? [{ row, print: waiting.print, no: waiting.kind !== "yes" }] : [];
   });
   // Every no and limit there is to check with them, by its project.
   const toCheck: Record<string, string> = Object.fromEntries([
@@ -186,11 +189,23 @@ function read(record: SharingRow, near: readonly SharingRow[]) {
 // project, which a save names.
 export const sharingSeen = (record: SharingRow, near: readonly SharingRow[]): string => read(record, near).seen;
 
+// The journal posts drafted from a project, the newest first, each by its title
+// and the studio's day it was made. The same title drafted twice in a day is one.
+function draftsMade(row: SharingRow, from?: string): DraftMade[] {
+  const made = (row.statusHistory ?? []).flatMap(({ journal, changedAt }) =>
+    journal ? [{ title: journal, day: formatHumanDate(studioDayOf(changedAt ?? "")), ...(from ? { from } : {}) }] : [],
+  );
+  return made.filter((d, i) => made.findIndex((o) => o.title === d.title && o.day === d.day) === i).reverse();
+}
+
 // What the project's form shows. `nameOf` names another project.
 export function sharingView<R extends SharingRow>(record: SharingRow, near: readonly R[], nameOf: (row: R) => string): SharingView {
   const { said, held, others, toCheck, seen } = read(record, near);
   const { fields, saw, moved } = standing(record);
   const checks = Object.entries(toCheck);
+  // One about several sessions is noted on each, and named once here, as this
+  // project's own when it's on it.
+  const drafts = [...draftsMade(record), ...near.filter((row) => row.id !== record.id).flatMap((row) => draftsMade(row, nameOf(row)))];
   return {
     saved: fields,
     moved,
@@ -200,7 +215,9 @@ export function sharingView<R extends SharingRow>(record: SharingRow, near: read
     saidNo: said?.kind === "no",
     others: others.map((o) => ({ id: o.row.id, name: nameOf(o.row as R), lines: o.lines })),
     held: held.map((h) => (h.row.id === record.id ? "" : nameOf(h.row as R))),
+    heldNo: held.some((h) => h.no),
     check: !checks.length ? "none" : checks.every(([id, p]) => saw[id] === p) ? "checked" : "waiting",
+    drafts: drafts.filter((d, i) => drafts.findIndex((o) => o.title === d.title && o.day === d.day) === i),
   };
 }
 

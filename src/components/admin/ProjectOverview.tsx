@@ -23,7 +23,8 @@
 // (the `sent` it's given), and on a session that isn't the one the review is
 // asked on, says which one it comes after while it's still to do. The gallery
 // and the full film each have their ticks where the project owes one
-// (src/lib/deliveries.ts) or has one on it.
+// (src/lib/deliveries.ts) or has one on it. Under those, a shot project leads to
+// the journal's drafter, which says itself when it can't start from it yet.
 
 import type { ComponentProps, ReactNode } from "react";
 import AreaPart from "@/components/area/AreaPart";
@@ -49,6 +50,7 @@ import { documentTypeLabel, paymentMethodLabel } from "@/lib/labels";
 import { paperworkChecks, type ChecklistItem } from "@/lib/paperwork-checks";
 import { newestPlan } from "@/lib/plan-pdfs";
 import { projectLink } from "@/lib/project-links";
+import { wasShot } from "@/lib/project-state";
 import type { AnswerGroup } from "@/lib/questionnaire-digest";
 import type { RichBlock, SiteWords } from "@/lib/rich-text";
 import { fileHref } from "@/lib/uploads";
@@ -385,6 +387,11 @@ export default function ProjectOverview({
       {where}
       <AreaPart title={phase === "booked" ? "Toward the shoot" : "Toward delivery"}>
         <Checklist items={items} />
+        {phase === "after" && ai && wasShot(record) && (
+          <Button href={`/admin/content?tab=copy&project=${record.id}#journal-post`} variant="text" className="mt-1">
+            Write a journal post
+          </Button>
+        )}
       </AreaPart>
     </>,
     <>

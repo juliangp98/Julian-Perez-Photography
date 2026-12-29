@@ -379,6 +379,11 @@ test.describe("on a project", () => {
       inquiry_message: "We'd love outdoor photos.",
       questionnaire_snapshot: answers({ mood: "Relaxed" }),
       online_sharing: { ...NOT_ASKED, answer: "yes", note: MARK, at: new Date().toISOString(), saw: {} },
+      // A journal post drafted from it, as its note in the activity log keeps it.
+      status_history: [
+        { status: "booked", changedAt: new Date().toISOString() },
+        { kind: "note", status: "booked", changedAt: new Date().toISOString(), note: 'Drafted a journal post: "Marzipan harbor"', journal: "Marzipan harbor" },
+      ],
     });
     await adminRequest.post("/api/admin/collaborators", { data: { action: "add", projectId: p.id, email: second, sendInvite: false } });
     // It's there for him.
@@ -391,7 +396,7 @@ test.describe("on a project", () => {
     await adminRequest.post("/api/admin/draft-email", { data: { projectId: p.id, templateId: "inquiry-reply" } });
     const prompts = await fakes.calls("ai");
     expect(prompts.length).toBeGreaterThan(2);
-    expect(JSON.stringify(prompts)).not.toContain(MARK);
+    expect(JSON.stringify(prompts)).not.toContain("Marzipan");
 
     await adminPage.goto(`/admin/projects/${p.id}/client`);
     await expect(adminPage.getByRole("heading", { level: 1 }).first()).toBeVisible();

@@ -806,12 +806,16 @@ export function callHome(serviceType: string | undefined, key: string): Entry | 
   return tables.find((homes) => Object.hasOwn(homes, key))?.[key];
 }
 
+// What a call's answer reads under when nothing says what was asked.
+export const EARLIER_QUESTION = "An earlier question";
+
 // One answer from a call as the plan and the brief read it: the question it was
 // typed under, the answer, its home, and whether the question was written for
 // this client alone: the tailored ones, what they asked him, and one no guide
 // asks any more. The AI that writes those knows the budget, so they are read
-// for any word about money, and the rest for an amount.
-export type CallAnswer = { ask: string; answer: string; home: Home; oneClients: boolean };
+// for any word about money, and the rest for an amount. `key` is what it's saved
+// under (src/lib/discovery-guides.ts).
+export type CallAnswer = { key: string; ask: string; answer: string; home: Home; oneClients: boolean };
 
 // Every answer from a call that may be read out, in the guide's order, then the
 // ones it doesn't ask. Never one kept about money, or a blank. A question whose
@@ -834,7 +838,8 @@ export function callAnswers(
     if (home === NEVER) return [];
     return [
       {
-        ask: then || now || "An earlier question",
+        key,
+        ask: then || now || EARLIER_QUESTION,
         answer,
         home: home ?? ALSO,
         oneClients: !listed || key === THEIR_QUESTIONS,

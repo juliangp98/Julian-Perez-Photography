@@ -417,6 +417,15 @@ export function eventMonthYear(d?: string | null): { month: number | null; year:
   return { month: m ? monthNumber(m[1]) || null : null, year: +years[0] };
 }
 
+// The season and year a calendar day falls in ("Fall 2026"), or "" for a value
+// that isn't one. December counts with its own year.
+export function seasonOf(day: string): string {
+  const m = day.match(/^(\d{4})-(\d{2})-\d{2}$/);
+  if (!m) return "";
+  const season = ["Winter", "Spring", "Summer", "Fall"][Math.floor((Number(m[2]) % 12) / 3)];
+  return `${season} ${m[1]}`;
+}
+
 // The month and year a day was, written out ("September 2024"), from text that
 // names both ("Sept 2024", "2024-09-12", "September 12, 2024"). Null for
 // anything that doesn't: "3 days ago" is only true on the day it's written.

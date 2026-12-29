@@ -795,7 +795,7 @@ const CONTENT = {
   "/admin/content?tab=copy": {
     says: [
       "Journal posts and page copy",
-      /^Give it a topic for a new journal post, or pick a page to tighten or rewrite/,
+      /^Give it a topic for a new journal post, start one from a project you.ve finished, or pick a page to tighten or rewrite/,
       "Portfolio image alt text",
       /^Describe gallery photos for screen readers and search\./,
     ],

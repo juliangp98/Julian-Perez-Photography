@@ -284,7 +284,8 @@ suspected of being exposed, and as part of a quarterly audit.
 - [ ] Whether a client is OK with a journal post
       (`client_records.online_sharing`, with Julian's note about it) is the
       owner's alone. It's read only by the owner's one-project read
-      (`detailSelect()`) and `listSharingNear`, never by the lists, the
+      (`detailSelect()`), `listSharingNear` and, for the journal's drafter,
+      `withSessionSharing`, never by the lists, the
       client's or partner's read, a second photographer's or an AI prompt,
       and written only through `/api/admin/update`. A yes says nothing on its
       own: `sharingView` holds it while the client's own words, here or on a
@@ -292,6 +293,34 @@ suspected of being exposed, and as part of a quarterly audit.
       and leaves it out once either first name on the project is another
       one. Read the answer through it, never off the column.
       Mark a new form question about sharing photos `sharing: true`.
+- [ ] A journal post started from a project goes to the AI provider, then on
+      the public site, so what it may hold is worked out on the server alone
+      (`src/lib/journal-offer.ts`, from the read in `src/lib/journal-read.ts`)
+      and never taken from the page. With nothing private ticked, the AI is
+      sent the kind of session, its season and year, what was made, the town
+      and the lines Julian typed. A post about a whole booking is the same
+      for every session, each held to every rule by itself: one that fails
+      any stops them all. A private thing goes only when he ticks it,
+      with emails, phone numbers, handles, links, street addresses and
+      amounts taken out as far as their shape tells, which the page says he
+      should read for; his own lines and the town go as typed. The page
+      posts a key and a fingerprint for each tick, and the route reads the
+      project again and refuses (409) when his yes no longer stands, when
+      answers about sharing wait for review, when the kids aren't spoken for,
+      while a surprise in the booking may still be one, or when ticked words
+      have changed. Never offered, and never on the page: contact details,
+      addresses, the budget and prices, how they found him, files and their
+      names, held answers, a second photographer's or a Cc person's mail, his
+      mail, the booking's name, a session not written about, and any question
+      that asks for, or whose own example or usual answer holds, a child's
+      name or age or a place. A new source of words goes in by hand, and a
+      form's or a call guide's question by its place in
+      `src/lib/journal-answers.ts`: one without a place is never offered. Failures there are reported
+      through `plainError()` (`src/lib/plain-error.ts`), which drops the
+      error's own message, since a provider's can repeat the prompt.
+      `journal-offer.spec.ts` plants a word in every private place and
+      follows each one. The draft's title is kept in the project's activity
+      log (`status_history`), which stays the owner's.
 - [ ] Bookings (`src/lib/bookings-store.ts`, the only reader and writer of
       the `bookings` table). The table has RLS on and no policies, and its
       functions (`booking_pair`, `backfill_bookings`, `join_booking`,
@@ -605,8 +634,8 @@ suspected of being exposed, and as part of a quarterly audit.
       question goes to the AI provider with the 7 messages before it, and
       nowhere else (`src/components/marketing/concierge-store.ts`).
 - [ ] The email drafter's examples come from other clients' mail, so
-      nothing naming one may reach a prompt or the Content page: every
-      example goes through `redactForStyle()`
+      nothing naming one of them may reach a prompt or the Content page
+      through an example: every example goes through `redactForStyle()`
       (`src/lib/ai/voice-samples.ts`), and an email pasted on the
       Content page is saved to `voice_examples` only after it, never as
       pasted. An email that mentions a password, a code or a login

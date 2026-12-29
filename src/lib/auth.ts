@@ -14,7 +14,7 @@
 import { SignJWT, errors, jwtVerify } from "jose";
 import { CONTENT_TABS, PROJECT_TABS, SHOW_KEYS } from "./admin-tabs";
 import { EMAIL_TEMPLATES } from "./email/email-pipeline";
-import { RECORD_ID_PATTERN } from "./record-id";
+import { RECORD_ID_PATTERN, isRecordId } from "./record-id";
 import { FILE_KEY_PATTERN } from "./uploads";
 
 export const SESSION_COOKIE = "jpp_portal_session";
@@ -65,10 +65,14 @@ const PROJECT_KEYS: ReturnKeys = [
   ["doc", (value) => /^[A-Za-z0-9-]{1,64}$/.test(value)],
   ["show", oneOf(SHOW_KEYS)],
 ];
-// The Content page: its tab, and the service whose call guide it shows.
+// The Content page: its tab, the service whose call guide it shows, and the
+// project a journal post is started from, with whether it's about its whole
+// booking.
 const CONTENT_KEYS: ReturnKeys = [
   ["tab", oneOf(tabKeys(CONTENT_TABS))],
   ["service", (value) => /^[a-z0-9-]{1,60}$/.test(value)],
+  ["project", isRecordId],
+  ["sessions", oneOf(["all"])],
 ];
 
 // The studio pages sign-in may return to, each with the query keys it keeps:

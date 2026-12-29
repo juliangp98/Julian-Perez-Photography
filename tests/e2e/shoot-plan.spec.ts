@@ -478,13 +478,17 @@ test("a short name says what was asked, so a yes or a no can't read as something
 
 test("what counts as money, and what only looks like it", () => {
   for (const text of ["$3,000", "about 3,000 dollars", "3k", "under 5k", "our budget is 5k", "two grand", "2.5k to 3.5k", "five hundred dollars",
-    "4-5k", "4 to 5k", "3000$", "USD 3000", "2000 euros", "four grand max", "3 Grand.", "a couple of grand", "three thousand", "25 hundred", "can we do 3,000 in two payments?", "under 500", "no more than 2500", "We'd pay 10k"]) {
+    "4-5k", "4 to 5k", "3000$", "USD 3000", "2000 euros", "four grand max", "3 Grand.", "a couple of grand", "three thousand", "25 hundred", "can we do 3,000 in two payments?", "under 500", "no more than 2500", "We'd pay 10k",
+    // A bare number beside a word about paying.
+    "Their budget is 5000 for photos", "They paid 1200 down", "Package is 2800 plus tax", "Retainer 700 paid", "budget: 4500", "budget 4000-5000", "quoted them 3200", "a deposit of 500", "2500 budget", "budget of 2000", "the balance is 1500"]) {
     expect(namesAmount(text), text).toBe(true);
     expect(withoutAmounts(text), text).toContain("[amount]");
     expect(namesAmount(withoutAmounts(text)), text).toBe(false);
   }
   for (const text of ["the 5K starts at 8", "120 guests", "2,500 square feet", "a dollar dance", "two grand entrances", "May 2027", "4:30",
-    "21 Grand Street", "11800 Grand Park Ave", "5 Grand Central", "2 grand pianos", "a grand old barn", "ceremony at 4:30, Grand Ballroom at 6", "18:00 Grand entrance", "4K delivery", "About 2k people", "About 3k square feet", "1,200 photos", "three thousand people", "up to 500 guests", "4 to 5"]) {
+    "21 Grand Street", "11800 Grand Park Ave", "5 Grand Central", "2 grand pianos", "a grand old barn", "ceremony at 4:30, Grand Ballroom at 6", "18:00 Grand entrance", "4K delivery", "About 2k people", "About 3k square feet", "1,200 photos", "three thousand people", "up to 500 guests", "4 to 5",
+    // A number that only stands beside one.
+    "the 2027 package", "a budget for 2027", "We paid in 2026", "package of 400 photos", "paid for 120 guests", "1200 down the road", "paid parking at 1200 N Veitch", "paid by 1030", "paid 100%", "deposit due 2027-05-01"]) {
     expect(namesAmount(text), text).toBe(false);
     expect(withoutAmounts(text), text).toBe(text);
   }

@@ -119,6 +119,7 @@ import {
   type QuestionnaireCapture,
 } from "@/lib/clients";
 import { discardStoredFile, discardUnlinkedPlanPdf } from "@/lib/blob";
+import { takeDownLine } from "@/lib/journal-drafts";
 import { planPdfFor } from "@/lib/plan-pdfs";
 import { drawPlanPdf, storePlanPdf } from "@/lib/pdf/plan";
 import * as Sentry from "@sentry/nextjs";
@@ -347,6 +348,9 @@ export const POST = defineRoute({
     // Who else is on the date these gave the project, checked meanwhile too.
     // Never throws.
     const datePromise = formDateLine(projectId, capture?.dateSet, replyPromise, "questionnaire");
+    // The journal posts drafted from the project, when these bring a no or a
+    // limit on sharing. Never throws.
+    const takeDownPromise = takeDownLine(projectId, held, "questionnaire");
     // The keyed links for the thank-you, read while the emails go: on a
     // booking's session, its booking's other services' sessions; elsewhere,
     // the bundle siblings the trusting address has open. Whoever may be the
@@ -487,14 +491,17 @@ export const POST = defineRoute({
     // could have landed on, a held set these trusted answers replaced or left
     // some of, and where the uploads are when no project holds the answers. A
     // detail of the project's they only filled in is neither listed nor called
-    // nothing.
+    // nothing. The journal posts to take down, when these bring a no or a limit,
+    // lead the notes.
     const had = capture?.joined?.had;
     const day = formatHumanDate(had?.at, { timeZone: STUDIO_TIME_ZONE, withYear: false });
     const dateLine = await datePromise;
+    const takeDown = await takeDownPromise;
     const changes = had?.changes.length
       ? { title: CHANGED_ANSWERS.changed(day), rows: answerChanges(asked, had.changes, had.cleared) }
       : undefined;
     const notes = [
+      takeDown,
       had && !changes && !had.details && !capture?.unapplied && !capture?.kept
         ? had.repeat
           ? KEYLESS_ANSWERS.already

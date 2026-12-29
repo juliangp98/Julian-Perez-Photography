@@ -78,6 +78,7 @@ test("no budget, referral, price or payment is in what's sent, and nor is his to
     {
       messages: [
         message(1, "We paid the $1,500 today! Also, the ceremony moved to 4:30."),
+        message(3, "Our budget is 5200 now, and we paid 1300 down."),
         message(2, "The last $3,000 is due on June 1.", { direction: "out", kind: "compose", status: "sent", fromAddr: "julian@example.com", toAddr: "avery@example.com" }),
       ],
     },
@@ -85,7 +86,7 @@ test("no budget, referral, price or payment is in what's sent, and nor is his to
   const text = sent!.prompt;
   const { notes: his, history, planSummary, ...never } = NEVER_PRINTED;
   void [history, planSummary];
-  for (const word of [...Object.values(never), "$", "5,000", "How they found", "Budget:", "Send the contract"]) expect(text, word).not.toContain(word);
+  for (const word of [...Object.values(never), "$", "5,000", "5200", "1300", "How they found", "Budget:", "Send the contract"]) expect(text, word).not.toContain(word);
   expect(namesAmount(text)).toBe(false);
   // His notes are read, with what isn't money still in them, and so is the rest.
   expect(text).toContain(`They have about [amount]. ${his}`);

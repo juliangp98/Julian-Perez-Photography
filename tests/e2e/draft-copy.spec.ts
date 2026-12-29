@@ -105,6 +105,16 @@ test("draft-copy: a journal post keeps the addresses in Julian's topic, and one 
   });
 });
 
+test("draft-copy: a long title and excerpt end on a whole word within what Studio takes", async ({ adminRequest: request, fakes }) => {
+  const words = "documentary weddings in the rain ".repeat(20).trim();
+  await fakes.script({ replies: [JSON.stringify({ ...POST, title: words.slice(0, 150), excerpt: words.slice(0, 400) })] });
+  const res = await request.post("/api/admin/draft-copy", { data: { kind: "journal", topic: "Documentary weddings" } });
+  const { post } = (await res.json()) as { post: typeof POST };
+  expect(post.title.length).toBeLessThanOrEqual(120);
+  expect(post.excerpt.length).toBeLessThanOrEqual(280);
+  for (const cut of [post.title, post.excerpt]) expect(words.startsWith(`${cut} `)).toBe(true);
+});
+
 test("draft-copy: a reply that isn't the draft asked for says so", async ({ adminRequest: request }) => {
   // Unscripted, the fake provider answers with plain text, not JSON.
   for (const data of [

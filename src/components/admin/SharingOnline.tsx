@@ -7,6 +7,10 @@
 // session of the booking or another project of theirs that day. While one is
 // unchecked his yes waits, and only the tick under their words settles it.
 //
+// A no, his or one of theirs he hasn't checked, one in answers waiting for
+// review among them, lists the journal posts drafted from the project, to take
+// down if one is up.
+//
 // The form saves it with everything else (useSharing's `post`). When the page
 // is read again with an answer saved elsewhere, his in another tab say, the two
 // are joined: whatever the other save changed shows here, so an old yes never
@@ -29,6 +33,7 @@ import {
   type SharingLine,
   type SharingView,
 } from "@/lib/sharing";
+import { TAKE_DOWN, draftLine } from "@/lib/journal-words";
 
 export function useSharing(view: SharingView) {
   // `base` is the saved answer the picks are compared with and `at` when it
@@ -122,7 +127,7 @@ export default function SharingOnline({
 }) {
   const { fields, set } = sharing;
   return (
-    <fieldset>
+    <fieldset id="sharing-online" className="lands">
       <legend className="font-serif text-lg">Sharing online</legend>
       <p className="mt-1 text-sm text-muted">Ask them before you write a journal post about this one.</p>
       <div className="mt-4 space-y-5">
@@ -175,6 +180,17 @@ export default function SharingOnline({
               </div>
             )}
             {view.check === "checked" && <p className="text-sm text-muted">You&rsquo;ve checked this with them.</p>}
+          </Panel>
+        )}
+        {view.drafts.length > 0 && (fields.answer === "no" || view.check === "waiting" || view.heldNo) && (
+          <Panel surface="background">
+            <p className="text-sm font-medium">Journal posts drafted from this project</p>
+            <ul className="mt-1 space-y-1 text-sm wrap-anywhere">
+              {view.drafts.map((draft) => (
+                <li key={draftLine(draft)}>{draftLine(draft)}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-sm">{TAKE_DOWN}</p>
           </Panel>
         )}
         <div className="grid sm:grid-cols-2 gap-5">

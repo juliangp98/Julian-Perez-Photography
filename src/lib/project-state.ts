@@ -5,12 +5,18 @@
 // the next steps (next-step.ts) and the date check (date-check.ts) all ask.
 // Pure.
 
-import { CLIENT_STATUS_TERMINAL, statusMoves, statusRank, type ClientStatus } from "./client-status";
+import { CLIENT_STATUS_TERMINAL, lastOpenStatus, statusMoves, statusRank, type ClientStatus } from "./client-status";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 // Archived, lost or declined.
 export const isClosed = (status?: string): boolean => CLIENT_STATUS_TERMINAL.includes(status as ClientStatus);
+
+// Whether a project got as far as Shot and wasn't lost or declined, as one a
+// journal post can start from did. An archived one goes by the last status it
+// held.
+export const wasShot = (p: { status?: string; statusHistory?: { status?: string }[] }): boolean =>
+  p.status !== "lost" && p.status !== "declined" && statusRank(lastOpenStatus(p)) >= statusRank("shot");
 
 // Whether a Square contract of Julian's is on the project: a lead with one
 // said yes, so it's past the inquiry reply and the quote's follow-ups (the

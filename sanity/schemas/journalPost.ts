@@ -7,7 +7,13 @@
 // for accessibility — the rendering layer relies on this for <Image alt="…">.
 
 import { defineField, defineType } from "sanity";
+import { EXCERPT_MAX, TITLE_MAX } from "../../src/lib/journal-words";
 import { plainWords } from "./wording";
+
+// A photo here can be re-cropped, and the file's own name isn't kept with it:
+// anyone can read what Studio holds, and a file is often named after a client.
+// One picked from the library keeps the name it came with.
+const PHOTO = { hotspot: true, storeOriginalFilename: false };
 
 export const journalPost = defineType({
   name: "journalPost",
@@ -18,7 +24,7 @@ export const journalPost = defineType({
     defineField({
       name: "title",
       type: "string",
-      validation: (r) => r.required().max(120),
+      validation: (r) => r.required().max(TITLE_MAX),
     }),
     defineField({
       name: "slug",
@@ -38,14 +44,14 @@ export const journalPost = defineType({
       name: "excerpt",
       type: "text",
       rows: 3,
-      validation: (r) => r.required().max(280),
+      validation: (r) => r.required().max(EXCERPT_MAX),
       description: "Short teaser shown on the journal index and in OG cards.",
     }),
     defineField({
       name: "coverImage",
       title: "Cover image",
       type: "image",
-      options: { hotspot: true },
+      options: PHOTO,
       fields: [
         {
           name: "alt",
@@ -65,7 +71,7 @@ export const journalPost = defineType({
         { type: "block" },
         {
           type: "image",
-          options: { hotspot: true },
+          options: PHOTO,
           fields: [
             {
               name: "alt",

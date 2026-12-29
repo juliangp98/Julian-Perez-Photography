@@ -4127,6 +4127,9 @@ export type ClientStatusEntry = {
   note?: string;
   kind?: "note";
   from?: "internal-notes";
+  // On the note a journal post drafted from the project leaves, the draft's
+  // title, so a later no can name it (draftsMade in src/lib/sharing-words.ts).
+  journal?: string;
 };
 export type ClientRecordFull = ClientRecordSafe & {
   budget?: string;
@@ -4421,7 +4424,7 @@ export async function updateClientAdmin(
 // Add a dated note to the project's activity log, under the status it has
 // now. One statement (add_activity in supabase/schema.sql), so a note landing
 // while a send moves the project isn't lost. Says whether the project exists.
-export async function addNote(id: string, note: string): Promise<boolean> {
+export async function addNote(id: string, note: string, more: Pick<ClientStatusEntry, "journal"> = {}): Promise<boolean> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return false;
   const { data: row, error: selErr } = await db()
     .from(TABLE)
@@ -4432,11 +4435,15 @@ export async function addNote(id: string, note: string): Promise<boolean> {
   if (!row) return false;
   const { data, error } = await db().rpc("add_activity", {
     p_id: id,
-    p_entry: { kind: "note", status: row.status, note, changedAt: nowIso() },
+    p_entry: { kind: "note", status: row.status, note, changedAt: nowIso(), ...more },
   });
   if (error) throw error;
   return data === true;
 }
+
+// Notes a journal post drafted from the project, by its title.
+export const noteJournalDraft = (id: string, title: string): Promise<boolean> =>
+  addNote(id, `Drafted a journal post: "${title}"`, { journal: title });
 
 // ── A booking's sessions ──
 //
@@ -4586,14 +4593,16 @@ export type SharingNear = SharingRow & NameableRecord;
 // The projects whose no or limit on sharing bears on this one: the other
 // sessions of its booking (`bookingId`), and the others its client or partner
 // owns on the same day, a wedding's film kept as a project of its own, say.
-// For the owner's Details tab and its save alone.
+// Each with its activity log, for the journal posts drafted from it. For the
+// owner alone: the Details tab and its save, the journal's drafter, and the alert
+// about new answers.
 export async function listSharingNear(
   record: Pick<ClientRecordFull, "id" | "email" | "partnerEmail" | "eventDate">,
   bookingId?: string,
 ): Promise<SharingNear[]> {
   if (!isClientsStoreConfigured()) return [];
   const projection = () =>
-    "id, serviceType:service_type, eventDate:event_date, questionnaireSnapshot:questionnaire_snapshot" +
+    "id, serviceType:service_type, eventDate:event_date, questionnaireSnapshot:questionnaire_snapshot, statusHistory:status_history" +
     cols(projectNameGroup) +
     cols(pendingGroup) +
     cols(sharingGroup);
@@ -4618,6 +4627,46 @@ export async function listSharingNear(
   for (const row of owned.flat()) if (!near.has(row.id) && dayWritten(row.eventDate) === day) near.set(row.id, untagged(row));
   near.delete(record.id);
   return [...near.values()];
+}
+
+// A booking's sessions, each with its own answer about sharing online and any
+// answers of theirs held for review, which may say something of it: for the
+// journal's drafter alone, when a post is about the whole booking. The read of a
+// booking's sessions that the hub and the portal share (listBookingMembers)
+// never asks for either. One no longer in the booking comes back as it was
+// given, with no answer.
+export async function withSessionSharing(sessions: readonly ClientRecordFull[], bookingId: string): Promise<ClientRecordFull[]> {
+  if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [...sessions];
+  const { data, error } = await readWithOptionalColumns(
+    () => "id" + cols(sharingGroup) + cols(pendingGroup),
+    (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId),
+  );
+  if (error) throw error;
+  type Row = Pick<ClientRecordFull, "id" | "onlineSharing" | "questionnairePending">;
+  const answers = new Map(rowsOf<Row>(data).map((row) => [row.id, row]));
+  return sessions.map((s) => ({ ...s, ...answers.get(s.id) }));
+}
+
+// The projects at Shot or later, or closed as archived, with what names each and
+// tells whether it's over, for the list a journal post is started from.
+export type ShotRow = NameableRecord & Pick<ClientRecordFull, "id" | "status" | "statusHistory" | "secondaryDates">;
+export async function listShotProjects(): Promise<ShotRow[]> {
+  if (!isClientsStoreConfigured()) return [];
+  const { data, error } = await readWithOptionalColumns(
+    () =>
+      "id, clientName:client_name, status, serviceType:service_type, eventDate:event_date, secondaryDates:secondary_dates, statusHistory:status_history" +
+      cols(projectNameGroup),
+    (sel) =>
+      readAll("id", (after) => {
+        const q = db()
+          .from(TABLE)
+          .select(sel, { count: "exact" })
+          .in("status", ["shot", "editing", "delivered", "complete", "archived"] satisfies ClientStatus[]);
+        return (after ? q.gt("id", after) : q).order("id").limit(PAGE_ROWS);
+      }),
+  );
+  if (error) throw error;
+  return rowsOf<ShotRow>(data);
 }
 
 // Whether the store holds the answer about sharing. Once a read has found the
