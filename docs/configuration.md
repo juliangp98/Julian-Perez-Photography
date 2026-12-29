@@ -62,7 +62,7 @@ The site checks itself: missing settings that production needs are logged once w
 | `GOOGLE_PLACES_API_KEY` | optional | Live Google reviews and address autocomplete. | Reviews fall back to the ones in site settings; address fields are plain text. |
 | `GOOGLE_PLACE_ID` | optional | The Google Business listing for reviews. | No live reviews. |
 | `CRON_SECRET` | needed | Authorizes the daily cron (keep-alive, delivery check, morning email, AI model check, file cleanup). | In production the cron refuses to run. |
-| `NEXT_PUBLIC_SENTRY_DSN` | optional | Error reporting. | Errors aren't reported anywhere. |
+| `NEXT_PUBLIC_SENTRY_DSN` | optional | Error reporting. | Errors go to the Sentry project built into the code. |
 | `SENTRY_DEV` | optional | Set to 1 to report errors from a local dev server. | Nothing breaks. |
 | `NEXT_PUBLIC_SENTRY_DEV` | optional | Set to 1 to report browser errors from a local dev server. | Nothing breaks. |
 

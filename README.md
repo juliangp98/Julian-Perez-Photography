@@ -301,15 +301,15 @@ Three sources:
 
 ## Embedded third-party tools
 
-- `**/book**` — links each of the four calls in `siteSettings.calls` to its own page at Square, in a new tab. Square's page is never put in a frame: there it shows no times, and any press on it opens a new tab where the visitor begins again.
-- `**/client`** links to `siteSettings.clientGalleryUrl` (Pic-Time) in a tab of its own, beside the portal's sign-in. Nothing is embedded there.
+- **`/book`** — links each of the four calls in `siteSettings.calls` to its own page at Square, in a new tab. Square's page is never put in a frame: there it shows no times, and any press on it opens a new tab where the visitor begins again.
+- **`/client`** links to `siteSettings.clientGalleryUrl` (Pic-Time) in a tab of its own, beside the portal's sign-in. Nothing is embedded there.
 - **Google Reviews** — `src/components/marketing/GoogleReviews.tsx` tries the Places API first. If the call fails or env vars are unset, it renders the reviews typed into `siteSettings.testimonials`, with the month and year each was left where that's known, no count and no average, and a link to `siteSettings.googleProfileUrl` ("All reviews on Google →"). Home, `/inquire` and `/client` show the first three with words. A typed date without a month and a year ("3 days ago") shows no date. A failed call is reported to Sentry at most once a day from each server. If both are empty, the component renders `null` so the page degrades cleanly.
 
 ## Journal (Sanity CMS)
 
 The `/journal` section is backed by a Sanity project. The embedded Studio lives at `/studio` and is bypassed by the site's Nav/Footer so it owns the full viewport.
 
-- **Editing**: go to `/studio`, sign in with the Sanity account that owns the project, and publish or edit any document. With `SANITY_WEBHOOK_SECRET` configured, changes appear on the site within a second of publish. Without the webhook, a page shows an edit within the hour (`CONTENT_REVALIDATE_SECONDS` in `src/sanity/queries.ts`).
+- **Editing**: go to `/studio`, sign in with the Sanity account that owns the project, and publish or edit any document. With `SANITY_WEBHOOK_SECRET` configured, changes appear on the site within seconds of publish. Without the webhook, a page shows an edit within the hour (`CONTENT_REVALIDATE_SECONDS` in `src/sanity/queries.ts`).
 - **Schemas in Studio**: `journalPost`, `siteSettings` (singleton), `categoryUmbrella` (locked set of 4), `serviceCategory` + inline `pkg`/`addOn`/`guide` objects, `portfolioCategory` (metadata-only — binaries stay in `/public`), and `aboutPage` (singleton). See `sanity/README.md` for the rendering surface per schema.
 - **No env vars set?** `/journal` renders as a journal with no post, `/studio` boots Sanity's project-connect screen, and every server page falls back to hard-coded values from `src/lib/*-data.ts`. None of this breaks the build.
 
@@ -679,7 +679,7 @@ cookies are signed with `AUTH_SECRET` via `jose`. The key on a project's form li
   `https://<ref>.supabase.co`).
   - **Secret key** (`SUPABASE_SERVICE_ROLE_KEY`) — Settings → **API Keys**.
   Newer projects show a **Secret** key (`sb_secret_…`); older ones have it
-  under the **Legacy API keys** tab as `**service_role`** (the long `eyJ…`
+  under the **Legacy API keys** tab as **`service_role`** (the long `eyJ…`
   JWT). Either works — it's the full-access backend key. **Not** the
   `anon` / publishable key.
 4. **Generate the sign-in secret.** This is not a Supabase value: run
