@@ -19,13 +19,14 @@ import { PLAN_FACTS_HEADER, planLines, readPlanFacts, type PlanFacts } from "@/l
 
 export default function BeforeShoot({
   projectId,
-  filename,
+  filenames,
   facts,
   brief,
 }: {
   projectId: string;
-  // The file's name: the shoot's day, and no one's name.
-  filename: string;
+  // The files' names, his own copy's and the one to hand over: the shoot's day,
+  // and no client's name.
+  filenames: { full: string; handed: string };
   facts: PlanFacts;
   // The prep brief, where there's one or something to write one from.
   brief?: {
@@ -38,9 +39,16 @@ export default function BeforeShoot({
   const [full, setFull] = useState(true);
   const [state, setState] = useState<"idle" | "making" | "ok" | "error">("idle");
   const [error, setError] = useState("");
-  // What the last PDF said of itself, for the copy it was.
-  const [made, setMade] = useState<PlanFacts>();
-  const known = made ?? facts;
+  // What the last PDF said of itself, and which copy it was: it holds for that
+  // copy alone, and until the project changes under it.
+  const [made, setMade] = useState<{ facts: PlanFacts; full: boolean }>();
+  const page = JSON.stringify(facts);
+  const [seen, setSeen] = useState(page);
+  if (page !== seen) {
+    setSeen(page);
+    setMade(undefined);
+  }
+  const known = made?.full === full ? made.facts : facts;
 
   async function make() {
     setState("making");
@@ -53,8 +61,9 @@ export default function BeforeShoot({
       setError(answer.error);
       return setState("error");
     }
-    setMade(readPlanFacts(answer.headers.get(PLAN_FACTS_HEADER)));
-    saveFile(answer.file, filename);
+    const said = readPlanFacts(answer.headers.get(PLAN_FACTS_HEADER));
+    setMade(said && { facts: said, full });
+    saveFile(answer.file, full ? filenames.full : filenames.handed);
     setState("ok");
   }
 
@@ -69,6 +78,8 @@ export default function BeforeShoot({
             <input
               type="checkbox"
               checked={full}
+              // The copy being made is the one that was asked for.
+              disabled={state === "making"}
               onChange={(e) => {
                 setFull(e.target.checked);
                 setState("idle");

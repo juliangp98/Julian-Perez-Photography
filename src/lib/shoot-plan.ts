@@ -68,8 +68,9 @@ const HIS_ENGAGEMENT: Home = { section: "also", label: "Engagement session", his
 // ── The day's own order ──
 
 // A form's time questions, in the order the day goes, whatever the clock says:
-// a send-off at 12:15 AM stays last. `place` is the question that says where.
-export type DayRow = { id: string; what: string; place?: string };
+// a send-off at 12:15 AM stays last. `place` is the question that says where, and
+// `ends` marks a time his work is over by.
+export type DayRow = { id: string; what: string; place?: string; ends?: true };
 export const DAY: Partial<Record<QuestionnaireSlug, readonly DayRow[]>> = {
   weddings: [
     { id: "photoStartTime", what: "Photos start" },
@@ -79,12 +80,12 @@ export const DAY: Partial<Record<QuestionnaireSlug, readonly DayRow[]>> = {
     { id: "cocktailHourTime", what: "Cocktail hour", place: "cocktailHourLocation" },
     { id: "receptionStartTime", what: "Reception", place: "receptionVenue" },
     { id: "sunsetTime", what: "Sunset portraits" },
-    { id: "sendoffTime", what: "Send-off" },
+    { id: "sendoffTime", what: "Send-off", ends: true },
   ],
   "wedding-films": [
     { id: "gettingReadyTime", what: "Getting ready" },
     { id: "ceremonyStartTime", what: "Ceremony", place: "venueName" },
-    { id: "receptionEnd", what: "Reception ends" },
+    { id: "receptionEnd", what: "Reception ends", ends: true },
   ],
   "engagements-couples": [{ id: "proposalTimeOfDay", what: "The proposal", place: "proposalLocation" }],
   "cultural-milestones": [{ id: "ceremonyTime", what: "Ceremony", place: "venueName" }],
@@ -107,6 +108,7 @@ export const FIRST_PLACE = [
   "locationAddress",
   "classVenue",
   "miniLocation",
+  "preEventLocation",
 ] as const;
 
 // ── The questionnaires ──
@@ -303,7 +305,7 @@ export const FORM_HOMES: Record<QuestionnaireSlug, Record<string, Entry>> = {
     traditions: list("moments", "Traditions"),
     specialMoments: must("Special moments"),
     preEventSession: HIS_ALSO,
-    preEventLocation: HIS_ALSO,
+    preEventLocation: at("places", "Pre-event session"),
     mustTakePhotos: must("Must-have photos"),
     inspirationFiles: REFERENCES,
     referral: NEVER,
@@ -370,7 +372,7 @@ export const FORM_HOMES: Record<QuestionnaireSlug, Record<string, Entry>> = {
     logoCapture: must("Logos and signs"),
     sameDay: HIS_ALSO,
     usage: PHOTOS_FOR,
-    press: at("runs", "Press credentials"),
+    press: at("runs", "Press credentials needed"),
     pressContact: at("people", "Press contact"),
     residentVibes: at("feel", "Tone"),
     onSiteContact: at("people", "On-site contact"),
@@ -506,7 +508,7 @@ export const FORM_HOMES: Record<QuestionnaireSlug, Record<string, Entry>> = {
     mustTakeCombos: list("family", "Family and groups"),
     locationIdeas: at("places", "Ideas for places"),
     campusName: at("places", "On campus"),
-    permitAssistance: at("places", "Permit"),
+    permitAssistance: at("places", "I'm to get the permit"),
     outfits: at("looks", "Outfits"),
     inspiration: REFERENCES,
     props: at("looks", "Props"),
@@ -595,7 +597,7 @@ export const CALL_HOMES: Record<FamilyId, Record<string, Entry>> = {
     "people.past-photos": PAST_PHOTOS,
     "people.camera-comfort": CAMERA_SHY,
     "event.date-flexible": ALSO,
-    "event.venues": at("places", "Ceremony and reception"),
+    "event.venues": at("places", "Both in one place"),
     "event.guest-count": ALSO,
     "event.timeline": SAID_OF_TIME,
     "event.traditions": at("matters", "Traditions"),
@@ -668,7 +670,7 @@ export const CALL_HOMES: Record<FamilyId, Record<string, Entry>> = {
     "priorities.needed-by": DEADLINE,
     "priorities.first-year-series": ALSO,
     "priorities.prints-albums": ALSO,
-    "priorities.sharing-limits": at("gently", "Sharing"),
+    "priorities.sharing-limits": at("gently", "Rather not be online"),
   },
   individual: {
     "people.what-you-do": at("people", "What they do"),
@@ -763,7 +765,7 @@ export const SERVICE_CALL_HOMES: Partial<Record<ServiceSlug, Record<string, Entr
     "film.lead": at("runs", "Who leads"),
     "film.length": at("runs", "Length of the film"),
     "film.audio": at("runs", "Sound"),
-    "film.drone": at("runs", "Drone"),
+    "film.drone": at("runs", "Would like drone shots"),
     "film.raw-footage": ALSO,
     "film.watch": at("matters", "Where they'll watch it"),
   },

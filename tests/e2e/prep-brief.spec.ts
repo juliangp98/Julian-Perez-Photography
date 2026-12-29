@@ -65,6 +65,11 @@ test("it's asked from the call alone, the form alone or both, and says which", a
   expect((await ask(nothing, { messages: [message(1, "Hello")] })).sent).toBeNull();
   // A budget note alone is no call.
   expect(briefHasMaterial({ calls: { discovery: { answers: { "investment.budget-range": "$900" } } } })).toBe(false);
+  // Answers left from another service's form aren't read, so they're nothing to
+  // write one from.
+  const left = JSON.stringify({ ceremonyMoments: ["Vows"] });
+  expect(briefHasMaterial({ serviceType: "weddings", questionnaireSnapshot: left })).toBe(true);
+  expect(briefHasMaterial({ serviceType: "headshots-branding", questionnaireSnapshot: left })).toBe(false);
 });
 
 test("no budget, referral, price or payment is in what's sent, and nor is his to-do list", async () => {

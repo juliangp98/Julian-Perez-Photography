@@ -735,7 +735,7 @@ export default async function AdminProjectDetailPage({
   const shoot =
     tab === ""
       ? {
-          filename: shootPlanFilename(record.eventDate),
+          filenames: { full: shootPlanFilename(record.eventDate, true), handed: shootPlanFilename(record.eventDate, false) },
           facts: projectShootPlan(record, view, { full: true, made: new Date(drawnAt), surprise: false }).facts,
           ...(savedBrief || writesBrief
             ? {

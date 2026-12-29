@@ -30,7 +30,7 @@ import {
   listOf,
 } from "./field-format";
 import { firstName } from "./first-name";
-import { namesAmount, namesMoney } from "./money";
+import { mayNameMoney, namesAmount, namesMoney, withoutAmounts } from "./money";
 import { placeName, placeShown, type Place } from "./place-name";
 import { snapshotAnswers } from "./project-files";
 import { serviceNoun } from "./project-name";
@@ -125,9 +125,10 @@ export const SHOOT_PLAN = "Shoot plan";
 export const NOTHING_YET = "Nothing from a call or a questionnaire yet.";
 const NO_FORM_YET = "Nothing from a questionnaire yet.";
 
-// The file's name: the shoot's day, when it has one, and never a person's name.
-export function shootPlanFilename(eventDate: string | undefined): string {
-  return `${[eventDay(eventDate), SHOOT_PLAN].filter(Boolean).join(" ")}.pdf`;
+// The file's name: the shoot's day, when it has one, and never a client's. His
+// own copy says so, so it isn't the one that's sent on by mistake.
+export function shootPlanFilename(eventDate: string | undefined, full: boolean): string {
+  return `${[eventDay(eventDate), SHOOT_PLAN].filter(Boolean).join(" ")}${full ? ", Julian's copy" : ""}.pdf`;
 }
 
 // ── The call ──
@@ -192,7 +193,8 @@ const linesOf = (text: string) =>
 // address behind a "No"), or one the table or the form keeps off a plan; on the
 // copy to hand over, only the ones for both. A question whose own decider is
 // blank, or was answered in words the form no longer offers, has nothing
-// closing it, so what was said there still prints.
+// closing it, so what was said there still prints. So does an answer to a
+// question the package they picked asks, when the project's is another one now.
 function formAnswers(
   service: QuestionnaireSlug,
   answers: Record<string, unknown>,
@@ -205,12 +207,17 @@ function formAnswers(
     const picks = [value].flat().map(formatVal).filter(Boolean);
     return picks.length > 0 && picks.every((pick) => offered.get(id)?.includes(pick) ?? true);
   };
-  const given = { ...answers, ...(says("package", formPackage) ? { package: formPackage } : {}) } as Answers;
-  const open = <T extends { showIf?: Field["showIf"] }>(part: T): T =>
-    part.showIf && !says(part.showIf.id, given[part.showIf.id]) ? { ...part, showIf: undefined } : part;
-  const asked = { ...form, sections: form.sections.map((s) => ({ ...open(s), fields: s.fields.map(open) })) };
-  return shownSections(asked, given)
+  const askedOf = (given: Answers) => {
+    const open = <T extends { showIf?: Field["showIf"] }>(part: T): T =>
+      part.showIf && !says(part.showIf.id, given[part.showIf.id]) ? { ...part, showIf: undefined } : part;
+    const asked = { ...form, sections: form.sections.map((s) => ({ ...open(s), fields: s.fields.map(open) })) };
+    return shownSections(asked, given).flatMap((s) => s.fields.map((f) => f.id));
+  };
+  const theirs = answers as Answers;
+  const shown = new Set([...askedOf(theirs), ...(says("package", formPackage) ? askedOf({ ...theirs, package: formPackage ?? "" }) : [])]);
+  return form.sections
     .flatMap((s) => s.fields)
+    .filter((field) => shown.has(field.id))
     .flatMap((field) => {
       const home = formHome(service, field.id);
       if (!home || home === NEVER || field.booking) return [];
@@ -236,7 +243,7 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
   const leftOff = { answers: 0, brief: 0 };
 
   const said = callAnswers(call?.notes, call?.serviceType).filter((a) => {
-    const money = a.oneClients ? namesMoney(`${a.ask}\n${a.answer}`) : namesAmount(a.answer);
+    const money = a.oneClients ? mayNameMoney(`${a.ask}\n${a.answer}`) : namesAmount(a.answer);
     if (money) leftOff.answers++;
     return !money;
   });
@@ -260,17 +267,30 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
   const group = (own: PlanBlock[], theirs: PlanBlock[]): PlanBlock[] =>
     theirs.length ? [...own, { kind: "heading", text: borrowed ?? "" }, ...theirs] : own;
 
-  // Lines beside their names: the form's, then the call's under the same name.
-  const lines = (id: SectionId): PlanBlock[] => {
-    const formLines = formOf(id).filter((a) => a.home.label && !CONTACTS.includes(a.home.label)).map((a) => ({ label: a.home.label, said: { text: a.value } as Said }));
+  // Either of them may fill in the form, so what it says of "you" and "your
+  // partner" goes by the names on it, not by the project's order.
+  const [sender, other] = ["fullName", "partnerFullName"].map((id) => firstName(form.find((a) => a.field.id === id)?.value));
+  const byPartner = !!sender && !!project.clientName?.trim() && sender !== firstName(project.clientName);
+  const labelOf = ({ field, home }: FormAnswer) => {
+    if (!sender || !other) return home.label;
+    if (field.id === "gettingReadyAddress") return `${home.label}, ${sender}`;
+    if (field.id === "partnerGettingReadyAddress") return `Getting ready, ${other}`;
+    return byPartner && field.id === "partnerPronouns" ? `${home.label}, ${sender} first` : home.label;
+  };
+
+  // Lines beside their names: the form's, with `more` after them, then the
+  // call's under the same name.
+  const lines = (id: SectionId, more: PlanBlock[] = []): PlanBlock[] => {
+    const formLines = formOf(id).filter((a) => a.home.label && !CONTACTS.includes(a.home.label)).map((a) => ({ label: labelOf(a), said: { text: a.value } as Said }));
     const callLines = saidOf(id).map((a) => ({ label: a.home.label, said: { text: a.answer, from: onTheCall } }));
-    return borrowed ? group(named(formLines), named(callLines)) : named([...formLines, ...callLines]);
+    return borrowed ? group([...named(formLines), ...more], named(callLines)) : [...named([...formLines, ...callLines]), ...more];
   };
 
   // ── At a glance ──
   const rows = (service && DAY[service]) || [];
   const answerTo = (id: string) => form.find((a) => a.field.id === id)?.value ?? "";
-  const times = rows.flatMap(({ id, what, place }): Extract<PlanBlock, { kind: "time" }>[] => {
+  const kept = rows.filter(({ id }) => answerTo(id));
+  const times = kept.flatMap(({ id, what, place }): Extract<PlanBlock, { kind: "time" }>[] => {
     const time = answerTo(id);
     const where = place ? answerTo(place) : "";
     return time ? [{ kind: "time", time, what, place: where.length <= PLACE_BESIDE && !where.includes("\n") ? where : "" }] : [];
@@ -279,12 +299,21 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
   const names = [project.clientName?.trim() || answerTo("fullName"), project.partnerName?.trim() || answerTo("partnerFullName")].filter(Boolean);
   const photographers = (project.collaborators ?? []).map((c) => c.name?.trim() || "someone");
   const packaged = project.package?.trim() || (project.includedIn?.trim() ? `Included in ${project.includedIn.trim()}` : "");
-  // A name typed with its price in it says money.
-  const unpriced = (name: string) => (namesAmount(name) ? "" : name);
+  // From the first to the last, where the last is when it's over. A show that
+  // starts at 8 isn't.
+  const [opens, closes] = [times[0], times.at(-1)];
+  const span =
+    !opens || !closes || opens === closes
+      ? opens?.time
+      : kept.at(-1)?.ends
+        ? `${opens.time} to ${closes.time}`
+        : `${opens.what} ${opens.time}, ${closes.what.toLowerCase()} ${closes.time}`;
+  // A name typed with its price in it, without the price.
+  const unpriced = (name: string) => withoutAmounts(name).replace(/[\s,(:–-]*\[amount\]\)?/g, "").trim();
   const fact = (label: string, text: string | undefined, his = false): PlanBlock[] =>
     text && (full || !his) ? [{ kind: "line", label, said: { text } }] : [];
   const glance: PlanBlock[] = [
-    ...fact("Times", times.length > 1 ? `${times[0].time} to ${times.at(-1)?.time}` : times[0]?.time),
+    ...fact("Times", span),
     ...fact("First place", firstPlace(project.locations?.[0]) || FIRST_PLACE.map(answerTo).find(Boolean)),
     ...fact("Package", unpriced(packaged), true),
     ...fact("Add-ons", (project.addOns ?? []).map((a) => unpriced(a.name.trim())).filter(Boolean).join(", "), true),
@@ -338,7 +367,7 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
     // The copy to hand over has the form's alone, so nothing to tell apart.
     ...headed(full ? "On the questionnaire" : "", formOf("also").map((a) => answer([a.home.label, answerLabel(a.field)].filter(Boolean).join(": "), a.value))),
   ];
-  const contacts = full && printed ? contactLines(project, formOf("people")) : [];
+  const contacts = full && printed ? contactLines(project, formOf("people"), byPartner ? sender : undefined) : [];
   const keep = (line: string) => {
     const money = namesMoney(line);
     if (money) leftOff.brief++;
@@ -361,7 +390,7 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
     timeline: [...times, ...lines("timeline")],
     photos,
     looks: lines("looks"),
-    people: [...lines("people"), ...contacts],
+    people: lines("people", contacts),
     places: [...named((project.locations ?? []).flatMap(placeLines)), ...lines("places")],
     brief: fromBrief,
     also,
@@ -418,8 +447,9 @@ function firstPlace(place: Place | undefined): string {
 
 const CONTACTS = ["Email", "Phone", "Instagram"];
 
-// The project's own, then the form's where it gives another.
-function contactLines(project: PlanProject, people: FormAnswer[]): PlanBlock[] {
+// The project's own, then the form's where it gives another, with whose it is
+// when the partner filled it in.
+function contactLines(project: PlanProject, people: FormAnswer[], from: string | undefined): PlanBlock[] {
   const plain = (text: string) => text.toLowerCase().replace(/[^\w@.]/g, "");
   const known: Record<string, (string | undefined)[]> = {
     Email: [project.email, project.partnerEmail],
@@ -431,7 +461,8 @@ function contactLines(project: PlanProject, people: FormAnswer[]): PlanBlock[] {
       const typed = people.filter((a) => a.home.label === label).map((a) => a.value);
       const all = [...known[label], ...typed].map((v) => v?.trim() ?? "").filter(Boolean);
       const once = all.filter((v, i) => all.findIndex((other) => plain(other) === plain(v)) === i);
-      return once.map((text) => ({ label, said: { text } }));
+      const own = known[label].map((v) => plain(v ?? ""));
+      return once.map((text) => ({ label, said: { text, ...(from && !own.includes(plain(text)) ? { from } : {}) } }));
     }),
   );
 }

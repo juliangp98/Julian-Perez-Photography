@@ -14,7 +14,8 @@
 
 import type { BriefSource } from "@/lib/ai-results";
 import { SUMMARY_PARTS, type CallNotes } from "@/lib/calls";
-import { namesMoney, withoutAmounts } from "@/lib/money";
+import { mayNameMoney, withoutAmounts } from "@/lib/money";
+import { buildAnswerDigest } from "@/lib/questionnaire-digest";
 import { callAnswers } from "@/lib/shoot-plan";
 import { NO_EM_DASHES, quoted } from "./ai-voice";
 
@@ -53,7 +54,7 @@ export function briefCall(project: Pick<BriefProject, "serviceType" | "calls">):
   const call = project.calls?.discovery;
   return {
     answers: callAnswers(call, project.serviceType)
-      .filter((a) => !a.oneClients || !namesMoney(`${a.ask}\n${a.answer}`))
+      .filter((a) => !a.oneClients || !mayNameMoney(`${a.ask}\n${a.answer}`))
       .map(({ ask, answer }) => ({ ask, answer })),
     summary: SUMMARY_PARTS.filter((p) => p.use === "client").flatMap((p) => {
       const text = call?.summary?.[p.key]?.trim();
@@ -65,9 +66,12 @@ export function briefCall(project: Pick<BriefProject, "serviceType" | "calls">):
 
 const saysNothing = (call: BriefCall) => !call.answers.length && !call.summary.length && !call.notes;
 
-// Whether there's a questionnaire or a call to write a brief from.
+// Whether there's a questionnaire or a call to write a brief from: answers its
+// service's form lists, not another form's left from before it was changed.
 export function briefHasMaterial(project: Pick<BriefProject, "serviceType" | "calls" | "questionnaireSnapshot">): boolean {
-  return !!project.questionnaireSnapshot?.trim() || !saysNothing(briefCall(project));
+  const { serviceType, questionnaireSnapshot } = project;
+  const answers = questionnaireSnapshot?.trim() && buildAnswerDigest(serviceType, questionnaireSnapshot, { forShoot: true });
+  return !!answers || !saysNothing(briefCall(project));
 }
 
 // What a brief's fingerprint is made from (aiBasis in project-context.ts): what

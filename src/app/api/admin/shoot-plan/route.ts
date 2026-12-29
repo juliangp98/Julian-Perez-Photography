@@ -18,7 +18,7 @@ import * as Sentry from "@sentry/nextjs";
 import { z } from "zod";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { bookingOf, surprisesAmong } from "@/lib/bookings-store";
-import { namesSurprise } from "@/lib/bundles";
+import { isSurprise, namesSurprise } from "@/lib/bundles";
 import { getClientFull, type ClientRecordFull } from "@/lib/clients";
 import { drawShootPlan } from "@/lib/pdf/plan";
 import { projectShootPlan } from "@/lib/shoot-plan-facts";
@@ -54,8 +54,10 @@ export const POST = defineRoute({
     const { plan, facts } = projectShootPlan(record, read === "unread" ? null : read, {
       full,
       made: new Date(),
-      // Not known for sure when it couldn't be read, but its own package may say.
-      surprise: found === "surprise" || (found === "unread" && namesSurprise(record.package)),
+      // Not known for sure when it couldn't be read, but its own row may say.
+      surprise:
+        found === "surprise" ||
+        (found === "unread" && (isSurprise(record, null) || namesSurprise(record.package) || namesSurprise(record.includedIn))),
     });
     const pdf = await drawShootPlan(plan, ROUTE);
     if (!pdf) return apiError(500, FAILED);
@@ -63,7 +65,7 @@ export const POST = defineRoute({
     return new Response(new Uint8Array(pdf), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${shootPlanFilename(record.eventDate)}"`,
+        "Content-Disposition": `attachment; filename="${shootPlanFilename(record.eventDate, full)}"`,
         "Cache-Control": "private, no-store",
         "X-Robots-Tag": "noindex, nofollow",
         [PLAN_FACTS_HEADER]: JSON.stringify(said),
