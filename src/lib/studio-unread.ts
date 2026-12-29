@@ -24,8 +24,25 @@ export class StudioUnread extends Error {
   }
 }
 
-export const isStudioUnread = (err: unknown): boolean =>
-  (err as { name?: unknown } | null)?.name === NAME || (err as { digest?: unknown } | null)?.digest === NAME;
+const named = (err: unknown, name: string): boolean =>
+  (err as { name?: unknown } | null)?.name === name || (err as { digest?: unknown } | null)?.digest === name;
+
+export const isStudioUnread = (err: unknown): boolean => named(err, NAME);
+
+const PHOTO_TEXT = "PhotoTextUnread";
+
+// The same for the photo descriptions saved in the hub, which a gallery's page
+// is made with (src/lib/portfolio-alt.ts).
+export class PhotoTextUnread extends Error {
+  name = PHOTO_TEXT;
+  digest = PHOTO_TEXT;
+  constructor(cause?: unknown) {
+    super("The saved photo descriptions couldn't be read", { cause });
+  }
+}
+
+// A failed read a page was stopped by, reported where it was read.
+export const isReportedRead = (err: unknown): boolean => isStudioUnread(err) || named(err, PHOTO_TEXT);
 
 // What the hub says when it won't copy a stand-in figure into a record or offer
 // one to copy, and what Compose says beside one.

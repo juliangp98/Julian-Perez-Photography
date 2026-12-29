@@ -398,8 +398,10 @@ test("a project's first place is named by placeName, and a journal post is read 
   expect(code).toMatch(/DATED_POST = `_type == "journalPost" && defined\(publishedAt\)`/);
   expect(code).toMatch(/PUBLISHED_POST = `\$\{DATED_POST\} && publishedAt < now\(\)`/);
   // Only a post's own address reads by a date alone, first the list of them all
-  // and then the post, and checks the time itself.
-  expect(code.match(/\bDATED_POST\b/g)).toHaveLength(4);
+  // and then the post, and checks the time itself. The other is the next one
+  // still to come, read for its time alone.
+  expect(code.match(/\bDATED_POST\b/g)).toHaveLength(5);
+  expect(code).toMatch(/\$\{DATED_POST\} && publishedAt >= now\(\)\] \| order\(publishedAt asc\)\[0\]\.publishedAt/);
   expect(code).toMatch(/if \(!post \|\| Date\.parse\(post\.publishedAt\) < Date\.now\(\)\) return post;/);
 });
 

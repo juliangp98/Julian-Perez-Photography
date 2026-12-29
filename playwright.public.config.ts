@@ -35,11 +35,6 @@ const { launchOptions } = base.projects![0].use!;
 const PUBLISHING = "**/publishing.spec.ts";
 const DESKTOP = { ...devices["Desktop Chrome"], launchOptions };
 
-// Next keeps Studio's answers here from one build to the next, under the
-// dataset's name. A publishing test edits what Studio holds and the name stays,
-// so a build within the hour would be made from those edits.
-const KEPT_ANSWERS = ".next/cache/fetch-cache";
-
 export default defineConfig({
   ...base,
   testDir: "./tests/e2e/public",
@@ -73,7 +68,7 @@ export default defineConfig({
     },
     {
       ...app,
-      command: `rm -rf ${KEPT_ANSWERS} && ${onOwnPort(app.command)}`,
+      command: onOwnPort(app.command),
       url: onOwnPort(app.url!),
       env: {
         ...app.env,

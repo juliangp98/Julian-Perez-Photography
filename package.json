@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "node scripts/forget-studio-answers.mjs && next build",
     "start": "next start",
     "lint": "eslint && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-copy.mjs",
     "typecheck": "tsc --noEmit",

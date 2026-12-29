@@ -12,6 +12,10 @@
 import { cache } from "react";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import * as Sentry from "@sentry/nextjs";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import { reportHourly } from "./report-rarely";
+import { willBeStored } from "./studio-read";
+import { PhotoTextUnread } from "./studio-unread";
 
 const TABLE = "portfolio_image_alt";
 const url = process.env.SUPABASE_URL;
@@ -38,9 +42,13 @@ export function isPortfolioAltStoreConfigured(): boolean {
   return !!url && !!serviceKey;
 }
 
-// All alt overrides as { src → alt }. Cached per request; resolves to {} when
-// the store isn't configured or on any error, so the gallery quietly falls back
-// to the manifest alt.
+// All alt overrides as { src → alt }, read once a request, and {} when the store
+// isn't configured. A read that fails is reported, once an hour, and then it
+// depends on who asked, as with a read of Studio (src/lib/studio-read.ts). A
+// page about to be stored throws, so the last good one stays, for visitors and
+// search engines alike, rather than one without the descriptions. A deploy is
+// never stopped for them: its pages, and anything drawn for one visit, go
+// without, each photo described as it came.
 export const getPortfolioAltOverrides = cache(
   async (): Promise<Record<string, string>> => {
     if (!isPortfolioAltStoreConfigured()) return {};
@@ -55,10 +63,11 @@ export const getPortfolioAltOverrides = cache(
       }
       return map;
     } catch (err) {
-      Sentry.captureException(err, {
-        tags: { lib: "portfolio-alt", stage: "read" },
-        level: "warning",
+      await reportHourly("The saved photo descriptions couldn't be read", {
+        tags: { route: "portfolio-alt", stage: "read" },
+        cause: err,
       });
+      if (willBeStored() && process.env.NEXT_PHASE !== PHASE_PRODUCTION_BUILD) throw new PhotoTextUnread(err);
       return {};
     }
   },

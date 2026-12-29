@@ -1,5 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
 import { aboutPageFallback } from "../../src/lib/about-data";
@@ -556,6 +558,7 @@ test("a failed Studio read isn't reported again as the page's error, and any oth
     thrown: [],
     named: [],
     digested: [],
+    photoText: [],
     other: ["Error: Something else broke"],
     otherDigest: ["Error: Something else broke too"],
     nothing: [expect.any(String)],
@@ -617,4 +620,29 @@ test("About's portrait is the one uploaded, or else the path typed for it, read 
 
   const [blank] = await read([{ get: "aboutPage", studio: "rows", docs: about({ heading: "  " }) }]);
   expect(blank.names).toEqual([aboutPageFallback.heading]);
+});
+
+// ── What a build keeps ──
+
+test("a build forgets the answers Studio gave the one before it, and nothing else that was kept", () => {
+  const folder = mkdtempSync(join(tmpdir(), "kept-answers-"));
+  try {
+    const keep = (name: string, body: unknown) => writeFileSync(join(folder, name), typeof body === "string" ? body : JSON.stringify(body));
+    // As Next writes them.
+    const answer = (url: string, tags: string[]) => ({ kind: "FETCH", data: { headers: {}, body: "e30=", status: 200, url }, revalidate: 3600, tags });
+    keep("galleries", answer("https://abc123.api.sanity.io/v2024-05-01/data/query/production?query=*%5B_type%5D", ["portfolioCategory"]));
+    keep("settings", answer("http://localhost:4011/v2024-05-01/data/query/e2e-1?query=x", ["siteSettings"]));
+    keep("reviews", answer("https://places.googleapis.com/v1/places/abc", []));
+    keep("note", answer("", []));
+    keep("broken", "{");
+    const forget = (from: string) => execFileSync(process.execPath, ["scripts/forget-studio-answers.mjs", from]);
+    forget(folder);
+    expect(readdirSync(folder).sort()).toEqual(["broken", "note", "reviews"]);
+    // The first build on a computer has kept none.
+    forget(join(folder, "none"));
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
+  const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
+  expect(scripts.build, "every build runs it first").toBe("node scripts/forget-studio-answers.mjs && next build");
 });
