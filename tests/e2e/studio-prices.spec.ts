@@ -139,6 +139,28 @@ test("a quote sent while Studio is down says its hold couldn't be started, and i
   for (const result of [undated, none, unnamed, other]) expect(result).toMatchObject({ holds: 0, notMoved: [] });
 });
 
+test("a quote sent on a date someone else has booked starts no hold, and says that's why", async () => {
+  const docs = DOCS.map((doc) => (doc._id === "service-maternity" ? { ...doc, holdDays: 7 } : doc));
+  const event_date = "2099-06-12";
+  const booked = project(SESSION, {
+    email: "sam@example.com",
+    client_name: "Sam Lee",
+    service_type: "weddings",
+    status: "booked",
+    event_date,
+  });
+  const lead = project(LEAD, { event_date });
+  const [open, taken] = await runScript<SendResult[]>("send-unread", {
+    docs,
+    sends: [
+      { project: lead, template: "proposal" },
+      { project: lead, others: [booked], template: "proposal" },
+    ],
+  } satisfies SendInput);
+  expect(open).toEqual({ holds: 1, notMoved: [], oldPrices: false });
+  expect(taken).toEqual({ holds: 0, notMoved: [], noHold: true, oldPrices: false });
+});
+
 test("a package renamed in Studio is told in the morning email, on a day with nothing else to do, and never once it's right", async () => {
   const morning = (docs: StudioDoc[]) => runScript<MorningSent>("send-morning", { docs } satisfies MorningInput);
   // Studio's words and the code's prices, which agree.

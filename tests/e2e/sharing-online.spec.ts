@@ -2,6 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { newBooking } from "./support/bookings";
+import type { Columns } from "./support/missing-columns";
+import { runScript } from "./support/run-script";
 import { PHONE } from "./support/phone";
 import { newProject, patchProject, readProject, stampedAddress } from "./support/test-store";
 import { NOT_ASKED, SHARING_REFUSAL, type OnlineSharing } from "../../src/lib/sharing";
@@ -24,6 +26,11 @@ const MOVED = "A name on this project changed since you noted this, so ask them 
 const answers = (values: Record<string, unknown>) => JSON.stringify(values);
 
 const posted = (over: Record<string, unknown> = {}) => ({ ...NOT_ASKED, answer: "yes", checked: false, at: "", seen: "x", ...over });
+
+test("a store without the column says so, and finds it once the SQL has run", async () => {
+  const { sharing } = await runScript<Columns>("missing-columns");
+  expect(sharing).toEqual({ saved: "sql-missing", present: false, after: true });
+});
 
 test("admin update: an answer about sharing needs a session, a value it knows, and a project", async ({
   adminRequest,

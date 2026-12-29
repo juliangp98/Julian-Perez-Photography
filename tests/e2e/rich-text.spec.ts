@@ -34,6 +34,8 @@ import { LINK_WORDS } from "../../src/lib/labels";
 import { bookingLinks, siteLinkWords, studioLinks } from "../../src/lib/project-links";
 import { SITE_URL } from "../../src/lib/site-settings-data";
 import { fileHref } from "../../src/lib/uploads";
+import type { Columns } from "./support/missing-columns";
+import { runScript } from "./support/run-script";
 
 // The pure rules behind written text (src/lib/rich-text.ts, the written
 // cleaner in src/lib/email/mail-html.ts and src/lib/email/link-markers.ts):
@@ -652,5 +654,29 @@ test.describe("the questionnaire and the Cc chips", () => {
     const copied = swapQuestionnaire(body, true, keyed, unkeyed);
     expect(copied).toBe(`<p>My words, <a href="${BARE}">the form</a>, stay.</p>`);
     expect(swapQuestionnaire("<p>Nothing to swap.</p>", true, keyed, unkeyed)).toBe("<p>Nothing to swap.</p>");
+  });
+});
+
+test.describe("the plan's HTML in the store", () => {
+  test("a save without its column keeps the plan's text and reports it once a save", async () => {
+    const { plan } = await runScript<Columns>("missing-columns");
+    // The first try names the HTML and is made again without it; the next
+    // save leaves it out from the start.
+    const named = plan.writes.map((columns) => columns.includes("plan_summary_html"));
+    expect(named).toEqual([true, false, false]);
+    for (const columns of plan.writes) expect(columns).toContain("plan_summary");
+    expect(plan.reports.map((r) => [r.level, r.tags])).toEqual([
+      ["warning", { route: "admin/update", stage: "plan-html" }],
+      ["warning", { route: "admin/update", stage: "plan-html" }],
+    ]);
+  });
+
+  test("the list reads and a second photographer's leave it out, and a project's own pages ask for it", async () => {
+    const { reads } = await runScript<Columns>("missing-columns");
+    for (const read of ["list", "portalList", "photographer"] as const) {
+      expect(reads[read], read).toContain("plan_summary");
+      expect(reads[read], read).not.toContain("plan_summary_html");
+    }
+    for (const read of ["ownerPage", "client"] as const) expect(reads[read], read).toContain("plan_summary_html");
   });
 });

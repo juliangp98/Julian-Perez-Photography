@@ -521,6 +521,7 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const url = uniqueFile("questionnaires/portraiture/", "mood board.png").replace(" ", "%20");
   await fakes.seedBlob({ url, body: Buffer.from("e2e mood board").toString("base64"), contentType: "image/png" });
   const submission = portraiture(p.email, p.id, { key: formKeyFor(p.id) });
+  const sentFrom = Date.now();
   const res = await request.post("/api/questionnaire", {
     headers: { "x-forwarded-for": freshAddress() },
     data: {
@@ -537,6 +538,13 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const link = `/files/${p.id}/${fileKey(url)}`;
   const text = String(alert?.body?.text);
   const html = String(alert?.body?.html);
+  // Submitted reads as the studio's clock, whatever the server's is, to the
+  // minute it was sent in.
+  const minutes: string[] = [];
+  for (let at = sentFrom - 60_000; at <= Date.now() + 60_000; at += 60_000) {
+    minutes.push(formatHumanDate(new Date(at), { withTime: true, timeZone: "America/New_York" }));
+  }
+  expect(minutes).toContain(/^Submitted: (.+)$/m.exec(text)?.[1]);
   expect(text).toMatch(new RegExp(`• mood board\\.png: https?://[^\\s/]+${link}\\n`));
   expect(html).toContain(link);
   for (const part of [text, html]) {
@@ -549,6 +557,28 @@ test("questionnaire: the owner's email links each uploaded file through the file
   const opened = await adminRequest.get(link, { maxRedirects: 0 });
   expect(opened.status()).toBe(200);
   expect((await opened.body()).toString()).toBe("e2e mood board");
+});
+
+// A draft keeps its files' addresses, so it can be sent long after the daily
+// cleanup has taken a file nothing linked (file-sweep.spec.ts says when).
+test("questionnaire: a send naming an upload the store no longer holds saves the answers, and the file opens as missing", async ({
+  request,
+  adminRequest,
+  fakes,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "Questionnaire file gone", { serviceType: "portraiture" });
+  const url = uniqueFile("questionnaires/portraiture/", "mood.png");
+  const submission = portraiture(p.email, p.id, { key: formKeyFor(p.id) });
+  const res = await submit(request, {
+    ...submission,
+    answers: { ...submission.answers, inspirationFiles: JSON.stringify([{ url, name: "mood.png", size: 14 }]) },
+  });
+  expect(res.status()).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, attachedToProject: true });
+  expect((await answersOn(p.id)).inspirationFiles).toContain(url);
+  expect(await fakes.blobs()).toEqual(expect.not.arrayContaining([expect.objectContaining({ url })]));
+  expect((await adminRequest.get(`/files/${p.id}/${fileKey(url)}`, { maxRedirects: 0 })).status()).toBe(404);
 });
 
 // The engagements-couples questionnaire, the shortest one that asks for the
