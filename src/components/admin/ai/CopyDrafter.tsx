@@ -6,8 +6,7 @@
 // part is copyable; nothing is published. A journal post's body is editable
 // rich text, copied as HTML and text so a paste into Studio keeps its
 // paragraphs, bold, italics, lists, quotes and links; each new draft starts
-// it afresh. Changing what to draft clears the draft on screen. Either asks first
-// when he has edited the one that would go.
+// it afresh. Changing what to draft clears the draft on screen.
 //
 // A journal post may start from a project (`start`, from the address, or picked
 // from the finished ones here): the facts and words to tick stand over the box,
@@ -16,7 +15,7 @@
 // gone. Another project starts afresh, asking first when something would be lost,
 // and this session or its whole booking keeps what's typed and ticked. A draft is
 // shown with the choice it was made from, and kept with his edits while it isn't
-// on the page (kept-drafts.ts). A refusal reads the page again, since something on
+// on the page (kept-drafts.ts), and drafting again over them asks first. A refusal reads the page again, since something on
 // it has changed.
 
 import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
@@ -34,7 +33,7 @@ import Field, { inputClass, labelClass } from "@/components/ui/fields/Field";
 import { textLink } from "@/components/ui/tab-look";
 import { LINES_MAX, POST_LINES, POST_REFUSAL, POST_TYPES as TYPES, type PostFlag, type PostProjectChoice, type PostStart } from "@/lib/journal-words";
 import { parseRich, serializeRich, textOf, textToHtml } from "@/lib/rich-text";
-import { dropDrafts, editDraft, keepDraft, useKeptDraft, type KeptDraft } from "./kept-drafts";
+import { NO_PROJECT, dropDrafts, editDraft, keepDraft, useKeptDraft, type KeptDraft } from "./kept-drafts";
 import ProjectPostFields, { Flags, Limits, useProjectPost } from "./ProjectPost";
 import { useAiAction } from "./useAiAction";
 
@@ -63,7 +62,6 @@ const POST_TYPES = [{ value: "", label: "Any type" }, ...TYPES.map((value) => ({
 
 const LEAVE = "Start from something else? What you typed and the draft here go.";
 const REPLACE = "Draft it again? Your edits to this one go.";
-const CLEAR = "Draft something else? Your edits to this one go.";
 // Set as a project, or none, is picked here, since the drafter it opens is a new
 // one: a journal post is still what's being drafted there, and the list should
 // still have the focus.
@@ -79,7 +77,6 @@ const studioLink = (
 // What a draft is kept by: the project and how much of its booking, or nothing
 // for one from a topic or a page.
 const scopeOf = (start: PostStart, all: boolean) => `${start.id} ${all ? "all" : "one"}`;
-const NO_PROJECT = "";
 
 const isEdited = (kept: KeptDraft<Draft> | undefined) =>
   kept?.draft.kind === "journal" && kept.html !== undefined && kept.html !== textToHtml(kept.draft.post.body);
@@ -173,9 +170,8 @@ export default function CopyDrafter({
   const ready = project ? fromProject.ready : journal ? !!topic.trim() : !!selected;
 
   function choose(value: string) {
-    // One from a project is kept for when he comes back to it.
-    if (!project && isEdited(kept) && !window.confirm(CLEAR)) return;
     setSelected(value);
+    // One from a project is kept for when he comes back to it.
     dropDrafts(NO_PROJECT);
     reset();
   }
@@ -196,7 +192,7 @@ export default function CopyDrafter({
 
   async function submit() {
     if (!ready || status === "loading") return;
-    if (isEdited(kept) && !window.confirm(REPLACE)) return;
+    if (project && isEdited(kept) && !window.confirm(REPLACE)) return;
     const [kind, ...rest] = selected.split(":");
     const made = await run(
       project

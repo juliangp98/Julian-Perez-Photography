@@ -6,7 +6,8 @@
 // is kept by what it was drafted from, for as long as the tab is open and nowhere
 // else, and goes when another takes its place, which the drafter asks about first
 // (CopyDrafter.tsx). Closing or reloading the tab asks while one holds edits he
-// hasn't copied.
+// hasn't copied. A draft from a topic or a page is kept by no name (NO_PROJECT),
+// goes with the drafter it was made on, and asks nothing.
 
 import { useCallback, useSyncExternalStore } from "react";
 
@@ -18,15 +19,17 @@ const drafts = new Map<string, KeptDraft<unknown>>();
 const listeners = new Set<() => void>();
 let count = 0;
 
-const holdsEdits = ({ html, copied }: KeptDraft<unknown>) => html !== undefined && html !== copied;
+export const NO_PROJECT = "";
+
+const unsaved = () => [...drafts].some(([from, { html, copied }]) => from !== NO_PROJECT && html !== undefined && html !== copied);
 
 function warnOnLeave(e: BeforeUnloadEvent) {
-  if ([...drafts.values()].some(holdsEdits)) e.preventDefault();
+  if (unsaved()) e.preventDefault();
 }
 
 function changed() {
   window.removeEventListener("beforeunload", warnOnLeave);
-  if ([...drafts.values()].some(holdsEdits)) window.addEventListener("beforeunload", warnOnLeave);
+  if (unsaved()) window.addEventListener("beforeunload", warnOnLeave);
   for (const heard of listeners) heard();
 }
 
