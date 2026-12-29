@@ -394,27 +394,32 @@ export function bySent<R extends { sentAt: string }>(lists: readonly (readonly R
 // written as HTML too, for the thread's two views alone (the owner's page and
 // the portal's): the drafter and the summary read the text. `made` reads when
 // each row was made, which orders two sent at the same moment. An answer as long
-// as the store ever gives may have left the newest rows out, so each project is
-// then read by itself.
+// as the store ever gives may have left the newest rows out, so the read goes on
+// from there until one is shorter.
 export async function listMessagesOf(
   projectIds: readonly string[],
   opts: { html?: boolean; made?: boolean } = {},
 ): Promise<ClientMessage[]> {
   const ids = [...new Set(projectIds.filter(isRecordId))];
   if (!isClientsStoreConfigured() || !ids.length) return [];
+  const rows: ClientMessage[] = [];
   const read = () =>
     db()
       .from(TABLE)
       .select(select(opts))
       .in("project_id", ids)
       .order("sent_at", { ascending: true })
-      .order("created_at", { ascending: true });
-  let { data, error } = await read();
-  if (laterColumnMissing(error)) ({ data, error } = await read());
-  if (error) throw error;
-  const rows = (data as unknown as ClientMessage[] | null) ?? [];
-  if (rows.length < PAGE_ROWS || ids.length === 1) return rows;
-  return bySent(await Promise.all(ids.map((id) => listMessagesOf([id], opts))));
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(rows.length, rows.length + PAGE_ROWS - 1);
+  for (;;) {
+    let { data, error } = await read();
+    if (laterColumnMissing(error)) ({ data, error } = await read());
+    if (error) throw error;
+    const page = (data as unknown as ClientMessage[] | null) ?? [];
+    rows.push(...page);
+    if (page.length < PAGE_ROWS) return rows;
+  }
 }
 
 // One message by its id, with the key it claimed (a filed email's mail key
