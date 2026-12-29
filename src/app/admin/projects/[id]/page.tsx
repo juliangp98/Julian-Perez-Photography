@@ -44,8 +44,8 @@ import {
   samePair,
 } from "@/lib/bookings";
 import { endsOneFewer } from "@/lib/booking-money";
-import { attachBookings, bookingOf, mailPeople } from "@/lib/bookings-store";
-import { listBookingMessages, readMoveTargets, readThreadRows } from "@/lib/booking-thread";
+import { attachBookings, bookingViewFrom, bookingWithSessions, mailPeopleOf, surpriseFrom } from "@/lib/bookings-store";
+import { listBookingMessages, readMoveTargets, subjectOf } from "@/lib/booking-thread";
 import { blobStoreHost } from "@/lib/blob";
 import AreaPage, { areaTitle } from "@/components/area/AreaPage";
 import AreaPart from "@/components/area/AreaPart";
@@ -135,8 +135,8 @@ import {
   threadItems,
   type ThreadPart,
 } from "@/lib/thread-events";
-import { projectPeople } from "@/lib/project-people";
-import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
+import { hadPartner, projectPeople } from "@/lib/project-people";
+import { clientFirst, partnerFirst } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
 import { fromPartner, isCurrent, replyTarget } from "@/lib/ai/project-context";
 import { addressOf, logAddress } from "@/lib/email/inbound";
@@ -182,53 +182,44 @@ export default async function AdminProjectDetailPage({
     PROJECT_TABS.find((t) => t.key && t.key === tabParam)?.key ?? (compose ? "messages" : "");
   const record = await getClientFull(id);
   if (!record) notFound();
-  // The booking it's a session of, read whole: its row, every session in
-  // session order and what each has been sent. None for a one-off.
-  const view = record.bundleId ? await bookingOf(record, ROUTE) : null;
-  // On a booking, what the next step and the checklist read of it, and the
-  // sessions' names as the switcher and the panel give them.
-  const step = view ? bookingStepContext(record, view) : undefined;
-  const names = view ? sessionNames(view.sessions) : new Map<string, string>();
-  const nameOf = (s: ClientRecordFull) => names.get(s.id) ?? sessionName(s);
+  // The booking it's a session of: its row and every session in session order.
+  // None for a one-off.
+  const known = record.bundleId ? await bookingWithSessions(record, ROUTE) : null;
 
   // Absolute origin for links inside prefilled emails (the client opens them
   // outside the app), and the fill context for the compose templates.
   const origin = (await requestOrigin()) ?? "";
-  // The thread in full, with what was written as HTML: on a booking's
-  // session, every session's rows whose pair is this one's, each judged by
-  // its own session's people (listBookingMessages); on a one-off, its own.
-  // Its light read (readThreadRows) for the conversation's subject, which
-  // Compose sends under, read as a send reads it, the studio's own
-  // addresses, which the thread's To and Cc lines name as "You", and who else
-  // is on the project's date (readDateCheck, which never throws): one check
-  // for the header, the Call tab, the emails and the next step.
-  const [read, replyToken, thread, settings, date] = await Promise.all([
-    listBookingMessages(record, { html: true, route: ROUTE }),
+  // The thread in full, with what was written as HTML and when each row was
+  // made: on a booking's session, every session's rows whose pair is this
+  // one's, each judged by its own session's people (listBookingMessages); on a
+  // one-off, its own. It's the page's one read of them: what each session was
+  // sent and the conversation's subject are worked out from it. Then the
+  // studio's own addresses, which the thread's To and Cc lines name as "You",
+  // the portfolios, for the sample gallery's link, and who else is on the
+  // project's date (readDateCheck, which never throws): one check for the
+  // header, the Call tab, the emails and the next step.
+  const [read, replyToken, settings, portfolios, date] = await Promise.all([
+    listBookingMessages(record, { html: true, made: true, route: ROUTE, known }),
     ensureReplyToken(record.id),
-    readThreadRows(record.id, { route: ROUTE }),
     getSiteSettings(),
+    getVisiblePortfolios(),
     readDateCheck(record, ROUTE),
   ]);
   const { messages } = read;
+  // The booking with what each session has been sent, and, from it, what the
+  // next step and the checklist read of it, and the sessions' names as the
+  // switcher and the panel give them.
+  const view = known && (await bookingViewFrom(known, read));
+  const step = view ? bookingStepContext(record, view) : undefined;
+  const names = view ? sessionNames(view.sessions) : new Map<string, string>();
+  const nameOf = (s: ClientRecordFull) => names.get(s.id) ?? sessionName(s);
   // This session's own rows, and the templates that have gone out on it (one
   // whose email bounced or failed doesn't count), which the templates below
   // are filled by and the next step reads.
   const own = messages.filter((m) => m.projectId === record.id);
   const ownSent = sentTemplates(own.map(sentEmail), record.statusHistory);
-  // Two token sets: the keyed one for an email to the couple alone, and the
-  // unkeyed one Compose fills from while anyone is in Cc. On a booking, both
-  // read its own contract, payments and terms.
-  const [emailContext, unkeyedContext] = await Promise.all([
-    emailTokens(record, origin, { sent: ownSent, booking: view, pay, date }),
-    emailTokens(record, origin, { keyed: false, sent: ownSent, booking: view, pay, date }),
-  ]);
-  // What sending each template would do to this project today, for Compose to
-  // say before sending and to name the hold a quote starts, which none does on
-  // a date someone else has. A delivery's email counts the deliveries emailed
-  // before it, and no follow-up waits for a questionnaire that isn't still to
-  // come. On a booking, an anniversary is planned from the booking's last
-  // date, and says which other session's it clears, and the booking welcome
-  // says which sessions move with this one.
+  // Whether it's a surprise a partner it has or had must not learn of.
+  const surprise = hadPartner(record) && (await surpriseFrom(record, known, ROUTE));
   const today = studioToday();
   const hasForm = !!record.serviceType && hasQuestionnaire(record.serviceType);
   // Studio couldn't be read, so any price below is the code's: said where one
@@ -237,22 +228,6 @@ export default async function AdminProjectDetailPage({
   // The project's service, at the prices the project began under.
   const catalogService = record.serviceType ? await getAnyService(record.serviceType) : undefined;
   const service = catalogService && pricesFor(catalogService, record.createdAt);
-  const sendBooking = view ? { booking: sendEffectsBooking(record, view) } : {};
-  const emailed = emailedDeliveries(ownSent);
-  const asksQuestionnaire = questionnaireOutstanding(record, { today, hasQuestionnaire: hasForm });
-  const sendPlans: Record<string, SendEffectsPlan> = Object.fromEntries(
-    EMAIL_TEMPLATES.map((t) => [
-      t.id,
-      planSendEffects(t, record, {
-        today,
-        holdDays: service?.holdDays,
-        emailed,
-        date,
-        asksQuestionnaire,
-        ...sendBooking,
-      }),
-    ]),
-  );
   const runningHold = heldUntil(record, undefined, today);
   // The saved AI results, and whether each was made from what the project
   // holds now (the inquiry it assessed, the answers it briefed).
@@ -279,7 +254,7 @@ export default async function AdminProjectDetailPage({
   const siteWords = siteLinkWords(
     record,
     origin ? [origin] : [],
-    studioLinks(settings, record.serviceType, emailContext.sampleGalleryUrl),
+    studioLinks(settings, record.serviceType, sampleGalleryFor(catalogService, portfolios)),
     bookingWords,
   );
   // On a booking's thread, each session's own links read by their words, as
@@ -287,10 +262,7 @@ export default async function AdminProjectDetailPage({
   const sessionWords = new Map<string, SiteWords>([[record.id, siteWords]]);
   if (view && tab === "messages" && threadIds.length > 1) {
     const others = threadIds.slice(1).flatMap((id) => sessionOf.get(id) ?? []);
-    const [portfolios, services] = await Promise.all([
-      getVisiblePortfolios(),
-      Promise.all(others.map((s) => (s.serviceType ? getAnyService(s.serviceType) : undefined))),
-    ]);
+    const services = await Promise.all(others.map((s) => (s.serviceType ? getAnyService(s.serviceType) : undefined)));
     others.forEach((s, i) =>
       sessionWords.set(
         s.id,
@@ -341,7 +313,7 @@ export default async function AdminProjectDetailPage({
   const people = projectPeople(record);
   // Who an email can reach: the same, without the partner of a surprise,
   // whom Compose, Release and the people card then say is left out.
-  const reach = await mailPeople(record, ROUTE);
+  const reach = await mailPeopleOf(record.id, people, ROUTE, { surprise });
   const partnerLeftOut = !!people.partner && !reach.partner;
   // On a booking whose sessions name the couple both ways round, the person
   // left out of one session is the client on another and can see it there.
@@ -402,14 +374,6 @@ export default async function AdminProjectDetailPage({
   // On a booking the review and referral asks are the booking's (bookingAsks);
   // every other template is this session's own.
   const sent = view ? bookingAsks(record, view) : ownSent;
-  // Why there's nobody to remind of the questionnaire, for Compose to say
-  // beside the reminder. With no service chosen, there may yet be one.
-  const reminderNote = record.questionnaireSnapshot?.trim()
-    ? "Their answers are already in."
-    : record.serviceType && !hasForm
-      ? "This service has no questionnaire."
-      : undefined;
-  const currentSubject = threadSubject(thread.rows, thread.rowPeople);
   // When the page was drawn, for the Release button's 30 days. A server
   // component renders once per request, so this is stable for the page.
   // eslint-disable-next-line react-hooks/purity
@@ -460,6 +424,44 @@ export default async function AdminProjectDetailPage({
     summaryView ? threadIds : undefined,
   );
   const autoRun = shouldAutoRun({ aiEnabled: ai, saved: savedSummary, readable: readable.length });
+  // What Compose alone needs, worked out on its tab. Two token sets: the keyed
+  // one for an email to the couple alone, and the unkeyed one it fills from
+  // while anyone is in Cc. On a booking, both read its own contract, payments
+  // and terms. What sending each template would do to this project today, for it
+  // to say before sending and to name the hold a quote starts, which none does
+  // on a date someone else has: a delivery's email counts the deliveries
+  // emailed before it, and no follow-up waits for a questionnaire that isn't
+  // still to come. On a booking, an anniversary is planned from the booking's
+  // last date, and says which other session's it clears, and the booking
+  // welcome says which sessions move with this one. Why there's nobody to
+  // remind of the questionnaire, to say beside the reminder: with no service
+  // chosen, there may yet be one. And the conversation's subject, which an
+  // email goes under.
+  const composing = async () => {
+    const tokens = { sent: ownSent, booking: view, pay, date, surprise };
+    const [context, unkeyedContext] = await Promise.all([
+      emailTokens(record, origin, tokens),
+      emailTokens(record, origin, { ...tokens, keyed: false }),
+    ]);
+    const plan = {
+      today,
+      holdDays: service?.holdDays,
+      emailed: emailedDeliveries(ownSent),
+      date,
+      asksQuestionnaire: questionnaireOutstanding(record, { today, hasQuestionnaire: hasForm }),
+      ...(view ? { booking: sendEffectsBooking(record, view) } : {}),
+    };
+    const sendPlans: Record<string, SendEffectsPlan> = Object.fromEntries(
+      EMAIL_TEMPLATES.map((t) => [t.id, planSendEffects(t, record, plan)]),
+    );
+    const reminderNote = record.questionnaireSnapshot?.trim()
+      ? "Their answers are already in."
+      : record.serviceType && !hasForm
+        ? "This service has no questionnaire."
+        : undefined;
+    return { context, unkeyedContext, sendPlans, reminderNote, threadSubject: subjectOf(read) };
+  };
+  const forCompose = tab === "messages" ? await composing() : undefined;
   const next = ownerNextStep(
     { ...standing, lastHeldAt, heldFrom, heldLeftOut },
     {
@@ -835,7 +837,7 @@ export default async function AdminProjectDetailPage({
           and nothing reorders them, so a narrow screen reads the summary,
           Compose, the thread, then the filing address, and the tab order
           is what's seen. */}
-      {tab === "messages" && (
+      {forCompose && (
         <div className={`${COLUMNS} lg:grid-rows-[auto_1fr]`}>
           <div className="min-w-0 lg:col-start-2 lg:row-start-1">
             <ThreadSummary
@@ -895,8 +897,7 @@ export default async function AdminProjectDetailPage({
                   projectId={record.id}
                   booking={!!view}
                   hasEmail={!!record.email}
-                  context={emailContext}
-                  unkeyedContext={unkeyedContext}
+                  {...forCompose}
                   planningCall={
                     settings ? planningCallFor(record.serviceType, settings.calls).kind : undefined
                   }
@@ -907,12 +908,9 @@ export default async function AdminProjectDetailPage({
                   surpriseSeen={surpriseSeen}
                   savedCc={people.cc}
                   photographers={people.photographers.map((p) => p.email)}
-                  sendPlans={sendPlans}
                   date={date}
-                  reminderNote={reminderNote}
                   oldPrices={oldPrices}
                   aiEnabled={ai}
-                  threadSubject={currentSubject}
                   clientFirst={first}
                 />
               </ComposeBar>

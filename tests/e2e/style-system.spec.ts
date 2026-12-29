@@ -324,8 +324,10 @@ test("no route loading boundaries", () => {
 // the reverse; a thread across a booking's sessions is read by
 // booking-thread.ts, which messages.ts never imports either.
 // Portal code reads a booking through getBooking, listBookings and
-// getBookingSessionsForEmail, never bookingOf (the owner's projection). The
-// bundle routes and helpers that bookings replaced stay gone.
+// getBookingSessionsForEmail (or its list), never bookingOf nor what it's made
+// of (the owner's projection). A thread's rows are read whole, held ones too, so
+// who reads them so is listed. The bundle routes and helpers that bookings
+// replaced stay gone.
 
 const BOOKINGS_STORE = "src/lib/bookings-store.ts";
 const BOOKING_FUNCTIONS =
@@ -351,7 +353,10 @@ test("bookings are read and written in bookings-store.ts alone, and the bundle c
   expect(fileAt("src/lib/messages.ts").code).not.toMatch(/["'](?:@\/lib\/|\.\/)(bookings-store|booking-thread)["']/);
   const portal = files.filter((f) => /^src\/(app\/portal|components\/portal)\//.test(f.path));
   expect(portal.map((f) => f.path)).toContain("src/app/portal/bookings/[id]/page.tsx");
-  expect(portal.filter((f) => /\bbookingOf\b/.test(f.code)).map((f) => f.path)).toEqual([]);
+  expect(portal.filter((f) => /\bbooking(Of|WithSessions|ViewFrom)\b/.test(f.code)).map((f) => f.path)).toEqual([]);
+  // The portal's one reader narrows them to the person (coupleRows).
+  const whole = ["src/lib/messages.ts", "src/lib/booking-thread.ts", "src/lib/portal-view.ts", "src/app/api/admin/ai/route.ts"];
+  expect(offenders(/\blistMessagesOf\(/, whole)).toEqual([]);
   expect(
     offenders(/\bPortalBundles\b|\b(set|clear)Bundle(Admin|ForEmail)\b|\bapplyBundle\b|\/api\/(admin|portal)\/bundle\b/),
   ).toEqual([]);

@@ -350,7 +350,8 @@ const peopleGroup: ColumnGroup = {
 };
 const CC_SELECT = ", ccEmails:cc_emails";
 // The email to julian@ a project was started from: read for one project's
-// page only, where it names the founding row (projectPeople's foundingKey).
+// page and a booking's sessions, where it names the founding row
+// (projectPeople's foundingKey).
 const sourceMailGroup: ColumnGroup = {
   present: true,
   select: ", sourceMailId:source_mail_id",
@@ -4069,7 +4070,7 @@ export type ClientRecordFull = ClientRecordSafe & {
   // Notes from calls with the client (getClientFull only).
   calls?: ProjectCalls;
   // The email to julian@ the project was started from, as its hash
-  // (getClientFull only; absent before the column exists).
+  // (getClientFull and listBookingMembers; absent before the column exists).
   sourceMailId?: string;
   source?: string;
   questionnaireSnapshot?: string;
@@ -4077,6 +4078,9 @@ export type ClientRecordFull = ClientRecordSafe & {
   referral?: string;
   statusHistory?: ClientStatusEntry[];
   collaborators?: CollaboratorEntry[];
+  // Every second photographer's address, the ones only the address list holds
+  // included (listBookingMembers only).
+  collaboratorEmails?: string[];
   // The addresses copied on the project's mail (normalized, at most CC_MAX).
   // Admin and thread only; absent before the people columns exist.
   ccEmails?: string[];
@@ -4369,14 +4373,21 @@ export async function addNote(id: string, note: string): Promise<boolean> {
 
 // Every row holding this `bundle_id`, in the owner's full projection with
 // what a booking reads of every session: when its questionnaire came in (the
-// thread's events) and its call notes (the thread summary). In no particular
+// thread's events), its call notes (the thread summary), and what else its
+// people are read from on the thread (projectPeople: the email it was started
+// from, and every second photographer's address). In no particular
 // order: a booking's sessions (the store puts them in session
 // order), or, for an id no booking names, the rows older code grouped under
 // it (the booking panel names them). Empty before the bundle columns exist.
 export async function listBookingMembers(bookingId: string): Promise<ClientRecordFull[]> {
   if (!isClientsStoreConfigured() || !isRecordId(bookingId) || !bundleGroup.present) return [];
   const { data, error } = await readWithOptionalColumns(
-    () => fullSelect() + cols(callsGroup) + cols(questionnaireAtGroup),
+    () =>
+      fullSelect() +
+      cols(callsGroup) +
+      cols(questionnaireAtGroup) +
+      cols(sourceMailGroup) +
+      (collaboratorGroup.present ? ", collaboratorEmails:collaborator_emails" : ""),
     (sel) => db().from(TABLE).select(sel).eq("bundle_id", bookingId),
   );
   if (error) throw error;
