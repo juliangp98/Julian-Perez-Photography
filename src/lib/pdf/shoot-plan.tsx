@@ -11,7 +11,7 @@
 // The file's own title and author say only "Shoot plan", since they show
 // where a file is listed.
 
-import { Document, Image, Link, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Image, Page, StyleSheet, View } from "@react-pdf/renderer";
 import { Fragment } from "react";
 import { SHOOT_PLAN, type PlanBlock, type ShootPlan } from "@/lib/shoot-plan-pages";
 import {
@@ -30,9 +30,11 @@ import {
   RUNS_ON,
   SectionHeader,
   styles,
+  TITLE_FONT,
 } from "./parts";
 import type { PictureGroup, Sheet } from "./plan-files";
 import { FRAMES, picturePages } from "./sheets";
+import { Link, Text } from "./text";
 
 // The columns, in points: what a line is called, and the timeline's three.
 const NAME_WIDTH = 134;
@@ -52,7 +54,7 @@ const s = StyleSheet.create({
   },
   strong: { fontWeight: 500 },
   names: {
-    fontFamily: "Playfair",
+    fontFamily: TITLE_FONT,
     fontSize: 24,
     lineHeight: 1.25,
     marginBottom: 4,
@@ -67,7 +69,7 @@ const s = StyleSheet.create({
   // A full page's words, over its frame, on one line each.
   sheetHead: { position: "absolute", top: 36, left: 48, right: 48 },
   sheetTitle: {
-    fontFamily: "Playfair",
+    fontFamily: TITLE_FONT,
     fontSize: 18,
     color: FOREGROUND,
     maxLines: 1,

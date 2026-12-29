@@ -8,28 +8,32 @@
 // The plans are read on paper, so their sizes are print sizes, in points: 11
 // for what's read, 10 for a label, 9 at the foot of a page and nothing under.
 
-import { Font, Page, Path, Rect, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
-import path from "path";
+import { Font, Page, Path, Rect, StyleSheet, Svg, View } from "@react-pdf/renderer";
 import { Children, isValidElement, type ReactNode } from "react";
+import { READING_FONT, fontFile } from "./letters";
+import { Text } from "./text";
 
 // Variable TTFs, bundled in public/fonts/.
-const fontsDir = path.join(process.cwd(), "public", "fonts");
+const [title, reading] = [fontFile("PlayfairDisplay-Variable.ttf"), fontFile(READING_FONT)];
 
 Font.register({
   family: "Playfair",
   fonts: [
-    { src: path.join(fontsDir, "PlayfairDisplay-Variable.ttf"), fontWeight: 400 },
-    { src: path.join(fontsDir, "PlayfairDisplay-Variable.ttf"), fontWeight: 700 },
+    { src: title, fontWeight: 400 },
+    { src: title, fontWeight: 700 },
   ],
 });
 
 Font.register({
   family: "Inter",
   fonts: [
-    { src: path.join(fontsDir, "Inter-Variable.ttf"), fontWeight: 400 },
-    { src: path.join(fontsDir, "Inter-Variable.ttf"), fontWeight: 500 },
+    { src: reading, fontWeight: 400 },
+    { src: reading, fontWeight: 500 },
   ],
 });
+
+// A title's font, with the reading one for the letters it lacks (Greek).
+export const TITLE_FONT = ["Playfair", "Inter"];
 
 export const ACCENT = "#8a6e4b";
 export const FOREGROUND = "#0e0e0e";
@@ -69,7 +73,7 @@ export const styles = StyleSheet.create({
     justifyContent: "center",
   },
   coverBrand: {
-    fontFamily: "Playfair",
+    fontFamily: TITLE_FONT,
     fontSize: 18,
     color: FOREGROUND,
     marginBottom: 4,
@@ -81,7 +85,7 @@ export const styles = StyleSheet.create({
     marginBottom: 48,
   },
   coverTitle: {
-    fontFamily: "Playfair",
+    fontFamily: TITLE_FONT,
     fontSize: 32,
     color: FOREGROUND,
     marginBottom: 16,
@@ -94,7 +98,7 @@ export const styles = StyleSheet.create({
   },
   // Section headers
   sectionHeader: {
-    fontFamily: "Playfair",
+    fontFamily: TITLE_FONT,
     fontSize: 18,
     color: FOREGROUND,
     marginBottom: 4,

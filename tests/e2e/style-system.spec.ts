@@ -525,7 +525,7 @@ test("nothing the browser runs reaches the server's reads of Studio or its mail 
   const usesNode = files
     .filter((f) => [...loadedBy(f.path).packages, ...loadedBy(f.path).packagesLater].some(isBuiltin))
     .map((f) => f.path);
-  expect(usesNode).toEqual(expect.arrayContaining(["src/lib/email/inbound.ts", "src/lib/pdf/parts.tsx"]));
+  expect(usesNode).toEqual(expect.arrayContaining(["src/lib/email/inbound.ts", "src/lib/pdf/letters.ts"]));
   expect(waysTo(browser, usesNode)).toEqual([]);
 });
 
@@ -654,6 +654,13 @@ test("raw HTML goes into a page only as JSON-LD, in one component that escapes i
   for (const path of ["layout.tsx", "faq/page.tsx", "services/[category]/page.tsx", "journal/[slug]/page.tsx"]) {
     expect(fileAt(`src/app/${path}`).code, path).toMatch(/<JsonLd data=\{/);
   }
+});
+
+test("every word on a PDF passes through the one place that leaves out what the fonts can't draw", () => {
+  const imported = (path: string) => [...fileAt(path).code.matchAll(/import\s*\{([^}]*)\}\s*from\s*"@react-pdf\/renderer"/g)].flatMap((m) => m[1].split(",").map((name) => name.trim().split(" ")[0]));
+  const own = files.filter((f) => /@react-pdf\/renderer/.test(f.code)).map((f) => f.path);
+  expect(own).toEqual(expect.arrayContaining(["shoot-plan", "wedding-day-plan", "wedding-films-plan", "parts", "text"].map((name) => `src/lib/pdf/${name}.tsx`)));
+  expect(own.filter((path) => imported(path).some((name) => ["Text", "Link", "Note"].includes(name)))).toEqual(["src/lib/pdf/text.tsx"]);
 });
 
 test("the plan PDFs register their fonts, and read and label an answer, in one place", () => {

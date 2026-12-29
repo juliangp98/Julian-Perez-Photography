@@ -7,7 +7,7 @@
 // plan (./shoot-plan.tsx). The PDF is attached to the questionnaire email and
 // downloadable from the success screen.
 
-import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Page, StyleSheet, View } from "@react-pdf/renderer";
 import type { ReactNode } from "react";
 import { familyGroupings } from "@/lib/family-groupings";
 import { formatClock } from "@/lib/field-format";
@@ -32,6 +32,7 @@ import {
   WhatYouToldMe,
   type Answers,
 } from "./parts";
+import { Text } from "./text";
 
 // The timeline's two columns, in points.
 const EVENT_WIDTH = 310;
