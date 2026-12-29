@@ -558,7 +558,6 @@ test("a failed Studio read isn't reported again as the page's error, and any oth
     thrown: [],
     named: [],
     digested: [],
-    photoText: [],
     other: ["Error: Something else broke"],
     otherDigest: ["Error: Something else broke too"],
     nothing: [expect.any(String)],

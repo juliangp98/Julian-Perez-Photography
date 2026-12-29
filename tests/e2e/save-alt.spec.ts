@@ -1,7 +1,7 @@
 import { test as pure } from "@playwright/test";
 import { test, expect, hasTestStore } from "./support/fixtures";
 import { runScript } from "./support/run-script";
-import type { Save, SaveAltResult } from "./support/save-alt";
+import type { PageStep, Save, SaveAltInput, SaveAltResult } from "./support/save-alt";
 
 // Persist a reviewed alt-text override (/api/admin/save-alt). Admin-gated and
 // rate-limited. With the test store a well-formed save is written (to an
@@ -42,7 +42,7 @@ test("save-alt: accepts a well-formed save, and saves it when there's a store", 
 
 const src = "/portfolio/weddings/one.jpg";
 const save = (alt: string, more: Partial<Save["body"]> = {}) => ({ slug: "weddings", src, alt, ...more });
-const refresh = (saves: Save[]) => runScript<SaveAltResult>("save-alt", saves);
+const refresh = (saves: Save[]) => runScript<SaveAltResult>("save-alt", { saves } satisfies SaveAltInput);
 
 pure("a saved description marks the pages made with them, and its own gallery is opened once the save is answered", async () => {
   const { saves, texts, asked } = await refresh([
@@ -90,19 +90,65 @@ pure("a description the store refused refreshes nothing, and one it kept is save
   ]);
 });
 
-pure("while the saved descriptions can't be read a page about to be stored isn't made, so the last good one stays, and neither a deploy nor a visit is stopped", async () => {
-  const { down } = await refresh([]);
-  expect(down.got).toEqual({
-    stored: { texts: null, threw: "PhotoTextUnread" },
-    deploy: { texts: {} },
-    visit: { texts: {} },
-  });
-  // Once for the hour, however many pages ask.
-  expect(down.reports).toMatchObject([
-    {
-      level: "warning",
-      tags: { route: "portfolio-alt", stage: "read" },
-      errors: expect.arrayContaining(["Error: The saved photo descriptions couldn't be read"]),
-    },
+const make = async (pages: PageStep[]) => (await runScript<SaveAltResult>("save-alt", { pages } satisfies SaveAltInput)).pages;
+// The one report of an hour, however many pages ask.
+const unread = (...cause: unknown[]) => [
+  {
+    level: "warning",
+    tags: { route: "portfolio-alt", stage: "read" },
+    errors: ["Error: The saved photo descriptions couldn't be read", ...cause],
+  },
+];
+const HOUR = 3600;
+
+pure("a gallery opened for the first time while the store is down is made without the saved descriptions, and again within a minute of the store coming back", async () => {
+  const texts = { [src]: "Two rings on a book" };
+  const { made, reports } = await make([
+    { asker: "stored", store: "down" },
+    { asker: "visit", store: "down" },
+    { asker: "stored", store: "down" },
+    { asker: "stored", store: "up", saved: { src, alt: "Two rings on a book" } },
   ]);
+  expect(made).toEqual([
+    { texts: {}, life: 60 },
+    { texts: {}, life: HOUR },
+    { texts: {}, life: 60 },
+    { texts, life: HOUR },
+  ]);
+  expect(reports).toMatchObject(unread());
+});
+
+pure("a gallery that has the saved descriptions keeps them while the store is down, the last one saved among them, and so has one made for the first time", async () => {
+  const [one, two] = ["Two rings on a book", "The first dance"];
+  const both = { [src]: one, "/portfolio/weddings/two.jpg": two };
+  const { made } = await make([
+    { asker: "deploy", store: "up", saved: { src, alt: one } },
+    { asker: "stored", store: "down" },
+    // Saved within the hour, which is how long an answer stands unmarked.
+    { asker: "stored", store: "up", saved: { src: "/portfolio/weddings/two.jpg", alt: two } },
+    { asker: "stored", store: "down" },
+    { asker: "stored", store: "silent" },
+    // One saved that no page could read before the store went.
+    { asker: "stored", store: "down", saved: { src: "/portfolio/weddings/three.jpg", alt: "The last dance" } },
+    { asker: "stored", store: "up" },
+  ]);
+  expect(made).toEqual([
+    { texts: { [src]: one }, life: HOUR },
+    { texts: { [src]: one }, life: 60 },
+    { texts: both, life: HOUR },
+    { texts: both, life: 60 },
+    { texts: both, life: 60 },
+    { texts: both, life: 60 },
+    { texts: { ...both, "/portfolio/weddings/three.jpg": "The last dance" }, life: HOUR },
+  ]);
+});
+
+pure("a store that takes the question and never answers stops no page and no deploy", async () => {
+  const { made, reports } = await make([
+    { asker: "deploy", store: "silent" },
+    { asker: "stored", store: "silent" },
+    { asker: "visit", store: "silent" },
+  ]);
+  expect(made.map(({ texts }) => texts)).toEqual([{}, {}, {}]);
+  expect(reports).toMatchObject(unread("DeadlineError: No answer within 10000 ms."));
 });
