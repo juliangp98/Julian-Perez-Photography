@@ -1610,7 +1610,7 @@ test.describe("Julian's replies on reply+", () => {
 test.describe("the client's, a second photographer's and a stranger's mail", () => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
 
-  test("an alert whose project can't be read still goes, its links shown by their address rather than by name", async ({
+  test("an alert whose project can't be read still goes, its links shown by their host rather than by name", async ({
     adminRequest,
     fakes,
   }) => {
@@ -1638,7 +1638,7 @@ test.describe("the client's, a second photographer's and a stranger's mail", () 
 
     const refusedOne = await refusing("GET client_records", 1, reply, "inquiry_message");
     expect(refusedOne).toBe(true);
-    expect(await worded()).toBe(url);
+    expect(await worded()).toBe("docs.example.com");
   });
 
   test("a verified client's reply joins Julian's conversation, and its alert's Message-ID is kept once", async ({
