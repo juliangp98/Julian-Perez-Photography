@@ -234,6 +234,7 @@ export function ShootPlanPdf({
         <Text style={[styles.value, { color: MUTED, marginBottom: 14 }]}>{plan.under}</Text>
         <Blocks blocks={plan.glance} />
         {plan.headline ? <Text style={[styles.value, s.strong, { marginTop: 8 }]}>{plan.headline}</Text> : null}
+        {plan.without ? <Text style={[styles.value, { marginTop: 8 }]}>{plan.without}</Text> : null}
         {plan.nothing ? <Text style={[styles.value, { marginTop: 14 }]}>{plan.nothing}</Text> : null}
         {plan.sections.map((section) => (
           <Fragment key={section.id}>

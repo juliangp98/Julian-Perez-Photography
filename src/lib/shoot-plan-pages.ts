@@ -56,6 +56,7 @@ import {
   type Home,
   type SectionId,
 } from "./shoot-plan";
+import { MADE_WITHOUT } from "./shoot-plan-lines";
 
 // What the plan reads of a project. Never its notes, budget, referral, activity
 // log or answers held for review, so none of them can print.
@@ -94,6 +95,8 @@ export type ShootPlanInput = {
   brief?: ShootBrief;
   // The files drawn after the words, and the ones that couldn't be.
   files?: PlanFilesSaid;
+  // Some were ticked, and it's made without them.
+  without?: boolean;
 };
 
 // What the words say of the files: each named at the end of the section it
@@ -128,6 +131,8 @@ export type ShootPlan = {
   glance: PlanBlock[];
   // The brief's first line.
   headline?: string;
+  // Said of one made without the files that were ticked.
+  without?: string;
   // Said when there's nothing more to print.
   nothing?: string;
   sections: PlanSection[];
@@ -448,6 +453,7 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
       .join(", "),
     glance,
     ...(headline ? { headline } : {}),
+    ...(input.without ? { without: MADE_WITHOUT } : {}),
     ...(nothing ? { nothing } : {}),
     sections: PLAN_SECTIONS.filter(({ id }) => blocks[id].length).map(({ id, title }) => ({ id, title, blocks: blocks[id] })),
     foot: `${SHOOT_PLAN}, made ${formatHumanDate(made, { timeZone: STUDIO_TIME_ZONE })}.${full ? " Julian's copy." : ""}`,

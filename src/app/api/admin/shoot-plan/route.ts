@@ -6,14 +6,14 @@
 // second photographer signed in to the portal included, gets a 401 and nothing
 // more (defineRoute).
 //
-// Its maps and pictures are the ones that start ticked for that copy, changed by
-// the ticks he changed (`files`), and none at all with `plain`. A tick names a
-// file by its key in the file links, and is looked up in the project's own list
-// (src/lib/shoot-plan-files.ts), so nothing in a request is ever opened as an
-// address and a key that isn't listed for this copy is passed over. The files
-// are read, opened and drawn here and kept nowhere (src/lib/pdf/plan-files.ts),
-// well inside the 300 seconds the host gives a function, so no maxDuration is
-// set.
+// Its maps and pictures are the ones the page showed as on (`files`), with any
+// that came since going by their own tick, and none at all with `plain`, which
+// the plan then says. A tick names a file by its key in the file links, and is
+// looked up in the project's own list (src/lib/shoot-plan-files.ts), so nothing
+// in a request is ever opened as an address and a key that isn't listed for this
+// copy is passed over. The files are read, opened and drawn here and kept
+// nowhere (src/lib/pdf/plan-files.ts), well inside the 300 seconds the host
+// gives a function, so no maxDuration is set.
 //
 // A surprise is said first on every session of its booking (surprisesAmong). A
 // booking that can't be read leaves out what its other sessions hold: the plan
@@ -85,20 +85,20 @@ export const POST = defineRoute({
     const [read, surprises] = await Promise.all([bookingFor(record), surprisesAmong([record.id], ROUTE)]);
     const found = surprises.get(record.id);
     const view = read === "unread" ? null : read;
-    const { chosen, gone } = plain
-      ? { chosen: [], gone: 0 }
-      : chosenFiles(projectPlanFiles(record, view, full, blobStoreHost()), files);
-    const opened = chosen.length ? await openPlanFiles(chosen, { read: readStoredFile, route: ROUTE }) : undefined;
+    const { chosen, gone } = chosenFiles(projectPlanFiles(record, view, full, blobStoreHost()), files);
+    const without = !!plain && chosen.length > 0;
+    const opened = chosen.length && !plain ? await openPlanFiles(chosen, { read: readStoredFile, route: ROUTE }) : undefined;
     const { plan, facts } = projectShootPlan(record, view, {
       full,
       files: opened?.words,
+      without,
       made: new Date(),
       // Not known for sure when it couldn't be read, but its own row may say.
       surprise: found === "surprise" || (found === "unread" && mayBeSurprise(record)),
     });
     const pdf = await drawShootPlan(plan, ROUTE, opened);
     if (!pdf) return apiError(500, FAILED);
-    const said: PlanFacts = { ...facts, bookingUnread: read === "unread" || found === "unread", gone };
+    const said: PlanFacts = { ...facts, bookingUnread: read === "unread" || found === "unread", gone: plain ? 0 : gone };
     return new Response(inPieces(pdf), {
       headers: {
         "Content-Type": "application/pdf",

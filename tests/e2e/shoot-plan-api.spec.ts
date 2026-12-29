@@ -178,7 +178,7 @@ test("the Overview has the plan before anything is known, says what isn't on it,
   await expect(ready).toHaveAttribute("href", /^blob:/);
   await expect(ready).toHaveAttribute("target", "_blank");
   await expect(make).toHaveCount(0);
-  await expect(part.getByRole("status")).toHaveText("It isn't kept here. Save it to your phone before you go.");
+  await expect(part.getByRole("status")).toHaveText("Shoot plan ready. It isn't kept here. Save it to your phone before you go.");
   const saved = page.waitForEvent("download");
   await part.getByRole("link", { name: "Save it" }).click();
   const file = await saved;
@@ -194,7 +194,7 @@ test("the Overview has the plan before anything is known, says what isn't on it,
   await patchProject(p.id, { questionnaire_pending: "{}", questionnaire_pending_at: new Date().toISOString(), questionnaire_pending_service: "weddings" });
   const asked = page.waitForRequest((r) => new URL(r.url()).pathname === ROUTE);
   await make.click();
-  expect((await asked).postDataJSON()).toEqual({ projectId: p.id, full: false });
+  expect((await asked).postDataJSON()).toEqual({ projectId: p.id, full: false, files: { on: [], off: [] } });
   await expect(ready).toBeVisible();
   await expect(part.getByText("New answers are waiting, so they aren't on it yet.")).toBeVisible();
   await expect(part.getByRole("link", { name: "Save it" })).toHaveAttribute("download", "2027-06-05 Shoot plan.pdf");
@@ -246,10 +246,37 @@ test("newer messages are counted beside the brief without putting it out of date
   words = await wordsOf(res);
   expect(words).not.toMatch(/shy groom|From the brief/);
 
+  // A plan made before the brief is written again lacks it, so it goes.
+  const make = part.getByRole("button", { name: "Shoot plan (PDF)" });
+  const ready = part.getByRole("link", { name: "Open the shoot plan" });
+  await make.click();
+  await expect(ready).toBeVisible();
   await fakes.script({ replies: [JSON.stringify({ ...brief, headline: "Ninety-one guests" })] });
   await part.getByRole("button", { name: "Write it again" }).click();
   await expect(part.getByRole("status").filter({ hasText: "Brief ready." })).toBeVisible();
   await expect(old).toHaveCount(0);
+  await expect(ready).toHaveCount(0);
+  await expect(make).toBeEnabled();
+
+  // One saved while a plan is being made isn't on it, so that's made once more.
+  let asks = 0;
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**${ROUTE}`, async (route) => {
+    asks++;
+    const res = await route.fetch();
+    if (asks === 1) await held;
+    await route.fulfill({ response: res });
+  });
+  await make.click();
+  await expect.poll(() => asks).toBe(1);
+  await fakes.script({ replies: [JSON.stringify({ ...brief, headline: "Ninety-one guests" })] });
+  await part.getByRole("button", { name: "Write it again" }).click();
+  await expect(part.getByRole("status").filter({ hasText: "Brief ready." })).toBeVisible();
+  answer();
+  await expect(ready).toBeVisible();
+  expect(asks).toBe(2);
+  await page.unroute(`**${ROUTE}`);
   await expect(part.getByText(/newer message/)).toHaveCount(0);
   expect(await wordsOf(await ask(adminRequest, p.id))).toContain("Ninety-one guests");
 });
@@ -344,6 +371,11 @@ test("the maps and pictures on a plan are looked up on the project, and a key th
   const plain = await make({ plain: true });
   expect(plain.opened).toEqual([]);
   expect(plain.words).toContain("1 uploaded with the questionnaire");
+  expect(plain.words).toContain("Made without maps and pictures.");
+  expect(his.words).not.toContain("Made without");
+  // With nothing ticked, there was nothing to leave off.
+  const none = await make({ plain: true, files: { on: [], off: Object.values(p.files).map((f) => f.key) } });
+  expect(none.words).not.toContain("Made without");
   expect(plain.pages).toBe(1);
 
   // Another project's, a contract's, a held answer's, one under a question the
@@ -361,6 +393,13 @@ test("the maps and pictures on a plan are looked up on the project, and a key th
     expect(res.status()).toBe(400);
   }
 
+  // One made to swell when it's opened is a line on the site as it's built too,
+  // where the library is packed with the rest.
+  await fakes.seedBlob({ url: old.url, body: (await FILES["swells-in-lists.pdf"]()).toString("base64"), contentType: "application/pdf" });
+  const swells = await make({ files: { on: [old.key], off: [] } });
+  expect(swells.words).toContain("Couldn't add this one: First times. It's in Files.");
+  expect(swells.words).toContain("At the end Venue map");
+
   // The copy to hand over: nobody named, and the couple's pictures only when he
   // ticks them.
   const handed = await make({ full: false });
@@ -369,7 +408,7 @@ test("the maps and pictures on a plan are looked up on the project, and a key th
   expect((await make({ full: false, files: { on: [p.files.photo.key], off: [] } })).opened).toEqual(["broken", "map", "photo"]);
 });
 
-test("the panel lists the files shut away, opens each by its name, and sends only the ticks that were changed", async ({ adminRequest, adminPage: page, fakes }) => {
+test("the panel lists the files shut away, opens each by its name, and asks for the plan it shows", async ({ adminRequest, adminPage: page, fakes }) => {
   test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
   const p = await withFiles(adminRequest, fakes, "Panel files");
   await page.goto(`/admin/projects/${p.id}`);
@@ -388,13 +427,36 @@ test("the panel lists the files shut away, opens each by its name, and sends onl
   const { violations } = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(", ")}`)).toEqual([]);
 
-  const sent = async () => {
+  // A tick takes a press well beside its small box, short of the name that
+  // opens the file.
+  const place = (await box("Venue map").boundingBox())!;
+  const target = (await box("Venue map").locator("xpath=..").boundingBox())!;
+  expect([target.width, target.height].map(Math.round)).toEqual([44, 44]);
+  expect(target.x + target.width).toBeLessThanOrEqual((await opens.boundingBox())!.x);
+  await page.mouse.click(place.x + place.width + 9, place.y - 8);
+  await expect(box("Venue map")).not.toBeChecked();
+  await page.mouse.click(place.x - 9, place.y + place.height + 8);
+  await expect(box("Venue map")).toBeChecked();
+
+  const { map, broken, old, photo, handbook } = Object.fromEntries(Object.entries(p.files).map(([name, f]) => [name, f.key]));
+  const button = part.getByRole("button", { name: "Shoot plan (PDF)" });
+  const ready = part.getByRole("link", { name: "Open the shoot plan" });
+  const sent = async (press = () => button.click()) => {
     const asked = page.waitForRequest((r) => new URL(r.url()).pathname === ROUTE);
-    await part.getByRole("button", { name: "Shoot plan (PDF)" }).click();
-    return ((await asked).postDataJSON() as { files?: unknown }).files;
+    await press();
+    const { files } = (await asked).postDataJSON() as { files: Record<"on" | "off", string[]> };
+    return { on: files.on.toSorted(), off: files.off.toSorted() };
   };
-  expect(await sent()).toBeUndefined();
-  await expect(part.getByRole("link", { name: "Open the shoot plan" })).toBeVisible();
+  const shown = (on: string[], off: string[]) => ({ on: on.toSorted(), off: off.toSorted() });
+  // By keyboard, the link that opens it has the focus once it's there.
+  await button.focus();
+  expect(await sent(() => page.keyboard.press("Enter"))).toEqual(shown([map, broken, photo], [old, handbook]));
+  await expect(ready).toBeFocused();
+  // It can be made again at once, whatever came in between.
+  const again = part.getByRole("button", { name: "Make it again" });
+  const first = await ready.getAttribute("href");
+  expect(await sent(() => again.click())).toEqual(shown([map, broken, photo], [old, handbook]));
+  await expect(ready).not.toHaveAttribute("href", first!);
   await box("Venue handbook.pdf").check();
   await box("Venue map").uncheck();
   // What was ready is no longer what's asked for.
@@ -408,7 +470,7 @@ test("the panel lists the files shut away, opens each by its name, and sends onl
     await held;
     await route.continue();
   });
-  expect(await sent()).toEqual({ on: [p.files.handbook.key], off: [p.files.map.key] });
+  expect(await sent()).toEqual(shown([broken, photo, handbook], [map, old]));
   for (const name of ["Venue handbook.pdf", "Venue map", "Include the call and my brief"]) await expect(box(name)).toBeDisabled();
   answer();
   await expect(part.getByRole("link", { name: "Open the shoot plan" })).toBeVisible();
@@ -417,7 +479,7 @@ test("the panel lists the files shut away, opens each by its name, and sends onl
   // The other copy has ticks of its own, their pictures unticked among them.
   await part.getByRole("checkbox", { name: "Include the call and my brief" }).uncheck();
   await line("2 of 5. Not on it: First times, 1 picture, Venue handbook.pdf");
-  expect(await sent()).toBeUndefined();
+  expect(await sent()).toEqual(shown([map, broken], [old, photo, handbook]));
   await expect(part.getByRole("link", { name: "Open the shoot plan" })).toBeVisible();
 
   // When it can't be made, it can be without them.
@@ -427,9 +489,21 @@ test("the panel lists the files shut away, opens each by its name, and sends onl
   );
   await part.getByRole("button", { name: "Shoot plan (PDF)" }).click();
   await expect(part.getByRole("alert")).toHaveText("Couldn't make the PDF. Try again.");
-  await part.getByRole("button", { name: "Make it without maps and pictures" }).click();
-  await expect(part.getByRole("link", { name: "Open the shoot plan" })).toBeVisible();
+  await part.getByRole("button", { name: "Make it without maps and pictures" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(ready).toBeFocused();
   await expect(part.getByRole("alert")).toHaveCount(0);
+  // Which it says, for as long as that's the one that's ready.
+  await line("Made without maps and pictures.");
+  await expect(part.getByText(/Not on it:/)).toHaveCount(0);
+  await page.unroute(`**${ROUTE}`);
+  await again.click();
+  await line("3 of 5. Not on it: Venue map, First times");
+
+  // A file taken off the project since the page came is said to be.
+  await patchProject(p.id, { documents: [] });
+  await again.click();
+  await line("2 files you ticked are no longer on the project.");
 
   // A project with none says where to add one.
   const bare = await newProject(adminRequest, "No files");

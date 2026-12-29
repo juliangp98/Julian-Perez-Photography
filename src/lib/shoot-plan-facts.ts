@@ -34,7 +34,7 @@ export function projectPlanFiles(record: ClientRecordFull, view: View, full: boo
 export function projectShootPlan(
   record: ClientRecordFull,
   view: View,
-  { full, made, surprise, files }: { full: boolean; made: Date; surprise: boolean; files?: PlanFilesSaid },
+  { full, made, surprise, files, without }: { full: boolean; made: Date; surprise: boolean; files?: PlanFilesSaid; without?: boolean },
 ): { plan: ShootPlan; facts: PlanFacts } {
   const brief = currentBrief(record);
   const plan = shootPlan({
@@ -46,6 +46,7 @@ export function projectShootPlan(
     call: planCall(record, view?.sessions, namesOf(view)),
     brief: brief?.result,
     files,
+    without,
   });
   return {
     plan,

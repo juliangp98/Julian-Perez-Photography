@@ -421,14 +421,39 @@ test("links: a map the couple sent as something else is put right on the Files t
 
   await page.goto(`/admin/projects/${p.id}?tab=links`);
   const links = page.locator("#links");
-  const kind = links.getByLabel("What Venue floor plan is");
+  const kind = links.getByLabel("What Venue floor plan is", { exact: true });
+  const save = links.getByRole("button", { name: "Save what Venue floor plan is" });
   await expect(kind).toHaveValue("other");
   await expect(kind.getByRole("option")).toHaveText(["Timeline", "Map or floor plan", "Moodboard", "General"]);
   // A contract keeps its kind.
   await expect(links.getByLabel("What Agreement is")).toHaveCount(0);
+  // Going through the list saves nothing, and the pick waits for Save.
+  await expect(save).toHaveCount(0);
+  await kind.selectOption({ label: "Moodboard" });
   await kind.selectOption({ label: "Map or floor plan" });
+  expect(await kinds()).toEqual(["Venue floor plan: other", "Agreement: contract"]);
+  // One that couldn't be saved stays picked.
+  await page.route("**/api/admin/update", (route) => route.fulfill({ status: 500, json: { error: "An internal detail" } }), { times: 1 });
+  await save.click();
+  await expect(links.getByRole("alert")).toHaveText("Couldn't save that. Try again.");
+  await expect(kind).toHaveValue("map");
+  // While the page hasn't caught up, it stays what was picked, with nothing left
+  // to save.
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => (arrive = resolve));
+  const refresh = (url: URL) => url.searchParams.has("_rsc");
+  await page.route(refresh, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const row = links.getByRole("listitem").filter({ hasText: "Venue floor plan" });
+  await save.click();
   await expect(links.getByRole("status").filter({ hasText: "Kind changed." })).toBeVisible();
-  await expect(links.getByRole("listitem").filter({ hasText: "Venue floor plan" })).toContainText("Map or floor plan · Julian");
+  await expect(row).toContainText("General · Julian");
+  await expect(kind).toHaveValue("map");
+  await expect(save).toHaveCount(0);
+  arrive();
+  await expect(row).toContainText("Map or floor plan · Julian");
   expect(await kinds()).toEqual(["Venue floor plan: map", "Agreement: contract"]);
 
   // The route holds to the same: neither into another kind nor out of one.

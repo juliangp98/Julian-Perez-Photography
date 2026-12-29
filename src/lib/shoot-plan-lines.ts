@@ -15,7 +15,7 @@ export type PlanFacts = {
   notes: boolean;
   // The booking couldn't be read.
   bookingUnread?: boolean;
-  // How many files he ticked are no longer the project's to print.
+  // How many files the page showed as on are no longer the project's to print.
   gone?: number;
 };
 
@@ -74,6 +74,10 @@ export type PanelFile = {
   // How many small pictures it has, as far as their names say.
   pictures: number;
 };
+
+// Said in place of the count, and on the PDF, of a plan made without the files
+// that were ticked.
+export const MADE_WITHOUT = "Made without maps and pictures.";
 
 export const NO_FILES = "No maps or pictures on this project yet. Add one in Files.";
 

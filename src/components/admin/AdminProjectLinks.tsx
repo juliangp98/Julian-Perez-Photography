@@ -22,7 +22,6 @@ import type { ClientDocumentEntry } from "@/lib/clients";
 import type { DeliveryKind } from "@/lib/deliveries";
 import {
   CHANGEABLE_KINDS,
-  CLIENT_DOCUMENT_TYPES,
   OWNER_DOCUMENT_TYPES,
   documentType,
   documentTypeLabel,
@@ -33,7 +32,7 @@ import { fileHref, isProjectFile } from "@/lib/uploads";
 import { formatHumanDate, isoFromDate, STUDIO_TIME_ZONE } from "@/lib/field-format";
 import { errorMessage, postJson } from "@/lib/post-json";
 import ComposeLink from "@/components/admin/ComposeLink";
-import Select from "@/components/ui/fields/Select";
+import FileKind from "@/components/admin/FileKind";
 import SelectField from "@/components/ui/fields/SelectField";
 import TextField from "@/components/ui/fields/TextField";
 import DateField, { halfTyped } from "@/components/ui/fields/DateField";
@@ -261,20 +260,12 @@ export default function AdminProjectLinks({
                   )}
                 </div>
                 {d.id && CHANGEABLE_KINDS.includes(d.type ?? "other") && (
-                  <Select
-                    density="compact"
-                    className="mt-1 print:hidden"
-                    aria-label={`What ${d.label} is`}
-                    value={d.type ?? "other"}
-                    disabled={busy === d.id}
-                    onChange={(e) => void post({ patchDocument: { id: d.id, type: e.target.value } }, d.id!, "Kind changed.")}
-                  >
-                    {CLIENT_DOCUMENT_TYPES.map((t) => (
-                      <option key={t.value} value={t.value}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </Select>
+                  <FileKind
+                    label={d.label}
+                    kind={d.type ?? "other"}
+                    saving={busy === d.id}
+                    save={(type) => post({ patchDocument: { id: d.id, type } }, d.id!, "Kind changed.")}
+                  />
                 )}
                 {(template || (d.type === "invoice" && d.id)) && (
                   <div className="flex flex-wrap gap-x-5 gap-y-1">

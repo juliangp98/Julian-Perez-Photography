@@ -29,6 +29,7 @@ export default function PrepBrief({
   stale,
   newer,
   canRun,
+  onSaved,
 }: {
   projectId: string;
   saved?: SavedBrief;
@@ -39,6 +40,8 @@ export default function PrepBrief({
   // False when AI isn't set up, or there's nothing left to write one from: the
   // saved brief shows, without the button.
   canRun: boolean;
+  // A new one is saved, so a plan made before it lacks it.
+  onSaved?: () => void;
 }) {
   const { run, status, line, result } = useAiAction<SavedBrief>(
     "/api/admin/ai",
@@ -58,7 +61,9 @@ export default function PrepBrief({
           {canRun && (
             <Button
               variant="text"
-              onClick={() => run({ projectId, kind: "shoot-brief" })}
+              onClick={async () => {
+                if (await run({ projectId, kind: "shoot-brief" })) onSaved?.();
+              }}
               loading={status === "loading"}
               loadingLabel="Reading everything…"
             >
