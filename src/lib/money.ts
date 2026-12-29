@@ -41,3 +41,80 @@ export function formatDollars(cents: number): string {
   const dollars = Math.trunc(Math.abs(cents) / 100).toLocaleString("en-US");
   return `${cents < 0 ? "-" : ""}$${dollars}${rest ? `.${String(rest).padStart(2, "0")}` : ""}`;
 }
+
+// ── Money in what someone wrote ──
+//
+// For a page that must hold none (the shoot plan) and for what an AI is told.
+// Neither reads what an amount is, so parseDollars stays the only parse of one.
+
+// What a number counts when it isn't money: "2k people", "3,000 square feet",
+// "4K video".
+const COUNTED =
+  "(?!\\+?[\\s-]?(?:more\\s+)?(?:people|persons?|guests?|attendees?|heads?|kids|children|students?|employees|staff|followers|subscribers|likes|photos?|pictures?|images?|shots|prints?|sq\\b|square|feet|foot|ft\\b|miles?|met(?:er|re)s?|steps|acres?|seats?|tickets?|years?|hours?|minutes?|runs?\\b|runners?|races?|resolution|videos?|footage|films?|delivery|cameras?|tvs?|screens?)\\b)";
+// What "grand" describes when it isn't a thousand: "2 grand pianos", "6:00 grand
+// entrance", "21 Grand Street".
+const GRANDLY =
+  "(?!\\s+(?:pianos?|entrances?|exits?|ballrooms?|halls?|hotels?|foyers?|stair\\w*|finales?|opening|tour|lobby|terrace|lawn|central|park|hyatt|rapids|canyon|st|street|ave|avenue|blvd|boulevard|rd|road|dr|drive|pl|place|plaza)\\b)";
+const SMALL = "(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|few|couple(?:\\s+of)?)";
+
+// An amount: with a money sign or its name ("$3,000", "3000$", "USD 3000",
+// "3,000 dollars"), in words ("two grand", "three thousand"), in thousands
+// ("3k", "4-5k", "3,000"), or a limit ("under 500").
+const AMOUNTS: readonly RegExp[] = [
+  /[$€£]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|grand|thousand|hundred|million)\b)?/gi,
+  /\b\d[\d,]*(?:\.\d+)?\s?[$€£]/g,
+  /\b(?:usd|us\$|eur|gbp)\s?\d[\d,]*(?:\.\d+)?k?\b/gi,
+  /\b\d[\d,]*(?:\.\d+)?\s?(?:dollars?|bucks|usd|euros?)\b/gi,
+  /\b(?:hundred|thousand)\s+(?:dollars|bucks|euros)\b/gi,
+  // A clock's time or a list isn't one ("6:00 grand entrance", "at 5, Grand
+  // Ballroom at 6"), nor is a name ("21 Grand Street", "5 Grand Central").
+  new RegExp(`(?<![:\\d.,])\\d{1,3}(?:[.,]\\d+)?\\s?(?:grand${GRANDLY}|GRAND${GRANDLY}|Grand${GRANDLY}(?!\\s+[A-Z]))\\b`, "g"),
+  new RegExp(`\\b${SMALL}\\s+grand\\b${GRANDLY}`, "gi"),
+  // "A grand old barn" is a barn.
+  /\b(?:an?|one)\s+grand\b(?!\s+(?!(?:max|maximum|total|tops|or|and|for|at|is|all|to|if|on|but|in|each|more|less)\b)[a-z])/gi,
+  new RegExp(`\\b(?:one|${SMALL}|\\d{1,3})\\s+thousand\\b${COUNTED}`, "gi"),
+  new RegExp(`\\b[1-9]\\d\\s+hundred\\b${COUNTED}`, "gi"),
+  new RegExp(`\\b\\d+(?:\\.\\d+)?\\s?(?:-|\u2013|to|or|and)\\s?\\d+(?:\\.\\d+)?k\\b${COUNTED}`, "gi"),
+  new RegExp(`\\b(?!(?:4|5|6|8|10)k\\b)\\d+(?:\\.\\d+)?k\\b${COUNTED}`, "gi"),
+  new RegExp(`(?<![\\d,])\\d{1,3}(?:,\\d{3})+(?![\\d,])${COUNTED}`, "g"),
+  new RegExp(
+    `\\b(?:under|below|less than|up to|at most|max(?:imum)?|no more than|cap(?:ped)?(?:\\s+(?:is|at))?|ceiling(?:\\s+(?:is|of))?|spend(?:ing)?)\\s+(?:a\\s+)?(?:\\d+(?:\\.\\d+)?k|[5-9]\\d\\d|\\d{4,5})\\b${COUNTED}`,
+    "gi",
+  ),
+  new RegExp(`\\b(?:around|about)\\s+(?:a\\s+)?\\d+(?:\\.\\d+)?k\\b${COUNTED}`, "gi"),
+];
+// As often a race (5k, 10k) or a kind of video (4K, 6K, 8K), so these count
+// only beside a word about money, or about paying it.
+const PAYS = /\b(?:pay|paying|paid|spen[dt]|spending|quoted?|stretch|set aside)\b/i;
+const RACE_OR_AMOUNT = new RegExp(`\\b(?:4|5|6|8|10)k\\b${COUNTED}`, "gi");
+
+// A word about what something costs. "At all costs" isn't, nor is a person
+// named Price ("Morgan Price").
+const MONEY_WORD =
+  /\bbudget(?:s|ed|ing)?\b|(?<!\bat (?:all|any) )\bcost(?:s|ly|ing)?\b|\b(?:un)?afford(?:able|ability|ing)?\b|\bfees?\b|\bdeposits?\b|\bretainers?\b|\binvoices?\b|\bpayments?\b|\binstallments?\b|\bdiscount(?:s|ed)?\b|\bhow much\b[^.?!\n]{0,60}\b(?:spen[dt]|charge|pay)\b/i;
+const PRICE = /\bpric(?:es?|ed|ey|ier|ing)\b|(?<![A-Z][\w'’.-]*\s)\bPric(?:es?|ing)\b/;
+
+const saysMoney = (text: string) => MONEY_WORD.test(text) || PRICE.test(text);
+
+const holds = (pattern: RegExp, text: string) => text.search(pattern) >= 0;
+const pays = (text: string) => saysMoney(text) || PAYS.test(text);
+
+// Whether text names an amount of money.
+export function namesAmount(text: string): boolean {
+  return AMOUNTS.some((amount) => holds(amount, text)) || (holds(RACE_OR_AMOUNT, text) && pays(text));
+}
+
+// Whether text names an amount, a price or a budget.
+export function namesMoney(text: string): boolean {
+  return namesAmount(text) || saysMoney(text);
+}
+
+// The same, and whether it only may: a bare "5k", in answer to a question
+// nobody but its writer has read.
+export const mayNameMoney = (text: string) => namesMoney(text) || holds(RACE_OR_AMOUNT, text);
+
+// The same text with every amount in it written "[amount]", for a prompt.
+export function withoutAmounts(text: string): string {
+  const said = AMOUNTS.reduce((all, amount) => all.replace(amount, "[amount]"), text);
+  return pays(text) ? said.replace(RACE_OR_AMOUNT, "[amount]") : said;
+}

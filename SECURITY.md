@@ -231,6 +231,23 @@ suspected of being exposed, and as part of a quarterly audit.
       question promises the answer isn't shared. What is withheld is the package the client
       chose and their add-ons; the planning answers still describe the
       coverage, so the tier can sometimes be worked out from them.
+- [ ] The shoot plan (`/api/admin/shoot-plan`) puts the discovery call, the
+      prep brief and the couple's contact details on one PDF, so only
+      `ADMIN_EMAIL`'s sign-in gets one: a client, a partner, a second
+      photographer and someone signed out all get a 401. It's drawn on
+      request, answered with `no-store`, and never stored, emailed or listed.
+      The file's name and hidden fields name nobody, and a failure is
+      reported without the error's own words, which could quote an answer.
+      Without the call (`full: false`) it's the copy Julian hands a second
+      photographer. That one is built from an allow-list of its own: the
+      homes in `src/lib/shoot-plan.ts` not marked `his`, never a `booking` or
+      `confidential` field, and never the call, the brief, the package,
+      another session of the booking or a way to reach the couple. Mark a new
+      question's home `his` unless a second photographer needs it. A paper
+      copy outlives the access given on the project, so Julian decides who
+      has it. The couple's own two PDFs are made before he can read them, so
+      `renderPlanPdf` is given their answers and nothing else: never pass it
+      the project, the call or the plan summary.
 - [ ] A project's add-ons (`client_records.add_ons`) carry prices, so they're
       read only by the owner and by the client's or partner's one-project
       read (`projectForOwnerSelect()`), never by the list (`safeSelect()`) or a

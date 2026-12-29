@@ -106,7 +106,7 @@ test("ai: the assessment and the shoot brief are saved and shown without asking 
   await expect(page.getByText("A spring garden wedding for about 90 guests.", { exact: true })).toBeVisible();
   await expect(page.getByText(/^Assessed /)).toBeVisible();
   await expect(page.getByText("Getting ready at 1 PM")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Re-generate brief" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Write it again" })).toBeVisible();
   // Opening the page asked the AI nothing.
   expect((await fakes.calls("ai")).length).toBe(before);
 
@@ -143,8 +143,8 @@ test("ai: the shoot brief is told the uploaded files by name, never their addres
 
   const prompt = JSON.stringify((await fakes.calls("ai")).at(-1)?.body);
   expect(prompt).toContain("- Upload inspiration photos (optional): 2 files: mood.png, dress.jpg");
-  expect(prompt).toContain("- engagementFiles: 1 file: venue.png");
-  for (const hidden of ["blob.vercel-storage.com", "questionnaires/", '\\"url\\"']) {
+  // The brief goes on the shoot plan, which has no answer the form doesn't list.
+  for (const hidden of ["engagementFiles", "venue.png", "blob.vercel-storage.com", "questionnaires/", '\\"url\\"']) {
     expect(prompt, hidden).not.toContain(hidden);
   }
 });
@@ -354,6 +354,9 @@ test("ai: an answer the model garbled says so, and saves nothing", async ({
   await expect(page.getByText(/^Assessed /)).toHaveCount(0);
 });
 
+// Beside the brief, once something it was written from has changed.
+const OLD_BRIEF = "Your brief is out of date, so it isn’t on the PDF.";
+
 test("ai: a saved brief says when the client's answers have changed since", async ({
   adminRequest: request,
   adminPage: page,
@@ -367,16 +370,16 @@ test("ai: a saved brief says when the client's answers have changed since", asyn
 
   await page.goto(`/admin/projects/${id}`);
   await expect(page.getByText("Getting ready at 1 PM")).toBeVisible();
-  await expect(page.getByText(/changed their answers since this brief/)).toHaveCount(0);
+  await expect(page.getByText(OLD_BRIEF)).toHaveCount(0);
 
   // The client resubmits with a different answer.
   await patchProject(id, { questionnaire_snapshot: JSON.stringify({ gettingReady: "No" }) });
   await page.reload();
-  await expect(page.getByText(/changed their answers since this brief/)).toBeVisible();
+  await expect(page.getByText(OLD_BRIEF)).toBeVisible();
   await fakes.script({ replies: [brief] });
-  await page.getByRole("button", { name: "Re-generate brief" }).click();
+  await page.getByRole("button", { name: "Write it again" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Brief ready." })).toBeVisible();
-  await expect(page.getByText(/changed their answers since this brief/)).toHaveCount(0);
+  await expect(page.getByText(OLD_BRIEF)).toHaveCount(0);
 });
 
 test("ai: a brief that comes back empty, or not at all, says so beside its button, and the saved one stays", async ({
@@ -392,8 +395,8 @@ test("ai: a brief that comes back empty, or not at all, says so beside its butto
   const saved = (await readProject(id, "ai_results")).ai_results;
 
   await page.goto(`/admin/projects/${id}`);
-  const again = page.getByRole("button", { name: "Re-generate brief" });
-  const alert = again.locator("xpath=..").getByRole("alert");
+  const again = page.getByRole("button", { name: "Write it again" });
+  const alert = page.locator("section").filter({ has: page.getByRole("heading", { name: "Prep brief" }) }).getByRole("alert");
   // The provider's own empty answer.
   await again.click();
   await expect(alert).toHaveText("Nothing came back. Try again.");

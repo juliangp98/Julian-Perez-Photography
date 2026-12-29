@@ -139,6 +139,9 @@ import { projectPeople } from "@/lib/project-people";
 import { clientFirst, partnerFirst, threadSubject } from "@/lib/email/thread-mail";
 import { triageSteer } from "@/lib/triage";
 import { fromPartner, isCurrent, replyTarget } from "@/lib/ai/project-context";
+import { briefHasMaterial } from "@/lib/ai/shoot-brief";
+import { projectShootPlan } from "@/lib/shoot-plan-facts";
+import { shootPlanFilename } from "@/lib/shoot-plan-pages";
 import { addressOf, logAddress } from "@/lib/email/inbound";
 import { STUDIO_UNREAD } from "@/lib/studio-unread";
 
@@ -254,12 +257,10 @@ export default async function AdminProjectDetailPage({
     ]),
   );
   const runningHold = heldUntil(record, undefined, today);
-  // The saved AI results, and whether each was made from what the project
-  // holds now (the inquiry it assessed, the answers it briefed).
+  // The saved assessment, and whether it was made from the inquiry the project
+  // holds now.
   const savedTriage = record.aiResults?.triage;
   const triageCurrent = isCurrent(savedTriage, record.inquiryMessage);
-  const savedBrief = record.aiResults?.["shoot-brief"];
-  const briefCurrent = isCurrent(savedBrief, record.questionnaireSnapshot);
   const ai = aiEnabled();
   // The sessions the thread holds: this one, then, on a booking, the others
   // it read, in session order.
@@ -711,7 +712,8 @@ export default async function AdminProjectDetailPage({
   );
   // The newest message of the conversation that isn't the inquiry itself, for
   // the Overview: never one that's held, nor an automatic one (conversation).
-  const newest = tab === "" ? conversation(messages, rowPeople).at(-1) : undefined;
+  const spoken = tab === "" ? conversation(messages, rowPeople) : [];
+  const newest = spoken.at(-1);
   const latest: LatestMessage | undefined =
     newest && newest.bodyText?.trim() !== record.inquiryMessage?.trim()
       ? {
@@ -753,6 +755,28 @@ export default async function AdminProjectDetailPage({
       </AreaPart>
     </div>
   );
+
+  // The Overview's "Before the shoot": what the shoot plan's PDF would leave out
+  // if it were made now, and the prep brief, once there's one or something to
+  // write one from, with how many messages came after it.
+  const savedBrief = record.aiResults?.["shoot-brief"];
+  const writesBrief = ai && briefHasMaterial(record);
+  const shoot =
+    tab === ""
+      ? {
+          filenames: { full: shootPlanFilename(record.eventDate, true), handed: shootPlanFilename(record.eventDate, false) },
+          facts: projectShootPlan(record, view, { full: true, made: new Date(drawnAt), surprise: false }).facts,
+          ...(savedBrief || writesBrief
+            ? {
+                brief: {
+                  saved: savedBrief,
+                  newer: savedBrief ? spoken.filter((m) => Date.parse(m.sentAt) > Date.parse(savedBrief.at)).length : 0,
+                  canRun: writesBrief,
+                },
+              }
+            : {}),
+        }
+      : undefined;
 
   return (
     <AreaPage back={{ href: "/admin/projects", label: "All projects" }}>
@@ -809,7 +833,7 @@ export default async function AdminProjectDetailPage({
         />
       </div>
 
-      {tab === "" && (
+      {shoot && (
         <ProjectOverview
           record={record}
           ai={ai}
@@ -817,7 +841,7 @@ export default async function AdminProjectDetailPage({
           questionnaire={hasForm}
           holdUntil={runningHold?.until}
           triage={{ saved: savedTriage, current: triageCurrent }}
-          brief={{ saved: savedBrief, current: briefCurrent }}
+          shoot={shoot}
           answerGroups={answerGroups}
           held={heldAnswers}
           differs={differs}
