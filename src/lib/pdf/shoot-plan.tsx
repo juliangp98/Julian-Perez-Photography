@@ -115,7 +115,11 @@ function SheetPage({ sheet, foot }: { sheet: Sheet; foot: string }) {
       <View style={s.sheetHead}>
         <Text style={s.sheetTitle}>{sheet.title}</Text>
         {sheet.under ? <Text style={s.sheetUnder}>{sheet.under}</Text> : null}
-        {sheet.small ? <Text style={s.sheetUnder}>{sheet.small}</Text> : null}
+        {[sheet.small, sheet.unshown].filter(Boolean).map((line) => (
+          <Text key={line} style={s.sheetUnder}>
+            {line}
+          </Text>
+        ))}
       </View>
       <View style={{ position: "absolute", left: frame.x, bottom: frame.y, width: frame.width, height: frame.height }}>
         {sheet.picture ? <Picture jpeg={sheet.picture} /> : null}

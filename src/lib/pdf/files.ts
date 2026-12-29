@@ -9,12 +9,17 @@ import "server-only";
 import {
   PDFArray,
   PDFBool,
+  PDFButton,
   PDFDict,
   PDFDocument,
+  PDFHexString,
   PDFName,
   PDFNumber,
+  PDFRawStream,
   PDFRef,
+  PDFSignature,
   PDFStream,
+  PDFString,
   concatTransformationMatrix,
   drawObject,
   popGraphicsState,
@@ -23,7 +28,9 @@ import {
   type PDFPage,
   type TransformationMatrix,
 } from "@cantoo/pdf-lib";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
+import { Ceiling, underCeiling } from "./ceiling";
+import { heicFacts, toEveryday } from "./heic";
 
 export type FileKind = "jpeg" | "png" | "webp" | "gif" | "heic" | "pdf";
 
@@ -50,32 +57,61 @@ const MOST_PIXELS = 60_000_000;
 // See-through parts, so a white logo still shows.
 const GROUND = "#e4e4e4";
 
+// How large a picture is redrawn, in pixels: no longer than `edge` on its longer
+// side, except that its shorter one keeps `least` where it has them, so a tall
+// screenshot can still be read. Never over MOST_REDRAWN in all.
+export type Redrawn = { edge: number; least?: number };
+const MOST_REDRAWN = 20_000_000;
+function redrawnAt(width: number, height: number, { edge, least = 0 }: Redrawn) {
+  const wanted = Math.max(edge / Math.max(width, height), least / Math.min(width, height));
+  const scale = Math.min(1, wanted, Math.sqrt(MOST_REDRAWN / (width * height)));
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
+}
+
 // Nothing of a picture stays in the server's memory once it's drawn.
 sharp.cache(false);
 
 export type Picture = { jpeg: Buffer; width: number; height: number };
 
-// A picture as a JPEG no longer than `edge` on its longer side. Throws when it
-// can't be read, or says it's larger than MOST_PIXELS.
-export async function redrawPicture(bytes: Uint8Array, kind: Exclude<FileKind, "pdf">, edge: number): Promise<Picture> {
-  const image = kind === "heic" ? await openHeic(bytes) : sharp(bytes, { limitInputPixels: MOST_PIXELS, pages: 1 }).autoOrient();
-  const { data, info } = await image
-    .resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true })
-    .flatten({ background: GROUND })
-    .jpeg({ quality: 82 })
-    .toBuffer({ resolveWithObject: true });
+// A picture as a JPEG. Throws when it can't be read, or says it's larger than
+// MOST_PIXELS.
+export async function redrawPicture(bytes: Uint8Array, kind: Exclude<FileKind, "pdf">, size: Redrawn): Promise<Picture> {
+  const { image, width, height, wideColor } = kind === "heic" ? await openHeic(bytes) : await openCommon(bytes);
+  const smaller = image.resize({ ...redrawnAt(width, height, size), fit: "fill" }).flatten({ background: GROUND });
+  let ready = smaller;
+  if (wideColor) {
+    const { data, info } = await smaller.raw().toBuffer({ resolveWithObject: true });
+    toEveryday(data);
+    ready = sharp(data, { raw: { width: info.width, height: info.height, channels: 3 } });
+  }
+  const { data, info } = await ready.jpeg({ quality: 82 }).toBuffer({ resolveWithObject: true });
   return { jpeg: data, width: info.width, height: info.height };
 }
 
-// The reader turns a HEIC the right way up itself.
-async function openHeic(bytes: Uint8Array) {
+type OpenedPicture = { image: Sharp; width: number; height: number; wideColor?: boolean };
+
+async function openCommon(bytes: Uint8Array): Promise<OpenedPicture> {
+  const image = sharp(bytes, { limitInputPixels: MOST_PIXELS, pages: 1 }).autoOrient();
+  // Its size the right way up, from its header.
+  const { autoOrient } = await image.metadata();
+  return { image, width: autoOrient.width, height: autoOrient.height };
+}
+
+// The reader turns a HEIC the right way up itself. It draws one that was cut
+// short with blocks of green, and gives a file's pictures without saying which
+// is the main one or what colors they're in, so the file is asked (./heic.ts).
+async function openHeic(bytes: Uint8Array): Promise<OpenedPicture> {
+  const facts = heicFacts(bytes);
+  if (facts.cutShort) throw new Error("The picture was cut short.");
   const { all } = await import("heic-decode");
   const images = await all({ buffer: bytes });
   try {
-    const [first] = images;
-    if (first.width * first.height > MOST_PIXELS) throw new Error("The picture is too large to open.");
-    const { data, width, height } = await first.decode();
-    return sharp(data, { raw: { width, height, channels: 4 }, limitInputPixels: MOST_PIXELS });
+    const main = images[facts.mainOf(images.length) ?? -1];
+    if (!main) throw new Error("The file holds several pictures and doesn't say which is the main one.");
+    if (main.width * main.height > MOST_PIXELS) throw new Error("The picture is too large to open.");
+    const { data, width, height } = await main.decode();
+    const image = sharp(data, { raw: { width, height, channels: 4 }, limitInputPixels: MOST_PIXELS });
+    return { image, width, height, wideColor: facts.wideColor };
   } finally {
     images.dispose();
   }
@@ -85,27 +121,71 @@ async function openHeic(bytes: Uint8Array) {
 
 // A page's size as it's read, in points: turned and cropped as it asks.
 export type SheetSize = { width: number; height: number };
-export type OpenedPdf = { sheets: SheetSize[]; document: PDFDocument };
+// `unshown`: some of what was written over the page can't be drawn here.
+export type OpenedPdf = { sheets: (SheetSize & { unshown?: boolean })[]; document: PDFDocument };
 
 // Opens a PDF and tries its first `most` pages, the ones a plan will draw, on a
-// blank one. Throws on a locked one, or when one of those pages can't be taken,
-// so a page that's no good is known before the plan makes room for it.
+// blank one. Throws on one that asks for a password, one that unpacks to more
+// than there's room for (./ceiling.ts), or when one of those pages can't be
+// taken, so a file that's no good is known before the plan makes room for it.
 export async function openPdf(bytes: Uint8Array, most: number): Promise<OpenedPdf> {
-  const document = await PDFDocument.load(bytes, { updateMetadata: false });
-  if (!document.getPageCount()) throw new Error("The PDF has no pages.");
-  markHiddenLayers(document);
-  const trial = await PDFDocument.create();
+  const ceiling = new Ceiling();
+  // One locked only against changes opens with no password, as it does anywhere.
+  const document = await underCeiling(ceiling, () => PDFDocument.load(bytes, { updateMetadata: false, password: "" }));
+  if (ceiling.over) throw new Error("The PDF unpacks to more than there's room for.");
+  measureTree([document.catalog.Pages()], ceiling);
   const pages = document.getPages();
-  for (const page of pages.slice(0, most)) await take(page, trial);
+  if (!pages.length) throw new Error("The PDF has no pages.");
+  markHiddenLayers(document);
+  drawFields(document, ceiling);
+  // The font the fields were drawn in.
+  await document.flush();
+  const drawn = pages.slice(0, most);
+  const unshown = new Set<PDFPage>();
+  for (const page of drawn) {
+    measureDrawing(page, ceiling);
+    if (printMarks(page, ceiling)) unshown.add(page);
+    for (const key of page.node.keys()) if (!OF_A_PAGE.has(key.decodeText())) page.node.delete(key);
+  }
+  const trial = await PDFDocument.create();
+  await take(drawn, trial);
   await trial.flush();
-  return { document, sheets: pages.map(shownSize) };
+  return { document, sheets: pages.map((page) => ({ ...shownSize(page), ...(unshown.has(page) ? { unshown: true } : {}) })) };
 }
 
-// A page's drawing with the marks made on it, for `into` to draw. None for a
-// blank page.
-async function take(page: PDFPage, into: PDFDocument): Promise<PDFEmbeddedPage | undefined> {
-  printMarks(page);
-  return page.node.Contents() ? into.embedPage(page, shownBox(page), upright(page)) : undefined;
+// What a page's drawing needs of it. The rest would come over too, and be kept
+// in the plan's file where nobody sees it: a script, the drawing program's own
+// copy, the pages it links to.
+const OF_A_PAGE = new Set(["Type", "Parent", "Contents", "Resources", "MediaBox", "CropBox", "Rotate", "UserUnit"]);
+
+// A page may name one drawing many times over, and each is unpacked and kept.
+function measureDrawing(page: PDFPage, ceiling: Ceiling) {
+  const contents = page.node.Contents();
+  const parts = contents instanceof PDFArray ? contents.asArray().map((_, i) => contents.lookup(i, PDFStream)) : [contents];
+  for (const part of parts) if (part instanceof PDFRawStream) ceiling.unpack(part);
+}
+
+// A PDF's pages, and a form's fields, hang from one another, and one made to
+// can hang from a million places, or from itself.
+function measureTree(from: PDFDict[], ceiling: Ceiling) {
+  const waiting = [...from];
+  for (let part = waiting.pop(); part; part = waiting.pop()) {
+    ceiling.spend();
+    const kids = part.lookupMaybe(PDFName.of("Kids"), PDFArray);
+    for (let i = 0; i < (kids?.size() ?? 0); i++) {
+      const kid = kids?.lookup(i);
+      ceiling.spend();
+      if (kid instanceof PDFDict) waiting.push(kid);
+    }
+  }
+}
+
+// Pages' drawings for `into` to draw, with the marks made on them. None for a
+// blank page. All of one document's at once, so what they share comes over once.
+async function take(pages: PDFPage[], into: PDFDocument): Promise<(PDFEmbeddedPage | undefined)[]> {
+  const drawn = pages.filter((page) => page.node.Contents());
+  const taken = await into.embedPages(drawn, drawn.map(shownBox), drawn.map(upright));
+  return pages.map((page) => taken[drawn.indexOf(page)]);
 }
 
 const turnOf = (page: PDFPage) => ((page.getRotation().angle % 360) + 360) % 360;
@@ -159,19 +239,23 @@ export async function drawSheets(
   sheets: readonly { from: OpenedPdf; sheet: number; into: Frame }[],
 ): Promise<Uint8Array> {
   const document = await PDFDocument.load(plan, { updateMetadata: false });
-  for (const { from, sheet, into } of sheets) {
-    const source = from.document.getPage(sheet);
-    const drawing = await take(source, document);
-    if (!drawing) continue;
-    const { left, bottom, right, top } = shownBox(source);
-    const [width, height] = turnOf(source) % 180 ? [top - bottom, right - left] : [right - left, top - bottom];
-    const scale = Math.min(into.width / width, into.height / height);
-    document.getPage(document.getPageCount() - into.fromEnd).drawPage(drawing, {
-      x: into.x + (into.width - width * scale) / 2,
-      y: into.y + (into.height - height * scale) / 2,
-      xScale: scale,
-      yScale: scale,
-    });
+  for (const from of new Set(sheets.map((s) => s.from))) {
+    const its = sheets.filter((s) => s.from === from);
+    const pages = its.map((s) => from.document.getPage(s.sheet));
+    const drawings = await take(pages, document);
+    for (const [i, { into }] of its.entries()) {
+      const drawing = drawings[i];
+      if (!drawing) continue;
+      const { left, bottom, right, top } = shownBox(pages[i]);
+      const [width, height] = turnOf(pages[i]) % 180 ? [top - bottom, right - left] : [right - left, top - bottom];
+      const scale = Math.min(into.width / width, into.height / height);
+      document.getPage(document.getPageCount() - into.fromEnd).drawPage(drawing, {
+        x: into.x + (into.width - width * scale) / 2,
+        y: into.y + (into.height - height * scale) / 2,
+        xScale: scale,
+        yScale: scale,
+      });
+    }
   }
   await document.flush();
   hideLayers(document);
@@ -221,17 +305,51 @@ const HIDDEN = 2;
 const NO_VIEW = 32;
 const PUSH_BUTTON = 1 << 16;
 
+// A box may be filled in with its drawing left to whoever opens the file. The
+// library draws those, before the pages are taken: all of them where the form
+// asks for it, else the ones with no drawing. One with letters the library's own
+// font lacks would read "?", so it's left as it was.
+function drawFields(document: PDFDocument, ceiling: Ceiling) {
+  const about = document.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict);
+  const fields = about?.lookupMaybe(PDFName.of("Fields"), PDFArray);
+  if (!about || !fields?.size()) return;
+  measureTree(fields.asArray().flatMap((_, i) => fields.lookupMaybe(i, PDFDict) ?? []), ceiling);
+  const all = about.lookupMaybe(PDFName.of("NeedAppearances"), PDFBool)?.asBoolean() ?? false;
+  const form = document.getForm();
+  const font = form.getDefaultFont();
+  const letters = new Set(font.getCharacterSet());
+  for (const field of form.getFields()) {
+    if (field instanceof PDFButton || field instanceof PDFSignature || !(all || field.needsAppearancesUpdate())) continue;
+    const value = document.context.lookup(field.acroField.getInheritableAttribute(VALUE));
+    const words = value instanceof PDFString || value instanceof PDFHexString ? value.decodeText() : "";
+    // They're laid out in each of its boxes.
+    ceiling.spend(words.length * field.acroField.getWidgets().length * AS_LAID_OUT);
+    // One left undrawn is said on its page, as a mark that isn't shown.
+    if (Array.from(words).some((letter) => !/\s/.test(letter) && !letters.has(letter.codePointAt(0) ?? 0))) continue;
+    try {
+      field.defaultUpdateAppearances(font);
+    } catch {
+      continue;
+    }
+  }
+}
+const VALUE = PDFName.of("V");
+const AS_LAID_OUT = 100;
+
 // Makes what was written over a page part of the page itself (a circle drawn on
 // a phone, a filled-in box), since only a page's own drawing comes over. Each
-// mark carries how it looks, drawn to fit its place on the page.
-function printMarks(page: PDFPage) {
+// mark carries how it looks, drawn to fit its place on the page. Answers whether
+// one that would show has no drawing of its own.
+function printMarks(page: PDFPage, ceiling: Ceiling): boolean {
   const annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
-  if (!annots) return;
+  if (!annots) return false;
+  let unshown = false;
   const context = page.doc.context;
   const start = context.register(context.contentStream([pushGraphicsState()]));
   const end = context.register(context.contentStream([popGraphicsState()]));
   page.node.wrapContentStreams(start, end);
   for (let i = 0; i < annots.size(); i++) {
+    ceiling.spend();
     const mark = annots.lookupMaybe(i, PDFDict);
     if (!mark || UNDRAWN.has(mark.lookupMaybe(PDFName.of("Subtype"), PDFName)?.decodeText() ?? "")) continue;
     const flags = mark.lookupMaybe(PDFName.of("F"), PDFNumber)?.asNumber() ?? 0;
@@ -239,11 +357,17 @@ function printMarks(page: PDFPage) {
     // What a box is may be said by the field it's one of.
     const kind = mark.lookupMaybe(PDFName.of("Parent"), PDFDict);
     const said = <T>(read: (from: PDFDict) => T | undefined) => read(mark) ?? (kind && read(kind));
-    const isButton = said((d) => d.lookupMaybe(PDFName.of("FT"), PDFName)?.decodeText()) === "Btn";
-    if (isButton && (said((d) => d.lookupMaybe(PDFName.of("Ff"), PDFNumber)?.asNumber()) ?? 0) & PUSH_BUTTON) continue;
+    const field = said((d) => d.lookupMaybe(PDFName.of("FT"), PDFName)?.decodeText());
+    if (field === "Btn" && (said((d) => d.lookupMaybe(PDFName.of("Ff"), PDFNumber)?.asNumber()) ?? 0) & PUSH_BUTTON) continue;
     const look = lookOf(mark);
     const rect = mark.lookupMaybe(PDFName.of("Rect"), PDFArray)?.asRectangle();
-    if (!look || !rect) continue;
+    if (!rect?.width || !rect.height) continue;
+    if (!look) {
+      // A box with nothing in it, or not signed yet, has nothing to show.
+      const empty = field && (field === "Sig" || !said((d) => d.lookup(VALUE)?.sizeInBytes()) || mark.has(PDFName.of("AP")));
+      if (!empty) unshown = true;
+      continue;
+    }
     const drawn = context.lookup(look, PDFStream).dict;
     const box = drawn.lookupMaybe(PDFName.of("BBox"), PDFArray)?.asRectangle();
     if (!box) continue;
@@ -267,7 +391,7 @@ function printMarks(page: PDFPage) {
       popGraphicsState(),
     );
   }
-  page.node.delete(PDFName.of("Annots"));
+  return unshown;
 }
 
 // The drawing a mark carries for the page as it's read, in the state it's in: a

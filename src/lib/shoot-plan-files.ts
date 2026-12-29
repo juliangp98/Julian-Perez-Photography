@@ -183,22 +183,24 @@ export function planFiles<P extends FilesProject>({ project, full, storeHost, fo
       },
     ];
   });
-  // A file on two lists is offered once, where it's found first.
+  // This project's own, all of them, then the other sessions'. A file on two
+  // lists is offered once, where it's found first.
   const once = new Set<string>();
-  return [...own, ...others, ...answers, ...listed(seen, ["other"], open, full)].flatMap((file) => {
+  return [...own, ...answers, ...listed(seen, ["other"], open, full), ...others].flatMap((file) => {
     const keys = file.keys.filter((key) => !once.has(key));
     for (const key of keys) once.add(key);
     return keys.length ? [{ ...file, keys, stored: file.stored.filter((s) => keys.includes(s.key)) }] : [];
   });
 }
 
-// The ticks he changed, by key: the page sends no others, so a map that arrives
-// while it's open is still on the plan.
+// What the page showed as on and as off when the button was pressed, by key. A
+// file it didn't show goes by its own tick, so a map that arrives while the page
+// is open is still on the plan.
 export type Ticks = { on: readonly string[]; off: readonly string[] };
 
-// What goes on the plan, and how many of the keys ticked on aren't listed: taken
-// off the project since the page loaded, or never its to print. Those are never
-// opened.
+// What goes on the plan, and how many of the keys shown as on aren't listed:
+// taken off the project since the page loaded, or never its to print. Those are
+// never opened.
 export function chosenFiles(files: readonly PlanFile[], { on, off }: Ticks = { on: [], off: [] }): { chosen: PlanFile[]; gone: number } {
   const known = new Set(files.flatMap((file) => file.keys));
   const chosen = files.filter((file) => {

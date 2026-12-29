@@ -32,10 +32,12 @@ const START_WITHIN_MS = 40_000;
 const READ_WITHIN_MS = 12_000;
 const MOST_BYTES = UPLOAD_KINDS.project.maxBytes;
 
-// How long a picture's longer side is, in pixels: enough to read small labels
-// on a full page, and enough for one of six.
-const FULL_EDGE = 2_200;
-const SMALL_EDGE = 900;
+// How large a picture is redrawn: enough to read small labels on a full page,
+// a tall screenshot's words too, and enough for one of six.
+const FULL = { edge: 2_200, least: 1_000 };
+const SMALL = { edge: 900 };
+// A picture this many times longer than it's wide stands thin on a full page.
+const LONG = 2.5;
 
 // A full page after the words. Its picture is drawn with the plan, and another
 // PDF's page into its empty frame afterwards (`fill`).
@@ -43,8 +45,10 @@ export type Sheet = {
   title: string;
   // Who sent it and when, and which page of it this is.
   under: string;
-  // Said of a page made for a bigger sheet.
+  // Said of a page made for a bigger sheet, or a long picture.
   small?: string;
+  // Said when a mark made on it can't be drawn here.
+  unshown?: string;
   shape: SheetShape;
   picture?: Buffer;
   fill?: { from: OpenedPdf; sheet: number };
@@ -107,9 +111,10 @@ export async function openPlanFiles(
         const of = opened.pages.length;
         const pages = opened.pages.slice(0, most);
         pagesLeft -= pages.length;
-        pages.forEach((page, i) =>
+        pages.forEach(({ unshown, ...page }, i) =>
           drawn.push({
             ...page,
+            ...(unshown ? { unshown: `Some marks on it aren't shown here. Open the original in ${file.question ? "their answers" : "Files"}.` } : {}),
             title: name,
             under: [...about, ...(page.fill ? [`Page ${i + 1} of ${of}.`] : [])].join(" "),
           }),
@@ -146,7 +151,8 @@ export async function openPlanFiles(
   };
 }
 
-type Opened = { small: Buffer } | { pages: Pick<Sheet, "shape" | "picture" | "fill" | "small">[] };
+type OpenedPage = Pick<Sheet, "shape" | "picture" | "fill" | "small"> & { unshown?: boolean };
+type Opened = { small: Buffer } | { pages: OpenedPage[] };
 
 // One file, opened, or why it isn't. Never throws.
 async function openOne(
@@ -171,15 +177,16 @@ async function openOne(
     if (kind === "pdf") {
       const from = await openPdf(file, most);
       return {
-        pages: from.sheets.map((size, sheet) => {
+        pages: from.sheets.map(({ unshown, ...size }, sheet) => {
           const small = madeFor(size);
-          return { shape: sheetShape(size), fill: { from, sheet }, ...(small ? { small } : {}) };
+          return { shape: sheetShape(size), fill: { from, sheet }, ...(small ? { small } : {}), unshown };
         }),
       };
     }
-    if (prints === "pictures") return { small: (await redrawPicture(file, kind, SMALL_EDGE)).jpeg };
-    const picture = await redrawPicture(file, kind, FULL_EDGE);
-    return { pages: [{ shape: sheetShape(picture), picture: picture.jpeg }] };
+    if (prints === "pictures") return { small: (await redrawPicture(file, kind, SMALL)).jpeg };
+    const picture = await redrawPicture(file, kind, FULL);
+    const long = Math.max(picture.width, picture.height) > LONG * Math.min(picture.width, picture.height);
+    return { pages: [{ shape: sheetShape(picture), picture: picture.jpeg, ...(long ? { small: `It's long, so ${SMALL_HERE}` } : {}) }] };
   } catch (err) {
     Sentry.captureException(withoutWords(err, "A file couldn't be opened for a shoot plan"), {
       tags: { route, stage: "file", kind: kind ?? "unread" },
@@ -230,5 +237,6 @@ function madeFor(size: { width: number; height: number }): string | undefined {
   const frame = FRAMES[sheetShape(size)].frame;
   if (Math.min(frame.width / size.width, frame.height / size.height) >= 0.6) return undefined;
   const inches = (points: number) => Math.round(points / 72);
-  return `Made for ${inches(size.width)} x ${inches(size.height)} in, so it's small here. Zoom in on screen, or print the original.`;
+  return `Made for ${inches(size.width)} x ${inches(size.height)} in, so ${SMALL_HERE}`;
 }
+const SMALL_HERE = "it's small here. Zoom in on screen, or print the original.";

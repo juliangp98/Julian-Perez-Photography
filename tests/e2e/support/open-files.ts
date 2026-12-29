@@ -17,29 +17,32 @@ import { FILES, type FileName } from "./made-up-files";
 // A file to put on the plan: `stored` by its made-up file, or a name storage
 // doesn't have. `slow` is how long reading each takes, in the plan's own clock.
 export type FilesAsk =
-  | { redraw: { name: FileName; edge: number }[] }
+  | { redraw: { name: FileName; edge: number; least?: number }[] }
   | { plan: { files: (Omit<PlanFile, "stored"> & { stored: { name: string; file: string }[] })[]; slow?: number; draw?: boolean } };
 
 export type Redrawn = { name: FileName; kind: string | null; width: number; height: number; corners: number[][]; hides: string[] } | { name: FileName; kind: string | null; refused: true };
 export type FilesOpened = {
-  sheets: { title: string; under: string; small?: string; shape: string; from: "picture" | "pdf" }[];
+  sheets: { title: string; under: string; small?: string; unshown?: string; shape: string; from: "picture" | "pdf" }[];
   pictures: { name: string; captions: string[] }[];
   words: PlanFilesSaid;
   // Every file storage was asked for, and how much of each was read.
   read: { file: string; bytes: number; size: number }[];
   // The most files that were open at one time.
   atOnce: number;
+  // How much memory opening them took at its most, in megabytes, over what the
+  // process had before.
+  grew: number;
   reports: string[];
   pdf?: string;
 };
 
-async function redraw(name: FileName, edge: number): Promise<Redrawn> {
+async function redraw({ name, ...size }: Extract<FilesAsk, { redraw: unknown }>["redraw"][number]): Promise<Redrawn> {
   const { fileKind, redrawPicture } = await import("../../../src/lib/pdf/files");
   const bytes = await FILES[name]();
   const kind = fileKind(bytes);
   if (!kind || kind === "pdf") return { name, kind, refused: true };
   try {
-    const { jpeg, width, height } = await redrawPicture(bytes, kind, edge);
+    const { jpeg, width, height } = await redrawPicture(bytes, kind, size);
     const { data, info } = await sharp(jpeg).raw().toBuffer({ resolveWithObject: true });
     const at = (x: number, y: number) => [...data.subarray((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 3)];
     const corners = [at(2, 2), at(width - 3, 2), at(2, height - 3)];
@@ -79,13 +82,20 @@ async function plan(ask: Extract<FilesAsk, { plan: unknown }>["plan"]): Promise<
     ...file,
     stored: file.stored.map(({ name, file: made }) => ({ key: made, url: made, name })),
   }));
+  // Made before the clock starts, so only opening them is counted.
+  const ready = new Map<string, Buffer>();
+  for (const { url } of chosen.flatMap((file) => file.stored)) {
+    if (Object.hasOwn(FILES, url) && !ready.has(url)) ready.set(url, await FILES[url as FileName]());
+  }
+  const most = () => process.resourceUsage().maxRSS / 1024;
+  const before = most();
   const opened = await openPlanFiles(chosen, {
     route: "admin/shoot-plan",
     now: () => clock,
     read: async (url) => {
       clock += ask.slow ?? 0;
-      if (!Object.hasOwn(FILES, url)) return null;
-      const bytes = await FILES[url as FileName]();
+      const bytes = ready.get(url);
+      if (!bytes) return null;
       const entry = { file: url, bytes: 0, size: bytes.length };
       asked.push(entry);
       atOnce = Math.max(atOnce, ++open);
@@ -110,6 +120,7 @@ async function plan(ask: Extract<FilesAsk, { plan: unknown }>["plan"]): Promise<
       };
     },
   });
+  const grew = Math.round(most() - before);
   const words: ShootPlan = shootPlan({
     project: { id: "p", serviceType: "weddings", clientName: "Avery Lane", eventDate: "2027-06-05" },
     full: true,
@@ -120,11 +131,12 @@ async function plan(ask: Extract<FilesAsk, { plan: unknown }>["plan"]): Promise<
   if (ask.draw && !pdf) throw new Error("The plan couldn't be drawn.");
   await Sentry.flush(2000);
   return {
-    sheets: opened.sheets.map(({ title, under, small, shape, picture }) => ({ title, under, ...(small ? { small } : {}), shape, from: picture ? "picture" : "pdf" })),
+    sheets: opened.sheets.map(({ title, under, small, unshown, shape, picture }) => ({ title, under, ...(small ? { small } : {}), ...(unshown ? { unshown } : {}), shape, from: picture ? "picture" : "pdf" })),
     pictures: opened.pictures.map(({ name, pictures }) => ({ name, captions: pictures.map((p) => p.caption) })),
     words: opened.words,
     read: asked,
     atOnce,
+    grew,
     reports,
     ...(pdf ? { pdf: Buffer.from(pdf).toString("base64") } : {}),
   };
@@ -136,9 +148,9 @@ async function main() {
   process.stdout.write(`\n${JSON.stringify(answer)}`);
 }
 
-async function sequence(all: { name: FileName; edge: number }[]): Promise<Redrawn[]> {
+async function sequence(all: Extract<FilesAsk, { redraw: unknown }>["redraw"]): Promise<Redrawn[]> {
   const done: Redrawn[] = [];
-  for (const { name, edge } of all) done.push(await redraw(name, edge));
+  for (const one of all) done.push(await redraw(one));
   return done;
 }
 

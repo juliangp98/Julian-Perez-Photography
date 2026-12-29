@@ -124,7 +124,7 @@ test("the copy to hand over lists only what a second photographer can open, says
   for (const { from, day, session } of handed) expect([from, day, session]).toEqual([undefined, undefined, undefined]);
 });
 
-test("a tick is looked up in that copy's own list: any other key is passed over and counted, and never opened", () => {
+test("what the page showed is looked up in that copy's own list: any other key is passed over and counted, and never opened", () => {
   const keyOf = (label: string) => fileKey(project.documents!.find((d) => d.label === label)!.url);
   // Held answers' files, an unlisted answer's, a contract's, and another project's.
   const held = answerFile("held.jpg");
@@ -142,7 +142,7 @@ test("a tick is looked up in that copy's own list: any other key is passed over 
     expect(chosen).toEqual(chosenFiles(files).chosen);
     for (const file of files) for (const key of file.keys) expect(bad).not.toContain(key);
   }
-  // What he changes is what's changed, and nothing else.
+  // A file it didn't show goes by its own tick.
   const files = listOf(true);
   const names = (ticks?: { on: string[]; off: string[] }) => chosenFiles(files, ticks).chosen.map((f) => f.name);
   expect(names({ on: [keyOf("Vendor handbook.pdf")], off: [keyOf("Venue map")] })).toEqual([
@@ -154,6 +154,14 @@ test("a tick is looked up in that copy's own list: any other key is passed over 
   ]);
   // One tick is for every picture a question was sent, whichever names it.
   expect(names({ on: [], off: [fileKey(PHOTOS[1].url)] })).not.toContain("3 pictures");
+  // One he saw as on that's General since still prints, and one that's gone is
+  // counted.
+  const later = { ...project, documents: project.documents!.filter((d) => d.label !== "Older map").map((d) => (d.label === "Venue map" ? { ...d, type: "other" } : d)) };
+  const shown = files.filter((f) => f.ticked).flatMap((f) => f.keys);
+  const now = chosenFiles(listOf(true, { project: later }), { on: shown, off: [] });
+  expect(now.chosen.map((f) => f.name)).toContain("Venue map");
+  expect(now.chosen.map((f) => f.name)).not.toContain("Older map");
+  expect(now.gone).toBe(1);
   expect(chosenFiles(listOf(false), { on: [fileKey(PHOTOS[0].url)], off: [] }).chosen.map((f) => f.name)).toContain("3 pictures");
 });
 
@@ -190,6 +198,8 @@ test("on a booking his copy has the other sessions' maps and timelines, ticked o
     "- the engagement: Times engagement",
     "- the engagement: Old times engagement",
   ]);
+  // All of this project's own come before them.
+  expect(panelFiles(listOf(true, opts)).findIndex((f) => f.session)).toBe(listOf(true).length);
   // None on the copy to hand over, and none when the booking can't be read.
   expect(listOf(false, opts)).toEqual(listOf(false));
   expect(listOf(true, { sessions: [] })).toEqual(listOf(true));
@@ -252,8 +262,10 @@ test("the panel says what's on it and what isn't, and when more pictures are tic
 // ── Opening one ──
 
 test("every kind of picture is redrawn the right way up, on grey where it's see-through, with nothing hidden in it", async () => {
-  const names: FileName[] = ["photo.jpg", "sideways.jpg", "sideways.heic", "photo.webp", "moving.gif", "white-logo.png"];
-  const refused: FileName[] = ["huge.png", "over.png", "drawing.svg.png", "damaged.jpg", "words.pdf"];
+  const names: FileName[] = ["photo.jpg", "sideways.jpg", "sideways.heic", "photo.webp", "moving.gif", "white-logo.png", "wide-color.heic", "two-pictures.heic", "second-is-main.heic", "tiles.heic"];
+  // Among them a phone's photo cut short, which its reader draws with blocks of
+  // green, and one that doesn't say which of its two pictures is the main one.
+  const refused: FileName[] = ["cut-short.heic", "main-is-missing.heic", "huge.png", "over.png", "drawing.svg.png", "damaged.jpg", "words.pdf"];
   const all = await runScript<Redrawn[]>("open-files", { redraw: [...names, ...refused].map((name) => ({ name, edge: 300 })) } satisfies FilesAsk);
   const RED = [220, 20, 20];
   const BLUE = [20, 20, 220];
@@ -269,6 +281,12 @@ test("every kind of picture is redrawn the right way up, on grey where it's see-
       // The first frame of a moving one.
       ["gif", 60, 40, [RED, RED, RED]],
       ["png", 60, 40, [[228, 228, 228], [228, 228, 228], [228, 228, 228]]],
+      // The reddest red a screen has, as an iPhone writes it: 234, 51, 35.
+      ["heic", 64, 64, [[255, 0, 0], [255, 0, 0], [255, 0, 0]]],
+      // The main picture, wherever it is: the gray one, then the colored one.
+      ["heic", 240, 160, [[127, 127, 127], [127, 127, 127], [127, 127, 127]]],
+      ["heic", 240, 160, [[219, 21, 22], [20, 179, 21], [20, 21, 219]]],
+      ["heic", 300, 220, [[2, 2, 128], [253, 2, 128], [2, 253, 128]]],
     ] as [string, number, number, number[][]][]
   ).entries()) {
     const made = all[i];
@@ -296,6 +314,27 @@ const inspiration = (files: string[]): Ask["files"][number] => ({
   ...one("answer", `${files.length} pictures`, files[0]),
   stored: files.map((file) => ({ name: file, file })),
   question: { id: "inspirationFiles", name: "Inspiration photos" },
+});
+
+test("a tall screenshot keeps enough across to be read, and says it's small on the page", async () => {
+  const [tall, edge] = await runScript<Redrawn[]>("open-files", {
+    redraw: [
+      { name: "tall.png", edge: 2200, least: 1000 },
+      { name: "tall.png", edge: 900 },
+    ],
+  } satisfies FilesAsk);
+  expect(tall).toMatchObject({ width: 1000, height: 7634 });
+  expect(edge).toMatchObject({ width: 118, height: 900 });
+  const made = await open([one("timeline", "Screenshot", "tall.png"), one("map", "Photo", "photo.jpg")], { draw: true });
+  expect(made.sheets.map((s) => s.small)).toEqual([undefined, "It's long, so it's small here. Zoom in on screen, or print the original."]);
+  const plan = await PDFDocument.load(Buffer.from(made.pdf!, "base64"), { updateMetadata: false });
+  const sizes = plan.context.enumerateIndirectObjects().flatMap(([, o]) =>
+    o instanceof PDFStream && o.dict.has(PDFName.of("Height")) ? [["Width", "Height"].map((side) => o.dict.lookup(PDFName.of(side), PDFNumber).asNumber())] : [],
+  );
+  expect(sizes.toSorted((a, b) => a[1] - b[1])).toEqual([
+    [1200, 800],
+    [1000, 7634],
+  ]);
 });
 
 test("the room goes to timelines first and the pages print maps first, with what doesn't fit named", async () => {
@@ -387,7 +426,7 @@ test("a file that can't be opened is one line and the rest still prints, and a r
   // Reading stops at the most an upload may be, and at the first bytes of
   // what's no use.
   const read = Object.fromEntries(made.read.map((r) => [r.file, r]));
-  expect(read["too-big.jpg"].bytes).toBeLessThan(read["too-big.jpg"].size + 1);
+  expect(read["too-big.jpg"].size).toBeGreaterThan(17 * 1024 * 1024);
   expect(read["too-big.jpg"].bytes).toBeLessThanOrEqual(15 * 1024 * 1024 + 64 * 1024);
 });
 
@@ -413,6 +452,29 @@ const move = (m: Matrix, [x, y]: [number, number]): [number, number] => [m[0] * 
 
 const textOf = (stream: PDFStream): string =>
   stream instanceof PDFRawStream ? Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1") : stream.getContentsString();
+
+// The same, or nothing for one packed as a picture is.
+function wordsIn(stream: PDFStream): string {
+  try {
+    return textOf(stream);
+  } catch {
+    return "";
+  }
+}
+
+// The marks made on a page, each drawn on its own.
+function marksOf(form: PDFStream): { form: PDFStream; words: string }[] {
+  const forms = form.dict.lookup(PDFName.of("Resources"), PDFDict).lookup(PDFName.of("XObject"), PDFDict);
+  return forms
+    .keys()
+    .filter((key) => key.decodeText().startsWith("Mark"))
+    .map((key) => forms.lookup(key, PDFStream))
+    .map((mark) => ({ form: mark, words: textOf(mark) }));
+}
+
+// Whether another PDF's page is drawn on this page of the plan at all.
+const holdsPage = (document: PDFDocument, index: number) =>
+  !!document.getPage(index).node.Resources()?.lookupMaybe(PDFName.of("XObject"), PDFDict)?.keys().some((key) => key.decodeText().startsWith("EmbeddedPdfPage"));
 
 // The page of another PDF drawn on this one: how it's laid on the paper, the
 // part of it that shows, and its own drawing.
@@ -483,6 +545,71 @@ test("a blank page prints blank, and a PDF with a page that can't be taken is on
   expect([last - 3, last - 2, last - 1, last].map(drawings)).toEqual([1, 0, 1, 1]);
 });
 
+test("a PDF made to swell when it's opened is one line, and never fills the memory", async () => {
+  // Each asks for a gigabyte or more.
+  for (const file of ["swells.pdf", "swells-by-name.pdf", "swells-in-lists.pdf", "swells-as-objects.pdf", "says-a-billion.pdf", "a-billion-pages.pdf"] as const) {
+    const made = await open([one("map", "Swells", file), one("map", "Good map", "map.pdf")]);
+    expect(made.words.said.map((s) => s.text), file).toEqual(["Couldn't add this one: Swells. It's in Files.", "Good map"]);
+    expect(made.grew, file).toBeLessThan(200);
+  }
+  // Packed the same ways, but no more than a large map is.
+  const fine = await open([one("map", "Large map", "swells-a-little.pdf")]);
+  expect(fine.words.said.map((s) => s.text)).toEqual(["Large map"]);
+});
+
+test("one locked only against changes prints, as it opens anywhere", async () => {
+  const made = await open([one("map", "No changes.pdf", "no-changes.pdf")], { draw: true });
+  expect(made.sheets.map((s) => s.title)).toEqual(["No changes.pdf"]);
+  const plan = await PDFDocument.load(Buffer.from(made.pdf!, "base64"), { updateMetadata: false });
+  expect(drawnOn(plan, plan.getPageCount() - 1).words).toContain(Buffer.from("NO CHANGES").toString("hex").toUpperCase());
+});
+
+test("a filled-in box that leaves its drawing to the reader is drawn, and a mark that can't be is said on its page", async () => {
+  const made = await open(
+    [
+      one("map", "Filled in", "filled-in.pdf"),
+      one("map", "Other letters", "filled-in-other-letters.pdf"),
+      one("map", "Loose", "loose-mark.pdf"),
+      // Hidden marks, links, a pop-up, and boxes with nothing in them.
+      one("map", "Nothing loose", "nothing-loose.pdf"),
+      { ...inspiration(["loose-mark.pdf"]) },
+    ],
+    { draw: true },
+  );
+  expect(made.sheets.map((s) => [s.title, s.unshown])).toEqual([
+    ["Filled in", undefined],
+    ["Other letters", "Some marks on it aren't shown here. Open the original in Files."],
+    ["Loose", "Some marks on it aren't shown here. Open the original in Files."],
+    ["Nothing loose", undefined],
+    ["loose-mark.pdf", "Some marks on it aren't shown here. Open the original in their answers."],
+  ]);
+  const plan = await PDFDocument.load(Buffer.from(made.pdf!, "base64"), { updateMetadata: false });
+  const { form } = drawnOn(plan, plan.getPageCount() - 5);
+  const [box] = marksOf(form);
+  expect(box.words).toContain(Buffer.from("CEREMONY AT 4").toString("hex").toUpperCase());
+  // With the font it's written in.
+  const fonts = box.form.dict.lookup(PDFName.of("Resources"), PDFDict).lookup(PDFName.of("Font"), PDFDict);
+  expect(fonts.lookup(fonts.keys()[0], PDFDict).lookup(PDFName.of("BaseFont"))?.toString()).toBe("/Helvetica");
+});
+
+test("what a page carries beside its drawing stays behind, and what its pages share comes over once", async () => {
+  const made = await open([one("map", "Carries more.pdf", "carries-more.pdf")], { draw: true });
+  const plan = await PDFDocument.load(Buffer.from(made.pdf!, "base64"), { updateMetadata: false });
+  const all = plan.context.enumerateIndirectObjects().map(([, o]) => (o instanceof PDFStream ? `${o.dict} ${wordsIn(o)}` : String(o)));
+  expect(all.length).toBeGreaterThan(10);
+  for (const never of ["HIDDEN", "JavaScript", "Illustrator", "Metadata", Buffer.from("HIDDEN-PAGE").toString("hex").toUpperCase()]) {
+    expect(all.filter((object) => object.includes(never)), never).toEqual([]);
+  }
+
+  // Twelve pages over one picture.
+  const twelve = await open([one("timeline", "Times.pdf", "shared.pdf")], { draw: true });
+  expect(twelve.sheets).toHaveLength(12);
+  const pictures = (await PDFDocument.load(Buffer.from(twelve.pdf!, "base64"), { updateMetadata: false })).context
+    .enumerateIndirectObjects()
+    .filter(([, o]) => o instanceof PDFStream && o.dict.lookup(PDFName.of("Subtype"))?.toString() === "/Image");
+  expect(pictures).toHaveLength(1);
+});
+
 test("only what's on the page comes over: its drawing, the marks made on it and what was filled in", async () => {
   const made = await open([one("map", "Extras.pdf", "extras.pdf"), one("map", "Marked.pdf", "marked.pdf")], { draw: true });
   const plan = await PDFDocument.load(Buffer.from(made.pdf!, "base64"), { updateMetadata: false });
@@ -491,10 +618,7 @@ test("only what's on the page comes over: its drawing, the marks made on it and 
   // The drawing, then the box that was filled in and the one that was ticked,
   // and not the button or the link over the page.
   expect(extras.words.match(/\/Mark\S* Do/g)).toHaveLength(2);
-  const marks = (form: PDFStream) => {
-    const forms = form.dict.lookup(PDFName.of("Resources"), PDFDict).lookup(PDFName.of("XObject"), PDFDict);
-    return forms.keys().filter((key) => key.decodeText().startsWith("Mark")).map((key) => textOf(forms.lookup(key, PDFStream)));
-  };
+  const marks = (form: PDFStream) => marksOf(form).map((mark) => mark.words);
   // "FILLED IN", as its font writes it.
   expect(marks(extras.form).join("\n")).toContain(Buffer.from("FILLED IN").toString("hex").toUpperCase());
   // A circle drawn on it with Apple's own tools is there, as curves.
@@ -504,13 +628,7 @@ test("only what's on the page comes over: its drawing, the marks made on it and 
   // Nothing else: read through every object of the plan.
   const all = await PDFDocument.load(Buffer.from(made.pdf!, "base64"), { updateMetadata: false });
   const raw = Buffer.from(await all.save({ useObjectStreams: false })).toString("latin1");
-  const streams = all.context.enumerateIndirectObjects().flatMap(([, o]) => (o instanceof PDFStream ? [o] : [])).map((s) => {
-    try {
-      return textOf(s);
-    } catch {
-      return "";
-    }
-  });
+  const streams = all.context.enumerateIndirectObjects().flatMap(([, o]) => (o instanceof PDFStream ? [wordsIn(o)] : []));
   for (const never of ["HIDDEN", "JavaScript", "app.alert", "hidden-link", "EmbeddedFile", "AcroForm", "/Subtype /Link", "/Subtype /Ink", "/Subtype /Widget", "/URI", Buffer.from("HIDDEN-BUTTON").toString("hex").toUpperCase()]) {
     expect(raw.includes(never), never).toBe(false);
     expect(streams.some((s) => s.includes(never)), never).toBe(false);
@@ -560,6 +678,8 @@ test("the words say what's at the end, and every page of it has the same foot an
   expect(words.match(/Shoot plan, made June 2, 2027\./g)).toHaveLength(count);
   expect(made.sheets.map((s) => s.from)).toEqual(["pdf", "picture"]);
   expect(count).toBe(1 + 2 + 2);
+  // The map stands on the page with its name, and on no page of pictures.
+  expect(upTo(count).map((n) => holdsPage(plan, n - 1))).toEqual([false, true, false, false, false]);
   // The board opens from the screen, and it's the only link on the plan.
   const links = plan.getPages().flatMap((page) => page.node.Annots()?.asArray() ?? []);
   expect(links).toHaveLength(1);

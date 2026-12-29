@@ -1,14 +1,14 @@
 // The shape of a full page after the shoot plan's words: upright or wide, with
-// the frame its map stands in, measured from the page's lower left corner, in
-// points. The document leaves the frame empty for another PDF's page, and
-// drawSheets (./files.ts) fills it, so both go by these. After those come the
-// small pictures, six to a page. Pure.
+// the frame its map stands in, under up to four lines of words, measured from
+// the page's lower left corner, in points. The document leaves the frame empty
+// for another PDF's page, and drawSheets (./files.ts) fills it, so both go by
+// these. After those come the small pictures, six to a page. Pure.
 
 export type SheetShape = "upright" | "wide";
 
 export const FRAMES: Record<SheetShape, { page: [number, number]; frame: { x: number; y: number; width: number; height: number } }> = {
-  upright: { page: [612, 792], frame: { x: 36, y: 50, width: 540, height: 642 } },
-  wide: { page: [792, 612], frame: { x: 36, y: 50, width: 720, height: 462 } },
+  upright: { page: [612, 792], frame: { x: 36, y: 50, width: 540, height: 632 } },
+  wide: { page: [792, 612], frame: { x: 36, y: 50, width: 720, height: 452 } },
 };
 
 export const sheetShape = ({ width, height }: { width: number; height: number }): SheetShape => (width > height ? "wide" : "upright");
