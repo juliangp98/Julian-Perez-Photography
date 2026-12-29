@@ -27,6 +27,7 @@ import {
   isRecordId,
   newestProjectFor,
   openProjectFor,
+  PAGE_ROWS,
   ownedProjectsFor,
   type ColumnFlag,
   type Owned,
@@ -123,6 +124,9 @@ export type ClientMessage = {
   // portal post, mail from a mail client. Read only by the reads that ask
   // for it (`html`): the thread's two views and the release of a held reply.
   bodyHtml?: string;
+  // When the row was made, which orders the messages a conversation's subject
+  // is worked out from (threadSubject). Read only by the owner's page (`made`).
+  createdAt?: string;
 };
 
 const SELECT_BASE =
@@ -157,13 +161,15 @@ const laterColumns = {
 const has = (column: keyof typeof laterColumns) => laterColumns[column].present;
 const THREAD_COLUMNS =
   ", ccAddr:cc_addr, ownerMessageId:owner_message_id, ownerResendId:owner_resend_id, singleSender:single_sender";
-// A row's columns, with what was written as HTML only when `html` asks for it.
-const select = ({ html = false }: { html?: boolean } = {}) =>
+// A row's columns, with what was written as HTML and when the row was made only
+// when `html` and `made` ask for them.
+const select = ({ html = false, made = false }: { html?: boolean; made?: boolean } = {}) =>
   SELECT_BASE +
   (has("template") ? ", template" : "") +
   (has("aiDrafted") ? ", aiDrafted:ai_drafted" : "") +
   (has("threadColumns") ? THREAD_COLUMNS : "") +
-  (html && has("bodyHtml") ? ", bodyHtml:body_html" : "");
+  (html && has("bodyHtml") ? ", bodyHtml:body_html" : "") +
+  (made ? ", createdAt:created_at" : "");
 // Whether the copy columns are there, as far as this process has seen: off
 // once a read or write found them missing. Gmail filing waits while they're
 // off.
@@ -188,11 +194,12 @@ function laterColumnMissing(error: { code?: string; message?: string } | null): 
 // (src/lib/message-visibility.ts), for the callers that read it from here.
 export { isConversation };
 
+// What the next-step rules read of an email.
+type SentRow = Pick<ClientMessage, "projectId" | "direction" | "kind" | "status" | "template" | "subject" | "sentAt">;
+
 // An email as the next-step rules count it (sentTemplates): one that went
 // out, or one the client marked as spam, which arrived.
-export function sentEmail(
-  m: Pick<ClientMessage, "direction" | "kind" | "status" | "template" | "subject" | "sentAt">,
-): SentEmail {
+export function sentEmail(m: Omit<SentRow, "projectId">): SentEmail {
   return {
     direction: m.direction,
     template: m.template,
@@ -202,12 +209,24 @@ export function sentEmail(
   };
 }
 
-// The outgoing emails of these projects, by project id, as the rules count
-// them. Only what the rules read is selected.
-export async function listSentEmails(projectIds: string[]): Promise<Map<string, SentEmail[]>> {
+// The outgoing emails among these rows, by project id, as the rules count
+// them: listSentEmails', and a page's that has read its threads whole.
+export function sentEmails(rows: readonly SentRow[]): Map<string, SentEmail[]> {
   const byProject = new Map<string, SentEmail[]>();
+  for (const m of rows) {
+    if (m.direction !== "out") continue;
+    const list = byProject.get(m.projectId) ?? [];
+    list.push(sentEmail(m));
+    byProject.set(m.projectId, list);
+  }
+  return byProject;
+}
+
+// The outgoing emails of these projects (sentEmails). Only what the rules read
+// is selected.
+export async function listSentEmails(projectIds: string[]): Promise<Map<string, SentEmail[]>> {
   const wanted = projectIds.filter(isRecordId);
-  if (!isClientsStoreConfigured() || !wanted.length) return byProject;
+  if (!isClientsStoreConfigured() || !wanted.length) return new Map();
   const base = "projectId:project_id, direction, kind, status, subject, sentAt:sent_at";
   const read = () =>
     db()
@@ -219,13 +238,7 @@ export async function listSentEmails(projectIds: string[]): Promise<Map<string, 
   let { data, error } = await read();
   if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;
-  type Row = Pick<ClientMessage, "projectId" | "direction" | "kind" | "status" | "subject" | "sentAt" | "template">;
-  for (const m of (data as unknown as Row[] | null) ?? []) {
-    const list = byProject.get(m.projectId) ?? [];
-    list.push(sentEmail(m));
-    byProject.set(m.projectId, list);
-  }
-  return byProject;
+  return sentEmails((data as unknown as SentRow[] | null) ?? []);
 }
 
 export type NewMessage = {
@@ -339,33 +352,27 @@ function messageColumns(m: NewMessage) {
 // client, the partner and the Cc list, as projectPeople builds them), which
 // of the couple is reading, and, when the caller has them, the people
 // notices to read answers against (peopleNotices over a booking's update
-// rows; else the rows read).
+// rows; else the project's own).
 export type ClientView = {
   people: VisibilityPeople;
   viewer: "client" | "partner";
   notices?: PeopleNotices;
 };
 
-// A project's thread, oldest first. The couple's view (`clientView`) holds
-// only what passed between them and Julian (visibleToClient in
-// src/lib/message-visibility.ts). For the partner, the client's answers to
-// the people notices stay out: the notices are found among the rows read,
-// before any is left out, and read by role alone (no `to`), as one project's
-// notices go to its client. A booking's view brings its own (`notices`), read
-// by who each went to as well, since roles may differ by session. `html` reads what was written as HTML too, for the thread's two
-// views alone (the owner's page and the portal's): the drafter and the
-// summary read the text.
-export async function listProjectMessages(
-  projectId: string,
-  opts: { clientView?: ClientView; html?: boolean } = {},
-): Promise<ClientMessage[]> {
-  if (!isClientsStoreConfigured() || !isRecordId(projectId)) return [];
-  const messages = await listMessagesOf([projectId], { html: opts.html, couple: !!opts.clientView });
-  const view = opts.clientView;
-  if (!view) return messages;
-  const reader = { as: view.viewer, notices: view.notices ?? { ...peopleNotices(messages), to: undefined } };
-  // The couple's read carries no idempotency keys: they're the site's own.
-  return messages
+// One project's rows (as the store holds them, oldest first) as one of the
+// couple reads them: only the statuses they may see (CLIENT_VISIBLE), and of
+// those only what passed between them and Julian (visibleToClient in
+// src/lib/message-visibility.ts), without the idempotency keys, which are the
+// site's own. For the partner, the client's answers to the people notices stay
+// out: the notices are found among the rows they may see, before any other is
+// left out, and read by role alone (no `to`), as one project's notices go to
+// its client. A booking's view brings its own (`notices`), read by who each
+// went to as well, since roles may differ by session. Nothing the portal shows
+// of a thread comes from anywhere else.
+export function coupleRows(rows: readonly ClientMessage[], view: ClientView): ClientMessage[] {
+  const seen = rows.filter((m) => CLIENT_VISIBLE.includes(m.status));
+  const reader = { as: view.viewer, notices: view.notices ?? { ...peopleNotices(seen), to: undefined } };
+  return seen
     .filter((m) => visibleToClient(m, view.people, reader))
     .map((m) => {
       const shown = { ...m };
@@ -374,26 +381,40 @@ export async function listProjectMessages(
     });
 }
 
-// The rows of several projects (a booking's sessions), oldest first, each
-// with its project. `couple` narrows them to the statuses the couple may see
-// (CLIENT_VISIBLE) and nothing more: who sees which row is the caller's to
-// judge, by each row's own session (src/lib/booking-thread.ts). `html` as
-// listProjectMessages.
+// Several projects' rows, each list oldest first, as one list, oldest first.
+export function bySent<R extends { sentAt: string }>(lists: readonly (readonly R[])[]): R[] {
+  const time = (r: R) => Date.parse(r.sentAt) || 0;
+  return lists.flat().sort((a, b) => time(a) - time(b));
+}
+
+// The rows of one project or several (a booking's sessions), oldest first, each
+// with its project, whatever its status: who sees which row is the caller's to
+// judge, by each row's own session (coupleRows for the couple, the read's
+// `rowPeople` in src/lib/booking-thread.ts for the owner). `html` reads what was
+// written as HTML too, for the thread's two views alone (the owner's page and
+// the portal's): the drafter and the summary read the text. `made` reads when
+// each row was made, which orders two sent at the same moment. An answer as long
+// as the store ever gives may have left the newest rows out, so each project is
+// then read by itself.
 export async function listMessagesOf(
   projectIds: readonly string[],
-  opts: { couple?: boolean; html?: boolean } = {},
+  opts: { html?: boolean; made?: boolean } = {},
 ): Promise<ClientMessage[]> {
   const ids = [...new Set(projectIds.filter(isRecordId))];
   if (!isClientsStoreConfigured() || !ids.length) return [];
-  const read = () => {
-    let q = db().from(TABLE).select(select({ html: opts.html })).in("project_id", ids);
-    if (opts.couple) q = q.in("status", CLIENT_VISIBLE);
-    return q.order("sent_at", { ascending: true });
-  };
+  const read = () =>
+    db()
+      .from(TABLE)
+      .select(select(opts))
+      .in("project_id", ids)
+      .order("sent_at", { ascending: true })
+      .order("created_at", { ascending: true });
   let { data, error } = await read();
   if (laterColumnMissing(error)) ({ data, error } = await read());
   if (error) throw error;
-  return (data as unknown as ClientMessage[] | null) ?? [];
+  const rows = (data as unknown as ClientMessage[] | null) ?? [];
+  if (rows.length < PAGE_ROWS || ids.length === 1) return rows;
+  return bySent(await Promise.all(ids.map((id) => listMessagesOf([id], opts))));
 }
 
 // One message by its id, with the key it claimed (a filed email's mail key
@@ -966,6 +987,8 @@ const sourceColumns: ColumnFlag = { present: true, match: /\bsource_mail_id\b/ }
 const THREAD_FLAGS = [peopleColumns, bundleColumns];
 const threadSelect = () =>
   THREAD_SELECT + (peopleColumns.present ? PEOPLE_SELECT : "") + (bundleColumns.present ? BUNDLE_SELECT : "");
+const threadProjects = (rows: unknown): ThreadProject[] =>
+  ((rows as unknown[] | null) ?? []).flatMap((row) => threadProject(row) ?? []);
 const threadProject = (data: unknown): ThreadProject | null => {
   if (!data) return null;
   const row = data as ThreadProject;
@@ -1031,10 +1054,7 @@ export async function listThreadSessions(
     return [];
   }
   const data = await readThread(build, projection, [peopleColumns, sourceColumns], first);
-  return ((data as unknown[] | null) ?? []).flatMap((row) => {
-    const project = threadProject(row);
-    return project ? [project] : [];
-  });
+  return threadProjects(data);
 }
 
 // The people on a project as thread mail names them (projectPeople in
@@ -1049,6 +1069,15 @@ export async function findProjectByReplyToken(token: string): Promise<ThreadProj
 export async function getThreadProject(id: string): Promise<ThreadProject | null> {
   if (!isClientsStoreConfigured() || !isRecordId(id)) return null;
   return readThreadProject((sel) => db().from("client_records").select(sel).eq("id", id).maybeSingle());
+}
+
+// Several projects as getThreadProject reads one, by id, in one read. One that
+// isn't there has no entry.
+export async function listThreadProjects(ids: readonly string[]): Promise<Map<string, ThreadProject>> {
+  const wanted = [...new Set(ids.filter(isRecordId))];
+  if (!isClientsStoreConfigured() || !wanted.length) return new Map();
+  const build = (sel: string) => db().from("client_records").select(sel).in("id", wanted);
+  return new Map(threadProjects(await readThread(build, threadSelect, THREAD_FLAGS)).map((p) => [p.id, p]));
 }
 
 // ── Mail to julian@ ──
