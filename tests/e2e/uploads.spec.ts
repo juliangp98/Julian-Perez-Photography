@@ -673,6 +673,54 @@ test("upload: a file that didn't go up is kept, and Try again beside the line se
   expect(documents.map((d) => d.label)).toEqual(["floor-plan.pdf", "floor-plan.pdf"]);
 });
 
+test("upload: the kind can be put right after an upload fails, and Try again sends the same file under the new one, in the portal and on the Links tab", async ({
+  adminRequest,
+  // Signed in both ways: the two fixtures share one page.
+  adminPage: page,
+  portalPage,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  test.slow();
+  const p = await newProject(adminRequest, "Upload other kind");
+  await portalPage(p.email);
+  const uploads = await answerBlobUploads(page);
+  const file = { name: "floor-plan.pdf", type: "application/pdf" };
+
+  for (const { path, box, label, first, done } of [
+    { path: `/portal/projects/${p.id}`, box: shareRow(page), label: "What is it?", first: "timeline", done: "Uploaded!" },
+    { path: `/admin/projects/${p.id}?tab=links`, box: page.locator("#links"), label: "Kind", first: "contract", done: "Uploaded." },
+  ]) {
+    uploads.length = 0;
+    await page.goto(path);
+    await page.route(`**${UPLOAD_ROUTE}`, (route) => route.fulfill({ status: 500, json: {} }));
+    const kind = box.getByLabel(label, { exact: true });
+    const alert = box.getByRole("alert");
+    const again = box.getByRole("button", { name: "Try again", exact: true });
+    await kind.selectOption(first);
+    await pickRefused(box, file, NOT_UPLOADED);
+    if (label === "Kind") {
+      // A film takes no file, so the line and its button wait for another kind.
+      await kind.selectOption({ label: "Full film" });
+      await expect(box.getByRole("button", { name: "Upload a file instead" })).toHaveCount(0);
+      await expect(again).toHaveCount(0);
+      await expect(alert).toHaveCount(0);
+    }
+    await kind.selectOption("map");
+    await expect(alert).toHaveText(NOT_UPLOADED);
+    await expect(again).toBeVisible();
+    await page.unroute(`**${UPLOAD_ROUTE}`);
+    await again.click();
+    await expect(box.getByRole("status").filter({ hasText: done })).toBeVisible();
+    await expect(alert).toHaveCount(0);
+    expect(uploads.map((u) => u.pathname), path).toEqual([`portal/${p.id}/floor-plan.pdf`]);
+  }
+  const { documents } = (await readProject(p.id, "documents")) as { documents: { label: string; type: string }[] };
+  expect(documents.map((d) => [d.label, d.type])).toEqual([
+    ["floor-plan.pdf", "map"],
+    ["floor-plan.pdf", "map"],
+  ]);
+});
+
 test("upload: a file that's stored but couldn't be linked says why beside its button, and keeps the kind chosen and the name typed", async ({
   adminRequest,
   // Signed in both ways: the two fixtures share one page.

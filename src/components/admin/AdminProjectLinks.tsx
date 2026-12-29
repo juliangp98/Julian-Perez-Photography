@@ -114,6 +114,9 @@ export default function AdminProjectLinks({
   const [fileError, setFileError] = useState("");
   // The kind chosen takes a link alone, so no upload is offered for it.
   const linkOnly = !!documentType(type)?.linkOnly;
+  // The line about an upload that failed waits with its file until a kind that
+  // takes one is chosen.
+  const addFailed = error?.at === "add" && !(error.file && linkOnly);
 
   function clearLines() {
     setError(null);
@@ -357,8 +360,9 @@ export default function AdminProjectLinks({
                 >
                   Add link
                 </Button>
-                {/* An upload already under way keeps its button until it's done. */}
-                {(!linkOnly || busy === "upload") && (
+                {/* Hidden rather than taken out, since it holds the file of an
+                    upload that failed. One under way keeps its button. */}
+                <div className={linkOnly && busy !== "upload" ? "hidden" : "contents"}>
                   <UploadButton
                     projectId={projectId}
                     variant="text"
@@ -379,10 +383,10 @@ export default function AdminProjectLinks({
                   >
                     Upload a file instead
                   </UploadButton>
-                )}
+                </div>
               </div>
               <FormStatus
-                state={error?.at === "add" ? "error" : done?.adding ? "ok" : "idle"}
+                state={addFailed ? "error" : done?.adding ? "ok" : "idle"}
                 ok={done?.text}
                 error={error?.text}
                 className="mt-1.5 block"

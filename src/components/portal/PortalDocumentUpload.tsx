@@ -6,9 +6,9 @@
 // list it. A file that couldn't be linked says why beside the button, and the
 // kind stays chosen. With no answer it may be listed already, and picking it
 // again would list it twice, so the line says to look first (`once`). One that
-// didn't go up at all can be sent again as it is (UploadButton). It asks
-// what the file is before it opens the picker, and asks again for the next one,
-// so a venue map isn't filed as something else.
+// didn't go up at all can be sent again as it is (UploadButton), under another
+// kind if that was wrong. It asks what the file is before it opens the picker,
+// and asks again for the next one, so a venue map isn't filed as something else.
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -34,6 +34,8 @@ export default function PortalDocumentUpload({
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
   const [kind, setKind] = useState("");
+  // The line is about a file that isn't listed, rather than what's asked.
+  const failed = status === "error" && error !== ASK;
 
   async function attach(file: { url: string; name: string }) {
     const sent = await postJson(
@@ -58,7 +60,7 @@ export default function PortalDocumentUpload({
         value={kind}
         onChange={(e) => {
           setKind(e.target.value);
-          setStatus("idle");
+          if (!failed) setStatus("idle");
         }}
         disabled={status === "uploading"}
         aria-label={ASK}
@@ -76,7 +78,7 @@ export default function PortalDocumentUpload({
         projectId={projectId}
         variant="main"
         size="sm"
-        failed={status === "error" && error !== ASK}
+        failed={failed}
         ready={() => {
           if (kind) return true;
           setStatus("idle");

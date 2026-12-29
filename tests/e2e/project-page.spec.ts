@@ -1579,6 +1579,31 @@ test("overview: toward delivery, the gallery and the full film are each ticked w
   await reads({}, ["highlight-film"], [photos[0], "Highlight film added: done", ...photos.slice(1)]);
 });
 
+test("details: a service Studio no longer has is listed by its title, never its slug, and stays when something else is saved", async ({
+  adminRequest,
+  adminPage: page,
+}) => {
+  test.skip(!hasTestStore, "needs the suite's own store (support/own-store.ts)");
+  const p = await newProject(adminRequest, "service gone");
+  // One added in Studio and taken out since, with a package of its own.
+  await patchProject(p.id, { service_type: "vineyard-weekends", package: "Harvest Table" });
+  await page.goto(`${p.page}?tab=details`);
+  const service = page.locator("#a-service");
+  const shown = () => service.evaluate((box: HTMLSelectElement) => box.selectedOptions[0]?.textContent);
+  expect(await shown()).toBe("Vineyard Weekends");
+  await expect(page.locator("#a-package")).toHaveValue("Harvest Table");
+  await expect(page.getByRole("main")).not.toContainText("vineyard-weekends");
+  // It can be left and gone back to.
+  await service.selectOption({ label: "Weddings" });
+  await service.selectOption({ label: "Vineyard Weekends" });
+  await page.locator("#a-package").selectOption("");
+  await page.locator("#a-name").fill("Avery Lane");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect.poll(async () => (await readProject(p.id, "client_name")).client_name).toBe("Avery Lane");
+  expect(await readProject(p.id, "service_type")).toEqual({ service_type: "vineyard-weekends" });
+  expect(await shown()).toBe("Vineyard Weekends");
+});
+
 test("overview: where their answers name another date or package than the project, a line says so until the two agree or it closes", async ({
   adminRequest,
   adminPage: page,
@@ -1619,12 +1644,17 @@ test("overview: where their answers name another date or package than the projec
   await shows({ status: "booked" }, { date: 1, pkg: 1 });
   const dismiss = (line: typeof date) => line.locator("xpath=following-sibling::button[.='Dismiss']");
   await expect(dismiss(date)).toHaveAccessibleDescription(/for the date/);
-  await dismiss(date).click();
-  await expect(page.getByRole("status").filter({ hasText: "Dismissed. It comes back if either one changes." })).toBeVisible();
+  // From the keyboard, the focus goes on to the next line's Dismiss, and to
+  // what was done once no line is left.
+  await dismiss(date).press("Enter");
+  const dismissed = page.getByRole("status").filter({ hasText: "Dismissed. It comes back if either one changes." });
+  await expect(dismissed).toBeVisible();
   await expect(date).toHaveCount(0);
   await expect(pkg).toHaveCount(1);
-  await dismiss(pkg).click();
+  await expect(dismiss(pkg)).toBeFocused();
+  await dismiss(pkg).press("Enter");
   await expect(pkg).toHaveCount(0);
+  await expect(page.locator("#apart-status").filter({ has: dismissed })).toBeFocused();
   await expect(page.getByRole("button", { name: "Dismiss" })).toHaveCount(0);
   await shows({ status: "planning" }, { date: 0, pkg: 0 });
   await shows({ package: "Silver" }, { date: 0, pkg: 0 });

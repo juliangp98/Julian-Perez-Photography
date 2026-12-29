@@ -162,6 +162,13 @@ const COLUMNS = "mt-7 grid items-start gap-x-14 gap-y-9 lg:grid-cols-[minmax(0,1
 // As much of the latest message as four lines can hold.
 const LATEST_CHARS = 420;
 
+// The services the project's form lists: every one, and the project's own by its
+// title when Studio no longer has it.
+const listedServices = (services: AddService[], own?: string): AddService[] =>
+  !own || services.some((s) => s.slug === own)
+    ? services
+    : [...services, { slug: own, title: serviceTitle(own) ?? own, packages: [] }];
+
 export default async function AdminProjectDetailPage({
   params,
   searchParams,
@@ -1078,7 +1085,7 @@ export default async function AdminProjectDetailPage({
                   locations: record.locations,
                 }}
                 planSummaryHtml={planSummaryHtml}
-                services={panel?.services ?? []}
+                services={listedServices(panel?.services ?? [], record.serviceType)}
                 sharing={sharing}
                 hasPartner={!!record.partnerEmail}
                 {...(view

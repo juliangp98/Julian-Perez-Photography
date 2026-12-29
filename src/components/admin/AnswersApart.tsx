@@ -5,8 +5,10 @@
 // marked on the project beside Today's rows (apartKey in
 // src/lib/project-state.ts), and shows again once either of the two changes. It's
 // drawn with no line too, so what was done stays on screen after the last goes.
+// Dismiss goes with its line, so the focus moves to the next one's, or to what
+// was done when none is left.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/components/ui/Button";
 import FormStatus from "@/components/ui/FormStatus";
@@ -22,6 +24,20 @@ export default function AnswersApart({ projectId, lines }: { projectId: string; 
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const shown = lines.filter(({ key }) => !gone.includes(key));
+  const list = useRef<HTMLDivElement>(null);
+  const status = useRef<HTMLDivElement>(null);
+  // Where the line being dismissed stands, until it's gone.
+  const leaving = useRef<number | null>(null);
+
+  useEffect(() => {
+    const at = leaving.current;
+    leaving.current = null;
+    // Not from anything else that was pressed meanwhile.
+    if (at === null || document.activeElement !== document.body) return;
+    const left = list.current?.querySelectorAll("button") ?? [];
+    (left[at] ?? left[at - 1] ?? status.current)?.focus();
+  }, [gone]);
+
   if (!shown.length && !done) return null;
 
   async function dismiss(key: string) {
@@ -35,13 +51,14 @@ export default function AnswersApart({ projectId, lines }: { projectId: string; 
     );
     setBusy("");
     if (!sent.ok) return setError(sent.error);
+    leaving.current = shown.findIndex((line) => line.key === key);
     setGone((before) => [...before, key]);
     setDone(true);
     router.refresh();
   }
 
   return (
-    <div className="space-y-1">
+    <div ref={list} className="space-y-1">
       {shown.map(({ key, text }, i) => (
         <div key={key} className="flex flex-wrap items-center gap-x-5">
           <p id={`apart-${i}`}>{text}</p>
@@ -56,11 +73,13 @@ export default function AnswersApart({ projectId, lines }: { projectId: string; 
           </Button>
         </div>
       ))}
-      <FormStatus
-        state={error ? "error" : done ? "ok" : "idle"}
-        ok="Dismissed. It comes back if either one changes."
-        error={error}
-      />
+      <div id="apart-status" ref={status} tabIndex={-1} className="empty:hidden focus:outline-none">
+        <FormStatus
+          state={error ? "error" : done ? "ok" : "idle"}
+          ok="Dismissed. It comes back if either one changes."
+          error={error}
+        />
+      </div>
     </div>
   );
 }

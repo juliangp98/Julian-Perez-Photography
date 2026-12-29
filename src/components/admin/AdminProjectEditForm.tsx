@@ -108,8 +108,9 @@ export default function AdminProjectEditForm({
   namePlaceholder?: string;
   // When true, offers a "Draft with AI" button on the client-facing plan summary.
   aiEnabled?: boolean;
-  // Every service, with its packages' names. The page hands them over, so the
-  // prices and the rest stay on the server.
+  // Every service, with its packages' names, and the project's own when Studio
+  // no longer has it. The page hands them over, so the prices and the rest stay
+  // on the server.
   services: AddService[];
   // On a session of a booking: its name, and the packages its other
   // sessions hold, which this one can be included in.
@@ -346,13 +347,7 @@ export default function AdminProjectEditForm({
               onChange={setService}
               placeholder="Select a service"
               clearable
-              options={[
-                ...services.map((s) => ({ value: s.slug, label: s.title })),
-                // Preserve an existing slug that isn't in the current catalog.
-                ...(v.serviceType && !services.some((s) => s.slug === v.serviceType)
-                  ? [{ value: v.serviceType, label: v.serviceType }]
-                  : []),
-              ]}
+              options={services.map((s) => ({ value: s.slug, label: s.title }))}
             />
             <SelectField
               id="a-package"
