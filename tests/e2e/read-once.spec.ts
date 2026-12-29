@@ -315,21 +315,24 @@ test.describe("on the pages", () => {
     const review = async (id: string) =>
       /Review asked for(?:<!-- -->)?: (?:<!-- -->)?(done|not yet)/.exec((await source(id)).replace(/<\/?span[^>]*>/g, ""))?.[1];
 
+    // Sent as it's said: an email counts from the booking's own day, and one from
+    // hours back is on the day before in a run after midnight.
+    const now = () => ({ sentAt: new Date().toISOString() });
     expect(await welcomeNext()).toBe("true");
     // It bounced on the family's session, then went.
-    await say(family, { "FAM-BOUNCED": { direction: "out", status: "bounced", toAddr: avery.email, template: "booking-welcome" } });
+    await say(family, { "FAM-BOUNCED": { ...now(), direction: "out", status: "bounced", toAddr: avery.email, template: "booking-welcome" } });
     expect(await welcomeNext()).toBe("true");
-    await say(family, { "FAM-WELCOME": { direction: "out", toAddr: avery.email, template: "booking-welcome" } });
+    await say(family, { "FAM-WELCOME": { ...now(), direction: "out", toAddr: avery.email, template: "booking-welcome" } });
     expect(await welcomeNext()).toBe("false");
 
     // The review is asked once for the couple's own sessions: one sent to other
     // people isn't theirs, one marked as spam arrived.
     expect(await review(engagement)).toBe("not yet");
-    await say(family, { "FAM-REVIEW": { direction: "out", toAddr: avery.email, template: "review-request" } });
+    await say(family, { "FAM-REVIEW": { ...now(), direction: "out", toAddr: avery.email, template: "review-request" } });
     expect(await review(engagement)).toBe("not yet");
-    await say(wedding, { "WED-REVIEW-FAILED": { direction: "out", status: "failed", toAddr: avery.email, template: "review-request" } });
+    await say(wedding, { "WED-REVIEW-FAILED": { ...now(), direction: "out", status: "failed", toAddr: avery.email, template: "review-request" } });
     expect(await review(engagement)).toBe("not yet");
-    await say(wedding, { "WED-REVIEW": { direction: "out", status: "complained", toAddr: avery.email, template: "review-request" } });
+    await say(wedding, { "WED-REVIEW": { ...now(), direction: "out", status: "complained", toAddr: avery.email, template: "review-request" } });
     expect(await review(engagement)).toBe("done");
   });
 
