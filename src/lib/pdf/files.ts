@@ -6,12 +6,21 @@
 // attached file or form button. Server-only.
 
 import "server-only";
-import { PDFDocument, PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, PDFStream, type PDFPage } from "@cantoo/pdf-lib";
 import {
+  PDFArray,
+  PDFBool,
+  PDFDict,
+  PDFDocument,
+  PDFName,
+  PDFNumber,
+  PDFRef,
+  PDFStream,
   concatTransformationMatrix,
   drawObject,
   popGraphicsState,
   pushGraphicsState,
+  type PDFEmbeddedPage,
+  type PDFPage,
   type TransformationMatrix,
 } from "@cantoo/pdf-lib";
 import sharp from "sharp";
@@ -37,7 +46,7 @@ export function fileKind(bytes: Uint8Array): FileKind | null {
 // ── Pictures ──
 
 // The most a picture may hold: a phone's largest is 48 million.
-export const MOST_PIXELS = 60_000_000;
+const MOST_PIXELS = 60_000_000;
 // See-through parts, so a white logo still shows.
 const GROUND = "#e4e4e4";
 
@@ -78,10 +87,25 @@ async function openHeic(bytes: Uint8Array) {
 export type SheetSize = { width: number; height: number };
 export type OpenedPdf = { sheets: SheetSize[]; document: PDFDocument };
 
-export async function openPdf(bytes: Uint8Array): Promise<OpenedPdf> {
-  // Throws on a locked one.
+// Opens a PDF and tries its first `most` pages, the ones a plan will draw, on a
+// blank one. Throws on a locked one, or when one of those pages can't be taken,
+// so a page that's no good is known before the plan makes room for it.
+export async function openPdf(bytes: Uint8Array, most: number): Promise<OpenedPdf> {
   const document = await PDFDocument.load(bytes, { updateMetadata: false });
-  return { document, sheets: document.getPages().map((page) => shownSize(page)) };
+  if (!document.getPageCount()) throw new Error("The PDF has no pages.");
+  markHiddenLayers(document);
+  const trial = await PDFDocument.create();
+  const pages = document.getPages();
+  for (const page of pages.slice(0, most)) await take(page, trial);
+  await trial.flush();
+  return { document, sheets: pages.map(shownSize) };
+}
+
+// A page's drawing with the marks made on it, for `into` to draw. None for a
+// blank page.
+async function take(page: PDFPage, into: PDFDocument): Promise<PDFEmbeddedPage | undefined> {
+  printMarks(page);
+  return page.node.Contents() ? into.embedPage(page, shownBox(page), upright(page)) : undefined;
 }
 
 const turnOf = (page: PDFPage) => ((page.getRotation().angle % 360) + 360) % 360;
@@ -123,7 +147,9 @@ function upright(page: PDFPage): TransformationMatrix {
   }
 }
 
-export type Frame = { page: number; x: number; y: number; width: number; height: number };
+// An empty frame on a page of the plan, `fromEnd` pages from its last (1), since
+// how many pages the words take is known only once they're drawn.
+export type Frame = { fromEnd: number; x: number; y: number; width: number; height: number };
 
 // Draws pages of opened PDFs into a plan's empty frames, each as large as its
 // frame lets it be and in the middle of it. A frame is measured from its page's
@@ -135,24 +161,62 @@ export async function drawSheets(
   const document = await PDFDocument.load(plan, { updateMetadata: false });
   for (const { from, sheet, into } of sheets) {
     const source = from.document.getPage(sheet);
-    printMarks(source);
-    const drawing = await document.embedPage(source, shownBox(source), upright(source));
+    const drawing = await take(source, document);
+    if (!drawing) continue;
     const { left, bottom, right, top } = shownBox(source);
     const [width, height] = turnOf(source) % 180 ? [top - bottom, right - left] : [right - left, top - bottom];
     const scale = Math.min(into.width / width, into.height / height);
-    document.getPage(into.page).drawPage(drawing, {
+    document.getPage(document.getPageCount() - into.fromEnd).drawPage(drawing, {
       x: into.x + (into.width - width * scale) / 2,
       y: into.y + (into.height - height * scale) / 2,
       xScale: scale,
       yScale: scale,
     });
   }
+  await document.flush();
+  hideLayers(document);
   return document.save();
 }
 
+// ── Layers ──
+
+// A map may come with layers switched off (another floor, the caterer's notes).
+// Whether one shows is kept in a list beside the pages, which doesn't come over
+// with them, so without it every layer would. Each one that's off is marked
+// before its page is taken, and the plan is given a list of its own.
+const LAYER_OFF = PDFName.of("ShootPlanLayerOff");
+const isLayer = (object: unknown): object is PDFDict =>
+  object instanceof PDFDict && object.lookupMaybe(PDFName.of("Type"), PDFName)?.decodeText() === "OCG";
+
+function markHiddenLayers(document: PDFDocument) {
+  const list = document.catalog.lookupMaybe(PDFName.of("OCProperties"), PDFDict);
+  const shown = list?.lookupMaybe(PDFName.of("D"), PDFDict);
+  if (!list || !shown) return;
+  const refs = (dict: PDFDict, key: string) => (dict.lookupMaybe(PDFName.of(key), PDFArray)?.asArray() ?? []).map(String);
+  const on = new Set(refs(shown, "ON"));
+  const allOff = shown.lookupMaybe(PDFName.of("BaseState"), PDFName)?.decodeText() === "OFF";
+  const off = new Set([...(allOff ? refs(list, "OCGs").filter((ref) => !on.has(ref)) : []), ...refs(shown, "OFF")]);
+  for (const [ref, object] of document.context.enumerateIndirectObjects()) {
+    if (off.has(String(ref)) && isLayer(object)) object.set(LAYER_OFF, PDFBool.True);
+  }
+}
+
+function hideLayers(document: PDFDocument) {
+  const layers = document.context.enumerateIndirectObjects().filter(([, object]) => isLayer(object)) as [PDFRef, PDFDict][];
+  if (!layers.length) return;
+  const off = layers.filter(([, layer]) => layer.has(LAYER_OFF));
+  for (const [, layer] of off) layer.delete(LAYER_OFF);
+  document.catalog.set(
+    PDFName.of("OCProperties"),
+    document.context.obj({ OCGs: layers.map(([ref]) => ref), D: { OFF: off.map(([ref]) => ref) } }),
+  );
+}
+
+// ── Marks ──
+
 // Marks on a page that aren't something to read: a link's box, a note's window,
-// a button.
-const UNDRAWN = new Set(["Link", "Popup"]);
+// a paper clip, a button.
+const UNDRAWN = new Set(["Link", "Popup", "FileAttachment", "Sound", "Movie", "Screen"]);
 const HIDDEN = 2;
 const NO_VIEW = 32;
 const PUSH_BUTTON = 1 << 16;
@@ -170,9 +234,13 @@ function printMarks(page: PDFPage) {
   for (let i = 0; i < annots.size(); i++) {
     const mark = annots.lookupMaybe(i, PDFDict);
     if (!mark || UNDRAWN.has(mark.lookupMaybe(PDFName.of("Subtype"), PDFName)?.decodeText() ?? "")) continue;
-    const number = (key: string) => mark.lookupMaybe(PDFName.of(key), PDFNumber)?.asNumber() ?? 0;
-    if (number("F") & (HIDDEN | NO_VIEW)) continue;
-    if (mark.lookupMaybe(PDFName.of("FT"), PDFName)?.decodeText() === "Btn" && number("Ff") & PUSH_BUTTON) continue;
+    const flags = mark.lookupMaybe(PDFName.of("F"), PDFNumber)?.asNumber() ?? 0;
+    if (flags & (HIDDEN | NO_VIEW) || mark.lookupMaybe(PDFName.of("OC"), PDFDict)?.has(LAYER_OFF)) continue;
+    // What a box is may be said by the field it's one of.
+    const kind = mark.lookupMaybe(PDFName.of("Parent"), PDFDict);
+    const said = <T>(read: (from: PDFDict) => T | undefined) => read(mark) ?? (kind && read(kind));
+    const isButton = said((d) => d.lookupMaybe(PDFName.of("FT"), PDFName)?.decodeText()) === "Btn";
+    if (isButton && (said((d) => d.lookupMaybe(PDFName.of("Ff"), PDFNumber)?.asNumber()) ?? 0) & PUSH_BUTTON) continue;
     const look = lookOf(mark);
     const rect = mark.lookupMaybe(PDFName.of("Rect"), PDFArray)?.asRectangle();
     if (!look || !rect) continue;

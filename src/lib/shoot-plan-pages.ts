@@ -36,7 +36,15 @@ import { snapshotAnswers } from "./project-files";
 import { serviceNoun } from "./project-name";
 import { formatVal } from "./questionnaire-digest";
 import { shownSections, type Answers } from "./questionnaire-merge";
-import { answerLabel, getQuestionnaire, hasQuestionnaire, parseFiles, type Field, type QuestionnaireSlug } from "./questionnaires";
+import {
+  answerLabel,
+  getQuestionnaire,
+  hasQuestionnaire,
+  parseFiles,
+  type Field,
+  type QuestionnaireSlug,
+  type UploadedFile,
+} from "./questionnaires";
 import {
   DAY,
   FIRST_PLACE,
@@ -84,12 +92,20 @@ export type ShootPlanInput = {
   call?: PlanCall;
   // The prep brief, when it's up to date.
   brief?: ShootBrief;
+  // The files drawn after the words, and the ones that couldn't be.
+  files?: PlanFilesSaid;
 };
+
+// What the words say of the files: each named at the end of the section it
+// belongs with, and the questions whose files that covers, by id.
+export type FileSaid = { section: SectionId; label: "At the end" | "Link" | "Not added"; text: string; href?: string };
+export type PlanFilesSaid = { said: FileSaid[]; questions: string[] };
 
 // ── What a plan holds ──
 
-// Words, and where they came from when it isn't the form ("on the call, Oct 3").
-export type Said = { text: string; from?: string };
+// Words, where they came from when it isn't the form ("on the call, Oct 3"), and
+// the address they open from the screen.
+export type Said = { text: string; from?: string; href?: string };
 export type PlanBlock =
   // An answer beside what it's called. The next one of the same name has none.
   | { kind: "line"; label: string; said: Said }
@@ -227,6 +243,20 @@ function formAnswers(
     });
 }
 
+// The questions answered with files, each with its own, for the plan's maps and
+// pictures (src/lib/shoot-plan-files.ts).
+export function fileQuestions(
+  project: PlanProject,
+  opts: Pick<ShootPlanInput, "full" | "formPackage">,
+): { field: Field; home: Home; files: UploadedFile[] }[] {
+  const service = project.serviceType && hasQuestionnaire(project.serviceType) ? project.serviceType : undefined;
+  const answers = snapshotAnswers(project.questionnaireSnapshot);
+  if (!service) return [];
+  return formAnswers(service, answers, opts).flatMap(({ field, home }) =>
+    field.type === "file" ? [{ field, home, files: parseFiles(answers[field.id]) }] : [],
+  );
+}
+
 // ── Putting it together ──
 
 // The most a timeline's third column says of a place. A longer one is in Places.
@@ -281,7 +311,9 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
   // Lines beside their names: the form's, with `more` after them, then the
   // call's under the same name.
   const lines = (id: SectionId, more: PlanBlock[] = []): PlanBlock[] => {
-    const formLines = formOf(id).filter((a) => a.home.label && !CONTACTS.includes(a.home.label)).map((a) => ({ label: labelOf(a), said: { text: a.value } as Said }));
+    const formLines = formOf(id)
+      .filter((a) => a.home.label && !CONTACTS.includes(a.home.label) && !input.files?.questions.includes(a.field.id))
+      .map((a) => ({ label: labelOf(a), said: { text: a.value } as Said }));
     const callLines = saidOf(id).map((a) => ({ label: a.home.label, said: { text: a.answer, from: onTheCall } }));
     return borrowed ? group([...named(formLines), ...more], named(callLines)) : [...named([...formLines, ...callLines]), ...more];
   };
@@ -395,6 +427,17 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
     brief: fromBrief,
     also,
   };
+
+  // Each section ends with its files. In one that says where its lines came
+  // from, they stand under a heading of their own.
+  for (const { id } of PLAN_SECTIONS) {
+    const files = named(
+      (input.files?.said ?? [])
+        .filter((f) => f.section === id)
+        .map(({ label, text, href }) => ({ label, said: { text, ...(href ? { href } : {}) } })),
+    );
+    blocks[id].push(...headed(blocks[id].some((b) => b.kind === "heading") ? "Files" : "", files));
+  }
 
   const nothing = printed ? undefined : full ? NOTHING_YET : NO_FORM_YET;
   return {

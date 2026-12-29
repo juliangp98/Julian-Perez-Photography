@@ -4,10 +4,14 @@
 // facts he needs first open its first page, under a line that says a surprise is
 // one. The sections run on from there, so a short plan is a single sheet.
 //
+// After the words comes a full page for each map, timeline and general file, then
+// small pictures six to a page, all with the same foot and page numbers. Another
+// PDF's page is an empty frame here, filled in once the plan is drawn.
+//
 // The file's own title and author say only "Shoot plan", since they show
 // where a file is listed.
 
-import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
+import { Document, Image, Link, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import { Fragment } from "react";
 import { SHOOT_PLAN, type PlanBlock, type ShootPlan } from "@/lib/shoot-plan-pages";
 import {
@@ -27,6 +31,8 @@ import {
   SectionHeader,
   styles,
 } from "./parts";
+import type { PictureGroup, Sheet } from "./plan-files";
+import { FRAMES, picturePages } from "./sheets";
 
 // The columns, in points: what a line is called, and the timeline's three.
 const NAME_WIDTH = 134;
@@ -58,18 +64,39 @@ const s = StyleSheet.create({
     paddingVertical: 5,
   },
   bullet: { flexDirection: "row", marginBottom: 4 },
+  // A full page's words, over its frame, on one line each.
+  sheetHead: { position: "absolute", top: 36, left: 48, right: 48 },
+  sheetTitle: {
+    fontFamily: "Playfair",
+    fontSize: 18,
+    color: FOREGROUND,
+    maxLines: 1,
+    textOverflow: "ellipsis",
+  },
+  sheetUnder: { fontSize: 10, lineHeight: 1.4, color: MUTED, maxLines: 1, textOverflow: "ellipsis" },
+  pictures: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between" },
+  picture: { width: 250, marginBottom: 12 },
 });
+
+// A small picture's place, in points.
+const PICTURE_HEIGHT = 186;
 
 // An answer beside what it's called. One with no name of its own goes on from
 // the one above it.
-function Line({ label, text, from }: { label: string; text: string; from?: string }) {
+function Line({ label, text, from, href }: { label: string; text: string; from?: string; href?: string }) {
   return (
     <>
       {label ? <Room points={ROOM.answer} /> : null}
       <View style={styles.row}>
         <Text style={[styles.label, { width: NAME_WIDTH, flexShrink: 0, paddingRight: 10 }]}>{label}</Text>
         <Text style={[styles.value, { flex: 1, paddingBottom: ROW_GAP }]} {...RUNS_ON}>
-          {text}
+          {href ? (
+            <Link src={href} style={{ color: FOREGROUND }}>
+              {text}
+            </Link>
+          ) : (
+            text
+          )}
           <From>{from}</From>
         </Text>
       </View>
@@ -77,10 +104,56 @@ function Line({ label, text, from }: { label: string; text: string; from?: strin
   );
 }
 
+// A full page: its name, who sent it and when, and its map as large as the page
+// allows. One from another PDF is left empty.
+function SheetPage({ sheet, foot }: { sheet: Sheet; foot: string }) {
+  const { page, frame } = FRAMES[sheet.shape];
+  return (
+    <Page size={page} style={styles.page}>
+      <View style={s.sheetHead}>
+        <Text style={s.sheetTitle}>{sheet.title}</Text>
+        {sheet.under ? <Text style={s.sheetUnder}>{sheet.under}</Text> : null}
+        {sheet.small ? <Text style={s.sheetUnder}>{sheet.small}</Text> : null}
+      </View>
+      <View style={{ position: "absolute", left: frame.x, bottom: frame.y, width: frame.width, height: frame.height }}>
+        {sheet.picture ? <Picture jpeg={sheet.picture} /> : null}
+      </View>
+      <PageFooter part={foot} />
+    </Page>
+  );
+}
+
+// A picture inside its place, whole. The renderer keeps none of it afterwards.
+function Picture({ jpeg }: { jpeg: Buffer }) {
+  // A PDF's image takes no alternative text here; its name stands beside it.
+  // eslint-disable-next-line jsx-a11y/alt-text
+  return <Image src={{ data: jpeg, format: "jpg" }} cache={false} style={{ width: "100%", height: "100%", objectFit: "contain" }} />;
+}
+
+function PicturesPage({ name, first, pictures, foot }: { name: string; first: number; pictures: PictureGroup["pictures"]; foot: string }) {
+  return (
+    <Page size="LETTER" style={styles.page}>
+      <Text style={s.sheetTitle}>Pictures to go by</Text>
+      <Text style={[s.sheetUnder, { marginBottom: 12 }]}>{name}</Text>
+      <View style={s.pictures}>
+        {pictures.map((picture, i) => (
+          <View key={i} style={s.picture} wrap={false}>
+            <View style={{ height: PICTURE_HEIGHT }}>
+              <Picture jpeg={picture.jpeg} />
+            </View>
+            <Text style={[s.sheetUnder, { marginTop: 3 }]}>{[first + i, picture.caption].filter(Boolean).join(". ")}</Text>
+          </View>
+        ))}
+      </View>
+      <PageFooter part={foot} />
+    </Page>
+  );
+}
+
 function Block({ block }: { block: PlanBlock }) {
   switch (block.kind) {
     case "line":
-      return <Line label={block.label} text={block.said.text} from={block.said.from} />;
+      return <Line label={block.label} {...block.said} />;
     case "answer":
       return <Paragraph label={block.question} value={block.said.text} />;
     case "time":
@@ -134,7 +207,15 @@ function Blocks({ blocks }: { blocks: readonly PlanBlock[] }) {
   ));
 }
 
-export function ShootPlanPdf({ plan }: { plan: ShootPlan }) {
+export function ShootPlanPdf({
+  plan,
+  sheets = [],
+  pictures = [],
+}: {
+  plan: ShootPlan;
+  sheets?: readonly Sheet[];
+  pictures?: readonly PictureGroup[];
+}) {
   return (
     <Document title={SHOOT_PLAN} author={SHOOT_PLAN}>
       <Page size="LETTER" style={styles.page}>
@@ -156,7 +237,12 @@ export function ShootPlanPdf({ plan }: { plan: ShootPlan }) {
         ))}
         <PageFooter part={plan.foot} />
       </Page>
-      {/* What takes a page of its own goes here, after the words. */}
+      {sheets.map((sheet, i) => (
+        <SheetPage key={i} sheet={sheet} foot={plan.foot} />
+      ))}
+      {picturePages(pictures).map((page, i) => (
+        <PicturesPage key={i} {...page} foot={plan.foot} />
+      ))}
     </Document>
   );
 }
