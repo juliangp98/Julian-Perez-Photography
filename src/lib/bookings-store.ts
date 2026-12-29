@@ -15,8 +15,9 @@
 // `sql-missing`, which its route answers with 503 (BOOKING_REFUSAL.sqlMissing).
 //
 // Portal code reads a booking through getBooking, listBookings and
-// getBookingSessionsForEmail alone, never bookingOf, which reads the owner's
-// projection. It passes surprisesAmong to the project reads, which answers
+// getBookingSessionsForEmail (listBookingSessionsForEmail for several) alone,
+// never bookingOf or bookingWithSessions, which read the owner's projection. It
+// passes surprisesAmong to the project reads, which answers
 // which ids to leave out and nothing more. What the AI tools saved for a
 // booking (its thread summary) is read only when an owner's read asks for it
 // (getBooking's `aiResults`, bookingOf). A store without the column reads the
@@ -33,7 +34,7 @@ import { randomUUID } from "node:crypto";
 import * as Sentry from "@sentry/nextjs";
 import {
   PAGE_ROWS,
-  countBookingMembers,
+  bookingSizes,
   db,
   isClientsStoreConfigured,
   isRecordId,
@@ -71,9 +72,9 @@ import {
 } from "@/lib/bookings";
 import type { StartPlan } from "@/lib/bundle-start";
 import { isSurprise } from "@/lib/bundles";
-import { listSentEmails } from "@/lib/messages";
+import { listSentEmails, sentEmails, type ClientMessage } from "@/lib/messages";
 import { missingColumn, missingFunction, missingTable } from "@/lib/missing-column";
-import { sentTemplates } from "@/lib/next-step";
+import { sentTemplates, type SentEmail } from "@/lib/next-step";
 import { projectPeople, withoutPartner, type PeopleRecord, type ProjectPeople } from "@/lib/project-people";
 import { sessionName, sessionNames } from "@/lib/project-name";
 import { studioToday } from "@/lib/field-format";
@@ -290,21 +291,53 @@ export async function bookingRowsAfter(after: string | null): Promise<Record<str
   return data;
 }
 
-// The booking a project is a session of, read whole for the owner's pages
-// and routes: its row with its money, every session in session order (the
-// owner's full projection) and the templates each has been sent (sentTemplates, from one
-// read of their emails). Null for a one-off: no `bundle_id`, or one no
-// booking names. Never called by portal code.
+// A booking as the owner's pages and routes read it, before the emails its
+// sessions were sent: its row with its money, and every session in session
+// order (the owner's full projection).
+export type BookingRead = Omit<BookingView<ClientRecordFull>, "sent">;
+
+// The booking a project is a session of, without the emails, for a page that
+// reads its sessions' threads whole and works those out from them
+// (bookingViewFrom). Null for a one-off: no `bundle_id`, or one no booking
+// names. Never called by portal code.
+export async function bookingWithSessions(
+  record: { bundleId?: string | null },
+  route = STORE_ROUTE,
+): Promise<BookingRead | null> {
+  const booking = await getBooking(record.bundleId, route, { aiResults: true, money: "owner" });
+  return booking && { booking, sessions: sessionOrder(await listBookingMembers(booking.id)) };
+}
+
+// A booking with the templates each session has been sent (sentTemplates), from
+// the emails sent on each.
+function withSent(read: BookingRead, sends: ReadonlyMap<string, SentEmail[]>): BookingView<ClientRecordFull> {
+  const { sessions } = read;
+  const sent = new Map(sessions.map((s) => [s.id, sentTemplates(sends.get(s.id) ?? [], s.statusHistory ?? [])]));
+  return { ...read, sent };
+}
+
+// The booking a project is a session of, read whole for the owner's routes
+// (bookingWithSessions), with the templates each session has been sent, from
+// one read of their emails. Null for a one-off. Never called by portal code.
 export async function bookingOf(
   record: { bundleId?: string | null },
   route = STORE_ROUTE,
 ): Promise<BookingView<ClientRecordFull> | null> {
-  const booking = await getBooking(record.bundleId, route, { aiResults: true, money: "owner" });
-  if (!booking) return null;
-  const sessions = sessionOrder(await listBookingMembers(booking.id));
-  const sends = await listSentEmails(sessions.map((s) => s.id));
-  const sent = new Map(sessions.map((s) => [s.id, sentTemplates(sends.get(s.id) ?? [], s.statusHistory ?? [])]));
-  return { booking, sessions, sent };
+  const read = await bookingWithSessions(record, route);
+  return read && withSent(read, await listSentEmails(read.sessions.map((s) => s.id)));
+}
+
+// The same from what a page has read: the booking, and the thread of one of its
+// sessions (listBookingMessages in src/lib/booking-thread.ts: its rows, and the
+// ids of the sessions they are of). A session that thread leaves out, one with
+// other people on it, still counts for the booking, so its emails are read.
+export async function bookingViewFrom(
+  read: BookingRead,
+  thread: { messages: readonly ClientMessage[]; sessions: readonly string[] },
+): Promise<BookingView<ClientRecordFull>> {
+  const left = read.sessions.map((s) => s.id).filter((id) => !thread.sessions.includes(id));
+  const others = left.length ? await listSentEmails(left) : [];
+  return withSent(read, new Map([...sentEmails(thread.messages), ...others]));
 }
 
 // ── A surprise ──
@@ -377,6 +410,22 @@ export async function surpriseOn(projectId: string | null | undefined, route = S
   return !!projectId && (await surprisesAmong([projectId], route)).has(projectId);
 }
 
+// surpriseOn for the owner's page of a project, answered from what it has read:
+// the project, and its booking (bookingWithSessions), null when that found
+// none. What the page's read can't answer for is asked of the store as anywhere
+// else: a `bundle_id` that named no booking, which counts as one while the table
+// is missing, and a session that left between the two reads.
+export async function surpriseFrom(
+  record: ClientRecordFull,
+  read: BookingRead | null,
+  route = STORE_ROUTE,
+): Promise<boolean> {
+  if (!record.bundleId) return isSurprise(record);
+  const session = read?.sessions.find((s) => s.id === record.id);
+  if (!read || !session) return surpriseOn(record.id, route);
+  return isSurprise(session, { packageName: read.booking.money?.packageName, sessions: read.sessions });
+}
+
 // The people an email about a project may reach: its people (projectPeople),
 // without the partner while it's a surprise (withoutPartner). Everything that
 // decides who gets an email, or says who would, asks this. projectPeople alone
@@ -387,13 +436,15 @@ export function mailPeople(record: PeopleRecord & { id: string }, route = STORE_
   return mailPeopleOf(record.id, projectPeople(record), route);
 }
 
-// The same, over people already read.
+// The same, over people already read, and with whether it's a surprise when the
+// caller has that too (surpriseFrom).
 export async function mailPeopleOf<P extends Pick<ProjectPeople, "client" | "partner" | "cc">>(
   projectId: string,
   people: P,
   route = STORE_ROUTE,
+  { surprise }: { surprise?: boolean } = {},
 ): Promise<P> {
-  return people.partner && (await surpriseOn(projectId, route)) ? withoutPartner(people) : people;
+  return people.partner && (surprise ?? (await surpriseOn(projectId, route))) ? withoutPartner(people) : people;
 }
 
 // What attachBookings reads of a row: its id and `bundle_id`, and for the
@@ -496,17 +547,31 @@ export async function getBookingSessionsForEmail(
   email: string,
   surprises: SurpriseCheck = surprisesAmong,
 ): Promise<BookingSessionsForEmail> {
-  if (!booking) return { sessions: [], total: 0 };
+  const read = booking && (await listBookingSessionsForEmail([booking.id], email, surprises)).get(booking.id);
+  return read || { sessions: [], total: 0 };
+}
+
+// The same for several bookings, by id, in one read: each with its own sessions
+// and its own `total`.
+export async function listBookingSessionsForEmail(
+  bookingIds: readonly string[],
+  email: string,
+  surprises: SurpriseCheck,
+): Promise<Map<string, BookingSessionsForEmail>> {
   const e = normalizeEmail(email);
-  const [rows, total] = await Promise.all([ownedBookingRows(booking.id, e, surprises), countBookingMembers(booking.id)]);
-  const ordered = sessionOrder(rows);
-  const current = currentSession(ordered);
-  const sessions = ordered.map((row) => {
-    const { createdAt: _created, matchedBy, ...record } = row;
-    void _created;
-    return { ...record, viewer: { email: e, as: matchedBy } };
-  });
-  return { sessions, total, ...(current ? { currentId: current.id } : {}) };
+  const [rows, totals] = await Promise.all([ownedBookingRows(bookingIds, e, surprises), bookingSizes(bookingIds)]);
+  return new Map(
+    bookingIds.map((id) => {
+      const ordered = sessionOrder(rows.filter((row) => row.bundleId === id));
+      const current = currentSession(ordered);
+      const sessions = ordered.map((row) => {
+        const { createdAt: _created, matchedBy, ...record } = row;
+        void _created;
+        return { ...record, viewer: { email: e, as: matchedBy } };
+      });
+      return [id, { sessions, total: totals.get(id) ?? 0, ...(current ? { currentId: current.id } : {}) }];
+    }),
+  );
 }
 
 // ── Writes ──

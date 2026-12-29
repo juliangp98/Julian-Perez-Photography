@@ -7,15 +7,17 @@
 // out from them. The record is the client-safe projection (or a second
 // photographer's narrower one); the stage tracker's facts come from
 // listStageFacts, which lets only those facts out of the owner-side columns.
-// The couple's thread is read with the project's people from the thread's
-// own read of the project (getThreadProject), which holds the Cc list the
-// portal's projection never carries; the list is used only to choose and
-// label the rows, on the server. On a booking each session's thread is read
-// the same way and the rows merged (bookingThreadItems), each session's
-// answers to a people notice judged against the notices of every session
-// with its pair of addresses. Which links in the thread and the plan are the
-// site's own (siteLinkWords) is worked out here too, from the record, the
-// Studio's links and the request's origin, as the owner's page does.
+// The mail on the couple's sessions is read once a page (readMail): every row,
+// held and failed ones among them, with each project's people from the thread's
+// own read of it, which holds the Cc list the portal's projection never
+// carries. The emails sent are counted from it, the list chooses and labels the
+// rows, and only what one of the couple may read of a session (coupleThread)
+// leaves here. On a booking each session's thread is chosen on its own and the
+// rows merged (bookingThreadItems), each session's answers to a people notice
+// judged against the notices of every session with its pair of addresses. Which
+// links in the thread and the plan are the site's own (siteLinkWords) is worked
+// out here too, from the record, the Studio's links and the request's origin, as
+// the owner's page does.
 //
 // A booking's own contract, payments and terms are for a reader who owns
 // every session of it (ownsEverySession), and for no one else: its page asks
@@ -39,11 +41,13 @@ import {
   type PortalViewerRole,
 } from "@/lib/clients";
 import {
-  getThreadProject,
-  listProjectMessages,
+  coupleRows,
+  listMessagesOf,
   listSentEmails,
-  listThreadRowsOf,
+  listThreadProjects,
+  sentEmails,
   type ClientMessage,
+  type ThreadProject,
 } from "@/lib/messages";
 import { CLIENT_VISIBLE, peopleNotices, type PeopleNotices } from "@/lib/message-visibility";
 import { projectPeople, type ProjectPeople } from "@/lib/project-people";
@@ -151,10 +155,10 @@ async function stageFacts(
   return { facts, papers, moves: log };
 }
 
-// The stage facts for the projects a person is shown in the portal, the
-// project page's, the booking page's and the dashboard's: a client's read
-// with the emails sent on their projects (whether the date is still being
-// reserved), a second photographer's narrowed to the shoot (shootStage).
+// The stage facts for the projects the dashboard lists, as the project's and the
+// booking's pages work them out from their own reads: a client's read with the
+// emails sent on their projects (whether the date is still being reserved), a
+// second photographer's narrowed to the shoot (shootStage).
 // Every project gets an entry: one the store didn't return reads from its
 // own status, narrowed the same way for a second photographer. `bookings`
 // are the bookings among them with their money, so a session that shares its
@@ -168,39 +172,49 @@ export async function portalStageFacts(
   return (await stageFacts(projects, await listSentEmails(owned), bookings)).facts;
 }
 
+// The mail on the couple's sessions as the store holds it, read once a page:
+// every row, whoever may see it, and each project as the thread reads it. The
+// rows go no further than this file: sentEmails counts the ones that were sent,
+// and coupleThread gives the ones a reader may see.
+type Mail = { rows: ClientMessage[]; projects: Map<string, ThreadProject> };
+
+async function readMail(records: readonly ClientRecordSafe[]): Promise<Mail> {
+  const ids = records.map((r) => r.id);
+  const [rows, projects] = await Promise.all([listMessagesOf(ids, { html: true }), listThreadProjects(ids)]);
+  return { rows, projects };
+}
+
 // The couple's thread on a project: its people as the thread reads them (the
 // client, the partner, the Cc list and the second photographers), or, when
-// that read finds no project, the record's own (the client and the partner,
-// with no Cc list), and the rows the reader may see. An answer to a people
-// notice stays out of the other one's view (listProjectMessages): the notices
-// are `notices` when given (a booking's, bookingNotices), else the project's
-// own.
-async function coupleThread(
+// that read found no project, the record's own (the client and the partner,
+// with no Cc list), and, of this project's rows, those the reader may see. An
+// answer to a people notice stays out of the other one's view (coupleRows): the
+// notices are `notices` when given (a booking's, bookingNotices), else the
+// project's own.
+function coupleThread(
   record: ClientRecordSafe,
   as: PortalViewer["as"],
+  { rows, projects }: Mail,
   notices?: PeopleNotices,
-): Promise<{ people: ProjectPeople; messages: ClientMessage[] }> {
-  const people = projectPeople((await getThreadProject(record.id)) ?? record);
-  const messages = await listProjectMessages(record.id, {
-    clientView: { people, viewer: as, ...(notices ? { notices } : {}) },
-    html: true,
-  });
-  return { people, messages };
+): { people: ProjectPeople; messages: ClientMessage[] } {
+  const people = projectPeople(projects.get(record.id) ?? record);
+  const own = rows.filter((r) => r.projectId === record.id);
+  return { people, messages: coupleRows(own, { people, viewer: as, notices }) };
 }
 
 // The people notices each of a booking's sessions reads its answers against
 // (peopleNotices), by session id: those sent on any of the sessions with its
 // pair of addresses (sameBooking), from the rows the couple may see, so an
 // answer on one session to a notice sent on another stays out of the other
-// one's view too. One read of the sessions' rows. Empty with fewer than two
-// sessions: one alone reads its own rows' notices, as a one-off does.
-async function bookingNotices(records: readonly ClientRecordSafe[]): Promise<Map<string, PeopleNotices>> {
+// one's view too. Empty with fewer than two sessions: one alone reads its own
+// rows' notices, as a one-off does.
+function bookingNotices(records: readonly ClientRecordSafe[], { rows }: Mail): Map<string, PeopleNotices> {
   if (records.length < 2) return new Map();
-  const rows = (await listThreadRowsOf(records.map((r) => r.id))).filter((r) => CLIENT_VISIBLE.includes(r.status));
+  const seen = rows.filter((r) => CLIENT_VISIBLE.includes(r.status));
   return new Map(
     records.map((record) => {
       const pair = new Set(sameBooking(record, records).map((s) => s.id));
-      return [record.id, peopleNotices(rows.filter((r) => !!r.projectId && pair.has(r.projectId)))];
+      return [record.id, peopleNotices(seen.filter((r) => pair.has(r.projectId)))];
     }),
   );
 }
@@ -330,12 +344,13 @@ export type SessionView = Awaited<ReturnType<typeof sessionViewProps>>;
 export async function clientViewProps(record: ClientRecordSafe, viewerRole: PortalViewerRole, viewer?: PortalViewer) {
   const reader: PortalViewer | undefined =
     viewerRole === "owner" ? (viewer ?? { email: record.email ?? "", as: "client" }) : undefined;
-  const [context, thread, facts] = await Promise.all([
+  const [context, mail] = await Promise.all([
     portalContext(),
-    // A second photographer doesn't see the client's thread.
-    reader ? coupleThread(record, reader.as) : Promise.resolve(undefined),
-    portalStageFacts([{ id: record.id, viewerRole, status: record.status }]),
+    // A second photographer doesn't see the client's thread, so none is read.
+    reader ? readMail([record]) : undefined,
   ]);
+  const thread = reader && mail && coupleThread(record, reader.as, mail);
+  const { facts } = await stageFacts([{ id: record.id, viewerRole, status: record.status }], sentEmails(mail?.rows ?? []));
   const stage = facts.get(record.id) ?? { status: record.status };
   return {
     ...(await sessionViewProps(record, viewerRole, reader, context, stage)),
@@ -348,20 +363,21 @@ export async function clientViewProps(record: ClientRecordSafe, viewerRole: Port
 
 export type ProjectViewProps = Awaited<ReturnType<typeof clientViewProps>>;
 
-// A booking's thread as one of the couple reads it: each session's rows and
-// events (coupleThread, threadEvents), each in the reader's own role on that
-// session, against the notices of the sessions with its pair
-// (bookingNotices), tagged with the session and, with two or more sessions,
-// its name, and merged by time (mergedThreadItems). `money`, the booking's
-// own contract and payments, given only for a reader who owns every session,
-// adds their events on no session (bookingEvents). Also each session's
+// A booking's thread as one of the couple reads it, from the page's read of the
+// sessions' mail: each session's rows and events (coupleThread, threadEvents),
+// each in the reader's own role on that session, against the notices of the
+// sessions with its pair (bookingNotices), tagged with the session and, with two
+// or more sessions, its name, and merged by time (mergedThreadItems). `money`,
+// the booking's own contract and payments, given only for a reader who owns every
+// session, adds their events on no session (bookingEvents). Also each session's
 // people, for naming its rows.
-export async function bookingThreadItems(
+function bookingThreadItems(
   sessions: readonly { record: ClientRecordSafe; as: MatchedBy; name?: string }[],
+  mail: Mail,
   money?: BookingMoney,
-): Promise<{ items: ThreadItem[]; people: Map<string, ProjectPeople> }> {
-  const notices = await bookingNotices(sessions.map((s) => s.record));
-  const threads = await Promise.all(sessions.map((s) => coupleThread(s.record, s.as, notices.get(s.record.id))));
+): { items: ThreadItem[]; people: Map<string, ProjectPeople> } {
+  const notices = bookingNotices(sessions.map((s) => s.record), mail);
+  const threads = sessions.map((s) => coupleThread(s.record, s.as, mail, notices.get(s.record.id)));
   const named = sessions.length >= 2;
   return {
     items: mergedThreadItems([
@@ -467,8 +483,8 @@ function paperworkOf(
 // session is drawn in its own row's role, named as the owner's pages name it
 // (sessionNames, over the sessions in order). The review session is worked
 // out as the owner's next step works it out (reviewSession, within the
-// session's own pair), from the emails sent on the sessions (sentTemplates,
-// one read) and a review request noted as sent (the day listStageFacts
+// session's own pair), from the emails sent on the sessions (sentTemplates)
+// and a review request noted as sent (the day listStageFacts
 // gives); a session other than it that's done reads that the booking looks
 // forward to the current session while one is still open.
 export async function bookingViewProps(
@@ -484,22 +500,22 @@ export async function bookingViewProps(
     const { viewer, ...record } = s;
     return { record, viewer };
   };
-  const [context, sends, row] = await Promise.all([
+  const [context, mail, row] = await Promise.all([
     portalContext(),
-    listSentEmails(owned.map((s) => s.id)),
+    readMail(owned),
     ownsEverySession(read) ? getBooking(booking.id, route, { money: "client" }) : null,
   ]);
-  const [{ facts, papers, moves }, thread] = await Promise.all([
-    stageFacts(
-      owned.map((s) => ({ id: s.id, viewerRole: "owner" as const, status: s.status })),
-      sends,
-      row ? [{ booking: row, owned: read }] : [],
-    ),
-    bookingThreadItems(
-      owned.map((s) => ({ record: split(s).record, as: s.viewer.as, name: nameOf(s) })),
-      row?.money,
-    ),
-  ]);
+  const sends = sentEmails(mail.rows);
+  const { facts, papers, moves } = await stageFacts(
+    owned.map((s) => ({ id: s.id, viewerRole: "owner" as const, status: s.status })),
+    sends,
+    row ? [{ booking: row, owned: read }] : [],
+  );
+  const thread = bookingThreadItems(
+    owned.map((s) => ({ record: split(s).record, as: s.viewer.as, name: nameOf(s) })),
+    mail,
+    row?.money,
+  );
   // One paper for the top of the page. Sessions with the same people read the
   // same one; where a pair was changed by hand, the one that's confirmed, else
   // the one with the contract, so the top never contradicts that session.

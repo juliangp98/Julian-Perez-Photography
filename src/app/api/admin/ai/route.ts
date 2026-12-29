@@ -63,7 +63,7 @@ import {
   threadSummaryRequest,
   type SavedThreadSummary,
 } from "@/lib/ai/thread-summary";
-import { listProjectMessages, type ClientMessage } from "@/lib/messages";
+import { listMessagesOf, type ClientMessage } from "@/lib/messages";
 import { fromClient, peopleAt, senderLabel, summaryRow, type PeopleFor } from "@/lib/message-visibility";
 import { personFor, projectPeople, type ProjectPeople } from "@/lib/project-people";
 import { addressOf } from "@/lib/email/inbound";
@@ -283,7 +283,7 @@ export const POST = defineRoute({
         made = built && { kind, saved: { ...built, at, basis: aiBasis(briefBasisText(record)) } };
       } else if (kind === "call-guide") {
         const [messages, service, bundles] = await Promise.all([
-          listProjectMessages(record.id),
+          listMessagesOf([record.id]),
           record.serviceType ? getAnyService(record.serviceType) : undefined,
           getBundles(),
         ]);

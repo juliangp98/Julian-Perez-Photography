@@ -58,8 +58,10 @@ const QUESTIONNAIRE_MARKER = `[[${LINK_TOKENS.questionnaireUrl}]]`;
 // bundle's price today, whenever the project began.
 //
 // `date` is the check on the project's date (readDateCheck), which decides
-// what the emails say of it and of its hold (date-lines.ts). `onOldPrices` is
-// called when Studio couldn't be read, so the prices are the code's.
+// what the emails say of it and of its hold (date-lines.ts). `surprise` is
+// whether the project is one, from a caller that knows (surpriseFrom); without it
+// that's read. `onOldPrices` is called when Studio couldn't be read, so the
+// prices are the code's.
 export async function emailTokens(
   record: ClientRecordFull,
   origin: string,
@@ -69,6 +71,7 @@ export async function emailTokens(
     booking,
     pay,
     date,
+    surprise,
     onOldPrices,
   }: {
     keyed?: boolean;
@@ -76,6 +79,7 @@ export async function emailTokens(
     booking?: BookingView | null;
     pay?: string;
     date: DateCheck;
+    surprise?: boolean;
     onOldPrices?: () => void;
   },
 ): Promise<Record<EmailToken, string | undefined>> {
@@ -105,7 +109,7 @@ export async function emailTokens(
   const repriced = [...(service?.packages ?? []), ...(service?.addOns ?? [])].some((item) => item.priceYear);
   // Read only where it changes what the email says: whether it's a surprise
   // that has or had a partner.
-  const hidden = keyed && hadPartner(record) && (await surpriseOn(record.id));
+  const hidden = keyed && hadPartner(record) && (surprise ?? (await surpriseOn(record.id)));
   const wording = keyed && !hidden ? "keyed" : "bare";
   return {
     firstName: firstName(record.clientName),

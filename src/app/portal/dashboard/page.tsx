@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { getSession } from "@/lib/auth-cookies";
 import { listPortalProjects, type ClientRecordSafe } from "@/lib/clients";
 import { getServiceNames } from "@/lib/content";
-import { getBookingSessionsForEmail, listBookings, surprisesOnce } from "@/lib/bookings-store";
+import { listBookingSessionsForEmail, listBookings, surprisesOnce } from "@/lib/bookings-store";
 import { groupable, groupableBooking } from "@/lib/bookings";
 import { ownsEverySession, portalStageFacts } from "@/lib/portal-view";
 import { services } from "@/lib/services-data";
@@ -61,23 +61,21 @@ export default async function PortalProjectsMenuPage() {
   const order = [
     ...new Set(projects.map((p) => p.bundleId).filter((id): id is string => !!id && bookingRows.has(id))),
   ];
-  const owned = await Promise.all(
-    order.map((id) => getBookingSessionsForEmail(bookingRows.get(id), session.email, surprises)),
-  );
-  const bookings = order
-    .map((id, i) => ({
+  const owned = [...(await listBookingSessionsForEmail(order, session.email, surprises))];
+  const bookings = owned
+    .map(([id, { sessions }]) => ({
       id,
       label: bookingRows.get(id)?.label ?? "",
-      sessions: owned[i].sessions,
+      sessions,
       // Named as the booking's page and the owner's pages name them.
-      names: sessionNames(owned[i].sessions),
+      names: sessionNames(sessions),
     }))
     .filter((b) => b.sessions.length > 0);
   const loose = projects.filter((p) => !(p.bundleId && bookingRows.has(p.bundleId)));
   // A booking's own contract and payments set where its sessions stand and
   // keep it from being regrouped. They're read only for the bookings this
   // person owns every session of, and nothing of them shows here.
-  const whole = order.flatMap((id, i) => (ownsEverySession(owned[i]) ? [{ id, owned: owned[i] }] : []));
+  const whole = owned.flatMap(([id, read]) => (ownsEverySession(read) ? [{ id, owned: read }] : []));
   const withMoney = await listBookings(
     whole.map((b) => b.id),
     "portal/dashboard",
