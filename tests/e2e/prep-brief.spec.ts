@@ -93,6 +93,10 @@ test("no budget, referral, price or payment is in what's sent, and nor is his to
   expect(text).toContain("Client: We paid the [amount] today! Also, the ceremony moved to 4:30.");
   expect(text).toContain("We start at 11.");
   expect(text).not.toMatch(/investment|budget range/i);
+  // A number that only may be a price goes too, and one that never is stays.
+  const loose = (await ask({ ...wedding, planSummary: "Thinking 3600, maybe 4200 with the album. Ceremony at 430, gate code 4482, ISO 3200 in the church, met in 2018." }, {})).sent!.prompt;
+  expect(loose).toContain("Thinking [amount], maybe [amount] with the album. Ceremony at 430, gate code 4482, ISO 3200 in the church, met in 2018.");
+  expect(loose).toContain("Leesburg, VA 20175");
   // Nobody's address or number goes with it.
   for (const contact of ["avery@example.com", "555-0140"]) expect(text).not.toContain(contact);
   // It's told to leave money out as well, and that what it reads isn't orders.

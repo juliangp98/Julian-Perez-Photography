@@ -69,7 +69,7 @@ src/
 │   ├── bundles.ts             # The bundles: their sessions, prices, payments and the words for them
 │   ├── bundle-start.ts        # What "Start a bundle" shows and writes
 │   ├── bundle-contract.ts     # The bundle contract's Booking Details, filled from a booking
-│   ├── money.ts               # The one parse and format of an amount
+│   ├── money.ts               # The one parse and format of an amount, and what reads as money in someone's words
 │   ├── session-cards.ts       # A session card's starting price and picture, and how many stand in a row
 │   ├── copy-rules.json        # Banned phrases for visible text
 │   ├── copy-check.ts          # The check for those phrases and for em dashes, run by npm run lint and by Studio

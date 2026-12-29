@@ -30,7 +30,7 @@ import {
   listOf,
 } from "./field-format";
 import { firstName } from "./first-name";
-import { mayNameMoney, namesAmount, namesMoney, withoutAmounts } from "./money";
+import { answersMoney, namesAmount, namesMoney, withoutAmounts } from "./money";
 import { placeName, placeShown, type Place } from "./place-name";
 import { snapshotAnswers } from "./project-files";
 import { serviceNoun } from "./project-name";
@@ -283,7 +283,7 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
   const leftOff = { answers: 0, brief: 0 };
 
   const said = callAnswers(call?.notes, call?.serviceType).filter((a) => {
-    const money = a.oneClients ? mayNameMoney(`${a.ask}\n${a.answer}`) : namesAmount(a.answer);
+    const money = a.oneClients ? answersMoney(a.ask, a.answer) : namesAmount(a.answer);
     if (money) leftOff.answers++;
     return !money;
   });
@@ -351,7 +351,7 @@ export function shootPlan(input: ShootPlanInput): ShootPlan {
         ? `${opens.time} to ${closes.time}`
         : `${opens.what} ${opens.time}, ${closes.what.toLowerCase()} ${closes.time}`;
   // A name typed with its price in it, without the price.
-  const unpriced = (name: string) => withoutAmounts(name).replace(/[\s,(:–-]*\[amount\]\)?/g, "").trim();
+  const unpriced = (name: string) => withoutAmounts(name, "surely").replace(/[\s,(:–-]*\[amount\]\)?/g, "").trim();
   const fact = (label: string, text: string | undefined, his = false): PlanBlock[] =>
     text && (full || !his) ? [{ kind: "line", label, said: { text } }] : [];
   const glance: PlanBlock[] = [

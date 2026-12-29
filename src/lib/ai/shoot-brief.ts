@@ -14,7 +14,7 @@
 
 import type { BriefSource } from "@/lib/ai-results";
 import { SUMMARY_PARTS, type CallNotes } from "@/lib/calls";
-import { mayNameMoney, withoutAmounts } from "@/lib/money";
+import { mayAnswerMoney, withoutAmounts } from "@/lib/money";
 import { buildAnswerDigest } from "@/lib/questionnaire-digest";
 import { callAnswers } from "@/lib/shoot-plan";
 import { NO_EM_DASHES, quoted } from "./ai-voice";
@@ -54,7 +54,7 @@ export function briefCall(project: Pick<BriefProject, "serviceType" | "calls">):
   const call = project.calls?.discovery;
   return {
     answers: callAnswers(call, project.serviceType)
-      .filter((a) => !a.oneClients || !mayNameMoney(`${a.ask}\n${a.answer}`))
+      .filter((a) => !a.oneClients || !mayAnswerMoney(a.ask, a.answer))
       .map(({ ask, answer }) => ({ ask, answer })),
     summary: SUMMARY_PARTS.filter((p) => p.use === "client").flatMap((p) => {
       const text = call?.summary?.[p.key]?.trim();

@@ -3,7 +3,7 @@ import { ANSWER_MAX } from "../../src/lib/answer-limit";
 import { isSurprise } from "../../src/lib/bundles";
 import type { CallNotes } from "../../src/lib/calls";
 import { SERVICE_FAMILY, discoveryGuide, guideQuestions, tailoredKey } from "../../src/lib/discovery-guides";
-import { namesAmount, namesMoney, withoutAmounts } from "../../src/lib/money";
+import { answersMoney, mayAnswerMoney, namesAmount, namesMoney, withoutAmounts } from "../../src/lib/money";
 import { getQuestionnaire, QUESTIONNAIRE_SLUGS, type QuestionnaireSlug } from "../../src/lib/questionnaires";
 import { retiredOn } from "../../src/lib/retired-questions";
 import { planLines, readPlanFacts } from "../../src/lib/shoot-plan-lines";
@@ -498,6 +498,72 @@ test("what counts as money, and what only looks like it", () => {
   for (const text of ["Morgan Price, planner", "spend time with Grandma", "get Nana at all costs", "paid parking on the street"]) {
     expect(namesMoney(text), text).toBe(false);
   }
+});
+
+// Ordinary shorthand, both ways: a price that got through is as bad as a line of
+// his plan lost to a number that wasn't one.
+test("a bare number is money by the words around it, and a year, a time, a count or a camera's setting never is", () => {
+  for (const text of [
+    "Leaning Premium (3200).", "Can do 4500 max with film.", "Premium 3200, Silver 2400", "They have 5000 for photo and video", "Album is 800 extra", "Mini session is 250",
+    "took 300 off for the referral", "Their budget is tight, 2500", "balance due 1750", "paid 50", "deposit 500, rest in May", "Quoted 3200 for ten hours", "budget: 3500 to 4000",
+    "Cinematic (4800) or Story Film (3600)", "paid 600 already", "second shooter fee 450", "travel fee: 250", "package starts at 2400", "she paid 1200 on Friday", "Retainer (700) sent",
+    "They'd go up to 5500", "could do 3600 at most", "budget (5000)", "invoice is 1450", "4500 for photography", "Can do 800 max", "platinum, 6200", "paid 2000 down", "budget 1950", "We tipped 200",
+  ]) {
+    expect(namesAmount(text), text).toBe(true);
+    expect(withoutAmounts(text), text).toContain("[amount]");
+    expect(namesAmount(withoutAmounts(text)), text).toBe(false);
+    expect(namesAmount(withoutAmounts(text, "surely")), text).toBe(false);
+  }
+  for (const text of [
+    // A year.
+    "Met in 2018 and spent 2020 long distance.", "We spent 2021 planning and 2022 saving.", "Package is 2027 Premium", "Deposit paid 2026", "budget for the 2027 wedding", "Quoted 2027 rates", "Premium (2027)", "house is from 1890", "Class of 2015",
+    // A time.
+    "Tip: 545 is when the light hits the barn", "Ceremony at 430, dinner by 630", "done by 930 max", "first look 330, portraits 415", "Payment at 430 in the lobby", "flight 5821 lands at 1130", "balance the light at 545", "Sunset 1945, exit at 2200",
+    // A count, or what's numbered.
+    "150 cash bar", "They paid for room 412 at the hotel", "budget 150 guests", "Venue fits 1500 max", "guest list 180 max", "capacity 1200", "spent 200 days apart", "invite 140, expect 120", "table 120 is the grandparents", "gate code 4482", "Arlington, VA 22201",
+    // A camera's setting.
+    "white balance 5600", "Frame rate 120 for the slow motion", "ISO 3200 max in the church", "ISO up to 6400", "Keep the shutter under 500", "1/200 at f/2.8, 5600K",
+  ]) {
+    expect(namesAmount(text), text).toBe(false);
+    expect(withoutAmounts(text), text).toBe(text);
+  }
+  // One that can't be told stays on his own plan, and an AI isn't given it.
+  for (const text of ["budget at 1200", "about 4000, maybe 4500 with the album", "2400 total", "can do 1200", "invoice 1042", "they mentioned 3600", "have 1200 for photos", "The other one (3200)"]) {
+    expect(namesAmount(text), text).toBe(false);
+    expect(withoutAmounts(text, "surely"), text).toBe(text);
+    expect(withoutAmounts(text), text).toMatch(/\[amount\]/);
+    expect(withoutAmounts(text), text).not.toMatch(/\d{3}/);
+  }
+  // A question about spending makes the bare number that answers it money.
+  for (const [ask, answer, his, ai] of [
+    ["What are you hoping to spend?", "About 4000, maybe 4500 with the album", true, true],
+    ["What are you hoping to spend?", "Not sure yet", true, true],
+    ["What would you like to spend on the day?", "3500", true, true],
+    ["You mentioned 4500 for photography. Is there room for a second shooter?", "Yes", true, true],
+    ["What's the top of your range?", "5k", true, true],
+    ["Is 4500 comfortable?", "Yes", false, true],
+    ["Are you both doing the 5K?", "Yes", false, true],
+    ["How do you like to spend your weekends?", "Hiking, 12 miles at a time", false, false],
+    ["Where did you spend 2020?", "Apart", false, false],
+    ["Does 430 still work for the first look?", "Yes", false, false],
+  ] as const) {
+    expect(answersMoney(ask, answer), `${ask} ${answer}`).toBe(his);
+    expect(mayAnswerMoney(ask, answer), `${ask} ${answer}`).toBe(ai);
+  }
+});
+
+test("a line that isn't about money stays on his plan, and a bare price in a package's name doesn't", () => {
+  const met = "Met in 2018 and spent 2020 long distance.";
+  const ask = "What are you hoping to spend?";
+  const seed = (notes: CallNotes) => ({ ...nothing, serviceType: "weddings", package: "Premium (3200)", calls: { discovery: notes } });
+  const plan = planOf(seed({ answers: { "people.how-met": met, "event.vibe": "Rehearsal in room 412, ISO 3200 max" }, asked: {} }));
+  expect(plan.leftOff.answers).toBe(0);
+  expect(wordsOf(plan)).toContain(met);
+  expect(wordsOf(plan)).toContain("room 412, ISO 3200 max");
+  expect(wordsOf(plan)).not.toMatch(/\(?3200\)/);
+  const priced = planOf(seed({ answers: { [tailoredKey(ask)]: "About 4000, maybe 4500 with the album" }, asked: { [tailoredKey(ask)]: ask } }));
+  expect(priced.leftOff.answers).toBe(1);
+  expect(wordsOf(priced)).not.toMatch(/4000|hoping to spend/);
 });
 
 // ── The copy to hand over ──
