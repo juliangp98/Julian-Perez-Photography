@@ -20,6 +20,8 @@ import AltDrafter, { type AltGallery } from "@/components/admin/ai/AltDrafter";
 import PagesWithoutPhotos from "@/components/admin/PagesWithoutPhotos";
 import VoiceExamples, { type VoiceGroup } from "@/components/admin/VoiceExamples";
 import { bundleHubLine, bundlesToCheck } from "@/lib/bundles";
+import { listPostProjects, readPostOffer } from "@/lib/journal-read";
+import { POST_LINES, type PostProjectChoice, type PostStart } from "@/lib/journal-words";
 import { getBundles } from "@/lib/bundle-catalog";
 import { getPagesWithoutPhotos, getServices, getVisibleServices, getVisiblePortfolios } from "@/lib/content";
 import { getPortfolioAltOverrides } from "@/lib/portfolio-alt";
@@ -32,6 +34,7 @@ import { discoveryGuide, guideFamilies, guideFamily, knownService } from "@/lib/
 import { GROUPED_TEMPLATES } from "@/lib/email/email-pipeline";
 import { templateEffectsLine } from "@/lib/email/send-effects";
 import { statusTitle } from "@/lib/labels";
+import { plainError } from "@/lib/plain-error";
 import { guidesToCheck } from "@/lib/service-guides";
 import { serviceTitle } from "@/lib/services-data";
 import type { ServiceCategory } from "@/lib/types";
@@ -56,8 +59,10 @@ const one = (v?: string | string[]) => (typeof v === "string" ? v : undefined);
 export default async function AdminContentPage({
   searchParams,
 }: {
-  // ?tab= picks the tab; on the call guides, ?service=<slug> picks the guide.
-  searchParams: Promise<{ tab?: string | string[]; service?: string | string[] }>;
+  // ?tab= picks the tab; on the call guides, ?service=<slug> picks the guide,
+  // and on the website copy, ?project=<id> starts a journal post from a project,
+  // or with ?sessions=all from every session of its booking.
+  searchParams: Promise<{ tab?: string | string[]; service?: string | string[]; project?: string | string[]; sessions?: string | string[] }>;
 }) {
   if (!(await getAdminSession())) redirect("/admin");
   const sp = await searchParams;
@@ -89,7 +94,7 @@ export default async function AdminContentPage({
         {tab === "copy" && (
           <div className="space-y-9">
             <MissingPhotos />
-            <WebsiteCopy />
+            <WebsiteCopy project={one(sp.project)} all={one(sp.sessions) === "all"} />
           </div>
         )}
       </div>
@@ -285,7 +290,36 @@ async function MissingPhotos() {
   return <PagesWithoutPhotos pages={await getPagesWithoutPhotos()} />;
 }
 
-async function WebsiteCopy() {
+// The project a journal post starts from, as the drafter shows it, or why it
+// can't: gone, or unread, and then the drafter works by topic as ever.
+async function postStart(project: string | undefined, all: boolean): Promise<{ start?: PostStart; note?: string }> {
+  if (!project) return {};
+  try {
+    const offer = await readPostOffer(project, "admin/content", { all });
+    return offer ? { start: offer.start } : { note: POST_LINES.gone };
+  } catch (err) {
+    Sentry.captureException(plainError("Reading a project for a journal post failed", err), {
+      tags: { route: "admin/content", stage: "project-facts" },
+    });
+    return { note: POST_LINES.unread };
+  }
+}
+
+// The finished projects to start one from. Without them the drafter still works,
+// by topic and from a project's own link.
+async function postProjects(): Promise<PostProjectChoice[]> {
+  try {
+    return await listPostProjects();
+  } catch (err) {
+    Sentry.captureException(plainError("Reading the finished projects failed", err), {
+      tags: { route: "admin/content", stage: "finished-projects" },
+      level: "warning",
+    });
+    return [];
+  }
+}
+
+async function WebsiteCopy({ project, all }: { project?: string; all: boolean }) {
   if (!aiEnabled()) {
     return (
       <div className="rounded-lg border border-dashed border-rule p-6 text-muted">
@@ -298,10 +332,12 @@ async function WebsiteCopy() {
       </div>
     );
   }
-  const [services, portfolios, altOverrides] = await Promise.all([
+  const [services, portfolios, altOverrides, post, projects] = await Promise.all([
     getVisibleServices(),
     getVisiblePortfolios(),
     getPortfolioAltOverrides(),
+    postStart(project, all),
+    postProjects(),
   ]);
   // The drafter's pages are the ones the site shows.
   const subjects: CopySubject[] = [
@@ -320,23 +356,26 @@ async function WebsiteCopy() {
     }));
   return (
     <>
-      <AreaPart
-        title="Journal posts and page copy"
-        note={
-          <>
-            Give it a topic for a new journal post, or pick a page to tighten or rewrite from what&rsquo;s live. Review
-            the draft, then publish it in{" "}
-            <Link href="/studio" target="_blank" rel="noreferrer" className={textLink}>
-              Studio
-            </Link>
-            . Nothing goes live until you do it there.
-          </>
-        }
-      >
-        <Panel size="roomy">
-          <CopyDrafter subjects={subjects} />
-        </Panel>
-      </AreaPart>
+      <div id="journal-post" className="lands">
+        <AreaPart
+          title="Journal posts and page copy"
+          note={
+            <>
+              Give it a topic for a new journal post, start one from a project you&rsquo;ve finished, or pick a page to
+              tighten or rewrite from what&rsquo;s live. Review the draft, then publish it in{" "}
+              <Link href="/studio" target="_blank" rel="noreferrer" className={textLink}>
+                Studio
+              </Link>
+              . Nothing goes live until you do it there.
+            </>
+          }
+        >
+          <Panel size="roomy">
+            {/* Another project starts afresh. */}
+            <CopyDrafter key={project ?? ""} subjects={subjects} projects={projects} start={post.start} note={post.note} />
+          </Panel>
+        </AreaPart>
+      </div>
       <AreaPart
         title="Portfolio image alt text"
         note={

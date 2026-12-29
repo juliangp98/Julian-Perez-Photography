@@ -14,13 +14,18 @@ type Status = "idle" | "loading" | "done" | "empty" | "error";
 // saved on the project). A run that brings none leaves the shown result where
 // it is, with the line saying so beside it: it may have been edited since.
 // `typed` is true where the post carries something typed (post-json.ts).
+// `onFailed` hears the status of a request that didn't work (0 for no answer).
 // `line` is the last run's outcome as FormStatus takes it. `reset` clears the
 // result, status and error (a panel whose subject changed), and a reply to a
 // request made before it is dropped.
 export function useAiAction<T>(
   url: string,
   pick: (json: Record<string, unknown>) => T | null | undefined,
-  { initial = null, typed = false }: { initial?: T | null; typed?: boolean } = {},
+  {
+    initial = null,
+    typed = false,
+    onFailed,
+  }: { initial?: T | null; typed?: boolean; onFailed?: (status: number) => void } = {},
 ) {
   const [status, setStatus] = useState<Status>("idle");
   const [result, setResult] = useState<T | null>(initial);
@@ -37,6 +42,7 @@ export function useAiAction<T>(
     if (!answer.ok) {
       setError(answer.error);
       setStatus("error");
+      onFailed?.(answer.status);
       return null;
     }
     const value = pick(answer.json) ?? null;

@@ -3,8 +3,9 @@ import { ANSWER_MAX } from "../../src/lib/answer-limit";
 import { isSurprise } from "../../src/lib/bundles";
 import type { CallNotes } from "../../src/lib/calls";
 import { SERVICE_FAMILY, discoveryGuide, guideQuestions, tailoredKey } from "../../src/lib/discovery-guides";
-import { namesAmount, namesMoney, withoutAmounts } from "../../src/lib/money";
+import { answersMoney, mayAnswerMoney, namesAmount, namesMoney, withoutAmounts } from "../../src/lib/money";
 import { getQuestionnaire, QUESTIONNAIRE_SLUGS, type QuestionnaireSlug } from "../../src/lib/questionnaires";
+import { retiredOn } from "../../src/lib/retired-questions";
 import { planLines, readPlanFacts } from "../../src/lib/shoot-plan-lines";
 import {
   NOTHING_YET,
@@ -58,6 +59,9 @@ const wordsOf = (plan: ShootPlan): string =>
 const rowsOf = (plan: ShootPlan, title: string) => blocksOf(plan, title).map((block) => textsOf(block).filter(Boolean).join(" | "));
 
 const fieldsOf = (slug: QuestionnaireSlug) => getQuestionnaire(slug)!.sections.flatMap((s) => s.fields);
+// The questions a form no longer asks that still print under their own name; one
+// that only changed its name prints as the question it is now.
+const goneFrom = (slug: QuestionnaireSlug) => retiredOn(slug).filter((q) => !q.became);
 const answered = (project: PlanProject) => JSON.parse(project.questionnaireSnapshot!) as Record<string, unknown>;
 const withAnswers = (project: PlanProject, answers: Record<string, unknown>): PlanProject => ({
   ...project,
@@ -66,13 +70,13 @@ const withAnswers = (project: PlanProject, answers: Record<string, unknown>): Pl
 
 // ── The table ──
 
-test("every question of every form has a home on the plan, by its own form, and nothing else does", () => {
+test("every question a form asks, or used to, has a home on the plan, by its own form, and nothing else does", () => {
   for (const slug of QUESTIONNAIRE_SLUGS) {
-    const fields = fieldsOf(slug);
+    const fields = [...fieldsOf(slug), ...goneFrom(slug)];
     const ids = fields.map((f) => f.id);
     const missing = ids.filter((id) => formHome(slug, id) === undefined);
     expect(missing, `${slug}: add these to FORM_HOMES in src/lib/shoot-plan.ts`).toEqual([]);
-    expect(Object.keys(FORM_HOMES[slug]).filter((id) => !ids.includes(id)), `${slug}: no longer asked`).toEqual([]);
+    expect(Object.keys(FORM_HOMES[slug]).filter((id) => !ids.includes(id)), `${slug}: neither asked nor in retired-questions.ts`).toEqual([]);
     for (const f of fields) {
       const home = formHome(slug, f.id);
       // The booking and how they found him are never on a plan.
@@ -104,6 +108,22 @@ test("every question of every call guide has a home, by its own guide, and nothi
     Object.keys(homes ?? {}).map((key) => `${guide} ${key}`),
   );
   expect(named.filter((key) => !asked.has(key)), "no longer asked").toEqual([]);
+});
+
+test("an answer from before its question went, or had another name, still prints", () => {
+  const old = (serviceType: QuestionnaireSlug, answers: Record<string, unknown>, full = true) =>
+    planOf({ id: "x", serviceType, questionnaireSnapshot: JSON.stringify(answers) }, { full });
+  const films = old("wedding-films", { fullName: "Avery Lane", ceremonyStart: "16:30", moodKeywords: "Warm", plannerContact: "Sam Hill" });
+  expect(rowsOf(films, "Timeline")).toEqual(["4:30 PM | Ceremony"]);
+  expect(rowsOf(films, "The feel")).toEqual(["Mood | Warm"]);
+  expect(rowsOf(films, "People and vendors")).toEqual(["Planner | Sam Hill"]);
+  // Under its whole question, where nothing asks it now, on both copies.
+  for (const full of [true, false]) {
+    const day = old("weddings", { fullName: "Avery Lane", partnerFullName: "Jordan Reed", speeches: "Yes", ceremonyVenue: "Stone Barn" }, full);
+    expect(rowsOf(day, "Also answered"), String(full)).toContain("Will there be speeches or toasts? | Yes");
+    expect(rowsOf(day, "Places")).toEqual(["Ceremony | Stone Barn"]);
+  }
+  expect(wordsOf(old("family-celebrations", { secondShooter: "Yes, please" }))).not.toContain("Yes, please");
 });
 
 // ── What it says ──
@@ -458,13 +478,17 @@ test("a short name says what was asked, so a yes or a no can't read as something
 
 test("what counts as money, and what only looks like it", () => {
   for (const text of ["$3,000", "about 3,000 dollars", "3k", "under 5k", "our budget is 5k", "two grand", "2.5k to 3.5k", "five hundred dollars",
-    "4-5k", "4 to 5k", "3000$", "USD 3000", "2000 euros", "four grand max", "3 Grand.", "a couple of grand", "three thousand", "25 hundred", "can we do 3,000 in two payments?", "under 500", "no more than 2500", "We'd pay 10k"]) {
+    "4-5k", "4 to 5k", "3000$", "USD 3000", "2000 euros", "four grand max", "3 Grand.", "a couple of grand", "three thousand", "25 hundred", "can we do 3,000 in two payments?", "under 500", "no more than 2500", "We'd pay 10k",
+    // A bare number beside a word about paying.
+    "Their budget is 5000 for photos", "They paid 1200 down", "Package is 2800 plus tax", "Retainer 700 paid", "budget: 4500", "budget 4000-5000", "quoted them 3200", "a deposit of 500", "2500 budget", "budget of 2000", "the balance is 1500"]) {
     expect(namesAmount(text), text).toBe(true);
     expect(withoutAmounts(text), text).toContain("[amount]");
     expect(namesAmount(withoutAmounts(text)), text).toBe(false);
   }
   for (const text of ["the 5K starts at 8", "120 guests", "2,500 square feet", "a dollar dance", "two grand entrances", "May 2027", "4:30",
-    "21 Grand Street", "11800 Grand Park Ave", "5 Grand Central", "2 grand pianos", "a grand old barn", "ceremony at 4:30, Grand Ballroom at 6", "18:00 Grand entrance", "4K delivery", "About 2k people", "About 3k square feet", "1,200 photos", "three thousand people", "up to 500 guests", "4 to 5"]) {
+    "21 Grand Street", "11800 Grand Park Ave", "5 Grand Central", "2 grand pianos", "a grand old barn", "ceremony at 4:30, Grand Ballroom at 6", "18:00 Grand entrance", "4K delivery", "About 2k people", "About 3k square feet", "1,200 photos", "three thousand people", "up to 500 guests", "4 to 5",
+    // A number that only stands beside one.
+    "the 2027 package", "a budget for 2027", "We paid in 2026", "package of 400 photos", "paid for 120 guests", "1200 down the road", "paid parking at 1200 N Veitch", "paid by 1030", "paid 100%", "deposit due 2027-05-01"]) {
     expect(namesAmount(text), text).toBe(false);
     expect(withoutAmounts(text), text).toBe(text);
   }
@@ -476,13 +500,79 @@ test("what counts as money, and what only looks like it", () => {
   }
 });
 
+// Ordinary shorthand, both ways: a price that got through is as bad as a line of
+// his plan lost to a number that wasn't one.
+test("a bare number is money by the words around it, and a year, a time, a count or a camera's setting never is", () => {
+  for (const text of [
+    "Leaning Premium (3200).", "Can do 4500 max with film.", "4500 max, film included", "Premium 3200, Silver 2400", "They have 5000 for photo and video", "Album is 800 extra", "Mini session is 250",
+    "took 300 off for the referral", "Their budget is tight, 2500", "balance due 1750", "paid 50", "deposit 500, rest in May", "Quoted 3200 for ten hours", "budget: 3500 to 4000",
+    "Cinematic (4800) or Story Film (3600)", "paid 600 already", "second shooter fee 450", "travel fee: 250", "package starts at 2400", "she paid 1200 on Friday", "Retainer (700) sent",
+    "They'd go up to 5500", "could do 3600 at most", "budget (5000)", "invoice is 1450", "4500 for photography", "Can do 800 max", "platinum, 6200", "paid 2000 down", "budget 1950", "We tipped 200",
+  ]) {
+    expect(namesAmount(text), text).toBe(true);
+    expect(withoutAmounts(text), text).toContain("[amount]");
+    expect(namesAmount(withoutAmounts(text)), text).toBe(false);
+    expect(namesAmount(withoutAmounts(text, "surely")), text).toBe(false);
+  }
+  for (const text of [
+    // A year.
+    "Met in 2018 and spent 2020 long distance.", "We spent 2021 planning and 2022 saving.", "Package is 2027 Premium", "Deposit paid 2026", "budget for the 2027 wedding", "Quoted 2027 rates", "Premium (2027)", "house is from 1890", "Class of 2015",
+    // A time.
+    "Tip: 545 is when the light hits the barn", "Ceremony at 430, dinner by 630", "done by 930 max", "first look 330, portraits 415", "Payment at 430 in the lobby", "flight 5821 lands at 1130", "balance the light at 545", "Sunset 1945, exit at 2200",
+    // A count, or what's numbered.
+    "150 cash bar", "They paid for room 412 at the hotel", "budget 150 guests", "Venue fits 1500 max", "guest list 180 max", "capacity 1200", "spent 200 days apart", "invite 140, expect 120", "table 120 is the grandparents", "gate code 4482", "Arlington, VA 22201", "Ashburn, VA 20100",
+    // A camera's setting.
+    "white balance 5600", "Frame rate 120 for the slow motion", "ISO 3200 max in the church", "ISO up to 6400", "Keep the shutter under 500", "1/200 at f/2.8, 5600K",
+  ]) {
+    expect(namesAmount(text), text).toBe(false);
+    expect(withoutAmounts(text), text).toBe(text);
+  }
+  // One that can't be told stays on his own plan, and an AI isn't given it.
+  for (const text of ["budget at 1200", "about 4000, maybe 4500 with the album", "2400 total", "can do 1200", "invoice 1042", "they mentioned 3600", "have 1200 for photos", "The other one (3200)"]) {
+    expect(namesAmount(text), text).toBe(false);
+    expect(withoutAmounts(text, "surely"), text).toBe(text);
+    expect(withoutAmounts(text), text).toMatch(/\[amount\]/);
+    expect(withoutAmounts(text), text).not.toMatch(/\d{3}/);
+  }
+  // A question about spending makes the bare number that answers it money.
+  for (const [ask, answer, his, ai] of [
+    ["What are you hoping to spend?", "About 4000, maybe 4500 with the album", true, true],
+    ["What are you hoping to spend?", "Not sure yet", true, true],
+    ["What would you like to spend on the day?", "3500", true, true],
+    ["You mentioned 4500 for photography. Is there room for a second shooter?", "Yes", true, true],
+    ["What's the top of your range?", "5k", true, true],
+    ["Is 4500 comfortable?", "Yes", false, true],
+    ["Are you both doing the 5K?", "Yes", false, true],
+    ["How do you like to spend your weekends?", "Hiking, 12 miles at a time", false, false],
+    ["Where did you spend 2020?", "Apart", false, false],
+    ["Does 430 still work for the first look?", "Yes", false, false],
+  ] as const) {
+    expect(answersMoney(ask, answer), `${ask} ${answer}`).toBe(his);
+    expect(mayAnswerMoney(ask, answer), `${ask} ${answer}`).toBe(ai);
+  }
+});
+
+test("a line that isn't about money stays on his plan, and a bare price in a package's name doesn't", () => {
+  const met = "Met in 2018 and spent 2020 long distance.";
+  const ask = "What are you hoping to spend?";
+  const seed = (notes: CallNotes) => ({ ...nothing, serviceType: "weddings", package: "Premium (3200)", calls: { discovery: notes } });
+  const plan = planOf(seed({ answers: { "people.how-met": met, "event.vibe": "Rehearsal in room 412, ISO 3200 max" }, asked: {} }));
+  expect(plan.leftOff.answers).toBe(0);
+  expect(wordsOf(plan)).toContain(met);
+  expect(wordsOf(plan)).toContain("room 412, ISO 3200 max");
+  expect(wordsOf(plan)).not.toMatch(/\(?3200\)/);
+  const priced = planOf(seed({ answers: { [tailoredKey(ask)]: "About 4000, maybe 4500 with the album" }, asked: { [tailoredKey(ask)]: ask } }));
+  expect(priced.leftOff.answers).toBe(1);
+  expect(wordsOf(priced)).not.toMatch(/4000|hoping to spend/);
+});
+
 // ── The copy to hand over ──
 
 // Every question whose answer may be on it. One not listed here, a new one
 // included, isn't until it's added.
 const HANDED: Record<QuestionnaireSlug, string> = {
   weddings:
-    "fullName partnerFullName partnerPronouns eventDate stylePreference stylePreferenceOther vibe gettingReady gettingReadyAddress partnerGettingReady partnerGettingReadyAddress firstLook firstLookWith weddingParty detailPhotos mustTakePhotos uniqueElements familyPortraitsPlanned brideParentsNames groomParentsNames brideSiblingsNames groomSiblingsNames grandparentsNames additionalFamilyGroupings familyPortraitNotes venueName venueAddress ceremonyIndoorOutdoor weatherBackup weatherBackupOther ceremonyStartTime ceremonyType expectedCeremonyLength culturalElements ceremonyMoments ceremonyRestrictions receptionVenue guestCount receptionMoments specialDances sunsetPortraits sunsetTime formalExit formalExitDescription additionalReception vendorMeals bookedVendors plannerInfo videographerInfo djInfo floristInfo catererInfo hmuaInfo officiantInfo venueCoordinatorInfo otherVendors photoStartTime gettingReadyTime firstLookTime cocktailHourTime cocktailHourLocation receptionStartTime sendoffTime timelineNotes elopementWitnesses elopementPortraitTime elopementOutfitChange sharingConsent sharingChannels sharingPhotoTypes sharingLimits sharingNotes inspirationFiles",
+    "fullName partnerFullName partnerPronouns eventDate stylePreference stylePreferenceOther vibe gettingReady gettingReadyAddress partnerGettingReady partnerGettingReadyAddress firstLook firstLookWith weddingParty detailPhotos mustTakePhotos uniqueElements familyPortraitsPlanned brideParentsNames groomParentsNames brideSiblingsNames groomSiblingsNames grandparentsNames additionalFamilyGroupings familyPortraitNotes venueName venueAddress ceremonyIndoorOutdoor weatherBackup weatherBackupOther ceremonyStartTime ceremonyType expectedCeremonyLength culturalElements ceremonyMoments ceremonyRestrictions receptionVenue guestCount receptionMoments specialDances sunsetPortraits sunsetTime formalExit formalExitDescription additionalReception vendorMeals bookedVendors plannerInfo videographerInfo djInfo floristInfo catererInfo hmuaInfo officiantInfo venueCoordinatorInfo otherVendors photoStartTime gettingReadyTime firstLookTime cocktailHourTime cocktailHourLocation receptionStartTime sendoffTime timelineNotes elopementWitnesses elopementPortraitTime elopementOutfitChange sharingConsent sharingChannels sharingPhotoTypes sharingLimits sharingNotes inspirationFiles specialEntrance speeches cakeCutting",
   "wedding-films":
     "fullName partnerFullName partnerPronouns eventDate leadRolePreference venueName venueAddress gettingReadyTime ceremonyStartTime receptionEnd ceremonyType expectedCeremonyLength culturalElements audioSetup audioNotes droneAllowed speakers danceOrder specialReceptionElements filmMessage bridalPartyInterview interviewSchedulingPreference musicLove musicAvoid vibe liveStreamPlanned liveStreamHeadcount liveStreamWifiCheck sharingIntent separatePhotographer plannerInfo venueCoordinatorInfo anythingElse",
   "engagements-couples":
@@ -512,7 +602,7 @@ const HANDED: Record<QuestionnaireSlug, string> = {
 test("with every question answered, the copy to hand over holds its own list and nothing else, and his holds the rest", () => {
   const file = JSON.stringify([{ url: "https://example.com/a.png", name: "a.png" }]);
   for (const slug of QUESTIONNAIRE_SLUGS) {
-    const fields = fieldsOf(slug);
+    const fields = [...fieldsOf(slug), ...goneFrom(slug)];
     const answers = Object.fromEntries(fields.map((f) => [f.id, f.type === "file" ? file : `<${f.id}>`]));
     const project = { id: "x", serviceType: slug, questionnaireSnapshot: JSON.stringify(answers) };
     const on = (full: boolean) => {

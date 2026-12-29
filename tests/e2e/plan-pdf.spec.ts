@@ -10,10 +10,10 @@ import { NEVER_PRINTED, wedding as MADE_UP } from "./support/made-up-shoots";
 import { pdfText } from "./support/pdf-text";
 import { PLAN_PDFS, PLAN_PDF_PREFIX, PLAN_PDF_ROUTE, planPdfFor, planPdfKey } from "../../src/lib/plan-pdfs";
 import { siblingForm } from "../../src/lib/questionnaire-bundles";
+import { firstUnanswered } from "../../src/lib/questionnaire-merge";
 import {
   getQuestionnaire,
   isAnswerEmpty,
-  missingRequired,
   parseFiles,
   type Field,
   type Questionnaire,
@@ -71,11 +71,12 @@ const answerFor = (f: Field): string | string[] => {
 };
 
 // Answers every required question the way the form would, one at a time, so a
-// question revealed by an earlier answer is answered too.
-function complete(q: Questionnaire): Record<string, string | string[]> {
-  const answers: Record<string, string | string[]> = {};
+// question revealed by an earlier answer is answered too. `given` are answers to
+// start from.
+function complete(q: Questionnaire, given: Record<string, string> = {}): Record<string, string | string[]> {
+  const answers: Record<string, string | string[]> = { ...given };
   for (let i = 0; i < 500; i++) {
-    const missing = missingRequired(q, answers);
+    const missing = firstUnanswered(q, answers);
     if (!missing) return answers;
     answers[missing.field.id] = answerFor(missing.field);
   }
@@ -108,20 +109,20 @@ test.describe("the answer rules", () => {
     const q = getQuestionnaire("weddings");
     expect(q).toBeTruthy();
     const answers = complete(q!);
-    expect(missingRequired(q!, answers)).toBeNull();
+    expect(firstUnanswered(q!, answers)).toBeNull();
 
     // A required checkbox group with no box ticked.
-    const unticked = missingRequired(q!, { ...answers, firstLook: [] });
+    const unticked = firstUnanswered(q!, { ...answers, firstLook: [] });
     expect(unticked?.field.id).toBe("firstLook");
-    expect(unticked?.section.fields).toContain(unticked?.field);
+    expect(q!.sections.find((s) => s.title === unticked?.section)?.fields).toContain(unticked?.field);
 
     const withoutFirstLook = { ...answers };
     delete withoutFirstLook.firstLook;
-    expect(missingRequired(q!, withoutFirstLook)?.field.id).toBe("firstLook");
+    expect(firstUnanswered(q!, withoutFirstLook)?.field.id).toBe("firstLook");
 
     // Nothing answered names the first required question of the first section.
-    const first = missingRequired(q!, {});
-    expect(first?.section).toBe(q!.sections[0]);
+    const first = firstUnanswered(q!, {});
+    expect(first?.section).toBe(q!.sections[0].title);
     expect(first?.field).toBe(q!.sections[0].fields.find((f) => f.required));
   });
 
@@ -142,9 +143,9 @@ test.describe("the answer rules", () => {
         { title: "Hidden", showIf: { id: "files", equals: "never" }, fields: [{ id: "x", label: "X", type: "text", required: true }] },
       ],
     };
-    expect(missingRequired(q, { files: "[]" })?.field.id).toBe("files");
-    expect(missingRequired(q, {})?.field.id).toBe("files");
-    expect(missingRequired(q, { files: file })).toBeNull();
+    expect(firstUnanswered(q, { files: "[]" })?.field.id).toBe("files");
+    expect(firstUnanswered(q, {})?.field.id).toBe("files");
+    expect(firstUnanswered(q, { files: file })).toBeNull();
   });
 });
 
@@ -161,7 +162,7 @@ test.describe("POST /api/plan-pdf", () => {
     for (const service of Object.keys(PLAN_PDFS)) {
       const res = await request.post(PLAN_PDF_ROUTE, { data: { service, answers: {} } });
       expect(res.status(), service).toBe(400);
-      const first = missingRequired(getQuestionnaire(service)!, {})!.field.label;
+      const first = firstUnanswered(getQuestionnaire(service)!, {})!.field.label;
       expect((await res.json()).error, service).toBe(`Missing required field: ${first}`);
     }
   });
@@ -184,6 +185,27 @@ test.describe("POST /api/plan-pdf", () => {
     expect((await res.json()).error).toBe(
       `A file in ${fieldLabel("weddings", "inspirationFiles")} isn't one of this form's uploads.`,
     );
+  });
+
+  test("an answer under a question's old name prints in its place, and one to a question no longer asked where the plan has a line for it", async ({
+    request,
+  }) => {
+    const words = async (service: string, more: Record<string, string>, leaveOut: string[]) => {
+      const answers = complete(getQuestionnaire(service)!, more);
+      for (const id of leaveOut) delete answers[id];
+      const res = await request.post(PLAN_PDF_ROUTE, {
+        data: { service, answers },
+        headers: { "x-forwarded-for": `10.252.${Math.floor(Math.random() * 250)}.${1 + Math.floor(Math.random() * 250)}` },
+      });
+      expect(res.status(), service).toBe(200);
+      return pdfText(await res.body()).replace(/\s+/g, " ");
+    };
+    const day = await words("weddings", { package: "Silver", moodVibe: "Warm and easy", speeches: "Yes, three" }, ["vibe"]);
+    expect(day).toContain("Mood Warm and easy");
+    expect(day).toContain("Speeches / toasts Yes, three");
+    const films = await words("wedding-films", { gettingReadyStart: "11:05", plannerContact: "Sam Hill, 555-0142" }, ["gettingReadyTime", "plannerInfo"]);
+    expect(films).toContain("Getting ready start 11:05 AM");
+    expect(films).toContain("Planner / coordinator Sam Hill, 555-0142");
   });
 
   test("a filled honeypot gets a silent success, not a PDF", async ({ request }) => {
@@ -393,7 +415,7 @@ test("weddings: on a project that has answers the route draws only what it's sen
   const who = { fullName: p.name, email: p.email, partnerFullName: "Sam Lane" };
   const { answers } = completeQuestionnaire("weddings", p.id, { ...who, weddingParty: "The Millpond cousins" });
   await patchProject(p.id, { ...WHAT_HE_KNOWS, questionnaire_snapshot: JSON.stringify(answers) });
-  const first = missingRequired(getQuestionnaire("weddings")!, who)!.field.label;
+  const first = firstUnanswered(getQuestionnaire("weddings")!, who)!.field.label;
   const link = { service: "weddings", project: p.id, key: formKeyFor(p.id) };
   for (const ctx of [keyless, (await portalPage(p.email)).request]) {
     const res = await ctx.post(PLAN_PDF_ROUTE, { data: { ...link, answers: who } });

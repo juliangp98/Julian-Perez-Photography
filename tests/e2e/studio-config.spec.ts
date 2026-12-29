@@ -221,6 +221,14 @@ test("the one-of-a-kind pages and the fixed groups can't be duplicated, deleted,
   expect(offered("global")).toEqual(["serviceCategory", "journalPost"]);
 });
 
+test("a journal photo's file name isn't kept with it, for the cover and the ones in the post", () => {
+  type Photo = { name?: string; type?: string; options?: { hotspot?: boolean; storeOriginalFilename?: boolean }; of?: Photo[] };
+  const post = (schema?.types as (SchemaTypeDefinition & { fields?: Photo[] })[]).find((t) => t.name === "journalPost");
+  const photos = (post?.fields ?? []).flatMap((f) => [f, ...(f.of ?? [])]).filter((f) => f.type === "image");
+  expect(photos).toHaveLength(2);
+  for (const photo of photos) expect(photo.options).toEqual({ hotspot: true, storeOriginalFilename: false });
+});
+
 // ── Writing warnings ──
 //
 // The site's writing rules as Studio reads them (sanity/schemas/wording.ts).

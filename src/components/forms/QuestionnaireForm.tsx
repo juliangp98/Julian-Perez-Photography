@@ -14,6 +14,7 @@ import {
   changesFrom,
   changesToSend,
   draftStands,
+  offeredDraft,
   planAnswers,
   postedAnswers,
   withBlanks,
@@ -315,12 +316,7 @@ export default function QuestionnaireForm({
         dropKept("local", ...Object.values(keys));
       }
     } else if (draft) {
-      const from = openingAnswers({
-        saved: offeredAnswers(draft.saved, questionnaire),
-        prefilled: draft.prefilled,
-        prefill: given,
-        leaveOut,
-      });
+      const from = openingAnswers({ ...offeredDraft(questionnaire, draft), prefill: given, leaveOut });
       prefilled.current = from.prefilled;
       changedAt.current = draft.at;
       opened = from.answers;

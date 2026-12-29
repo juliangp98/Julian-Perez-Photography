@@ -27,6 +27,7 @@ import {
   type KeptOpen,
 } from "@/lib/questionnaire-merge";
 import {
+  inTodaysWords,
   isAnswerEmpty,
   parseFiles,
   type FieldType,
@@ -111,6 +112,13 @@ export function draftStands(savedAt: string | null | undefined, earlier: { at?: 
   return Number.isNaN(sent) || saved >= sent;
 }
 
+// A saved draft as the form can show it: each choice in the words it has now,
+// the prefilled ones too, so what was typed over one is still told from it, and
+// without a choice the form no longer offers.
+export function offeredDraft(form: Form, { saved, prefilled }: { saved: Answers; prefilled: Answers | null }) {
+  return { saved: offeredAnswers(saved, form), prefilled: prefilled && inTodaysWords(form, prefilled) };
+}
+
 // The prefilled values a form that opened short keeps: the ones it had, and a
 // blank for every other question, since it can't say whether the project has an
 // answer to it. What the visitor typed over a blank then stays theirs on a form
@@ -176,9 +184,10 @@ export function changesFrom(form: Form, { base, given }: OpenedWith, answers: An
 
 // What a signed-in form opens with: the project's answers, read fresh, with
 // each kept change over the one it replaced. A change whose earlier answer is
-// another by now is left out, and the newer one shows; so is a choice the
-// form no longer offers. The detail beside how they found Julian goes with
-// the question it belongs to.
+// another by now is left out, and the newer one shows, and so is one kept from
+// before that answer's choice was reworded, since its parts are places among the
+// old words. So is a choice the form no longer offers. The detail beside how
+// they found Julian goes with the question it belongs to.
 export function withChanges(form: Form, { base, given }: OpenedWith, changes: Changes | null): Answers {
   const answers = { ...given };
   let foundAnew = false;
@@ -212,12 +221,7 @@ export function withDraft(
   draft: { saved: Answers; prefilled: Answers | null },
   { details, leaveOut }: { details: Answers; leaveOut?: readonly string[] },
 ): Answers {
-  const typed = openingAnswers({
-    saved: offeredAnswers(draft.saved, form),
-    prefilled: draft.prefilled,
-    prefill: details,
-    leaveOut,
-  }).answers;
+  const typed = openingAnswers({ ...offeredDraft(form, draft), prefill: details, leaveOut }).answers;
   const kept = keptOpen(form, answers, {});
   const { saved, counted } = mergeAnswers(form, answers, {
     answers: postedAnswers(form, typed, kept),

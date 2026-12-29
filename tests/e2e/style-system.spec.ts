@@ -546,6 +546,7 @@ test("nothing a visitor or a client downloads brings every service's prices or e
     "src/lib/services-data.ts",
     "src/lib/portfolios-data.ts",
     "src/lib/questionnaires.ts",
+    "src/lib/retired-questions.ts",
     "src/lib/bundles.ts",
     "src/lib/price-history.ts",
   ];
@@ -555,7 +556,7 @@ test("nothing a visitor or a client downloads brings every service's prices or e
   // match. Its pages hand over the services' names and the packages', and draw
   // the answers on the server.
   const notHisEither = lists.filter((path) => path !== "src/lib/bundles.ts");
-  for (const path of notHisEither.slice(0, 3)) expect(wayTo("src/app/admin/projects/[id]/page.tsx", [path]), path).toBeDefined();
+  for (const path of notHisEither.slice(0, 4)) expect(wayTo("src/app/admin/projects/[id]/page.tsx", [path]), path).toBeDefined();
   expect(waysTo(his, notHisEither)).toEqual([]);
 });
 

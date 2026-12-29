@@ -6,6 +6,7 @@ import { FRAMES } from "../../src/lib/pdf/sheets";
 import { projectFiles } from "../../src/lib/project-files";
 import { shootAnswers } from "../../src/lib/questionnaire-digest";
 import { getQuestionnaire, QUESTIONNAIRE_SLUGS } from "../../src/lib/questionnaires";
+import { readSections } from "../../src/lib/retired-questions";
 import { NO_FILES, filesLine, planLines, roomLine, type PanelFile } from "../../src/lib/shoot-plan-lines";
 import { chosenFiles, panelFiles, planFiles, type FilesProject, type PlanFile } from "../../src/lib/shoot-plan-files";
 import { fileKey } from "../../src/lib/uploads";
@@ -231,9 +232,9 @@ test("a file listed twice is offered once, no storage leaves the links alone, an
   expect(listOf(true, { project: family, formPackage: "Premium" })).toHaveLength(1);
 });
 
-test("every file question says how what it's sent prints, and the kinds a client picks are the ones Julian can change", () => {
+test("every file question, asked now or once, says how what it's sent prints, and the kinds a client picks are the ones Julian can change", () => {
   for (const slug of QUESTIONNAIRE_SLUGS) {
-    for (const field of getQuestionnaire(slug)!.sections.flatMap((s) => s.fields)) {
+    for (const field of readSections(getQuestionnaire(slug)!).flatMap((s) => s.fields)) {
       if (field.type === "file") expect(["pictures", "pages"], `${slug}.${field.id}: say what it prints as`).toContain(field.prints);
       else expect(field.prints, `${slug}.${field.id}`).toBeUndefined();
     }

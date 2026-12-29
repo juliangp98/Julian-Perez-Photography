@@ -7,7 +7,7 @@ import { z } from "zod";
 import { blobStoreHost } from "./blob";
 import { tooLongAnswer } from "./questionnaire-input";
 import { firstUnanswered, type Answers } from "./questionnaire-merge";
-import { fileAnswerProblem, missingRequired, parseFiles, type Questionnaire } from "./questionnaires";
+import { fileAnswerProblem, parseFiles, type Questionnaire } from "./questionnaires";
 
 // A form link's ?key= (formKey in src/lib/form-key.ts), posted beside its
 // project. Read leniently, as `project` is: an empty or mangled key submits
@@ -84,7 +84,7 @@ export function answersProblem(
   joined?: Answers,
   stored?: Answers,
 ): string | null {
-  const missing = joined ? firstUnanswered(q, joined) : missingRequired(q, answers);
+  const missing = firstUnanswered(q, joined ?? answers);
   if (missing) return `Missing required field: ${missing.field.label}`;
   return postedProblem(q, answers, stored);
 }

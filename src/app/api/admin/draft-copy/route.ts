@@ -1,10 +1,23 @@
 // POST /api/admin/draft-copy: owner-only. Drafts website copy for review in
-// Studio: a journal post from a topic (title, excerpt, body, tags), or a
-// service or portfolio page's tagline, description and intro from its live
-// copy. Never publishes and never reads client data, since all of it goes on
-// the public site. A journal post's body and excerpt carry only the web
-// addresses in Julian's topic. No-ops (`drafted: false`) without a key, or for
-// a page the site doesn't show.
+// Studio: a journal post from a topic (title, excerpt, body, tags), the same
+// started from one of his projects, or a service or portfolio page's tagline,
+// description and intro from its live copy. Never publishes. A journal post's
+// body and excerpt carry only the web addresses in Julian's topic, or in his own
+// lines, and its title and excerpt end on a whole word within what Studio takes.
+// No-ops (`drafted: false`) without a key, or for a page the site doesn't show.
+//
+// Client data is read for a post from a project alone (`project`), or from every
+// session of its booking (`all`), and only what he ticked goes to the AI. The
+// page sends which things are ticked, by session, each with a fingerprint of the
+// words it showed, and of its own only the towns and his few lines. The project is read again here (src/lib/journal-read.ts), with whether
+// a post may be made of it at all: his answer about sharing and theirs, answers
+// waiting for review, the kids, a surprise, the date and the status. Anything
+// that stops it, or that he ticked and reads differently now, is refused (409)
+// before the AI is asked, and one session of several that can't be written about
+// stops them all. A draft that comes is noted in the activity log of every
+// session it used, so a later no can name it, and checked for what shouldn't be posted
+// (src/lib/post-check.ts), which is pointed out and never changed. No report of
+// a failure here carries a word of the project, the provider's own among them.
 
 export const runtime = "nodejs";
 
@@ -12,15 +25,41 @@ import { z } from "zod";
 import * as Sentry from "@sentry/nextjs";
 import { apiError, defineRoute } from "@/lib/api-route";
 import { generateText, aiEnabled, aiModel, extractJsonObject } from "@/lib/ai/ai";
+import { fitted, journalRequest } from "@/lib/ai/journal-post";
 import { AVOID_LINE, NO_EM_DASHES } from "@/lib/ai/ai-voice";
 import { getService, getPortfolio } from "@/lib/content";
+import { noteJournalDraft } from "@/lib/clients";
+import {
+  EXCERPT_MAX,
+  LINES_MAX,
+  MORE_MAX,
+  POST_LINES,
+  POST_REFUSAL,
+  POST_TYPES,
+  REQUEST_MAX,
+  TITLE_MAX,
+  TOWN_MAX,
+  readsOf,
+  stopLine,
+  type Tick,
+} from "@/lib/journal-words";
+import { readPostOffer } from "@/lib/journal-read";
 import { linkParts, neutraliseLinks } from "@/lib/linkify";
+import { plainError } from "@/lib/plain-error";
+import { checkPost } from "@/lib/post-check";
+import { isRecordId } from "@/lib/record-id";
+
+const ROUTE = "admin/draft-copy";
+const FAILED = "Couldn't draft right now. Try again.";
 
 const page = {
   slug: z.string().min(1).max(100),
   mode: z.enum(["tighten", "rewrite", "fresh"]),
   angle: z.string().max(500).optional(),
 };
+
+const ticks = (max: number) =>
+  z.array(z.object({ key: z.string().min(1).max(160), print: z.string().min(1).max(40) })).max(max).default([]);
 
 const schema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("service"), ...page }),
@@ -29,6 +68,25 @@ const schema = z.discriminatedUnion("kind", [
     kind: z.literal("journal"),
     topic: z.string().trim().min(1).max(2000),
     postType: z.string().trim().max(80).optional(),
+  }),
+  z.object({
+    kind: z.literal("project"),
+    project: z.string().refine(isRecordId),
+    postType: z.enum(POST_TYPES).optional(),
+    // About its whole booking, not that session alone.
+    all: z.boolean().default(false),
+    sessions: z
+      .array(
+        z.object({
+          id: z.string().refine(isRecordId),
+          facts: ticks(40),
+          more: ticks(500),
+          town: z.string().trim().max(TOWN_MAX).optional(),
+        }),
+      )
+      .min(1)
+      .max(40),
+    lines: z.string().trim().max(LINES_MAX).optional(),
   }),
 ]);
 
@@ -90,22 +148,128 @@ const JOURNAL_PROMPT = [
 
 // A draft the model returned that doesn't read as the JSON asked for.
 function unreadable(kind: string) {
-  Sentry.captureException(new Error(`${kind === "journal" ? "Journal" : "Copy"} draft JSON failed validation`), {
-    tags: { route: "admin/draft-copy", stage: "parse", kind, model: aiModel() },
+  const what = kind === "journal" || kind === "project" ? "Journal" : "Copy";
+  Sentry.captureException(new Error(`${what} draft JSON failed validation`), {
+    tags: { route: ROUTE, stage: "parse", kind, model: aiModel() },
     level: "warning",
   });
   return apiError(502, "Couldn't read the draft. Try again.");
 }
 
+// The journal post in a reply, with its title and excerpt as long as Studio
+// takes and only the web addresses in `from` (what Julian typed) kept in its
+// words: any other is invented, and becomes "[link]" for him to fill in. Null
+// for a reply that isn't one.
+function postIn(raw: string, from: string) {
+  const valid = postSchema.safeParse(extractJsonObject(raw));
+  if (!valid.success || !valid.data.title.trim() || !valid.data.body.trim()) return null;
+  const given = linkParts(from).flatMap((p) => (p.href ? [p.href] : []));
+  const { title, excerpt, body, tags } = valid.data;
+  return {
+    title: fitted(title, TITLE_MAX),
+    excerpt: fitted(neutraliseLinks(excerpt, given), EXCERPT_MAX),
+    body: neutraliseLinks(body, given),
+    tags,
+  };
+}
+
+// What he ticked, from what the project offers now, or null when one isn't there
+// any more or reads differently than when he ticked it.
+function picked<T extends Tick>(offered: readonly T[], ticked: readonly Tick[]): T[] | null {
+  const prints = new Map(ticked.map((t) => [t.key, t.print]));
+  const found = offered.filter((o) => prints.get(o.key) === o.print);
+  return found.length === prints.size ? found : null;
+}
+
+type FromProject = Extract<z.infer<typeof schema>, { kind: "project" }>;
+
+// A post from one project or a whole booking: checked, asked for, noted on each
+// session and looked over.
+async function draftFromProject(data: FromProject): Promise<Response | Record<string, unknown>> {
+  const report = (error: Error, stage: string, level?: "warning") =>
+    Sentry.captureException(error, { tags: { route: ROUTE, stage, kind: data.kind, model: aiModel() }, ...(level ? { level } : {}) });
+  let offer;
+  try {
+    offer = await readPostOffer(data.project, ROUTE, { all: data.all });
+  } catch (err) {
+    report(plainError("Reading a project for a journal post failed", err), "project-facts");
+    return apiError(503, POST_REFUSAL.unread);
+  }
+  if (!offer) return apiError(404, POST_LINES.gone);
+  const { start, insides } = offer;
+  const [stop] = start.stops;
+  if (!start.ready) return apiError(409, stop ? stopLine(stop) : POST_REFUSAL.changed);
+
+  // The sessions he saw, no more and no fewer: one may have joined the booking
+  // since, or left it.
+  const asked = new Map(data.sessions.map((s) => [s.id, s]));
+  if (asked.size !== start.sessions.length || data.sessions.length !== asked.size) return apiError(409, POST_REFUSAL.changed);
+  const sessions = [];
+  for (const [i, shown] of start.sessions.entries()) {
+    const ticked = asked.get(shown.id);
+    const facts = ticked && picked(shown.facts, ticked.facts);
+    const more = ticked && picked(shown.more.flatMap((g) => g.items), ticked.more);
+    if (!facts || !more) return apiError(409, POST_REFUSAL.changed);
+    sessions.push({ facts, more, town: ticked.town, inside: insides[i] });
+  }
+  const lines = data.lines ?? "";
+  const more = sessions.flatMap((s) => s.more);
+  if (!lines && !more.some((w) => w.says)) return apiError(422, POST_REFUSAL.needsLines);
+  const request = journalRequest({ sessions, lines, postType: data.postType });
+  if (readsOf(more, lines, sessions.length) > MORE_MAX || request.system.length + request.prompt.length > REQUEST_MAX) {
+    return apiError(422, POST_REFUSAL.tooMuch);
+  }
+
+  let raw: string | null;
+  try {
+    raw = await generateText({ ...request, maxTokens: 2000, temperature: 0.6, roomToReason: true });
+  } catch (err) {
+    // A provider's error can hold what it was sent.
+    report(plainError("Asking for a journal post failed", err), "ask");
+    return apiError(502, FAILED);
+  }
+  if (!raw) return { ok: true, drafted: false };
+  const post = postIn(raw, lines);
+  if (!post) return unreadable(data.kind);
+
+  const notes = await Promise.allSettled(start.sessions.map((s) => noteJournalDraft(s.id, post.title)));
+  for (const note of notes) {
+    if (note.status === "rejected") report(plainError("Noting a journal draft on its project failed", note.reason), "note", "warning");
+  }
+  const facts = sessions.flatMap((s) => s.facts);
+  // The words of the names, places and vendors he ticked to use, and the towns.
+  const using = [
+    ...facts.filter((f) => /^(?:name|place):/.test(f.key)).map((f) => f.value),
+    ...more.filter((w) => w.key.startsWith("vendor:")).map((w) => w.text),
+    ...sessions.flatMap((s) => s.town ?? []),
+  ];
+  // A call's question may name someone as its answer may.
+  const said = more.filter((w) => !w.key.startsWith("vendor:")).flatMap((w) => (w.key.startsWith("call:") ? [w.label, w.text] : [w.text]));
+  const told = sessions.filter((s) => s.more.some((w) => w.key === "day:date")).map((s) => s.inside.day);
+  const named = new Set(facts.filter((f) => f.key.startsWith("name:")).map((f) => f.value));
+  const flags = checkPost(post, {
+    names: insides.flatMap((s) => [...s.names, ...s.others]).filter((name) => !named.has(name)),
+    words: said,
+    using,
+    addresses: insides.flatMap((s) => s.addresses),
+    // Never the day of one he ticked, which another session may share.
+    days: sessions.map((s) => s.inside.day).filter((day) => !told.includes(day)),
+    kids: (["out", "shown", "none"] as const).find((rule) => insides.some((s) => s.kids === rule)) ?? "out",
+    theirs: more.filter((w) => /^(?:answer|inquiry|message)/.test(w.key)).map((w) => w.text),
+  });
+  return { ok: true, drafted: true, post, flags, noted: notes.every((n) => n.status === "fulfilled" && n.value) };
+}
+
 export const POST = defineRoute({
-  route: "admin/draft-copy",
+  route: ROUTE,
   auth: "admin",
   schema,
   rateLimit: { max: 20, windowMs: 60_000 },
-  failure: { status: 502, error: "Couldn't draft right now. Try again." },
+  failure: { status: 502, error: FAILED },
   tags: (data) => ({ model: aiModel(), kind: data.kind }),
   run: async (data) => {
     if (!aiEnabled()) return { ok: true, drafted: false };
+    if (data.kind === "project") return draftFromProject(data);
 
     if (data.kind === "journal") {
       const raw = await generateText({
@@ -123,17 +287,8 @@ export const POST = defineRoute({
         temperature: 0.7,
       });
       if (!raw) return { ok: true, drafted: false };
-      const valid = postSchema.safeParse(extractJsonObject(raw));
-      if (!valid.success || !valid.data.title.trim() || !valid.data.body.trim()) return unreadable(data.kind);
-      // The body and excerpt keep only the web addresses Julian put in his
-      // topic. Any other is invented and becomes "[link]" for him to fill in.
-      const given = linkParts(data.topic).flatMap((p) => (p.href ? [p.href] : []));
-      const post = valid.data;
-      return {
-        ok: true,
-        drafted: true,
-        post: { ...post, excerpt: neutraliseLinks(post.excerpt, given), body: neutraliseLinks(post.body, given) },
-      };
+      const post = postIn(raw, data.topic);
+      return post ? { ok: true, drafted: true, post } : unreadable(data.kind);
     }
 
     // Resolve the live copy server-side (pages the site shows only).

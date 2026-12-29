@@ -9,6 +9,8 @@
 
 import { Document, Page } from "@react-pdf/renderer";
 import { formatClock } from "@/lib/field-format";
+import { getQuestionnaire } from "@/lib/questionnaires";
+import { readSections } from "@/lib/retired-questions";
 import {
   a,
   aList,
@@ -26,14 +28,13 @@ import {
 } from "./parts";
 import { Text } from "./text";
 
-const AUDIO_OPTIONS = [
-  "Officiant available for a lapel mic",
-  "Groom / partner available for a lapel mic",
-  "DJ provides a board feed for reception speeches",
-  "Live band performing (will need a separate mic plan)",
-  "Acoustic ceremony only (no amplification)",
-  "Outdoor ceremony (wind / ambient noise considerations)",
-];
+// The boxes under "Audio setup" are the form's own choices, so one that's
+// reworded there still finds its tick.
+const audioChoices = () => {
+  const form = getQuestionnaire("wedding-films");
+  const asked = form && readSections(form).flatMap((s) => s.fields).find((f) => f.id === "audioSetup");
+  return asked?.options ?? [];
+};
 
 export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
   const coupleName = coupleNames(answers);
@@ -111,7 +112,7 @@ export function WeddingFilmsPlan({ answers }: { answers: Answers }) {
         </Section>
 
         <Section title="Audio setup">
-          {AUDIO_OPTIONS.map((opt) => (
+          {audioChoices().map((opt) => (
             <CheckItem key={opt} label={opt} checked={audioFlags.includes(opt)} />
           ))}
           <Paragraph

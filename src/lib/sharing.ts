@@ -7,7 +7,10 @@
 //
 // Only he sees it. It's read with one project's full read alone
 // (detailSelect in src/lib/clients.ts), and never goes to the portal, a second
-// photographer or an AI prompt. This file loads nothing, so the form can use it.
+// photographer or an AI prompt. This file loads nothing but words, so the form
+// can use it.
+
+import type { DraftMade } from "./journal-words";
 
 export const SHARING_ANSWERS = [
   { value: "yes", label: "Yes" },
@@ -87,9 +90,14 @@ export type SharingView = {
   // Where answers waiting for review say something about sharing: "" for this
   // project, and each of the others by name.
   held: string[];
+  // Whether any of those is a no or a limit.
+  heldNo: boolean;
   // Whether a no or a limit of theirs is there to check with them, and whether
   // he has.
   check: "none" | "waiting" | "checked";
+  // The journal posts drafted from this project, and from the others a no here
+  // bears on, for what to take down (TAKE_DOWN in src/lib/journal-words.ts).
+  drafts: DraftMade[];
 };
 
 export const SHARING_REFUSAL = {

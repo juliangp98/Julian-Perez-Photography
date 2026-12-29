@@ -137,15 +137,17 @@ test("an answer the form promises not to share never reaches a second photograph
   expect(promised).toBeGreaterThan(0);
 });
 
-test("an answer no form lists has words of its own: the detail beside how they found Julian, and a question no longer asked", () => {
+test("an answer the form doesn't ask has words of its own: the detail beside how they found Julian, and a question no longer asked", () => {
   const celebration = getQuestionnaire("family-celebrations")!;
   expect(celebration.sections.flatMap((s) => s.fields.map((f) => f.id))).not.toContain("secondShooter");
 
   const snapshot = JSON.stringify({ referral: "venue", referralOther: "Stone Barn", secondShooter: "Yes", madeUp: "kept" });
-  const other = buildAnswerGroups("family-celebrations", snapshot)!.find((g) => g.section === "Other");
-  expect(other?.items).toEqual([
-    { label: "More on how you found me", value: "Stone Barn" },
+  const groups = buildAnswerGroups("family-celebrations", snapshot)!;
+  expect(groups.find((g) => g.section === "Coverage")?.items).toEqual([
     { label: "Adding the second-shooter add-on for broader coverage of a large group?", value: "Yes" },
+  ]);
+  expect(groups.find((g) => g.section === "Other")?.items).toEqual([
+    { label: "More on how you found me", value: "Stone Barn" },
     { label: "madeUp", value: "kept" },
   ]);
   const digest = buildAnswerDigest("family-celebrations", snapshot)!;

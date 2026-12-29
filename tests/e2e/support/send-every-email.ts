@@ -414,12 +414,13 @@ async function main() {
     return post(inquire, "inquire", inquiry).finally(() => (storeDown = false));
   });
 
-  const { getQuestionnaire, missingRequired } = await import("../../../src/lib/questionnaires");
+  const { getQuestionnaire } = await import("../../../src/lib/questionnaires");
+  const { firstUnanswered } = await import("../../../src/lib/questionnaire-merge");
   // A questionnaire answered with its first options and these answers.
   const answered = (slug: string, given: Record<string, string | string[]>) => {
     const answers = { ...given };
     for (;;) {
-      const missing = missingRequired(getQuestionnaire(slug)!, answers);
+      const missing = firstUnanswered(getQuestionnaire(slug)!, answers);
       if (!missing) return answers;
       const { id, type, options } = missing.field;
       const first = options?.[0] ?? "Made up";

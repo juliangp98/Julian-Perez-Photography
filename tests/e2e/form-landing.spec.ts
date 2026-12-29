@@ -2122,6 +2122,16 @@ test.describe("answers held beside a project's own", () => {
     const taken = await claimed(added, { ...who, gettingReadyAddress: "9 Hidden Lane", inspirationFiles: photos });
     expect(JSON.parse(String(taken.rows[0].questionnaire_pending))).toEqual({ ...who, inspirationFiles: photos });
 
+    // The same for a question the form no longer asks, whose answers a page
+    // opened before it went still sends, ticked boxes as well as files. Words
+    // they gave it again settle it.
+    const gone = { goneFiles: photos, goneBoxes: ["Held"], goneWords: "Held" };
+    const late = await claimed(
+      { ...WEDDING, goneFiles: files("new.jpg"), goneBoxes: ["New"], goneWords: "Newer" },
+      { ...who, ...gone },
+    );
+    expect(JSON.parse(String(late.rows[0].questionnaire_pending))).toEqual({ ...who, ...without(gone, "goneWords") });
+
     // Nothing left: nothing goes back, and its plan PDF is the caller's.
     const none = await claimed(theirs, { ...who, venueName: "Oak Barn" });
     expect(none.answers).toEqual([{ ...stale, pdf: plan(8).url }]);

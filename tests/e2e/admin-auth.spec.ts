@@ -169,6 +169,11 @@ test("admin: sign-in returns only to a studio page, keeping only that page's own
     // Content keeps its tab and guide service, in that order.
     ["/admin/content?service=weddings&tab=emails", "/admin/content?tab=emails&service=weddings"],
     ["/admin/content?tab=bogus&service=Not%20A%20Slug", "/admin/content"],
+    // And the project a journal post starts from, by an id alone.
+    [`/admin/content?tab=copy&project=${id}`, `/admin/content?tab=copy&project=${id}`],
+    ["/admin/content?tab=copy&project=not-an-id", "/admin/content?tab=copy"],
+    [`/admin/content?tab=copy&project=${id}&sessions=all`, `/admin/content?tab=copy&project=${id}&sessions=all`],
+    [`/admin/content?tab=copy&project=${id}&sessions=two`, `/admin/content?tab=copy&project=${id}`],
   ];
   for (const [given, expected] of kept) expect(adminReturnPath(given), given).toBe(expected);
 

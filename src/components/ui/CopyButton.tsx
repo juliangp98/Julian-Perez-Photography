@@ -8,6 +8,7 @@ import Button from "./Button";
 // writing both ways at once, so a paste into a rich editor (Gmail, Studio)
 // keeps its formatting and named links and a plain box gets `text`. A browser
 // without ClipboardItem, or one that refuses the pair, gets `text` alone.
+// `onCopied` hears of a copy that worked.
 // `what` names the thing copied for screen readers ("Copy Title"), so a page
 // of Copy buttons doesn't read as the same button over and over.
 
@@ -43,16 +44,19 @@ export default function CopyButton({
   html,
   label = "Copy",
   what,
+  onCopied,
 }: {
   text: string;
   html?: string;
   label?: string;
   what?: string;
+  onCopied?: () => void;
 }) {
   const [shown, setShown] = useState<Shown>("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   async function copy() {
     const copied = await copyToClipboard(text, html);
+    if (copied) onCopied?.();
     clearTimeout(timer.current);
     setShown(copied ? "copied" : "failed");
     timer.current = setTimeout(() => setShown("idle"), 1500);
