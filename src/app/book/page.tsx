@@ -44,7 +44,7 @@ export default async function BookPage() {
         <PlaceRows
           label="Calls to book"
           places={callPlaces(settings)}
-          className="rounded-lg border border-border bg-white px-6 py-2 lg:px-10 lg:py-4"
+          className="rounded-lg border border-border bg-white px-6 enlarged:px-4 py-2 lg:px-10 lg:py-4"
         />
       </div>
 

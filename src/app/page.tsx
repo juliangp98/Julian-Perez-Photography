@@ -55,11 +55,11 @@ export default async function HomePage() {
           position, and words without one would be painted under it. */}
       <FadeUp className={`${pageBox} relative not-print:peer-data-home-photo:pt-0`}>
         <section className="flex flex-wrap items-end gap-x-20 gap-y-4 sm:gap-y-8">
-          <h1 className="flex-[1_1_35rem] font-serif text-[38px] leading-[1.12] text-balance wrap-break-word sm:text-[64px] sm:leading-[1.08]">
+          <h1 className="flex-[1_1_35rem] font-serif title-38 leading-[1.12] text-balance wrap-break-word sm:title-64 sm:leading-[1.08]">
             {settings.tagline}
           </h1>
           <div className="max-w-[30rem] flex-[1_1_23.75rem]">
-            <p className="text-[17px] text-foreground/80 sm:text-lg">
+            <p className="text-[1.0625rem] text-foreground/80 sm:text-lg">
               Wedding, engagement, graduation, portrait, and event photography
               across the DMV. I build each shoot around who you are, not a shot list.
             </p>

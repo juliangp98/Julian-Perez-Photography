@@ -57,7 +57,7 @@ export default function BookingPaperwork({
                   </Facts>
                 </Panel>
               )}
-              {paymentLine && <p className={`text-[15px] text-muted ${terms ? "mt-3" : ""}`.trim()}>{paymentLine}</p>}
+              {paymentLine && <p className={`text-[0.9375rem] text-muted ${terms ? "mt-3" : ""}`.trim()}>{paymentLine}</p>}
             </div>
           )}
           {(rows || perSession) && (
@@ -71,7 +71,7 @@ export default function BookingPaperwork({
                 </FileRows>
               )}
               {perSession && (
-                <p className={`text-[15px] text-muted ${rows ? "mt-3" : ""}`.trim()}>
+                <p className={`text-[0.9375rem] text-muted ${rows ? "mt-3" : ""}`.trim()}>
                   Each session is invoiced on its own, in its section below.
                 </p>
               )}

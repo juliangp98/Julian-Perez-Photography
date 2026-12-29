@@ -83,7 +83,7 @@ export default async function CallTab({
             <Fact label="Found you">{record.referral && formatReferral(record.referral, undefined)}</Fact>
           </Facts>
           {(contact || date.state === "free" || date.theirs.length > 0) && (
-            <div className="mt-4.5 space-y-1 border-t border-border pt-4 text-[15px] text-muted wrap-anywhere">
+            <div className="mt-4.5 space-y-1 border-t border-border pt-4 text-[0.9375rem] text-muted wrap-anywhere">
               {contact && <p>{contact}</p>}
               {date.state === "free" && <p>Nothing else is booked or held on this date.</p>}
               {date.theirs.length > 0 && <p>Also theirs on this date: {date.theirs.map((p) => p.name).join("; ")}.</p>}

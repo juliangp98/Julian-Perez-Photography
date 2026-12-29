@@ -85,7 +85,7 @@ export default function VoiceExamples({ learning, groups }: { learning: boolean;
       <h2 id="voice-heading" tabIndex={-1} className={partTitle}>
         What drafts learn from
       </h2>
-      <p className="mt-1 text-[15px] text-muted">
+      <p className="mt-1 text-[0.9375rem] text-muted">
         {on
           ? "Each draft reads up to three of your emails, closest in kind first, to sound like you. It sees them as they are here, with the names, dates and prices taken out."
           : "Drafts aren't using your emails. Turn this on and each one reads up to three of them, as they are here, to sound like you."}

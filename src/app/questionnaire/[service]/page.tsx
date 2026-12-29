@@ -99,7 +99,7 @@ export default async function QuestionnairePage({
           {svc && (
             <Label tone="gold">{svc.title}</Label>
           )}
-          <h1 className="mt-3 font-serif text-4xl">{q.title}</h1>
+          <h1 className="mt-3 font-serif title-36 leading-[calc(2.5/2.25)]">{q.title}</h1>
           <p className="mt-5 text-muted">{q.intro}</p>
         </div>
 

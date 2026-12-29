@@ -199,7 +199,7 @@ export default function ConciergeChat({ variant }: { variant: "panel" | "docked"
         />
         <div className="flex items-end gap-2.5">
           <div className="min-w-0 flex-1">
-            <label htmlFor={`cc-input-${variant}`} className="mb-1 block text-[15px] font-medium tight:sr-only">
+            <label htmlFor={`cc-input-${variant}`} className="mb-1 block text-[0.9375rem] font-medium tight:sr-only">
               Your question
             </label>
             {/* An iPhone zooms the page in on a box whose text is under 16px, so
@@ -217,7 +217,7 @@ export default function ConciergeChat({ variant }: { variant: "panel" | "docked"
               }}
               rows={2}
               maxLength={QUESTION_MAX}
-              className="block w-full resize-none rounded-md border border-field bg-white px-3 py-2 text-base leading-snug transition focus:border-foreground focus:outline-none sm:pointer-fine:text-[15px] tight:h-11"
+              className="block w-full resize-none rounded-md border border-field bg-white px-3 py-2 text-base leading-snug transition focus:border-foreground focus:outline-none sm:pointer-fine:text-[0.9375rem] tight:h-11"
             />
           </div>
           {!docked && send}

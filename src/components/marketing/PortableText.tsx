@@ -58,7 +58,7 @@ function InlineImage({ value }: PortableTextTypeComponentProps<InlineImageValue>
         blurDataURL={asset.metadata?.lqip}
         className="w-full h-auto rounded-md"
       />
-      {caption && <figcaption className="mt-3 text-[15px] text-muted">{caption}</figcaption>}
+      {caption && <figcaption className="mt-3 text-[0.9375rem] text-muted">{caption}</figcaption>}
     </figure>
   );
 }
@@ -108,10 +108,10 @@ const components: PortableTextComponents = {
   block: {
     // Body copy (h1 reserved for page title — never render h1 inside post body).
     h2: ({ children }) => (
-      <h2 className="font-serif text-[28px] leading-tight sm:text-[34px] mt-10 mb-4">{children}</h2>
+      <h2 className="font-serif title-28 leading-tight sm:title-34 mt-10 mb-4">{children}</h2>
     ),
     h3: ({ children }) => (
-      <h3 className="font-serif text-2xl leading-tight mt-8 mb-3">{children}</h3>
+      <h3 className="font-serif title-24 leading-tight mt-8 mb-3">{children}</h3>
     ),
     blockquote: ({ children }) => (
       <blockquote className="my-8 pl-5 border-l-2 border-accent italic text-muted">

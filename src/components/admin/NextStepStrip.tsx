@@ -23,7 +23,7 @@ export default function NextStepStrip({ projectId, step }: { projectId: string; 
       <Panel tone="next" size="roomy" className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3">
         <div className="min-w-0 flex-[1_1_16rem] sm:flex-[1_1_26rem]">
           <Label>Next step</Label>
-          <h2 className="mt-1 font-serif text-2xl leading-tight text-balance wrap-break-word sm:text-[27px]">{step.title}</h2>
+          <h2 className="mt-1 font-serif title-24 leading-tight text-balance wrap-break-word sm:title-27">{step.title}</h2>
           {step.detail && <p className="mt-1.5 text-pretty text-muted wrap-anywhere">{step.detail}</p>}
         </div>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 empty:hidden">

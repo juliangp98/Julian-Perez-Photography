@@ -63,7 +63,7 @@ export default function ThreadRow({
               </span>
             </span>
             {(preview || hasFiles) && (
-              <span className="mt-1 flex min-w-0 items-center gap-2 text-[15px] text-muted group-open/row:hidden">
+              <span className="mt-1 flex min-w-0 items-center gap-2 text-[0.9375rem] text-muted group-open/row:hidden">
                 <span className="min-w-0 truncate">{preview}</span>
                 {hasFiles && (
                   <svg

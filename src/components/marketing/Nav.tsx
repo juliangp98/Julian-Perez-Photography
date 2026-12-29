@@ -12,6 +12,7 @@ import MenuButton from "@/components/marketing/nav/MenuButton";
 import { MegaMenu, MenuList, MenuWord, type ListEvent, type OpenBy } from "@/components/marketing/nav/menus";
 import PhoneMenu from "@/components/marketing/nav/PhoneMenu";
 import Button from "@/components/ui/Button";
+import { siteNameLook } from "@/components/ui/tab-look";
 import type { MenuGroup } from "@/lib/types";
 
 // Sticky site header: words with two lists on a computer, a menu that fills the
@@ -90,11 +91,11 @@ export default function Nav({
         <div aria-hidden className="menu-glass" />
         <div aria-hidden className="menu-glass" />
         <div aria-hidden className="menu-glass" />
-        <div className="relative max-w-7xl mx-auto px-6 lg:px-10 min-h-[calc(var(--menu)-1px)] flex items-center justify-between gap-1 lg:gap-8">
+        <div className="relative max-w-7xl mx-auto px-6 enlarged:px-3 lg:px-10 min-h-[calc(var(--menu)-1px)] flex items-center justify-between gap-1 lg:gap-8">
           {/* From 20rem, where the glass begins (globals.css), it keeps to one line
               and a long one is cut short: a second would lie too low to read. The
               small gap leaves today's name room there where letters run wider. */}
-          <Link ref={name} href="/" className="font-serif text-xl tracking-tight min-[20rem]:truncate">
+          <Link ref={name} href="/" className={siteNameLook}>
             {siteName}
           </Link>
 

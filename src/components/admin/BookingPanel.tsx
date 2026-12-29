@@ -463,7 +463,7 @@ export default function BookingPanel({
                     </Button>
                   </div>
                   {s.includedIn && s.includedGone && (
-                    <p className="mt-1 text-[15px] text-danger">
+                    <p className="mt-1 text-[0.9375rem] text-danger">
                       No session in {booking.label} has {s.includedIn} now.
                     </p>
                   )}

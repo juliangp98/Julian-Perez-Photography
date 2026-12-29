@@ -201,7 +201,7 @@ export default function AdminPeople({
   }
 
   const partnerLine = <FormStatus state={atPartner ? state : "idle"} error={line} />;
-  const seenLine = surpriseSeen && <p className="text-[15px] text-danger">{SURPRISE_SEEN}</p>;
+  const seenLine = surpriseSeen && <p className="text-[0.9375rem] text-danger">{SURPRISE_SEEN}</p>;
 
   return (
     <div className="space-y-6">
@@ -222,7 +222,7 @@ export default function AdminPeople({
               placeholder="name@example.com"
               autoComplete="off"
             />
-            {partnerError === SURPRISE_REFUSAL && <p className="text-[15px] text-muted">{SURPRISE_OVER}</p>}
+            {partnerError === SURPRISE_REFUSAL && <p className="text-[0.9375rem] text-muted">{SURPRISE_OVER}</p>}
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               <Button
                 variant="main"
@@ -255,10 +255,10 @@ export default function AdminPeople({
             <p className={labelClass}>Partner</p>
             <div className="wrap-anywhere">
               {partnerName?.trim() && <p>{partnerName}</p>}
-              <p className={partnerName?.trim() ? "text-[15px] text-muted" : ""}>{partnerEmail}</p>
+              <p className={partnerName?.trim() ? "text-[0.9375rem] text-muted" : ""}>{partnerEmail}</p>
             </div>
             {(surprise || surpriseSeen) && (
-              <div className="mt-2 space-y-1 text-[15px] text-muted">
+              <div className="mt-2 space-y-1 text-[0.9375rem] text-muted">
                 {seenLine || <p>{PARTNER_LEFT_OUT}</p>}
                 <p>{SURPRISE_OVER}</p>
               </div>

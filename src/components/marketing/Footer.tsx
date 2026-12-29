@@ -21,10 +21,10 @@ export default function Footer({ settings, journal }: { settings: SiteSettings; 
   const year = studioToday().slice(0, 4);
   // The page above ends with space of its own (pageEnds in page-spacing.ts).
   return (
-    <footer className="border-t border-border text-[15px] text-muted sm:mt-4">
-      <div className="max-w-7xl mx-auto px-6 lg:px-10 py-10 sm:py-14 grid grid-cols-2 gap-8 md:grid-cols-4">
+    <footer className="border-t border-border text-[0.9375rem] text-muted sm:mt-4">
+      <div className="max-w-7xl mx-auto px-6 enlarged:px-3 lg:px-10 py-10 sm:py-14 grid grid-cols-2 gap-8 md:grid-cols-4">
         <div className="col-span-full min-w-0 md:col-span-2">
-          <div className="font-serif text-[22px] text-foreground">{settings.siteName}</div>
+          <div className="font-serif text-[1.375rem] text-foreground">{settings.siteName}</div>
           <p className="mt-2">{settings.coverageArea}</p>
           <p className="mt-1">
             <a
@@ -66,7 +66,7 @@ export default function Footer({ settings, journal }: { settings: SiteSettings; 
         ))}
       </div>
       <div className="border-t border-border">
-        <div className="max-w-7xl mx-auto px-6 lg:px-10 py-6 text-sm flex flex-col md:flex-row gap-3 justify-between">
+        <div className="max-w-7xl mx-auto px-6 enlarged:px-3 lg:px-10 py-6 text-sm flex flex-col md:flex-row gap-3 justify-between">
           <div>
             © {year} {settings.siteName}. All rights reserved.
           </div>

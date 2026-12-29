@@ -12,7 +12,7 @@ const TONES = {
   danger: "border-danger/40",
 };
 
-const SIZES = { md: "p-5", roomy: "p-5 sm:px-7 sm:py-6", lg: "p-8" };
+const SIZES = { md: "p-5 enlarged:p-4", roomy: "p-5 enlarged:p-4 sm:px-7 sm:py-6", lg: "p-8 enlarged:p-4" };
 
 export default function Panel({
   tone = "default",

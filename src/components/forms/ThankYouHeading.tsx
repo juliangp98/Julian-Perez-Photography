@@ -14,7 +14,7 @@ export default function ThankYouHeading() {
   }, []);
 
   return (
-    <h2 ref={ref} tabIndex={-1} className="lands font-serif text-3xl focus:outline-none">
+    <h2 ref={ref} tabIndex={-1} className="lands font-serif title-30 leading-[1.2] focus:outline-none">
       Thank you.
     </h2>
   );

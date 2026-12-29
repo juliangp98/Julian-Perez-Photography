@@ -32,9 +32,9 @@ export default function Fold({
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-baseline justify-between gap-x-5">
             <span className="min-w-0 font-serif text-xl leading-snug wrap-break-word">{title}</span>
-            {note && <span className="text-[15px] text-muted">{note}</span>}
+            {note && <span className="text-[0.9375rem] text-muted">{note}</span>}
           </span>
-          {under && <span className="mt-0.5 block text-[15px] text-muted">{under}</span>}
+          {under && <span className="mt-0.5 block text-[0.9375rem] text-muted">{under}</span>}
         </span>
         <span
           aria-hidden

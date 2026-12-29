@@ -15,7 +15,7 @@ export default function UnderName({
   const shown = parts.filter(Boolean);
   if (!shown.length) return null;
   return (
-    <p className={`flex flex-wrap gap-x-7 gap-y-0.5 ${strong ? "" : "text-muted"} sm:text-[17px] ${className}`}>
+    <p className={`flex flex-wrap gap-x-7 gap-y-0.5 ${strong ? "" : "text-muted"} sm:text-[1.0625rem] ${className}`}>
       {shown.map((part, i) => (
         <span key={i} className="min-w-0 wrap-anywhere">
           {part}

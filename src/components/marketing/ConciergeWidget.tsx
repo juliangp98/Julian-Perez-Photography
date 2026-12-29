@@ -88,14 +88,14 @@ export default function ConciergeWidget({ assistant }: { assistant: boolean }) {
           }}
           className="fade-in fixed z-20 inset-x-(--chat-gap) bottom-(--chat-gap) flex h-(--chat-panel) max-h-(--chat-cap) flex-col overflow-hidden rounded-[14px] border border-rule bg-white shadow-[0_12px_40px] shadow-dark/20 [container-type:size] outline-none sm:left-auto sm:h-140 sm:w-98 data-above:z-50 data-above:top-[calc(var(--seen-end)-var(--chat-gap))] data-above:bottom-auto data-above:max-h-[min(var(--chat-cap),calc(var(--seen-tall)-2*var(--chat-gap)))] data-above:-translate-y-full"
         >
-          <div className="flex min-h-13 shrink-0 items-center justify-between gap-4 border-b border-border px-4 sm:min-h-14.5 sm:px-5 tight:min-h-11 [@container(height<7rem)]:hidden">
-            <h2 ref={title} id="chat-title" tabIndex={-1} className="font-serif text-[21px] leading-tight sm:text-[22px]">
+          <div className="flex min-h-13 shrink-0 items-center justify-between gap-4 enlarged:gap-2 border-b border-border px-4 enlarged:px-3 sm:min-h-14.5 sm:px-5 tight:min-h-11 [@container(height<7rem)]:hidden">
+            <h2 ref={title} id="chat-title" tabIndex={-1} className="min-w-0 font-serif text-[1.3125rem] leading-tight enlarged:text-base sm:text-[1.375rem]">
               Ask a question
             </h2>
             <button
               type="button"
               onClick={minimize}
-              className="inline-flex min-h-11 cursor-pointer items-center text-[15px] font-medium"
+              className="inline-flex min-h-11 shrink-0 cursor-pointer items-center text-[0.9375rem] font-medium"
             >
               Minimize
             </button>

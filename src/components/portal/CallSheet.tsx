@@ -24,7 +24,7 @@ function DayOfContact({ email, phone }: { email: string; phone?: PhoneLink }) {
   if (!phone) return write;
   return (
     <>
-      <a href={phone.href} className={`${link} inline-flex min-h-12 items-center text-[26px] font-medium whitespace-nowrap`}>
+      <a href={phone.href} className={`${link} inline-flex min-h-12 items-center title-26 font-medium`}>
         {phone.text}
       </a>
       <span className="block">{write}</span>

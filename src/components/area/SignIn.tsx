@@ -19,11 +19,11 @@ export default async function SignIn({
 }) {
   const { contactEmail } = await getSiteSettings();
   return (
-    <section className="mx-auto w-full max-w-132 px-6 pt-10 pb-18 sm:pt-20 sm:pb-40">
+    <section className="mx-auto w-full max-w-132 px-6 enlarged:px-3 pt-10 pb-18 sm:pt-20 sm:pb-40">
       <h1 className={areaTitle}>{title}</h1>
-      <p className="mt-3 text-[17px] text-muted">{line}</p>
+      <p className="mt-3 text-[1.0625rem] text-muted">{line}</p>
       <div className="mt-7">{form}</div>
-      <p className="mt-4.5 text-[15px] text-muted">
+      <p className="mt-4.5 text-[0.9375rem] text-muted">
         Trouble signing in? Write to{" "}
         <a href={`mailto:${contactEmail}`} className="underline underline-offset-4 wrap-anywhere hover:text-foreground">
           {contactEmail}

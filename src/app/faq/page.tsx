@@ -51,7 +51,7 @@ export default async function FaqPage() {
       <JsonLd data={faqJsonLd} />
 
       <div
-        className={`${showGap} ${ai ? "grid gap-12 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start lg:gap-18 xl:grid-cols-[minmax(0,1fr)_370px]" : "max-w-3xl"}`}
+        className={`${showGap} ${ai ? "grid gap-12 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)] lg:items-start lg:gap-18 xl:grid-cols-[minmax(0,1fr)_23.125rem]" : "max-w-3xl"}`}
       >
         <div className="min-w-0">
           <FaqBrowser items={items} umbrellas={umbrellas} />
@@ -60,7 +60,7 @@ export default async function FaqPage() {
         {ai && (
           <aside className="min-w-0 overflow-hidden rounded-[14px] border border-border bg-white print:hidden lg:sticky lg:top-[calc(var(--menu)+1.5rem)]">
             {/* The phone's menu leads here, so it takes the focus. */}
-            <h2 id={CHAT_ON_PAGE} tabIndex={-1} className="lands px-5 pt-5 font-serif text-[26px] leading-tight -outline-offset-2">
+            <h2 id={CHAT_ON_PAGE} tabIndex={-1} className="lands px-5 pt-5 font-serif text-[1.625rem] leading-tight -outline-offset-2">
               Still wondering?
             </h2>
             <ConciergeChat variant="docked" />

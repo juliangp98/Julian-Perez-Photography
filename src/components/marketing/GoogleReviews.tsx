@@ -26,7 +26,7 @@ type Review = {
 function Stars({ rating }: { rating: number }) {
   const rounded = Math.round(rating);
   return (
-    <div role="img" aria-label={`${rating} out of 5 stars`} className="text-base tracking-[3px] text-accent">
+    <div role="img" aria-label={`${rating} out of 5 stars`} className="text-base tracking-[0.1875rem] text-accent">
       {"★".repeat(rounded)}
       <span className="text-border">{"★".repeat(5 - rounded)}</span>
     </div>
@@ -104,11 +104,11 @@ export default async function GoogleReviews({ className = "" }: { className?: st
         {shown.map((r, i) => (
           <figure
             key={`${r.author}-${i}`}
-            className="flex flex-col gap-3 border-t border-border pt-5.5 max-sm:not-first:hidden max-lg:nth-3:hidden"
+            className="flex min-w-0 flex-col gap-3 border-t border-border pt-5.5 max-sm:not-first:hidden max-lg:nth-3:hidden"
           >
             <Stars rating={r.rating} />
-            <blockquote className="font-serif text-[21px] leading-normal line-clamp-8">{r.text}</blockquote>
-            <figcaption className="flex items-center gap-3 text-[15px] text-muted">
+            <blockquote className="font-serif text-[1.3125rem] leading-normal line-clamp-8">{r.text}</blockquote>
+            <figcaption className="flex items-center gap-3 text-[0.9375rem] text-muted">
               {r.authorPhotoUrl && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img

@@ -106,8 +106,8 @@ export default function FilmViewer({ film, prices, gallery, landOn, ...frame }: 
                 {/* The link drops under the words when it doesn't fit beside
                     them. */}
                 <div className="mt-5 flex flex-col items-start gap-1 px-6 select-text wide:flex-row wide:flex-wrap wide:items-baseline wide:justify-between wide:gap-x-8 wide:px-0">
-                  <div className="min-w-0 text-[15px] text-background/80 wrap-anywhere">
-                    <h2 className="font-serif text-2xl leading-tight text-background wide:text-[28px]">{title}</h2>
+                  <div className="min-w-0 text-[0.9375rem] text-background/80 wrap-anywhere">
+                    <h2 className="font-serif title-24 leading-tight text-background wide:title-28">{title}</h2>
                     {details && <p className="mt-1">{details}</p>}
                     {description && <p className="mt-3 max-w-[38em] whitespace-pre-line">{description}</p>}
                   </div>

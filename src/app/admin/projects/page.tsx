@@ -101,7 +101,7 @@ export default async function AdminProjectsPage({
               filtered={searching}
             />
             {searching && (
-              <p className="mt-3 text-[15px] text-muted">
+              <p className="mt-3 text-[0.9375rem] text-muted">
                 {found.length} of {records.length} {projects(records.length)}
               </p>
             )}

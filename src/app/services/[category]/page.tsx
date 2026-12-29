@@ -308,7 +308,7 @@ export default async function ServiceCategoryPage({
 
       {/* Under the prices it's about. */}
       {s.pricingNote && (
-        <p className="mt-6 max-w-[44em] text-[15px] text-muted italic">{renderInline(s.pricingNote, services)}</p>
+        <p className="mt-6 max-w-[44em] text-[0.9375rem] text-muted italic">{renderInline(s.pricingNote, services)}</p>
       )}
 
       {(addOns.length > 0 || faqs.length > 0) && (
@@ -318,12 +318,12 @@ export default async function ServiceCategoryPage({
               <h2 className={groupTitle}>Add-ons</h2>
               <ul role="list" className="mt-5 border-b border-border">
                 {addOns.map((a) => (
-                  <li key={a.name} className="flex items-baseline justify-between gap-6 border-t border-border py-4">
+                  <li key={a.name} className="flex items-baseline justify-between gap-6 enlarged:flex-col enlarged:gap-1 border-t border-border py-4">
                     <div className="min-w-0 wrap-break-word">
                       <div className="font-medium">{a.name}</div>
                       {a.description && <div className="mt-1 text-sm text-muted">{a.description}</div>}
                     </div>
-                    <div className="max-w-[55%] shrink-0 text-right font-serif text-xl">{a.price}</div>
+                    <div className="max-w-[55%] enlarged:max-w-full shrink-0 text-right enlarged:text-left font-serif text-xl">{a.price}</div>
                   </li>
                 ))}
               </ul>

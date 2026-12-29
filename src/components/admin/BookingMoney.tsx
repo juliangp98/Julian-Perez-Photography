@@ -168,7 +168,7 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
       />
       {money.contractUrl && (
         <div className="flex flex-wrap items-center justify-between gap-x-5">
-          <p className="text-[15px] text-muted">
+          <p className="text-[0.9375rem] text-muted">
             {money.contractAddedAt &&
               `Added ${formatHumanDate(money.contractAddedAt, { timeZone: STUDIO_TIME_ZONE })}`}
           </p>
@@ -193,7 +193,7 @@ function Contract({ booking, money, contract }: { booking: Named; money: Money; 
       {contract && (
         <div className="space-y-1">
           {contract.text && <CopyButton text={contract.text} label="Copy contract details" />}
-          <p className="text-[15px] text-muted">{contract.line}</p>
+          <p className="text-[0.9375rem] text-muted">{contract.line}</p>
         </div>
       )}
     </form>
@@ -744,7 +744,7 @@ function OnTheSessions({ booking, papers, hasRetainer }: { booking: Named; paper
                 {[p.session, p.type === "invoice" ? invoiceState(p) : ""].filter(Boolean).join(" · ")}
               </div>
               {p.stored ? (
-                <p className="mt-1 text-[15px] text-muted">A stored PDF stays on its session.</p>
+                <p className="mt-1 text-[0.9375rem] text-muted">A stored PDF stays on its session.</p>
               ) : (
                 p.id && (
                   <div className="flex flex-wrap gap-x-5">
@@ -796,7 +796,7 @@ export default function BookingMoney({
         <h3 id="booking-money-heading" className="font-serif text-xl leading-snug">
           Contract and payments
         </h3>
-        <p className="text-[15px] text-muted">
+        <p className="text-[0.9375rem] text-muted">
           The client sees these at the top of their booking page as soon as you save. Nothing is emailed.
         </p>
       </div>

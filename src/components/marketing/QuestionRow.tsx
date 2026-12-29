@@ -17,8 +17,8 @@ export default function QuestionRow({
 }) {
   return (
     <details className="group">
-      <summary className="flex min-h-15 cursor-pointer list-none items-center justify-between gap-6 py-3 text-[17px] font-medium [&::-webkit-details-marker]:hidden">
-        <span>{question}</span>
+      <summary className="flex min-h-15 cursor-pointer list-none items-center justify-between gap-6 enlarged:gap-3 py-3 text-[1.0625rem] font-medium [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0">{question}</span>
         <span
           aria-hidden
           className="shrink-0 text-2xl leading-none text-accent transition-transform duration-200 group-open:rotate-45"

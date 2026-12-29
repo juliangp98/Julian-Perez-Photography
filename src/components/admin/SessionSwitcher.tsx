@@ -41,7 +41,7 @@ export default function SessionSwitcher({
               <Link
                 href={`/admin/projects/${s.id}${query}`}
                 aria-current={current ? "page" : undefined}
-                className={current ? "inline-flex min-h-11 max-w-full items-center text-[15px] font-medium" : buttonClass("text")}
+                className={current ? "inline-flex min-h-11 max-w-full items-center text-[0.9375rem] font-medium" : buttonClass("text")}
               >
                 {words}
               </Link>

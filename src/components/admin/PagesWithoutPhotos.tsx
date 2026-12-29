@@ -7,7 +7,7 @@ function Line({ said }: { said: string }) {
   return (
     <>
       <span className="font-medium">{said}</span>{" "}
-      <span className="mt-0.5 block text-[15px] text-muted">Add some in Studio, or hide the page until you have them.</span>
+      <span className="mt-0.5 block text-[0.9375rem] text-muted">Add some in Studio, or hide the page until you have them.</span>
     </>
   );
 }

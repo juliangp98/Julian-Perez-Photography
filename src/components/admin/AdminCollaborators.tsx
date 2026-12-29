@@ -83,7 +83,7 @@ export default function AdminCollaborators({
   return (
     <div>
       {collaborators.length === 0 ? (
-        <p className="text-[15px] text-muted">
+        <p className="text-[0.9375rem] text-muted">
           No one else has access yet. Add a second photographer below to give
           them read-only access to this project&rsquo;s details and documents.
         </p>
@@ -141,7 +141,7 @@ export default function AdminCollaborators({
           value={name}
           onChange={setName}
         />
-        <label className="flex items-center gap-2 text-[15px]">
+        <label className="flex items-center gap-2 text-[0.9375rem]">
           <input
             type="checkbox"
             checked={sendInvite}

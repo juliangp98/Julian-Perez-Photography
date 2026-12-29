@@ -181,7 +181,7 @@ export default function ProjectOverview({
         {(ai || triage.saved) && (
           <Panel>
             <h3 className="font-serif text-xl">Assessment</h3>
-            <p className="mt-1 mb-4 text-[15px] text-muted">
+            <p className="mt-1 mb-4 text-[0.9375rem] text-muted">
               Fit, urgency and key details from the inquiry, with a link to draft the reply in Compose.
             </p>
             <InquiryTriage
@@ -322,7 +322,7 @@ export default function ProjectOverview({
 
   const earlier = (inquiry || bundleLine || hasSummary) && (
     <details>
-      <summary className="cursor-pointer py-3 text-[15px] text-muted hover:text-foreground">
+      <summary className="cursor-pointer py-3 text-[0.9375rem] text-muted hover:text-foreground">
         Earlier: the inquiry and the call
       </summary>
       <div className="mt-4 space-y-9">

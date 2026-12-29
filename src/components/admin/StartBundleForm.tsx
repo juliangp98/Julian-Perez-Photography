@@ -78,7 +78,7 @@ export default function StartBundleForm({
       </h3>
       {offer.refusal && <p>{offer.refusal}</p>}
       {offer.missing.map((line) => (
-        <p key={line} className="text-[15px] text-muted">
+        <p key={line} className="text-[0.9375rem] text-muted">
           {line}
         </p>
       ))}
@@ -118,7 +118,7 @@ export default function StartBundleForm({
                     {row.mine && <Badge tone="muted">This project</Badge>}
                   </div>
                   {row.day ? (
-                    <p className="text-[15px] text-muted">{`${row.day}. To change it, use Event date on this page.`}</p>
+                    <p className="text-[0.9375rem] text-muted">{`${row.day}. To change it, use Event date on this page.`}</p>
                   ) : (
                     <DateField
                       id={dayId(i)}
@@ -139,7 +139,7 @@ export default function StartBundleForm({
           <div className="space-y-2">
             <p>{choice.money}</p>
             {choice.notes.map((note) => (
-              <p key={note} className="text-[15px] text-muted">
+              <p key={note} className="text-[0.9375rem] text-muted">
                 {note}
               </p>
             ))}

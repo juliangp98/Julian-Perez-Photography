@@ -67,7 +67,7 @@ export default function FilmTile({ film, onPlay, sizes, lead = false, preload = 
         <ImageScrim />
         <span className="relative min-w-0 wrap-anywhere">
           <span className="sr-only">{link ? "Watch the film: " : "Play the film: "}</span>
-          <span className="block font-serif text-[21px] leading-[1.2] text-balance @xl:text-[34px]">{title}</span>
+          <span className="block font-serif text-[1.3125rem] leading-[1.2] text-balance @xl:text-[2.125rem]">{title}</span>
           {line && <span className="mt-1.5 block text-sm leading-[1.4] @xl:text-base">{line}</span>}
         </span>
         <span

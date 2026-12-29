@@ -19,7 +19,7 @@ const NAME = "font-serif text-balance wrap-break-word transition group-hover:tex
 
 export function PostDate({ post }: Pick<Card, "post">) {
   return (
-    <time dateTime={post.publishedAt} className="block text-[15px] text-muted">
+    <time dateTime={post.publishedAt} className="block text-[0.9375rem] text-muted">
       {formatHumanDate(post.publishedAt, { timeZone: STUDIO_TIME_ZONE })}
     </time>
   );
@@ -70,8 +70,8 @@ export function LeadPost({ post, level: Name = "h2", preload }: Card & { preload
       )}
       <div className={photo ? "min-w-0" : "min-w-0 max-w-170"}>
         <PostDate post={post} />
-        <Name className={`mt-1.5 text-[30px] leading-tight sm:text-[40px] ${NAME}`}>{post.title}</Name>
-        <p className="mt-3 line-clamp-4 text-[1.0625rem] text-foreground/80">{post.excerpt}</p>
+        <Name className={`mt-1.5 title-30 leading-tight sm:title-40 ${NAME}`}>{post.title}</Name>
+        <p className="mt-3 line-clamp-4 enlarged:line-clamp-none text-[1.0625rem] text-foreground/80">{post.excerpt}</p>
       </div>
     </Link>
   );
@@ -92,7 +92,7 @@ export function PostTile({ post, level: Name = "h2", className = "" }: Card & { 
       {/* With no cover, a line over the words sets it apart from the tiles beside it. */}
       <div className={photo ? "" : "border-t border-border pt-5"}>
         <PostDate post={post} />
-        <Name className={`mt-1 text-2xl leading-[1.3] ${NAME}`}>{post.title}</Name>
+        <Name className={`mt-1 title-24 leading-[1.3] ${NAME}`}>{post.title}</Name>
       </div>
     </Link>
   );

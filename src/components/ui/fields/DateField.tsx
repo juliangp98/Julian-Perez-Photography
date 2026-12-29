@@ -228,12 +228,12 @@ export default function DateField({
           </svg>
         </button>
         {open && (
-          // On a small phone its padding is in pixels, as the days are: 320px has no
-          // room for one that grows with the text.
+          // The days are 44px at any text size, so on a narrow phone the space
+          // around them gives way as the text grows, with a little to spare.
           <div
             ref={popoverRef}
             id={calendarId}
-            className="fade-in absolute left-0 z-30 mt-2 w-max rounded-lg border border-accent bg-white p-[4px] text-base shadow-xl min-[22rem]:p-2 sm:p-3"
+            className="fade-in absolute left-0 z-30 mt-2 w-max rounded-lg border border-accent bg-white p-1 enlarged:p-px text-base shadow-xl min-[22rem]:p-2 sm:p-3"
           >
             {Calendar ? <Calendar value={value} onPick={pick} /> : <div style={calendarSize(value)} />}
           </div>

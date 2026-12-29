@@ -32,7 +32,7 @@ export default function PlanningMore({
         >
           {rows.map(({ question, line, label, href, here }) => (
             <li key={question} className="border-t border-border pt-4 wrap-break-word">
-              <h3 className="text-[17px] font-semibold">{question}</h3>
+              <h3 className="text-[1.0625rem] font-semibold">{question}</h3>
               <p className="mt-1.5 max-w-[34em] text-foreground/80">{line}</p>
               {here ? (
                 <InPageLink href={href as `#${string}`} className={goldLink}>

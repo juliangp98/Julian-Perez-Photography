@@ -81,13 +81,13 @@ export default function ServiceCollections({
                   </span>
                   {earlierPrice(a.priceYear)}
                 </span>
-                {a.description && <span className="block text-[15px] text-muted">{a.description}</span>}
+                {a.description && <span className="block text-[0.9375rem] text-muted">{a.description}</span>}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {service.pricingNote && <p className="max-w-[44em] text-[15px] text-muted">{service.pricingNote}</p>}
+      {service.pricingNote && <p className="max-w-[44em] text-[0.9375rem] text-muted">{service.pricingNote}</p>}
       <Facts columns>
         {bookingTerms(service).map((t) => (
           <Fact key={t.label} label={t.label}>

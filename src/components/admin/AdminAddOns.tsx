@@ -163,7 +163,7 @@ export default function AdminAddOns({
           />
         )}
         {earlierYear && (
-          <p className="text-[15px] text-muted">{`The list has this project's ${earlierYear} prices, from when it began.`}</p>
+          <p className="text-[0.9375rem] text-muted">{`The list has this project's ${earlierYear} prices, from when it began.`}</p>
         )}
         <TextField id={NAME_ID} label="Name" value={name} onChange={setName} maxLength={ADD_ON_NAME_MAX} />
         <TextField
@@ -186,7 +186,7 @@ export default function AdminAddOns({
           </Button>
           <FormStatus state={error?.at === "add" ? "error" : done ? "ok" : "idle"} ok={done} error={error?.text} />
         </div>
-        <p className="text-[15px] text-muted">The client sees these with their price. Bill them on an invoice.</p>
+        <p className="text-[0.9375rem] text-muted">The client sees these with their price. Bill them on an invoice.</p>
       </form>
     </div>
   );

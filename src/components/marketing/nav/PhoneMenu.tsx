@@ -30,7 +30,7 @@ export default function PhoneMenu({
       onLeave={onLeave}
       onClose={onClose}
       foot={({ follow, shut }) => (
-        <div className="mx-auto mt-auto flex w-full max-w-7xl flex-col gap-3 px-6 pb-7">
+        <div className="mx-auto mt-auto flex w-full max-w-7xl flex-col gap-3 px-6 enlarged:px-3 pb-7">
           <Button href="/inquire" onClick={follow} variant="main">
             Inquire
           </Button>

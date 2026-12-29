@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 
 // The title's look alone, for a part that lays its top out another way
 // (ClosingBlock). 42px, and 32 on a phone.
-export const sectionTitle = "font-serif text-[32px] leading-[1.18] text-balance wrap-break-word sm:text-[42px]";
+export const sectionTitle = "font-serif title-32 leading-[1.18] text-balance wrap-break-word sm:title-42";
 
 export default function SectionHeading({ title, aside }: { title: string; aside?: ReactNode }) {
   return (

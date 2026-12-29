@@ -627,9 +627,9 @@ export default function ComposeEmail({
         <div className="space-y-1">
           {toNames.length > 0 && <p>To: {toNames.join(", ")}</p>}
           {surpriseSeen ? (
-            <p className="text-[15px] text-danger">{SURPRISE_SEEN}</p>
+            <p className="text-[0.9375rem] text-danger">{SURPRISE_SEEN}</p>
           ) : (
-            partnerLeftOut && <p className="text-[15px] text-muted">{PARTNER_LEFT_OUT}</p>
+            partnerLeftOut && <p className="text-[0.9375rem] text-muted">{PARTNER_LEFT_OUT}</p>
           )}
         </div>
       )}
@@ -708,7 +708,7 @@ export default function ComposeEmail({
           )}
         </Field>
         {threadSubject && (
-          <label className="flex flex-wrap items-center gap-x-2 text-[15px]">
+          <label className="flex flex-wrap items-center gap-x-2 text-[0.9375rem]">
             <input
               type="checkbox"
               checked={newSubject}
@@ -778,7 +778,7 @@ export default function ComposeEmail({
       />
 
       {/* What to read before the press, with nothing between it and Send. */}
-      <div className="space-y-2 text-[15px] text-muted">
+      <div className="space-y-2 text-[0.9375rem] text-muted">
         {status === "drafted" && (
           <p role="status" className="font-medium text-accent-text">
             AI draft. Review and edit before sending.

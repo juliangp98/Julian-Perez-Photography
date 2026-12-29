@@ -5,7 +5,7 @@
 export default function ClosingLine({ email, writes = false }: { email: string; writes?: boolean }) {
   return (
     <div className="border-t border-border print:hidden">
-      <p className="mx-auto max-w-7xl px-6 pt-5 pb-7 text-[15px] text-muted lg:px-10">
+      <p className="mx-auto max-w-7xl px-6 enlarged:px-3 pt-5 pb-7 text-[0.9375rem] text-muted lg:px-10">
         {writes ? (
           "Questions? Write here, or reply to any of my emails. Both reach me."
         ) : (

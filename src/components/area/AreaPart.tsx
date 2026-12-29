@@ -27,7 +27,7 @@ export default function AreaPart({
         </h2>
         {aside}
       </div>
-      {note && <p className="mb-3.5 text-[15px] text-muted">{note}</p>}
+      {note && <p className="mb-3.5 text-[0.9375rem] text-muted">{note}</p>}
       {children}
     </section>
   );

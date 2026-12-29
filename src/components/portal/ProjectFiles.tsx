@@ -34,7 +34,7 @@ export function FileRow({
       {detail && <span className="block text-sm text-muted">{detail}</span>}
     </span>
   );
-  const row = "flex min-h-15 items-center justify-between gap-5 py-3";
+  const row = "flex min-h-15 items-center justify-between gap-5 enlarged:flex-wrap enlarged:gap-1 py-3";
   if (!href) {
     return (
       <li>
@@ -50,7 +50,7 @@ export function FileRow({
           className={
             press === "Pay"
               ? buttonClass("main", "sm")
-              : "shrink-0 text-[15px] text-muted underline decoration-rule underline-offset-4 transition group-hover/file:text-foreground group-hover/file:decoration-accent print:hidden"
+              : "shrink-0 text-[0.9375rem] text-muted underline decoration-rule underline-offset-4 transition group-hover/file:text-foreground group-hover/file:decoration-accent print:hidden"
           }
         >
           {press}
@@ -117,7 +117,7 @@ export default function ProjectFiles({
           </FileRows>
         </div>
       )}
-      {paymentLine && <p className="mt-3 text-[15px] text-muted">{paymentLine}</p>}
+      {paymentLine && <p className="mt-3 text-[0.9375rem] text-muted">{paymentLine}</p>}
     </section>
   );
 }

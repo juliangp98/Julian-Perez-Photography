@@ -10,7 +10,7 @@ import { COMPUTER, type MenuPlace } from "./menu-data";
 // The computer's menu, a word at a time. Which list is open belongs to Nav.
 
 // A word in the bar, bronze over a fine line for where the visitor is.
-const WORD = "inline-flex min-h-11 items-center text-[15px] aria-[current]:text-accent-text";
+const WORD = "inline-flex min-h-11 items-center text-[0.9375rem] aria-[current]:text-accent-text";
 
 export type Here = "page" | true | undefined;
 
@@ -135,7 +135,7 @@ export function MegaMenu({
   allWords: string;
 }) {
   return (
-    <div className="fade-in absolute left-1/2 -translate-x-1/2 top-full pt-4 w-[760px]">
+    <div className="fade-in absolute left-1/2 -translate-x-1/2 top-full pt-4 w-[47.5rem]">
       {/* In a low window it scrolls by itself: it hangs from the bar, so the page
           never brings its foot up. */}
       <div className="bg-background border border-border shadow-xl rounded-lg p-6 grid grid-cols-2 gap-x-8 gap-y-6 max-h-[calc(100dvh-var(--menu)-1.5rem)] overflow-y-auto overscroll-contain">

@@ -303,7 +303,7 @@ export default function AdminProjectEditForm({
     <form onSubmit={submit} data-prints="" className="space-y-9">
       <fieldset>
         <legend className={partTitle}>Shared with the client</legend>
-        <p className="mt-1 text-[15px] text-muted">The client sees these in their portal.</p>
+        <p className="mt-1 text-[0.9375rem] text-muted">The client sees these in their portal.</p>
         <Panel size="roomy" className="mt-3.5 space-y-5">
           <div>
             <label htmlFor="a-project-name" className={labelClass}>
@@ -440,7 +440,7 @@ export default function AdminProjectEditForm({
               focusRequest={planFocus}
             />
             {planStatus === "drafted" && (
-              <p className="mt-1.5 text-[15px] font-medium text-accent-text">
+              <p className="mt-1.5 text-[0.9375rem] font-medium text-accent-text">
                 AI draft. Review and edit before saving.
               </p>
             )}
@@ -450,7 +450,7 @@ export default function AdminProjectEditForm({
 
       <fieldset>
         <legend className={partTitle}>Private</legend>
-        <p className="mt-1 text-[15px] text-muted">
+        <p className="mt-1 text-[0.9375rem] text-muted">
           Only you see these. Notes go in the activity log.
         </p>
         <Panel size="roomy" className="mt-3.5 space-y-5">

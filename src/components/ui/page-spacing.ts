@@ -6,7 +6,7 @@
 export const pageEnds = "pt-8 pb-16 sm:pt-16 sm:pb-20";
 
 // The page's column, with its ends.
-export const pageBox = `max-w-7xl mx-auto px-6 lg:px-10 ${pageEnds}`;
+export const pageBox = `max-w-7xl mx-auto px-6 enlarged:px-3 lg:px-10 ${pageEnds}`;
 
 // Above what a page is there to show (a gallery's photos), which stands closer
 // to its title than a group does.

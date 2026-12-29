@@ -904,7 +904,7 @@ export default async function AdminProjectDetailPage({
             >
               {/* A pipeline email; it prefills from this project. */}
               <ComposeBar key={composeKey} projectId={record.id} initiallyOpen={!!compose}>
-                <p className="mt-1 mb-5 text-[15px] text-muted">
+                <p className="mt-1 mb-5 text-[0.9375rem] text-muted">
                   Pick a template for where this client is in the pipeline.
                   It prefills from the project. Edit, then send or copy.
                 </p>
@@ -1032,7 +1032,7 @@ export default async function AdminProjectDetailPage({
             <div className="min-w-0">
               <AreaPart title="Client completion link">
                 <Panel>
-                  <p className="mb-2 text-[15px] text-muted">
+                  <p className="mb-2 text-[0.9375rem] text-muted">
                     Send this so the client{" "}
                     {record.serviceType
                       ? "fills the planning questionnaire"
@@ -1129,7 +1129,7 @@ export default async function AdminProjectDetailPage({
                   <Panel>
                     {/* One picked from the list is copied with its price, so
                         only Studio's own are offered. */}
-                    {oldPrices && <p className="mb-3 text-[15px] text-muted">{STUDIO_UNREAD.noAddOns}</p>}
+                    {oldPrices && <p className="mb-3 text-[0.9375rem] text-muted">{STUDIO_UNREAD.noAddOns}</p>}
                     <AdminAddOns
                       projectId={record.id}
                       addOns={record.addOns ?? []}
@@ -1164,7 +1164,7 @@ export default async function AdminProjectDetailPage({
 
               <AreaPart title="Second photographer access">
                 <Panel>
-                  <p className="mb-4 text-[15px] text-muted">
+                  <p className="mb-4 text-[0.9375rem] text-muted">
                     Grant a second photographer read-only portal access to this
                     project: details, dates, the timeline and shared files, and
                     the planning answers about the shoot. Never the budget, the
@@ -1183,7 +1183,7 @@ export default async function AdminProjectDetailPage({
               <Panel tone="danger" size="roomy" className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
                 <div className="min-w-0 grow basis-72">
                   <h2 className="font-serif text-xl leading-snug text-danger">Danger zone</h2>
-                  <p className="mt-1 max-w-[44em] text-[15px] text-muted">
+                  <p className="mt-1 max-w-[44em] text-[0.9375rem] text-muted">
                     Permanently remove this project, its record and the files
                     stored with it. This can&rsquo;t be undone.
                   </p>

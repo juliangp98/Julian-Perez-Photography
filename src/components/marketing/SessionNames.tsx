@@ -15,7 +15,7 @@ export default function SessionNames({ groups }: { groups: MenuGroup[] }) {
       {groups.map((group) => (
         <div
           key={group.id}
-          className="rounded-lg border border-border bg-white px-5.5 pt-5.5 pb-3 wrap-anywhere sm:pt-6 sm:pb-4"
+          className="rounded-lg border border-border bg-white px-5.5 enlarged:px-4 pt-5.5 pb-3 wrap-anywhere sm:pt-6 sm:pb-4"
         >
           {/* It may run on into the card's side. With four in a row the longest
               is a few pixels too wide without it, and on a second line it would

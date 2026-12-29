@@ -206,10 +206,18 @@ test("a page places a kit piece and never redraws it", () => {
 });
 
 test("no text is under 14px", () => {
-  const small = /\btext-xs\b|\btext-\[(?:(?:\d|1[0-3])(?:\.\d+)?px|0?\.\d+r?em)\]|\bfontSize:\s*["']?(?:\d|1[0-3])(?:\.\d+)?(?:px)?["']?\s*[,}]/;
-  expect(["text-xs", "text-[13px]", "text-[0.8rem]", "fontSize: 12,"].filter((c) => !small.test(c))).toEqual([]);
+  const small = /\btext-xs\b|\btext-\[(?:(?:\d|1[0-3])(?:\.\d+)?px|0?\.\d+em|0?\.(?:[0-7]\d*|8(?:[0-6]\d*|7(?:[0-4]\d*)?)?)rem)\]|\bfontSize:\s*["']?(?:\d|1[0-3])(?:\.\d+)?(?:px)?["']?\s*[,}]/;
+  expect(["text-xs", "text-[13px]", "text-[0.8rem]", "text-[0.87rem]", "fontSize: 12,"].filter((c) => !small.test(c))).toEqual([]);
+  expect(["text-[0.875rem]", "text-[0.9375rem]", "text-[1.0625rem]"].filter((c) => small.test(c))).toEqual([]);
   // Emails and PDFs have sizes of their own.
   expect(offenders(small).filter((path) => !/^src\/lib\/(?:email|pdf)\//.test(path))).toEqual([]);
+});
+
+test("a size of text is in rem, so it grows with the visitor's own", () => {
+  const fixed = /\btext-\[\d*\.?\d+px\]|\bfontSize:\s*(?:\d|["']\d*\.?\d+px["'])/;
+  expect(["text-[15px]", "sm:text-[42px]", "file:text-[15px]", 'fontSize: "36px",', "fontSize: 16,"].filter((c) => !fixed.test(c))).toEqual([]);
+  // Emails and PDFs have sizes of their own.
+  expect(offenders(fixed).filter((path) => !/^src\/lib\/(?:email|pdf)\//.test(path))).toEqual([]);
 });
 
 test("capitals are only on the gold words over a group and on Most popular", () => {

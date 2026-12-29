@@ -301,7 +301,7 @@ export default function AdminProjectLinks({
         <FormStatus state={done && !done.adding ? "ok" : "idle"} ok={done?.text} className="mt-2.5 block" />
         {done && fileError && <FormStatus state="error" error={fileError} className="mt-1.5 block" />}
         {booking && (
-          <p className="mt-3 text-[15px] text-muted print:hidden">
+          <p className="mt-3 text-[0.9375rem] text-muted print:hidden">
             {`A contract or payments for all of ${booking.label} go on the Details tab. `}
             <Link href={`/admin/projects/${projectId}?tab=details#booking-money`} className={textLink}>
               Open contract and payments
@@ -347,7 +347,7 @@ export default function AdminProjectLinks({
                 <DateField id="link-due" label="Due (optional)" value={dueAt} onChange={setDueAt} />
               )}
             </div>
-            <p className="text-[15px] text-muted">{movesLine(owes)}</p>
+            <p className="text-[0.9375rem] text-muted">{movesLine(owes)}</p>
             <div>
               <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
                 <Button

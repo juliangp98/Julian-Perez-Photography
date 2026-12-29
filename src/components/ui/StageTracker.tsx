@@ -43,7 +43,7 @@ export default function StageTracker({ project }: { project: StageProject }) {
           </li>
         ))}
       </ol>
-      <p className={`mt-2.5 text-[15px] text-muted ${closed ? "" : "lg:not-forced-colors:sr-only"}`.trim()}>{stageLine(project)}</p>
+      <p className={`mt-2.5 text-[0.9375rem] text-muted ${closed ? "" : "lg:not-forced-colors:sr-only"}`.trim()}>{stageLine(project)}</p>
     </div>
   );
 }
