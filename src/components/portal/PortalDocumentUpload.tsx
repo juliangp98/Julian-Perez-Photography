@@ -18,7 +18,8 @@ import { CLIENT_DOCUMENT_TYPES } from "@/lib/labels";
 import { postJson } from "@/lib/post-json";
 import { UPLOAD_WORDS } from "@/lib/uploads";
 
-// The kind's label, and what its box says until one is chosen.
+// The kind's label, what its box says until one is chosen, and what's asked again
+// when a file is about to be picked without one.
 const ASK = "What is it?";
 
 type Status = "idle" | "uploading" | "done" | "error";
@@ -78,7 +79,7 @@ export default function PortalDocumentUpload({
           if (kind) return true;
           setStatus("idle");
           void lineCleared().then(() => {
-            setError("Choose what it is first.");
+            setError(ASK);
             setStatus("error");
           });
           return false;

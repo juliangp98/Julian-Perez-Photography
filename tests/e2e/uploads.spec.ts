@@ -520,7 +520,7 @@ test("upload: in the portal, a file that can't go up says why, and one with no t
   };
   await expect(async () => {
     expect(await press()).toBe(false);
-    await expect(box.getByRole("alert")).toHaveText("Choose what it is first.", { timeout: 1_000 });
+    await expect(box.getByRole("alert")).toHaveText("What is it?", { timeout: 1_000 });
   }).toPass();
   await box.getByLabel("What is it?").selectOption({ label: "Map or floor plan" });
   await expect(box.getByRole("alert")).toHaveCount(0);
